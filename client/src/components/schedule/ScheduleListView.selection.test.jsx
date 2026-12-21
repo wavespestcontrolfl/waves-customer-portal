@@ -18,7 +18,7 @@ it('uses visible IDs after an equal-size disjoint filter and replaces selection 
   await screen.findByText('Synthetic Alpha');
   fireEvent.click(checkbox('Alpha'));
   fetch.mockResolvedValue(response([rows[1]]));
-  fireEvent.change(screen.getByPlaceholderText('Name or service…'), {target:{value:'Beta'}});
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), {target:{value:'Beta'}});
   await screen.findByText('Synthetic Beta');
   expect(header()).not.toBeChecked();
   expect(header()).not.toBePartiallyChecked();
@@ -27,7 +27,7 @@ it('uses visible IDs after an equal-size disjoint filter and replaces selection 
   fireEvent.click(header());
   expect(checkbox('Beta')).toBeChecked();
   fetch.mockResolvedValue(response(rows));
-  fireEvent.change(screen.getByPlaceholderText('Name or service…'), {target:{value:''}});
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), {target:{value:''}});
   await screen.findByText('Synthetic Alpha');
   expect(checkbox('Alpha')).not.toBeChecked();
   expect(checkbox('Beta')).toBeChecked();

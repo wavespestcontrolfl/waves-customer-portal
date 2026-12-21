@@ -1,17 +1,8 @@
+// admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
-
-const DEFAULT_COLORS = {
-  card: '#FFFFFF',
-  bg: '#F4F4F5',
-  border: '#E4E4E7',
-  heading: '#09090B',
-  text: '#27272A',
-  muted: '#71717A',
-  accent: '#18181B',
-  accentText: '#FFFFFF',
-  red: '#991B1B',
-};
+import { ActionFeedback, Button, UiSurface } from '../ui';
+import PhotoPickButton from './PhotoPickButton';
 
 function hasValue(value) {
   return value !== null && value !== undefined && String(value).trim() !== '';
@@ -40,7 +31,6 @@ const SPEC_FIELDS = [
 export default function WdoIntelligenceBar({
   projectId,
   customerId,
-  serviceRecordId,
   scheduledServiceId,
   propertyAddress,
   findings = {},
@@ -53,9 +43,7 @@ export default function WdoIntelligenceBar({
   initialHistory = null,
   onEvidencePhotoSelected,
   disabled = false,
-  palette,
 }) {
-  const P = { ...DEFAULT_COLORS, ...(palette || {}) };
   const [photo, setPhoto] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [result, setResult] = useState(null);
@@ -155,7 +143,6 @@ export default function WdoIntelligenceBar({
         body: {
           ...(projectId ? { project_id: projectId } : {}),
           ...(customerId ? { customer_id: customerId } : {}),
-          ...(serviceRecordId ? { service_record_id: serviceRecordId } : {}),
           ...(scheduledServiceId ? { scheduled_service_id: scheduledServiceId } : {}),
           ...(address ? { property_address: address } : {}),
           ...(refresh ? { refresh: true } : {}),
@@ -192,12 +179,10 @@ export default function WdoIntelligenceBar({
     ].filter(([, v]) => hasValue(v))
     : [];
 
-  function handlePhotoChange(e) {
-    const file = e.target.files?.[0] || null;
-    e.target.value = '';
+  function pickPhoto([file]) {
     setPhoto(file);
     setApplied(false);
-    if (file && onEvidencePhotoSelected) onEvidencePhotoSelected(file);
+    onEvidencePhotoSelected?.(file);
   }
 
   function applySuggestions(overwrite = false, source = result) {
@@ -223,7 +208,6 @@ export default function WdoIntelligenceBar({
       const fd = new FormData();
       if (projectId) fd.append('project_id', projectId);
       if (customerId) fd.append('customer_id', customerId);
-      if (serviceRecordId) fd.append('service_record_id', serviceRecordId);
       if (scheduledServiceId) fd.append('scheduled_service_id', scheduledServiceId);
       if (address) fd.append('property_address', address);
       fd.append('findings', JSON.stringify(findings || {}));
@@ -259,246 +243,73 @@ export default function WdoIntelligenceBar({
     : 0;
 
   return (
-    <div
-      style={{
-        padding: 12,
-        borderRadius: 8,
-        border: `1px solid ${P.border}`,
-        background: P.bg,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 12, fontWeight: 900, color: P.heading, textTransform: 'uppercase', letterSpacing: 0 }}>
-            WDO Intelligence
-          </div>
-          <div style={{ fontSize: 11, color: P.muted, marginTop: 2 }}>
-            Property scope, home facts, and previous-treatment evidence.
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={analyze}
-          disabled={disabled || analyzing}
-          style={{
-            flexShrink: 0,
-            padding: '7px 10px',
-            borderRadius: 6,
-            border: `1px solid ${P.accent}`,
-            background: disabled || analyzing ? P.muted : P.accent,
-            color: P.accentText,
-            fontSize: 11,
-            fontWeight: 900,
-            cursor: disabled || analyzing ? 'default' : 'pointer',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {analyzing ? 'Analyzing...' : 'Analyze'}
-        </button>
-      </div>
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-        {[
-          { label: 'Take prior treatment photo', source: 'camera', capture: 'environment' },
-          { label: 'Choose prior treatment photo', source: 'library' },
-        ].map((option) => (
-          <label
-            key={option.source}
-            style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '7px 10px',
-            borderRadius: 6,
-            border: `1px solid ${P.border}`,
-            background: P.card,
-            color: P.heading,
-            fontSize: 11,
-            fontWeight: 800,
-            cursor: disabled || analyzing ? 'default' : 'pointer',
-            opacity: disabled || analyzing ? 0.55 : 1,
-            }}
-          >
-            {option.label}
-            <input
-              type="file"
-              accept="image/*"
-              {...(option.capture ? { capture: option.capture } : {})}
-              data-wdo-intelligence-photo-source={option.source}
-              disabled={disabled || analyzing}
-              onChange={handlePhotoChange}
-              style={{ display: 'none' }}
-            />
-          </label>
-        ))}
-        {photo && (
-          <span style={{ fontSize: 11, color: P.muted }}>
-            {compactFileName(photo)}
-          </span>
-        )}
-        {result && suggestedCount > 0 && (
-          <button
-            type="button"
-            onClick={() => applySuggestions(true)}
-            disabled={disabled || analyzing}
-            style={{
-              padding: '7px 10px',
-              borderRadius: 6,
-              border: `1px solid ${P.border}`,
-              background: P.card,
-              color: P.heading,
-              fontSize: 11,
-              fontWeight: 800,
-              cursor: disabled || analyzing ? 'default' : 'pointer',
-            }}
-          >
-            Replace fields
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => findHistory(Boolean(history))}
-          disabled={disabled || historyLoading}
-          title="Search county permits and listing history for prior WDO treatment (FDACS Section 4)"
-          style={{
-            padding: '7px 10px',
-            borderRadius: 6,
-            border: `1px solid ${P.border}`,
-            background: P.card,
-            color: P.heading,
-            fontSize: 11,
-            fontWeight: 800,
-            cursor: disabled || historyLoading ? 'default' : 'pointer',
-            opacity: disabled || historyLoading ? 0.55 : 1,
-          }}
-        >
+    <UiSurface density="touch" className="grid min-w-0 gap-3 rounded-[14px] border border-solid border-zinc-200 p-3 text-14">
+      <h3 className="m-0 text-16 font-semibold">WDO Intelligence</h3>
+      <div role="group" aria-label="WDO report actions" className="u-mobile-slider u-scroll-strip flex min-w-0 gap-2 whitespace-nowrap">
+        <Button className="shrink-0" onClick={analyze} disabled={disabled || analyzing}>{analyzing ? 'Analyzing...' : 'Analyze'}</Button>
+        <PhotoPickButton className="shrink-0" label="Take prior treatment photo" camera disabled={disabled || analyzing} onPick={pickPhoto} />
+        <PhotoPickButton className="shrink-0" label="Choose prior treatment photo" disabled={disabled || analyzing} onPick={pickPhoto} />
+        <Button className="shrink-0" onClick={() => findHistory(Boolean(history))} disabled={disabled || historyLoading}>
           {historyLoading ? 'Searching…' : (history ? 'Refresh history' : 'Treatment history')}
-        </button>
+        </Button>
+        {result && suggestedCount > 0 && (
+          <Button className="shrink-0" onClick={() => applySuggestions(true)} disabled={disabled || analyzing}>Replace fields</Button>
+        )}
       </div>
 
-      {error && (
-        <div style={{ fontSize: 11, color: P.red }}>
-          {error}
-        </div>
-      )}
-      {applied && (
-        <div style={{ fontSize: 11, color: P.muted }}>
-          Suggestions applied to blank WDO fields.
-        </div>
-      )}
-      {result?.propertySummary && (
-        <div style={{ fontSize: 11, color: P.text, lineHeight: 1.45 }}>
-          {result.propertySummary}
-        </div>
-      )}
-      {result?.reviewNotes?.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          {result.reviewNotes.map((note, idx) => (
-            <div key={`${note}-${idx}`} style={{ fontSize: 11, color: P.muted }}>
-              {note}
-            </div>
-          ))}
-        </div>
-      )}
+      {photo && <span className="text-ink-secondary">{compactFileName(photo)}</span>}
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
+      {applied && <ActionFeedback>Suggestions applied to blank WDO fields.</ActionFeedback>}
+      {result?.propertySummary && <p className="m-0">{result.propertySummary}</p>}
+      {result?.reviewNotes?.map((note, idx) => <p key={`${note}-${idx}`} className="m-0 text-ink-secondary">{note}</p>)}
 
       {specRows.length > 0 && (
-        <div style={{ border: `1px solid ${P.border}`, borderRadius: 6, background: P.card, padding: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-            <span style={{ fontSize: 11, fontWeight: 900, color: P.heading, textTransform: 'uppercase' }}>
-              Property specs
-            </span>
-            {onApplyProfile && (
-              <button
-                type="button"
-                onClick={applyProfile}
-                disabled={disabled}
-                style={{
-                  padding: '5px 9px', borderRadius: 6, border: `1px solid ${P.accent}`,
-                  background: P.accent, color: P.accentText, fontSize: 11, fontWeight: 800,
-                  cursor: disabled ? 'default' : 'pointer', whiteSpace: 'nowrap',
-                }}
-              >
-                Apply to report
-              </button>
-            )}
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '3px 12px' }}>
-            {specRows.map(([label, value]) => (
-              <div key={label} style={{ fontSize: 11, color: P.text }}>
-                <span style={{ color: P.muted }}>{label}: </span>
-                <span style={{ fontWeight: 700 }}>{String(value)}</span>
-              </div>
-            ))}
-          </div>
-          {(profile.sourceUrl || profile.confidence) && (
-            <div style={{ fontSize: 10, color: P.muted, marginTop: 6 }}>
-              {profile.confidence ? `Confidence: ${profile.confidence}` : ''}
-              {safeHttpUrl(profile.sourceUrl) ? (
-                <>
-                  {profile.confidence ? ' · ' : ''}
-                  <a href={safeHttpUrl(profile.sourceUrl)} target="_blank" rel="noreferrer" style={{ color: P.muted }}>source</a>
-                </>
-              ) : ''}
-              {' · '}Auto-pulled — verify on site.
-            </div>
-          )}
-          {specsApplied && (
-            <div style={{ fontSize: 11, color: P.muted, marginTop: 6 }}>Specs applied to the report fields.</div>
-          )}
-        </div>
+        <LookupResult
+          title="Property specs"
+          rows={specRows}
+          confidence={profile.confidence}
+          sourceUrl={profile.sourceUrl}
+          caution="Auto-pulled — verify on site."
+          applyLabel="Apply to report"
+          onApply={onApplyProfile && applyProfile}
+          appliedText={specsApplied && 'Specs applied to the report fields.'}
+          disabled={disabled}
+        />
       )}
-
-      {historyMsg && !history && (
-        <div style={{ fontSize: 11, color: P.muted }}>{historyMsg}</div>
-      )}
-
+      {historyMsg && !history && <ActionFeedback>{historyMsg}</ActionFeedback>}
       {historyRows.length > 0 && (
-        <div style={{ border: `1px solid ${P.border}`, borderRadius: 6, background: P.card, padding: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-            <span style={{ fontSize: 11, fontWeight: 900, color: P.heading, textTransform: 'uppercase' }}>
-              Treatment history (Section 4)
-            </span>
-            {onApplyHistory && (
-              <button
-                type="button"
-                onClick={applyHistory}
-                disabled={disabled}
-                style={{
-                  padding: '5px 9px', borderRadius: 6, border: `1px solid ${P.accent}`,
-                  background: P.accent, color: P.accentText, fontSize: 11, fontWeight: 800,
-                  cursor: disabled ? 'default' : 'pointer', whiteSpace: 'nowrap',
-                }}
-              >
-                Apply to Section 4
-              </button>
-            )}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            {historyRows.map(([label, value]) => (
-              <div key={label} style={{ fontSize: 11, color: P.text, lineHeight: 1.4 }}>
-                <span style={{ color: P.muted }}>{label}: </span>
-                <span style={{ fontWeight: 700 }}>{String(value)}</span>
-              </div>
-            ))}
-          </div>
-          <div style={{ fontSize: 10, color: P.muted, marginTop: 6 }}>
-            {history.confidence ? `Confidence: ${history.confidence}` : ''}
-            {safeHttpUrl(history.sources?.[0]) ? (
-              <>
-                {history.confidence ? ' · ' : ''}
-                <a href={safeHttpUrl(history.sources[0])} target="_blank" rel="noreferrer" style={{ color: P.muted }}>source</a>
-              </>
-            ) : ''}
-            {' · '}Auto-pulled — verify on site before filing.
-          </div>
-          {historyApplied && (
-            <div style={{ fontSize: 11, color: P.muted, marginTop: 6 }}>Applied to Section 4 fields.</div>
-          )}
-        </div>
+        <LookupResult
+          title="Treatment history (Section 4)"
+          rows={historyRows}
+          confidence={history.confidence}
+          sourceUrl={history.sources?.[0]}
+          caution="Auto-pulled — verify on site before filing."
+          applyLabel="Apply to Section 4"
+          onApply={onApplyHistory && applyHistory}
+          appliedText={historyApplied && 'Applied to Section 4 fields.'}
+          disabled={disabled}
+        />
       )}
+    </UiSurface>
+  );
+}
+
+// What a lookup found, where it came from, and the one button that copies it into the report.
+function LookupResult({ title, rows, confidence, sourceUrl, caution, applyLabel, onApply, appliedText, disabled }) {
+  const source = safeHttpUrl(sourceUrl);
+  return (
+    <div className="grid gap-2 border-0 border-t border-solid border-zinc-200 pt-3">
+      <p className="m-0 font-semibold">{title}</p>
+      {rows.map(([label, value]) => (
+        <p key={label} className="m-0"><span className="text-ink-secondary">{label}: </span>{String(value)}</p>
+      ))}
+      <p className="m-0 text-ink-secondary">
+        {confidence && `Confidence: ${confidence} · `}
+        {source && <><a href={source} target="_blank" rel="noreferrer" className="-my-3 inline-block py-3 text-ink-secondary">source</a>{' · '}</>}
+        {caution}
+      </p>
+      {onApply && <Button className="w-full" onClick={onApply} disabled={disabled}>{applyLabel}</Button>}
+      {appliedText && <ActionFeedback>{appliedText}</ActionFeedback>}
     </div>
   );
 }

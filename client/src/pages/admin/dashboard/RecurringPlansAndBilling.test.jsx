@@ -47,7 +47,6 @@ describe("RecurringPlansToggleCard", () => {
         recurringPlansBridge={recurringPlansBridge}
         mrrTrend={mrrTrend}
         mrrBridge={mrrBridge}
-        kpis={{ momentum: { mrr: { net: 50, new: 50, churned: 0 } } }}
         pending={{}}
         onRetry={vi.fn()}
       />,
@@ -57,6 +56,8 @@ describe("RecurringPlansToggleCard", () => {
     expect(screen.getByText("Recurring plans movement")).toBeInTheDocument();
     expect(screen.getByText(/249 active plans/)).toBeInTheDocument();
     expect(screen.getByText(/distinct from snapshot-exact monthly-dues MRR/)).toBeInTheDocument();
+    // The sentence under the chart counts the same plans as the movement card beside it.
+    expect(screen.getByText(/\$300 new recurring revenue vs \$80 lost this month — net \+\$220\./)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Monthly dues (MRR)" }));
     expect(screen.getByText("MRR trend")).toBeInTheDocument();
@@ -65,7 +66,7 @@ describe("RecurringPlansToggleCard", () => {
 });
 
 describe("BillingHealthPanel", () => {
-  it("renders both All recurring plans and Monthly dues coverage bars plus attention badges and billing recovery link", () => {
+  it("shows coverage for all recurring plans and for monthly dues, what needs attention, and the recovery link", () => {
     render(
       <MemoryRouter>
         <BillingHealthPanel
@@ -89,10 +90,12 @@ describe("BillingHealthPanel", () => {
 
     expect(screen.getByText("All recurring plans autopay")).toBeInTheDocument();
     expect(screen.getByText("Monthly dues autopay (MRR lane)")).toBeInTheDocument();
-    expect(screen.getByText("249 recurring plans")).toBeInTheDocument();
-    expect(screen.getByText("14 billable")).toBeInTheDocument();
-    expect(screen.getByText("No card")).toBeInTheDocument();
+    expect(screen.getByText("175 of 249 · 70%")).toBeInTheDocument();
+    expect(screen.getByText("10 of 14 · 71%")).toBeInTheDocument();
+    expect(screen.getByText("No card").parentElement).toHaveTextContent("No card3");
     expect(screen.getByText("Cards expiring (60d)")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Open billing recovery/ })).toHaveAttribute("href", "/admin/billing-recovery");
+    expect(screen.queryByText("Escalated")).not.toBeInTheDocument();
+    expect(screen.queryByText("Healthy")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open billing recovery/ })).toHaveAttribute("href", "/admin/billing-recovery?tab=at-risk");
   });
 });

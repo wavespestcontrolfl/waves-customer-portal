@@ -52,6 +52,7 @@ describe('weekly timecard sign-off card', () => {
     expect(await screen.findByText('Sign Last Week\'s Timecard')).toBeInTheDocument();
     expect(screen.getByText('40.0h')).toBeInTheDocument();
     expect(screen.getByText('paid')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: /Type your full name/ })).toBeInTheDocument();
     expect(screen.getByText('Unpaid lunch')).toBeInTheDocument();
     expect(screen.getByText('2.0h')).toBeInTheDocument();
     expect(screen.queryByText('42.0h')).not.toBeInTheDocument();

@@ -89,6 +89,11 @@ function dispatchDayHref(date) {
   return `/admin/dispatch?tab=schedule&date=${encodeURIComponent(date)}`;
 }
 
+// The same day with this visit's sheet open (DispatchPageV2 reads ?appointment=).
+function dispatchVisitHref(date, visitId) {
+  return `${dispatchDayHref(date)}&appointment=${encodeURIComponent(visitId)}`;
+}
+
 function employee(row, role = 'technician') {
   const id = row.technician_id || row.assigned_to || row.created_by_technician_id || null;
   const name = row.tech_name || row.assigned_name || row.created_by_name || null;
@@ -481,7 +486,7 @@ async function loadUnbilledCompletedVisits() {
         serviceType: row.service_type || 'Scheduled service',
         scheduledDate: row.scheduled_date || null,
         estimatedPrice: Number(row.price || 0),
-        href: row.scheduled_date ? dispatchDayHref(row.scheduled_date) : '/admin/billing-recovery',
+        href: row.scheduled_date ? dispatchVisitHref(row.scheduled_date, id) : '/admin/billing-recovery',
       });
     }
     return { items, error: null };
@@ -587,7 +592,7 @@ async function getStaleVisits(now = new Date(), { limit = STALE_VISIT_LIST_LIMIT
       summary: `${name} · ${row.service_type || 'Scheduled service'} still ${row.status} ${daysOverdue} day${daysOverdue === 1 ? '' : 's'} past its date.`,
       sourceRecordType: 'job',
       sourceRecordId: row.id,
-      href: dispatchDayHref(scheduledDate),
+      href: dispatchVisitHref(scheduledDate, row.id),
       customer: { id: row.customer_id, name, href: customerHref(row.customer_id) },
       employee: null,
       occurredAt: scheduledDate,

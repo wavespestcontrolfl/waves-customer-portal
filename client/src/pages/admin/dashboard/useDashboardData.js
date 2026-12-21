@@ -81,11 +81,12 @@ const REQUIRED_SHAPE = {
 const DASHBOARD_REFRESH_MS = 60000;
 
 function readSeededDashboardRecord(key, path) {
+  const cacheContext = getAdminReadCacheContext();
   const hit = readAdminCache(path, { maxAgeMs: DASHBOARD_REFRESH_MS });
   if (!hit || !hit.value || hit.value.error || (REQUIRED_SHAPE[key] && !REQUIRED_SHAPE[key](hit.value))) {
     return null;
   }
-  return { path, value: hit.value, pending: true, error: null, updatedAt: hit.cachedAt };
+  return { path, value: hit.value, pending: true, error: null, updatedAt: hit.cachedAt, cacheVersion: cacheContext.version };
 }
 
 function readSeededDashboardRecords(requests) {
@@ -116,9 +117,9 @@ function clearCachedDashboardOnAuthError(key, path, error) {
   }
 }
 
-async function fetchValidatedDashboardFeed(key, path, signal) {
+async function fetchValidatedDashboardFeed(key, path, signal, cache) {
   const cacheContext = getAdminReadCacheContext();
-  const value = await fetchDashboard(path, signal);
+  const value = await fetchDashboard(path, signal, cache);
   // An error-shaped or malformed payload is unavailable (REQUIRED_SHAPE).
   if (!value || value.error || (REQUIRED_SHAPE[key] && !REQUIRED_SHAPE[key](value))) {
     deleteAdminCacheEntry(path);
@@ -132,10 +133,10 @@ async function fetchValidatedDashboardFeed(key, path, signal) {
       now,
     });
   }
-  return { value, now };
+  return { value, now, cacheVersion: cacheContext.version };
 }
 
-async function fetchDashboard(path, signal) {
+async function fetchDashboard(path, signal, cache) {
   const controller = new AbortController();
   let timeout;
   let cancel;
@@ -151,7 +152,7 @@ async function fetchDashboard(path, signal) {
     }, 15000);
   });
   try {
-    return await Promise.race([adminFetch(path, { signal: controller.signal }), deadline]);
+    return await Promise.race([adminFetch(path, { signal: controller.signal, cache }), deadline]);
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener("abort", cancel);
@@ -164,8 +165,9 @@ export default function useDashboardData(section, periodQS) {
     .map(([key, path, , periodDriven]) => [key, periodDriven ? `${path}?${periodQS}` : path, !!periodDriven]),
   [section, periodQS]);
   const [records, setRecords] = useState(() => readSeededDashboardRecords(requests));
-  const [revision, setRevision] = useState(0);
-  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  // Each new object starts a cycle. "Try again" reads past the server's one-minute answer cache: it can hold the part that failed.
+  const [revision, setRevision] = useState({ cache: "default" });
+  const refresh = useCallback(() => setRevision({ cache: "reload" }), []);
   const running = useRef(false);
   const recordsRef = useRef(records);
   const previousCycle = useRef(null);
@@ -177,8 +179,10 @@ export default function useDashboardData(section, periodQS) {
       && prior.periodQS !== periodQS;
     const sectionOnly = prior && prior.section !== section && prior.revision === revision
       && prior.periodQS === periodQS;
+    const cache = prior?.revision === revision ? "default" : revision.cache; // one fresh read per press
     previousCycle.current = { section, periodQS, revision };
     const sectionCacheCutoff = Date.now() - DASHBOARD_REFRESH_MS;
+    const currentCacheVersion = getAdminReadCacheContext().version;
     const unfinishedFixed = periodOnly ? requests.filter(([key, path, periodDriven]) => !periodDriven
       && (recordsRef.current[key]?.path !== path || recordsRef.current[key]?.pending)) : [];
     const cycleRequests = periodOnly ? [
@@ -188,7 +192,7 @@ export default function useDashboardData(section, periodQS) {
     ] : sectionOnly ? requests.filter(([key, path]) => {
       const record = recordsRef.current[key];
       return record?.path !== path || record.pending || record.error || record.updatedAt == null
-        || record.updatedAt <= sectionCacheCutoff;
+        || record.updatedAt <= sectionCacheCutoff || record.cacheVersion !== currentCacheVersion;
     }) : requests;
     const controller = new AbortController();
     const { signal } = controller;
@@ -199,10 +203,10 @@ export default function useDashboardData(section, periodQS) {
       while (!signal.aborted && nextIndex < cycleRequests.length) {
         const [key, path] = cycleRequests[nextIndex++];
         try {
-          const { value, now } = await fetchValidatedDashboardFeed(key, path, signal);
+          const { value, now, cacheVersion } = await fetchValidatedDashboardFeed(key, path, signal, cache);
           if (signal.aborted) return;
           setRecords((previous) => ({ ...previous,
-            [key]: { path, value, pending: false, error: null, updatedAt: now },
+            [key]: { path, value, pending: false, error: null, updatedAt: now, cacheVersion },
           }));
         } catch (error) {
           if (signal.aborted) return;
@@ -219,7 +223,7 @@ export default function useDashboardData(section, periodQS) {
   }, [requests, revision, section, periodQS]);
 
   useVisiblePageRefresh(() => {
-    if (!running.current) refresh();
+    if (!running.current) setRevision({ cache: "default" });
   }, { intervalMs: DASHBOARD_REFRESH_MS });
 
   const values = {};

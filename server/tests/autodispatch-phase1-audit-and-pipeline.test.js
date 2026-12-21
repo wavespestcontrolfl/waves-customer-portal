@@ -1221,8 +1221,10 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(multiStartGrouped).toHaveLength(2);
       expect(nightlyAuditEmail._private.dedupeOverlaps(multiStartGrouped)).toHaveLength(1);
 
-      // Earlier heavy job pushing a later shared hour past arrival margin prevents shared approval
-      const lateFullDay = findScheduledOverlaps([
+      // Bad Pair vs Day Runs Late split (owner 2026-12-19): an earlier heavy job
+      // makes the day run late (caught by findProjectedLateStops), NOT a false
+      // double-booking on a clean nearby (<= 4.0 mi) 11 AM pair.
+      const lateFullDayStops = [
         {
           id: 'fd-0', scheduled_date: '2026-12-26', technician_id: 't1', customer_id: 'c0', property_id: 'p0', visit_id: null, route_order: 1,
           status: 'confirmed', window_start: '08:00:00', window_end: '11:00:00', estimated_duration_minutes: 180,
@@ -1238,9 +1240,12 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
           status: 'confirmed', window_start: '11:00:00', window_end: '12:00:00', estimated_duration_minutes: 45,
           service_type: 'Quarterly Pest Control Service', lat: 27.56, lng: -82.56, customer_name: 'Riley Chen',
         },
-      ]);
+      ];
+      const lateFullDay = findScheduledOverlaps(lateFullDayStops);
       expect(lateFullDay).toHaveLength(1);
-      expect(nightlyAuditEmail.isApprovedSharedOverlap(lateFullDay[0])).toBe(false);
+      expect(nightlyAuditEmail.isApprovedSharedOverlap(lateFullDay[0])).toBe(true);
+      const { findProjectedLateStops } = require('../services/scheduling/shared-arrival-windows');
+      expect(findProjectedLateStops(lateFullDayStops, { origin: { lat: 27.1, lng: -82.4 }, departureMin: 8 * 60 }).length).toBeGreaterThan(0);
 
       // Same premise co-visit whose combined work >60m + 1 other stop -> NOT approved shared (exclusive!)
       const longCoVisitHour = findScheduledOverlaps([
@@ -2331,8 +2336,8 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       }
       expect(Date.now() - tHuge).toBeLessThan(500);
 
-      // Out-of-order route (afternoon conflict ordered BEFORE two 9 AM stops) must NOT approve late morning arrivals
-      const lateMorningBehindAfternoon = findScheduledOverlaps([
+      // Out-of-order route: real 14:00-15:15 vs 15:00 conflict stays flagged as Bad Pair, while nearby 9 AM pair clears Bad Pair and late arrivals surface in findProjectedLateStops
+      const lateMorningStops = [
         {
           id: 'lm-14', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c3', property_id: 'prop-3',
           route_order: 1, visit_id: null, status: 'confirmed', window_start: '14:00:00', window_end: '15:15:00', estimated_duration_minutes: 75,
@@ -2353,8 +2358,11 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
           route_order: 4, visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 30,
           lat: 27.405, lng: -82.505, customer_name: 'Riley Chen',
         },
-      ]);
-      expect(lateMorningBehindAfternoon.find((r) => r.id_a === 'lm-9a' && r.id_b === 'lm-9b')?.physical_hour_ok).toBe(false);
+      ];
+      const lateMorningBehindAfternoon = findScheduledOverlaps(lateMorningStops);
+      expect(lateMorningBehindAfternoon.find((r) => r.id_a === 'lm-14' && r.id_b === 'lm-15')?.physical_hour_ok).toBe(false);
+      expect(lateMorningBehindAfternoon.find((r) => r.id_a === 'lm-9a' && r.id_b === 'lm-9b')?.physical_hour_ok).toBe(true);
+      expect(findProjectedLateStops(lateMorningStops, { origin: { lat: 27.400, lng: -82.500 }, departureMin: 8 * 60 }).length).toBeGreaterThan(0);
 
       // Two distinct properties sharing an address/coords stay unapproved even when an unrelated afternoon conflict triggers fallback
       const sameAddrDiffPropWithAfternoon = findScheduledOverlaps([
@@ -2381,8 +2389,8 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       ]);
       expect(sameAddrDiffPropWithAfternoon.find((r) => r.id_a === 'sadp-1' && r.id_b === 'sadp-2')?.physical_hour_ok).toBe(false);
 
-      // Fallback rejects a 9 AM pair that causes later stops (even after a later occupancy conflict) to miss arrival margin
-      const lateAfterConflict = findScheduledOverlaps([
+      // Bad Pair vs Day Runs Late split: real 10:00-11:15 vs 11:00 conflict stays Bad Pair, nearby 9 AM pair clears Bad Pair, and downstream lateness surfaces in findProjectedLateStops
+      const lateAfterConflictStops = [
         {
           id: 'lac-9a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-1',
           route_order: 1, visit_id: null, status: 'confirmed', window_start: '09:00:00', window_end: '10:00:00', estimated_duration_minutes: 60,
@@ -2408,8 +2416,10 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
           route_order: 5, visit_id: null, status: 'confirmed', window_start: '12:00:00', window_end: '13:00:00', estimated_duration_minutes: 60,
           lat: 27.440, lng: -82.540, customer_name: 'Morgan Shaw',
         },
-      ]);
-      expect(lateAfterConflict.find((r) => r.id_a === 'lac-9a' && r.id_b === 'lac-9b')?.physical_hour_ok).toBe(false);
+      ];
+      const lateAfterConflict = findScheduledOverlaps(lateAfterConflictStops);
+      expect(lateAfterConflict.find((r) => r.id_a === 'lac-10' && r.id_b === 'lac-11')?.physical_hour_ok).toBe(false);
+      expect(lateAfterConflict.find((r) => r.id_a === 'lac-9a' && r.id_b === 'lac-9b')?.physical_hour_ok).toBe(true);
 
       // 09:00:30-10:00:00 (59.5m) with 30m estimate ends cleanly at 10:00:00 (no false 10 AM overlap and does not block 10 AM sharing)
       const subMinStartNoSpill = findScheduledOverlaps([
@@ -2531,7 +2541,7 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
       expect(sharedWithHugeLater[0].physical_hour_ok).toBe(false);
       expect(Date.now() - tSharedHuge).toBeLessThan(500);
 
-      // Two distinct properties sharing coords at 9 AM (2x 60m -> 11 AM) keep an infeasible 10 AM shared pair rejected (in-memory & DB)
+      // Two distinct properties at 9 AM flag 9 AM as Bad Pair, while a clean nearby 10 AM pair stays isolated (owner 2026-12-19)
       const splitCoordsInfeasible10 = [
         {
           id: 'sci-9a', scheduled_date: '2026-12-31', technician_id: 't1', tech: 'TechA', customer_id: 'c1', property_id: 'prop-A',
@@ -2554,12 +2564,15 @@ describe("5. Audit overlap duration detection and co-visit deduplication", () =>
           lat: 27.420, lng: -82.520, customer_name: 'Jordan Park',
         },
       ];
-      expect(findScheduledOverlaps(splitCoordsInfeasible10).find((r) => r.id_a === 'sci-10a' && r.id_b === 'sci-10b')?.physical_hour_ok).toBe(false);
+      const sciRes = findScheduledOverlaps(splitCoordsInfeasible10);
+      expect(sciRes.find((r) => r.id_a === 'sci-9a' && r.id_b === 'sci-9b')?.physical_hour_ok).toBe(false);
+      expect(sciRes.find((r) => r.id_a === 'sci-10a' && r.id_b === 'sci-10b')?.physical_hour_ok).toBe(false);
       const loadSpySci = jest.spyOn(sharedWindows, 'loadTechDayForSharedCheck').mockResolvedValue({
         stops: splitCoordsInfeasible10, origin: { lat: 27.400, lng: -82.500 }, departureMin: 540, blockedIntervals: [],
       });
       try {
         const dbSci = await verifyDbSharedOverlapCandidates({}, findScheduledOverlaps(splitCoordsInfeasible10, { deferRouteCheck: true }));
+        expect(dbSci.find((r) => r.id_a === 'sci-9a' && r.id_b === 'sci-9b')?.physical_hour_ok).toBe(false);
         expect(dbSci.find((r) => r.id_a === 'sci-10a' && r.id_b === 'sci-10b')?.physical_hour_ok).toBe(false);
       } finally {
         loadSpySci.mockRestore();

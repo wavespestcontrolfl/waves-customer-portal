@@ -35,4 +35,21 @@ describe('InlineTechPicker assignment outcome', () => {
     expect(onAssigned).toHaveBeenCalledWith('t1');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
+
+  it('ignores scroll dismissal while a reassignment PUT is pending so a failure stays visible', async () => {
+    let resolveFetch;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { resolveFetch = resolve; })));
+    const onClose = vi.fn();
+    render(<InlineTechPicker serviceId="svc-1" currentTechId={null} technicians={TECHS} onAssigned={vi.fn()} onClose={onClose} anchorRect={null} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Tech One' }));
+    fireEvent.scroll(window);
+    expect(onClose).not.toHaveBeenCalled();
+
+    resolveFetch(new Response(JSON.stringify({ error: 'nope' }), { status: 500, headers: { 'Content-Type': 'application/json' } }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.scroll(window);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

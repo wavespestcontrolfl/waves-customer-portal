@@ -44,10 +44,13 @@ on exercising real customer records or payment flows with live credentials.
    save equivalent artifacts at both widths.
 3. Read the screenshots with vision and check, explicitly:
    - Does the rendered result match what the task asked for?
-   - Admin pages: monochrome V2 rules — `components/ui` primitives, zinc
-     ramp, `border-hairline`; red (`alert-fg`) ONLY for genuine alerts;
-     14px minimum readable text; no customer-brand styling inside
-     `/admin/*`.
+   - Admin pages: check the [current admin contract](../../../docs/design/admin-ui-consistency-contract.md) at 390 × 844 first, then desktop, in light and dark. Use synthetic data.
+     - Check one visible title, no introductory copy and a full-width create action above the phone tabs. Switch sections and confirm the correct action appears once.
+     - Check [sliders](../../../docs/design/admin-ui-consistency-contract.md#sliders) with short and long labels. Main rows fill the phone width (16px, 3px active underline). Center short subrows (14px, 2px underline). No icons, picker or More menu. Swipe each overflow row to both ends independently. Check deep links, focus, resize and page width.
+     - Check one full-width action, two equal actions and three or more in one swipe row. Inspect yellow/navy hover and pressed contrast, quiet exits, confirmations and the fully visible safety, payment and answer grids.
+     - Check magnifier-only empty search and an accessible name. Confirm any Filters disclosure preserves the query through clear. Verify yellow mic and light blue recording state with simulated input where applicable.
+     - Check Roboto, 14px readable text and card corners, 16px inputs and 44px phone targets. Inspect dark overlays and SVGs, bottom clearance, field contrast and 48px field targets. Keep customer Liquid Glass out of admin.
+
    - Customer surfaces: warm tone per
      `docs/design/waves-customer-facing-design-brief.md` — do NOT apply the
      admin spec.

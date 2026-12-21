@@ -11,17 +11,10 @@ import usePayrollAvailable from "../../hooks/usePayrollAvailable";
 import TechPayStubs from "../../components/payroll/TechPayStubs";
 import useTechPayStubs from "../../hooks/useTechPayStubs";
 import {
-  BarChart3,
-  CheckCircle2,
-  Clock,
-  Receipt,
-  FileText,
-  LayoutDashboard,
-  List,
   Users,
-  Wallet,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { AdminMobileAction, AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
 import "./TimeTrackingPage.css";
 import { D, isErrorToastText, readStaffProfile } from "./staff/staffShared";
 import { DashboardTab } from "./staff/DashboardTab";
@@ -33,41 +26,38 @@ import { DocumentsTab } from "./staff/DocumentsTab";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
 
 const STAFF_SECTIONS = [
-  { key: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
-  { key: "timesheet", label: "Timesheet", Icon: Clock },
-  { key: "approvals", label: "Approvals", Icon: CheckCircle2 },
-  { key: "entries", label: "Entries", Icon: List },
-  { key: "analytics", label: "Analytics", Icon: BarChart3 },
-  { key: "team", label: "Roster", Icon: Users },
-  { key: "documents", label: "Documents", Icon: FileText },
-  { key: "protocol-audit", label: "Protocol audit", Icon: CheckCircle2 },
-  { key: "payroll", label: "Payroll", Icon: Wallet },
-  { key: "pay-stubs", label: "Pay stubs", Icon: Receipt },
-  { key: "scoreboard", label: "Scoreboard", Icon: BarChart3 },
-  { key: "scoreboard-preview", label: "Scoreboard preview", Icon: BarChart3 },
+  { key: "dashboard", label: "Dashboard" },
+  { key: "timesheet", label: "Timesheet" },
+  { key: "approvals", label: "Approvals" },
+  { key: "entries", label: "Entries" },
+  { key: "analytics", label: "Analytics" },
+  { key: "team", label: "Roster" },
+  { key: "documents", label: "Documents" },
+  { key: "protocol-audit", label: "Protocol audit" },
+  { key: "payroll", label: "Payroll" },
+  { key: "pay-stubs", label: "Pay stubs" },
+  { key: "scoreboard", label: "Scoreboard" },
+  { key: "scoreboard-preview", label: "Scoreboard preview" },
 ];
 
 // Grouped by operational responsibility so Staff never nests "Team > Staff > Team > Team"
 // and Pay / Rewards tabs live together instead of being split across Time and Team.
 // Every existing ?tab= leaf key stays identical for deep links and bookmarks.
 const TIMETRACKING_TAB_GROUPS = [
-  { key: "dashboard", label: "Dashboard", Icon: LayoutDashboard, tabs: ["dashboard"] },
+  { key: "dashboard", label: "Dashboard", tabs: ["dashboard"] },
   {
     key: "time",
     label: "Time",
-    Icon: Clock,
     tabs: ["timesheet", "entries", "approvals", "analytics"],
   },
   {
     key: "roster",
     label: "Roster & Docs",
-    Icon: Users,
     tabs: ["team", "documents"],
   },
   {
     key: "pay-rewards",
     label: "Pay & Rewards",
-    Icon: Wallet,
     tabs: ["payroll", "pay-stubs", "protocol-audit", "scoreboard", "scoreboard-preview"],
   },
 ];
@@ -117,30 +107,50 @@ const AVAILABILITY_WORDS = {
 
 const LEGACY_TABS = new Set(["dashboard", "timesheet", "approvals", "entries", "analytics", "team"]);
 
-function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showToast }) {
+function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showToast, mobileActionTarget }) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [openUploadOnMount, setOpenUploadOnMount] = useState(false);
+  const openLegacyForUpload = () => {
+    setDetailsOpen(true);
+    setOpenUploadOnMount(true);
+    onOpenLegacyDocs();
+  };
   if (available === null) {
     return <p role="status" style={{ color: D.muted }}>Checking document library…</p>;
   }
   if (!available) {
     return (
       <div className="staff-legacy">
-        <DocumentsTab showToast={showToast} />
+        <DocumentsTab showToast={showToast} mobileActionTarget={mobileActionTarget} />
       </div>
     );
   }
   return (
     <>
+      {!legacyDocsOpened && (
+        <AdminMobileAction target={mobileActionTarget} label="Upload Document" onClick={openLegacyForUpload} />
+      )}
       <StaffDocumentLibrary manage />
       <details
+        open={detailsOpen}
         style={{ marginTop: 24 }}
-        onToggle={(e) => { if (e.currentTarget.open) onOpenLegacyDocs(); }}
+        onToggle={(e) => {
+          const isOpen = e.currentTarget.open;
+          setDetailsOpen(isOpen);
+          if (isOpen) onOpenLegacyDocs();
+        }}
       >
         <summary style={{ fontSize: 16, fontWeight: 700, padding: "16px 0", cursor: "pointer" }}>
           Uploaded files and historical attachments
         </summary>
         {legacyDocsOpened && (
           <div className="staff-legacy">
-            <DocumentsTab showToast={showToast} />
+            <DocumentsTab
+              showToast={showToast}
+              mobileActionTarget={mobileActionTarget}
+              initialShowUpload={openUploadOnMount}
+              onRevealUpload={() => setDetailsOpen(true)}
+            />
           </div>
         )}
       </details>
@@ -148,13 +158,13 @@ function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showT
   );
 }
 
-function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, weekStartParam, setTab }) {
+function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, weekStartParam, setTab, mobileActionTarget }) {
   return (
     <div className="staff-legacy">
       {tab === "dashboard" && <DashboardTab showToast={showToast} />}
       {tab === "timesheet" && <TimesheetTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} />}
       {tab === "approvals" && <ApprovalsTab showToast={showToast} weekStartParam={weekStartParam} />}
-      {tab === "entries" && <EntriesTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} />}
+      {tab === "entries" && <EntriesTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} mobileActionTarget={mobileActionTarget} />}
       {tab === "analytics" && <AnalyticsTab />}
       {tab === "team" && (
         <TeamTab
@@ -162,6 +172,7 @@ function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, weekS
           staffProfile={staffProfile}
           payrollAvailable={payrollGateOpen}
           onOpenPayroll={() => setTab("payroll")}
+          mobileActionTarget={mobileActionTarget}
         />
       )}
     </div>
@@ -203,10 +214,7 @@ function StaffToast({ toast }) {
 
 export default function TimeTrackingPage() {
   const outletContext = useOutletContext();
-  const staffProfile = useMemo(
-    () => outletContext?.user || readStaffProfile(),
-    [outletContext?.user],
-  );
+  const staffProfile = useMemo(() => outletContext?.user || readStaffProfile(), [outletContext?.user]);
   const staffRole = staffProfile?.role || null;
   const controlledDocumentsAvailable = useStaffDocumentsAvailable();
   const payrollAvailable = usePayrollAvailable(staffRole === "admin");
@@ -230,9 +238,7 @@ export default function TimeTrackingPage() {
     if (value !== "documents") { next.delete("document"); next.delete("version"); }
     setSearchParams(next);
   };
-  const activeGroup =
-    TIMETRACKING_TAB_GROUPS.find((g) => g.tabs.includes(tab ?? rawTab)) ||
-    TIMETRACKING_TAB_GROUPS[0];
+  const activeGroup = TIMETRACKING_TAB_GROUPS.find((g) => g.tabs.includes(tab ?? rawTab)) || TIMETRACKING_TAB_GROUPS[0];
   useRenderedTabBeacon("/admin/timetracking", tab, [searchParams]);
   const [toast, setToast] = useState(null);
   const [legacyDocsOpened, setLegacyDocsOpened] = useState(false);
@@ -252,14 +258,15 @@ export default function TimeTrackingPage() {
   useEffect(() => () => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
   }, []);
-
+  const [mobileActionSlot, setMobileActionSlot] = useState(null);
   const groupSections = TIMETRACKING_TAB_GROUPS
     .filter((g) => visibleLeaves(g).length > 0)
-    .map((g) => ({ key: g.key, label: g.label, Icon: g.Icon }));
+    .map((g) => ({ key: g.key, label: g.label }));
   const secondaryLeaves = visibleLeaves(activeGroup);
 
   return (
     <div className="staff-foundation mx-auto max-w-[1500px]">
+      <AdminMobileActionSlot slotRef={setMobileActionSlot} />
       <AdminCommandHeader
         title="Staff"
         icon={Users}
@@ -284,6 +291,7 @@ export default function TimeTrackingPage() {
           payrollGateOpen={payrollGateOpen}
           weekStartParam={searchParams.get("weekStart")}
           setTab={setTab}
+          mobileActionTarget={mobileActionSlot}
         />
       )}
       {tab === "documents" && (
@@ -292,6 +300,7 @@ export default function TimeTrackingPage() {
           legacyDocsOpened={legacyDocsOpened}
           onOpenLegacyDocs={() => setLegacyDocsOpened(true)}
           showToast={showToast}
+          mobileActionTarget={mobileActionSlot}
         />
       )}
       {tab === "protocol-audit" && <ProtocolAudit />}
@@ -299,7 +308,7 @@ export default function TimeTrackingPage() {
       {tab === "payroll" && <PayrollSettings />}
       {tab === "pay-stubs" && <TechPayStubs stubs={payStubs} />}
       {tab === "scoreboard" && <Scoreboard />}
-      {tab === null && <p role="status" style={{ color: "#71717A" }}>{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
+      {tab === null && <p role="status" style={{ color: D.muted }}>{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
       <StaffToast toast={toast} />
     </div>
   );

@@ -98,7 +98,7 @@ const ROUTE_WORD_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // route table by the drift test in admin-usage-routes.test.js, which parses
 // App.jsx — when you add an admin route, that test tells you to add it here.
 const KNOWN_PAGE_KEYS = new Set([
-  'accounting', 'ads', 'agent-decisions', 'agent-estimate', 'agents', 'auto-dispatch',
+  'accounting', 'ads', 'agent-decisions', 'agent-estimate', 'agents', 'alerts', 'auto-dispatch',
   'banking', 'bid-desk', 'bid-kit', 'bids', 'billing-recovery', 'blog', 'call-recordings', 'communications',
   'compliance', 'content-engine', 'content-registry', 'contracts',
   'credentials', 'customers', 'dashboard', 'data-hygiene', 'design-system',
@@ -127,7 +127,7 @@ const KNOWN_SUBPAGE_WORDS = new Set([
   'new', 'import', 'map', 'directory', 'kanban', 'search', 'settings',
   'duplicates', 'pest-pressure', 'proposal', 'flags',
   // /admin/today field workspace subpages (Codex #5573 r11).
-  'tools', 'more', 'estimate', 'protocols', 'documents', 'pay-growth', 'lawn-diagnostic', 'social-post',
+  'tools', 'more', 'estimate', 'protocols', 'reference', 'documents', 'pay-growth', 'lawn-diagnostic', 'social-post',
 ]);
 
 /** '/admin/customers/8f14…e9b1/notes' → '/admin/customers/:id/notes'.

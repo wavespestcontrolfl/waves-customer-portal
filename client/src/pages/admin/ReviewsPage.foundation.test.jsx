@@ -88,7 +88,7 @@ describe("Reviews workspace foundation", () => {
     if (reply.value !== "Thanks, Taylor!") fireEvent.change(reply, { target: { value: "Thanks, Taylor!" } });
     expect(reply).toHaveValue("Thanks, Taylor!");
 
-    const searchBox = screen.getByPlaceholderText("Search reviews...");
+    const searchBox = screen.getByRole("searchbox", { name: "Search reviews" });
     searchBox.focus();
     fireEvent.change(searchBox, { target: { value: "T" } });
     await waitFor(() =>
@@ -123,9 +123,7 @@ describe("Reviews workspace foundation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Outreach" }));
     expect(screen.getByText("Velocity workspace")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Requests" })).toHaveClass(
-      "bg-zinc-900",
-    );
+    expect(screen.getByRole("button", { name: "Requests", current: "page" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
     await waitFor(() =>
@@ -750,7 +748,7 @@ describe("Reviews workspace foundation", () => {
 
       // Background/search refresh returns a different draftReply & reviewToken: manual edit stays intact!
       draftVersion = "Updated server draft v2";
-      const searchInput = screen.getByPlaceholderText("Search reviews...");
+      const searchInput = screen.getByRole("searchbox", { name: "Search reviews" });
       fireEvent.change(searchInput, { target: { value: "  Avery  " } });
       await waitFor(() => expect(urls.some((u) => u.includes("search=Avery"))).toBe(true));
       // Deep-link pin was cleared when search changed.
@@ -815,7 +813,7 @@ describe("Reviews workspace foundation", () => {
       replyVersion = "Concurrent operator reply";
       draftVersion = "Draft v2";
       reviewTokenVersion = "review-tok-v2";
-      fireEvent.change(screen.getByPlaceholderText("Search reviews..."), { target: { value: "Jordan" } });
+      fireEvent.change(screen.getByRole("searchbox", { name: "Search reviews" }), { target: { value: "Jordan" } });
       await waitFor(() => expect(urls.some((u) => u.includes("search=Jordan"))).toBe(true));
 
       // Editor keeps the unsaved text AND submits the original seeded conflict tokens.
@@ -832,4 +830,21 @@ describe("Reviews workspace foundation", () => {
       window.history.pushState({}, "", "/");
     }
   });
+});
+
+it("keeps the phone search while clearing the default Needs Reply and other review filters", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("fetch", vi.fn(async () => response({ reviews: [], locations: [], stats: { totalReviews: 0 } })));
+  render(<ReviewsPage />);
+  const search = await screen.findByRole("searchbox", { name: "Search reviews" });
+  const toggle = screen.getByRole("button", { name: /^Filters/ });
+  expect(toggle).toHaveTextContent("1");
+  fireEvent.change(search, { target: { value: "Taylor" } });
+  fireEvent.click(toggle);
+  fireEvent.change(screen.getByRole("combobox", { name: "Rating" }), { target: { value: "5" } });
+  expect(toggle).toHaveTextContent("2");
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(search).toHaveValue("Taylor");
+  expect(screen.getByRole("combobox", { name: "Rating" })).toHaveValue("all");
+  expect(screen.getByRole("combobox", { name: "Reply status" })).toHaveValue("all");
 });

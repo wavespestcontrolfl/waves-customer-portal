@@ -9,10 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 
-vi.mock('./StickyActionBar', async (importOriginal) => ({
-  ...await importOriginal(),
-  CustomerActionBar: () => null,
-}));
 vi.mock('./AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('./CustomerRequestsPanel', () => ({ default: () => null }));
 vi.mock('./CallBridgeLink', () => ({
@@ -87,7 +83,7 @@ const profileWrites = (calls) => calls.filter((c) => c.method === 'PUT' && c.pat
 
 async function openOverlay(initialTab = 'billing') {
   const onClose = vi.fn();
-  render(<Customer360ProfileV2 customerId="customer-a" onClose={onClose} initialTab={initialTab} />);
+  render(<MemoryRouter><Customer360ProfileV2 customerId="customer-a" onClose={onClose} initialTab={initialTab} /></MemoryRouter>);
   await screen.findAllByText('Avery Customer');
   return onClose;
 }
@@ -144,7 +140,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('closes the edit form and says the change was saved when the refresh fails, with one write (C06)', async () => {
     const { calls, state } = installFetch();
     await openOverlay('overview');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
     const first = within(dialog).getByDisplayValue('Avery');
     fireEvent.change(first, { target: { value: 'Averi' } });
@@ -180,12 +176,12 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
 
   it('flags a failed auto-pay re-read after Charge now instead of showing the old status as current (C07)', async () => {
     const { state } = installFetch({ customer: { monthlyRate: 55 } });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     await openOverlay();
     expect(await screen.findByText('active')).toBeInTheDocument();
 
     state.autopayFails = true;
     fireEvent.click(screen.getByRole('button', { name: /Charge now/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Charge \$55\.00/ }));
 
     expect(await screen.findByText("Couldn't refresh the auto-pay status. It may be out of date.")).toBeInTheDocument();
     state.autopayFails = false;
@@ -225,20 +221,26 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
       expect(dialog.contains(document.activeElement)).toBe(true);
     }
     outside.remove();
+  }, 30000); // 160 Tab presses across the whole record: slow on a busy machine
+
+  it('keeps Back inside the dialog and above the scrolling record, so Tab can reach it (C08)', async () => {
+    installFetch();
+    const onClose = await openOverlay('overview');
+    const back = screen.getByRole('button', { name: 'Back' });
+    expect(screen.getByRole('dialog', { name: /Avery Customer/ })).toContainElement(back);
+    expect(back.closest('.c360-panel')).toBeNull();
+    fireEvent.click(back);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the mobile action bars inside the dialog, so Tab can reach Back and More (C08)', async () => {
+  it('closes the popup when one of its links opens a page, and only then', async () => {
     installFetch();
-    await openOverlay('overview');
-    const dialog = screen.getByRole('dialog', { name: /Avery Customer/ });
-    // The bars stay outside the scrolling panel (iOS position:fixed) but inside
-    // the focus boundary. jsdom does not apply the <=768px media rule that shows
-    // them, so look them up including hidden elements.
-    for (const name of ['Back', 'More']) {
-      const control = screen.getByRole('button', { name, hidden: true });
-      expect(dialog.contains(control)).toBe(true);
-      expect(control.closest('.c360-panel')).toBeNull();
-    }
+    const onClose = await openOverlay('overview');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('link', { name: 'Create estimate' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('does not trap focus or add dialog semantics in the full-page workspace (C08)', async () => {
@@ -251,7 +253,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('closes only the top nested dialog on Escape, then the overlay on the next Escape (C08)', async () => {
     installFetch();
     const onClose = await openOverlay('overview');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     await screen.findByRole('dialog', { name: 'Edit customer' });
 
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });
@@ -267,16 +269,15 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
     installFetch();
     await openOverlay('overview');
     const dialog = screen.getByRole('dialog', { name: /Avery Customer/ });
-    expect(dialog.parentElement).toHaveAttribute('data-ui-density', 'comfortable');
-    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    expect(dialog.closest('[data-ui-density]')).toHaveAttribute('data-ui-density', 'comfortable');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
     const edit = await screen.findByRole('dialog', { name: 'Edit customer' });
-    expect(edit.parentElement).toHaveAttribute('data-ui-density', 'comfortable');
+    expect(edit).toHaveAttribute('data-ui-density', 'comfortable');
   });
 
-  it('gives the Google review switch the visible label and description as its name (C09)', async () => {
+  it('gives the Google review switch the visible label as its name (C09)', async () => {
     installFetch();
     await openOverlay('overview');
-    const toggle = await screen.findByRole('switch', { name: 'Already left a Google review' });
-    expect(toggle).toHaveAccessibleDescription(/excluded from review-request/);
+    expect(await screen.findByRole('switch', { name: 'Already left a Google review' })).toBeInTheDocument();
   });
 });

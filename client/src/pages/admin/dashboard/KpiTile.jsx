@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Card, CardBody, UiSurface, cn } from "../../../components/ui";
 import {
   EmptyState,
@@ -13,10 +14,6 @@ import { resolveTargetDef } from "./kpi-targets";
 // so. Mirrors capital-allocation's MIN_CONFIDENT_CUSTOMERS small-N fade.
 const MIN_CONFIDENT_N = 5;
 
-export function pct(n) {
-  return n == null ? "—" : `${n}%`;
-}
-
 // Signed display for net-momentum tiles: explicit + on gains, a true minus
 // glyph on losses, bare 0 at flat. Magnitude is formatted by `fmt`.
 export function signed(n, fmt) {
@@ -27,10 +24,10 @@ export function signed(n, fmt) {
 }
 
 // On mobile an odd tile count leaves a dead half-row cell — stretch the last
-// odd tile across both columns instead (owner whitespace feedback). Four
-// columns wait for lg: from md the fixed admin sidebar leaves the pane about
+// odd tile across both columns instead (owner whitespace feedback). One full
+// row waits for lg: from md the fixed admin sidebar leaves the pane about
 // 500px wide, which squeezed four gauge tiles until their captions spilled.
-export function KpiGrid({ children, className = "grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 max-lg:[&>:last-child:nth-child(odd)]:col-span-2" }) {
+export function KpiGrid({ children, className = "grid grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-2 sm:gap-3 max-lg:[&>:last-child:nth-child(odd)]:col-span-2" }) {
   return <div className={className}>{children}</div>;
 }
 
@@ -54,7 +51,7 @@ export function KpiStrip({ loading, error, ready, gridClassName, children }) {
 // an owner-set target for those metrics would silently do nothing. `n` fades
 // a small-sample rate (< 5) and says so, mirroring the capital-allocation
 // small-N treatment.
-export function KpiTile({ label, value, sub, alert, chart, metricKey, metricValue, targets, history, n }) {
+export function KpiTile({ label, value, sub, alert, chart, metricKey, historyKey, metricValue, targets, history, n }) {
   const targetDef = resolveTargetDef(metricKey, targets);
   const lowConfidence = n != null && Number.isFinite(Number(n)) && Number(n) < MIN_CONFIDENT_N;
   // A small-sample rate never paints red/amber/green — noise isn't a verdict
@@ -63,7 +60,7 @@ export function KpiTile({ label, value, sub, alert, chart, metricKey, metricValu
   const tone = lowConfidence ? null : kpiTargetTone(toneValue, targetDef);
   const alertResolved = tone ? tone === "bad" : !lowConfidence && !!alert;
   const warn = tone === "warn";
-  const series = metricKey ? history?.[metricKey] : null;
+  const series = history?.[historyKey ?? metricKey];
   const subText = lowConfidence ? (
     <>
       {sub}
@@ -123,9 +120,9 @@ export function KpiTile({ label, value, sub, alert, chart, metricKey, metricValu
           alertResolved
             ? "text-alert-fg"
             : warn
-              ? "text-amber-600"
+              ? "text-[var(--waves-tint-warn-ink)]"
               : tone === "good"
-                ? "text-emerald-600"
+                ? "text-[var(--waves-tint-success-ink)]"
                 : "text-zinc-900",
         )}
       >

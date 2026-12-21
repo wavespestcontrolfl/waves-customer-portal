@@ -41,6 +41,12 @@ jest.mock('../services/appointment-reminders', () => ({
   checkAndSendReminders: jest.fn(),
   sweepStaleCancellationClaims: jest.fn(),
 }));
+jest.mock('../services/outbound-comms-catcher', () => ({
+  trialActive: jest.fn(() => false),
+  runOutboundCommsCatcher: jest.fn().mockResolvedValue({ outcome: 'clean', checked: 0, issues: 0 }),
+  retireCatcherIfInactive: jest.fn().mockResolvedValue(undefined),
+  collectMondayWeeklyLine: jest.fn().mockResolvedValue(''),
+}));
 jest.mock('../services/call-self-audit', () => ({ runSelfAudit: jest.fn() }));
 jest.mock('../services/annual-prepay-renewals', () => ({ restampUnstampedActiveTerms: jest.fn() }));
 jest.mock('../services/typed-decisions/daily-review-item', () => ({ runDailyReviewItem: jest.fn() }));

@@ -329,12 +329,12 @@ describe('refusals', () => {
     expect(onHandOff).toHaveBeenCalledWith({ service: null, prospect: expect.objectContaining({ firstName: 'Pat', phone: '9415550100', zip: '34205' }) });
   });
 
-  it('502 says the lookup is not available', async () => {
-    reply('POST /price', 502, { error: 'The property lookup is not available right now. Try again, or ask the office.' });
+  it("shows the server's own words when a service did not answer", async () => {
+    reply('POST /price', 503, { error: 'The property lookup is not available right now. Try again, or ask the office.' });
     open();
     pick('Recurring pest control');
     getPrice();
-    expect(await screen.findByText('The property lookup is not available right now. Try again.')).toBeInTheDocument();
+    expect(await screen.findByText('The property lookup is not available right now. Try again, or ask the office.')).toBeInTheDocument();
   });
 
   it('429 daily_limit shows the server message, offers the office hand-off and no retry', async () => {

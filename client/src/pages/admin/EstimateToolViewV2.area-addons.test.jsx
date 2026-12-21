@@ -193,7 +193,7 @@ describe("what a checked row sends", () => {
     fireEvent.click(box("Web Sweep"));
     fireEvent.change(screen.getByLabelText("Visit"), { target: { value: "sameTripAddOn" } });
     await generate();
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(`Estimate calculation failed: ${message}`));
+    expect(await screen.findByText(`Estimate calculation failed: ${message}`)).toBeInTheDocument();
   });
 });
 
@@ -206,7 +206,7 @@ describe("add-on-only quotes need no property data (Codex round 5 P2)", () => {
     await openGroup();
     fireEvent.click(box(name));
     const body = await generate();
-    expect(window.alert).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
     expect(body.selectedServices).toEqual([]);
     expect(body.profile).toMatchObject({ homeSqFt: 0, lotSqFt: 0 });
     expect(body.options.areaAddOns).toEqual([entry]);
@@ -219,7 +219,7 @@ describe("add-on-only quotes need no property data (Codex round 5 P2)", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Pest Control", exact: true }));
     fireEvent.click(box("Web Sweep"));
     fireEvent.click(screen.getByRole("button", { name: /^(Generate Estimate|Regenerate)$/ }));
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith("Enter home sq ft or lot size."));
+    expect(await screen.findByText("Enter home sq ft or lot size.")).toBeInTheDocument();
     expect(calculateBodies()).toHaveLength(0);
   });
 
@@ -229,7 +229,7 @@ describe("add-on-only quotes need no property data (Codex round 5 P2)", () => {
     fireEvent.click(box("Web Sweep"));
     fireEvent.click(box("Web Sweep"));
     fireEvent.click(screen.getByRole("button", { name: /^(Generate Estimate|Regenerate)$/ }));
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith("Enter home sq ft or lot size."));
+    expect(await screen.findByText("Enter home sq ft or lot size.")).toBeInTheDocument();
     expect(calculateBodies()).toHaveLength(0);
   });
 });

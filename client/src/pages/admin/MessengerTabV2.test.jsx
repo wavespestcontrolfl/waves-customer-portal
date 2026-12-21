@@ -105,7 +105,7 @@ describe("Messenger tab", () => {
     expect(adminFetch.mock.calls.filter(([url]) => url === "/admin/messenger/threads").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("disables Send with the reason while a reply is in flight, and sends it only once", async () => {
+  it("keeps the thread on screen while a reply is in flight, and sends it only once", async () => {
     let finish;
     adminFetch.mockImplementation(async (url) => {
       if (url === "/admin/messenger/threads") return { enabled: true, threads, hasMore: false, unanswered: threads.filter((t) => !t.answered).length };
@@ -119,8 +119,10 @@ describe("Messenger tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const busy = await screen.findByRole("button", { name: "Sending…" });
     expect(busy).toBeDisabled();
-    expect(screen.getByText("Sending to Facebook. Wait for it to finish.")).toBeInTheDocument();
     fireEvent.click(busy);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByTestId("messenger-thread-t-late"));
+    expect(within(screen.getByTestId("messenger-detail")).getByText("Pat Synthetic")).toBeInTheDocument();
     finish();
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
     expect(adminFetch.mock.calls.filter(([url]) => url.endsWith("/reply"))).toHaveLength(1);
@@ -176,7 +178,7 @@ describe("Messenger tab", () => {
   it("shows a plain error and keeps the text when Facebook refuses the reply", async () => {
     adminFetch.mockImplementation(async (url) => {
       if (url === "/admin/messenger/threads") return { enabled: true, threads, hasMore: false, unanswered: threads.filter((t) => !t.answered).length };
-      if (url.endsWith("/reply")) throw Object.assign(new Error("send_failed"), { status: 502, details: { error: "send_failed" } });
+      if (url.endsWith("/reply")) throw Object.assign(new Error("send_failed"), { status: 503, details: { error: "send_failed" } });
       if (url.endsWith("/read")) return { updated: 0 };
       return detailFor(open);
     });
@@ -199,7 +201,7 @@ describe("Messenger tab", () => {
     expect(link).toHaveAttribute("target", "_blank");
     expect(screen.queryByLabelText("Reply on Facebook")).not.toBeInTheDocument();
   });
-  it("switching threads: Send stays disabled and posts nothing until the picked thread has loaded, and the draft goes only to the thread it is shown for", async () => {
+  it("never shows the previous thread while the picked one loads, and keeps unsent words with their own thread", async () => {
     let releaseLate;
     adminFetch.mockImplementation(async (url, options = {}) => {
       if (url === "/admin/messenger/threads") return { enabled: true, threads, hasMore: false, unanswered: threads.filter((t) => !t.answered).length };
@@ -213,19 +215,37 @@ describe("Messenger tab", () => {
     fireEvent.change(await screen.findByLabelText("Reply on Facebook"), { target: { value: "Meant for Pat" } });
     expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
 
-    // Pick Kim: her thread is still loading, Pat's detail and draft are still on screen.
+    // Pick Kim: while that thread loads there is no thread and no reply box, so nothing can go to the wrong person.
     fireEvent.click(screen.getByTestId("messenger-thread-t-late"));
-    const send = screen.getByRole("button", { name: "Send" });
-    expect(send).toBeDisabled();
-    expect(screen.getByLabelText("Reply on Facebook")).toBeDisabled();
-    expect(screen.getByText("Loading the thread you picked. Wait for it to open.")).toBeInTheDocument();
-    fireEvent.click(send);
-    expect(adminFetch.mock.calls.some(([url]) => url.endsWith("/reply"))).toBe(false);
+    expect(screen.queryByTestId("messenger-detail")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reply on Facebook")).not.toBeInTheDocument();
 
-    // Kim's thread arrives: it is outside the window, so there is no composer at all for it.
+    // Kim's thread arrives: it is outside the window, so there is no reply box for it.
     releaseLate();
     expect(await screen.findByTestId("messenger-outside-window")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("messenger-thread-t-open"));
+    expect(await screen.findByLabelText("Reply on Facebook")).toHaveValue("Meant for Pat");
     expect(adminFetch.mock.calls.some(([url]) => url.endsWith("/reply"))).toBe(false);
+  });
+
+  it("Back returns to the list and keeps the unsent words", async () => {
+    render(<MessengerTabV2 />);
+    const row = await screen.findByTestId("messenger-thread-t-open");
+    fireEvent.click(row);
+    fireEvent.change(await screen.findByLabelText("Reply on Facebook"), { target: { value: "Half a reply" } });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.queryByTestId("messenger-detail")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("messenger-thread-t-open"));
+    expect(await screen.findByLabelText("Reply on Facebook")).toHaveValue("Half a reply");
+  });
+
+  it("opens a thread on its newest message", async () => {
+    const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(900);
+    render(<MessengerTabV2 />);
+    fireEvent.click(await screen.findByTestId("messenger-thread-t-open"));
+    const messages = within(await screen.findByTestId("messenger-detail")).getByText("Can someone call me about wasps?").closest(".space-y-2");
+    await waitFor(() => expect(messages.scrollTop).toBe(900));
+    height.mockRestore();
   });
 
   it("ignores a thread response that arrives after another thread was picked", async () => {
@@ -475,7 +495,7 @@ describe("Messenger tab", () => {
         if (url.endsWith("/read")) return { updated: 0 };
         if (url.endsWith("/reply")) {
           calls += 1;
-          if (calls <= 2) throw Object.assign(new Error("send_failed"), { status: 502, details: { error: "send_failed" } });
+          if (calls <= 2) throw Object.assign(new Error("send_failed"), { status: 503, details: { error: "send_failed" } });
           return { sent: true, message: { id: "m-new" } };
         }
         return detailFor(open);
@@ -497,7 +517,7 @@ describe("Messenger tab", () => {
       expect(ids[2]).not.toBe(ids[0]);
     });
 
-    it("shows Retry buttons on list and detail load errors and reloads when clicked", async () => {
+    it("offers Try again on list and thread load errors and reloads when clicked", async () => {
       let listAttempts = 0;
       let detailAttempts = 0;
       adminFetch.mockImplementation(async (url) => {
@@ -516,10 +536,10 @@ describe("Messenger tab", () => {
       });
       render(<MessengerTabV2 />);
       expect(await screen.findByText("Failed to load.")).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       fireEvent.click(await screen.findByTestId("messenger-thread-t-open"));
       expect(await screen.findByText("Could not open this thread.")).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       expect(await screen.findByTestId("messenger-detail")).toBeInTheDocument();
     });
 

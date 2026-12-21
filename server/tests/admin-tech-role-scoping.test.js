@@ -441,6 +441,20 @@ describe('customer profile address writes (admin role)', () => {
     expect(mockEnsureCustomerGeocoded).not.toHaveBeenCalled();
   });
 
+  test('a save that resends the same address keeps the map pin and still repairs the mirror', async () => {
+    db.__state.customers = [customer({ address_line1: '10 Main Street' })];
+
+    const { status } = await call('PUT', '/api/admin/customers/cust-address', {
+      profileLabel: 'Home', addressLine1: '10 Main Street', addressLine2: 'Unit 4', city: 'Sarasota', state: 'FL', zip: '34236',
+    });
+
+    expect(status).toBe(200);
+    expect(mockSyncPrimaryAddress).toHaveBeenCalled();
+    expect(db.__state.writes).not.toContainEqual(expect.objectContaining({
+      table: 'customers', u: { latitude: null, longitude: null },
+    }));
+  });
+
   test('a locality-only edit keeps unspecified line 2 semantics while re-geocoding', async () => {
     db.__state.customers = [customer()];
 
@@ -529,7 +543,7 @@ describe('techSafe360Payload', () => {
       customer: {
         id: 'c1', firstName: 'Pat', phone: '941', tier: 'gold',
         monthlyRate: 89, annualValue: 1068, lifetimeRevenue: 5000, payerId: 'payer-1',
-        billingMode: 'invoice', pipelineStage: 'active_customer', churnReasonCode: 'price', leadScore: 90,
+        billingMode: 'invoice', billingLane: 'per_visit', pipelineStage: 'active_customer', churnReasonCode: 'price', leadScore: 90,
         crmNotes: 'internal', referralCode: 'WAVES-XYZ1',
         address: { line1: '1 Main' }, property: { type: 'residential' },
       },

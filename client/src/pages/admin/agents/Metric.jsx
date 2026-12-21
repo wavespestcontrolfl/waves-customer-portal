@@ -9,9 +9,9 @@ import { cn } from "../../../components/ui";
 export function Metric({ label, value, sub, className }) {
   return (
     <div className={cn("min-w-0", className)}>
-      <div className="text-11 uppercase tracking-label text-ink-tertiary">{label}</div>
-      <div className="text-16 leading-tight text-zinc-900 u-nums truncate">{value}</div>
-      {sub ? <div className="text-12 text-ink-secondary truncate">{sub}</div> : null}
+      <div className="text-14 text-ink-secondary">{label}</div>
+      <div className="text-18 font-semibold leading-tight text-zinc-900 u-nums truncate">{value}</div>
+      {sub ? <div className="text-14 text-ink-secondary">{sub}</div> : null}
     </div>
   );
 }
@@ -19,11 +19,11 @@ export function Metric({ label, value, sub, className }) {
 export function MetricDash({ label, reason, className }) {
   return (
     <div className={cn("min-w-0", className)}>
-      <div className="text-11 uppercase tracking-label text-ink-tertiary">{label}</div>
-      <div className="text-16 leading-tight text-ink-tertiary" aria-label={`${label}: not available`}>
+      <div className="text-14 text-ink-secondary">{label}</div>
+      <div className="text-18 font-semibold leading-tight text-ink-tertiary" aria-label={`${label}: not available`}>
         —
       </div>
-      <div className="text-12 text-ink-tertiary truncate" title={reason}>
+      <div className="text-14 text-ink-secondary">
         {reason}
       </div>
     </div>
@@ -34,6 +34,14 @@ export const nf = new Intl.NumberFormat("en-US");
 
 export function pct(rate) {
   return rate == null ? null : `${Math.round(rate * 100)}%`;
+}
+
+const usdFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+// An estimated cost: "$3.46", or "< $0.01" for a real cost under a cent.
+export function usd(value) {
+  if (value == null) return null;
+  return value > 0 && value < 0.01 ? "< $0.01" : usdFormat.format(value);
 }
 
 export function ms(value) {

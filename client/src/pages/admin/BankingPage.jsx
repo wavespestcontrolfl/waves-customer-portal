@@ -1,6 +1,6 @@
+import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
   Button,
-  buttonStyles,
   Field,
   Input,
   Badge,
@@ -21,15 +21,12 @@ import {
 } from "../../components/ui";
 import { Fragment, useState, useEffect, useCallback, useRef } from "react";
 import {
-  CalendarRange,
-  CheckCircle2,
+  ArrowUpRight,
   ChevronDown,
   ChevronRight,
   Clock3,
   Download,
   Landmark,
-  TrendingUp,
-  Wallet,
   Zap,
 } from "lucide-react";
 import {
@@ -48,7 +45,12 @@ import {
   formatETDateOnly,
   formatETDateTime,
 } from "../../lib/timezone";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import {
+  MoneyHeader,
+  MoneySectionCard,
+  MoneySectionNav,
+  MoneySummaryGrid,
+} from "../../components/admin/MoneyLayout";
 import CashForecastTab, { useCashForecastAvailable } from "../../components/admin/CashForecastTab";
 import useIsMobile from "../../hooks/useIsMobile";
 import { reportError } from "../../lib/reportError";
@@ -98,16 +100,8 @@ const fmtD = (d) => (d ? formatETDate(d) : "--");
 // Calendar-day values (Stripe arrival_date is midnight UTC "the day it
 // arrives") keep their day via the noon-UTC anchor.
 const fmtDay = (d) => (d ? formatETDateOnly(d) : "--");
-const STATUS_COLORS = {
-  paid: "#18181B",
-  pending: "#52525B",
-  in_transit: "#52525B",
-  failed: "#C8312F",
-  // Money clawed back or a payout that never happened is a genuine alert —
-  // these previously fell through to a calm neutral gray.
-  canceled: "#C8312F",
-  reversed: "#C8312F",
-};
+// Money clawed back or a payout that never happened needs an alert badge.
+const PAYOUT_ALERTS = new Set(["failed", "canceled", "reversed"]);
 const INSTANT_PAYOUT_FEE_RATE = 0.015;
 function newPayoutIdempotencyKey(method = "standard") {
   const prefix = method === "instant" ? "ipo" : "spo";
@@ -130,22 +124,18 @@ const BANKING_SECTIONS = [
   {
     key: "payouts",
     label: "Payouts",
-    Icon: Wallet,
   },
   {
     key: "cashflow",
     label: "Cashflow",
-    Icon: TrendingUp,
   },
   {
     key: "reconciliation",
     label: "Reconciliation",
-    Icon: CheckCircle2,
   },
   {
     key: "exports",
     label: "Exports",
-    Icon: Download,
   },
 ];
 // The section row, with the owner-only Cash forecast tab when it is available
@@ -158,7 +148,6 @@ const BANKING_NAV = {
       {
         key: "forecast",
         label: "Cash forecast",
-        Icon: CalendarRange,
       },
     ],
     grid: "grid-cols-2 md:grid-cols-5",
@@ -243,37 +232,22 @@ function PayoutsTab() {
         </ActionFeedback>
       )}
       {!loading && loadError && (
-        <div
-          style={{
-            background: "#C8312F11",
-            border: "1px solid #C8312F",
-            borderRadius: 8,
-            padding: "14px 16px",
-            marginBottom: 12,
-            color: "#C8312F",
-            fontSize: 14,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
+        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
           <span>Couldn't load payouts ({loadError}).</span>
           <Button
             onClick={() => load(page)}
             type="button"
-            variant="secondary"
             className="min-w-11"
           >
             Retry
           </Button>
         </div>
       )}
+      <MoneySectionCard title="Recent payouts">
       <Table
         layout="records"
         aria-label="Stripe payouts"
-        containerClassName="banking-payouts-records"
+        containerClassName="banking-payouts-records border-t border-hairline"
         className="min-[1101px]:min-w-[860px]"
       >
         <THead>
@@ -292,25 +266,13 @@ function PayoutsTab() {
             <Fragment key={p.id}>
               <TR
                 className="banking-payout-row"
+                data-expanded={expanded === p.id}
                 onClick={() => toggleExpand(p.id)}
-                style={{
-                  cursor: "pointer",
-                  background: expanded === p.id ? "var(--surface-hover, #F4F4F5)" : "transparent",
-                  transition: "background 0.15s",
-                }}
-                onMouseEnter={(e) => {
-                  if (expanded !== p.id)
-                    e.currentTarget.style.background = "var(--surface-hover, #FFFFFF88)";
-                }}
-                onMouseLeave={(e) => {
-                  if (expanded !== p.id)
-                    e.currentTarget.style.background = "transparent";
-                }}
               >
                 <TD
                   data-label="Date"
                   nums
-                  className="banking-payout-date whitespace-nowrap font-medium text-zinc-900"
+                  className="banking-payout-date whitespace-nowrap font-medium text-ink-primary"
                 >
                   <Button
                     variant="ghost"
@@ -338,19 +300,15 @@ function PayoutsTab() {
                   data-label="Amount"
                   align="right"
                   nums
-                  className="banking-payout-amount whitespace-nowrap font-medium text-zinc-900"
+                  className="banking-payout-amount whitespace-nowrap font-medium text-ink-primary"
                 >
                   {fmtM(p.amount)}
                 </TD>
                 <TD data-label="Status" className="banking-payout-status">
                   <Badge
-                    tone={
-                      (STATUS_COLORS[p.status] || "#71717A") === "#C8312F"
-                        ? "alert"
-                        : "neutral"
-                    }
+                    tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}
                   >
-                    {p.status}
+                    {p.status?.replaceAll("_", " ")}
                   </Badge>
                 </TD>
                 <TD
@@ -365,13 +323,9 @@ function PayoutsTab() {
                   data-label="Fees"
                   align="right"
                   nums
-                  className="banking-payout-fees whitespace-nowrap text-zinc-500"
+                  className="banking-payout-fees whitespace-nowrap text-ink-secondary"
                 >
-                  {p.fee_total != null
-                    ? fmtM(p.fee_total)
-                    : p.fees != null
-                      ? fmtM(p.fees)
-                      : "--"}
+                  {(p.fee_total ?? p.fees) == null ? "--" : fmtM(p.fee_total ?? p.fees)}
                 </TD>
                 <TD
                   data-label="Arrival"
@@ -395,13 +349,7 @@ function PayoutsTab() {
                       &#10003;
                     </span>
                   ) : (
-                    <span
-                      style={{
-                        color: "#71717A",
-                      }}
-                    >
-                      --
-                    </span>
+                    <span className="text-ink-secondary">--</span>
                   )}
                 </TD>
               </TR>
@@ -422,21 +370,11 @@ function PayoutsTab() {
                           Could not load payout transactions: {txnErrors[p.id]}
                         </ActionFeedback>
                       ) : !txns[p.id] ? (
-                        <div
-                          style={{
-                            color: "#71717A",
-                            fontSize: 14,
-                          }}
-                        >
+                        <div className="text-ink-secondary">
                           Loading transactions...
                         </div>
                       ) : txns[p.id].length === 0 ? (
-                        <div
-                          style={{
-                            color: "#71717A",
-                            fontSize: 14,
-                          }}
-                        >
+                        <div className="text-ink-secondary">
                           No transaction details available
                         </div>
                       ) : (
@@ -459,25 +397,16 @@ function PayoutsTab() {
                               const isFee =
                                 t.type === "stripe_fee" || t.type === "fee";
                               return (
-                                <TR
-                                  key={i}
-                                  style={{
-                                    opacity: isFee ? 0.5 : 1,
-                                  }}
-                                >
+                                <TR key={i} className={isFee ? "text-ink-secondary" : undefined}>
                                   <TD
                                     data-label="Customer / Type"
-                                    className={
-                                      isFee
-                                        ? "break-words text-zinc-500"
-                                        : "break-words text-zinc-800"
-                                    }
+                                    className="break-words"
                                   >
                                     {t.customer_name || t.type || "--"}
                                   </TD>
                                   <TD
                                     data-label="Description"
-                                    className="break-words text-zinc-500"
+                                    className="break-words text-ink-secondary"
                                   >
                                     {t.description || "--"}
                                   </TD>
@@ -493,7 +422,7 @@ function PayoutsTab() {
                                     data-label="Fee"
                                     align="right"
                                     nums
-                                    className="whitespace-nowrap text-zinc-500"
+                                    className="whitespace-nowrap text-ink-secondary"
                                   >
                                     {t.fee != null ? fmtM(t.fee) : "--"}
                                   </TD>
@@ -519,49 +448,25 @@ function PayoutsTab() {
           ))}
         </TBody>
       </Table>
-      {loading && (
-        <div
-          style={{
-            textAlign: "center",
-            color: "#71717A",
-            fontSize: 14,
-            padding: 16,
-          }}
-        >
-          Loading...
-        </div>
-      )}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "center",
-          gap: 8,
-          marginTop: 16,
-        }}
-      >
+      </MoneySectionCard>
+      <div className="flex justify-center gap-2">
         <Button
           disabled={page <= 1}
           onClick={() => setPage((p) => p - 1)}
           type="button"
-          variant="secondary"
+          variant="ghost"
           className="min-w-11"
         >
           Previous
         </Button>{" "}
-        <span className="u-nums"
-          style={{
-            color: "#71717A",
-            fontSize: 14,
-            alignSelf: "center",
-          }}
-        >
+        <span className="u-nums self-center text-ink-secondary">
           Page {page}
         </span>{" "}
         <Button
           disabled={!hasMore}
           onClick={() => setPage((p) => p + 1)}
           type="button"
-          variant="secondary"
+          variant="ghost"
           className="min-w-11"
         >
           Next
@@ -621,67 +526,43 @@ function CashFlowTab() {
     summary.net ?? summary.operating_cash_flow ?? summary.net_cash_flow ?? 0;
   return (
     <div>
-      <div
-        style={{
-          display: "flex",
-          gap: 10,
-          marginBottom: 16,
-          flexWrap: "wrap",
-          alignItems: "center",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            gap: 4,
-          }}
-        >
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <div className="flex gap-1">
           {["weekly", "monthly"].map((p) => (
             <Button
               key={p}
               onClick={() => setPeriod(p)}
               type="button"
-              variant={period === p ? "primary" : "secondary"}
               aria-pressed={period === p}
               className="min-w-11"
             >
               {p}
             </Button>
           ))}
-        </div>{" "}
-        <Field label="Start date" className="min-w-0">
-          <Input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            style={{
-              width: 140,
-            }}
-          />
-        </Field>{" "}
-        <span
-          style={{
-            color: "#71717A",
-            fontSize: 14,
-          }}
-        >
-          to
-        </span>{" "}
-        <Field label="End date" className="min-w-0">
-          <Input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            style={{
-              width: 140,
-            }}
-          />
-        </Field>{" "}
+        </div>
+        <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-auto">
+          <Field label="Start date" className="min-w-0">
+            <Input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-full min-w-0"
+            />
+          </Field>
+          <Field label="End date" className="min-w-0">
+            <Input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-full min-w-0"
+            />
+          </Field>
+        </div>
       </div>
       {loading && (
         <div
           style={{
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
             padding: 16,
             textAlign: "center",
@@ -707,44 +588,44 @@ function CashFlowTab() {
                 bottom: 0,
               }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke={"#E4E4E7"} />{" "}
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-default)" />{" "}
               <XAxis
                 dataKey="label"
                 tick={{
-                  fill: "#71717A",
+                  fill: "var(--text-secondary)",
                   fontSize: 14,
                 }}
                 axisLine={{
-                  stroke: "#E4E4E7",
+                  stroke: "var(--border-strong)",
                 }}
               />{" "}
               <YAxis className="u-nums"
                 tick={{
-                  fill: "#71717A",
+                  fill: "var(--text-secondary)",
                   fontSize: 14,
                 }}
                 axisLine={{
-                  stroke: "#E4E4E7",
+                  stroke: "var(--border-strong)",
                 }}
                 tickFormatter={(v) => "$" + (v / 1000).toFixed(0) + "k"}
               />{" "}
-              <Tooltip content={<CashFlowTooltip />} />{" "}
+              <Tooltip cursor={{ fill: "var(--surface-hover)" }} content={<CashFlowTooltip />} />{" "}
               <Legend
                 wrapperStyle={{
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                 }}
               />{" "}
               <Bar
                 dataKey="money_in"
                 name="Money In"
-                fill={"#18181B"}
+                fill="var(--waves-ocean)"
                 radius={[4, 4, 0, 0]}
               />{" "}
               <Bar
                 dataKey="money_out"
                 name="Money Out"
-                fill={"#A1A1AA"}
+                fill="var(--waves-ring-reports)"
                 radius={[4, 4, 0, 0]}
               />{" "}
             </BarChart>{" "}
@@ -752,21 +633,7 @@ function CashFlowTab() {
         </Card>
       )}
       {!loading && loadError && (
-        <div
-          style={{
-            background: "#C8312F11",
-            border: "1px solid #C8312F",
-            borderRadius: 8,
-            padding: "14px 16px",
-            color: "#C8312F",
-            fontSize: 14,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
+        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
           <span>
             Couldn't load cash flow ({loadError}). Figures are unavailable — not
             zero.
@@ -774,7 +641,6 @@ function CashFlowTab() {
           <Button
             onClick={load}
             type="button"
-            variant="secondary"
             className="min-w-11"
           >
             Retry
@@ -782,34 +648,26 @@ function CashFlowTab() {
         </div>
       )}
       {!loading && !loadError && (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(4, 1fr)",
-            gap: 10,
-          }}
-        >
-          <SummaryCard
+        <CompactStatSummary columns={4}>
+          <CompactStatItem
             label="Revenue In"
             value={data ? fmtM(totalIn) : "—"}
-            color={"#18181B"}
           />{" "}
-          <SummaryCard
+          <CompactStatItem
             label="Expenses + Fees"
             value={data ? fmtM(totalOut) : "—"}
-            color={"#18181B"}
           />{" "}
-          <SummaryCard
+          <CompactStatItem
             label="Operating Net"
             value={data ? fmtM(net) : "—"}
-            color={net >= 0 ? "#18181B" : "#C8312F"}
+            tone={net >= 0 ? "neutral" : "alert"}
           />{" "}
-          <SummaryCard
+          <CompactStatItem
             label="Stripe Fees"
             value={data ? fmtM(summary.stripe_fees) : "—"}
-            color={"#52525B"}
+            tone="muted"
           />{" "}
-        </div>
+        </CompactStatSummary>
       )}
     </div>
   );
@@ -825,7 +683,7 @@ function CashFlowTooltip({ active, payload, label }) {
     >
       <div
         style={{
-          color: "#71717A",
+          color: "var(--text-secondary)",
           marginBottom: 4,
         }}
       >
@@ -841,35 +699,6 @@ function CashFlowTooltip({ active, payload, label }) {
           {fmtM(p.value)} {p.name}
         </div>
       ))}
-    </Card>
-  );
-}
-function SummaryCard({ label, value, color }) {
-  const isMobile = useIsMobile(640);
-  return (
-    <Card
-      style={{
-        padding: isMobile ? "12px 10px" : "16px 20px",
-      }}
-    >
-      <div
-        style={{
-          color: "#71717A",
-          fontSize: 14,
-          marginBottom: 6,
-        }}
-      >
-        {label}
-      </div>{" "}
-      <div className="u-nums"
-        style={{
-          fontSize: 22,
-          fontWeight: 500,
-          color: color || "#09090B",
-        }}
-      >
-        {value}
-      </div>{" "}
     </Card>
   );
 }
@@ -943,7 +772,7 @@ function ReconciliationTab() {
       {loading && (
         <div
           style={{
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
             padding: 16,
             textAlign: "center",
@@ -954,21 +783,7 @@ function ReconciliationTab() {
       )}
 
       {!loading && loadError && (
-        <div
-          style={{
-            background: "#C8312F11",
-            border: "1px solid #C8312F",
-            borderRadius: 8,
-            padding: "14px 16px",
-            color: "#C8312F",
-            fontSize: 14,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
+        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
           <span>
             Couldn't load reconciliation ({loadError}) — outstanding payouts may
             be hidden.
@@ -976,7 +791,6 @@ function ReconciliationTab() {
           <Button
             onClick={load}
             type="button"
-            variant="secondary"
             className="min-w-11"
             disabled={!!pendingAction}
           >
@@ -988,7 +802,7 @@ function ReconciliationTab() {
       {!loading && !loadError && items.length === 0 && (
         <div
           style={{
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
             padding: 20,
             textAlign: "center",
@@ -1129,7 +943,7 @@ function ReconciliationTab() {
                       style={{
                         fontSize: 14,
                         color:
-                          parseFloat(discrepancy) > 0 ? "#18181B" : "#C8312F",
+                          parseFloat(discrepancy) > 0 ? "var(--text-primary)" : "var(--waves-ring-alert)",
                         alignSelf: "flex-end",
                         padding: "8px 0",
                       }}
@@ -1393,7 +1207,7 @@ function ExportsTab() {
           <div
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
               marginBottom: 6,
             }}
           >
@@ -1410,7 +1224,6 @@ function ExportsTab() {
                 key={f}
                 onClick={() => setFormat(f)}
                 type="button"
-                variant={format === f ? "primary" : "secondary"}
                 aria-pressed={format === f}
                 className="min-w-11"
                 disabled={!!pendingAction}
@@ -1504,11 +1317,7 @@ function ExportsTab() {
                     </TD>
                     <TD>
                       <Badge
-                        tone={
-                          (STATUS_COLORS[p.status] || "#71717A") === "#C8312F"
-                            ? "alert"
-                            : "neutral"
-                        }
+                        tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}
                       >
                         {p.status}
                       </Badge>
@@ -1583,7 +1392,7 @@ function PayoutModal({
     try {
       if (!amount || parsedAmount <= 0) return;
       if (parsedAmount > methodLimit) {
-        alert(
+        setActionError(
           isInstant
             ? `Payout amount exceeds instant-available balance ($${methodLimit.toFixed(2)}). Instant payouts draw from a smaller Stripe balance than standard payouts.`
             : "Payout amount exceeds available balance.",
@@ -1630,7 +1439,7 @@ function PayoutModal({
         <div
           style={{
             fontSize: 14,
-            color: "#71717A",
+            color: "var(--text-secondary)",
             marginBottom: 20,
           }}
         >
@@ -1674,7 +1483,6 @@ function PayoutModal({
                 style={{
                   textAlign: "left",
                 }}
-                variant={selected ? "primary" : "secondary"}
                 aria-pressed={selected}
                 className="min-w-11 flex-col !h-auto p-3"
               >
@@ -1731,7 +1539,7 @@ function PayoutModal({
           <div
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
               marginTop: 4,
             }}
           >
@@ -1837,7 +1645,7 @@ function PayoutModal({
             flex: 1,
           }}
           type="button"
-          variant="secondary"
+          variant="ghost"
           className="min-w-11"
           disabled={!!pendingAction}
         >
@@ -1880,15 +1688,6 @@ const fmtAsOf = (iso) =>
     : "as of the last bank update";
 const cashOf = (a) => (a.available != null ? a.available : a.current);
 const isUsdEntry = (e) => String(e.currency || "USD").toUpperCase() === "USD";
-const cashInk = "var(--text-primary, #09090B)";
-const cashMuted = { color: "var(--text-tertiary, #71717A)", fontSize: 14, marginTop: 4 };
-const cashRow = {
-  display: "flex",
-  justifyContent: "space-between",
-  alignItems: "baseline",
-  gap: 12,
-  padding: "6px 0",
-};
 
 // The Stripe part comes from the page's own balance read; if that failed the
 // total says so instead of passing off a partial number as the whole.
@@ -1950,74 +1749,64 @@ function CashTodayCard({ balance, balanceError, refreshKey }) {
     isUsdEntry(e) ? fmtM(value) : `${fmtM(value)} ${e.currency}`;
 
   return (
-    <Card style={{ padding: "16px 20px", marginBottom: 16 }}>
-      <div style={{ fontSize: 16, fontWeight: 500, color: cashInk, marginBottom: 6 }}>
-        Cash today
-      </div>
+    <MoneySectionCard title="Cash today">
       {data.accounts.map((a) => (
-        <div key={`${a.account_label}-${a.mask}`} style={cashRow}>
-          <div>
-            <div style={{ color: cashInk }}>
+        <div key={`${a.account_label}-${a.mask}`} className="money-row">
+          <div className="money-row-main">
+            <div className="money-row-label">
               {a.name || a.account_label}
               {a.mask ? ` ••${a.mask}` : ""}
             </div>
-            <div style={{ ...cashMuted, marginTop: 0 }}>{fmtAsOf(a.balance_as_of)}</div>
+            <div className="money-subline">{fmtAsOf(a.balance_as_of)}</div>
           </div>
-          <div className="u-nums" style={{ color: cashInk }}>
+          <strong className="money-row-value">
             {cashOf(a) == null ? "—" : money(a, cashOf(a))}
-          </div>
+          </strong>
         </div>
       ))}
       {stripeOk && (
-        <div style={cashRow}>
-          <div style={{ color: cashInk }}>Stripe: available and pending</div>
-          <div className="u-nums" style={{ color: cashInk }}>
-            {fmtM(stripePart)}
-          </div>
+        <div className="money-row">
+          <span className="money-row-main">Stripe: available and pending</span>
+          <strong className="money-row-value">{fmtM(stripePart)}</strong>
         </div>
       )}
-      <div style={cashRow}>
-        <div>
-          <div style={{ color: cashInk }}>Stripe payouts on the way</div>
+      <div className="money-row">
+        <div className="money-row-main">
+          <div>Stripe payouts on the way</div>
           {nextArrival && (
-            <div style={{ ...cashMuted, marginTop: 0 }}>
-              next arrives {fmtDay(nextArrival)}
-            </div>
+            <div className="money-subline">next arrives {fmtDay(nextArrival)}</div>
           )}
         </div>
-        <div className="u-nums" style={{ color: cashInk }}>
+        <strong className="money-row-value">
           {transitFailed ? "—" : fmtM(transitTotal)}
-        </div>
+        </strong>
       </div>
-      <div
-        style={{
-          ...cashRow,
-          borderTop: "1px solid var(--border-default, #E4E4E7)",
-          marginTop: 6,
-          paddingTop: 10,
-        }}
-      >
-        <div style={{ color: cashInk, fontWeight: 500 }}>{totalLabel}</div>
-        <div className="u-nums" style={{ color: cashInk, fontWeight: 500 }}>
-          {fmtM(total)}
-        </div>
+      <div className="money-row money-row-total">
+        <span className="money-row-label">{totalLabel}</span>
+        <strong className="money-row-value">{fmtM(total)}</strong>
       </div>
-      {transitFailed && (
-        <div style={cashMuted}>Stripe payouts on the way are unavailable right now.</div>
+      {(transitFailed || data.cards.length > 0 || data.unavailable.length > 0) && (
+        <div className="money-card-section-pad space-y-1">
+          {transitFailed && (
+            <div className="money-subline">
+              Stripe payouts on the way are unavailable right now.
+            </div>
+          )}
+          {data.cards.map((c) => (
+            <div key={`${c.account_label}-${c.mask}`} className="money-subline">
+              {c.current == null
+                ? `Owed on card ••${c.mask}: balance unavailable (not counted)`
+                : `Owed on card ••${c.mask}: ${money(c, c.current)} (not counted)`}
+            </div>
+          ))}
+          {data.unavailable.map((u, i) => (
+            <div key={`${u.institution_name}-${i}`} className="money-subline">
+              {cashUnavailableText(u)}
+            </div>
+          ))}
+        </div>
       )}
-      {data.cards.map((c) => (
-        <div key={`${c.account_label}-${c.mask}`} style={cashMuted}>
-          {c.current == null
-            ? `Owed on card ••${c.mask}: balance unavailable (not counted)`
-            : `Owed on card ••${c.mask}: ${money(c, c.current)} (not counted)`}
-        </div>
-      ))}
-      {data.unavailable.map((u, i) => (
-        <div key={`${u.institution_name}-${i}`} style={cashMuted}>
-          {cashUnavailableText(u)}
-        </div>
-      ))}
-    </Card>
+    </MoneySectionCard>
   );
 }
 
@@ -2030,7 +1819,6 @@ export default function BankingPage() {
       : "payouts",
   );
   const nav = BANKING_NAV[useCashForecastAvailable() ? "forecast" : "plain"];
-  const isMobile = useIsMobile(640);
   const [balance, setBalance] = useState(null);
   const [stats, setStats] = useState(null);
   const [balanceError, setBalanceError] = useState(false);
@@ -2077,6 +1865,7 @@ export default function BankingPage() {
   // Server-side cron syncs Stripe at 8 AM and 8 PM ET (see scheduler.js).
   // Webhooks handle real-time payout updates. No manual sync button needed.
 
+  const balanceUnavailable = !balance || balanceError;
   const available = balance?.total_available ?? 0;
   const pending = balance?.total_pending ?? 0;
   const instantAvailable = balance?.total_instant_available ?? null;
@@ -2088,117 +1877,97 @@ export default function BankingPage() {
     loadStats();
     setCashRefresh((n) => n + 1);
   };
+  const handleSectionChange = (nextTab) => {
+    if (nextTab === tab) return;
+    setTab(nextTab);
+    document.getElementById("admin-main")?.scrollTo({ top: 0, behavior: "instant" });
+  };
   return (
     <UiSurface
       density="comfortable"
-      className="ui-workspace mx-auto max-w-[1300px] text-ui-body text-zinc-900"
+      className="money-page ui-workspace mx-auto max-w-[1300px] text-ui-body"
     >
-      <AdminCommandHeader
+      <MoneyHeader
         title="Banking"
         icon={Landmark}
+        right={
+          tab === "payouts" && <a
+            href="https://dashboard.stripe.com/payouts"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="money-link-action u-focus-ring"
+          >
+            Stripe payouts
+            <ArrowUpRight size={16} strokeWidth={1.9} aria-hidden="true" />
+          </a>
+        }
+      />
+      <MoneySectionNav
+        label="Banking section"
         sections={nav.sections}
         activeKey={tab}
-        onSectionChange={setTab}
-        action={{
-          label: "Standard Payout",
-          icon: Clock3,
-          onClick: (event) => {
-            event.currentTarget.focus({ preventScroll: true });
-            setPayoutModalMethod("standard");
-          },
-          disabled: balanceError || !available || available <= 0,
-        }}
-        navGridClassName={nav.grid}
-        variant="workspace"
+        onChange={handleSectionChange}
       />
-      {/* Hero balance — Stripe account label, big balance, payout actions */}
-      <div
-        style={{
-          marginBottom: 32,
-        }}
-      >
-        <a
-          className={buttonStyles({ density: "comfortable", variant: "ghost" })}
-          href="https://dashboard.stripe.com/payouts"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
-            fontSize: 14,
-            color: "#71717A",
-            textDecoration: "none",
-            marginBottom: 12,
-          }}
-        >
-          Stripe payouts{" "}
-          <span
-            aria-hidden
-            style={{
-              fontSize: 14,
-              lineHeight: 1,
-            }}
-          >
-            ›
-          </span>{" "}
-        </a>{" "}
-        <div
-          style={{
-            fontSize: 32,
-            fontWeight: 500,
-            color: cashInk,
-            lineHeight: 1.1,
-          }}
-        >
-          {!balance || balanceError ? "—" : fmtM(available)}
-        </div>{" "}
-        {balanceError ? (
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--status-red, #C8312F)",
-              marginTop: 6,
-            }}
-          >
-            Couldn&apos;t load balance.{" "}
+      {/* Keep Cash today mounted across tab changes to avoid repeating bank reads. */}
+      <div hidden={tab !== "payouts"}>
+        <MoneySummaryGrid
+          items={[
+            {
+              key: "available",
+              label: "Available",
+              value: balanceUnavailable ? "—" : fmtM(available),
+              sub: balanceError ? "Unavailable" : "Stripe",
+            },
+            {
+              key: "pending",
+              label: "Pending",
+              value: balanceUnavailable ? "—" : fmtM(pending),
+              sub: "Processing",
+            },
+            {
+              key: "next",
+              label: "Next payout",
+              value:
+                balanceUnavailable
+                  ? "—"
+                  : fmtM(balance?.next_payout?.amount),
+              sub: balanceError
+                ? "Unavailable"
+                : balance?.next_payout?.arrival_date
+                  ? fmtDay(balance.next_payout.arrival_date)
+                  : "No payout scheduled",
+            },
+            {
+              key: "mtd",
+              label: "Deposited",
+              value: !stats || statsError ? "—" : fmtM(stats?.mtd_deposited),
+              sub: statsError
+                ? "Unavailable"
+                : `${stats?.payout_count ?? 0} payout${(stats?.payout_count ?? 0) !== 1 ? "s" : ""} this month`,
+            },
+          ]}
+        />
+        {balanceError && (
+          <div className="money-inline-error text-alert-fg" role="alert">
+            <span>Couldn&apos;t load balance.</span>
             <Button
               type="button"
               onClick={loadBalance}
-              style={{
-                textDecoration: "underline",
-                font: "inherit",
-              }}
-              variant="secondary"
               className="min-w-11"
             >
               Retry
             </Button>
           </div>
-        ) : (
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-tertiary, #71717A)",
-              marginTop: 6,
-            }}
-          >
-            Available balance · Waves Pest Control
-          </div>
-        )}{" "}
-        <div
-          style={{
-            display: "flex",
-            gap: 10,
-            marginTop: 20,
-            flexWrap: "wrap",
-          }}
-        >
+        )}
+        {statsError && (
+          <ActionFeedback error onRetry={loadStats} className="mb-4">
+            Could not load deposit totals.
+          </ActionFeedback>
+        )}
+        <div className="money-payout-actions">
           <Button
             onClick={(event) => {
-              event.currentTarget.focus({
-                preventScroll: true,
-              });
+              event.currentTarget.focus({ preventScroll: true });
               setPayoutModalMethod("standard");
             }}
             disabled={balanceError || !available || available <= 0}
@@ -2207,12 +1976,10 @@ export default function BankingPage() {
             className="min-w-11"
           >
             Standard Payout
-          </Button>{" "}
+          </Button>
           <Button
             onClick={(event) => {
-              event.currentTarget.focus({
-                preventScroll: true,
-              });
+              event.currentTarget.focus({ preventScroll: true });
               setPayoutModalMethod("instant");
             }}
             disabled={!instantPayoutAvailable}
@@ -2222,136 +1989,13 @@ export default function BankingPage() {
                 : "No instant-available Stripe balance"
             }
             type="button"
-            variant="secondary"
             className="min-w-11"
           >
             Instant Payout
-          </Button>{" "}
-        </div>{" "}
+          </Button>
+        </div>
+        <CashTodayCard balance={balance} balanceError={balanceError} refreshKey={cashRefresh} />
       </div>
-      <CashTodayCard balance={balance} balanceError={balanceError} refreshKey={cashRefresh} />
-      {/* Secondary metrics */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, 1fr)",
-          gap: 10,
-          marginBottom: 28,
-        }}
-      >
-        <Card
-          style={{
-            padding: isMobile ? "14px 12px" : "16px 20px",
-          }}
-        >
-          <div
-            style={{
-              color: "var(--text-tertiary, #71717A)",
-              fontSize: 14,
-              marginBottom: 6,
-            }}
-          >
-            Pending
-          </div>{" "}
-          <div className="u-nums"
-            style={{
-              fontSize: 22,
-              fontWeight: 500,
-              color: "var(--text-secondary, #52525B)",
-            }}
-          >
-            {!balance || balanceError ? "—" : fmtM(pending)}
-          </div>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-tertiary, #71717A)",
-              marginTop: 4,
-            }}
-          >
-            Processing
-          </div>{" "}
-        </Card>{" "}
-        <Card
-          style={{
-            padding: isMobile ? "14px 12px" : "16px 20px",
-          }}
-        >
-          <div
-            style={{
-              color: "var(--text-tertiary, #71717A)",
-              fontSize: 14,
-              marginBottom: 6,
-            }}
-          >
-            Next Payout
-          </div>{" "}
-          <div className="u-nums"
-            style={{
-              fontSize: 22,
-              fontWeight: 500,
-              color: cashInk,
-            }}
-          >
-            {!balance || balanceError
-              ? "—"
-              : fmtM(balance?.next_payout?.amount)}
-          </div>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-tertiary, #71717A)",
-              marginTop: 4,
-            }}
-          >
-            {balanceError
-              ? "Unavailable"
-              : balance?.next_payout?.arrival_date
-                ? fmtDay(balance.next_payout.arrival_date)
-                : "No payout scheduled"}
-          </div>{" "}
-        </Card>{" "}
-        <Card
-          style={{
-            padding: isMobile ? "14px 12px" : "16px 20px",
-          }}
-        >
-          <div
-            style={{
-              color: "var(--text-tertiary, #71717A)",
-              fontSize: 14,
-              marginBottom: 6,
-            }}
-          >
-            MTD Deposited
-          </div>{" "}
-          <div className="u-nums"
-            style={{
-              fontSize: 22,
-              fontWeight: 500,
-              color: cashInk,
-            }}
-          >
-            {!stats || statsError ? "—" : fmtM(stats?.mtd_deposited)}
-          </div>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-tertiary, #71717A)",
-              marginTop: 4,
-            }}
-          >
-            {statsError
-              ? "Unavailable"
-              : `${stats?.payout_count ?? 0} payout${(stats?.payout_count ?? 0) !== 1 ? "s" : ""} this month`}
-          </div>{" "}
-        </Card>{" "}
-      </div>
-      {statsError && (
-        <ActionFeedback error onRetry={loadStats} className="mb-4">
-          Could not load deposit totals.
-        </ActionFeedback>
-      )}
       {tab === "payouts" && <PayoutsTab />}
       {tab === "cashflow" && <CashFlowTab />}
       {tab === "reconciliation" && <ReconciliationTab />}

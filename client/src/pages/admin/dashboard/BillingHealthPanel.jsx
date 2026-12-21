@@ -1,144 +1,47 @@
-import { Link } from "react-router-dom";
-import {
-  Badge,
-  Card,
-  CardBody,
-  CardHeader,
-  CardTitle,
-  UiSurface,
-} from "../../../components/ui";
-import { AlertTriangle, CheckCircle2 } from "lucide-react";
-import { CHART_SUCCESS } from "../../../components/dashboard/charts";
+// admin-ui-standard: v1
+import { Badge, UiSurface, buttonStyles } from "../../../components/ui";
+import { BarRow, CHART_SUCCESS, fmtInt } from "../../../components/dashboard/chartPrimitives";
+import { RowLink } from "./RowLink";
 
-function CoverageBar({ title, chargeable, total }) {
+// What will not bill by itself, and how much of the book is on autopay (/admin/billing-health). Every recurring plan
+// and the monthly-dues lane are two separate counts.
+const ATTENTION = [
+  ["no_payment_method", "No card"],
+  ["autopay_unchargeable", "Can't charge"],
+  ["autopay_paused", "Paused"],
+  ["failed_last_30_days", "Failed"],
+  ["in_retry_queue", "In retry"],
+  ["escalated_last_30_days", "Escalated"],
+  ["expiring_cards_60_days", "Cards expiring (60d)"],
+];
+
+function Coverage({ label, chargeable, total }) {
   const pct = total > 0 ? Math.round((chargeable / total) * 100) : 0;
-  const manual = Math.max(total - chargeable, 0);
-  const seg = (n) => (total > 0 ? (n / total) * 100 : 0);
-  const items = [
-    { label: "Autopay", value: chargeable, color: CHART_SUCCESS, suffix: ` (${pct}%)` },
-    { label: "Manual", value: manual, color: "#D4D4D8" },
-  ];
+  return <BarRow label={label} value={`${fmtInt(chargeable)} of ${fmtInt(total)} · ${pct}%`} share={pct} color={CHART_SUCCESS} />;
+}
+
+export default function BillingHealthPanel({ summary }) {
+  const plans = summary.recurring_plans;
+  const attention = ATTENTION.filter(([key]) => summary[key] > 0);
   return (
-    <div>
-      <div className="flex items-baseline justify-between gap-2 mb-1.5">
-        <span className="ui-label text-ink-secondary">{title}</span>
-        <span className="u-nums text-ui-caption text-ink-secondary">{total} accounts</span>
-      </div>
-      <div className="flex h-2.5 rounded-sm overflow-hidden bg-surface-sunken mb-2">
-        {items.map((r) => (
-          <div key={r.label} style={{ width: `${seg(r.value)}%`, background: r.color }} title={`${r.label}: ${r.value}`} />
+    <UiSurface className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2 text-14">
+        {attention.length > 0 && <span className="font-medium text-ink-secondary">Won&rsquo;t bill / needs attention</span>}
+        {attention.map(([key, label]) => (
+          <Badge key={key} tone="alert">
+            <span>{label}</span>
+            <span className="u-nums font-medium">{fmtInt(summary[key])}</span>
+          </Badge>
         ))}
+        {attention.length === 0 && <Badge tone="neutral">Healthy</Badge>}
       </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-ui-caption">
-        {items.map((r) => (
-          <span key={r.label} className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: r.color }} />
-            <span className="text-ink-secondary">{r.label}</span>
-            <span className="u-nums font-medium">{r.value}</span>
-            {r.suffix && <span className="u-nums text-ink-tertiary">{r.suffix}</span>}
-          </span>
-        ))}
+      <div className="space-y-3">
+        {plans && <Coverage label="All recurring plans autopay" chargeable={plans.autopay_chargeable} total={plans.total} />}
+        <Coverage label="Monthly dues autopay (MRR lane)" chargeable={summary.autopay_chargeable} total={summary.total_billable} />
       </div>
-    </div>
-  );
-}
-
-function AttentionChip({ item }) {
-  const bad = item.value > 0;
-  return (
-    <Badge tone={bad ? "alert" : "neutral"}>
-      {!bad && <CheckCircle2 size={14} aria-hidden />}
-      <span>{item.label}</span>
-      <span className="u-nums font-medium">{item.value}</span>
-    </Badge>
-  );
-}
-
-function buildAttentionItems(h, paused) {
-  return [
-    { label: "No card", value: h.no_payment_method || 0 },
-    { label: "Can't charge", value: h.autopay_unchargeable || 0 },
-    { label: "Paused", value: paused },
-    { label: "Failed", value: h.failed_last_30_days || 0 },
-    { label: "In retry", value: h.in_retry_queue || 0 },
-    { label: "Escalated", value: h.escalated_last_30_days || 0 },
-    { label: "Cards expiring (60d)", value: h.expiring_cards_60_days || 0 },
-  ];
-}
-
-export default function BillingHealthPanel({ summary: h, embedded = false }) {
-  const billable = h.total_billable || 0;
-  const paused = h.autopay_paused || 0;
-  const enabled = (h.autopay_active || 0) + paused;
-  const chargeable = h.autopay_chargeable ?? enabled;
-  const rp = h.recurring_plans || null;
-  const attention = buildAttentionItems(h, paused);
-  const healthy = attention.every((a) => a.value === 0);
-
-  const verdict = (
-    <Badge tone={healthy ? "neutral" : "alert"}>
-      {healthy ? <CheckCircle2 size={14} aria-hidden /> : <AlertTriangle size={14} aria-hidden />}
-      {healthy ? "Healthy" : "Needs attention"}
-    </Badge>
-  );
-
-  const body = (
-    <>
-      <div className="space-y-3.5">
-        {rp && (
-          <CoverageBar
-            title="All recurring plans autopay"
-            chargeable={rp.autopay_chargeable || 0}
-            total={rp.total || 0}
-          />
-        )}
-        <CoverageBar
-          title={rp ? "Monthly dues autopay (MRR lane)" : "Autopay coverage"}
-          chargeable={chargeable}
-          total={billable}
-        />
-      </div>
-
-      {/* Won't-bill / needs-attention — chips + direct link to Billing Recovery */}
-      <div className="mt-4 pt-3 border-t border-hairline border-zinc-100">
-        <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="ui-label text-ink-secondary">Won&apos;t bill / needs attention</span>
-          <span className="flex items-center gap-3 text-ui-caption text-ink-secondary">
-            <span className="u-nums whitespace-nowrap">{h.charged_this_month || 0} charged this month</span>
-            <Link to="/admin/billing-recovery" className="font-medium hover:text-ink-primary underline-offset-2 hover:underline whitespace-nowrap">
-              Open billing recovery →
-            </Link>
-          </span>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {attention.map((a) => <AttentionChip key={a.label} item={a} />)}
-        </div>
-      </div>
-    </>
-  );
-
-  if (embedded) {
-    return (
-      <UiSurface>
-        <div className="mb-3">{verdict}</div>
-        {body}
-      </UiSurface>
-    );
-  }
-
-  return (
-    <UiSurface as={Card} className="mb-5">
-      <CardHeader className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <CardTitle>Billing health</CardTitle>
-          {verdict}
-        </div>
-        <div className="flex items-center gap-1.5">
-          {rp && <Badge>{rp.total} recurring plans</Badge>}
-          <Badge>{billable} billable</Badge>
-        </div>
-      </CardHeader>
-      <CardBody>{body}</CardBody>
+      <RowLink href="/admin/billing-recovery?tab=at-risk" className={buttonStyles({ density: "comfortable", className: "w-full no-underline md:w-auto" })}>
+        Open billing recovery
+      </RowLink>
     </UiSurface>
   );
 }

@@ -4,6 +4,8 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { etParts, etDateString, validCalendarDate, addETDays } = require('../utils/datetime-et');
+const { loadAdvisorAlerts, formatAdvisorReport } = require('../services/tax-advisor-records');
+const { dateOnlyString } = require('../utils/date-only');
 const { dateOnlyStamp } = require('../services/service-report/time-format');
 const { taxPeriodFor } = require('../utils/tax-period');
 const featureGates = require('../config/feature-gates');
@@ -14,6 +16,7 @@ const {
 } = require('../services/pnl-report');
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 const TaxCalculator = require('../services/tax-calculator');
+const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('../services/accounting/stripe-gap-guard');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -89,16 +92,11 @@ router.get('/dashboard', async (req, res, next) => {
     const nextDeadlines = [...overdueDeadlines, ...upcomingDeadlines];
 
     // Pending advisor alerts
-    const alertCounts = await db('tax_advisor_alerts')
-      .where('status', 'new')
-      .select('priority')
-      .count('* as count')
-      .groupBy('priority')
-      .catch(() => []);
+    const openAlerts = await loadAdvisorAlerts('new');
 
     // Latest advisor report
     const latestReport = await db('tax_advisor_reports')
-      .orderBy('report_date', 'desc').first()
+      .orderBy([{ column: 'report_date', order: 'desc' }, { column: 'created_at', order: 'desc' }]).first()
       .catch(() => null);
 
     // Exemptions expiring soon
@@ -127,11 +125,8 @@ router.get('/dashboard', async (req, res, next) => {
         period: d.period_label, dueDate: d.due_date, status: d.status,
         amountDue: d.amount_due ? parseFloat(d.amount_due) : null,
       })),
-      pendingAlerts: alertCounts.reduce((a, c) => { a[c.priority] = parseInt(c.count); return a; }, {}),
-      latestReport: latestReport ? {
-        date: latestReport.report_date, grade: latestReport.grade,
-        summary: latestReport.executive_summary,
-      } : null,
+      pendingAlerts: openAlerts.reduce((a, c) => { a[c.priority] = (a[c.priority] || 0) + 1; return a; }, {}),
+      latestReport: formatAdvisorReport(latestReport, true),
       expiringExemptions: parseInt(expiringExemptions?.count || 0),
     });
   } catch (err) { next(err); }
@@ -870,39 +865,25 @@ router.put('/filings/:id', async (req, res, next) => {
 
 router.get('/advisor/reports', async (req, res, next) => {
   try {
-    const reports = await db('tax_advisor_reports').orderBy('report_date', 'desc').limit(12);
-    res.json({
-      reports: reports.map(r => ({
-        id: r.id, date: r.report_date, period: r.period, grade: r.grade,
-        summary: r.executive_summary,
-        financialSnapshot: r.financial_snapshot ? JSON.parse(r.financial_snapshot) : {},
-        regulationChanges: r.regulation_changes ? JSON.parse(r.regulation_changes) : [],
-        savingsOpportunities: r.savings_opportunities ? JSON.parse(r.savings_opportunities) : [],
-        deductionGaps: r.deduction_gaps ? JSON.parse(r.deduction_gaps) : [],
-        complianceAlerts: r.compliance_alerts ? JSON.parse(r.compliance_alerts) : [],
-        actionItems: r.action_items ? JSON.parse(r.action_items) : [],
-        smsSent: r.sms_sent,
-      })),
-    });
+    const reports = await db('tax_advisor_reports').orderBy([{ column: 'report_date', order: 'desc' }, { column: 'created_at', order: 'desc' }]).limit(12);
+    res.json({ reports: reports.map((r) => formatAdvisorReport(r)) });
   } catch (err) { next(err); }
 });
 
 router.get('/advisor/alerts', async (req, res, next) => {
   try {
     const { status = 'new' } = req.query;
-    const alerts = await db('tax_advisor_alerts')
-      .where('status', status)
-      .orderBy([{ column: 'priority', order: 'asc' }, { column: 'created_at', order: 'desc' }]);
-    const counts = await db('tax_advisor_alerts').select('status').count('* as count').groupBy('status');
+    const visible = await loadAdvisorAlerts();
+    const alerts = visible.filter((a) => a.status === status);
     res.json({
       alerts: alerts.map(a => ({
         id: a.id, type: a.alert_type, priority: a.priority,
         title: a.title, description: a.description,
         estimatedSavings: a.estimated_savings ? parseFloat(a.estimated_savings) : null,
-        status: a.status, actionByDate: a.action_by_date,
+        status: a.status, actionByDate: dateOnlyString(a.action_by_date) || null,
         actionTaken: a.action_taken, createdAt: a.created_at,
       })),
-      counts: counts.reduce((acc, c) => { acc[c.status] = parseInt(c.count); return acc; }, {}),
+      counts: visible.reduce((acc, a) => { acc[a.status] = (acc[a.status] || 0) + 1; return acc; }, {}),
     });
   } catch (err) { next(err); }
 });
@@ -923,7 +904,10 @@ router.post('/advisor/run', async (req, res, next) => {
   try {
     const TaxAdvisor = require('../services/tax-advisor');
     const report = await TaxAdvisor.generateWeeklyReport();
-    res.json({ success: true, grade: report.grade, summary: report.executive_summary });
+    if (report?.status === 'failed' || report?.stored === false) {
+      return res.status(503).json({ success: false, status: 'failed', error: 'Failed to store tax advisor report' });
+    }
+    res.json({ success: true, status: report.status || 'ok', partial: report.status === 'partial', gaps: report.gaps || [], grade: report.grade, summary: report.executive_summary });
   } catch (err) { next(err); }
 });
 
@@ -1801,23 +1785,18 @@ router.get('/export/tax-package', async (req, res, next) => {
         description: 'Estimate deposit (deposits ledger — no payments row)',
         processor: 'stripe',
       })));
-      const gapRows = await db('invoices as i')
-        .leftJoin('customers as c', 'i.customer_id', 'c.id')
-        .where({ 'i.status': 'paid', 'i.processor': 'stripe' })
-        .whereNotNull('i.stripe_payment_intent_id')
-        .whereNotExists(function gapGuard() {
-          this.select(db.raw('1'))
-            .from('payments as p')
-            .whereRaw('p.stripe_payment_intent_id = i.stripe_payment_intent_id')
-            .whereRaw("COALESCE(p.metadata->>'source', '') <> 'invoice_refund'");
-        })
+      const gapRows = await applyGenuineStripeGapFilter(
+        db('invoices as i').leftJoin('customers as c', 'i.customer_id', 'c.id'),
+        db,
+        { alias: 'i', hasPayments: true },
+      )
         .whereRaw(
           "DATE(i.paid_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date",
           [sd, ed],
         )
         .select(
           db.raw("TO_CHAR(i.paid_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') as payment_date"),
-          db.raw('GREATEST(i.total - COALESCE(i.credit_applied, 0), 0) as amount'),
+          db.raw(`${gapRemainingDueSql('i', { hasPayments: true })} as amount`),
           'i.invoice_number',
           db.raw("COALESCE(c.first_name || ' ' || c.last_name, 'Unknown') as customer_name"),
         );
@@ -1916,7 +1895,7 @@ router.get('/export/tax-package', async (req, res, next) => {
     // P&L from the shared builder — identical numbers to GET /pnl and
     // /export/pnl. (The old inline version had $0 revenue via a dead query,
     // and full-year unprorated depreciation.)
-    const pnlData = await buildPnlReport(db, sd, ed);
+    const { pnlData, glBundle } = await taxPackageGl.loadTaxPackagePnlAndGl({ conn: db, from: sd, to: ed, buildPnlReport });
 
     // Shared bills + home office (nested under GATE_BANK_IMPORT): two extra files, read
     // before the ZIP starts so a failure is an error response, not a cut stream
@@ -1946,13 +1925,12 @@ router.get('/export/tax-package', async (req, res, next) => {
     // payroll expense schedule (owner labor is not deductible).
     archive.append(csv.laborToCSV(laborSummaries), { name: 'labor-timetracking-informational.csv' });
     if (w2Checks) archive.append(csv.w2PayrollToCSV(w2Checks, { timeOff: w2TimeOff }), { name: 'w2-payroll.csv' });
-    archive.append(csv.pnlToCSV(pnlData), { name: 'pnl.csv' });
     if (homeOffice) archive.append(csv.homeOfficeToCSV(homeOffice, sharedBills.homeOfficeDeduction(homeOffice)), { name: 'home-office.csv' });
     if (sharedBillRows && sharedBillRows.length) archive.append(csv.sharedBillsToCSV(sharedBillRows), { name: 'shared-bills.csv' });
     // GATE_PNL_PAY_RUN_WAGES: the README says the P&L counts the same pay runs. Guarded
     // so a suite that mocks feature-gates without this reader keeps today's README.
     const payRunWages = typeof pnlPayRunWagesLive === 'function' && pnlPayRunWagesLive();
-    archive.append(csv.generateReadme(year, pnlData, { w2Labor, payRunWages }), { name: 'README.txt' });
+    taxPackageGl.appendTaxPackageStatements(archive, { year, pnlData, glBundle, csv, w2Labor, payRunWages });
 
     await archive.finalize();
   } catch (err) { next(err); }
@@ -1975,6 +1953,7 @@ const returnEngine = require('../services/tax-return-engine');
 const { hasYearConstants, YEARS: TAX_YEAR_CONSTANTS } = require('../services/tax-year-constants');
 const { gateEnvValue, taxPackageW2LaborLive, pnlPayRunWagesLive, payrollTimeOffLive } = require('../config/feature-gates');
 const taxPackageW2 = require('../services/tax-package-w2');
+const taxPackageGl = require('../services/accounting/tax-package-gl');
 const worksheets = require('../services/tax-worksheets');
 
 const MAX_STATEMENT_BYTES = 2 * 1024 * 1024;

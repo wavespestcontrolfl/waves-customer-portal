@@ -386,8 +386,6 @@ const SHAPES = {
     kept: { 'pests.0.pest_name': 'Ants', 'pests.0.pressure_level': 'high' },
     content: { 'pests.0.description': 'Ants move indoors.', 'pests.0.treatment_if_found': 'Bait and spot treat.' },
   },
-  // admin-route-scorecard.js:23 `{ enabled }`.
-  '/admin/route-scorecard/status': { body: { enabled: true }, kept: { enabled: true } },
   // admin-schedule.js:23995-23998 `{ enabled, switchEnabled }`.
   '/admin/schedule/annual-prepay-availability': { body: { enabled: true, switchEnabled: false }, kept: { enabled: true, switchEnabled: false } },
   // admin-schedule.js:28489 `{ nextVisit: { id, date, serviceType } }`.
@@ -678,7 +676,7 @@ MORE['/admin/invoices/:id'] = [
   ...under('active_payment_plan', PLAN_MORE),
   ...under('annual_prepay', ['id', 'status', 'monthlyRate', 'planLabel', 'termStart', 'termEnd', 'coverageMonths', 'coverageServiceType', 'coverageVisitCount', 'coverageCadence']),
   ...under('annual_prepay_term', ['id', 'status', 'monthlyRate', 'planLabel', 'prepayAmount', 'termStart', 'termEnd'])];
-MORE['/admin/invoices/:id/recipients'] = ['payerBilled', 'billingPreference.name', 'billingPreference.email'];
+MORE['/admin/invoices/:id/recipients'] = ['payerBilled', 'payerSmsPhone', 'billingPreference.name', 'billingPreference.email'];
 const LEAD_MORE = ['last_name', 'phone', 'email', 'address', 'city', 'zip', 'lead_type', 'urgency', 'is_residential', 'is_commercial', 'is_qualified', 'lead_source_id', 'source_type', 'estimate_id', 'customer_id', 'assigned_to',
   'monthly_value', 'initial_service_value', 'waveguard_tier', 'first_contact_at', 'response_time_minutes', 'next_follow_up_at', 'builder_warranty_expires_on', 'created_at', 'updated_at', 'disqualification_reason', 'builder_warranty_provider'];
 MORE['/admin/leads'] = [...under('leads.0', [...LEAD_MORE, 'first_name', 'status']), 'leads.0.estimate_status'];

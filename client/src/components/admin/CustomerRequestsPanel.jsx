@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/components/admin/CustomerRequestsPanel.jsx
 // Compact "open service requests" surface for the Customer 360 Services tab.
 //
@@ -11,7 +12,7 @@
 // Renders nothing unless the customer has open (non-resolved) requests, so it
 // stays out of the way on the common case.
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "../ui";
+import { ActionFeedback, Button } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 
 function fmtDate(d) {
@@ -23,19 +24,13 @@ function fmtDate(d) {
 
 function RequestPhotos({ request, detail, onLoad }) {
   const [selectedPhoto, setSelectedPhoto] = useState("");
-  if (!detail) {
-    return (
-      <Button className="mt-2" variant="secondary" size="sm" onClick={() => onLoad(request.id)}>
-        Check photos
-      </Button>
-    );
-  }
-  if (detail.loading) return <div className="text-14 text-ink-tertiary mt-2">Loading photos…</div>;
+  if (!detail) return null;
+  if (detail.loading) return <div className="text-14 text-ink-secondary mt-2">Loading photos…</div>;
   if (detail.error) {
     return (
       <div className="mt-2">
         <div className="text-14 text-alert-fg">{detail.error}</div>
-        <Button className="mt-1.5" variant="secondary" size="sm" onClick={() => onLoad(request.id)}>Retry photos</Button>
+        <Button className="mt-2 w-full sm:w-auto" variant="primary" onClick={() => onLoad(request.id)}>Retry photos</Button>
       </div>
     );
   }
@@ -44,15 +39,15 @@ function RequestPhotos({ request, detail, onLoad }) {
     <>
       {unavailableCount > 0 && (
         <div className="mt-2">
-          <div className="text-14 text-ink-tertiary">Some attached photos are unavailable.</div>
-          <Button className="mt-1.5" variant="secondary" size="sm" onClick={() => onLoad(request.id)}>Retry unavailable photos</Button>
+          <div className="text-14 text-ink-secondary">Some attached photos are unavailable.</div>
+          <Button className="mt-2 w-full sm:w-auto" variant="primary" onClick={() => onLoad(request.id)}>Retry unavailable photos</Button>
         </div>
       )}
-      {!detail.photos?.length && <div className="text-14 text-ink-tertiary mt-2">No request photos are available.</div>}
+      {!detail.photos?.length && <div className="text-14 text-ink-secondary mt-2">No request photos are available.</div>}
       {selectedPhoto && (
         <div className="mt-2">
           <img src={selectedPhoto} alt={`Expanded request evidence for ${request.subject}`} className="w-full max-h-[420px] object-contain bg-zinc-50 rounded-sm border-hairline border-zinc-200" />
-          <Button className="mt-1.5" variant="secondary" size="sm" onClick={() => setSelectedPhoto("")}>Close photo</Button>
+          <Button className="mt-2" variant="ghost" onClick={() => setSelectedPhoto("")}>Close photo</Button>
         </div>
       )}
       {detail.photos?.length > 0 && (
@@ -73,6 +68,7 @@ export default function CustomerRequestsPanel({ customerId }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [photoDetails, setPhotoDetails] = useState({});
 
   // Load is owned by this effect so a customer switch aborts the in-flight
@@ -83,12 +79,6 @@ export default function CustomerRequestsPanel({ customerId }) {
   // render-guard below also hides the panel during the switch, so a stale row
   // can never be clicked.
   useEffect(() => {
-    if (!customerId) {
-      setRequests([]);
-      setPhotoDetails({});
-      setLoading(false);
-      return;
-    }
     const ac = new AbortController();
     let cancelled = false;
     setLoading(true);
@@ -121,7 +111,7 @@ export default function CustomerRequestsPanel({ customerId }) {
       cancelled = true;
       ac.abort();
     };
-  }, [customerId]);
+  }, [customerId, attempt]);
 
   const loadPhotos = useCallback(async (requestId) => {
     setPhotoDetails((current) => ({
@@ -181,46 +171,41 @@ export default function CustomerRequestsPanel({ customerId }) {
     }
   }, []);
 
-  // Stay invisible while loading or when there's nothing to triage.
+  // Stay invisible while loading or when there's nothing to triage. No rows with an error means
+  // that the list itself did not load.
   if (loading || (!requests.length && !error)) return null;
 
   return (
-    <div className="mt-5">
-      <div className="text-11 uppercase tracking-label font-medium text-ink-tertiary mb-1.5">
+    <div className="mt-6">
+      <div className="text-16 font-semibold text-ink-primary mb-2">
         Service Requests ({requests.length})
       </div>
-      {error && <div className="text-13 text-alert-fg mb-1.5">{error}</div>}
-      <div className="flex flex-col gap-1.5">
+      {error && <ActionFeedback error onRetry={requests.length ? undefined : () => setAttempt((n) => n + 1)}>{error}</ActionFeedback>}
+      <div className="flex flex-col gap-2">
         {requests.map((r) => (
-          <div key={r.id} className="border-hairline border-zinc-200 rounded-sm px-3 py-2 text-13">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="font-medium text-zinc-900">{r.subject}</div>
-                <div className="text-11 uppercase tracking-label text-ink-tertiary mt-0.5">
-                  {(r.category || "").replace(/_/g, " ")}
-                  {r.createdAt ? ` · ${fmtDate(r.createdAt)}` : ""}
-                  {r.urgency === "urgent" ? " · Urgent" : ""}
-                </div>
-                {r.property?.address && (
-                  <div className="text-14 text-ink-secondary mt-0.5" data-testid="request-property">
-                    {r.property.label ? `${r.property.label} · ` : ""}{r.property.address}
-                    {r.property.isPrimary ? "" : " (secondary property)"}
-                  </div>
-                )}
+          <div key={r.id} className="border-hairline border-zinc-200 rounded-sm px-3 py-2 text-14">
+            <div className="font-medium text-zinc-900">{r.subject}</div>
+            <div className="text-14 text-ink-secondary mt-1 first-letter:uppercase">
+              {(r.category || "").replace(/_/g, " ")}
+              {r.createdAt ? ` · ${fmtDate(r.createdAt)}` : ""}
+              {r.urgency === "urgent" ? " · Urgent" : ""}
+            </div>
+            {r.property?.address && (
+              <div className="text-14 text-ink-secondary mt-1" data-testid="request-property">
+                {r.property.label ? `${r.property.label} · ` : ""}{r.property.address}
+                {r.property.isPrimary ? "" : " (secondary property)"}
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => markHandled(r.id)}
-                disabled={busyId === r.id}
-              >
+            )}
+            {r.description && (
+              <div className="text-ink-secondary mt-2 whitespace-pre-wrap">{r.description}</div>
+            )}
+            <RequestPhotos request={r} detail={photoDetails[r.id]} onLoad={loadPhotos} />
+            <div className="mt-3 grid grid-flow-col auto-cols-fr gap-2 sm:flex">
+              {!photoDetails[r.id] && <Button variant="primary" onClick={() => loadPhotos(r.id)}>Check photos</Button>}
+              <Button onClick={() => markHandled(r.id)} disabled={!!busyId}>
                 {busyId === r.id ? "Saving" : "Mark handled"}
               </Button>
             </div>
-            {r.description && (
-              <div className="text-ink-secondary mt-1.5 whitespace-pre-wrap">{r.description}</div>
-            )}
-            <RequestPhotos request={r} detail={photoDetails[r.id]} onLoad={loadPhotos} />
           </div>
         ))}
       </div>

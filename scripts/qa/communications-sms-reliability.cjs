@@ -44,7 +44,7 @@ async function main() {
         else if (api === '/admin/communications/log') {
           body = failLog ? { error: 'Fixture unavailable' } : { messages, hasMore: false, page: 1 };
           status = failLog ? 503 : 200;
-        } else if (api === '/admin/communications/stats') body = { totalSent: 8, totalReceived: 12, channelStats: [] };
+        }
         else if (api === '/admin/communications/blocked-numbers') body = { numbers: [] };
         else if (api === '/admin/communications/agent-draft') body = { draft: null };
         else if (api === '/admin/portal-inbox/summary') body = { enabled: true, count: 0 };
@@ -72,11 +72,11 @@ async function main() {
       await open('Please check the gate.');
       assert.equal(await field.inputValue(), 'Draft for the gate conversation');
       report.scenarios.push(`${width}: isolated drafts and reload recovery`);
-      await page.getByRole('button', { name: 'Refresh messages' }).scrollIntoViewIfNeeded();
+      await page.getByRole('button', { name: 'Refresh', exact: true }).scrollIntoViewIfNeeded();
       const ready = path.join(output, `ready-${width}.png`);
       await page.screenshot({ path: ready, fullPage: true }); report.screenshots.push(ready);
       failLog = true;
-      await page.getByRole('button', { name: 'Refresh messages' }).click();
+      await page.getByRole('button', { name: 'Refresh', exact: true }).click();
       await page.getByRole('alert').filter({ hasText: 'Messages could not be refreshed' }).waitFor();
       assert.equal(await page.getByText('Please check the gate.', { exact: true }).count(), 1);
       assert.equal(await field.inputValue(), 'Draft for the gate conversation');

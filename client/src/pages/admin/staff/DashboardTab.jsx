@@ -2,9 +2,9 @@ import { useState, useEffect, useCallback } from "react";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import {
-  D, MONO, DAYS, TYPE_COLORS,
+  D, MONO, DAYS, TYPE_COLORS, tint,
   adminFetch, sCard, sBtn, sBadge, fmt, fmtHrs, fmtPct, errMessage,
-  effectivePayRate, paidMinutesOf, unpaidMinutesOf, MiniStat, StatCard, LoadFailedNotice, UtilRing,
+  effectivePayRate, paidMinutesOf, unpaidMinutesOf, MiniStat, LoadFailedNotice, UtilRing,
 } from "./staffShared";
 
 // =============================================================================
@@ -92,6 +92,17 @@ export function DashboardTab({ showToast }) {
       return s + (activeMinutesFor(sh) / 60) * effectivePayRate(tech);
     }, 0);
   const todayUtil = todayShiftMin > 0 ? (todayJobMin / todayShiftMin) * 100 : 0;
+
+  const laborTotals = [
+    { label: "Total Hours", value: fmtHrs(todayPaidMin), color: D.teal },
+    // Labor cost reveals wages. Revenue, jobs and utilization use office-only data.
+    ...(isRestrictedViewer ? [] : [
+      { label: "Labor Cost", value: fmt(todayLaborCost), color: D.amber },
+      { label: "Revenue", value: fmt(todayRevenue), color: D.green },
+      { label: "Jobs Done", value: todayJobs, color: D.purple },
+      { label: "Utilization", value: fmtPct(todayUtil), color: todayUtil >= 70 ? D.green : todayUtil >= 50 ? D.amber : D.red },
+    ]),
+  ];
 
   // This week totals
   const weekPaidMin = weekDailies.reduce(
@@ -186,7 +197,7 @@ export function DashboardTab({ showToast }) {
                   </div>{" "}
                   <span
                     style={sBadge(
-                      active ? D.green + "22" : D.muted + "22",
+                      active ? tint(D.green) : tint(D.muted),
                       active ? D.green : D.muted,
                     )}
                   >
@@ -251,45 +262,21 @@ export function DashboardTab({ showToast }) {
       >
         Today's Labor
       </div>{" "}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: isMobile
-            ? "repeat(2, 1fr)"
-            : `repeat(${isRestrictedViewer ? 1 : 5}, 1fr)`,
-          gap: 12,
-          marginBottom: 24,
-        }}
-      >
-        {" "}
-        <StatCard
-          label="Total Hours"
-          value={fmtHrs(todayPaidMin)}
-          color={D.teal}
-        />{" "}
-        {/* Labor cost implies a coworker wage: office-only. */}
-        {!isRestrictedViewer && (
-          <StatCard
-            label="Labor Cost"
-            value={fmt(todayLaborCost)}
-            color={D.amber}
-          />
-        )}{" "}
-        {/* Revenue / Jobs Done / Utilization all derive from fields the
-            server never sends a restricted (technician) viewer — hide
-            rather than render the 0-default as a real metric. */}
-        {!isRestrictedViewer && (
-          <>
-            <StatCard label="Revenue" value={fmt(todayRevenue)} color={D.green} />{" "}
-            <StatCard label="Jobs Done" value={todayJobs} color={D.purple} />{" "}
-            <StatCard
-              label="Utilization"
-              value={fmtPct(todayUtil)}
-              color={todayUtil >= 70 ? D.green : todayUtil >= 50 ? D.amber : D.red}
-            />{" "}
-          </>
-        )}
-      </div>
+      <dl style={{
+        display: "flex", flexWrap: "wrap", gap: 1, margin: "0 0 24px", background: D.border,
+      }}>
+        {laborTotals.map(({ label, value, color }) => (
+          <div key={label} style={{
+            display: "flex", flexDirection: isMobile ? "row" : "column",
+            flex: isMobile ? "1 1 100%" : "1 1 120px", minWidth: 0,
+            alignItems: "baseline", justifyContent: "space-between", gap: 4,
+            background: D.card, padding: "10px 12px", flexWrap: "wrap",
+          }}>
+            <dt style={{ fontSize: 14, color: D.text }}>{label}</dt>
+            <dd style={{ margin: 0, fontFamily: MONO, color, fontSize: 18, fontWeight: 600, overflowWrap: "anywhere" }}>{value}</dd>
+          </div>
+        ))}
+      </dl>
       {/* This Week Bar Chart */}
       <div
         style={{

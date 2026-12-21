@@ -184,6 +184,17 @@ describe('the bar send (expectedEmailDigest)', () => {
     })).resolves.toMatchObject({ ok: false, deliveryOutcome: 'uncertain' });
   });
 
+  test('an office send that times out after the handoff says uncertain too; an automatic send without a live guard is unchanged', async () => {
+    const timesOut = () => {
+      mockDb(invoice());
+      EmailTemplates.sendTemplate.mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { providerHandoffStarted: true }));
+    };
+    timesOut();
+    await expect(sendInvoiceEmail('inv-1', { operatorInitiated: true })).resolves.toMatchObject({ ok: false, error: 'socket hang up', deliveryOutcome: 'uncertain' });
+    timesOut();
+    await expect(sendInvoiceEmail('inv-1')).resolves.not.toHaveProperty('deliveryOutcome');
+  });
+
   test('the address is read again at the handoff under the customer-comms lock: changed while preparing, or a busy lock, sends nothing', async () => {
     mockDb(invoice());
     // The customer's invoice address changes after the email was prepared, before the handoff.

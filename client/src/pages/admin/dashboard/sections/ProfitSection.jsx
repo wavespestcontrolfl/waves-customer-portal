@@ -1,12 +1,13 @@
+// admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
   ChartCard,
-  ServiceMixDonut,
+  ServiceMixBars,
   TechLeaderboardBars,
   fmtMoney,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
-import MobileFold from "../MobileFold";
+import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import EbitdaBridgeCard from "../EbitdaBridgeCard";
 import OfficeCostPerStopCard from "../OfficeCostPerStopCard";
@@ -51,7 +52,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory }) {
         targets={kpiTargets}
         history={kpiHistory}
         value={f.utilization != null ? `${f.utilization}%` : "—"}
-        sub={f.laborHours != null ? `${f.laborHours}h logged · ${f.activeTechs || 0} techs` : "field hours vs capacity"}
+        sub={f.laborHours != null ? `${f.laborHours}h logged${f.activeTechs ? ` · ${f.activeTechs} tech${f.activeTechs === 1 ? "" : "s"}` : ""}` : "field hours vs capacity"}
         chart={{ kind: "gauge", value: f.utilization, max: 100 }}
       />
       <KpiTile
@@ -73,10 +74,8 @@ function serviceMixSub(mix) {
   return `${mix.total_services || 0} completed services${suffix}`;
 }
 
-// PROFIT — what's helping or hurting margin: fully-burdened gross margin,
-// labor productivity, the adjusted-EBITDA bridge (company-level, kept in its
-// own card NEXT TO but never mixed with the job-level gross margin), the
-// completed-service mix, and per-tech economics.
+// PROFIT: are the jobs profitable (gross margin, productivity), and is the company profitable after marketing and
+// overhead (the bridge)? The two stand side by side and never mix.
 export default function ProfitSection({
   kpis,
   kpisLoading,
@@ -89,122 +88,69 @@ export default function ProfitSection({
   crossSell,
   opsMetrics,
   revenueOverview,
-  isMobile,
   pending = {},
   onRetry,
 }) {
-  // Company target margin drives the tick on the by-line bars — the owner's
-  // kpi_targets store first, the seeded 55% default otherwise.
-  const targetMarginPct = Number(kpiTargets?.gross_margin?.target) || 55;
+  // The owner's saved target, or the seeded 55% default.
+  const targetPct = Number(kpiTargets?.gross_margin?.target ?? 55);
+  const feed = (key, value, label) => ({ value, label, onRetry, pending: pending[key] });
+  const month = ebitda?.period;
   return (
-    <DashboardSection
-      id="profit"
-      title="Profit"
-      caption="What's helping or hurting margin?"
-      about="Two different questions, two cards: gross margin asks whether JOBS are profitable after labor, materials, and drive time; the adjusted-EBITDA bridge asks whether the COMPANY is profitable after marketing and operating overhead. They sit side by side but never mix — a healthy gross margin with a thin EBITDA means overhead or marketing is eating the job profit."
-    >
+    <DashboardSection id="profit" title="Profit">
       <div className="mb-4 md:mb-5">
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && <ProfitKpiTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />}
         </KpiStrip>
       </div>
 
-      {/* Adjusted-EBITDA bridge + service mix. The bridge is company-level
-          profitability (after marketing + overhead) and deliberately its own
-          card — gross margin above answers "are jobs profitable after COGS?",
-          this answers "is the company profitable after operating expenses?" */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4 md:mb-5">
+      <div className="mb-4 grid grid-cols-1 gap-3 md:mb-5 md:grid-cols-2">
         <ChartCard
           title="Adjusted EBITDA bridge"
-          sub={
-            ebitda?.period
-              ? `month to date · ${ebitda.period.elapsedDays} of ${ebitda.period.daysInMonth} days`
-              : "month to date"
-          }
+          sub={month ? `this month · ${month.elapsedDays} of ${month.daysInMonth} days` : "this month"}
         >
-          <DashboardFeed value={ebitda} pending={pending.ebitda} label="profitability" onRetry={onRetry}>
+          <DashboardFeed {...feed("ebitda", ebitda, "profitability")}>
             <EbitdaBridgeCard bridge={ebitda} />
           </DashboardFeed>
         </ChartCard>
-        <ChartCard
-          title="Service mix"
-          sub={serviceMixSub(mix)}
-        >
-          <DashboardFeed value={mix} pending={pending.mix} label="service mix" onRetry={onRetry}>
-            <ServiceMixDonut mix={mix?.mix || []} />
+        <ChartCard title="Service mix" sub={serviceMixSub(mix)}>
+          <DashboardFeed {...feed("mix", mix, "service mix")}>
+            <ServiceMixBars mix={mix?.mix} />
           </DashboardFeed>
         </ChartCard>
       </div>
 
-      {/* Office cost per stop — the stored monthly snapshots (written on the 2nd of each month). */}
-      <div className="mb-4 md:mb-5">
-        <ChartCard title="Office cost per stop" sub="office costs ÷ paid stops · stored monthly">
-          <DashboardFeed value={officeCost} pending={pending.officeCost} label="office cost per stop" onRetry={onRetry}>
-            <OfficeCostPerStopCard data={officeCost} />
-          </DashboardFeed>
-        </ChartCard>
-      </div>
+      <ChartCard title="Office cost per stop" className="mb-4 md:mb-5">
+        <DashboardFeed {...feed("officeCost", officeCost, "office cost per stop")}>
+          <OfficeCostPerStopCard data={officeCost} />
+        </DashboardFeed>
+      </ChartCard>
 
-      {/* Customers with 2+ services: today's live value plus the stored monthly trend (read-only, sends nothing). */}
-      <div className="mb-4 md:mb-5">
-        <ChartCard title="Customers with 2+ services" sub="recurring customers with two or more kinds of service · stored monthly">
-          <DashboardFeed value={crossSell} pending={pending.crossSell} label="customers with 2+ services" onRetry={onRetry}>
-            <CrossSellCard data={crossSell} />
-          </DashboardFeed>
-        </ChartCard>
-      </div>
+      <ChartCard title="Customers with 2+ services" className="mb-4 md:mb-5">
+        <DashboardFeed {...feed("crossSell", crossSell, "customers with 2+ services")}>
+          <CrossSellCard data={crossSell} />
+        </DashboardFeed>
+      </ChartCard>
 
-      {/* Work and routes — owner reliance, revenue per route day, route fill, return visits (read live). */}
-      <div className="mb-4 md:mb-5">
-        <ChartCard title="Work and routes" sub="owner hours · revenue per route day · route fill · return visits">
-          <DashboardFeed value={opsMetrics} pending={pending.opsMetrics} label="work and routes" onRetry={onRetry}>
-            <WorkAndRoutesCard data={opsMetrics} />
-          </DashboardFeed>
-        </ChartCard>
-      </div>
+      <ChartCard title="Work and routes" className="mb-4 md:mb-5">
+        <DashboardFeed {...feed("opsMetrics", opsMetrics, "work and routes")}>
+          <WorkAndRoutesCard data={opsMetrics} />
+        </DashboardFeed>
+      </ChartCard>
 
-      {/* Margin by service line — which LINES carry or drag the blended
-          gross margin (job-costed, from the revenue page's byServiceLine). */}
-      {isMobile ? (
-        <MobileFold title="Margin by Service Line" sub="job-costed · this month">
-          <div className="px-1 pt-1">
-            <DashboardFeed value={revenueOverview} pending={pending.revenueOverview} label="margin by service line" onRetry={onRetry}>
-              <MarginByLineBars
-                byServiceLine={revenueOverview?.byServiceLine}
-                targetPct={targetMarginPct}
-              />
-            </DashboardFeed>
-          </div>
-        </MobileFold>
-      ) : (
-        <div className="mb-5">
-          <ChartCard
-            title="Margin by service line"
-            sub={revenueOverview?.period?.label ? `job-costed · ${revenueOverview.period.label}` : "job-costed · this month"}
-          >
-            <DashboardFeed value={revenueOverview} pending={pending.revenueOverview} label="margin by service line" onRetry={onRetry}>
-              <MarginByLineBars
-                byServiceLine={revenueOverview?.byServiceLine}
-                targetPct={targetMarginPct}
-              />
-            </DashboardFeed>
-          </ChartCard>
-        </div>
-      )}
+      <FoldCard title="Margin by service line" sub={`${revenueOverview?.period?.label || "this month"} · target ${targetPct}%`}>
+        <DashboardFeed {...feed("revenueOverview", revenueOverview, "margin by service line")}>
+          <MarginByLineBars byServiceLine={revenueOverview?.byServiceLine} targetPct={targetPct} />
+        </DashboardFeed>
+      </FoldCard>
 
-      {/* Tech leaderboard — bar variant */}
-      {kpis?.leaderboard?.length > 0 &&
-        (isMobile ? (
-          <MobileFold title="Tech Leaderboard" sub={kpis.periodLabel}>
-            <div className="px-1 pt-1">
-              <TechLeaderboardBars leaderboard={kpis.leaderboard} />
-            </div>
-          </MobileFold>
-        ) : (
-          <ChartCard title="Tech leaderboard" sub={kpis.periodLabel}>
+      {/* An empty list = no completed visits yet, so no card. null = the read failed, and the card says so. */}
+      {kpis && kpis.leaderboard !== undefined && kpis.leaderboard?.length !== 0 && (
+        <FoldCard title="Tech leaderboard" sub={kpis.periodLabel}>
+          <DashboardFeed value={kpis.leaderboard} label="tech leaderboard" onRetry={onRetry}>
             <TechLeaderboardBars leaderboard={kpis.leaderboard} />
-          </ChartCard>
-        ))}
+          </DashboardFeed>
+        </FoldCard>
+      )}
     </DashboardSection>
   );
 }

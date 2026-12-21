@@ -54,10 +54,18 @@ const { invoiceAmountDue, isInvoiceCollectibleStatus } = require('../services/in
 const { previewText } = require('../utils/visit-notes');
 const { compilePropertyAlerts } = require('../services/nextstop-alerts');
 const {
+  serializeScheduleRowNotes,
+  toScheduleRowNoteSpread,
+  applySafeUpdateDetailsNoteInTrx,
+  attachWeekNotesAndPropertyAlerts,
+  recheckTechWeekNotesAndAlerts,
+} = require('../services/scheduling/schedule-notes-and-alerts');
+const {
   loadWalletMethodsForGap,
   startDayViewBatches,
   resolveBatchStopAutopay,
   resolveBatchStopOpenInvoices,
+  resolveBatchStopMonthlyDues,
 } = require('../services/scheduling/day-view-batches');
 const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
 const {
@@ -98,7 +106,7 @@ function lawnFastCompleteOffered(completionProfile) {
 const LIGHT_COMPLETION_FLOWS_OFF = Object.freeze({
   ...Object.fromEntries([
     'reserviceFastCompleteEnabled', 'treeShrubFastCompleteEnabled', 'lawnReserviceFastCompleteEnabled', 'lawnFastCompleteEnabled',
-    'fastCompleteRecapEnabled', 'fastCompleteReportEnabled', 'typedReportFlowEnabled', 'assessmentFastCompleteEnabled',
+    'fastCompleteRecapEnabled', 'fastCompleteReportEnabled', 'typedReportFlowEnabled', 'assessmentFastCompleteEnabled', 'boraCareFastCompleteEnabled',
   ].map((flag) => [flag, false])),
   areaAddOnRowsAttached: true,
 });
@@ -145,7 +153,7 @@ const {
 } = require('../utils/datetime-et');
 const { calculateBoundedTrackingEta } = require('../services/customer-tracking-eta');
 const { customerOnAutopay, isBankMethodType, isExpiredCardMethod } = require('../services/autopay-eligibility');
-const { resolveBillingLane, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, monthlyDuesCollected, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
+const { resolveBillingLane, isMembershipDuesShapedVisit, membershipDuesCoverVisit, predictCompletionBilling, completionInvoiceAmount, hasAuthoritativeZeroPrice, attachedInvoiceAutoChargeLikely, unbilledCompletionGap, UNBILLED_MONEY_GAP_REASONS, siblingCoverageForSchedule, siblingInvoiceCoverageVerdict, isSiblingCoverageEligibleVisit, sameTripFirstApplicationBreakdown, collectionStateForCoveredInvoice } = require('../services/billing-lane');
 const { billByInvoiceDemotedPrediction } = require('../services/completion-charge-verdict');
 const { billByInvoiceProposalAwaitingWin } = require('../services/bill-by-invoice');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('../services/no-cost-visit-types');
@@ -556,6 +564,9 @@ async function applyTechScheduleFeedRecheck(conn, req, candidates, { enriched, b
     ];
     if (!keepNeighborhood) { delete c.row.neighborhoodGateActions; delete c.row.gateGuidance; }
     if (lostWindow) {
+      const noteOut = serializeScheduleRowNotes(req, false, c.rawNotes, knownCodes);
+      c.row.notes = noteOut.notes;
+      if (noteOut.notesRedacted) c.row.notesRedacted = true;
       c.row.lastServiceNotes = redactFreeTextAccessCodes(c.row.lastServiceNotes, knownCodes);
       c.row.lastLineServiceNotes = redactFreeTextAccessCodes(c.row.lastLineServiceNotes, knownCodes);
     }
@@ -1936,8 +1947,10 @@ async function attachOfficeToldFields(req, rows) {
   try {
     if (isTechnicianRequest(req) || !Array.isArray(rows) || !rows.length) return;
     const fields = await require('../services/time-promise').loadOfficeToldFields(db, rows);
+    const saveGuardEnabled = require('../config/feature-gates').saveTimePromiseGuardLive?.() === true;
     for (const row of rows) {
       const found = fields.get(row.id);
+      if (saveGuardEnabled) row.saveTimePromiseGuard = true;
       if (!found) continue;
       if (found.customerAskedTime !== undefined) row.customerAskedTime = found.customerAskedTime;
       if (found.told) row.told = found.told;
@@ -1961,7 +1974,9 @@ async function officeFieldsForVisit(id) {
     const row = await db('scheduled_services').where({ id }).first('id', 'scheduled_date', 'status');
     if (!row) return {};
     const found = (await timePromise.loadOfficeToldFields(db, [row])).get(row.id);
-    return found ? { office: found } : {};
+    const saveGuardEnabled = require('../config/feature-gates').saveTimePromiseGuardLive?.() === true;
+    if (!found && !saveGuardEnabled) return {};
+    return { office: { ...(found || {}), ...(saveGuardEnabled ? { saveTimePromiseGuard: true } : {}) } };
   } catch (err) {
     logger.warn(`[admin-schedule] office fields failed (${err.code || err.name || 'error'})`);
     return {};
@@ -2096,7 +2111,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
           const at = parseETDateTime(`${dateStr}T${start || '08:00'}`);
           return at && !Number.isNaN(at.getTime()) ? at.getTime() : undefined;
         })(),
-        move_notice_at: noticeAt.toISOString(),
+        move_notice_at: noticeAt.toISOString(), staff_action_confirmation: true,
       }, dayState, noticeSlotMs), {
         // Final recheck at the provider handoff: a concurrent move or a
         // terminal transition (cancel/complete/skip/no-show) means this
@@ -6490,6 +6505,7 @@ async function loadProjectCompletionContextByServiceId(services) {
       // service with its own typed findings (cockroach, German roach
       // knockdowns): /complete requires them and the report flow has none.
       fastCompleteReportEnabled: fastCompleteReportOffered(completionProfile),
+      boraCareFastCompleteEnabled: require('../services/boracare-closeout').isBoraCareFastCompleteProfile(completionProfile, service.service_type),
       // GATE_REPORT_AFTER_PAY (owner 2026-11-19, *report after pay*): a payment holds this visit open for its technician's report.
       // Dispatch's "Paid, report not sent" badge reads this flag alone. Not the row's newest bill: a bill the office adds after the
       // payment must not hide the report still owed (pre-push audit round 6). Not the visit's profile: the hold is recorded only
@@ -6877,7 +6893,7 @@ async function enrichBillingLaneWithWalletGap({
     if (unbilledAlert) alerts.push(unbilledAlert);
   }
   billingLane.unbilledGap = gap;
-  return billingLane;
+  return require('../services/closeout-card-skip').attachCloseoutSkipEligibility(db, billingLane, svc);
 }
 
 // Recurring bookings must land with a NUMBER on them. A hand-booked customer
@@ -7674,10 +7690,12 @@ router.get('/', async (req, res, next) => {
     const techRecheckCandidates = [];
     await require('../services/property-sizing-sync').attachPropertySizing(db, services);
     const PropertyPrefsStore = require('../services/property-preferences-store');
+    const dayNow = new Date();
     const {
       lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
       prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
-    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices);
+      monthlyDuesBatchPromise,
+    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date });
 
     const enriched = await Promise.all(services.map(async (s) => {
       let prefs = null;
@@ -7710,7 +7728,7 @@ router.get('/', async (req, res, next) => {
       const serviceTypeDisplay = formatServiceDisplay(normalizedType, serviceAddons);
       const projectCompletionContext = projectCompletionContextByServiceId.get(s.id) || {};
 
-      const cleanedNotes = (s.notes || '').trim();
+      const rawNotes = String(s.notes ?? ''); const cleanedNotes = rawNotes.trim();
       let checkoutInvoice = null;
       try {
         checkoutInvoice = (await checkoutInvoicesBatchPromise).get(String(s.id)) || null;
@@ -7800,21 +7818,14 @@ router.get('/', async (req, res, next) => {
       // failed read renders the card without these lines rather than
       // failing the whole schedule payload.
       const openInvoices = await resolveBatchStopOpenInvoices(s.customer_id, openInvoiceCandidatesPromise);
-      let duesPaidThisMonth = null;
       // Visit-month dues for the coverage prediction — keyed on the VISIT's
       // date like completion is (a week spanning month-end must not read
       // this month's dues as covering next month's visit); the current-month
       // flag above stays the card's "dues paid" indicator. Lookup errors
       // predict as not-collected (never widen coverage).
-      let visitMonthDuesCollected = false;
-      if (lane.mode === 'monthly_membership') {
-        try { duesPaidThisMonth = await monthlyDuesCollected(db, s.customer_id, new Date(), { openInvoiceCovers: false }); } catch { duesPaidThisMonth = null; }
-        if (!autopayActive) {
-          try {
-            visitMonthDuesCollected = await monthlyDuesCollected(db, s.customer_id, new Date(`${date}T12:00:00Z`), { excludeScheduledServiceId: s.id });
-          } catch { visitMonthDuesCollected = false; }
-        }
-      }
+      const { duesPaidThisMonth, visitMonthDuesCollected } = await resolveBatchStopMonthlyDues(s, {
+        laneMode: lane.mode, autopayActive, now: dayNow, visitDateStr: date, duesBatchPromise: monthlyDuesBatchPromise,
+      });
       const billingLane = {
         mode: lane.mode,
         source: lane.source,
@@ -7995,7 +8006,7 @@ router.get('/', async (req, res, next) => {
         noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
         laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
         typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
-        typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true,
+        typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true, boraCareFastCompleteEnabled: projectCompletionContext.boraCareFastCompleteEnabled === true,
         // GATE_STATION_FAST_COMPLETE — see loadProjectCompletionContextByServiceId.
         stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true,
         // A resolver OUTAGE must reach the client's omit-the-field guard
@@ -8047,6 +8058,7 @@ router.get('/', async (req, res, next) => {
         premise: { line1: s.address_line1 || null, line2: s.address_line2 || null, city: s.city || null, zip: s.zip || null },
         materialsNeeded: s.materials_needed ? (typeof s.materials_needed === 'string' ? JSON.parse(s.materials_needed) : s.materials_needed) : [],
         materialsLoaded: s.materials_loaded_confirmed,
+        ...toScheduleRowNoteSpread(req, allowTechVisitWindow, rawNotes, knownCodes),
         propertyAlerts: alerts,
         ...(rowNeighborhoodActions ? { neighborhoodGateActions: true } : {}),
         ...(gateWaypointByVisit.has(s.id) ? { gateWaypoint: gateWaypointByVisit.get(s.id) } : {}),
@@ -8089,11 +8101,7 @@ router.get('/', async (req, res, next) => {
         trackState: s.track_state || null,
       };
       if (isTechnicianRequest(req)) {
-        techRecheckCandidates.push({
-          visit: s, row, prefs, knownCodes, cleanedNotes, genuinelyNew, normalizedType,
-          neighborhoodGate: rowNeighborhoodGate, neighborhoodActions: rowNeighborhoodActions,
-          hadWindow: allowTechVisitWindow, hadPrimary: allowTechPrimaryPrefs,
-        });
+        techRecheckCandidates.push({ visit: s, row, prefs, knownCodes, rawNotes, cleanedNotes, genuinelyNew, normalizedType, neighborhoodGate: rowNeighborhoodGate, neighborhoodActions: rowNeighborhoodActions, hadWindow: allowTechVisitWindow, hadPrimary: allowTechPrimaryPrefs });
       }
       return row;
     }));
@@ -8299,22 +8307,18 @@ router.get('/week', async (req, res, next) => {
         db.raw("to_char(scheduled_services.scheduled_date, 'YYYY-MM-DD') as scheduled_date_ymd"),
         'scheduled_services.visit_id', 'closeout_packet.id as closeout_packet_id', 'closeout_packet.status as closeout_packet_status',
         'closeout_visit.behavior_version as visit_behavior_version',
-        'bill_to_payer.id as billed_to_payer_id',
-        'bill_to_payer.display_name as billed_to_payer_name',
-        'bill_to_payer.company_name as billed_to_payer_company',
-        'scheduled_services.service_id',
-        'scheduled_services.is_callback',
+        'bill_to_payer.id as billed_to_payer_id', 'bill_to_payer.display_name as billed_to_payer_name', 'bill_to_payer.company_name as billed_to_payer_company',
+        'scheduled_services.service_id', 'scheduled_services.is_callback',
         'scheduled_services.service_type', 'scheduled_services.status',
         'scheduled_services.window_start', 'scheduled_services.window_end',
         'scheduled_services.estimated_duration_minutes', 'scheduled_services.service_key_snapshot', 'scheduled_services.service_category_snapshot',
         'scheduled_services.estimated_price',
         // Stamped combined-invoice provenance (PR #5021): lets the sibling
         // lookup skip its per-visit fallback read on the week feed.
-        'scheduled_services.first_application_invoice_id',
-        'scheduled_services.primary_line_price',
+        'scheduled_services.first_application_invoice_id', 'scheduled_services.primary_line_price',
         'scheduled_services.prepaid_amount', 'scheduled_services.prepaid_method',
         'scheduled_services.prepaid_at', 'scheduled_services.create_invoice_on_complete',
-        'scheduled_services.followup_included',
+        'scheduled_services.followup_included', 'scheduled_services.notes',
         'scheduled_services.payer_id', 'scheduled_services.po_number',
         ...(hasSelfPayCol ? ['scheduled_services.self_pay_override'] : []),
         ...(discountProvenanceCols.discount_type ? ['scheduled_services.discount_type'] : []),
@@ -8345,24 +8349,16 @@ router.get('/week', async (req, res, next) => {
         // (neighborhood-access.js visitNeighborhoodIds): a visit stamped at
         // another address than the customer's property gets that property's
         // gate on neither feed. Read only there, never put on the row.
-        'scheduled_services.service_address_line1 as stamped_address_line1',
-        'scheduled_services.service_address_line2 as stamped_address_line2',
-        'scheduled_services.service_address_city as stamped_address_city',
-        'scheduled_services.service_address_zip as stamped_address_zip',
-        'customers.phone as customer_phone',
+        'scheduled_services.service_address_line1 as stamped_address_line1', 'scheduled_services.service_address_line2 as stamped_address_line2',
+        'scheduled_services.service_address_city as stamped_address_city', 'scheduled_services.service_address_zip as stamped_address_zip',
+        'customers.address_line1 as customer_address_line1', 'customers.address_line2 as customer_address_line2',
+        'customers.city as customer_city', 'customers.zip as customer_zip', 'customers.phone as customer_phone',
         'scheduled_services.zone', 'scheduled_services.route_order',
-        'scheduled_services.is_recurring',
-        'scheduled_services.auto_dispatch_locked',
-        'scheduled_services.recurring_parent_id',
-        'scheduled_services.recurring_pattern',
-        'scheduled_services.recurring_ongoing',
-        'scheduled_services.recurring_nth',
-        'scheduled_services.recurring_weekday',
-        'scheduled_services.recurring_interval_days',
-        'scheduled_services.skip_weekends',
-        'scheduled_services.weekend_shift',
-        'scheduled_services.source_estimate_id',
-        'scheduled_services.annual_prepay_term_id',
+        'scheduled_services.is_recurring', 'scheduled_services.auto_dispatch_locked', 'scheduled_services.recurring_parent_id',
+        'scheduled_services.recurring_pattern', 'scheduled_services.recurring_ongoing', 'scheduled_services.recurring_nth',
+        'scheduled_services.recurring_weekday', 'scheduled_services.recurring_interval_days',
+        'scheduled_services.skip_weekends', 'scheduled_services.weekend_shift',
+        'scheduled_services.source_estimate_id', 'scheduled_services.annual_prepay_term_id',
         // Tie-proximity display order needs
         // each stop's point — same stamped-vs-customer rule as the day feed.
         db.raw(`COALESCE(scheduled_services.lat, CASE WHEN NOT ${stampedDivergesSql('scheduled_services', 'customers')} THEN customers.latitude END) as visit_lat`),
@@ -8372,7 +8368,7 @@ router.get('/week', async (req, res, next) => {
         'customers.autopay_payment_method_id',
         'customers.ach_status',
         'customers.billing_mode', 'customers.per_application_fee',
-        'customers.service_paused_at',
+        'customers.service_paused_at', 'customers.service_preferences',
         'technicians.name as tech_name')
       .orderByRaw('COALESCE(route_order, 999), scheduled_services.id');
 
@@ -8398,6 +8394,7 @@ router.get('/week', async (req, res, next) => {
     const weekTraceGateOn = () => weekTraceGateOnRaw() || weekPhotoMarksGateOn();
     const traceGateOn = weekTraceGateOn();
 
+    const weekNow = new Date();
     const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
     const {
       addonsByServiceId,
@@ -8411,6 +8408,7 @@ router.get('/week', async (req, res, next) => {
       weekPointerByKey,
       weekPointerLookupFailed,
       absentTechs,
+      monthlyDuesPromise,
       paymentMethodsLoaderForGap,
     } = await loadWeekViewBatches({
       db,
@@ -8419,6 +8417,8 @@ router.get('/week', async (req, res, next) => {
       traceGateOn,
       dateFrom: weekDates[0],
       dateTo: weekDates[weekDates.length - 1],
+      weekDates,
+      now: weekNow,
       loadAddonsByServiceId,
       loadProjectCompletionContextByServiceId,
       loadBatchCheckoutInvoices,
@@ -8426,7 +8426,6 @@ router.get('/week', async (req, res, next) => {
       absentTechDays,
     });
 
-    const weekNow = new Date();
     for (const { dateStr, dayOfWeek, dayNum } of calendarDays) {
       const services = servicesByDate.get(dateStr) || [];
       const zones = {};
@@ -8471,17 +8470,10 @@ router.get('/week', async (req, res, next) => {
         // whether this month's dues actually collected. Prefilter failure
         // yields unavailable (null balance/count), never a false $0 owed.
         const openInvoices = await resolveOpenInvoices(s.customer_id);
-        let duesPaidThisMonth = null;
         // Visit-month dues for the prediction (see day view).
-        let visitMonthDuesCollected = false;
-        if (lane.mode === 'monthly_membership') {
-          try { duesPaidThisMonth = await monthlyDuesCollected(db, s.customer_id, weekNow, { openInvoiceCovers: false }); } catch { duesPaidThisMonth = null; }
-          if (!autopayActive) {
-            try {
-              visitMonthDuesCollected = await monthlyDuesCollected(db, s.customer_id, new Date(`${dateStr}T12:00:00Z`), { excludeScheduledServiceId: s.id });
-            } catch { visitMonthDuesCollected = false; }
-          }
-        }
+        const { duesPaidThisMonth, visitMonthDuesCollected } = await resolveBatchStopMonthlyDues(s, {
+          laneMode: lane.mode, autopayActive, now: weekNow, visitDateStr: dateStr, duesBatchPromise: monthlyDuesPromise,
+        });
         // Same attached-invoice precedence as the day payload — reuses the
         // week-batched checkoutInvoice (identical filter, order, and superset columns).
         const attachedInvoice = checkoutInvoice;
@@ -8659,7 +8651,7 @@ router.get('/week', async (req, res, next) => {
           noteBoxPhotosEnabled: projectCompletionContext.noteBoxPhotosEnabled === true,
           laneVoiceFillEnabled: projectCompletionContext.laneVoiceFillEnabled === true,
           typedVoiceFillEnabled: projectCompletionContext.typedVoiceFillEnabled === true,
-          typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true,
+          typedReportFlowEnabled: projectCompletionContext.typedReportFlowEnabled === true, boraCareFastCompleteEnabled: projectCompletionContext.boraCareFastCompleteEnabled === true,
           stationFastCompleteEnabled: projectCompletionContext.stationFastCompleteEnabled === true,
           // Resolver-outage marker — same contract as the day view (r34 P2).
           completionProfileLookupFailed: projectCompletionContext.completionProfileLookupFailed === true,
@@ -8733,6 +8725,7 @@ router.get('/week', async (req, res, next) => {
     // week; only a visit with a pin gets the key, so every other row is
     // byte-identical. A failed read routes plainly.
     await require('../services/community-gates').attachWeekGateContext(db, weekGateVisits, days, logger, req);
+    const weekTechAlertCandidates = await attachWeekNotesAndPropertyAlerts({ conn: db, req, allServices, weekGateVisits, days, normalizeServiceType, logger });
 
     await attachScheduleFeedExtras(req, days.flatMap((day) => day.services));
     stripTechOwnerOnlyMoney(req, days.flatMap((day) => day.services));
@@ -8740,6 +8733,7 @@ router.get('/week', async (req, res, next) => {
     if (isTechnicianRequest(req)) for (const day of days) if (day.outTechIds) day.outTechIds = day.outTechIds.filter((id) => id === req.technicianId);
     await require('../services/scheduling/schedule-feed-reminders').attachWeekRemindersAndBlocks({ conn: db, days, req });
     await require('../services/community-gates').recheckTechWeekGateGuidance(db, req, weekGateVisits, days);
+    await recheckTechWeekNotesAndAlerts(db, req, days, weekTechAlertCandidates);
     res.json({ startDate, days, visitCloseout: visitCloseoutEnabled, bookingHours: require('../services/scheduling/policy').schedulingPolicyForDisplay() });
   } catch (err) { next(err); }
 });
@@ -9090,6 +9084,21 @@ function assertNoDiscountStackGroupConflict(rows) {
     { code: 'DISCOUNT_STACK_GROUP_CONFLICT' },
   );
 }
+
+// Read-only server-rendered SMS preview for Edit/Reschedule/Create Save screens
+// (owner 2026-12-19 "build both", GATE_SAVE_TIME_PROMISE_GUARD, $0/mo).
+router.post('/sms-preview', requireAdmin, async (req, res, next) => {
+  try {
+    if (require('../config/feature-gates').saveTimePromiseGuardLive?.() !== true) {
+      return res.status(404).json({ enabled: false });
+    }
+    const { buildSaveSmsPreview } = require('../services/save-sms-preview');
+    const preview = await buildSaveSmsPreview(db, req.body || {});
+    return res.json(preview);
+  } catch (err) {
+    return next(err);
+  }
+});
 
 router.post('/preview', requireAdmin, async (req, res, next) => {
   try {
@@ -17212,9 +17221,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         // rather than proceeding with the wrong day fenced.
         let provFence = null;
         if (updates.scheduled_date !== undefined) {
-          const prov = await trx('scheduled_services')
-            .where({ id: req.params.id })
-            .first('technician_id', trx.raw("to_char(scheduled_date, 'YYYY-MM-DD') as day"));
+          const prov = await trx('scheduled_services').where({ id: req.params.id }).first('technician_id', trx.raw("to_char(scheduled_date, 'YYYY-MM-DD') as day"));
           if (prov) {
             const { lockTechDays } = require('../services/scheduling/tech-day-lock');
             await lockTechDays(trx, [
@@ -17235,6 +17242,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
           const owner = await trx('scheduled_services').where({ id: req.params.id }).first('customer_id');
           if (owner?.customer_id) await trx('customers').where({ id: owner.customer_id }).forShare().first('id');
         }
+        await applySafeUpdateDetailsNoteInTrx(trx, req, req.params.id, updates);
         let preTupleRow = null;
         if (updates.scheduled_date !== undefined || updates.service_type !== undefined) {
           // FOR UPDATE first (codex P2 #3152 round 20): the correction and

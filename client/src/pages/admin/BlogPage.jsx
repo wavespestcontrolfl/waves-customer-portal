@@ -1,15 +1,15 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
-  Bot,
-  CalendarDays,
-  FileCheck2,
-  FileText,
+  Search,
   Newspaper,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import MobileListFilters from "../../components/admin/MobileListFilters";
+import useIsMobile from "../../hooks/useIsMobile";
 
 // Content Engine is folded into this page as the Autopilot tab rather than
 // living as its own Marketing nav item; rendered `embedded` so its own
@@ -21,33 +21,42 @@ const AutonomousContentReviewPage = lazyPanel(
 );
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// Tier 2 token pass: preserve the existing inline-style architecture while
-// folding every non-alert accent into the shared zinc palette.
 const D = {
-  bg: "#F4F4F5",
-  card: "#FFFFFF",
-  border: "rgba(9, 9, 11, 0.06)",
-  teal: "#09090B",
-  green: "#52525B",
-  amber: "#52525B",
-  red: "#A32D2D",
-  orange: "#52525B",
-  text: "#52525B",
-  muted: "#71717A",
-  white: "#FFFFFF",
-  purple: "#09090B",
-  heading: "#09090B",
-  inputBorder: "rgba(9, 9, 11, 0.1)",
+  bg: "var(--surface-page, #f3f7fa)",
+  card: "var(--surface-primary, #ffffff)",
+  border: "var(--border-default, #d7e4ef)",
+  teal: "var(--waves-ocean, #065a8c)",
+  green: "var(--waves-ring-quality, #047857)",
+  amber: "var(--waves-tint-warn-ink, #92400e)",
+  amberBg: "var(--waves-tint-warn-bg, #fffbeb)",
+  amberBorder: "var(--waves-tint-warn-border, #fde68a)",
+  red: "var(--waves-ring-alert, #c8312f)",
+  redBg: "var(--waves-tint-alert-bg, #fef2f2)",
+  redBorder: "var(--waves-tint-alert-border, #fecaca)",
+  orange: "var(--waves-ring-reports, #b45309)",
+  text: "var(--text-primary, #1b2c5b)",
+  muted: "var(--text-secondary, #475569)",
+  white: "var(--surface-primary, #ffffff)",
+  purple: "var(--waves-ocean, #065a8c)",
+  heading: "var(--waves-navy, #1b2c5b)",
+  inputBorder: "var(--border-strong, #bfd2e2)",
+  gold: "var(--waves-gold, #ffd700)",
+  goldBorder: "var(--waves-gold-border, #e0bd00)",
+  goldInk: "var(--waves-gold-ink, #04395e)",
+  ice: "var(--waves-ice, #e3f5fd)",
+  iceBorder: "var(--waves-ice-border, #b8e3fa)",
 };
+const btnAction = { padding: "10px 18px", minHeight: 44, borderRadius: 10, border: `1px solid ${D.goldBorder}`, background: D.gold, color: D.goldInk, fontSize: 14, fontWeight: 600, cursor: "pointer" };
+const btnQuiet = { padding: "8px 14px", minHeight: 44, borderRadius: 10, border: "1px solid transparent", background: "transparent", color: D.muted, fontSize: 14, fontWeight: 500, cursor: "pointer" };
+const btnChoice = (active) => ({ padding: "6px 14px", minHeight: 44, borderRadius: 10, fontSize: 14, fontWeight: active ? 600 : 500, cursor: "pointer", border: `1px solid ${active ? D.iceBorder : D.inputBorder}`, background: active ? D.ice : D.card, color: D.teal });
 const MONO = "'JetBrains Mono', monospace";
 const HUB_BLOG_TARGET_SITES = ["wavespestcontrol.com"];
 const BLOG_TOKEN_STYLES = `
   .admin-blog-token-scope button {
-    text-transform: uppercase;
-    letter-spacing: 0.06em !important;
     font-weight: 500;
     font-size: 14px;
   }
+  .admin-blog-token-scope button:disabled { opacity: 0.55; cursor: not-allowed; }
   .admin-blog-token-scope .admin-blog-generate:disabled {
     border-color: ${D.border} !important;
     background: ${D.bg} !important;
@@ -189,7 +198,8 @@ function Card({ children, style }) {
       style={{
         background: D.card,
         border: `1px solid ${D.border}`,
-        borderRadius: 12,
+        borderRadius: 14,
+        boxShadow: "var(--waves-shadow-panel)",
         padding: isMobile ? 14 : 24,
         ...style,
       }}
@@ -219,15 +229,7 @@ function postRangeLabel({ offset, shown, total }) {
 
 function PostPager({ offset, shown, total, onPage }) {
   if (total == null || (offset === 0 && shown >= total)) return null;
-  const buttonStyle = {
-    minHeight: 44,
-    padding: "8px 16px",
-    border: `1px solid ${D.border}`,
-    borderRadius: 6,
-    background: D.card,
-    color: D.text,
-    fontSize: 14,
-  };
+  const buttonStyle = { ...btnQuiet, color: D.teal };
   return (
     <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
       <button
@@ -246,6 +248,80 @@ function PostPager({ offset, shown, total, onPage }) {
       >
         Next
       </button>
+    </div>
+  );
+}
+
+function PostListFilters({
+  search, onSearchChange, filterTag, onTagChange, filterCity, onCityChange,
+  tags, cities, onClearFilters, statusText,
+}) {
+  const isMobile = useIsMobile();
+  const selectStyle = {
+    padding: "6px 10px",
+    borderRadius: 6,
+    border: `1px solid ${D.border}`,
+    background: D.bg,
+    color: D.text,
+    fontSize: isMobile ? 16 : 14,
+    ...(isMobile ? { width: "100%", minHeight: 44 } : {}),
+  };
+  const topicSelect = (
+    <select aria-label="Topic" value={filterTag} onChange={(e) => onTagChange(e.target.value)} style={selectStyle}>
+      <option value="">All Topics</option>
+      {tags.map((t) => <option key={t} value={t}>{t}</option>)}
+    </select>
+  );
+  const citySelect = (
+    <select aria-label="City" value={filterCity} onChange={(e) => onCityChange(e.target.value)} style={selectStyle}>
+      <option value="">All Cities</option>
+      {cities.map((c) => <option key={c} value={c}>{c}</option>)}
+    </select>
+  );
+  if (isMobile) {
+    const labelStyle = { display: "grid", gap: 4, fontSize: 14, fontWeight: 500, color: D.text };
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <MobileListFilters
+          search={search}
+          onSearchChange={onSearchChange}
+          searchLabel="Search posts"
+          activeFilterCount={Number(Boolean(filterTag)) + Number(Boolean(filterCity))}
+          onClearFilters={onClearFilters}
+        >
+          <label style={labelStyle}><span>Topic</span>{topicSelect}</label>
+          <label style={labelStyle}><span>City</span>{citySelect}</label>
+        </MobileListFilters>
+        <span style={{ fontSize: 14, color: D.muted }}>{statusText}</span>
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      <span className="relative block min-w-0 w-full sm:w-64">
+        <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
+        <input
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+          type="search"
+          aria-label="Search posts"
+          enterKeyHint="search"
+          autoComplete="off"
+          style={{
+            padding: "8px 12px 8px 40px",
+            minHeight: 44,
+            borderRadius: 10,
+            border: `1px solid ${D.inputBorder}`,
+            background: D.card,
+            color: D.text,
+            fontSize: 16,
+            width: "100%",
+          }}
+        />
+      </span>
+      {topicSelect}
+      {citySelect}
+      <span style={{ fontSize: 14, color: D.muted, marginLeft: "auto" }}>{statusText}</span>
     </div>
   );
 }
@@ -292,87 +368,37 @@ function PostList({ status, onSelectPost }) {
   const tags = [...new Set(posts.map((p) => p.tag).filter(Boolean))].sort();
   const cities = [...new Set(posts.map((p) => p.city).filter(Boolean))].sort();
   // A filter change starts again from the first page.
-  const refilter = (setter) => (e) => {
-    setter(e.target.value);
+  const refilterValue = (setter) => (value) => {
+    setter(value);
     setOffset(0);
   };
+  const statusText = error
+    ? "Posts unavailable"
+    : loading
+      ? "Loading…"
+      : postRangeLabel({ offset, shown: posts.length, total });
 
   // The filter bar stays mounted while a request is in flight: unmounting
   // it took keyboard focus out of Search after the first letter (BLOG-08).
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {/* Filters */}
-      <div
-        style={{
-          display: "flex",
-          gap: 8,
-          flexWrap: "wrap",
-          alignItems: "center",
+      <PostListFilters
+        search={search}
+        onSearchChange={refilterValue(setSearch)}
+        filterTag={filterTag}
+        onTagChange={refilterValue(setFilterTag)}
+        filterCity={filterCity}
+        onCityChange={refilterValue(setFilterCity)}
+        tags={tags}
+        cities={cities}
+        onClearFilters={() => {
+          setFilterTag("");
+          setFilterCity("");
+          setOffset(0);
         }}
-      >
-        {" "}
-        <input
-          value={search}
-          onChange={refilter(setSearch)}
-          placeholder="Search..."
-          style={{
-            padding: "6px 12px",
-            borderRadius: 6,
-            border: `1px solid ${D.border}`,
-            background: D.bg,
-            color: D.text,
-            fontSize: 14,
-            width: 180,
-          }}
-        />{" "}
-        <select
-          value={filterTag}
-          onChange={refilter(setFilterTag)}
-          style={{
-            padding: "6px 10px",
-            borderRadius: 6,
-            border: `1px solid ${D.border}`,
-            background: D.bg,
-            color: D.text,
-            fontSize: 14,
-          }}
-        >
-          {" "}
-          <option value="">All Topics</option>
-          {tags.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>{" "}
-        <select
-          value={filterCity}
-          onChange={refilter(setFilterCity)}
-          style={{
-            padding: "6px 10px",
-            borderRadius: 6,
-            border: `1px solid ${D.border}`,
-            background: D.bg,
-            color: D.text,
-            fontSize: 14,
-          }}
-        >
-          {" "}
-          <option value="">All Cities</option>
-          {cities.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>{" "}
-        <span style={{ fontSize: 14, color: D.muted, marginLeft: "auto" }}>
-          {error
-            ? "Posts unavailable"
-            : loading
-              ? "Loading…"
-              : postRangeLabel({ offset, shown: posts.length, total })}
-        </span>{" "}
-      </div>
+        statusText={statusText}
+      />
       {/* Post Cards */}
       {loading ? (
         <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
@@ -384,15 +410,7 @@ function PostList({ status, onSelectPost }) {
           <button
             type="button"
             onClick={() => setRetry((value) => value + 1)}
-            style={{
-              minHeight: 44,
-              padding: "8px 16px",
-              border: `1px solid ${D.border}`,
-              borderRadius: 4,
-              background: D.card,
-              color: D.text,
-              fontSize: 14,
-            }}
+            style={btnAction}
           >
             Try again
           </button>
@@ -410,7 +428,8 @@ function PostList({ status, onSelectPost }) {
             style={{
               background: D.card,
               border: `1px solid ${D.border}`,
-              borderRadius: 10,
+              borderRadius: 14,
+              boxShadow: "var(--waves-shadow-panel)",
               padding: "14px 18px",
               cursor: "pointer",
               transition: "border-color 0.15s",
@@ -496,6 +515,7 @@ function PostList({ status, onSelectPost }) {
 // POST EDITOR / DETAIL VIEW
 // =========================================================================
 function PostEditor({ post, onBack, onUpdate }) {
+  const { ask, dialog, inform } = useAdminDialogs();
   const [editing, setEditing] = useState(post);
   const [astroPublishing, setAstroPublishing] = useState(false);
   const [astroMerging, setAstroMerging] = useState(false);
@@ -576,7 +596,7 @@ function PostEditor({ post, onBack, onUpdate }) {
       setEditing((prev) => ({ ...prev, ...updated.post }));
       return updated;
     } catch (err) {
-      alert(`Save failed: ${err.message}`);
+      inform(`Save failed: ${err.message}`);
       if (notify) return null;
       throw err;
     }
@@ -595,7 +615,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         optimization.suggestedKeyword ||
         prev.keyword,
     }));
-    alert(
+    inform(
       "Applied suggested meta + keyword. Review the SEO improvements and apply them to the content manually.",
     );
   };
@@ -621,7 +641,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         astro_publish_error: null,
       }));
     } catch (err) {
-      alert("Astro publish failed: " + err.message);
+      inform("Astro publish failed: " + err.message);
     } finally {
       setAstroPublishing(false);
     }
@@ -629,14 +649,12 @@ function PostEditor({ post, onBack, onUpdate }) {
 
   const handleMergeAstro = async () => {
     const removing = editing.astro_status === "unpublish_pending";
-    if (
-      !window.confirm(
-        removing
-          ? "Merge the removal PR and take this post off wavespestcontrol.com?"
-          : "Merge this PR and go live on wavespestcontrol.com?",
-      )
-    )
-      return;
+    if (!(await ask(
+      removing
+        ? "Merge the removal PR and take this post off wavespestcontrol.com?"
+        : "Merge this PR and go live on wavespestcontrol.com?",
+      { confirmLabel: removing ? "Remove post" : "Publish post" },
+    ))) return;
     setAstroMerging(true);
     try {
       const result = await adminPost(
@@ -644,7 +662,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         {},
       );
       if (result.error) {
-        alert(`Merge failed: ${result.error}`);
+        inform(`Merge failed: ${result.error}`);
       } else {
         // The server returns the row after the merge: a removal is back to
         // draft with its PR and live links cleared, a publish is merged.
@@ -669,7 +687,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         }));
       }
     } catch (err) {
-      alert("Merge failed: " + err.message);
+      inform("Merge failed: " + err.message);
     }
     setAstroMerging(false);
   };
@@ -691,12 +709,10 @@ function PostEditor({ post, onBack, onUpdate }) {
   };
 
   const handleUnpublishAstro = async () => {
-    if (
-      !window.confirm(
-        "Open a revert PR to take this post offline? After the PR merges, the post returns to draft and disappears from the live site.",
-      )
-    )
-      return;
+    if (!(await ask(
+      "Open a revert PR to take this post offline? After the PR merges, the post returns to draft and disappears from the live site.",
+      { confirmLabel: "Open removal PR" },
+    ))) return;
     setAstroUnpublishing(true);
     try {
       const result = await adminPost(
@@ -704,7 +720,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         {},
       );
       if (result.error) {
-        alert(`Unpublish failed: ${result.error}`);
+        inform(`Unpublish failed: ${result.error}`);
       } else {
         setEditing((prev) => ({
           ...prev,
@@ -715,7 +731,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         }));
       }
     } catch (err) {
-      alert("Unpublish failed: " + err.message);
+      inform("Unpublish failed: " + err.message);
     }
     setAstroUnpublishing(false);
   };
@@ -737,7 +753,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         .filter((p) => p.error)
         .map((p) => `${p.platform}: ${p.error}`)
         .join("\n");
-      alert(
+      inform(
         `Shared to: ${successes || "none"}${failures ? "\n\nFailed:\n" + failures : ""}`,
       );
     } catch (err) {
@@ -745,35 +761,23 @@ function PostEditor({ post, onBack, onUpdate }) {
       // already-shared post 409s; confirm before deliberately re-posting.
       if (!force && /already went out|alreadyShared/i.test(err.message || "")) {
         setSharing(false);
-        if (
-          window.confirm(
-            "This post was already shared to social. Share it again anyway?",
-          )
-        ) {
+        if (await ask("This post was already shared to social. Share it again anyway?", { confirmLabel: "Share again" })) {
           await handleShareSocial(true);
         }
         return;
       }
-      alert("Social share failed: " + err.message);
+      inform("Social share failed: " + err.message);
     }
     setSharing(false);
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {dialog}
       {" "}
       <button
         onClick={onBack}
-        style={{
-          alignSelf: "flex-start",
-          padding: "6px 14px",
-          borderRadius: 6,
-          border: `1px solid ${D.border}`,
-          background: "transparent",
-          color: D.muted,
-          fontSize: 14,
-          cursor: "pointer",
-        }}
+        style={{ ...btnQuiet, alignSelf: "flex-start" }}
       >
         {"←"} Back to list
       </button>
@@ -1303,15 +1307,7 @@ function PostEditor({ post, onBack, onUpdate }) {
                   key={sa.slug}
                   type="button"
                   onClick={() => toggleServiceArea(sa.city)}
-                  style={{
-                    padding: "4px 10px",
-                    borderRadius: 4,
-                    fontSize: 14,
-                    cursor: "pointer",
-                    border: `1px solid ${active ? D.teal : D.border}`,
-                    background: active ? D.teal : "transparent",
-                    color: active ? D.white : D.muted,
-                  }}
+                  style={{ ...btnChoice(active), padding: "4px 10px" }}
                 >
                   {sa.city}
                 </button>
@@ -1342,11 +1338,11 @@ function PostEditor({ post, onBack, onUpdate }) {
             <span
               style={{
                 padding: "4px 10px",
-                borderRadius: 3,
+                borderRadius: 6,
                 fontSize: 14,
-                border: `1px solid ${D.green}`,
-                background: D.green,
-                color: D.white,
+                border: `1px solid ${D.iceBorder}`,
+                background: D.ice,
+                color: D.teal,
                 whiteSpace: "nowrap",
               }}
             >
@@ -1407,9 +1403,9 @@ function PostEditor({ post, onBack, onUpdate }) {
             <div
               style={{
                 padding: "16px 14px",
-                borderRadius: 8,
-                background: `${D.amber}15`,
-                border: `1px solid ${D.amber}66`,
+                borderRadius: 10,
+                background: D.amberBg,
+                border: `1px solid ${D.amberBorder}`,
                 color: D.amber,
                 fontSize: 14,
                 lineHeight: 1.5,
@@ -1611,17 +1607,7 @@ function PostEditor({ post, onBack, onUpdate }) {
           )}
           <button
             onClick={applyOptimization}
-            style={{
-              padding: "8px 16px",
-              borderRadius: 6,
-              border: "none",
-              background: D.heading,
-              color: D.white,
-              fontSize: 14,
-              fontWeight: 500,
-              cursor: "pointer",
-              marginTop: 12,
-            }}
+            style={{ ...btnAction, marginTop: 12 }}
           >
             Apply Meta + Keyword to Draft
           </button>{" "}
@@ -1654,19 +1640,7 @@ function PostEditor({ post, onBack, onUpdate }) {
       {/* Actions */}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {" "}
-        <button
-          onClick={handleSave}
-          style={{
-            padding: "10px 20px",
-            borderRadius: 8,
-            border: "none",
-            background: D.teal,
-            color: D.white,
-            fontSize: 14,
-            fontWeight: 500,
-            cursor: "pointer",
-          }}
-        >
+        <button onClick={handleSave} style={btnAction}>
           Save Draft
         </button>
         {/* Share only for LIVE posts — the server enforces the same gate
@@ -1676,17 +1650,7 @@ function PostEditor({ post, onBack, onUpdate }) {
           <button
             onClick={() => handleShareSocial()}
             disabled={sharing}
-            style={{
-              padding: "10px 20px",
-              borderRadius: 8,
-              border: `1px solid ${D.purple}`,
-              background: "transparent",
-              color: D.purple,
-              fontSize: 14,
-              fontWeight: 500,
-              cursor: "pointer",
-              opacity: sharing ? 0.5 : 1,
-            }}
+            style={{ ...btnAction, opacity: sharing ? 0.5 : 1 }}
           >
             {sharing ? "Sharing..." : "Share to Social Media"}
           </button>
@@ -1768,17 +1732,7 @@ function AstroPublishPanel({
           <button
             onClick={onPublish}
             disabled={publishing}
-            style={{
-              padding: "10px 18px",
-              borderRadius: 8,
-              border: "none",
-              background: D.green,
-              color: D.white,
-              fontSize: 14,
-              fontWeight: 500,
-              cursor: "pointer",
-              opacity: publishing ? 0.5 : 1,
-            }}
+            style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
           >
             {publishing ? "Opening PR…" : "Publish to Astro (preview)"}
           </button>
@@ -1792,9 +1746,9 @@ function AstroPublishPanel({
                 rel="noreferrer"
                 style={{
                   padding: "8px 14px",
-                  borderRadius: 8,
-                  border: `1px solid ${D.border}`,
-                  color: D.text,
+                  borderRadius: 10,
+                  border: `1px solid ${D.inputBorder}`,
+                  color: D.teal,
                   fontSize: 14,
                   textDecoration: "none",
                 }}
@@ -1805,16 +1759,7 @@ function AstroPublishPanel({
             <button
               onClick={onRefresh}
               disabled={refreshing}
-              style={{
-                padding: "8px 14px",
-                borderRadius: 8,
-                border: `1px solid ${D.border}`,
-                background: "transparent",
-                color: D.muted,
-                fontSize: 14,
-                cursor: "pointer",
-                opacity: refreshing ? 0.5 : 1,
-              }}
+              style={{ ...btnAction, opacity: refreshing ? 0.5 : 1 }}
             >
               {refreshing ? "Checking…" : "Refresh status"}
             </button>
@@ -1822,17 +1767,7 @@ function AstroPublishPanel({
               <button
                 onClick={onMerge}
                 disabled={merging}
-                style={{
-                  padding: "10px 18px",
-                  borderRadius: 8,
-                  border: "none",
-                  background: D.green,
-                  color: D.white,
-                  fontSize: 14,
-                  fontWeight: 500,
-                  cursor: "pointer",
-                  opacity: merging ? 0.5 : 1,
-                }}
+                style={{ ...btnAction, opacity: merging ? 0.5 : 1 }}
               >
                 {merging ? "Merging…" : "Approve & Go Live"}
               </button>
@@ -1841,17 +1776,7 @@ function AstroPublishPanel({
               <button
                 onClick={onPublish}
                 disabled={publishing}
-                style={{
-                  padding: "10px 18px",
-                  borderRadius: 8,
-                  border: `1px solid ${D.red}`,
-                  background: "transparent",
-                  color: D.red,
-                  fontSize: 14,
-                  fontWeight: 500,
-                  cursor: "pointer",
-                  opacity: publishing ? 0.5 : 1,
-                }}
+                style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
               >
                 {publishing ? "Retrying…" : "Retry publish"}
               </button>
@@ -1871,7 +1796,7 @@ function AstroPublishPanel({
                 rel="noreferrer"
                 style={{
                   padding: "8px 14px",
-                  borderRadius: 8,
+                  borderRadius: 10,
                   border: `1px solid ${D.green}`,
                   color: D.green,
                   fontSize: 14,
@@ -1885,50 +1810,21 @@ function AstroPublishPanel({
             <button
               onClick={onRefresh}
               disabled={refreshing}
-              style={{
-                padding: "8px 14px",
-                borderRadius: 8,
-                border: `1px solid ${D.border}`,
-                background: "transparent",
-                color: D.muted,
-                fontSize: 14,
-                cursor: "pointer",
-                opacity: refreshing ? 0.5 : 1,
-              }}
+              style={{ ...btnAction, opacity: refreshing ? 0.5 : 1 }}
             >
               Refresh
             </button>{" "}
             <button
               onClick={onPublish}
               disabled={publishing || unpublishing}
-              style={{
-                padding: "10px 18px",
-                borderRadius: 8,
-                border: "none",
-                background: D.green,
-                color: D.white,
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: "pointer",
-                opacity: publishing || unpublishing ? 0.5 : 1,
-              }}
+              style={{ ...btnAction, opacity: publishing || unpublishing ? 0.5 : 1 }}
             >
               {publishing ? "Opening Update PR…" : "Publish Update (preview)"}
             </button>{" "}
             <button
               onClick={onUnpublish}
               disabled={publishing || unpublishing}
-              style={{
-                padding: "8px 14px",
-                borderRadius: 8,
-                border: `1px solid ${D.border}`,
-                background: D.card,
-                color: D.red,
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: "pointer",
-                opacity: publishing || unpublishing ? 0.5 : 1,
-              }}
+              style={{ ...btnQuiet, opacity: publishing || unpublishing ? 0.5 : 1 }}
             >
               {unpublishing ? "Opening revert PR…" : "Unpublish"}
             </button>{" "}
@@ -1943,7 +1839,7 @@ function AstroPublishPanel({
                 rel="noreferrer"
                 style={{
                   padding: "8px 14px",
-                  borderRadius: 8,
+                  borderRadius: 10,
                   border: `1px solid ${D.green}`,
                   color: D.green,
                   fontSize: 14,
@@ -1957,34 +1853,14 @@ function AstroPublishPanel({
             <button
               onClick={onPublish}
               disabled={publishing || unpublishing}
-              style={{
-                padding: "10px 18px",
-                borderRadius: 8,
-                border: "none",
-                background: D.green,
-                color: D.white,
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: "pointer",
-                opacity: publishing || unpublishing ? 0.5 : 1,
-              }}
+              style={{ ...btnAction, opacity: publishing || unpublishing ? 0.5 : 1 }}
             >
               {publishing ? "Opening Update PR…" : "Publish Update (preview)"}
             </button>{" "}
             <button
               onClick={onUnpublish}
               disabled={publishing || unpublishing}
-              style={{
-                padding: "8px 14px",
-                borderRadius: 8,
-                border: `1px solid ${D.border}`,
-                background: D.card,
-                color: D.red,
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: "pointer",
-                opacity: publishing || unpublishing ? 0.5 : 1,
-              }}
+              style={{ ...btnQuiet, opacity: publishing || unpublishing ? 0.5 : 1 }}
             >
               {unpublishing ? "Opening revert PR…" : "Unpublish"}
             </button>{" "}
@@ -1996,33 +1872,14 @@ function AstroPublishPanel({
             <button
               onClick={onRefresh}
               disabled={refreshing}
-              style={{
-                padding: "8px 14px",
-                borderRadius: 8,
-                border: `1px solid ${D.border}`,
-                background: "transparent",
-                color: D.muted,
-                fontSize: 14,
-                cursor: "pointer",
-                opacity: refreshing ? 0.5 : 1,
-              }}
+              style={{ ...btnAction, opacity: refreshing ? 0.5 : 1 }}
             >
               {refreshing ? "Checking…" : "Refresh status"}
             </button>{" "}
             <button
               onClick={onMerge}
               disabled={merging}
-              style={{
-                padding: "10px 18px",
-                borderRadius: 8,
-                border: "none",
-                background: D.red,
-                color: D.white,
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: "pointer",
-                opacity: merging ? 0.5 : 1,
-              }}
+              style={{ ...btnAction, opacity: merging ? 0.5 : 1 }}
             >
               {merging ? "Removing…" : "Approve & Remove"}
             </button>{" "}
@@ -2032,17 +1889,7 @@ function AstroPublishPanel({
           <button
             onClick={onPublish}
             disabled={publishing}
-            style={{
-              padding: "10px 18px",
-              borderRadius: 8,
-              border: "none",
-              background: D.red,
-              color: D.white,
-              fontSize: 14,
-              fontWeight: 500,
-              cursor: "pointer",
-              opacity: publishing ? 0.5 : 1,
-            }}
+            style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
           >
             {publishing ? "Retrying…" : "Retry publish"}
           </button>
@@ -2054,8 +1901,9 @@ function AstroPublishPanel({
             style={{
               marginTop: 10,
               padding: 10,
-              borderRadius: 6,
-              background: "#FCEBEB",
+              borderRadius: 10,
+              background: D.redBg,
+              border: `1px solid ${D.redBorder}`,
               color: D.red,
               fontSize: 14,
               fontFamily: MONO,
@@ -2488,10 +2336,10 @@ function AuditTab() {
 // =========================================================================
 const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const TABS = [
-  { key: "posts", label: "Posts", Icon: FileText },
-  { key: "calendar", label: "Calendar", Icon: CalendarDays, hiddenFromNav: true },
-  { key: "audit", label: "Audit", Icon: FileCheck2, hiddenFromNav: true },
-  { key: "autopilot", label: "Autopilot", Icon: Bot },
+  { key: "posts", label: "Posts" },
+  { key: "calendar", label: "Calendar", hiddenFromNav: true },
+  { key: "audit", label: "Audit", hiddenFromNav: true },
+  { key: "autopilot", label: "Autopilot" },
 ];
 const VISIBLE_TABS = TABS.filter((t) => !t.hiddenFromNav);
 
@@ -2653,14 +2501,14 @@ export default function BlogPage() {
               <button
                 type="button"
                 onClick={() => setPostRetry((value) => value + 1)}
-                style={{ minHeight: 44, padding: "8px 16px" }}
+                style={btnAction}
               >
                 Try again
               </button>
               <button
                 type="button"
                 onClick={() => openPost(null)}
-                style={{ minHeight: 44, padding: "8px 16px" }}
+                style={btnQuiet}
               >
                 Back to list
               </button>
@@ -2737,19 +2585,7 @@ export default function BlogPage() {
                   key={s.key}
                   type="button"
                   onClick={() => setPostStatus(s.key)}
-                  style={{
-                    height: 36,
-                    padding: "0 14px",
-                    borderRadius: 6,
-                    fontSize: 14,
-                    fontWeight: 500,
-                    textTransform: "uppercase",
-                    letterSpacing: "0.04em",
-                    cursor: "pointer",
-                    border: `1px solid ${active ? D.heading : D.border}`,
-                    background: active ? D.heading : D.card,
-                    color: active ? "#fff" : D.text,
-                  }}
+                  style={btnChoice(active)}
                 >
                   {s.label}
                   {counts[s.key] != null ? ` (${counts[s.key]})` : ""}

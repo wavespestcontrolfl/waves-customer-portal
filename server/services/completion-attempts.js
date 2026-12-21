@@ -91,8 +91,9 @@ function completionRequestHashSegments(body) {
     idempotencyKey, timeOnSite, completionTelemetry, backfill,
     reportReconcileConfirmed, promiseMarksConfirmed, ...stableBody
   } = body || {};
+  const { skipCardCharge, ...coreStableBody } = stableBody;
   const core = crypto.createHash('sha256')
-    .update(JSON.stringify(sortObjectKeys(stableBody)))
+    .update(JSON.stringify(sortObjectKeys(coreStableBody)))
     .digest('hex');
   // Normalized so an omitted flag and an explicit false (same intent) hash
   // identically, and undefined/null duration unify; a non-backfill body's
@@ -101,12 +102,20 @@ function completionRequestHashSegments(body) {
   // route's intake gate applies — binds in any mode (see above; codex P2
   // #3152 round 14). Operator strings are canonicalized via String() so
   // "45" and a later " 45 " still compare by content.
+  // `skipCardCharge` sits in the MODE segment alongside `backfill`: pre-commit
+  // same-key retries cannot flip it, while post-commit resumes honor the
+  // committed `structured_notes.cardChargeSkippedAtCloseout` even if retried
+  // without the flag (owner 2026-12-19, Fable 5.2 advised).
+  const normalizedSkipCardCharge = typeof skipCardCharge === 'string' && skipCardCharge.trim()
+    ? skipCardCharge.trim().toLowerCase()
+    : null;
   const mode = crypto.createHash('sha256')
     .update(JSON.stringify(sortObjectKeys({
       backfill: backfill === true,
       timeOnSite: backfill === true || isOperatorTimeOnSite(timeOnSite)
         ? (timeOnSite == null ? null : (typeof timeOnSite === 'number' ? timeOnSite : String(timeOnSite).trim()))
         : null,
+      ...(normalizedSkipCardCharge ? { skipCardCharge: normalizedSkipCardCharge } : {}),
     })))
     .digest('hex');
   return { core, mode };

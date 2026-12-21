@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MobileCheckoutSheet from './MobileCheckoutSheet';
 import MobileCardOnFileSheet from './MobileCardOnFileSheet';
@@ -218,17 +218,38 @@ describe('Schedule & Dispatch audit Batch 1 — Mobile Checkout, Payment & Fast 
   it('P1-20: MobileItemDiscountPickerSheet rejects custom percentage discounts above 100%', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => [] });
-    const promptSpy = vi.spyOn(window, 'prompt').mockReturnValueOnce('150').mockReturnValueOnce('25');
     const onSelect = vi.fn();
 
     render(<MobileItemDiscountPickerSheet desktopVisible onClose={() => {}} onSelect={onSelect} />);
     const pctBtn = screen.getByText('Variable %').closest('button');
-    fireEvent.click(pctBtn);
+    const enter = async (value) => {
+      fireEvent.click(pctBtn);
+      fireEvent.change(screen.getByLabelText('Discount (%)'), { target: { value } });
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add discount' })));
+    };
+    await enter('150');
     expect(onSelect).not.toHaveBeenCalled();
-
-    fireEvent.click(pctBtn);
+    await enter('25');
     expect(onSelect).toHaveBeenCalledWith({ kind: 'custom_discount', discount_type: 'percentage', amount: 25 });
-    promptSpy.mockRestore();
+  });
+
+  it('keeps a cancelled custom amount off the invoice and accepts a blank label with its default', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => [] });
+    const onSelect = vi.fn();
+    render(<MobileItemDiscountPickerSheet desktopVisible onClose={() => {}} onSelect={onSelect} />);
+    const enter = async () => {
+      fireEvent.click(screen.getByText('Custom Amount'));
+      fireEvent.change(screen.getByLabelText('Amount ($)'), { target: { value: '-15' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      return screen.findByLabelText('Label');
+    };
+    expect(await enter()).toHaveValue('Custom Discount');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' })));
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.change(await enter(), { target: { value: '' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add item' })));
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'custom_amount', label: 'Custom Discount', amount: -15 });
   });
 
   it('P1-20: MobileCashTenderSheet clamps the 00 key at 9 digits of cents', () => {
@@ -243,26 +264,47 @@ describe('Schedule & Dispatch audit Batch 1 — Mobile Checkout, Payment & Fast 
   });
 
   it('P1-20: MobilePaymentSheet resets Safari Tap-to-Pay charging state on visibility/focus return', async () => {
-    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
-    mocks.launchTapToPay.mockResolvedValue({ inApp: false });
+    vi.useFakeTimers();
+    try {
+      localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+      mocks.launchTapToPay.mockResolvedValue({ inApp: false });
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+        ok: true,
+        json: async () => ({ id: 'inv-1', status: 'sent' }),
+      });
 
-    render(
-      <MobilePaymentSheet
-        desktopVisible
-        service={SAMPLE_SERVICE}
-        invoiceId="inv-1"
-        invoiceToken="tok-1"
-        amount={125}
-        onClose={() => {}}
-      />,
-    );
+      render(
+        <MobilePaymentSheet
+          desktopVisible
+          service={SAMPLE_SERVICE}
+          invoiceId="inv-1"
+          invoiceToken="tok-1"
+          amount={125}
+          onClose={() => {}}
+        />,
+      );
 
-    const tapBtn = screen.getByRole('button', { name: /Tap to Pay on iPhone/i });
-    fireEvent.click(tapBtn);
-    expect(await screen.findByRole('button', { name: /Opening Tap to Pay/i })).toBeDisabled();
+      const tapBtn = screen.getByRole('button', { name: /Tap to Pay on iPhone/i });
+      await act(async () => {
+        fireEvent.click(tapBtn);
+      });
+      expect(screen.getByRole('button', { name: /Opening Tap to Pay/i })).toBeDisabled();
 
-    fireEvent(window, new Event('focus'));
-    await waitFor(() => expect(screen.getByRole('button', { name: /Tap to Pay on iPhone/i })).not.toBeDisabled());
+      await act(async () => {
+        fireEvent(window, new Event('focus'));
+      });
+      expect(screen.getByRole('button', { name: /Checking payment/i })).toBeDisabled();
+
+      for (const ms of [1600, 2100, 3600, 5200]) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      }
+      expect(screen.getByRole('button', { name: /Tap to Pay on iPhone/i })).not.toBeDisabled();
+      fetchSpy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('P1-20: MobileManualCardSheet disables Back while a charge is processing', async () => {

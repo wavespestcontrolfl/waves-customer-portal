@@ -1161,7 +1161,7 @@ describe('products', () => {
     await openSheet({ request });
     expect(screen.queryByRole('group', { name: 'Talak 7.9%' })).toBeNull();
     expect(screen.queryByText(/No products yet/)).toBeNull();
-    expect(screen.getByLabelText('Search products').getAttribute('placeholder')).toBe('Search products');
+    expect(screen.getByLabelText('Search products').placeholder).toBe('');
     expect(screen.queryByRole('button', { name: '+ Other product' })).toBeNull();
     expect(request.mock.calls.some(([path]) => path.includes('/treatment-plans/'))).toBe(false);
     await analyze();
@@ -1726,7 +1726,7 @@ describe('tips from your tech', () => {
     tips = lib(['Mow high', 'Dollarweed', 'Sedge']);
     await openSheet();
     await openLawnExtras();
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Treatment zone map', 'Customer', 'Tip for the customer']);
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Treatment zone map', 'Customer', 'Tips']);
     fireEvent.change(await screen.findByLabelText('Search tips'), { target: { value: 'sedge' } });
     expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Sedge/ }));
@@ -1734,18 +1734,21 @@ describe('tips from your tech', () => {
     expect(completeCalls()[0].body.techTips).toEqual({ ids: ['tip-sedge'], custom: null });
   });
 
-  test('shows 1-tap quick-pick Lawn tips, hides Write your own, uses Lawn placeholders, and auto-pairs linked Waves blog post (owner 2026-12-18)', async () => {
+  test('shows search-only Tips (no pre-listed chips, no Write your own), shows no placeholder hints, and auto-pairs linked Waves blog post on search pick (owner 2026-12-19)', async () => {
     const linkedPost = { id: 'post-mow', title: 'How High Should You Mow St. Augustine?', url: 'https://wavespestcontrol.com/lawn-care/mow-height/' };
     tips = { ...lib(['Mow high', 'Dollarweed', 'Chinch bugs']), blogPosts: { 'tip-mow-high': linkedPost } };
     blogAnswer = { available: true, posts: [linkedPost] };
     await openSheet();
     await openLawnExtras();
     const searchBox = await screen.findByLabelText('Search tips');
-    expect(searchBox.getAttribute('placeholder')).toBe('e.g. mowing height, watering');
-    expect(screen.getByLabelText('Search the Waves blog').getAttribute('placeholder')).toBe('e.g. dollarweed');
+    expect(searchBox.getAttribute('placeholder')).toBeNull();
+    expect(screen.getByLabelText('Search the Waves blog').getAttribute('placeholder')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
-    // 1-tap quick-pick Lawn tips render immediately and auto-pair linked blog post on tap.
-    fireEvent.click(screen.getByRole('button', { name: 'Mow high' }));
+    expect(screen.queryByRole('group', { name: 'Quick-pick tips' })).toBeNull();
+    // Guard: zero tip chips render before typing in Search tips.
+    expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull();
+    fireEvent.change(searchBox, { target: { value: 'mow' } });
+    fireEvent.click(screen.getByRole('button', { name: /Mow high/ }));
     expect(await screen.findByText('Paired from tip')).toBeTruthy();
     expect(screen.getByText('How High Should You Mow St. Augustine?')).toBeTruthy();
     // Search still filters cleanly when tip is removed.
@@ -1807,7 +1810,7 @@ describe('tips from your tech', () => {
     tips = { available: false, groups: [] };
     await analyze();
     await waitFor(() => expect(screen.queryByRole('button', { name: /Mow high/ })).toBeNull());
-    expect(screen.queryByText('Tip for the customer')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Tips' })).toBeNull();
   });
 });
 
@@ -1815,14 +1818,14 @@ describe('the blog post for the customer', () => {
   test('is offered only while the server says it is available (GATE_REPORT_BLOG_POST), after the tips', async () => {
     await openSheet();
     await openLawnExtras();
-    expect(screen.queryByRole('heading', { name: 'Blog post for the customer' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Blog post' })).toBeNull();
     cleanup();
     tips = lib(['Mow high']);
     blogAnswer = { available: true, posts: [] };
     await openSheet();
     await openLawnExtras();
-    await screen.findByRole('heading', { name: 'Blog post for the customer' });
-    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Treatment zone map', 'Customer', 'Tip for the customer', 'Blog post for the customer']);
+    await screen.findByRole('heading', { name: 'Blog post' });
+    expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Tell me about the visit', 'Lawn assessment', 'Products used', 'Treatment zone map', 'Customer', 'Tips', 'Blog post']);
   });
 
   test('a failed availability read is no section', async () => {
@@ -1830,7 +1833,7 @@ describe('the blog post for the customer', () => {
     await openSheet();
     await analyze();
     await openLawnExtras();
-    expect(screen.queryByRole('heading', { name: 'Blog post for the customer' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Blog post' })).toBeNull();
   });
 
   test('searches the Waves blog, and the pick rides /complete as blogPostId', async () => {
@@ -1858,7 +1861,7 @@ describe('the blog post for the customer', () => {
     blogAnswer = { available: true, posts: [] };
     await openSheet();
     await openLawnExtras();
-    await screen.findByRole('heading', { name: 'Blog post for the customer' });
+    await screen.findByRole('heading', { name: 'Blog post' });
     await analyzeAndComplete();
     expect(completeCalls()[0].body).not.toHaveProperty('blogPostId');
   });
@@ -2273,16 +2276,22 @@ describe('time on-site card look', () => {
     expect(card.querySelector('p.tech-visit-on-site-time')).not.toBeNull();
   });
 
-  test('the stylesheet gives it the page\'s values', () => {
+  test('the stylesheet gives it the page\'s values on field and Waves V2 tokens in Admin', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/styles/tech-workflow.css'), 'utf8');
     const rule = (selector) => css.split('\n').find((line) => line.startsWith(selector)) || '';
-    expect(rule('.tech-lawn-sheet .tech-visit-on-site {')).toMatch(/border: 0\.5px solid #e5e5e5; border-radius: 16px; background: #ffffff; padding: 16px|padding: 16px; border: 0\.5px solid #e5e5e5; border-radius: 16px; background: #ffffff/);
+    expect(css).toContain('--tech-lawn-card-radius: 16px;');
+    expect(css).toContain('--tech-card: #ffffff;');
+    expect(css).toContain('--tech-border: #e5e5e5;');
+    expect(rule('.tech-lawn-sheet .tech-visit-on-site {')).toMatch(/padding: 16px; border: 1px solid var\(--tech-border\); border-radius: var\(--tech-lawn-card-radius\); background: var\(--tech-card\)/);
     const digits = rule('.tech-lawn-sheet .tech-visit-on-site-time');
     expect(digits).toContain('font-size: 28px');
     expect(digits).toContain('font-weight: 500');
     expect(digits).toContain('line-height: 1.15');
     expect(digits).toContain('tabular-nums');
     expect(rule('.tech-lawn-sheet .tech-visit-section-title')).toMatch(/letter-spacing: 0\.3px; text-transform: uppercase/);
+    const wavesCss = readFileSync(resolve(process.cwd(), 'src/styles/admin-waves.css'), 'utf8');
+    expect(wavesCss).toContain('.admin-shell-v2 .tech-lawn-sheet');
+    expect(wavesCss).toContain('--tech-lawn-card-radius: 14px;');
   });
 });
 
@@ -2485,6 +2494,32 @@ describe('weed spots and the spot area', () => {
     fireEvent.change(within(weedArea()).getByLabelText(AREA_LABEL), { target: { value: '1000' } });
     expect(within(editorFor('Lead WG')).getByLabelText('Lead WG').value).toBe('2');
     expect(within(editorFor('Cert Herbicide')).getByLabelText('Cert Herbicide').value).toBe('3');
+  });
+
+  test('a surfactant add-on with concentrationPct auto-calculates fl oz and sends 0.32 fl_oz/gal from the spot area', async () => {
+    await open(weedContext(MIX(), {
+      plannedProducts: {
+        source: 'plan',
+        items: [PLANNED[0]],
+        month: 10,
+        weedMix: MIX(),
+        addOns: ADD_ONS.map((a) => (a.productId === P_SURF ? { ...a, concentrationPct: 0.25, carrierGalPer1000: 2 } : a)),
+      },
+    }));
+    addWeedSpots();
+    fireEvent.change(within(weedArea()).getByLabelText(AREA_LABEL), { target: { value: '500' } });
+    // 500 sq ft @ 2 gal/1k = 1 gal × 0.32 fl oz/gal = 0.32 fl oz (1.92 tsp in spoons)
+    expect(within(editorFor('Tank Surfactant')).getByLabelText('Tank Surfactant').value).toBe('1.92');
+    await analyze();
+    await submit();
+    expect(sentProduct(P_SURF)).toMatchObject({
+      totalAmount: 0.32,
+      amountUnit: 'fl_oz',
+      rate: 0.32,
+      rateUnit: 'fl_oz/gal',
+      areaValue: 500,
+      areaUnit: 'sqft',
+    });
   });
 
   describe('the amount is figured from the program\'s rate, not the catalog default', () => {

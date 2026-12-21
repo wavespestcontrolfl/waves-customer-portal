@@ -1,5 +1,7 @@
-import { useState, useEffect, useRef, useId } from 'react';
+// admin-ui-standard: v1
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { confirmLeaveIfGuarded } from '../lib/navigation-guard.js';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import useModalFocus from '../hooks/useModalFocus';
 import useOptionalNavigate, { navigateSpaOrFallback } from '../hooks/useOptionalNavigate';
@@ -12,13 +14,20 @@ import api, { sameRequestSession, tokenSessionIdentity } from '../utils/api';
 import { captureNativeBadgeUpdate } from '../native/nativeBadge';
 import { UNREAD_CHANGED_EVENT } from '../hooks/useUnreadConversations';
 import { CUSTOMER_SURFACE } from '../theme-customer';
-import AuthenticatedCallAudio from './admin/AuthenticatedCallAudio';
+import AdminBellPanel from './admin/AdminBellPanel';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const PUSH_RECEIVED_MESSAGE = 'waves:push-received';
 const isBellPanelVisible = (open, biometricLocked) => open && !biometricLocked;
 const redirectDocumentHref = (url) => { window.location.href = url; };
 const runWhenVisible = (fn) => () => { if (document.visibilityState !== 'hidden') fn(); };
+
+function openBellLink(href, type, navigate, setOpen) {
+  // Alert cards navigate in code, outside the page's anchor-click guard.
+  if (type === 'admin' && !confirmLeaveIfGuarded()) return;
+  setOpen(false);
+  navigateSpaOrFallback(navigate, href, redirectDocumentHref);
+}
 
 // Local, unverified role hint from the staff JWT — gates nothing
 // security-sensitive (same pattern as push-subscribe.js): the server
@@ -36,14 +45,11 @@ function staffRoleFromToken() {
   }
 }
 
-// Where the bell's "Notification settings" link goes, by staff role. The admin
-// role's per-event toggles live on Communications → Notifications, a tab hidden
-// from non-admins. A technician's own list (only the alert types it can
-// receive) is on Today → More (owner 2026-11-04). No link for a customer bell.
+// Today → More mounts PushSettingsV2 for both staff roles. The server
+// scopes preferences to the signed-in account. Messages retired its tab.
 function notificationSettingsHref(type) {
   const role = type === 'admin' ? staffRoleFromToken() : null;
-  if (role === 'admin') return '/admin/communications#tab=notifications';
-  return role === 'technician' ? '/admin/today/more#notifications' : null;
+  return role === 'admin' || role === 'technician' ? '/admin/today/more#notifications' : null;
 }
 
 // Mirror a server-confirmed unread count onto the home-screen app icon
@@ -122,15 +128,6 @@ function digestKindChip(n) {
 function areaChipLabel(n) {
   return n && typeof n.areaChip === 'string' && n.areaChip ? n.areaChip : null;
 }
-function AreaChip({ label, color }) {
-  if (!label) return null;
-  return (
-    <span data-testid="area-chip" style={{
-      fontSize: 14, fontWeight: 600, padding: '1px 6px', borderRadius: 4, flexShrink: 0,
-      color, background: 'rgba(100,116,139,0.16)',
-    }}>{label}</span>
-  );
-}
 
 // An ops_digest row whose link is the shared Activity feed gets `&focus=<id>`
 // appended on click, so AgentActivityTab can expand and scroll straight to
@@ -139,6 +136,10 @@ const ACTIVITY_FEED_LINK_RE = /^\/admin\/agents\?tab=activity\b/;
 function linkFor(n) {
   const link = n && n.link;
   if (!link) return link;
+  // Older daily bells still point at the day board.
+  if (n.category === 'billing' && parsedMetadata(n)?.subject?.id === 'forgotten-money-daily') {
+    return '/admin/dispatch?tab=schedule&view=follow-ups';
+  }
   if (n.category === 'ops_digest' && ACTIVITY_FEED_LINK_RE.test(link)) {
     return `${link}${link.includes('?') ? '&' : '?'}focus=${encodeURIComponent(n.id)}`;
   }
@@ -166,25 +167,6 @@ function draftQuoteLinkFor(n, type) {
   return ADMIN_DRAFT_QUOTE_LINK_RE.test(raw) ? raw : null;
 }
 
-function DraftQuoteLink({ n, type, color, isDark, onOpen, marginTop }) {
-  const url = draftQuoteLinkFor(n, type);
-  if (!url) return null;
-  const linkColor = color || (isDark ? '#18181B' : CUSTOMER_SURFACE.text);
-  return (
-    <button
-      type="button"
-      onClick={(e) => onOpen(e, n, url)}
-      onKeyDown={(e) => e.stopPropagation()}
-      style={{
-        marginTop, marginRight: 10, padding: 0, border: 0, background: 'none', cursor: 'pointer',
-        fontSize: 14, fontWeight: 600, textDecoration: 'underline', color: linkColor,
-      }}
-    >
-      Start termite quote
-    </button>
-  );
-}
-
 // An admin row's body is cut to one sentence (notification-service's brevity
 // guard) and the full original text is stored in `detail`. Every admin row
 // but an ops_digest one (its full report is the Activity feed's "Full report"
@@ -192,13 +174,6 @@ function DraftQuoteLink({ n, type, color, isDark, onOpen, marginTop }) {
 function fullTextFor(n, type) {
   if (type !== 'admin' || !n || n.category === 'ops_digest') return null;
   return typeof n.detail === 'string' && n.detail.trim() ? n.detail : null;
-}
-
-// An SMS review bell's source text in quotes, or nothing: the server reads it from the text itself while it
-// serves the list (sms-operational-actions.js withTextNoteSources) and never stores it on the row. Admin rows only.
-function SourceText({ n, type, style }) {
-  const text = type === 'admin' && typeof n?.source_text === 'string' && n.source_text.trim() ? n.source_text : null;
-  return text ? <div title={text} style={style}>&ldquo;{text}&rdquo;</div> : null;
 }
 
 // "Show full text" / "Hide full text": its own click and key handling, never
@@ -245,43 +220,6 @@ function replyLinkFor(n, type) {
   } catch {
     return null;
   }
-}
-
-// Listen: the shared call-recording player, one tap to load and play (AuthenticatedCallAudio playOnLoad), styled
-// like a row's secondary button. Its own click and key handling, never the row's (the row would open its link and
-// mark itself read).
-function VoicemailListen({ recordingId, tall, marginTop, onListen }) {
-  return (
-    <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} style={{ marginTop }}>
-      <AuthenticatedCallAudio
-        recordingId={recordingId}
-        aria-label="Voicemail"
-        loadLabel="Listen"
-        playOnLoad
-        onLoadStart={onListen}
-        // The player sizes its audio at 100% of this box, so the box needs a height (the Calls tab's is 32px):
-        // with none the controls collapse to nothing. The button's own height, so neither state jumps.
-        style={{ width: '100%', height: tall ? 44 : 32 }}
-        buttonStyle={{
-          padding: tall ? '0 14px' : '6px 12px', minHeight: tall ? 44 : undefined, minWidth: tall ? 44 : undefined,
-          borderRadius: 6, fontSize: 14, fontWeight: 600, background: '#FFFFFF', color: '#18181B', border: '1px solid #D4D4D8',
-        }}
-      />
-    </div>
-  );
-}
-
-// "Done": its own click and key handling, never the row's (the row would
-// navigate to its link). `tall` gives the phone layout its 44px tap target.
-function DoneButton({ onDone, color, tall }) {
-  return (
-    <button type="button" className="waves-focus-ring" onClick={onDone} onKeyDown={(e) => e.stopPropagation()}
-      style={{
-        padding: tall ? '0 12px' : '2px 8px', minHeight: tall ? 44 : undefined, minWidth: tall ? 44 : undefined,
-        border: 0, background: 'none', cursor: 'pointer',
-        fontSize: 14, fontWeight: 600, textDecoration: 'underline', color,
-      }}>Done</button>
-  );
 }
 
 // The note shown when a stale alert is refused (409 'changed'), shared by the
@@ -348,109 +286,6 @@ function actionsFor(n, type) {
   return n.actions.filter((a) => a && typeof a.id === 'string' && a.id && typeof a.label === 'string' && a.label);
 }
 
-// Row buttons: their own click and key handling, never the row's (the row
-// would navigate to its link and mark itself read). First button = primary,
-// the rest secondary. A button with a `prompt` asks first: its first tap swaps
-// the row's buttons for the prompt, [label] and Cancel; the second tap sends.
-// `onRun(e, action)` resolves 'done' | 'refreshed' | 'failed'.
-function RowActions({ actions = [], replyHref = null, onReply, color, tall, marginTop, onRun }) {
-  const [confirmId, setConfirmId] = useState(null);
-  const [busyId, setBusyId] = useState(null);
-  const [failed, setFailed] = useState(false);
-  const busyRef = useRef(false);
-  const busy = busyId !== null;
-  const confirming = confirmId ? actions.find((a) => a.id === confirmId) : null;
-
-  const style = (primary) => ({
-    padding: tall ? '0 14px' : '6px 12px', minHeight: tall ? 44 : undefined, minWidth: tall ? 44 : undefined,
-    borderRadius: 6, fontSize: 14, fontWeight: 600, cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.6 : 1,
-    background: primary ? '#18181B' : '#FFFFFF', color: primary ? '#FFFFFF' : '#18181B',
-    border: `1px solid ${primary ? '#18181B' : '#D4D4D8'}`,
-  });
-
-  const send = async (e, action) => {
-    e.stopPropagation();
-    e.preventDefault();
-    if (busyRef.current) return;
-    busyRef.current = true;
-    setBusyId(action.id);
-    setFailed(false);
-    let outcome = 'failed';
-    try { outcome = await onRun(e, action); } catch { /* shown as the inline error */ }
-    busyRef.current = false;
-    setBusyId(null);
-    setConfirmId(null);
-    setFailed(outcome === 'failed');
-  };
-
-  const tap = (e, action) => {
-    if (action.prompt && typeof action.prompt === 'string') {
-      e.stopPropagation();
-      e.preventDefault();
-      if (!busyRef.current) setConfirmId(action.id);
-      return;
-    }
-    send(e, action);
-  };
-
-  const button = (action, primary, onClick, label) => (
-    <button key={action.id} type="button" className="waves-focus-ring" disabled={busy}
-      onClick={onClick} onKeyDown={(e) => e.stopPropagation()} style={style(primary)}>
-      {label}
-    </button>
-  );
-
-  if (!actions.length && !replyHref) return null;
-
-  return (
-    <div role="group" aria-label="Alert actions" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}
-      style={{ marginTop }}>
-      {confirming && (
-        <div style={{ fontSize: 14, lineHeight: 1.4, color, marginBottom: 8 }}>{confirming.prompt}</div>
-      )}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        {confirming ? (
-          <>
-            {button(confirming, true, (e) => send(e, confirming), busyId === confirming.id ? '\u2026' : confirming.label)}
-            <button type="button" className="waves-focus-ring" disabled={busy}
-              onClick={(e) => { e.stopPropagation(); e.preventDefault(); setConfirmId(null); }}
-              onKeyDown={(e) => e.stopPropagation()} style={style(false)}>Cancel</button>
-          </>
-        ) : (
-          <>
-            {replyHref && (
-              <button type="button" className="waves-focus-ring" disabled={busy}
-                onClick={(e) => onReply?.(e, replyHref)} onKeyDown={(e) => e.stopPropagation()} style={style(true)}>
-                Reply {'\u2192'}
-              </button>
-            )}
-            {actions.map((a, i) => button(a, !replyHref && i === 0, (e) => tap(e, a), busyId === a.id ? '\u2026' : a.label))}
-          </>
-        )}
-      </div>
-      {failed && (
-        <div role="alert" style={{ marginTop: 8, fontSize: 14, lineHeight: 1.4, color }}>Couldn&apos;t do that. Try again.</div>
-      )}
-    </div>
-  );
-}
-
-function FullText({ text, color, marginTop }) {
-  const [shown, setShown] = useState(false);
-  return (
-    <div onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-      <button type="button" aria-expanded={shown} onClick={() => setShown((v) => !v)}
-        style={{
-          marginTop, padding: 0, border: 0, background: 'none', cursor: 'pointer',
-          fontSize: 14, fontWeight: 600, textDecoration: 'underline', color,
-        }}>{shown ? 'Hide full text' : 'Show full text'}</button>
-      {shown && (
-        <div style={{ marginTop: 4, fontSize: 14, lineHeight: 1.4, color, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</div>
-      )}
-    </div>
-  );
-}
-
 // The customer an admin row is about (the server reads it from the record behind the alert).
 // Shown under the title unless the title already carries the whole name.
 function customerNameFor(n, type) {
@@ -459,92 +294,85 @@ function customerNameFor(n, type) {
   return String(n.title || '').toLowerCase().includes(name.toLowerCase()) ? null : name;
 }
 
-// "Send to Claude" on any row the server marked `sendToClaude` (never customer contact),
-// below the row's text. Two steps: the button opens a small panel with an optional note for Claude; Send then moves the
-// row out of the bell into Claude's queue, where a Claude tab works on it (owner 2026-11-03: for any issue). onSend(n,
-// note) resolves 'sent' (the row leaves the list), 'refreshed' (the list was read again with a note) or 'failed'.
-// Its own click and key handling, never the row's. Escape closes the panel only (data-modal-escape-owned keeps it from
-// closing the whole bell).
-const NOTE_MAX = 500;
 const SENT_NOTE = 'Sent to Claude.';
-// "Send a copy to Claude (read-only)" (owner login only, step 3): the same two-step panel on a
-// row step 1 refuses (customer contact, words our own code did not write). The alert STAYS in the bell.
 const COPY_SENT_NOTE = 'Copy sent to Claude.';
-const COPY_LABEL = 'Send a copy to Claude (read-only)';
-const COPY_HINT = 'Your alert stays in your bell. A locked Claude tab reads a copy and writes a plan for you. It changes nothing.';
-function SendToClaude({ n, color, marginTop, onSend, copy = false }) {
-  const [panel, setPanel] = useState(false);
-  const [note, setNote] = useState('');
-  const [state, setState] = useState(null); // null | 'sending' | 'failed'
-  const noteId = useId();
-  const close = () => { setPanel(false); setNote(''); setState(null); };
-  const send = async () => {
-    setState('sending');
-    const result = await onSend(n, note.trim());
-    if (result === 'failed') setState('failed');
-    else close();
-  };
-  const onKeyDown = (e) => {
-    e.stopPropagation();
-    if (e.key === 'Escape' && state !== 'sending') close();
-  };
-  const text = { fontSize: 14, lineHeight: 1.4, color };
-  const button = { padding: '6px 12px', minHeight: 36, borderRadius: 6, border: `1px solid ${color}`, background: 'none', fontSize: 14, fontWeight: 600, color };
-  return (
-    <div onClick={(e) => e.stopPropagation()} onKeyDown={onKeyDown} data-modal-escape-owned="true" style={{ marginTop: marginTop ?? 8 }}>
-      {!panel ? (
-        <button type="button" onClick={() => setPanel(true)} style={{ ...button, cursor: 'pointer' }}>{copy ? COPY_LABEL : 'Send to Claude'}</button>
-      ) : (
-        <div>
-          <label htmlFor={noteId} style={{ ...text, fontWeight: 600, display: 'block' }}>Note for Claude (optional)</label>
-          <textarea id={noteId} value={note} maxLength={NOTE_MAX} rows={3} disabled={state === 'sending'}
-            onChange={(e) => setNote(e.target.value)}
-            style={{ display: 'block', boxSizing: 'border-box', width: '100%', marginTop: 4, padding: 8, borderRadius: 6, border: `1px solid ${color}`, background: 'transparent', color, fontSize: 16, lineHeight: 1.4, fontFamily: 'inherit', resize: 'vertical' }} />
-          <div style={{ ...text, marginTop: 2, textAlign: 'right' }}>{note.length}/{NOTE_MAX}</div>
-          <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
-            <button type="button" onClick={send} disabled={state === 'sending'} style={{ ...button, cursor: state === 'sending' ? 'default' : 'pointer' }}>
-              {state === 'sending' ? 'Sending\u2026' : 'Send'}
-            </button>
-            <button type="button" onClick={close} disabled={state === 'sending'} style={{ ...button, cursor: 'pointer' }}>Cancel</button>
-          </div>
-          <div style={{ ...text, marginTop: 4 }}>{copy ? COPY_HINT : 'Moves it out of your bell. A Claude tab opens on the Mac within about 10 minutes.'}</div>
-          {state === 'failed' && <div role="alert" style={{ ...text, marginTop: 4 }}>Couldn&apos;t send it. Try again.</div>}
-        </div>
-      )}
-    </div>
-  );
-}
 
-// "Customer: Name" under a row's text (customerNameFor), on the phone and desktop rows alike. The name opens the
-// customer's page when the server knows their id: its own click and key handling, never the row's.
-function CustomerLine({ n, type, color, marginTop }) {
-  const name = customerNameFor(n, type);
-  if (!name) return null;
-  const stop = (e) => e.stopPropagation();
-  return (
-    <div style={{ fontSize: 14, color, marginTop, lineHeight: 1.4 }}>
-      Customer:{' '}
-      {n.customer.id
-        ? <a href={`/admin/customers?customerId=${encodeURIComponent(n.customer.id)}`} onClick={stop} onKeyDown={stop} style={{ color, textDecoration: 'underline' }}>{name}</a>
-        : name}
-    </div>
-  );
-}
+function useRecentlyDone({ open, basePath, requestJson, loadNotifications, fetchCount }) {
+  // "Recently done" (admin role only): done rows from the last 7 days, so an
+  // accidental Done can be reopened. doneError is 'load' | 'reopen' | null.
+  const [doneOpen, setDoneOpen] = useState(false);
+  const [doneRows, setDoneRows] = useState([]);
+  const [doneLoading, setDoneLoading] = useState(false);
+  const [doneError, setDoneError] = useState(null);
+  const [doneNext, setDoneNext] = useState(null); // the server's cursor for older done rows
+  const [doneNote, setDoneNote] = useState(null); // short inline note after a stale Reopen
+  // A request can finish after the user expands or hides Recently done.
+  const doneVisible = useRef(false);
+  useEffect(() => { doneVisible.current = open && doneOpen; }, [open, doneOpen]);
+  const doneSeqRef = useRef(0);
+  // more: append the page after the last one read (keyset cursor), so every
+  // done row in the window is reachable however many closed after it.
+  const loadDone = async ({ more = false } = {}) => {
+    const seq = ++doneSeqRef.current;
+    setDoneLoading(true);
+    setDoneError(null);
+    if (!more) {
+      setDoneRows([]);
+      setDoneNext(null);
+    }
+    try {
+      const d = await requestJson(`${basePath}/done${more && doneNext ? `?before=${encodeURIComponent(doneNext)}` : ''}`);
+      if (seq !== doneSeqRef.current) return;
+      setDoneRows(prev => {
+        if (!more) return d.notifications || [];
+        const ids = new Set(prev.map(n => n.id));
+        return [...prev, ...(d.notifications || []).filter(n => !ids.has(n.id))];
+      });
+      setDoneNext(d.next || null);
+    } catch {
+      if (seq !== doneSeqRef.current) return;
+      setDoneError('load');
+    }
+    setDoneLoading(false);
+  };
 
-// A row's longer text: "Show full text" when the row has a detail (fullTextFor), else nothing.
-// Below it, "Send to Claude" on a row the server marked `sendToClaude`.
-function MoreText({ n, type, color, marginTop, onSend, onSendCopy }) {
-  const fullText = fullTextFor(n, type);
-  const more = fullText ? <FullText text={fullText} marginTop={marginTop} color={color} /> : null;
-  const copy = type === 'admin' && !n.sendToClaude && n.sendCopyToClaude && onSendCopy;
-  if (!(type === 'admin' && ((n.sendToClaude && onSend) || copy))) return more;
-  return (
-    <>
-      {more}
-      <SendToClaude key={`send-${n.version}`} n={n} color={color} marginTop={more ? 6 : marginTop}
-        onSend={copy ? onSendCopy : onSend} copy={Boolean(copy)} />
-    </>
-  );
+  const toggleDone = () => {
+    const next = !doneOpen;
+    setDoneOpen(next);
+    setDoneNote(null);
+    if (next) loadDone();
+  };
+
+  // Reopen puts the row back in the bell: it leaves this list once the server
+  // accepts it, then the main list and the badge are re-read. `doneAt` is the
+  // full-precision done_at token the list served for this row: the server
+  // reopens only while the row is still done by that close, so a stale list
+  // can never clear a NEWER completion. A 409 means the row changed (or is no
+  // longer reopenable): the list is re-read and a short note says so.
+  const reopenDone = async (n) => {
+    setDoneError(null);
+    setDoneNote(null);
+    try {
+      await requestJson(`${basePath}/${n.id}/reopen`, { method: 'PUT', body: JSON.stringify({ doneAt: n.done_at_token }) });
+    } catch (err) {
+      if (err?.status === 409) {
+        loadDone();
+        setDoneNote(CHANGED_NOTE);
+        return;
+      }
+      setDoneError('reopen');
+      return;
+    }
+    setDoneRows(prev => prev.filter(x => x.id !== n.id));
+    loadNotifications();
+    fetchCount();
+  };
+
+  const refreshDone = () => { if (doneVisible.current) loadDone(); };
+  return {
+    setDoneOpen, refreshDone,
+    doneProps: { doneOpen, toggleDone, doneLoading, doneError, doneNote, doneRows, doneNext, loadDone, reopenDone },
+  };
 }
 
 // sessionReady (admin layout): false while the staff session is still being verified.
@@ -568,14 +396,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
-  // "Recently done" (admin role only): done rows from the last 7 days, so an
-  // accidental Done can be reopened. doneError is 'load' | 'reopen' | null.
-  const [doneOpen, setDoneOpen] = useState(false);
-  const [doneRows, setDoneRows] = useState([]);
-  const [doneLoading, setDoneLoading] = useState(false);
-  const [doneError, setDoneError] = useState(null);
-  const [doneNext, setDoneNext] = useState(null); // the server's cursor for older done rows
-  const [doneNote, setDoneNote] = useState(null); // short inline note after a stale Reopen
   const [actionNote, setActionNote] = useState(null); // status note after a row button (top of the list)
   const [undoOffer, setUndoOffer] = useState(null); // { id, at }: the 10-second Undo after a Send to Claude
   // Web Push enable state — only relevant for admin bell. The strip
@@ -758,7 +578,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   // Prefer SPA router navigation for same-origin app routes so tapping a
   // notification does not reload the document or re-lock Face ID; external
   // URLs and server-handled paths (/api, /l, /r) keep document navigation.
-  const openLink = (href) => { setOpen(false); navigateSpaOrFallback(routerNavigate, href, redirectDocumentHref); };
+  const openLink = (href) => openBellLink(href, type, routerNavigate, setOpen);
 
   const handleEnablePush = async () => {
     setPushEnabling(true);
@@ -872,6 +692,10 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     setLoadingMore(false);
   };
 
+  const { setDoneOpen, refreshDone, doneProps } = useRecentlyDone({
+    open, basePath, requestJson, loadNotifications, fetchCount,
+  });
+
   const handleOpen = () => {
     if (!open) { loadNotifications(); setDoneOpen(false); }
     setOpen(!open);
@@ -955,12 +779,15 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     try {
       await requestJson(`${basePath}/${n.id}/done`, { method: 'PUT', body: JSON.stringify({ version: n.version }) });
     } catch (err) {
-      if (err?.status === 409) loadNotifications();
+      if (err?.status === 409) {
+        loadNotifications();
+        setActionNote(CHANGED_NOTE);
+        return;
+      }
+      setActionNote('Couldn\u2019t mark that alert done. Try again.');
       return;
     }
-    setNotifications(prev => prev.filter(x => x.id !== n.id));
-    if (!n.read_at) setUnreadCount(prev => Math.max(0, prev - 1));
-    fetchCount();
+    removeDoneRow(n);
   };
 
   // A row a button closed leaves the list, and the badge is re-read.
@@ -968,6 +795,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     setNotifications(prev => prev.filter(x => x.id !== n.id));
     if (!n.read_at) setUnreadCount(prev => Math.max(0, prev - 1));
     fetchCount();
+    refreshDone();
   };
 
   // "Send to Claude" (SendToClaude): same content fence as Done, plus the admin's optional note. Success moves the row
@@ -1038,6 +866,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     }
     loadNotifications();
     fetchCount();
+    if (!offer.copy) refreshDone();
     setActionNote(offer.copy ? 'Copy cancelled.' : 'Back in your bell.');
   };
 
@@ -1136,65 +965,10 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     };
   }, [type, sessionReady]);
 
-  const doneSeqRef = useRef(0);
-  // more: append the page after the last one read (keyset cursor), so every
-  // done row in the window is reachable however many closed after it.
-  const loadDone = async ({ more = false } = {}) => {
-    const seq = ++doneSeqRef.current;
-    setDoneLoading(true);
-    setDoneError(null);
-    try {
-      const d = await requestJson(`${basePath}/done${more && doneNext ? `?before=${encodeURIComponent(doneNext)}` : ''}`);
-      if (seq !== doneSeqRef.current) return;
-      setDoneRows(prev => {
-        if (!more) return d.notifications || [];
-        const ids = new Set(prev.map(n => n.id));
-        return [...prev, ...(d.notifications || []).filter(n => !ids.has(n.id))];
-      });
-      setDoneNext(d.next || null);
-    } catch {
-      if (seq !== doneSeqRef.current) return;
-      setDoneError('load');
-    }
-    setDoneLoading(false);
-  };
-
-  const toggleDone = () => {
-    const next = !doneOpen;
-    setDoneOpen(next);
-    setDoneNote(null);
-    if (next) loadDone();
-  };
-
-  // Reopen puts the row back in the bell: it leaves this list once the server
-  // accepts it, then the main list and the badge are re-read. `doneAt` is the
-  // full-precision done_at token the list served for this row: the server
-  // reopens only while the row is still done by that close, so a stale list
-  // can never clear a NEWER completion. A 409 means the row changed (or is no
-  // longer reopenable): the list is re-read and a short note says so.
-  const reopenDone = async (n) => {
-    setDoneError(null);
-    setDoneNote(null);
-    try {
-      await requestJson(`${basePath}/${n.id}/reopen`, { method: 'PUT', body: JSON.stringify({ doneAt: n.done_at_token }) });
-    } catch (err) {
-      if (err?.status === 409) {
-        loadDone();
-        setDoneNote(CHANGED_NOTE);
-        return;
-      }
-      setDoneError('reopen');
-      return;
-    }
-    setDoneRows(prev => prev.filter(x => x.id !== n.id));
-    loadNotifications();
-    fetchCount();
-  };
-
   const markAllRead = async () => {
     try {
       await requestJson(`${basePath}/read-all`, { method: 'PUT' });
-    } catch { return; }
+    } catch { return false; }
     setNotifications(prev => prev.map(n => ({ ...n, read_at: n.read_at || new Date().toISOString() })));
     setUnreadCount(0);
     // Icon badge: refetch the authoritative post-mutation count — read-all
@@ -1202,6 +976,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     // and clearing the icon with a fresh stamp would beat the delayed push
     // for those alerts (codex round 15). Same pattern as markRead.
     if (type === 'admin' || nativeCustomer) fetchCount();
+    return true;
   };
 
   // Group by time: Today, Yesterday, This Week, Older
@@ -1235,113 +1010,50 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     return `${days}d ago`;
   };
 
-  // Colors — detect theme from type
-  const isDark = type === 'admin';
-  const colors = isDark
-    ? { bg: '#FFFFFF', border: '#E2E8F0', text: '#334155', muted: '#64748B', teal: '#0A7EC2', unreadBg: '#F0F7FC', white: '#0F172A', badge: '#C0392B' }
-    // Customer palette = glass tokens (#04395E ink, #0A7EC2 accent) — the
-    // old marketing navy/#009CDE rendered inside the glassed portal panel.
-    : { bg: CUSTOMER_SURFACE.surface, border: CUSTOMER_SURFACE.border, text: CUSTOMER_SURFACE.text, muted: CUSTOMER_SURFACE.muted, teal: '#0A7EC2', unreadBg: 'rgba(10,126,194,0.10)', white: '#FFFFFF', badge: '#C8102E' };
+  // Customer palette = glass tokens (#04395E ink, #0A7EC2 accent).
+  const isAdmin = type === 'admin';
+  const colors = {
+    bg: CUSTOMER_SURFACE.surface,
+    border: CUSTOMER_SURFACE.border,
+    text: CUSTOMER_SURFACE.text,
+    muted: CUSTOMER_SURFACE.muted,
+    teal: '#0A7EC2',
+    unreadBg: 'rgba(10,126,194,0.10)',
+    white: '#FFFFFF',
+    badge: isAdmin ? '#C0392B' : '#C8102E',
+  };
 
-  const actionNoteEl = type === 'admin' && actionNote && (
-    <div role="status" style={{ padding: '10px 20px', fontSize: 14, lineHeight: 1.4, color: colors.text, borderBottom: `1px solid ${colors.border}` }}>
-      {actionNote}
-      {undoOffer && (actionNote === SENT_NOTE || actionNote === COPY_SENT_NOTE) && (
-        <>
-          {' '}
-          <button type="button" onClick={undoSend}
-            style={{ padding: 0, border: 0, background: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 600, textDecoration: 'underline', color: colors.text }}>Undo</button>
-        </>
-      )}
-    </div>
-  );
-
-  const moreControl = type === 'admin' && !loading && !loadFailed && hasMore && (
-    <div style={{ padding: '16px 20px', textAlign: 'center' }}>
-      {moreFailed && <div role="alert" style={{ marginBottom: 8, fontSize: 14, color: colors.text }}>Older notifications couldn&apos;t be loaded.</div>}
-      <button type="button" onClick={loadMore} disabled={loadingMore} style={{
-        padding: '8px 14px', minHeight: 44, borderRadius: 8,
-        border: `1px solid ${colors.border}`, background: '#FFFFFF',
-        color: colors.text, fontSize: 14, fontWeight: 500, cursor: loadingMore ? 'wait' : 'pointer',
-      }}>{loadingMore ? 'Loading…' : moreFailed ? 'Try again' : 'Load more'}</button>
-    </div>
-  );
-
-  // AdminLayoutV2 mounts this bell for technicians too, still as type 'admin'.
-  // The admin role's per-event bell/push toggles live on Settings →
-  // Notifications, a tab CommunicationsPageV2 hides from non-admins, and it
-  // reads the hash as #tab=<name>. A technician's own list (only the alert
-  // types it can receive) is on Today → More (owner 2026-11-04).
   const settingsHref = notificationSettingsHref(type);
-  const settingsLink = settingsHref && (
-    <div style={{ padding: '12px 20px 16px', textAlign: 'center' }}>
-      <a href={settingsHref} style={{ color: colors.teal, fontSize: 14, fontWeight: 500, textDecoration: 'none' }}>
-        Notification settings →
-      </a>
-    </div>
-  );
-
-  // Reopen is admin-only on the server, so the list is offered to the admin
-  // role only (the local role hint gates nothing — the server enforces it).
-  const doneControl = type === 'admin' && staffRoleFromToken() === 'admin' && (
-    <div style={{ padding: '4px 20px 8px', textAlign: 'center' }}>
-      <button type="button" className="waves-focus-ring" onClick={toggleDone} aria-expanded={doneOpen} style={{
-        padding: '0 12px', minHeight: 44, border: 0, background: 'none', cursor: 'pointer',
-        color: colors.teal, fontSize: 14, fontWeight: 500,
-      }}>{doneOpen ? 'Hide recently done' : 'Recently done'}</button>
-      {doneOpen && (
-        <div style={{ textAlign: 'left' }}>
-          {doneLoading && <div style={{ padding: '8px 0', fontSize: 14, color: colors.muted }}>Loading…</div>}
-          {doneError && (
-            <div role="alert" style={{ padding: '8px 0', fontSize: 14, color: colors.text }}>
-              {doneError === 'reopen' ? 'Couldn\u2019t reopen that alert. Try again.' : 'Couldn\u2019t load recently done alerts.'}
-            </div>
-          )}
-          {doneNote && (
-            <div role="status" style={{ padding: '8px 0', fontSize: 14, color: colors.text }}>{doneNote}</div>
-          )}
-          {!doneLoading && !doneError && doneRows.length === 0 && (
-            <div style={{ padding: '8px 0', fontSize: 14, color: colors.muted }}>Nothing marked done in the last 7 days.</div>
-          )}
-          {doneRows.map(n => (
-            <div key={n.id} style={{
-              display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0',
-              borderTop: `1px solid ${colors.border}`,
-            }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 600, color: colors.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayTitle(n)}</div>
-                <div style={{ fontSize: 14, color: colors.muted }}>
-                  {n.resolution || 'Marked done'} · {timeAgo(n.done_at)}
-                </div>
-              </div>
-              {/* Only a row a person marked done can be put back; a system close stays listed with its resolution. */}
-              {n.reopenable && (
-                <button type="button" className="waves-focus-ring" onClick={() => reopenDone(n)} style={{
-                  padding: '0 12px', minHeight: 44, border: 0, background: 'none', cursor: 'pointer',
-                  fontSize: 14, fontWeight: 600, textDecoration: 'underline', color: colors.text,
-                }}>Reopen</button>
-              )}
-            </div>
-          ))}
-          {!doneLoading && doneNext && (
-            <button type="button" className="waves-focus-ring" onClick={() => loadDone({ more: true })} style={{
-              padding: '0 12px', minHeight: 44, border: 0, background: 'none', cursor: 'pointer',
-              color: colors.teal, fontSize: 14, fontWeight: 500,
-            }}>Load more done</button>
-          )}
-        </div>
-      )}
-    </div>
-  );
+  const adminHelpers = isAdmin ? {
+    linkFor, digestKindChip, areaChipLabel, displayTitle, reportLinkFor,
+    draftQuoteLinkFor, fullTextFor, actionsFor, replyLinkFor,
+    voicemailRecordingFor, customerNameFor, canMarkDone, timeAgo,
+  } : null;
+  const adminHandlers = isAdmin ? {
+    markRead, openLink, openReply, openReport, runAction, markDone,
+    sendRowToClaude, sendRowCopyToClaude, logBellButtonTap,
+  } : null;
+  const adminDoneProps = isAdmin ? {
+    isAdminRole: staffRoleFromToken() === 'admin',
+    ...doneProps, displayTitle, timeAgo,
+  } : null;
 
   return (
     <div ref={bellRef} style={{ position: 'relative' }}>
       {/* Bell Button */}
-      <button onClick={handleOpen} aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'} aria-haspopup="dialog" aria-expanded={open} style={{
-        background: 'none', border: 'none', cursor: 'pointer', position: 'relative',
-        padding: 8, fontSize: 20, color: isDark ? '#64748B' : colors.text, minWidth: 44, minHeight: 44,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-      }}>
+      <button
+        type="button"
+        onClick={handleOpen}
+        className={isAdmin ? 'admin-bell-trigger waves-focus-ring' : undefined}
+        aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        style={{
+          background: 'none', border: 'none', cursor: 'pointer', position: 'relative',
+          padding: 8, fontSize: 20, ...(isAdmin ? {} : { color: colors.text }), minWidth: 44, minHeight: 44,
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+        }}
+      >
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
           <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
@@ -1359,59 +1071,79 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
         )}
       </button>
 
-      {/* Panel — IMG_3718 style on mobile (full-screen, pill tabs, blue-dot rows); dropdown on desktop.
-          Portaled to <body>: the customer portal header is a glass surface
+      {/* Panel — Portaled to <body>: the customer portal header is a glass surface
           (backdrop-filter), which makes it the containing block for fixed
-          descendants — rendered in place, the panel would collapse to the
-          header's box instead of covering the viewport. */}
+          descendants. Admin renders the Waves Admin V2 panel (light + dark). */}
       {panelVisible && createPortal(
-        isMobile ? (
+        isAdmin ? (
+          <AdminBellPanel
+            panelRef={attachPanelRef}
+            isMobile={isMobile}
+            unreadCount={unreadCount}
+            onClose={() => setOpen(false)}
+            markAllRead={markAllRead}
+            showPushStrip={showPushStrip}
+            pushEnabling={pushEnabling}
+            pushError={pushError}
+            handleEnablePush={handleEnablePush}
+            actionNote={actionNote}
+            undoOffer={undoOffer}
+            canUndo={actionNote === SENT_NOTE || actionNote === COPY_SENT_NOTE}
+            undoSend={undoSend}
+            loading={loading}
+            loadFailed={loadFailed}
+            notifications={notifications}
+            groups={isMobile ? (notifications.length ? [[null, notifications]] : []) : groupByTime(notifications)}
+            hasMore={hasMore}
+            loadingMore={loadingMore}
+            moreFailed={moreFailed}
+            loadNotifications={loadNotifications}
+            loadMore={loadMore}
+            helpers={adminHelpers}
+            handlers={adminHandlers}
+            doneProps={adminDoneProps}
+            settingsHref={settingsHref}
+          />
+        ) : isMobile ? (
           // Customer: floating glass sheet (data-glass="modal" picks up the
           // liquid-glass material from glass-theme.css — same idiom as the
           // account menu). Inset so the rounded sheet floats over the scene
-          // and clears the notch + bottom tab bar. Admin: unchanged white
-          // full-screen panel (no glass theme mounted on /admin).
-          <div ref={attachPanelRef} role="dialog" aria-modal="true" aria-label="Notifications" data-glass={isDark ? undefined : 'modal'} style={{
+          // and clears the notch + bottom tab bar.
+          <div ref={attachPanelRef} role="dialog" aria-modal="true" aria-label="Notifications" data-glass="modal" style={{
             position: 'fixed',
-            // 52px matches AdminLayoutV2's mobile top bar (calc(52px + safe-area));
-            // 56 left a 4px strip of page showing between header and panel.
-            top: isDark ? 'calc(52px + env(safe-area-inset-top, 0px))' : 'calc(env(safe-area-inset-top, 0px) + 8px)',
-            left: isDark ? 0 : 'calc(10px + env(safe-area-inset-left, 0px))',
-            right: isDark ? 0 : 'calc(10px + env(safe-area-inset-right, 0px))',
-            bottom: isDark ? 'calc(56px + env(safe-area-inset-bottom, 0px))' : 'calc(var(--portal-bottom-nav-height, calc(70px + env(safe-area-inset-bottom, 0px))) + 8px)',
+            top: 'calc(env(safe-area-inset-top, 0px) + 8px)',
+            left: 'calc(10px + env(safe-area-inset-left, 0px))',
+            right: 'calc(10px + env(safe-area-inset-right, 0px))',
+            bottom: 'calc(var(--portal-bottom-nav-height, calc(70px + env(safe-area-inset-bottom, 0px))) + 8px)',
             background: '#FFFFFF', zIndex: 9999,
-            borderRadius: isDark ? 0 : 24,
-            border: isDark ? 'none' : '1px solid #E7E2D7',
-            boxShadow: isDark ? 'none' : '0 18px 45px rgba(27,44,91,0.10)',
+            borderRadius: 24,
+            border: '1px solid #E7E2D7',
+            boxShadow: '0 18px 45px rgba(27,44,91,0.10)',
             display: 'flex', flexDirection: 'column', overflow: 'hidden',
           }}>
             {/* Header: close + "Notifications" title + mark-all */}
             <div style={{ padding: '16px 20px 8px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-              <div style={{ fontSize: 24, fontWeight: 700, color: isDark ? '#18181B' : CUSTOMER_SURFACE.text, letterSpacing: '-0.01em' }}>Notifications</div>
+              <div style={{ fontSize: 24, fontWeight: 700, color: CUSTOMER_SURFACE.text, letterSpacing: '-0.01em' }}>Notifications</div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 {unreadCount > 0 && (
                   <button onClick={markAllRead} style={{
-                    background: 'none', border: 'none', color: isDark ? '#52525B' : CUSTOMER_SURFACE.text,
-                    fontSize: isDark ? 13 : 14, fontWeight: 500, cursor: 'pointer', padding: isDark ? '4px 8px' : '0 8px',
-                    minHeight: isDark ? undefined : 44,
+                    background: 'none', border: 'none', color: CUSTOMER_SURFACE.text,
+                    fontSize: 14, fontWeight: 500, cursor: 'pointer', padding: '0 8px',
+                    minHeight: 44,
                   }}>Mark all read</button>
                 )}
                 <button onClick={() => setOpen(false)} aria-label="Close" style={{
-                  width: isDark ? 36 : 44, height: isDark ? 36 : 44, borderRadius: isDark ? 18 : 22, border: 'none',
-                  background: isDark ? '#F4F4F5' : 'rgba(255,255,255,0.6)',
-                  color: isDark ? '#18181B' : CUSTOMER_SURFACE.text, fontSize: 18, lineHeight: 1,
+                  width: 44, height: 44, borderRadius: 22, border: 'none',
+                  background: 'rgba(255,255,255,0.6)',
+                  color: CUSTOMER_SURFACE.text, fontSize: 18, lineHeight: 1,
                   cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
                 }}>&#x2715;</button>
               </div>
             </div>
 
-            {/* Enable Push strip — admin only, shown when not yet
-                subscribed on this device. iOS reminder is folded into
-                the error message that ensurePushSubscription throws. */}
             {showPushStrip && (
               <PushEnableStrip
-                admin={type === 'admin'}
-                customer={type === 'customer'}
+                customer
                 enabling={pushEnabling}
                 error={pushError}
                 onClick={handleEnablePush}
@@ -1421,30 +1153,25 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
             {/* Notification list — overscroll containment keeps the sheet's
                 scroll from chaining to the page behind it on iOS. */}
             <div style={{ flex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}>
-              {actionNoteEl}
-              {loading && <div style={{ padding: 40, textAlign: 'center', color: isDark ? '#71717A' : CUSTOMER_SURFACE.muted, fontSize: 14 }}>Loading…</div>}
+              {loading && <div style={{ padding: 40, textAlign: 'center', color: CUSTOMER_SURFACE.muted, fontSize: 14 }}>Loading…</div>}
               {!loading && loadFailed && (
                 <div style={{ padding: 60, textAlign: 'center' }}>
-                  <div style={{ fontSize: 14, color: isDark ? '#71717A' : CUSTOMER_SURFACE.muted }}>Notifications couldn&apos;t be loaded.</div>
+                  <div style={{ fontSize: 14, color: CUSTOMER_SURFACE.muted }}>Notifications couldn&apos;t be loaded.</div>
                   <button type="button" onClick={loadNotifications} style={{
                     marginTop: 12, padding: '8px 14px', borderRadius: 8, border: '1px solid #D8D0C0',
-                    background: '#fff', color: isDark ? '#04395E' : CUSTOMER_SURFACE.text, fontSize: 14,
+                    background: '#fff', color: CUSTOMER_SURFACE.text, fontSize: 14,
                     fontWeight: 700, cursor: 'pointer',
                   }}>Try again</button>
                 </div>
               )}
               {!loading && !loadFailed && notifications.length === 0 && (
                 <div style={{ padding: 60, textAlign: 'center' }}>
-                  <div style={{ fontSize: 14, color: isDark ? '#71717A' : CUSTOMER_SURFACE.muted }}>No notifications yet</div>
+                  <div style={{ fontSize: 14, color: CUSTOMER_SURFACE.muted }}>No notifications yet</div>
                 </div>
               )}
               {!loading && !loadFailed && notifications.map(n => {
                 const href = linkFor(n);
                 const chip = digestKindChip(n);
-                const report = reportLinkFor(n);
-                const actions = actionsFor(n, type);
-                const replyHref = replyLinkFor(n, type);
-                const voicemail = voicemailRecordingFor(n, type);
                 return (
                 <div key={n.id}
                   role={href ? 'link' : undefined}
@@ -1462,7 +1189,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                   } : undefined}
                   style={{
                     padding: '14px 20px', cursor: href ? 'pointer' : 'default',
-                    borderBottom: `1px solid ${isDark ? '#F4F4F5' : 'rgba(27,44,91,0.08)'}`,
+                    borderBottom: '1px solid rgba(27,44,91,0.08)',
                     display: 'flex', gap: 12, alignItems: 'flex-start',
                   }}
                 >
@@ -1477,7 +1204,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                       <div style={{
-                        fontSize: 15, fontWeight: 700, color: isDark ? '#18181B' : CUSTOMER_SURFACE.text, lineHeight: 1.3,
+                        fontSize: 15, fontWeight: 700, color: CUSTOMER_SURFACE.text, lineHeight: 1.3,
                         minWidth: 0, flex: '0 1 auto', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                       }}>{displayTitle(n)}</div>
                       {chip && (
@@ -1488,68 +1215,40 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                           background: chip.label === 'Broken' ? 'rgba(192,57,43,0.12)' : 'rgba(10,126,194,0.12)',
                         }}>{chip.label}</span>
                       )}
-                      <AreaChip label={areaChipLabel(n)} color={colors.text} />
                     </div>
-                    <SourceText n={n} type={type} style={{ fontSize: 14, color: isDark ? '#18181B' : CUSTOMER_SURFACE.text, marginTop: 4, lineHeight: 1.4 }} />
                     {n.body && (
                       <div style={{
-                        fontSize: 14, color: isDark ? '#52525B' : CUSTOMER_SURFACE.body, marginTop: 4, lineHeight: 1.4,
-                        // Two lines for ops digests only — their full report is one
-                        // tap away (reportLinkFor); every other row, customer rows
-                        // included, keeps its whole body as before.
-                        ...(n.category === 'ops_digest'
-                          ? { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }
-                          : {}),
+                        fontSize: 14, color: CUSTOMER_SURFACE.body, marginTop: 4, lineHeight: 1.4,
                       }}>{n.body}</div>
                     )}
-                    <CustomerLine n={n} type={type} marginTop={4} color={isDark ? '#52525B' : CUSTOMER_SURFACE.body} />
-                    {report && (
-                      <button type="button"
-                        onClick={(e) => openReport(e, n, report)}
-                        onKeyDown={(e) => e.stopPropagation()}
-                        style={{
-                          marginTop: 6, padding: 0, border: 0, background: 'none', cursor: 'pointer',
-                          fontSize: 14, fontWeight: 600, textDecoration: 'underline',
-                          color: isDark ? '#18181B' : CUSTOMER_SURFACE.text,
-                        }}>Full report</button>
-                    )}
-                    <DraftQuoteLink n={n} type={type} isDark={isDark} onOpen={openReport} marginTop={6} />
-                    <MoreText n={n} type={type} marginTop={6} color={isDark ? '#18181B' : CUSTOMER_SURFACE.text} onSend={sendRowToClaude} onSendCopy={sendRowCopyToClaude} />
-                    {voicemail && <VoicemailListen tall recordingId={voicemail} marginTop={8} onListen={() => logBellButtonTap(n.id, 'voicemail_listen')} />}
-                    <RowActions tall marginTop={8} actions={actions} replyHref={replyHref} onReply={(e, target) => openReply(e, n, target)} color={isDark ? '#18181B' : CUSTOMER_SURFACE.text} onRun={(e, a) => runAction(e, n, a)} />
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                      <div style={{ fontSize: 12, color: isDark ? '#A1A1AA' : CUSTOMER_SURFACE.muted }}>
+                      <div style={{ fontSize: 12, color: CUSTOMER_SURFACE.muted }}>
                         {timeAgo(n.created_at)}
                       </div>
-                      {canMarkDone(n, type) && <DoneButton tall onDone={(e) => markDone(e, n)} color={isDark ? '#18181B' : CUSTOMER_SURFACE.text} />}
                     </div>
                   </div>
                   {href && (
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={isDark ? '#18181B' : CUSTOMER_SURFACE.text} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 2 }}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={CUSTOMER_SURFACE.text} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 2 }}>
                       <path d="M7 17L17 7M17 7H8M17 7V16"/>
                     </svg>
                   )}
                 </div>
                 );
               })}
-              {moreControl}
-              {doneControl}
-              {settingsLink}
             </div>
           </div>
         ) : (
-          // Desktop: admin keeps the flush right-edge drawer; customer gets a
-          // floating glass panel (data-glass="modal" material, inset so the
-          // rounded corners read intentionally).
-          <div ref={attachPanelRef} role="dialog" aria-modal="true" aria-label="Notifications" data-glass={isDark ? undefined : 'modal'} style={{
+          // Customer desktop: floating glass panel (data-glass="modal" material,
+          // inset so the rounded corners read intentionally).
+          <div ref={attachPanelRef} role="dialog" aria-modal="true" aria-label="Notifications" data-glass="modal" style={{
             position: 'fixed',
-            top: isDark ? 56 : 'calc(12px + env(safe-area-inset-top, 0px))',
-            right: isDark ? 0 : 'calc(12px + env(safe-area-inset-right, 0px))',
-            bottom: isDark ? 0 : 'calc(12px + env(safe-area-inset-bottom, 0px))',
+            top: 'calc(12px + env(safe-area-inset-top, 0px))',
+            right: 'calc(12px + env(safe-area-inset-right, 0px))',
+            bottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
             width: '100%', maxWidth: 400,
             background: colors.bg, border: `1px solid ${colors.border}`,
-            borderRadius: isDark ? 0 : 24,
-            boxShadow: isDark ? '-4px 0 20px rgba(0,0,0,0.15)' : '0 18px 45px rgba(27,44,91,0.10)',
+            borderRadius: 24,
+            boxShadow: '0 18px 45px rgba(27,44,91,0.10)',
             zIndex: 9999,
             display: 'flex', flexDirection: 'column', overflow: 'hidden',
           }}>
@@ -1564,7 +1263,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                 {unreadCount > 0 && (
                   <button onClick={markAllRead} style={{
                     background: 'none', border: 'none', color: colors.teal,
-                    fontSize: 12, fontWeight: type === 'admin' ? 500 : 600, cursor: 'pointer', padding: '4px 8px',
+                    fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: '4px 8px',
                   }}>Mark all read</button>
                 )}
                 <button onClick={() => setOpen(false)} aria-label="Close notifications" style={{
@@ -1575,12 +1274,9 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
               </div>
             </div>
 
-            {/* Enable Push strip — admin only, shown when not yet
-                subscribed on this device. */}
             {showPushStrip && (
               <PushEnableStrip
-                admin={type === 'admin'}
-                customer={type === 'customer'}
+                customer
                 enabling={pushEnabling}
                 error={pushError}
                 onClick={handleEnablePush}
@@ -1589,7 +1285,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
 
             {/* Notification List */}
             <div style={{ flex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain' }}>
-              {actionNoteEl}
               {loading && <div style={{ padding: 40, textAlign: 'center', color: colors.muted }}>Loading...</div>}
               {!loading && loadFailed && (
                 <div style={{ padding: 60, textAlign: 'center' }}>
@@ -1611,22 +1306,16 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
               )}
               {!loading && !loadFailed && groupByTime(notifications).map(([group, items]) => (
                 <div key={group || 'ranked'}>
-                  {/* The office panel is white: a light gray band with 14px text
-                      (admin minimum), not the old dark one. */}
                   {group && <div style={{
-                    padding: '8px 20px', fontSize: isDark ? 14 : 11, fontWeight: 700, color: isDark ? colors.text : colors.muted,
+                    padding: '8px 20px', fontSize: 11, fontWeight: 700, color: colors.muted,
                     textTransform: 'uppercase', letterSpacing: 0.5,
-                    background: isDark ? '#F1F5F9' : 'rgba(255,255,255,0.75)', position: 'sticky', top: 0,
-                    backdropFilter: isDark ? 'none' : 'blur(8px)', WebkitBackdropFilter: isDark ? 'none' : 'blur(8px)',
+                    background: 'rgba(255,255,255,0.75)', position: 'sticky', top: 0,
+                    backdropFilter: 'blur(8px)', WebkitBackdropFilter: 'blur(8px)',
                   }}>{group}</div>}
                   {items.map(n => {
                     const href = linkFor(n);
                     const chip = digestKindChip(n);
-                    const report = reportLinkFor(n);
                     const title = displayTitle(n);
-                    const actions = actionsFor(n, type);
-                    const replyHref = replyLinkFor(n, type);
-                    const voicemail = voicemailRecordingFor(n, type);
                     return (
                     <div key={n.id}
                       role={href ? 'link' : undefined}
@@ -1673,13 +1362,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                               background: chip.label === 'Broken' ? 'rgba(192,57,43,0.12)' : 'rgba(10,126,194,0.12)',
                             }}>{chip.label}</span>
                           )}
-                          <AreaChip label={areaChipLabel(n)} color={colors.text} />
                         </div>
-                        <SourceText n={n} type={type} style={{
-                          fontSize: 14, color: colors.text, marginTop: 2, lineHeight: 1.4,
-                          overflow: 'hidden', textOverflow: 'ellipsis',
-                          display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical',
-                        }} />
                         {n.body && (
                           <div title={n.body} style={{
                             fontSize: 14, color: colors.muted, marginTop: 2, lineHeight: 1.4,
@@ -1687,25 +1370,10 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                             display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
                           }}>{n.body}</div>
                         )}
-                        <CustomerLine n={n} type={type} marginTop={2} color={colors.muted} />
-                        {report && (
-                          <button type="button"
-                            onClick={(e) => openReport(e, n, report)}
-                            onKeyDown={(e) => e.stopPropagation()}
-                            style={{
-                              marginTop: 4, padding: 0, border: 0, background: 'none', cursor: 'pointer',
-                              fontSize: 14, fontWeight: 600, textDecoration: 'underline', color: colors.teal,
-                            }}>Full report</button>
-                        )}
-                        <DraftQuoteLink n={n} type={type} color={colors.teal} onOpen={openReport} marginTop={4} />
-                        <MoreText n={n} type={type} marginTop={4} color={colors.text} onSend={sendRowToClaude} onSendCopy={sendRowCopyToClaude} />
-                        {voicemail && <VoicemailListen recordingId={voicemail} marginTop={6} onListen={() => logBellButtonTap(n.id, 'voicemail_listen')} />}
-                        <RowActions marginTop={6} actions={actions} replyHref={replyHref} onReply={(e, target) => openReply(e, n, target)} color={colors.text} onRun={(e, a) => runAction(e, n, a)} />
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
                           <div style={{ fontSize: 11, color: colors.muted }}>
                             {timeAgo(n.created_at)}
                           </div>
-                          {canMarkDone(n, type) && <DoneButton onDone={(e) => markDone(e, n)} color={colors.text} />}
                         </div>
                       </div>
                       {!n.read_at && (
@@ -1719,9 +1387,6 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
                   })}
                 </div>
               ))}
-              {moreControl}
-              {doneControl}
-              {settingsLink}
             </div>
           </div>
         ),
@@ -1731,44 +1396,23 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
   );
 }
 
-// Inline strip rendered in both mobile + desktop bell views when the
-// admin hasn't yet subscribed this device to Web Push. iOS PWA
-// requirement is surfaced via the error-message path inside
-// ensurePushSubscription, not pre-emptively here, so Android/desktop
-// users don't see an irrelevant warning.
-// The customer app gets plain customer words and the customer palette; the
-// staff words stay on the admin bell only.
-const STRIP_COPY = {
-  customer: {
-    title: 'Allow alerts on this phone',
-    body: 'Lets Waves show your account alerts on this phone. Which alerts you get follows your notification settings.',
-    button: 'Allow on this phone',
-    busy: 'Turning on…',
-  },
-  staff: {
-    title: 'Get push notifications on this device',
-    body: 'Banner alerts for customer texts, schedule changes, and visit updates.',
-    button: 'Enable push',
-    busy: 'Enabling…',
-  },
+// Inline strip rendered in customer bell views when the customer hasn't yet
+// enabled push alerts on this device.
+const CUSTOMER_STRIP_COPY = {
+  title: 'Allow alerts on this phone',
+  body: 'Lets Waves show your account alerts on this phone. Which alerts you get follows your notification settings.',
+  button: 'Allow on this phone',
+  busy: 'Turning on…',
 };
-const STRIP_LOOK = {
-  customer: {
-    bg: CUSTOMER_SURFACE.soft, border: CUSTOMER_SURFACE.softBorder, text: CUSTOMER_SURFACE.text,
-    muted: CUSTOMER_SURFACE.muted, button: CUSTOMER_SURFACE.text, pad: '14px 20px', titleSize: 15,
-    bodySize: 14, bodyLine: 1.4, buttonSize: 14, buttonWeight: 600, buttonRadius: 10, minHeight: 44,
-  },
-  staff: {
-    bg: '#F4F4F5', border: '#E4E4E7', text: '#18181B', muted: '#52525B', button: '#18181B',
-    pad: '12px 16px', titleSize: 13, bodySize: 12, bodyLine: undefined, buttonSize: 13,
-    buttonWeight: 500, buttonRadius: 6, minHeight: undefined,
-  },
+const CUSTOMER_STRIP_LOOK = {
+  bg: CUSTOMER_SURFACE.soft, border: CUSTOMER_SURFACE.softBorder, text: CUSTOMER_SURFACE.text,
+  muted: CUSTOMER_SURFACE.muted, button: CUSTOMER_SURFACE.text, pad: '14px 20px', titleSize: 15,
+  bodySize: 14, bodyLine: 1.4, buttonSize: 14, buttonWeight: 600, buttonRadius: 10, minHeight: 44,
 };
 
-function PushEnableStrip({ admin, customer, enabling, error, onClick }) {
-  const kind = customer ? 'customer' : 'staff';
-  const copy = STRIP_COPY[kind];
-  const look = STRIP_LOOK[kind];
+function PushEnableStrip({ enabling, error, onClick }) {
+  const copy = CUSTOMER_STRIP_COPY;
+  const look = CUSTOMER_STRIP_LOOK;
   return (
     <div style={{
       padding: look.pad,
@@ -1778,7 +1422,7 @@ function PushEnableStrip({ admin, customer, enabling, error, onClick }) {
       color: look.text,
     }}>
       <div style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span style={{ fontWeight: admin ? 500 : 600 }}>{copy.title}</span>
+        <span style={{ fontWeight: 600 }}>{copy.title}</span>
       </div>
       <div style={{ marginBottom: 8, color: look.muted, fontSize: look.bodySize, lineHeight: look.bodyLine }}>
         {copy.body}

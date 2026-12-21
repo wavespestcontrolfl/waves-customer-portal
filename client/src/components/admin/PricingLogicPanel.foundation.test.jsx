@@ -2,6 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PricingLogicPanel from "./PricingLogicPanel";
 
@@ -31,12 +32,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const renderPanel = (search = "") => render(<MemoryRouter initialEntries={[`/admin/pricing-logic${search}`]}><PricingLogicPanel /></MemoryRouter>);
+
 describe("PricingLogicPanel foundation", () => {
   it("keeps seconds in Recent changes audit timestamps", async () => {
     const changedAt = "2026-09-12T19:08:09Z";
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       if (url === "/api/admin/pricing-config") return response({ configs: [] });
-      if (url === "/api/admin/pricing-config/audit-log?limit=30") {
+      if (url.startsWith("/api/admin/pricing-config/changelog")) return response({ entries: [] });
+      if (url === "/api/admin/pricing-config/audit-log?limit=all") {
         return response({ logs: [{
           config_key: "pest_base", changed_by: "Fixture admin", changed_at: changedAt,
         }] });
@@ -44,13 +48,9 @@ describe("PricingLogicPanel foundation", () => {
       throw new Error(`Unexpected request: GET ${url}`);
     }));
 
-    render(<PricingLogicPanel />);
+    renderPanel("?service=history");
 
-    const expectedTimestamp = new Date(changedAt).toLocaleString(undefined, {
-      year: "numeric", month: "short", day: "numeric", hour: "2-digit",
-      minute: "2-digit", second: "2-digit",
-    });
-    expect(await screen.findByText(expectedTimestamp)).toBeInTheDocument();
+    expect(await screen.findByText("Sep 12, 2026, 03:08:09 PM")).toBeInTheDocument(); // Eastern, on any machine
   });
 
   it("says the one-time pest floor and multiple price only quotes made before 11-26 (new quotes use fixed numbers)", async () => {
@@ -58,59 +58,62 @@ describe("PricingLogicPanel foundation", () => {
       if (url === "/api/admin/pricing-config") {
         return response({ configs: [{ config_key: "onetime_pest", name: "One-Time Pest Pricing", category: "one_time", data: { floor: 199, multiplier: 2.2 } }] });
       }
-      if (url === "/api/admin/pricing-config/audit-log?limit=30") return response({ logs: [] });
+      if (url === "/api/admin/pricing-config/audit-log?limit=all") return response({ logs: [] });
       throw new Error(`Unexpected request: GET ${url}`);
     }));
 
-    render(<PricingLogicPanel />);
+    renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "One-time" }));
-    fireEvent.click(await screen.findByText("One-Time Pest Pricing"));
-    expect(screen.getAllByText("Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum.")).toHaveLength(2);
+    expect(await screen.findAllByText("Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum.")).toHaveLength(2);
   });
 
   it("keeps an unsaved raw JSON draft open when its request fails", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
       if (url === "/api/admin/pricing-config") return response({ configs: [pricingConfig] });
-      if (url === "/api/admin/pricing-config/audit-log?limit=30") return response({ logs: [] });
+      if (url === "/api/admin/pricing-config/audit-log?limit=all") return response({ logs: [] });
       if (url === "/api/admin/pricing-config/global_adjustments" && options.method === "PUT") {
         return response({ error: "Synthetic save failure" }, 500);
       }
       throw new Error(`Unexpected request: ${options.method || "GET"} ${url}`);
     }));
 
-    render(<PricingLogicPanel />);
-    fireEvent.click(await screen.findByText("Global adjustments"));
-    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
-    const editor = screen.getByLabelText("Configuration JSON");
+    renderPanel("?service=global");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit as text" }));
+    const editor = screen.getByLabelText("Setting as text");
     fireEvent.change(editor, { target: { value: '{"value":41,"enabled":true}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText("Save failed: Synthetic save failure")).toBeInTheDocument();
-    expect(screen.getByLabelText("Configuration JSON")).toHaveValue('{"value":41,"enabled":true}');
+    expect(await screen.findByText("Save failed: Global adjustments. Synthetic save failure")).toBeInTheDocument();
+    expect(screen.getByLabelText("Setting as text")).toHaveValue('{"value":41,"enabled":true}');
   });
 
-  it("preserves a second cell draft when an earlier array save finishes", async () => {
+  it("opens a second cell only after an earlier array save finishes, so its draft is never lost", async () => {
     let finishSave;
+    let { data } = pricingConfig; // what the server holds
     vi.stubGlobal("fetch", vi.fn((url, options = {}) => {
-      if (url === "/api/admin/pricing-config") return Promise.resolve(response({ configs: [pricingConfig] }));
-      if (url === "/api/admin/pricing-config/audit-log?limit=30") return Promise.resolve(response({ logs: [] }));
+      if (url === "/api/admin/pricing-config") return Promise.resolve(response({ configs: [{ ...pricingConfig, data }] }));
+      if (/(lawn-brackets|discount-rules)$/.test(url)) return Promise.resolve(response({}));
+      if (url === "/api/admin/pricing-config/audit-log?limit=all") return Promise.resolve(response({ logs: [] }));
       if (url === "/api/admin/pricing-config/global_adjustments" && options.method === "PUT") {
-        return new Promise((resolve) => { finishSave = () => resolve(response({ success: true })); });
+        return new Promise((resolve) => { finishSave = () => { ({ data } = JSON.parse(options.body)); resolve(response({ success: true })); }; });
       }
       throw new Error(`Unexpected request: ${options.method || "GET"} ${url}`);
     }));
 
-    render(<PricingLogicPanel />);
-    fireEvent.click(await screen.findByText("Global adjustments"));
-    const cells = screen.getAllByTitle("Click to edit");
+    renderPanel("?service=global");
+    const cells = await screen.findAllByTitle("Click to edit");
     fireEvent.click(cells[0]);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Level" } });
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
 
     fireEvent.click(screen.getAllByTitle("Click to edit")[1]);
-    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "2" } });
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
     finishSave();
+    await waitFor(() => expect(screen.getByText("Level")).toBeEnabled());
 
-    await waitFor(() => expect(screen.getByRole("spinbutton")).toHaveValue(2));
+    fireEvent.click(screen.getAllByTitle("Click to edit")[1]);
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "2" } });
+    expect(screen.getByText("Level")).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton")).toHaveValue(2);
   });
 });

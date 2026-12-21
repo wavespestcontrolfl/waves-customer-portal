@@ -1,3 +1,4 @@
+import { useVisitDialogs } from "../../hooks/useVisitDialogs";
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
 import {
   STATION_DRAG_SLOP,
@@ -21,8 +22,10 @@ import {
   StationZoomStack,
 } from "../../components/StationMarkingControls";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
+import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from "../../components/schedule/ScheduleAppointmentNoteField";
 import OnSiteContactFields, { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload, savedServiceContactsOf } from "../../components/schedule/OnSiteContactFields";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
+import { useAdminPortalShellClass, useFieldPortalClass } from "../../components/tech/fieldPortal";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
 import { CompletionReviewTimingSlot, useVisitFollowUpComposerState } from "../../components/tech/VisitFollowUpComposer";
 import {
@@ -125,7 +128,7 @@ import {
   formatReentryStepperMinutes,
   nextReviewChoice,
   normalizeReviewTiming,
-  pickFirstAskOptOutReason,
+  firstAskOptOutChoices,
   reviewBoxLabel,
   reviewDelayMinutesOf,
   reviewOptOutFields,
@@ -220,12 +223,22 @@ import AREA_SCOPES from "../../../../shared/treatment-area-scopes.json";
 import legacyCompletionAreas from "../../../../shared/legacy-completion-areas.json";
 import completionMarkerGrammar from "../../../../shared/completion-marker-grammar.json";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
-import { AskedTimeBoxLegacy, ToldBadgeLegacy } from "../../components/schedule/DayOnlyPromiseLegacy";
+import { ToldBadgeLegacy } from "../../components/schedule/DayOnlyPromiseLegacy";
+import {
+  EditMoveNotificationSection,
+  moveTimePromiseBlocked,
+  editMoneyPreviewBlocked,
+  editTakePaymentBlocked,
+  buildRescheduleTimePromiseProps,
+  submitRescheduleBlocked,
+} from "../../components/schedule/TimePromiseChoice";
 import { usePropertyReminderAnswer } from "../../components/schedule/useHydratedOfficeService";
 import { askedTimeMoveFields } from "../../components/schedule/dayOnlyPromise";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import useDictationPending from "../../hooks/dictationPending";
-import { Mic, MicOff } from "lucide-react";
+import { Check } from "lucide-react";
+import { MicGlyph } from "../../components/tech/DictationButton";
+import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
 import TechTreatmentZoneModal from "../../components/tech/TechTreatmentZoneModal";
 import EstimateProvenanceCard from "../../components/schedule/EstimateProvenanceCard";
@@ -253,6 +266,9 @@ import {
 import { shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
 import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
 import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-next-visit-note";
+import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
+import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
+import CompleteServiceContactBlock from "../../components/tech/CompleteServiceContactBlock";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
 import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
@@ -1189,6 +1205,16 @@ export function completionPromiseMarksPrompt(error) {
   return `${lead}\n\nOK — send as is.\nCancel — go back (the promise list reloads).`;
 }
 
+// A dismissed question can lead to the next reason. Leaving the visit ends the sequence.
+async function chooseFirstAskReason(reasons, ask) {
+  for (const [message, code] of firstAskOptOutChoices(reasons)) {
+    const approved = await ask(message, { confirmLabel: "OK" });
+    if (approved === null) return undefined;
+    if (approved) return code;
+  }
+  return null;
+}
+
 export const PROMISE_MARKS_CHANGED_PROMPT = "You changed a promise mark after the report was written, so the report may not match it.\n\nOK — send as is.\nCancel — go back and write the report again.";
 
 export function completionReportRulesPrompt(error) {
@@ -1214,6 +1240,7 @@ export function pestRatingScaleCaptionText(labels) {
 export function completionPreferencesNeedDraft({
   sendSms = true,
   includePayLink = true,
+  skipCardCharge = null,
   requestReview = true,
   clientPestRating = null,
   // First visits start the picker at 5 (owner ruling 2026-09-24): the
@@ -1227,29 +1254,19 @@ export function completionPreferencesNeedDraft({
   reentryExteriorDirty = false,
   reentryInteriorDirty = false,
 } = {}) {
-  return sendSms !== true
-    || includePayLink !== true
-    || requestReview !== true
-    || (clientPestRating ?? null) !== (clientPestRatingDefault ?? null)
-    // The inspection-credit opt-out is default-ON: a cleared box that does
-    // not survive the billing/draft detour silently records a credit
-    // promise the tech explicitly declined (Codex #3178 r25 P2).
-    || offerInspectionCredit !== true
-    // The backdated-closeout choices are quiet/loud state: losing a checked
-    // box across a reload turns the SAME submit into a LOUD completion
-    // (sends + collection rails), and the ≥7-days default is CHECKED, so it
-    // is drift from the panel default — either direction — that needs a
-    // draft. Typed minutes ride along like any other text field.
-    || backfillCloseout !== backfillCloseoutDefault
-    || String(backfillTimeOnSite || "").trim() !== ""
-    // The live admin override rides along the same way: losing typed
-    // minutes across a reload silently records the inflated timer instead.
-    || String(adjustedTimeOnSite || "").trim() !== ""
-    // A moved re-entry stepper is operator input on the customer's
-    // countdown: losing it across a reload silently restores the default
-    // window the tech explicitly changed.
-    || reentryExteriorDirty
-    || reentryInteriorDirty;
+  return [
+    sendSms !== true,
+    includePayLink !== true,
+    Boolean(skipCardCharge),
+    requestReview !== true,
+    (clientPestRating ?? null) !== (clientPestRatingDefault ?? null),
+    offerInspectionCredit !== true,
+    backfillCloseout !== backfillCloseoutDefault,
+    String(backfillTimeOnSite || "").trim() !== "",
+    String(adjustedTimeOnSite || "").trim() !== "",
+    reentryExteriorDirty,
+    reentryInteriorDirty,
+  ].some(Boolean);
 }
 
 // Restore leg of the draft snapshot for the backdated-closeout choices. A
@@ -1935,6 +1952,12 @@ const editorSections = [
   ["services", "Services"], ["location", "Address"], ["time", "Time"], ["notes", "Notes"],
 ];
 
+const editorAction = {
+  minHeight: 44, padding: "10px 12px", borderRadius: 10, cursor: "pointer",
+  background: "var(--waves-gold)", color: "var(--waves-gold-ink)",
+  border: "1px solid var(--waves-gold-border)", fontSize: 14, fontWeight: 600,
+};
+
 function AppointmentSections() {
   const jump = (button, key) => {
     const header = button.closest("[data-editor-header]");
@@ -1947,8 +1970,8 @@ function AppointmentSections() {
   return (
     <nav aria-label="Appointment sections" className="flex gap-1 mt-1">
       {editorSections.map(([key, text]) => (
-        <button key={key} type="button" className="min-h-11 flex-1 rounded-lg bg-[#E3F5FD] text-14 font-medium u-focus-ring"
-          style={{ color: "#04395E", border: "none", padding: "0 2px" }} onClick={event => jump(event.currentTarget, key)}>
+        <button key={key} type="button" className="min-h-11 flex-1 rounded-lg text-14 font-medium u-focus-ring"
+          style={{ background: "var(--waves-ice, #E3F5FD)", color: "var(--waves-ocean, #065A8C)", border: "1px solid var(--waves-ice-border, #B8E3FA)", padding: "0 4px" }} onClick={event => jump(event.currentTarget, key)}>
           {text}
         </button>
       ))}
@@ -1968,12 +1991,7 @@ function EditModalCompleteButton({ service, onComplete, busy }) {
       disabled={disabled}
       className="font-medium flex-1 md:flex-initial"
       style={{
-        padding: "11px 14px",
-        borderRadius: 4,
-        background: "#18181B",
-        color: "#fff",
-        border: "1px solid #18181B",
-        fontSize: 14,
+        ...editorAction,
         cursor: disabled ? "wait" : "pointer",
         opacity: disabled ? 0.6 : 1,
         whiteSpace: "nowrap",
@@ -1984,9 +2002,20 @@ function EditModalCompleteButton({ service, onComplete, busy }) {
   );
 }
 
+import { CardSetupButton, useDiscountEntry, useJobCostRetry } from "../../components/schedule/AppointmentDialogs";
+
 export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
+  const D = {
+    bg: "var(--surface-page)", card: "var(--surface-primary)", subtle: "var(--surface-hover)",
+    border: "var(--border-default)", inputBorder: "var(--border-strong)",
+    text: "var(--text-primary)", muted: "var(--text-secondary)", heading: "var(--waves-navy)",
+    teal: "var(--waves-ocean)", ice: "var(--waves-ice)", iceBorder: "var(--waves-ice-border)",
+    green: "var(--waves-tint-success-ink)", amber: "var(--waves-tint-warn-ink)", red: "var(--waves-ring-alert)",
+    successBg: "var(--waves-tint-success-bg)", successBorder: "var(--waves-tint-success-border)",
+    alertBg: "var(--waves-tint-alert-bg)", alertBorder: "var(--waves-tint-alert-border)",
+  };
   // Deploy-wide release gate (GATE_DISCOUNT_STACKING), read before any state
   // that consults it. Fails closed — off (or unconfirmed), this is exactly
   // the pre-lane modal until the owner flips it.
@@ -2035,7 +2064,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     })(),
     technicianId: service.technicianId || "",
     routeOrder: service.routeOrder || "",
-    notes: service.notes || "",
+    notes: initialEditableServiceNotes(service),
     // Per-job third-party Bill-To override + PO. Empty payerId = inherit the
     // customer's default payer (or self-pay). selfPayOverride pins the visit to
     // "customer pays (self)" so an account default payer is NOT inherited.
@@ -2139,6 +2168,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // arrival time — admin chooses per save; default matches the drag-and-drop
   // reschedule modal (no text).
   const [notificationType, setNotificationType] = useState("none");
+  const [timePromisePicked, setTimePromisePicked] = useState(false);
   // "Customer asked for this time" for a save that moves the visit, pre-filled from the stored choice (true = checked).
   const [customerAskedTime, setCustomerAskedTime] = useState(service.customerAskedTime === true);
   // Collective series moves (GATE_ADMIN_COLLECTIVE_MOVE, owner ruling
@@ -2516,6 +2546,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // whose pickLineDiscount already prompts inline for a variable preset's
   // amount, the same way Create/Invoices do.
   const [lineDiscountPresets, setLineDiscountPresets] = useState([]);
+  const serviceCustomerId = service.customerId || service.customer_id;
+  const discountEntry = useDiscountEntry({
+    lines: serviceLines, presets: lineDiscountPresets, visitId: service.id, propertyId: selectedPropertyId,
+    customerId: serviceCustomerId, stackingEnabled, stackingKnown,
+  });
+  const { askRetry, retryDialog } = useJobCostRetry(service.id);
   // GitHub Codex round 16 P2 (#4657, :2413): an UNFILTERED id -> row map from
   // the same /admin/discounts response, kept only for resolving a STORED
   // stamp's own catalog metadata (stack_group/is_stackable) when the preset
@@ -2694,12 +2730,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   }, [service.id]);
 
   const sendCardRequestLink = async () => {
-    const who =
-      customerData?.customer?.first_name ||
-      customerData?.customer?.name ||
-      "this customer";
-    if (!window.confirm(`Text ${who} a secure card / Auto Pay setup link?`))
-      return;
     setCardLinkSending(true);
     try {
       const result = await adminFetch(
@@ -2922,31 +2952,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     }
     return `$${Number(amount).toFixed(2)}`;
   };
-  // A line-slot pick: the catalog preset, or (for a variable preset) the
-  // operator's own amount — the same inline prompt Create/Invoices use.
-  // Returns undefined on a cancelled/invalid prompt (caller must not act).
-  const pickLineDiscount = (presetId) => {
-    const d = linePresetById(presetId);
+  const pickLineDiscount = (d, customAmount) => {
     if (!d) return null;
-    let amount = d.amount;
-    if (isCustomAmountPreset(d)) {
-      const raw = window.prompt(`Discount amount for ${d.name} ($)`, "");
-      if (raw === null) return undefined;
-      // Codex pre-push audit P2 (round 1, #4657): reject a non-finite typed
-      // amount (e.g. "1e309" -> Infinity) the same way the percentage branch
-      // already does — Infinity survives the old `amount > 0` check, then
-      // JSON.stringify silently drops it to null on the wire, so the save
-      // posts NO discount at all while the preview showed the full line
-      // covered.
-      const parsedAmount = Number(raw);
-      amount = Number.isFinite(parsedAmount) ? Math.round(parsedAmount * 100) / 100 : NaN;
-      if (!Number.isFinite(amount) || !(amount > 0)) return undefined;
-    } else if (isCustomPercentagePreset(d)) {
-      const raw = window.prompt(`Discount percentage for ${d.name} (%)`, "");
-      if (raw === null) return undefined;
-      amount = Number(raw);
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 100) return undefined;
-    }
+    const amount = customAmount ?? d.amount;
     return {
       id: d.id,
       name: d.name,
@@ -2957,9 +2965,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       is_stackable: d.is_stackable,
     };
   };
-  const setLineDiscount = (key, presetId) => {
-    const picked = presetId ? pickLineDiscount(presetId) : null;
-    if (picked === undefined) return;
+  const editorBusy = () => savingRef.current || cancellingRef.current || discountEntry.open;
+  const setLineDiscount = (key, presetId, customAmount) => {
+    if (savingRef.current || cancellingRef.current) return;
+    const preset = linePresetById(presetId);
+    if (discountEntry.needsAmount(preset, customAmount, key)) return;
+    const picked = pickLineDiscount(preset, customAmount);
     setServiceLines((lines) =>
       lines.map((l) => {
         if (l._key !== key) return l;
@@ -3567,7 +3578,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     // are in scope here by closure; handleSave itself is only ever invoked
     // after the full render (and every const in it) has completed.
     if (takePayment ? takePaymentBlocksSave : moneyPreviewBlocksSave) return;
-    if (savingRef.current || cancellingRef.current) return;
+    if (editorBusy()) return;
     savingRef.current = true;
     setSaveError("");
     setSaving(true);
@@ -3589,9 +3600,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     // not, which is exactly what round 4's own repro needed), or an
     // existing prepay balance (its reconciliation depends on the exact
     // total the gate itself changes). Ordered AFTER setSaving so the await
-    // cannot widen the double-click window; alert() is how this handler
-    // already reports a blocking validation failure (see the time-on-site
-    // check below).
+    // cannot widen the double-click window.
     const lineDiscountGateSensitive = serviceLines.some((l) => !!effectiveLineDiscount(l));
     // Codex pre-push audit P1 (round 10 on #4657, :2974): serviceLines holds
     // ADD-ON lines only — the PRIMARY line's own stored discount (read-only
@@ -3607,7 +3616,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       if (!fresh.known || fresh.enabled !== stackingEnabled) {
         savingRef.current = false;
         setSaving(false);
-        alert("The discount-stacking setting changed while this was open. Reload before saving so the totals match what will be saved.");
+        setSaveError("The discount-stacking setting changed while this was open. Reload before saving so the totals match what will be saved.");
         return;
       }
       // Round 13 P2 (:3011): a field edited while that probe was pending
@@ -3615,7 +3624,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       if (saveInputsDrifted(inputsAtClick)) {
         savingRef.current = false;
         setSaving(false);
-        alert("Something changed while the discount setting was being checked. Review the form and save again.");
+        setSaveError("Something changed while the discount setting was being checked. Review the form and save again.");
         return;
       }
     }
@@ -3940,7 +3949,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           // clears, and Save never re-invokes this PATCH — so the retry
           // happens HERE, while the correction is still in hand.
           if (patchResult?.costingUpdated === false) {
-            const retryNow = window.confirm(
+            const retryNow = await askRetry(
               "Duration corrected, but the job-cost refresh failed — costs may show the old labor until the next recalculation. Retry the refresh now?",
             );
             let retried = null;
@@ -4099,7 +4108,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         cancelNotificationType === "text" &&
         result?.notificationSent === false
       ) {
-        alert(
+        showScheduleSaveNotice(
           `Appointment cancelled, but the text failed: ${result.notificationError || "customer was not notified"}`,
         );
       }
@@ -4115,7 +4124,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
 
   const customer = customerData?.customer || {};
   const customerDetailsId =
-    service.customerId || service.customer_id || customer.id || null;
+    serviceCustomerId || customer.id || null;
   const customerName =
     service.customerName ||
     `${customer.firstName || ""} ${customer.lastName || ""}`.trim() ||
@@ -4330,17 +4339,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     || !!service.lineDiscountType
     || (service.prepaidAmount != null && Number(service.prepaidAmount) > 0)
     || createInvoice !== createInvoiceSeedRef.current;
-  const moneyPreviewBlocksSave =
-    moneyPreviewLoading || (!moneyPreviewFresh && !(previewErroredForLatest && !saveTouchesMoney));
-  // GitHub Codex round 24 P1 (#4657, :3794): the failed-preview bypass
-  // above is justified by "this save cannot change money" — but
-  // saveTouchesMoney cannot see the per-click `takePayment` argument, and
-  // "Save & take payment" posts createInvoice true and moves into billing.
-  // That action always needs the server's confirmed figure (and a witness
-  // to send), whatever the form's money inputs did, so it never takes the
-  // bypass: a preview 5xx / network failure disables it until a fresh
-  // preview resolves, while the plain Save keeps the r14 exception.
-  const takePaymentBlocksSave = moneyPreviewLoading || !moneyPreviewFresh;
+  const timePromiseBlocksSave = moveTimePromiseBlocked({ service, moveNotifyOffered, picked: timePromisePicked });
+  const moneyPreviewBlocksSave = editMoneyPreviewBlocked({ timePromiseBlocksSave, moneyPreviewLoading, moneyPreviewFresh, previewErroredForLatest, saveTouchesMoney });
+  const takePaymentBlocksSave = editTakePaymentBlocked({ timePromiseBlocksSave, moneyPreviewLoading, moneyPreviewFresh });
   // null (not 0, not a stale figure) while unconfirmed — the render below
   // shows "Confirming…" rather than ever displaying a client-computed
   // guess as if it were the real total.
@@ -4530,34 +4531,40 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   };
 
   const labelStyle = {
-    fontSize: 12,
-    color: "#374151",
+    fontSize: 14,
+    color: D.muted,
     marginBottom: 6,
     display: "block",
     fontWeight: 500,
   };
   const inputStyle = {
     width: "100%",
-    padding: "11px 12px",
-    borderRadius: 4,
-    background: D.input,
-    color: "#111827",
+    minHeight: 44,
+    padding: "10px 12px",
+    borderRadius: 10,
+    background: D.card,
+    color: D.text,
     border: `1px solid ${D.inputBorder}`,
     fontSize: 16,
     outline: "none",
     boxSizing: "border-box",
   };
   const sectionStyle = {
-    background: "#fff",
+    background: D.card,
     border: `1px solid ${D.border}`,
-    borderRadius: 6,
+    borderRadius: 14,
+    boxShadow: "var(--waves-shadow-panel)",
     padding: 18,
     marginBottom: 16,
   };
+  const editorAlert = {
+    background: D.alertBg, border: `1px solid ${D.alertBorder}`, color: D.red,
+    borderRadius: 10, padding: 10, marginBottom: 14, fontSize: 14,
+  };
   const sectionTitleStyle = {
     fontSize: 18,
-    fontWeight: 500,
-    color: "#111827",
+    fontWeight: 600,
+    color: D.heading,
     margin: "0 0 14px",
   };
   const weekendRuleValue = skipWeekends ? weekendShift : "allow";
@@ -4631,11 +4638,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               alignItems: "center",
               justifyContent: "space-between",
               padding: "8px 14px",
-              background: "#F3F4F6",
+              background: D.subtle,
               borderBottom: `1px solid ${D.border}`,
             }}
           >
-            <span style={{ fontSize: 12, fontWeight: 500, color: D.muted }}>
+            <span style={{ fontSize: 14, fontWeight: 500, color: D.muted }}>
               {label || "Additional service"}
             </span>
             {onRemove && (
@@ -4648,12 +4655,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   : undefined}
                 className="font-medium"
                 style={{
-                  padding: "4px 10px",
+                  minHeight: 44,
+                  padding: "6px 10px",
                   borderRadius: 4,
-                  background: "#fff",
-                  color: "#B42318",
-                  border: "1px solid #FCA5A5",
-                  fontSize: 12,
+                  background: "transparent",
+                  color: D.red,
+                  border: `1px solid ${D.alertBorder}`,
+                  fontSize: 14,
                   cursor: removeLocked ? "not-allowed" : "pointer",
                   opacity: removeLocked ? 0.5 : 1,
                 }}
@@ -4670,16 +4678,16 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             gap: 12,
             alignItems: "start",
             padding: 14,
-            background: "#F9FAFB",
+            background: D.subtle,
           }}
         >
-          <div>
+          <div className="min-w-0 max-sm:col-span-full">
             <label style={labelStyle}>Service</label>
             {!picking ? (
               <div
                 style={{ display: "flex", alignItems: "center", gap: 10 }}
               >
-                <div style={{ flex: 1, fontSize: 14, color: "#111827" }}>
+                <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", fontSize: 14, color: D.text }}>
                   {serviceType || "Select service"}
                 </div>
                 <button
@@ -4690,15 +4698,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   }}
                   disabled={saving}
                   className="font-medium"
-                  style={{
-                    padding: "8px 10px",
-                    borderRadius: 4,
-                    background: "#fff",
-                    color: "#111827",
-                    border: `1px solid ${D.inputBorder}`,
-                    fontSize: 12,
-                    cursor: "pointer",
-                  }}
+                  style={editorAction}
                 >
                   Change
                 </button>
@@ -4711,7 +4711,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   border: `1px solid ${D.inputBorder}`,
                   borderRadius: 4,
                   padding: 6,
-                  background: "#fff",
+                  background: D.card,
                 }}
               >
                 {serviceGroups.map((rawGroup) => {
@@ -4740,10 +4740,10 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           textAlign: "left",
                           padding: "8px 10px",
                           borderRadius: 4,
-                          background: isOpen ? "#EEF6FF" : "#fff",
-                          border: `1px solid ${D.border}`,
-                          color: "#111827",
-                          fontSize: 13,
+                          background: isOpen ? D.ice : D.card,
+                          border: `1px solid ${isOpen ? D.iceBorder : D.border}`,
+                          color: D.text,
+                          fontSize: 14,
                           cursor: "pointer",
                           display: "flex",
                           justifyContent: "space-between",
@@ -4757,7 +4757,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                             ({group.items.length})
                           </span>
                         </span>
-                        <span style={{ color: D.muted, fontSize: 11 }}>
+                        <span style={{ color: D.muted, fontSize: 14 }}>
                           {isOpen ? "v" : ">"}
                         </span>
                       </button>
@@ -4809,11 +4809,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                               className="font-medium"
                               style={{
                                 padding: "8px 10px",
-                                background: "#fff",
+                                background: D.card,
                                 border: `1px solid ${D.border}`,
                                 borderRadius: 4,
-                                color: "#111827",
-                                fontSize: 13,
+                                color: D.text,
+                                fontSize: 14,
                                 cursor: "pointer",
                                 textAlign: "left",
                               }}
@@ -4909,7 +4909,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     This and following appointments
                   </option>
                 </select>
-                <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
+                <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                   Also covers visits the plan adds later. Applies to the main
                   service line only.
                   {serviceIsRecurringTemplate
@@ -4934,7 +4934,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </div>
               ) : lineDiscount ? (
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div style={{ flex: 1, fontSize: 14, color: "#111827", minWidth: 0 }}>
+                  <div style={{ flex: 1, fontSize: 14, color: D.text, minWidth: 0 }}>
                     <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {lineDiscount.name || "Discount"}
                     </div>
@@ -4968,9 +4968,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     style={{
                       padding: "8px 10px",
                       borderRadius: 4,
-                      background: "#fff",
-                      color: "#B42318",
-                      border: "1px solid #FCA5A5",
+                      background: "transparent",
+                      color: D.red,
+                      border: `1px solid ${D.alertBorder}`,
                       fontSize: 14,
                       cursor: "pointer",
                     }}
@@ -5019,19 +5019,22 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-appointment-title"
+      className="ui-dialog admin-shell-v2"
       tabIndex={-1}
       onClick={(event) => event.stopPropagation()}
       style={{
         position: "fixed",
         inset: 0,
-        background: "#F6F7F8",
+        background: D.bg,
         zIndex: 1000,
         display: "flex",
         flexDirection: "column",
-        color: "#111827",
+        color: D.text,
         fontFamily: "Roboto, Arial, sans-serif",
       }}
     >
+      {retryDialog}
+      {discountEntry.renderDiscount((preset, amount, key) => setLineDiscount(key, preset.id, amount))}
       {" "}
       <div
         onClick={(e) => e.stopPropagation()}
@@ -5047,8 +5050,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             position: "sticky",
             top: 0,
             zIndex: 3,
-            background: "#fff",
+            background: D.card,
             borderBottom: `1px solid ${D.border}`,
+            boxShadow: "var(--waves-shadow-bar)",
             padding: isMobile ? "12px 16px" : "14px 20px",
             // Standalone/home-screen mode: keep the title/buttons below the
             // iOS status bar (viewport-fit=cover lets content run under it).
@@ -5059,7 +5063,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           <div className="min-w-0 flex-1">
             {" "}
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-              <h2 id="edit-appointment-title" style={{ fontSize: isMobile ? 20 : 22, fontWeight: 700, color: "#111827", margin: 0 }}>
+              <h2 id="edit-appointment-title" style={{ fontSize: isMobile ? 20 : 22, fontWeight: 700, color: D.heading, margin: 0 }}>
                 Edit appointment
               </h2>
               {isMobile && (
@@ -5071,13 +5075,16 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     width: 44,
                     height: 44,
                     borderRadius: 4,
-                    background: "#fff",
-                    color: "#18181B",
-                    border: `1px solid ${D.inputBorder}`,
-                    fontSize: 20,
+                    background: "transparent",
+                    color: D.text,
+                    border: "none",
+                    fontSize: 22,
                     lineHeight: 1,
                     cursor: "pointer",
                     flex: "0 0 auto",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
                   }}
                   aria-label="Close"
                 >
@@ -5099,7 +5106,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <span
                 data-testid="edit-appointment-status"
                 style={{
-                  color: (service.status === "cancelled" || service.status === "canceled" || service.status === "no_show") ? "#C8312F" : "#065A8C",
+                  color: (service.status === "cancelled" || service.status === "canceled" || service.status === "no_show") ? D.red : D.teal,
                   fontSize: 14,
                   fontWeight: 700,
                 }}
@@ -5109,11 +5116,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <span style={{ color: D.muted }} aria-hidden="true">·</span>
               <span
                 style={{
-                  color: "#52525B",
+                  color: D.text,
                   fontSize: 14,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
+                  overflowWrap: "anywhere",
                   minWidth: 0,
                 }}
               >
@@ -5144,11 +5149,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   disabled={saving || cancelling}
                   className="font-medium flex-1 md:flex-initial"
                   style={{
-                    padding: "11px 14px",
+                    minHeight: 44,
+                    padding: "10px 14px",
                     borderRadius: 4,
-                    background: "#fff",
-                    color: "#C8312F",
-                    border: "1px solid #C8312F",
+                    background: "transparent",
+                    color: D.red,
+                    border: `1px solid ${D.alertBorder}`,
                     fontSize: 14,
                     cursor: saving || cancelling ? "wait" : "pointer",
                     opacity: saving || cancelling ? 0.6 : 1,
@@ -5163,12 +5169,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
                 className="font-medium flex-1 md:flex-initial"
                 style={{
-                  padding: "11px 14px",
-                  borderRadius: 4,
-                  background: "#111827",
-                  color: "#fff",
-                  border: "none",
-                  fontSize: 14,
+                  ...editorAction,
                   cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
                   opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
                   whiteSpace: "nowrap",
@@ -5181,12 +5182,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
                 className="font-medium flex-1 md:flex-initial"
                 style={{
-                  padding: "11px 14px",
-                  borderRadius: 4,
-                  background: "#fff",
-                  color: "#111827",
-                  border: `1px solid ${D.inputBorder}`,
-                  fontSize: 14,
+                  ...editorAction,
                   cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
                   opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
                   whiteSpace: "nowrap",
@@ -5202,12 +5198,15 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   width: 44,
                   height: 44,
                   borderRadius: 4,
-                  background: "#fff",
+                  background: "transparent",
                   color: D.muted,
-                  border: `1px solid ${D.inputBorder}`,
+                  border: "none",
                   fontSize: 22,
                   lineHeight: 1,
                   cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
                 }}
                 aria-label="Close"
               >
@@ -5216,7 +5215,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             </div>
           )}{" "}
         </div>
-        {saveError && <div ref={saveErrorRef} tabIndex={-1} role="alert" style={{ padding: "16px 20px", color: "#C8312F", background: "#fff", fontSize: 14 }}>{saveError}</div>}
+        {saveError && <div ref={saveErrorRef} tabIndex={-1} role="alert" style={{ padding: "16px 20px", color: D.red, background: D.alertBg, borderBottom: `1px solid ${D.alertBorder}`, fontSize: 14 }}>{saveError}</div>}
         <div
           className="grid grid-cols-1 md:[grid-template-columns:340px_1fr]"
           style={{
@@ -5238,7 +5237,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             {" "}
             <div
               style={{
-                fontSize: 13,
+                fontSize: 14,
                 fontWeight: 500,
                 color: D.muted,
                 marginBottom: 12,
@@ -5250,8 +5249,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               style={{
                 fontSize: 22,
                 fontWeight: 500,
-                color: "#111827",
+                color: D.heading,
                 marginBottom: 10,
+                overflowWrap: "anywhere",
               }}
             >
               {customerName}
@@ -5262,13 +5262,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 gap: 4,
                 marginBottom: 14,
                 fontSize: 14,
-                color: "#374151",
+                color: D.muted,
               }}
             >
               {customerPhone && (
                 <a
                   href={`tel:${customerPhone}`}
-                  style={{ color: "#111827", textDecoration: "none" }}
+                  style={{ color: D.text, textDecoration: "none" }}
                 >
                   {customerPhone}
                 </a>
@@ -5277,7 +5277,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 <a
                   href={`mailto:${customerEmail}`}
                   style={{
-                    color: "#111827",
+                    color: D.text,
                     textDecoration: "none",
                     wordBreak: "break-word",
                   }}
@@ -5293,19 +5293,14 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               <a
                 href={`/admin/customers?customerId=${encodeURIComponent(customerDetailsId)}`}
                 style={{
-                  display: "block",
+                  ...editorAction,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
                   boxSizing: "border-box",
                   width: "100%",
-                  padding: "10px 12px",
-                  borderRadius: 4,
-                  border: `1px solid ${D.inputBorder}`,
-                  background: "#fff",
-                  color: "#111827",
-                  fontSize: 13,
-                  fontWeight: 500,
                   textAlign: "center",
                   textDecoration: "none",
-                  cursor: "pointer",
                   marginBottom: 18,
                 }}
               >
@@ -5338,7 +5333,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     border: 0,
                     background: "transparent",
                     color: D.teal,
-                    fontSize: 12,
+                    fontSize: 14,
                     fontWeight: 500,
                     cursor: "pointer",
                   }}
@@ -5346,7 +5341,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   Add note
                 </button>{" "}
               </div>{" "}
-              <div style={{ fontSize: 13, color: D.muted }}>
+              <div style={{ fontSize: 14, color: D.muted }}>
                 {customer.notes ||
                   customer.customerNotes ||
                   "No customer notes"}
@@ -5378,7 +5373,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     border: 0,
                     background: "transparent",
                     color: D.teal,
-                    fontSize: 12,
+                    fontSize: 14,
                     fontWeight: 500,
                     cursor: "pointer",
                   }}
@@ -5390,13 +5385,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 cards.slice(0, 2).map((card, i) => (
                   <div
                     key={card.id || i}
-                    style={{ fontSize: 13, color: "#374151", marginBottom: 6 }}
+                    style={{ fontSize: 14, color: D.text, marginBottom: 6 }}
                   >
                     Card ending in {card.last4 || card.card_last4 || "----"}
                   </div>
                 ))
               ) : (
-                <div style={{ fontSize: 13, color: D.muted }}>
+                <div style={{ fontSize: 14, color: D.muted }}>
                   No cards on file
                 </div>
               )}
@@ -5415,31 +5410,17 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 return (
                   <div style={{ marginTop: 8 }}>
                     {state && (
-                      <div style={{ fontSize: 13, color: toneColor }}>
+                      <div style={{ fontSize: 14, color: toneColor }}>
                         {state.text}
                       </div>
                     )}
                     {showSend && (
-                      <button
-                        type="button"
-                        onClick={sendCardRequestLink}
-                        disabled={cardLinkSending}
-                        style={{
-                          border: `1px solid ${D.border}`,
-                          background: "transparent",
-                          color: D.teal,
-                          fontSize: 12,
-                          fontWeight: 500,
-                          borderRadius: 6,
-                          padding: "6px 10px",
-                          cursor: cardLinkSending ? "default" : "pointer",
-                          opacity: cardLinkSending ? 0.6 : 1,
-                        }}
-                      >
-                        {cardLinkSending
-                          ? "Sending..."
-                          : "Text card / Auto Pay link"}
-                      </button>
+                      <CardSetupButton
+                        key={JSON.stringify([service.id, customerDetailsId])}
+                        customer={customer}
+                        busy={cardLinkSending}
+                        onSend={sendCardRequestLink}
+                      />
                     )}
                   </div>
                 );
@@ -5451,12 +5432,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 Appointment history
               </div>
               {customerLoading && (
-                <div style={{ fontSize: 13, color: D.muted }}>
+                <div style={{ fontSize: 14, color: D.muted }}>
                   Loading history...
                 </div>
               )}
               {!customerLoading && appointmentHistory.length === 0 && (
-                <div style={{ fontSize: 13, color: D.muted }}>
+                <div style={{ fontSize: 14, color: D.muted }}>
                   No appointment history
                 </div>
               )}
@@ -5472,14 +5453,14 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     {" "}
                     <div
                       style={{
-                        fontSize: 13,
+                        fontSize: 14,
                         fontWeight: 500,
-                        color: "#111827",
+                        color: D.text,
                       }}
                     >
                       {item.service_type || item.serviceType || "Service"}
                     </div>{" "}
-                    <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
+                    <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
                       {formatHistoryDate(
                         item.scheduled_date,
                         item.window_start,
@@ -5487,7 +5468,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     </div>
                     {item.status && (
                       <div
-                        style={{ fontSize: 12, color: "#027A48", marginTop: 2 }}
+                        style={{ fontSize: 14, color: D.green, marginTop: 2 }}
                       >
                         {item.status}
                       </div>
@@ -5510,10 +5491,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   gap: 8,
                   height: 36,
                   padding: "0 12px",
-                  borderRadius: 999,
-                  background: "#EEF6FF",
+                  borderRadius: 10,
+                  background: D.ice,
+                  border: `1px solid ${D.iceBorder}`,
                   color: D.teal,
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: 500,
                   marginBottom: 14,
                 }}
@@ -5554,7 +5536,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     value={selectedProperty ? [selectedProperty.address_line1, selectedProperty.address_line2].filter(Boolean).join(" ") : service.address || customer.address?.line1 || ""}
                     readOnly
                     className="font-medium"
-                    style={{ ...inputStyle, background: "#F9FAFB" }}
+                    style={{ ...inputStyle, background: D.subtle }}
                   />{" "}
                 </div>{" "}
                 <div
@@ -5572,7 +5554,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       value={selectedProperty ? selectedProperty.city || "" : service.city || customer.address?.city || ""}
                       readOnly
                       className="font-medium"
-                      style={{ ...inputStyle, background: "#F9FAFB" }}
+                      style={{ ...inputStyle, background: D.subtle }}
                     />{" "}
                   </div>{" "}
                   <div>
@@ -5582,7 +5564,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       value={selectedProperty ? selectedProperty.state || "" : service.state || customer.address?.state || "Florida"}
                       readOnly
                       className="font-medium"
-                      style={{ ...inputStyle, background: "#F9FAFB" }}
+                      style={{ ...inputStyle, background: D.subtle }}
                     />{" "}
                   </div>{" "}
                 </div>{" "}
@@ -5659,17 +5641,10 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 onClick={addServiceLine}
                 className="font-medium"
                 style={{
+                  ...editorAction,
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 6,
-                  padding: "9px 12px",
-                  borderRadius: 4,
-                  border: `1px dashed ${D.inputBorder}`,
-                  background: "#fff",
-                  color: "#111827",
-                  fontSize: 13,
-                  fontWeight: 500,
-                  cursor: "pointer",
                   marginBottom: 12,
                 }}
               >
@@ -5702,18 +5677,18 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     gap: 10,
                     padding: "10px 12px",
                     marginBottom: 12,
-                    background: "#DCFCE7",
-                    border: "1px solid #86EFAC",
+                    background: D.successBg,
+                    border: `1px solid ${D.successBorder}`,
                     borderRadius: 6,
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: 13, fontWeight: 500, color: "#166534" }}>
+                    <div style={{ fontSize: 14, fontWeight: 500, color: D.green }}>
                       Prepaid ${Number(service.prepaidAmount).toFixed(2)}
                       {service.prepaidMethod ? ` · ${String(service.prepaidMethod).replace(/_/g, " ")}` : ""}
                     </div>
                     {service.prepaidSeriesContext?.totalCoveredVisits > 1 && (
-                      <div style={{ fontSize: 12, color: "#15803D", marginTop: 2 }}>
+                      <div style={{ fontSize: 14, color: D.green, marginTop: 2 }}>
                         Visit {service.prepaidSeriesContext.visitNumber || "?"} of {service.prepaidSeriesContext.totalVisitsInSeries}
                         {service.prepaidSeriesContext.futureCoveredVisits > 0
                           ? ` · ${service.prepaidSeriesContext.futureCoveredVisits} more covered`
@@ -5726,13 +5701,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     onClick={() => onMarkPrepaid?.(service)}
                     className="font-medium"
                     style={{
-                      padding: "8px 12px",
-                      borderRadius: 4,
-                      background: "#fff",
-                      color: "#166534",
-                      border: "1px solid #86EFAC",
-                      fontSize: 12,
-                      cursor: "pointer",
+                      ...editorAction,
                       whiteSpace: "nowrap",
                     }}
                   >
@@ -5754,15 +5723,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     type="button"
                     onClick={() => onMarkPrepaid(service)}
                     className="font-medium"
-                    style={{
-                      padding: "9px 12px",
-                      borderRadius: 4,
-                      border: `1px solid ${D.inputBorder}`,
-                      background: "#fff",
-                      fontSize: 13,
-                      fontWeight: 500,
-                      cursor: "pointer",
-                    }}
+                    style={editorAction}
                   >
                     Mark prepaid
                   </button>
@@ -5774,15 +5735,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   }
                   disabled={saving || visitDiscountsLocked}
                   className="font-medium"
-                  style={{
-                    padding: "9px 12px",
-                    borderRadius: 4,
-                    border: `1px solid ${D.inputBorder}`,
-                    background: "#fff",
-                    fontSize: 13,
-                    fontWeight: 500,
-                    cursor: "pointer",
-                  }}
+                  style={editorAction}
                 >
                   Add discount
                 </button>{" "}
@@ -5882,13 +5835,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               {stackingUnconfirmedBlocksSave && (
                 <div
                   style={{
-                    background: "#DC262615",
-                    border: "1px solid #DC262655",
-                    borderRadius: 8,
-                    padding: 10,
-                    marginBottom: 14,
-                    fontSize: 14,
-                    color: "#DC2626",
+                    ...editorAlert,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
@@ -5903,8 +5850,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     onClick={retryStackingProbe}
                     style={{
                       background: "none",
-                      border: "1px solid #DC2626",
-                      color: "#DC2626",
+                      border: `1px solid ${D.alertBorder}`,
+                      color: D.red,
                       borderRadius: 6,
                       padding: "4px 10px",
                       fontSize: 14,
@@ -5918,17 +5865,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </div>
               )}
               {!stackingUnconfirmedBlocksSave && moneyPreview?.error && (
-                <div
-                  style={{
-                    background: "#DC262615",
-                    border: "1px solid #DC262655",
-                    borderRadius: 8,
-                    padding: 10,
-                    marginBottom: 14,
-                    fontSize: 14,
-                    color: "#DC2626",
-                  }}
-                >
+                <div style={editorAlert}>
                   Could not confirm the totals this save would produce: {moneyPreview.error}.{" "}
                   {moneyPreviewBlocksSave
                     ? "Edit a discount field to retry, or reload before saving."
@@ -5939,7 +5876,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 <div
                   style={{
                     fontSize: 14,
-                    color: D.textMuted || D.textSecondary || "#6B7280",
+                    color: D.muted,
                     marginBottom: 14,
                   }}
                 >
@@ -5947,47 +5884,17 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </div>
               )}
               {invalidPriceEntered && (
-                <div
-                  style={{
-                    background: "#DC262615",
-                    border: "1px solid #DC262655",
-                    borderRadius: 8,
-                    padding: 10,
-                    marginBottom: 14,
-                    fontSize: 14,
-                    color: "#DC2626",
-                  }}
-                >
+                <div style={editorAlert}>
                   A price must be a number of $0 or more. Fix the price before saving.
                 </div>
               )}
               {appointmentDiscountPriceMissing && (
-                <div
-                  style={{
-                    background: "#DC262615",
-                    border: "1px solid #DC262655",
-                    borderRadius: 8,
-                    padding: 10,
-                    marginBottom: 14,
-                    fontSize: 14,
-                    color: "#DC2626",
-                  }}
-                >
+                <div style={editorAlert}>
                   Enter the visit price to change or remove its discount.
                 </div>
               )}
               {lineDiscountPriceMissing && (
-                <div
-                  style={{
-                    background: "#DC262615",
-                    border: "1px solid #DC262655",
-                    borderRadius: 8,
-                    padding: 10,
-                    marginBottom: 14,
-                    fontSize: 14,
-                    color: "#DC2626",
-                  }}
-                >
+                <div style={editorAlert}>
                   A line has a discount selected but no price — enter a price for that line, or
                   remove the discount, before saving.
                 </div>
@@ -6058,7 +5965,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       justifyContent: "space-between",
                       gap: 40,
                       fontSize: 14,
-                      color: "#B42318",
+                      color: D.red,
                     }}
                   >
                     {" "}
@@ -6072,7 +5979,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     <div
                       style={{
                         minWidth: 220,
-                        fontSize: 12,
+                        fontSize: 14,
                         color: D.muted,
                       }}
                     >
@@ -6086,7 +5993,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     <div
                       style={{
                         minWidth: 220,
-                        fontSize: 12,
+                        fontSize: 14,
                         color: D.muted,
                       }}
                     >
@@ -6184,7 +6091,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   role="group"
                   aria-label="How to move this stop"
                   data-testid="combo-move-choice"
-                  style={{ marginTop: -2, marginBottom: 14, padding: "10px 12px", borderRadius: 6, background: "#F4F4F5", color: "#18181B", fontSize: 14, lineHeight: 1.5 }}
+                  style={{ marginTop: -2, marginBottom: 14, padding: "10px 12px", borderRadius: 10, background: D.subtle, border: `1px solid ${D.border}`, color: D.text, fontSize: 14, lineHeight: 1.5 }}
                 >
                   <div style={{ fontWeight: 600 }}>
                     This stop has {comboCount} services
@@ -6199,7 +6106,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     Separate: move only this service
                   </label>
                   {comboTogether && (service.isRecurring ?? service.is_recurring) ? (
-                    <div data-testid="combo-move-scope" style={{ color: "#52525B" }}>
+                    <div data-testid="combo-move-scope" style={{ color: D.muted }}>
                       Only this visit moves{comboTechChanged ? " and changes technician" : ""}. Later visits in the plan stay where they are{comboTechChanged ? ", with their technician" : ""}.
                     </div>
                   ) : null}
@@ -6230,21 +6137,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     data-testid="find-open-times-btn"
                     onClick={() => setOpenTimesRequested(true)}
                     style={{
+                      ...editorAction,
                       width: "100%",
-                      minHeight: 44,
-                      padding: "0 14px",
-                      borderRadius: 4,
-                      border: "1px solid #D4D4D8",
-                      background: "#FFFFFF",
-                      color: "#18181B",
-                      fontSize: 14,
-                      fontWeight: 700,
-                      cursor: "pointer",
                     }}
                   >
                     Find open times
                   </button>
-                  <div style={{ fontSize: 14, color: "#52525B", marginTop: 6 }}>
+                  <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                     Runs route check only when moving this visit ($0 spent until tapped).
                   </div>
                 </div>
@@ -6252,17 +6151,17 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 <>
                   {!isTerminalVisit && openTimesRequested && !slotEdited && (
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
-                      <strong style={{ fontSize: 16, fontWeight: 700, color: "#18181B" }}>Open times</strong>
+                      <strong style={{ fontSize: 16, fontWeight: 700, color: D.heading }}>Open times</strong>
                       <button
                         type="button"
                         onClick={() => setOpenTimesRequested(false)}
                         style={{
-                          minHeight: 36,
+                          minHeight: 44,
                           padding: "0 12px",
                           borderRadius: 4,
-                          border: "1px solid #D4D4D8",
-                          background: "#F4F4F5",
-                          color: "#18181B",
+                          border: "none",
+                          background: "transparent",
+                          color: D.muted,
                           fontSize: 14,
                           fontWeight: 700,
                           cursor: "pointer",
@@ -6326,7 +6225,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     className="font-medium"
                     style={inputStyle}
                   />{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
+                  <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                     Recorded duration for this completed visit — correct it
                     here if the on-site timer wasn&rsquo;t closed out on time.
                     Saving updates the report and job costing; no customer
@@ -6363,7 +6262,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         style={inputStyle}
                       />{" "}
                       <div
-                        style={{ fontSize: 11, color: D.muted, marginTop: 4 }}
+                        style={{ fontSize: 14, color: D.muted, marginTop: 4 }}
                       >
                         Exterior
                       </div>{" "}
@@ -6383,13 +6282,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         style={inputStyle}
                       />{" "}
                       <div
-                        style={{ fontSize: 11, color: D.muted, marginTop: 4 }}
+                        style={{ fontSize: 14, color: D.muted, marginTop: 4 }}
                       >
                         Interior
                       </div>{" "}
                     </div>{" "}
                   </div>{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
+                  <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                     How long the report tells the customer to stay off treated
                     areas after this visit (0 removes the wait). Saving
                     updates the report and regenerates its PDF; no customer
@@ -6398,27 +6297,23 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </div>
               )}{" "}
               {moveNotifyOffered && (
-                <AskedTimeBoxLegacy id="edit-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={saving} colors={D} style={{ marginBottom: 14 }} slot={{ date: form.scheduledDate, start: form.windowStart, reminder24hOn, originalDate: service.scheduledDate }} />
-              )}{" "}
-              {moveNotifyOffered && (
-                <div style={{ marginBottom: 14 }}>
-                  {" "}
-                  <label style={labelStyle}>Client booking notifications</label>{" "}
-                  <select
-                    value={notificationType}
-                    onChange={(e) => setNotificationType(e.target.value)}
-                    className="font-medium"
-                    style={inputStyle}
-                  >
-                    <option value="none">Don&rsquo;t send a notification</option>
-                    <option value="sms">Text message</option>
-                  </select>{" "}
-                  <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
-                    This save moves the appointment. This controls the
-                    immediate reschedule text; automated reminders will follow
-                    the new appointment time.
-                  </div>{" "}
-                </div>
+                <EditMoveNotificationSection
+                  service={service}
+                  form={form}
+                  seriesPreview={seriesPreview}
+                  reminder24hOn={reminder24hOn}
+                  notificationType={notificationType}
+                  setNotificationType={setNotificationType}
+                  customerAskedTime={customerAskedTime}
+                  setCustomerAskedTime={setCustomerAskedTime}
+                  saving={saving}
+                  comboMove={comboMove}
+                  picked={timePromisePicked}
+                  onPicked={() => setTimePromisePicked(true)}
+                  colors={D}
+                  labelStyle={labelStyle}
+                  inputStyle={inputStyle}
+                />
               )}{" "}
               <AutoDispatchLockBox
                 service={service}
@@ -6450,7 +6345,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   <div style={{ fontSize: 14, fontWeight: 500 }}>
                     Repeat
                   </div>{" "}
-                  <div style={{ fontSize: 12, color: D.muted }}>
+                  <div style={{ fontSize: 14, color: D.muted }}>
                     Create future appointments from this date
                   </div>{" "}
                 </div>{" "}
@@ -6461,7 +6356,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     border: `1px solid ${D.border}`,
                     borderRadius: 6,
                     padding: 14,
-                    background: "#F9FAFB",
+                    background: D.subtle,
                   }}
                 >
                   {" "}
@@ -6549,7 +6444,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         {countHint && (
                           <div
                             style={{
-                              fontSize: 12,
+                              fontSize: 14,
                               color: D.muted,
                               marginTop: 5,
                             }}
@@ -6671,7 +6566,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   {recurringPreview() && (
                     <div
                       style={{
-                        fontSize: 12,
+                        fontSize: 14,
                         color: D.muted,
                         display: "flex",
                         flexWrap: "wrap",
@@ -6683,9 +6578,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           key={i}
                           style={{
                             padding: "3px 7px",
-                            background: "#EEF6FF",
-                            borderRadius: 999,
+                            background: D.ice,
+                            border: `1px solid ${D.iceBorder}`,
+                            borderRadius: 8,
                             color: D.teal,
+                            fontSize: 14,
                             fontWeight: 500,
                           }}
                         >
@@ -6716,33 +6613,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               {" "}
               <h2 data-editor-section="notes" tabIndex={-1} style={sectionTitleStyle}>Notes</h2>{" "}
               <label style={labelStyle}>Appointment notes</label>{" "}
-              <textarea value={form.notes} onChange={(e) => update("notes", e.target.value)} disabled={saving} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} />{" "}
+              <ScheduleAppointmentNoteField value={form.notes} service={service} disabled={saving} onChange={(v) => update("notes", v)} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} hintClassName="" hintStyle={{ fontSize: 14, color: D.muted, marginTop: 4 }} />{" "}
               <div style={{ marginTop: 14 }}><OnSiteContactFields value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(customer)} autoTextsEnabled={Boolean(service.onsiteContactAutoTextsEnabled)} mode="edit" disabled={saving} idPrefix="edit-appt-onsite" /></div>
-              <label
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 10,
-                  cursor: "pointer",
-                  marginTop: 14,
-                  padding: "11px 12px",
-                  background: "#F9FAFB",
-                  border: `1px solid ${D.border}`,
-                  borderRadius: 4,
-                }}
-              >
-                {" "}
-                <input
-                  type="checkbox"
-                  checked={createInvoice}
-                  onChange={(e) => setCreateInvoice(e.target.checked)}
-                  style={{ width: 16, height: 16, accentColor: D.green }}
-                />{" "}
-                <span
-                  style={{ fontSize: 13, color: "#111827", fontWeight: 500 }}
-                >
-                  Create invoice on completion
-                </span>{" "}
+              <label style={{ display: "flex", alignItems: "center", gap: 10, cursor: "pointer", marginTop: 14, minHeight: 44, padding: "10px 12px", background: D.subtle, border: `1px solid ${D.border}`, borderRadius: 10 }}>{" "}
+                <input type="checkbox" checked={createInvoice} onChange={(e) => setCreateInvoice(e.target.checked)} style={{ width: 16, height: 16, accentColor: D.teal }} />{" "}
+                <span style={{ fontSize: 14, color: D.text, fontWeight: 500 }}>Create invoice on completion</span>{" "}
               </label>
               <div style={{ marginTop: 14 }}>
                 <label style={labelStyle}>Bill to (third-party payer)</label>
@@ -6784,12 +6659,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     style={{
                       marginTop: 10,
                       padding: 12,
-                      background: "#F9FAFB",
+                      background: D.subtle,
                       border: `1px solid ${D.border}`,
                       borderRadius: 4,
                     }}
                   >
-                    <div style={{ fontSize: 13, color: "#111827", fontWeight: 500, marginBottom: 8 }}>
+                    <div style={{ fontSize: 14, color: D.heading, fontWeight: 600, marginBottom: 8 }}>
                       New payer
                     </div>
                     <label style={labelStyle}>Payer name *</label>
@@ -6821,7 +6696,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         className="font-medium"
                         style={inputStyle}
                       />
-                      <div style={{ fontSize: 12, color: D.muted, marginTop: 4 }}>
+                      <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
                         Without an email, invoices to this payer can’t be
                         delivered until one is added in Finance &rarr; Payers.
                       </div>
@@ -6837,7 +6712,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       />
                     </div>
                     {newPayerError && (
-                      <div style={{ fontSize: 12, color: D.red, marginTop: 8 }}>
+                      <div style={{ fontSize: 14, color: D.red, marginTop: 8 }}>
                         {newPayerError}
                       </div>
                     )}
@@ -6847,16 +6722,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         onClick={saveNewPayer}
                         disabled={newPayerSaving || !newPayer.displayName.trim()}
                         style={{
-                          padding: "8px 14px",
-                          background: D.teal,
-                          color: "#fff",
-                          border: "none",
-                          borderRadius: 4,
-                          fontSize: 13,
-                          fontWeight: 500,
+                          ...editorAction,
                           cursor: newPayerSaving ? "default" : "pointer",
                           opacity: newPayerSaving || !newPayer.displayName.trim() ? 0.6 : 1,
-                          minHeight: 44,
                         }}
                       >
                         {newPayerSaving ? "Saving…" : "Create & select"}
@@ -6871,9 +6739,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           padding: "8px 14px",
                           background: "transparent",
                           color: D.muted,
-                          border: `1px solid ${D.border}`,
+                          border: "none",
                           borderRadius: 4,
-                          fontSize: 13,
+                          fontSize: 14,
                           cursor: "pointer",
                           minHeight: 44,
                         }}
@@ -6884,11 +6752,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   </div>
                 )}
                 {newPayerNotice && (
-                  <div style={{ fontSize: 12, color: D.teal, marginTop: 6 }}>
+                  <div style={{ fontSize: 14, color: D.teal, marginTop: 6 }}>
                     {newPayerNotice}
                   </div>
                 )}
-                <div style={{ fontSize: 12, color: D.muted, marginTop: 6 }}>
+                <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
                   {form.selfPayOverride
                     ? "Pinned to customer pays (self) for this visit — the account default payer is ignored."
                     : customer.payerId
@@ -6920,7 +6788,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         style={inputStyle}
                       />
                       {needsPo && (
-                        <div style={{ fontSize: 12, color: "#B45309", marginTop: 6 }}>
+                        <div style={{ fontSize: 14, color: D.amber, marginTop: 6 }}>
                           This payer usually requires a PO — consider adding one
                           before billing.
                         </div>
@@ -6949,9 +6817,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       minHeight: 44,
                       padding: "0 14px",
                       borderRadius: 4,
-                      background: "#fff",
-                      color: "#C8312F",
-                      border: "1px solid #C8312F",
+                      background: "transparent",
+                      color: D.red,
+                      border: `1px solid ${D.alertBorder}`,
                       fontSize: 14,
                       fontWeight: 700,
                       cursor: saving || cancelling ? "wait" : "pointer",
@@ -6972,7 +6840,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               position: "sticky",
               bottom: 0,
               zIndex: 3,
-              background: "#FFFFFF",
+              background: D.card,
               borderTop: `1px solid ${D.border}`,
               padding: "12px 16px",
               paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
@@ -6986,14 +6854,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               onClick={() => handleSave({ takePayment: true })}
               disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
               style={{
-                minHeight: 44,
-                padding: "0 12px",
-                borderRadius: 4,
-                background: "#FFFFFF",
-                color: "#18181B",
-                border: `1px solid ${D.inputBorder}`,
-                fontSize: 14,
-                fontWeight: 700,
+                ...editorAction,
                 cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
                 opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
               }}
@@ -7005,14 +6866,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               onClick={() => handleSave()}
               disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
               style={{
-                minHeight: 44,
-                padding: "0 12px",
-                borderRadius: 4,
-                background: "#FFD700",
-                color: "#04395E",
-                border: "none",
-                fontSize: 14,
-                fontWeight: 700,
+                ...editorAction,
                 cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
                 opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
               }}
@@ -7045,12 +6899,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
             style={{
-              background: "#fff",
-              borderRadius: 8,
+              background: D.card,
+              color: D.text,
+              borderRadius: 14,
               padding: 24,
               maxWidth: 460,
               width: "100%",
-              border: `1px solid ${D.inputBorder}`,
+              border: `1px solid ${D.border}`,
               ...(isMobile
                 ? {
                     width: "100%",
@@ -7072,19 +6927,19 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             <div
               id="cancel-appointment-title"
               style={{
-                fontSize: 16,
+                fontSize: 18,
                 fontWeight: 500,
-                color: "#111827",
+                color: D.heading,
                 marginBottom: 8,
               }}
             >
               Cancel appointment
             </div>{" "}
-            <div style={{ fontSize: 13, color: D.muted, marginBottom: 16 }}>
+            <div style={{ fontSize: 14, color: D.muted, marginBottom: 16 }}>
               This appointment will be removed from your calendar and will
               appear as canceled in {customerName}&rsquo;s appointment history.
             </div>{" "}
-            {cancelError && <p role="alert" style={{ color: "#C8312F", fontSize: 14 }}>{cancelError}</p>}
+            {cancelError && <p role="alert" style={{ color: D.red, fontSize: 14 }}>{cancelError}</p>}
             {serviceHasSeries && (
               <div style={{ marginBottom: 14 }}>
                 {" "}
@@ -7127,7 +6982,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             >
               <div
                 style={{
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: 500,
                   letterSpacing: "0.04em",
                   textTransform: "uppercase",
@@ -7152,12 +7007,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 disabled={cancelling}
                 className="font-medium"
                 style={{
+                  minHeight: 44,
                   padding: "10px 14px",
                   borderRadius: 4,
-                  background: "#fff",
-                  color: "#111827",
-                  border: `1px solid ${D.inputBorder}`,
-                  fontSize: 13,
+                  background: "transparent",
+                  color: D.text,
+                  border: "none",
+                  fontSize: 14,
                   cursor: cancelling ? "wait" : "pointer",
                 }}
               >
@@ -7168,12 +7024,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 disabled={cancelling}
                 className="font-medium"
                 style={{
-                  padding: "10px 14px",
-                  borderRadius: 4,
-                  background: "#C8312F",
-                  color: "#fff",
-                  border: "none",
-                  fontSize: 13,
+                  ...editorAction,
                   cursor: cancelling ? "wait" : "pointer",
                   opacity: cancelling ? 0.6 : 1,
                 }}
@@ -7201,13 +7052,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
 // /admin/protocols/job-card/:serviceId (services/job-card.js).
 
 const JOB_CARD_CHIP = {
-  ok: { label: "OK", bg: "#F4F4F5", fg: "#3F3F46" },
-  // Rain likely but the dose stays on the card; neutral, as red is for a hold.
-  caution: { label: "Caution", bg: "#F4F4F5", fg: "#3F3F46" },
-  // Rain very likely (owner 2026-10-29, step 2): the dose still shows. Dark, not red: the admin stays monochrome.
-  warning: { label: "Warning", bg: "#18181B", fg: "#FFFFFF" },
+  ok: { label: "OK", bg: "var(--surface-hover, #edf5fb)", fg: "var(--text-secondary, #43546a)" },
+  // Rain warnings still show a dose. Reserve red for an actual hold.
+  caution: { label: "Caution", bg: "var(--waves-tint-warn-bg, #fff7df)", fg: "var(--waves-tint-warn-ink, #754500)" },
+  warning: { label: "Warning", bg: "var(--waves-navy, #1b2c5b)", fg: "var(--surface-primary, #fff)" },
   hold: { label: "Hold", bg: "#C8312F", fg: "#FFFFFF" },
-  unknown: { label: "Unknown", bg: "#F4F4F5", fg: "#71717A" },
+  unknown: { label: "Unknown", bg: "var(--surface-hover, #edf5fb)", fg: "var(--text-secondary, #43546a)" },
 };
 
 function JobCardChip({ tone = "unknown", label, D }) {
@@ -7217,10 +7067,10 @@ function JobCardChip({ tone = "unknown", label, D }) {
       style={{
         display: "inline-block",
         padding: "2px 8px",
-        borderRadius: 2,
+        borderRadius: 6,
         background: c.bg,
         color: c.fg,
-        fontSize: 11,
+        fontSize: 14,
         fontWeight: 500,
         textTransform: "uppercase",
         letterSpacing: "0.06em",
@@ -7244,12 +7094,14 @@ function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = f
         aria-expanded={open}
         style={{
           width: "100%",
+          minWidth: 0,
           display: "flex",
+          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
           gap: 8,
           padding: "12px 14px",
-          minHeight: 44,
+          minHeight: 48,
           background: "transparent",
           border: "none",
           cursor: "pointer",
@@ -7261,13 +7113,13 @@ function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = f
       >
         <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           <span style={{ color: D.muted, fontSize: 12, width: 10, flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</span>
+          <span style={{ overflowWrap: "anywhere" }}>{title}</span>
         </span>
-        {right && <span style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>{right}</span>}
+        {right && <span style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>{right}</span>}
       </button>
   );
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, background: D.card, marginBottom: 8 }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 14, background: D.card, marginBottom: 8 }}>
       {aside ? <div style={{ display: "flex", alignItems: "center" }}>{header}{aside}</div> : header}
       {open && <div style={{ padding: "0 14px 14px", borderTop: `1px solid ${D.border}` }}>{children}</div>}
     </div>
@@ -7277,23 +7129,7 @@ function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = f
 function JobCardStrip({ strip, D }) {
   const [shown, setShown] = useState({});
   const phoneHref = strip?.phone ? strip.phone.replace(/[^\d+]/g, "") : "";
-  const btn = {
-    flex: 1,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 44,
-    padding: "0 12px",
-    borderRadius: 2,
-    border: `1px solid ${D.heading}`,
-    background: D.heading,
-    color: D.white,
-    fontSize: 12,
-    fontWeight: 500,
-    textTransform: "uppercase",
-    letterSpacing: "0.06em",
-    textDecoration: "none",
-  };
+  const btn = { ...D.action, flex: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
   return (
     <div style={{ marginBottom: 12 }}>
       <div style={{ fontSize: 16, fontWeight: 500, color: D.heading }}>{strip?.name || "Customer"}</div>
@@ -7301,7 +7137,7 @@ function JobCardStrip({ strip, D }) {
       {phoneHref && (
         <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
           <a href={`tel:${phoneHref}`} style={btn}>Call</a>
-          <a href={`sms:${phoneHref}`} style={{ ...btn, background: D.card, color: D.heading }}>Text</a>
+          <a href={`sms:${phoneHref}`} style={btn}>Text</a>
         </div>
       )}
       {(strip?.access?.codes || []).length > 0 && (
@@ -7312,9 +7148,9 @@ function JobCardStrip({ strip, D }) {
               type="button"
               onClick={() => setShown((s) => ({ ...s, [c.label]: !s[c.label] }))}
               style={{
-                minHeight: 36,
+                minHeight: 48,
                 padding: "0 10px",
-                borderRadius: 2,
+                borderRadius: 8,
                 border: `1px solid ${D.inputBorder}`,
                 background: D.card,
                 color: D.text,
@@ -7359,16 +7195,16 @@ function JobCardSprayCheck({ sprayCheck, products, D }) {
         )}
         {sprayCheck?.heatSafety?.text && (
           // Tech safety line (owner 2026-10-31): a warning beside the weather, never a verdict, hold or chip.
-          <div data-testid="job-card-heat-safety" style={{ marginTop: 6, color: "#B45309", fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
+          <div data-testid="job-card-heat-safety" style={{ marginTop: 6, color: D.amber, fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
         )}
         {products.length > 0 && (
           <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
             {products.map((p) => (
-              <div key={jobCardRowId(p)} style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{jobCardProductTitle(p)}</span>
-                <span style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
+              <div key={jobCardRowId(p)} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                <span style={{ overflowWrap: "anywhere" }}>{jobCardProductTitle(p)}</span>
+                <span style={{ display: "flex", gap: 6, alignItems: "center", marginLeft: "auto", minWidth: 0 }}>
                   {p.verdict !== "ok" && p.verdictReason && (
-                    <span style={{ fontSize: 12, color: p.verdict === "hold" ? "#C8312F" : D.muted }}>{p.verdictReason}</span>
+                    <span style={{ fontSize: 14, color: p.verdict === "hold" ? D.red : D.muted }}>{p.verdictReason}</span>
                   )}
                   <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
                 </span>
@@ -7450,7 +7286,7 @@ export function JobCardGoverned({ governed, D, pending = false }) {
   const rate = (
     <>
       <div>Rate: {governed.rate}</div>
-      {governed.rateNote && <div role="alert" style={{ color: "#C8312F" }}>Warning: {governed.rateNote}</div>}
+      {governed.rateNote && <div role="alert" style={{ color: D.red }}>Warning: {governed.rateNote}</div>}
     </>
   );
   return (
@@ -7485,7 +7321,7 @@ function JobCardMixNotes({ mix, D }) {
   return (
     <>
       {notes.length > 0 && (
-        <div role="alert" style={{ fontSize: 14, color: "#C8312F", display: "grid", gap: 4 }}>
+        <div role="alert" style={{ fontSize: 14, color: D.red, display: "grid", gap: 4 }}>
           {notes.map((warning, i) => <div key={i}>Warning: {warning}</div>)}
         </div>
       )}
@@ -7563,7 +7399,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
       <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
       {amount && <span style={{ fontSize: 13, color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
-      {p.amountNote && !pending && <span role="alert" style={{ fontSize: 12, color: "#C8312F", maxWidth: 220 }}>Warning: {p.amountNote}</span>}
+      {p.amountNote && !pending && <span role="alert" style={{ fontSize: 14, color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
       {pending && <span style={{ fontSize: 14, color: D.muted }}>Checking the amounts…</span>}
     </>
   );
@@ -7574,13 +7410,13 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
         <JobCardGoverned governed={p.governed} D={D} pending={pending} />
         {p.verdict !== "ok" && p.verdictReason && (
-          <div style={{ color: p.verdict === "hold" ? "#C8312F" : D.muted }}>Spray check: {p.verdictReason}</div>
+          <div style={{ color: p.verdict === "hold" ? D.red : D.muted }}>Spray check: {p.verdictReason}</div>
         )}
         {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {short && (
-          <div style={{ color: "#C8312F" }}>
+          <div style={{ color: D.red }}>
             {demand
               ? `On hand ${fmtAmount(p.onHand, p.onHandUnit)} vs ${demand} planned.`
               : `On hand ${fmtAmount(p.onHand, p.onHandUnit)} — short of the planned amount.`}
@@ -7661,12 +7497,12 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
 
   const pill = (selected) => ({
     flex: 1,
-    minHeight: 44,
-    borderRadius: 2,
-    border: `1px solid ${selected ? D.heading : D.inputBorder}`,
-    background: selected ? D.heading : D.card,
-    color: selected ? D.white : D.text,
-    fontSize: 12,
+    minHeight: 48,
+    borderRadius: 8,
+    border: `1px solid ${selected ? D.teal : D.inputBorder}`,
+    background: selected ? "var(--waves-ice, #e3f5fd)" : D.card,
+    color: selected ? D.teal : D.text,
+    fontSize: 14,
     fontWeight: 500,
     textTransform: "uppercase",
     letterSpacing: "0.06em",
@@ -7695,7 +7531,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
     >
       <div style={{ marginTop: 10, display: "grid", gap: 10 }}>
         {tank && !tank.calibrated && (
-          <div style={{ fontSize: 13, color: "#C8312F" }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
+          <div style={{ fontSize: 13, color: D.red }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
         )}
         <div style={{ display: "flex", gap: 8 }}>
           <button type="button" style={pill(!rig && gallons === primaryGallons)} onClick={() => { setGallons(primaryGallons); setRigId(null); }}>{primaryGallons} gal</button>
@@ -7712,10 +7548,10 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
             ))}
           </div>
         )}
-        <input
+        <InlineSearchInput
           value={q}
           onChange={(e) => { setQ(e.target.value); setPicked(null); }}
-          placeholder="Search a product to mix"
+          aria-label="Search a product to mix"
           inputMode="search"
           style={{
             width: "100%",
@@ -7761,7 +7597,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
               {mix?.sprayCheck && <JobCardChip tone={mix.sprayCheck.level === "warning" ? "warning" : mix.sprayCheck.verdict} D={D} />}
             </div>
             {mix?.sprayCheck && mix.sprayCheck.verdict !== "ok" && mix.sprayCheck.reason && (
-              <div style={{ fontSize: 12, color: mix.sprayCheck.verdict === "hold" ? "#C8312F" : D.muted }}>Spray check: {mix.sprayCheck.reason}</div>
+              <div style={{ fontSize: 12, color: mix.sprayCheck.verdict === "hold" ? D.red : D.muted }}>Spray check: {mix.sprayCheck.reason}</div>
             )}
             {mix?.sprayCheck?.action && <div style={{ fontSize: 14, color: D.text }}>{mix.sprayCheck.action}</div>}
             {mix?.context?.line && <div style={{ fontSize: 12, color: D.muted }}>Under add-on: {mix.context.line}{mix.context.conditional ? " · if needed" : ""}</div>}
@@ -7777,7 +7613,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
                 {mix.serviceAmounts.map((row) => <JobCardServiceAmount key={row.service} row={row} gallons={mix.gallons ?? gallons} rigName={mix.rig?.name} D={D} />)}
               </div>
             ) : (
-              <div style={{ fontSize: 13, color: "#C8312F" }}>{mix?.reason || "No mix available"}</div>
+              <div style={{ fontSize: 13, color: D.red }}>{mix?.reason || "No mix available"}</div>
             )}
             {/* A card's label rate holds only at its own spray volume (Tekko Pro on cockroaches: 1 gal per 1,000 sq ft). */}
             {!busy && mix?.amount != null && mix.sprayVolumeGalPer1000 > 0 && (
@@ -7919,7 +7755,7 @@ function JobCardWeatherSection({ card, products, D }) {
         padding: "10px 12px",
         marginBottom: 10,
         fontSize: 13,
-        color: "#B45309",
+        color: D.amber,
         fontWeight: heat.level === "extreme" ? 600 : 500,
       }}
     >
@@ -7990,8 +7826,8 @@ export function JobCardTab({ card, loading, error, D, lawn = null, visitTextsReq
       <JobCardWeatherSection card={card} products={products} D={D} />
       <JobCardMixSection card={card} lawn={lawn} D={D} />
       {!lawn?.pending && card.planBlocks?.length > 0 && (
-        <div style={{ border: "1px solid #C8312F", borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
-          <div style={{ fontWeight: 500, color: "#C8312F", marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
+        <div style={{ border: `1px solid ${D.red}`, borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
+          <div style={{ fontWeight: 500, color: D.red, marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
           {card.planBlocks.map((b, i) => <div key={b.code || i}>{b.message}</div>)}
           {lawn?.onOpenPlan && (
             <button
@@ -8051,33 +7887,39 @@ function currentETMonthNumber() {
 
 const NO_TICKS = [];
 
+const PROTOCOL_THEME = {
+  bg: "var(--surface-page, #f3f7fa)",
+  card: "var(--surface-primary, #fff)",
+  border: "var(--border-default, #dce5ef)",
+  input: "var(--surface-primary, #fff)",
+  teal: "var(--waves-ocean, #065a8c)",
+  green: "var(--waves-tint-success-ink, #176542)",
+  amber: "var(--waves-tint-warn-ink, #754500)",
+  red: "var(--waves-ring-alert, #c8312f)",
+  blue: "var(--waves-ocean, #065a8c)",
+  purple: "var(--waves-navy, #1b2c5b)",
+  gray: "var(--text-tertiary, #64748b)",
+  text: "var(--text-primary, #1b2c5b)",
+  muted: "var(--text-secondary, #43546a)",
+  heading: "var(--text-primary, #1b2c5b)",
+  white: "var(--surface-primary, #fff)",
+  action: {
+    minHeight: 48, padding: "8px 12px", borderRadius: 10, border: "none",
+    background: "var(--waves-gold, #ffd700)", color: "var(--waves-gold-ink, #04395e)",
+    fontSize: 16, fontWeight: 500, cursor: "pointer",
+  },
+  inputBorder: "var(--border-strong, #a6baca)",
+};
+
 // `initialSection`: the tab to open on ("lawn_plan" from the Plan entry points); lawn visits only.
 export function ProtocolPanel({ service, onClose, initialSection = null }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   const panelRef = useModalFocus(true, onClose);
   useLockBodyScroll();
-  // Monochrome admin V2 palette — shadows the module-level D inside this panel
-  // so the Service Protocol flyout matches the zinc admin shell instead of the
-  // warmer legacy slate/teal/amber accents.
-  const D = {
-    bg: "#F4F4F5",
-    card: "#FFFFFF",
-    border: "#E4E4E7",
-    input: "#FFFFFF",
-    teal: "#18181B",
-    green: "#52525B",
-    amber: "#52525B",
-    red: "#C8312F",
-    blue: "#18181B",
-    purple: "#52525B",
-    gray: "#A1A1AA",
-    text: "#3F3F46",
-    muted: "#71717A",
-    white: "#FFFFFF",
-    heading: "#18181B",
-    inputBorder: "#D4D4D8",
-  };
+  const adminShellClass = useAdminPortalShellClass();
+  const fieldClass = useFieldPortalClass();
+  const D = PROTOCOL_THEME;
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
   const [lawnContext, setLawnContext] = useState({
@@ -8367,6 +8209,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
 
   return createPortal(
     <div
+      className={[adminShellClass, fieldClass].filter(Boolean).join(" ")}
       onClick={(event) => {
         event.stopPropagation();
         if (event.target === event.currentTarget) onClose();
@@ -8392,6 +8235,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           minWidth: isMobile ? 0 : 380,
           height: "100%",
           background: D.card,
+          color: D.text,
+          overflowWrap: "anywhere",
           borderLeft: isMobile ? "none" : `1px solid ${D.border}`,
           display: "flex",
           flexDirection: "column",
@@ -8423,16 +8268,16 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
         {" "}
         <div>
           {" "}
-          <h2 id="service-protocol-title" style={{ fontSize: 16, fontWeight: 500, color: D.heading, margin: 0 }}>
+          <h2 id="service-protocol-title" style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
             Service Protocol
           </h2>{" "}
           {!jobCardEnabled && service && (
-            <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
+            <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
               {service.serviceType} — {service.customerName}
             </div>
           )}
           {!jobCardEnabled && jobCardError && (
-            <div style={{ fontSize: 12, color: "#C8312F", marginTop: 2 }}>
+            <div style={{ fontSize: 14, color: D.red, marginTop: 2 }}>
               Job card unavailable right now — safety facts, precautions and plan checks did not load.
             </div>
           )}
@@ -8447,8 +8292,9 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
             color: D.muted,
             fontSize: 20,
             cursor: "pointer",
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
+            flexShrink: 0,
           }}
         >
           <span aria-hidden="true">×</span>
@@ -8471,13 +8317,14 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           />
         </div>
       )}
-      {/* Section tabs — equal pills, same look as the mobile Schedule/More
-          row on Dispatch (h-11, uppercase label, zinc-900 active). */}
       <div
+        role="group"
+        aria-label="Service sections"
         style={{
           display: "flex",
+          flexShrink: 0,
           gap: 8,
-          padding: "0 16px 12px",
+          padding: "0 16px",
           borderBottom: `1px solid ${D.border}`,
           overflowX: "auto",
           WebkitOverflowScrolling: "touch",
@@ -8490,22 +8337,22 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           return (
             <button
               key={s.id}
+              aria-pressed={active}
+              type="button"
+              aria-current={active ? "page" : undefined}
               onClick={() => selectSection(s.id)}
               style={{
                 flex: "1 0 auto",
-                minWidth: 96,
-                height: 44,
+                minHeight: 48,
                 padding: "0 12px",
-                borderRadius: 2,
-                border: `1px solid ${active ? D.heading : D.inputBorder}`,
-                background: active ? D.heading : D.card,
-                color: active ? D.white : D.muted,
+                border: "none",
+                borderBottom: `3px solid ${active ? D.teal : "transparent"}`,
+                background: "transparent",
+                color: active ? D.teal : D.muted,
                 cursor: "pointer",
                 whiteSpace: "nowrap",
-                fontSize: 14,
-                fontWeight: 500,
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
+                fontSize: 16,
+                fontWeight: active ? 600 : 500,
               }}
             >
               {s.label.trim()}
@@ -8523,7 +8370,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
             <button
               type="button"
               onClick={() => setLoadAttempt((attempt) => attempt + 1)}
-              style={{ marginTop: 8, minHeight: 44, padding: "8px 12px", border: `1px solid ${D.inputBorder}`, borderRadius: 4, background: D.card, color: D.heading, fontSize: 14, cursor: "pointer" }}
+              style={{ ...D.action, marginTop: 8 }}
             >
               Retry loading
             </button>
@@ -8586,7 +8433,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                 >
                   {lawnProtocol?.name || "Lawn Protocol"}
                 </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
+                <div style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}>
                   Current month products, mix math, tank calibration, and full
                   annual calendar
                 </div>
@@ -8594,7 +8441,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                   <div
                     style={{
                       color: D.muted,
-                      fontSize: 13,
+                      fontSize: 14,
                       padding: 20,
                       textAlign: "center",
                     }}
@@ -8609,7 +8456,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       <div
                         style={{
                           color: D.muted,
-                          fontSize: 13,
+                          fontSize: 14,
                           padding: 20,
                           textAlign: "center",
                         }}
@@ -8629,7 +8476,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         {" "}
                         <div
                           style={{
-                            fontSize: 13,
+                            fontSize: 14,
                             fontWeight: 500,
                             color: D.heading,
                             marginBottom: 6,
@@ -8641,7 +8488,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           <div
                             key={i}
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               color: note.startsWith("") ? D.red : D.text,
                               lineHeight: 1.45,
                               marginBottom: 4,
@@ -8660,7 +8507,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           padding: 12,
                           border: `1px solid ${D.border}`,
                           color: D.text,
-                          fontSize: 12,
+                          fontSize: 14,
                           lineHeight: 1.45,
                           marginBottom: 12,
                         }}
@@ -8701,7 +8548,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.teal,
                                 textTransform: "uppercase",
@@ -8712,7 +8559,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 color: D.muted,
                                 marginTop: 2,
                               }}
@@ -8730,7 +8577,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           <div
                             style={{
                               textAlign: "right",
-                              fontSize: 11,
+                              fontSize: 14,
                               color: D.muted,
                             }}
                           >
@@ -8746,7 +8593,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           <div
                             key={`${w.code}-${index}`}
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               // A standing sprayer number is a note, not an alert.
                               color: w.severity === "note" ? D.muted : D.red,
                               marginBottom: 6,
@@ -8785,7 +8632,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                                   {" "}
                                   <div
                                     style={{
-                                      fontSize: 12,
+                                      fontSize: 14,
                                       fontWeight: 500,
                                       color: D.heading,
                                     }}
@@ -8809,7 +8656,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                                 </div>{" "}
                                 <div
                                   style={{
-                                    fontSize: 11,
+                                    fontSize: 14,
                                     color: plannedOnly ? D.muted : D.text,
                                     textAlign: "right",
                                     flexShrink: 0,
@@ -8837,7 +8684,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
                                 textTransform: "uppercase",
@@ -8851,7 +8698,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                               <div
                                 key={`${step.step}-${step.productId}`}
                                 style={{
-                                  fontSize: 11,
+                                  fontSize: 14,
                                   color: D.text,
                                   marginBottom: 3,
                                 }}
@@ -8922,7 +8769,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       <>
                         <div
                           style={{
-                            fontSize: 12,
+                            fontSize: 14,
                             fontWeight: 500,
                             color: D.heading,
                             marginBottom: 8,
@@ -8953,20 +8800,20 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                               {" "}
                               <div
                                 style={{
-                                  fontSize: 12,
+                                  fontSize: 14,
                                   fontWeight: 500,
                                   color: D.heading,
                                 }}
                               >
                                 Visit {v.visit} · {v.month}
                               </div>{" "}
-                              <div style={{ fontSize: 11, color: D.muted }}>
+                              <div style={{ fontSize: 14, color: D.muted }}>
                                 Legacy mat: ${v.material_cost || "—"}
                               </div>{" "}
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 color: D.text,
                                 whiteSpace: "pre-wrap",
                                 lineHeight: 1.45,
@@ -8977,7 +8824,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {v.secondary && (
                               <div
                                 style={{
-                                  fontSize: 11,
+                                  fontSize: 14,
                                   color: D.muted,
                                   whiteSpace: "pre-wrap",
                                   lineHeight: 1.45,
@@ -9027,7 +8874,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                     {serviceProtocol.name}
                   </div>{" "}
                   <div
-                    style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}
+                    style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}
                   >
                     Best matching template first, with the full service-line
                     protocol available below.
@@ -9041,7 +8888,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         padding: 10,
                         border: `1px solid ${D.border}`,
                         color: D.text,
-                        fontSize: 11,
+                        fontSize: 14,
                         lineHeight: 1.45,
                         marginBottom: 8,
                       }}
@@ -9085,7 +8932,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           </div>{" "}
                           <div
                             style={{
-                              fontSize: 12,
+                              fontSize: 14,
                               fontWeight: 500,
                               color: D.heading,
                             }}
@@ -9126,7 +8973,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       </div>{" "}
                       <div
                         style={{
-                          fontSize: 11,
+                          fontSize: 14,
                           fontWeight: 500,
                           color: D.teal,
                           textTransform: "uppercase",
@@ -9138,7 +8985,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       </div>{" "}
                       <div
                         style={{
-                          fontSize: 11,
+                          fontSize: 14,
                           color: D.text,
                           whiteSpace: "pre-wrap",
                           lineHeight: 1.45,
@@ -9151,7 +8998,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           {" "}
                           <div
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               fontWeight: 500,
                               color: D.muted,
                               textTransform: "uppercase",
@@ -9164,7 +9011,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           </div>{" "}
                           <div
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               color: D.muted,
                               whiteSpace: "pre-wrap",
                               lineHeight: 1.45,
@@ -9178,7 +9025,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                   )}
                   <div
                     style={{
-                      fontSize: 11,
+                      fontSize: 14,
                       fontWeight: 500,
                       color: D.muted,
                       textTransform: "uppercase",
@@ -9218,7 +9065,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.heading,
                               }}
@@ -9252,7 +9099,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         </div>{" "}
                         <div
                           style={{
-                            fontSize: 11,
+                            fontSize: 14,
                             fontWeight: 500,
                             color: D.teal,
                             textTransform: "uppercase",
@@ -9264,7 +9111,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         </div>{" "}
                         <div
                           style={{
-                            fontSize: 11,
+                            fontSize: 14,
                             color: D.text,
                             whiteSpace: "pre-wrap",
                             lineHeight: 1.45,
@@ -9277,7 +9124,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
                                 textTransform: "uppercase",
@@ -9290,7 +9137,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 color: D.muted,
                                 whiteSpace: "pre-wrap",
                                 lineHeight: 1.45,
@@ -9306,7 +9153,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
               )}
 
             {!isLawn && !serviceProtocol && (
-              <div style={{ color: D.muted, fontSize: 13, padding: 20, textAlign: "center" }}>
+              <div style={{ color: D.muted, fontSize: 14, padding: 20, textAlign: "center" }}>
                 {loadErrors.includes("Service protocol") ? "Service protocol unavailable" : "No protocol matched this visit."}
               </div>
             )}
@@ -9320,12 +9167,14 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
 }
 
 export function RescheduleModal({ service, onClose, onRescheduled }) {
+  const { dialog, inform } = useVisitDialogs(service.id);
   const [options, setOptions] = useState([]);
   const [reason, setReason] = useState("customer_request");
   const [notes, setNotes] = useState("");
   // Immediate reschedule text — admin chooses per move ('none' | 'sms'),
   // matching the drag-and-drop RescheduleConfirmModal's default of no text.
   const [notificationType, setNotificationType] = useState("none");
+  const [timePromisePicked, setTimePromisePicked] = useState(false);
   // "Customer asked for this time" for the new slot, pre-filled from the stored choice.
   const [customerAskedTime, setCustomerAskedTime] = useState(service.customerAskedTime === true);
   const askedTimeFields = { customerAskedTime: customerAskedTime === true };
@@ -9457,7 +9306,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   // any other error) reports as before. Gate off: unchanged.
   const [seriesConfirm, setSeriesConfirm] = useState(null);
   const submitReschedule = async (body) => {
-    if (sendingRef.current) return;
+    if (submitRescheduleBlocked(sendingRef.current, service, timePromisePicked)) return;
     sendingRef.current = true;
     setSending(true);
     try {
@@ -9466,14 +9315,14 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         { method: "POST", body: JSON.stringify(body) },
       );
       if (body.notifyCustomer && result?.notificationSent === false) {
-        alert(
+        await inform(
           `Appointment moved, but SMS notification failed: ${result.notificationError || "customer was not notified"}`,
         );
       }
       // Advisory schedule-overlap notes — the move committed (conflicts no
       // longer block staff saves); say what now stacks before closing.
       if (Array.isArray(result?.warnings) && result.warnings.length) {
-        alert(`Moved.\n\n${result.warnings.join("\n\n")}`);
+        await inform(`Moved.\n\n${result.warnings.join("\n\n")}`);
       }
       setSeriesConfirm(null);
       onRescheduled?.();
@@ -9493,7 +9342,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         });
       } else {
         console.error(e);
-        alert(
+        await inform(
           `Reschedule failed: ${e.message || "the slot may have just been taken — pick another"}`,
         );
       }
@@ -9526,16 +9375,14 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     // manual path: never submit a midnight-truncated block.
     const suggestedBlock = windowFor(opt.suggestedWindow?.start);
     if (!suggestedBlock) {
-      alert(
-        "That start time would run past midnight for this visit's duration — pick another slot.",
-      );
+      await inform("That start time would run past midnight for this visit's duration — pick another slot.");
       return;
     }
     // Same no-op guard as the manual path: a suggestion can equal the
     // current slot (the visit excludes itself from conflict checks), and
     // submitting it would log a reschedule and text an unchanged customer.
     if (opt.date === currentDateOnly && suggestedBlock.start === currentStart) {
-      alert("The appointment is already scheduled at that date and time.");
+      await inform("The appointment is already scheduled at that date and time.");
       return;
     }
     await submitReschedule({
@@ -9559,14 +9406,12 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     // reschedule and (with Text selected) tell the customer their
     // appointment moved when nothing changed.
     if (manualDate === currentDateOnly && manualTime === currentStart) {
-      alert("The appointment is already scheduled at that date and time.");
+      await inform("The appointment is already scheduled at that date and time.");
       return;
     }
     const window = windowFor(manualTime);
     if (!window) {
-      alert(
-        "That start time would run past midnight for this visit's duration — pick an earlier hour.",
-      );
+      await inform("That start time would run past midnight for this visit's duration — pick an earlier hour.");
       return;
     }
     await submitReschedule({
@@ -9598,41 +9443,39 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   ];
 
   return (
-    <RescheduleDialogView
-      service={service}
-      reason={reason}
-      setReason={setReason}
-      notes={notes}
-      setNotes={setNotes}
-      notificationType={notificationType}
-      setNotificationType={setNotificationType}
-      customerAskedTime={customerAskedTime}
-      setCustomerAskedTime={setCustomerAskedTime}
-      sending={sending}
-      seriesConfirm={seriesConfirm}
-      seriesConfirmDate={seriesConfirmDate}
-      confirmSeriesMove={confirmSeriesMove}
-      clearSeriesConfirm={() => setSeriesConfirm(null)}
-      reasons={REASONS}
-      loading={loading}
-      options={options}
-      optionsError={optionsError}
-      onRetryOptions={loadOptions}
-      windowFor={windowFor}
-      handleReschedule={handleReschedule}
-      showManual={showManual}
-      setShowManual={setShowManual}
-      manualDate={manualDate}
-      setManualDate={setManualDate}
-      manualTime={manualTime}
-      setManualTime={setManualTime}
-      durationMinutes={durationMinutes}
-      handleManualReschedule={handleManualReschedule}
-      manualConflicts={manualConflicts}
-      manualShiftWarning={manualShiftWarning}
-      manualAvailability={manualAvailability}
-      onClose={onClose}
-    />
+    <>
+      {dialog}
+      <RescheduleDialogView
+        service={service} reason={reason} setReason={setReason} notes={notes} setNotes={setNotes}
+        notificationType={notificationType} setNotificationType={setNotificationType}
+        customerAskedTime={customerAskedTime} setCustomerAskedTime={setCustomerAskedTime}
+        sending={sending}
+        timePromise={buildRescheduleTimePromiseProps({ service, sending, picked: timePromisePicked, setPicked: setTimePromisePicked })}
+        seriesConfirm={seriesConfirm}
+        seriesConfirmDate={seriesConfirmDate}
+        confirmSeriesMove={confirmSeriesMove}
+        clearSeriesConfirm={() => setSeriesConfirm(null)}
+        reasons={REASONS}
+        loading={loading}
+        options={options}
+        optionsError={optionsError}
+        onRetryOptions={loadOptions}
+        windowFor={windowFor}
+        handleReschedule={handleReschedule}
+        showManual={showManual}
+        setShowManual={setShowManual}
+        manualDate={manualDate}
+        setManualDate={setManualDate}
+        manualTime={manualTime}
+        setManualTime={setManualTime}
+        durationMinutes={durationMinutes}
+        handleManualReschedule={handleManualReschedule}
+        manualConflicts={manualConflicts}
+        manualShiftWarning={manualShiftWarning}
+        manualAvailability={manualAvailability}
+        onClose={onClose}
+      />
+    </>
   );
 }
 
@@ -9643,51 +9486,83 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
 // render, every keystroke creates new component identities and React
 // unmounts/remounts the textarea, dropping focus after each word.
 const CP_M = {
-  card: "#FFFFFF",
-  hairline: "#E5E5E5",
-  ink: "#111111",
-  ink4: "#A3A3A3",
-  actionFg: "#FFFFFF",
+  page: "var(--cp-page, #FAFAFA)",
+  card: "var(--cp-card, #FFFFFF)",
+  pressed: "var(--cp-subtle, #F5F5F5)",
+  muted: "var(--cp-subtle, #F5F5F5)",
+  hairline: "var(--cp-border, #E5E5E5)",
+  subtle: "var(--cp-border-subtle, #EEEEEE)",
+  ink: "var(--cp-text, #111111)",
+  ink2: "var(--cp-text-secondary, #333333)",
+  ink3: "var(--cp-muted, #737373)",
+  ink4: "var(--cp-faint, #A3A3A3)",
+  success: "var(--cp-success, #16A34A)",
+  warn: "var(--cp-warn, #EA580C)",
+  warnBg: "var(--cp-warn-bg, rgba(234, 88, 12, 0.08))",
+  err: "var(--cp-error, #C2410C)",
+  errBg: "var(--cp-error-bg, rgba(194, 65, 12, 0.06))",
+  info: "var(--cp-accent, #2563EB)",
+  selectedBg: "var(--cp-selected-bg, #111111)",
+  selectedBorder: "var(--cp-selected-border, #111111)",
+  selectedFg: "var(--cp-selected-fg, #FFFFFF)",
+  actionBg: "var(--cp-cta-bg, #111111)",
+  actionBgActive: "var(--cp-cta-bg-hover, #000000)",
+  actionBorder: "var(--cp-cta-border, transparent)",
+  actionFg: "var(--cp-cta-fg, #FFFFFF)",
+  onDanger: "#FFFFFF",
+  overlayBg: "var(--cp-overlay-bg, rgba(250, 250, 250, 0.96))",
+  destructive: "var(--cp-error, #C2410C)",
+};
+
+const mobileDetailsStyle = {
+  height: 44, minWidth: 44, padding: "0 12px", whiteSpace: "nowrap", cursor: "pointer",
+  borderRadius: "var(--cp-btn-radius, 999px)",
+  background: "var(--cp-cta-bg, var(--cp-card, #FFFFFF))",
+  border: "1px solid var(--cp-cta-border, var(--cp-border, #E5E5E5))",
+  color: "var(--cp-cta-fg, var(--cp-text, #111111))",
+  fontSize: 14, fontWeight: "var(--cp-btn-weight, 500)",
 };
 const CP_FONT = "'Roboto', Arial, sans-serif";
 const CP_EYEBROW = {
   display: "block",
   fontFamily: CP_FONT,
-  fontSize: 11,
+  fontSize: 14,
   fontWeight: 500,
-  color: CP_M.ink4,
-  textTransform: "uppercase",
-  letterSpacing: "0.3px",
+  color: CP_M.ink3,
+  textTransform: "var(--cp-btn-transform, uppercase)",
+  letterSpacing: "var(--cp-btn-tracking, 0.3px)",
   marginBottom: 8,
 };
 
-// Desktop closeout mirrors the mobile sheet (owner directive 2026-08-27):
-// the same monochrome tokens and Roboto chrome, expressed on the D-palette
-// KEYS the desktop render already reads so the 2,000-line desktop copy
-// needs no per-site edits. Shadowed inside CompletionPanel's desktop block
-// — the same "shadow D locally" pattern ProtocolPanel uses. Success/error
-// semantics keep the mobile status colors; every accent (teal/blue/purple)
-// resolves to ink like the mobile action buttons.
+// Desktop closeout mirrors the mobile sheet via CSS custom properties so
+// Waves Admin V2 (.admin-shell-v2.waves-complete-panel) themes both light and
+// dark modes while field/standalone mounts retain exact legacy fallbacks.
 const CP_DESKTOP = {
-  bg: "#FAFAFA",
-  card: "#FFFFFF",
-  input: "#FFFFFF",
-  border: "#E5E5E5",
-  text: "#111111",
-  heading: "#111111",
-  muted: "#737373",
-  teal: "#111111",
-  blue: "#111111",
-  purple: "#111111",
-  // No colors on the closeout (owner 2026-08-27): success/warn accents
-  // resolve to ink/muted; red stays ONLY for genuine error states per the
-  // admin design rule.
-  green: "#111111",
-  amber: "#737373",
-  red: "#C2410C",
-  white: "#FFFFFF",
-  gray: "#A3A3A3",
-  inputBorder: "#E5E5E5",
+  bg: "var(--cp-page, #FAFAFA)",
+  card: "var(--cp-card, #FFFFFF)",
+  input: "var(--cp-input-bg, #FFFFFF)",
+  border: "var(--cp-border, #E5E5E5)",
+  text: "var(--cp-text, #111111)",
+  heading: "var(--cp-title, #111111)",
+  muted: "var(--cp-muted, #737373)",
+  teal: "var(--cp-accent, #111111)",
+  blue: "var(--cp-accent, #111111)",
+  purple: "var(--cp-accent, #111111)",
+  green: "var(--cp-accent, #111111)",
+  amber: "var(--cp-warn, #737373)",
+  red: "var(--cp-error, #C2410C)",
+  white: "var(--cp-card, #FFFFFF)",
+  gray: "var(--cp-faint, #A3A3A3)",
+  inputBorder: "var(--cp-border-strong, #E5E5E5)",
+  overlayBg: "var(--cp-overlay-bg, rgba(250, 250, 250, 0.93))",
+  warnBg: "var(--cp-warn-bg, rgba(115, 115, 115, 0.08))",
+  errBg: "var(--cp-error-bg, rgba(194, 65, 12, 0.07))",
+  accentBg: "var(--cp-accent-bg, rgba(17, 17, 17, 0.1))",
+  accentBorder: "var(--cp-accent-border, rgba(17, 17, 17, 0.27))",
+  selectedFg: "var(--cp-selected-fg, #FFFFFF)",
+  ctaBg: "var(--cp-cta-bg, #111111)",
+  ctaBorder: "var(--cp-cta-border, transparent)",
+  ctaFg: "var(--cp-cta-fg, #FFFFFF)",
 };
 const CP_DESKTOP_LABEL = { ...CP_EYEBROW };
 const CP_DESKTOP_INPUT = {
@@ -9721,12 +9596,12 @@ function CPChip({ selected, onClick, children, dot }) {
       style={{
         height: 44,
         padding: "0 14px",
-        borderRadius: 999,
-        background: selected ? CP_M.ink : CP_M.card,
-        color: selected ? CP_M.actionFg : CP_M.ink,
-        border: `1px solid ${selected ? CP_M.ink : CP_M.hairline}`,
+        borderRadius: "var(--cp-chip-radius, 999px)",
+        background: selected ? CP_M.selectedBg : CP_M.card,
+        color: selected ? CP_M.selectedFg : CP_M.ink,
+        border: `1px solid ${selected ? CP_M.selectedBorder : CP_M.hairline}`,
         fontFamily: CP_FONT,
-        fontSize: 13,
+        fontSize: 14,
         fontWeight: 500,
         cursor: "pointer",
         display: "inline-flex",
@@ -9988,9 +9863,9 @@ export function TypedFindingsSection({
   const mutedColor = mobile ? CP_M.ink4 : D.muted;
   const cardBg = mobile ? CP_M.card : D.card;
   const hairline = mobile ? CP_M.hairline : D.border;
-  const accent = mobile ? CP_M.ink : D.teal;
-  const accentFg = mobile ? CP_M.actionFg : D.teal;
-  const requiredColor = mobile ? "#C2410C" : D.red;
+  const accent = mobile ? CP_M.selectedBg : D.teal;
+  const accentFg = mobile ? CP_M.selectedFg : D.teal;
+  const requiredColor = mobile ? CP_M.err : D.red;
   const complianceScope = pesticideComplianceScope || {
     pesticideProductPresent,
     insectProductPresent: pesticideProductPresent,
@@ -10035,10 +9910,10 @@ export function TypedFindingsSection({
     marginBottom: 6,
   };
   const sectionHeaderStyle = {
-    fontSize: 12,
-    fontWeight: 500,
-    letterSpacing: "0.06em",
-    textTransform: "uppercase",
+    fontSize: 14,
+    fontWeight: 600,
+    letterSpacing: "var(--cp-btn-tracking, 0.06em)",
+    textTransform: "var(--cp-btn-transform, uppercase)",
     color: mutedColor,
     margin: "16px 0 8px",
     paddingBottom: 4,
@@ -10294,22 +10169,22 @@ function LawnVisitPlanSummary({ defaults, protocol, areaValue, onAreaChange, onR
   const delta = history.progress.baselineDelta;
   const latest = history?.current || history?.previous;
   return (
-    <section aria-label="Lawn visit plan" style={{ margin: "16px 0", padding: 16, background: D.white, border: `1px solid ${D.border}`, borderRadius: 12, color: D.heading }}>
+    <section aria-label="Lawn visit plan" style={{ margin: "16px 0", padding: 16, background: CP_DESKTOP.card, border: `1px solid ${CP_DESKTOP.border}`, borderRadius: "var(--cp-card-radius, 12px)", color: CP_DESKTOP.heading }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
         <div style={{ fontSize: 16, fontWeight: 500 }}>{protocol?.window?.title || "Lawn plan"}</div>
-        <button type="button" onClick={onReload} disabled={disabled || loading} style={{ padding: "8px 12px", border: `1px solid ${D.border}`, borderRadius: 8, background: D.white, color: D.heading, fontSize: 14 }}>Refresh plan</button>
+        <button type="button" onClick={onReload} disabled={disabled || loading} style={{ padding: "8px 12px", border: `1px solid ${CP_DESKTOP.border}`, borderRadius: "var(--cp-btn-radius, 8px)", background: CP_DESKTOP.card, color: CP_DESKTOP.heading, fontSize: 14 }}>Refresh plan</button>
       </div>
       {!hideArea && <><label style={{ display: "block", marginTop: 16, fontSize: 14 }}>
         Area for this visit (sq ft)
         <input type="number" min="1" max="10000000" step="1" value={areaValue} disabled={disabled}
           onChange={event => onAreaChange(event.target.value)} placeholder="Enter treated area"
-          style={{ display: "block", marginTop: 6, width: "100%", boxSizing: "border-box", padding: 12, fontSize: 16, border: `1px solid ${D.border}`, borderRadius: 8, color: D.heading, background: D.white }} />
+          style={{ display: "block", marginTop: 6, width: "100%", boxSizing: "border-box", padding: 12, fontSize: 16, border: `1px solid ${CP_DESKTOP.inputBorder}`, borderRadius: "var(--cp-control-radius, 8px)", color: CP_DESKTOP.text, background: CP_DESKTOP.input }} />
       </label>
-      <p style={{ fontSize: 14, color: D.muted, lineHeight: 1.5 }}>Starts with saved turf area. For partial coverage, enter the area treated. Edited product amounts stay as entered.</p></>}
+      <p style={{ fontSize: 14, color: CP_DESKTOP.muted, lineHeight: 1.5 }}>Starts with saved turf area. For partial coverage, enter the area treated. Edited product amounts stay as entered.</p></>}
       {loading && <p role="status" style={{ fontSize: 14 }}>Updating plan suggestions…</p>}
       {error && <p role="status" style={{ fontSize: 14 }}>Plan could not be refreshed. Enter actual amounts or retry.</p>}
       {defaults.message && <p style={{ fontSize: 14 }}>{defaults.message}</p>}
-      <div style={{ borderTop: `1px solid ${D.border}`, paddingTop: 14, marginTop: 14 }}>
+      <div style={{ borderTop: `1px solid ${CP_DESKTOP.border}`, paddingTop: 14, marginTop: 14 }}>
         <div style={{ fontSize: 16, fontWeight: 500 }}>Property progress</div>
         {!history?.available ? <p style={{ fontSize: 14 }}>The service property could not be resolved. Earlier scores are unavailable.</p>
           : !latest ? <p style={{ fontSize: 14 }}>No installed assessment in the current baseline period.</p>
@@ -10324,7 +10199,7 @@ function LawnVisitPlanSummary({ defaults, protocol, areaValue, onAreaChange, onR
                 <ol style={{ margin: "8px 0 0", paddingLeft: 20 }}>
                   {history.rows.map(row => <li key={row.id} style={{ padding: "6px 0" }}>{formatETDateOnly(row.date)} · {score(row)}</li>)}
                 </ol>
-                <p style={{ color: D.muted, lineHeight: 1.5 }}>Scores reflect the photos and conditions recorded at each visit. Seasons and assessment models can affect comparisons.</p>
+                <p style={{ color: CP_DESKTOP.muted, lineHeight: 1.5 }}>Scores reflect the photos and conditions recorded at each visit. Seasons and assessment models can affect comparisons.</p>
               </details>
             </>}
       </div>
@@ -12459,6 +12334,44 @@ const SUBMIT_PREVIEW_TIMEOUT_MS = 8000;
 
 const maxCompletionPhotosFor = (treeShrubCloseoutOn) => (treeShrubCloseoutOn ? 5 : 10);
 
+function DesktopCompletionHeading({ service, admin, onPrepared, onViewDetails, onClose }) {
+  const D = CP_DESKTOP;
+  const customerId = service.customerId || service.customer_id;
+  const nameStyle = { fontSize: 14, color: D.text, fontWeight: 500 };
+  const secondary = { fontSize: 12, color: D.muted, marginTop: 2 };
+  return (
+    <>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: admin ? 0 : 8 }}>
+        <div id={`completion-panel-title-${service.id}`} style={{ fontSize: 18, fontWeight: 500, color: D.heading }}>
+          {onPrepared ? "Service form" : "Complete Service"}
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {admin && onViewDetails && (
+            <button type="button" className="waves-cs-details" onClick={() => onViewDetails(service)}>Details</button>
+          )}
+          <button type="button" aria-label="Close complete service"
+            onClick={(event) => { event.stopPropagation(); onClose(false); }}
+            style={{ background: "none", border: "none", color: D.muted, fontSize: 24, cursor: "pointer", padding: 4 }}>
+            &times;
+          </button>
+        </div>
+      </div>
+      {!admin && (
+        <>
+          {customerId ? (
+            <a href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}
+              style={{ ...nameStyle, display: "block", textDecoration: "underline", cursor: "pointer" }}>
+              {service.customerName}
+            </a>
+          ) : <div style={nameStyle}>{service.customerName}</div>}
+          <div style={secondary}>{service.address}</div>
+          <div style={secondary}>{service.serviceType}</div>
+        </>
+      )}
+    </>
+  );
+}
+
 export function CompletionPanel({
   service,
   products,
@@ -12489,6 +12402,9 @@ export function CompletionPanel({
   // flag cache a member lawn visit would otherwise fetch the plan without
   // completion defaults, seed ungoverned rows when the flag flips, and keep
   // them as "manual" once the governed defaults arrive (Codex r13 P1).
+  const adminShellClass = useAdminPortalShellClass();
+  const isAdminV2 = Boolean(adminShellClass);
+  const panelPortalClass = [adminShellClass, useFieldPortalClass(), "waves-complete-panel"].filter(Boolean).join(" ");
   const { enabled: completionImprovements, ready: completionFlagReady } = useFeatureFlagReady("lawn-completion-improvements");
   const [notes, setNotes] = useState("");
   const [completionPricing, setCompletionPricing] = useState(null);
@@ -12522,26 +12438,28 @@ export function CompletionPanel({
   // A finding-field mic (DictationButton) recording or transcribing: its words are still on the
   // way, so Generate and Complete wait for them like they do for the notes mic above.
   const anyDictationPending = useDictationPending();
-  // Customer email isn't on the schedule payload (only name/phone are), so fetch
-  // it for the header contact card's tap-to-email link. The same fetch surfaces
-  // the account's default payer for the third-party-billing banner below.
-  const [customerEmail, setCustomerEmail] = useState("");
+  // Reuse the payer lookup for contact details. A new visit must never
+  // display the previous customer's phone or email, even before effects run.
+  const cid = service.customerId || service.customer_id;
+  const [profile, setProfile] = useState({});
+  const contact = profile.id === cid ? profile.contact : null;
+  const customerEmail = contact?.email;
+  const adminContact = isAdminV2 && <CompleteServiceContactBlock service={service} contact={contact} />;
   const [customerDefaultPayerId, setCustomerDefaultPayerId] = useState(null);
   useEffect(() => {
     let live = true;
-    setCustomerEmail(""); // clear stale email before (re)fetching for a new service
+    setProfile({});
     setCustomerDefaultPayerId(null);
-    const cid = service.customerId || service.customer_id;
     if (!cid) return undefined;
     adminFetch(`/admin/customers/${cid}`)
       .then((d) => {
         if (!live) return;
-        setCustomerEmail(d?.customer?.email || "");
+        setProfile({ id: cid, contact: d?.customer });
         setCustomerDefaultPayerId(d?.customer?.payerId || null);
       })
-      .catch(() => { if (live) setCustomerEmail(""); });
+      .catch(() => { if (live) setProfile({}); });
     return () => { live = false; };
-  }, [service.customerId, service.customer_id]);
+  }, [cid]);
   // Third-party Bill-To: when this visit resolves to a payer (per-job override,
   // else the account default unless the visit is pinned to self-pay), the
   // invoice routes to the payer's AP inbox and the tech must NOT collect on
@@ -12697,6 +12615,7 @@ export function CompletionPanel({
   const [productSearch, setProductSearch] = useState("");
   const [sendSms, setSendSms] = useState(true);
   const [includePayLink, setIncludePayLink] = useState(true);
+  const [skipCardCharge, setSkipCardCharge] = useState(null);
   // Re-entry countdown steppers (owner rule 2026-08-11): tech-adjustable at
   // completion. Seeds come from the tech-accessible /reentry-defaults
   // endpoint (what a hands-off completion would persist for this service
@@ -13746,6 +13665,7 @@ export function CompletionPanel({
   // meanwhile (codex P2 #3187 r7).
   const sideEffectsPollTimerRef = useRef(null);
   const completionPanelClosedRef = useRef(false);
+  const { ask, dialog, inform } = useVisitDialogs(service.id);
   useEffect(() => {
     completionPanelClosedRef.current = false;
     return () => {
@@ -14557,7 +14477,8 @@ export function CompletionPanel({
   // toggle is hidden and the preview drops the marker. Keyed on the
   // CONFIRMED-active payer (payerBanner), matching server resolution — an
   // inactive/stale link resolves self-pay and keeps the normal pay-link UI.
-  const willSendPayLink = willInvoice && includePayLink && !payerBanner;
+  const skipCard = derivePanelSkipCardState({ service, skipCardCharge, setSkipCardCharge, isAdmin: panelIsAdmin, payerBanner, backfillQuietCloseout, oneTimeRecapOnly, visitOutcome, includePayLink });
+  const willSendPayLink = willInvoice && skipCard.effectiveIncludePayLink && !payerBanner;
   const completionSmsTemplateName = willSendPayLink
     ? "Service Complete + Invoice"
     : "Service Complete";
@@ -14698,14 +14619,15 @@ export function CompletionPanel({
     if (reviewFirstAsk && !requestReview && !reviewOptOutReason && !lateCloseSuppressedByFailure) setRequestReview(true);
   }, [reviewFirstAsk, requestReview, reviewOptOutReason, lateCloseSuppressedByFailure]);
   const reviewBoxText = reviewBoxLabel({ reviewSuppressionReason, oneTimeRecapOnly, firstAsk: reviewFirstAsk, reviewedOn: reviewAlreadyReviewed?.reviewedOn, lateCloseAskKept: backfillQuietCloseout && reviewLateCloseAskKept, willReview });
-  const handleReviewToggle = (checked) => {
+  const handleReviewToggle = async (checked) => {
+    let reason = null;
+    if (!checked && reviewFirstAsk) {
+      reason = await chooseFirstAskReason(reviewFirstAskReasons, ask);
+      if (reason === undefined || completionPanelClosedRef.current) return;
+    }
     // Only the operator re-checking the box clears a failed-check suppression.
     setLateCloseSuppressedByFailure(false);
-    const next = nextReviewChoice({
-      checked,
-      firstAsk: reviewFirstAsk,
-      pickOptOutReason: () => pickFirstAskOptOutReason(reviewFirstAskReasons, (text) => window.confirm(text)),
-    });
+    const next = nextReviewChoice({ checked, firstAsk: reviewFirstAsk, pickOptOutReason: () => reason });
     setRequestReview(next.requestReview);
     setReviewOptOutReason(next.reviewOptOutReason);
   };
@@ -15707,9 +15629,7 @@ export function CompletionPanel({
           entry?.score != null,
       ) ||
       completionPreferencesNeedDraft({
-        sendSms,
-        includePayLink,
-        requestReview,
+        sendSms, includePayLink, skipCardCharge, requestReview,
         clientPestRating,
         clientPestRatingDefault,
         backfillCloseout,
@@ -15771,9 +15691,7 @@ export function CompletionPanel({
         lawnRemovedDefaultNames: lawnDefaultsEnabled || lawnRemovedDefaultIds.length > 0 ? lawnRemovedDefaultNamesRef.current : undefined,
         protocolCompletionDefaultsRemovedIds: protocolCompletionDefaultsRemovedIds.length > 0 ? protocolCompletionDefaultsRemovedIds : undefined,
         lawnDefaultsSeedSuppressed,
-        sendSms,
-        includePayLink,
-        requestReview,
+        sendSms, includePayLink, skipCardCharge, requestReview,
         // The confirmed "Complaint on site" reason: without it a restored
         // draft's box re-arms on.
         reviewOptOutReason,
@@ -15922,10 +15840,7 @@ export function CompletionPanel({
     success,
     servicePhotos,
     notes,
-    selectedProducts,
-    sendSms,
-    includePayLink,
-    requestReview,
+    selectedProducts, sendSms, includePayLink, skipCardCharge, requestReview,
     reviewOptOutReason,
     clientPestRating,
     clientPestRatingDefault,
@@ -16094,7 +16009,7 @@ export function CompletionPanel({
         : [],
     ));
     setSendSms(savedDraft.sendSms !== false);
-    setIncludePayLink(savedDraft.includePayLink !== false);
+    setIncludePayLink(savedDraft.includePayLink !== false); setSkipCardCharge(normalizeSkipCardCharge(savedDraft.skipCardCharge, { isAdmin: panelIsAdmin }));
     setRequestReview(savedDraft.requestReview !== false);
     setReviewOptOutReason(FIRST_ASK_OPT_OUT_REASONS.includes(savedDraft.reviewOptOutReason) ? savedDraft.reviewOptOutReason : null);
     // An untouched picker (legacy drafts stored null for it) keeps whatever
@@ -16413,7 +16328,7 @@ export function CompletionPanel({
         || (Array.isArray(savedDraft.typedNextStepChips) && savedDraft.typedNextStepChips.length > 0);
       if (draftHadTypedEntries) {
         restorePruned = true;
-        alert(
+        void inform(
           "This service now completes with the standard form. The typed findings saved in this draft (rooms, evidence, treatment, activity…) can't be restored — re-enter anything still needed in the notes or observations.",
         );
       }
@@ -17114,7 +17029,7 @@ export function CompletionPanel({
     const { payload, hasReportInput } = buildAiReportPayload();
     if (!hasReportInput) {
       setGenerating(false);
-      alert("Add service notes, products, or visit details first.");
+      await inform("Add service notes, products, or visit details first.");
       return;
     }
     setGenerating(true);
@@ -17122,7 +17037,7 @@ export function CompletionPanel({
       const r = await generateAiReport(payload);
       if (r.report) applyGeneratedReport(r.report, { deterministic: r.deterministic === true, photoGroundingUsed: r.photoGroundingUsed === true, extractedOfficeNote: r.extractedOfficeNote || "" });
     } catch (e) {
-      alert("AI report failed: " + e.message);
+      await inform("AI report failed: " + e.message);
     }
     setGenerating(false);
   }
@@ -17138,20 +17053,20 @@ export function CompletionPanel({
     // AFTER the mic stops (an async server round-trip), so a snapshot taken
     // now would miss it. Hold the action until the transcript has landed.
     if (anyDictationPending || (dictation.mode === "upload" && (dictation.starting || dictation.listening || dictation.uploading))) {
-      alert("Stop dictation and wait for the transcript to appear in your notes first.");
+      await inform("Stop dictation and wait for the transcript to appear in your notes first.");
       return;
     }
     if (photoDescriptionOpen) {
-      alert(PHOTO_DESCRIPTION_OPEN_ALERT);
+      await inform(PHOTO_DESCRIPTION_OPEN_ALERT);
       return;
     }
     // The card answer decides which actions the report may name (cardAnswerPending): wait for it, as the submit does.
     if (cardAnswerPending) {
-      alert("The protocol card is still loading. Try again in a moment.");
+      await inform("The protocol card is still loading. Try again in a moment.");
       return;
     }
     if (promiseMarksPending) {
-      alert(PROMISE_MARKS_LOADING_ALERT);
+      await inform(PROMISE_MARKS_LOADING_ALERT);
       return;
     }
     if (dictation.listening) dictation.toggle();
@@ -18040,9 +17955,7 @@ export function CompletionPanel({
       }
     }
     if (failed > 0) {
-      alert(
-        `${failed} photo${failed === 1 ? "" : "s"} could not be prepared for completion.`,
-      );
+      await inform(`${failed} photo${failed === 1 ? "" : "s"} could not be prepared for completion.`);
     }
     if (photoInputRef.current) photoInputRef.current.value = "";
   }
@@ -18098,7 +18011,7 @@ export function CompletionPanel({
         approved_week: "its week is already approved",
         multiple_job_entries: "several timer entries are linked to this visit",
       }[completion.timeEntryCorrectionBlocked] || "it could not be edited automatically";
-      alert(
+      await inform(
         `Service completed with the corrected duration, but the technician's linked job timer was NOT changed (${timerReason}) — it still shows the old span in Timesheets until corrected there.`,
       );
     }
@@ -18266,7 +18179,7 @@ export function CompletionPanel({
   // completionCrossKeyCompleted): clear every chain artifact so the
   // completed visit stops being reopenable, run the parent-equivalent
   // bookkeeping, and close out — never the generic failure path.
-  function resolveCrossKeyCompleted() {
+  async function resolveCrossKeyCompleted() {
     clearSavedDraft();
     sideEffectsCommittedRef.current = false;
     lastSubmitBodyRef.current = null;
@@ -18279,7 +18192,8 @@ export function CompletionPanel({
     // Stale-mount guard (codex P2 r10): bookkeeping and storage cleanup
     // above are safe post-close; the dialog and onClose(true) are not.
     if (!completionPanelClosedRef.current) {
-      alert(CROSS_KEY_COMPLETED_MESSAGE);
+      await inform(CROSS_KEY_COMPLETED_MESSAGE);
+      if (completionPanelClosedRef.current) return;
       setSubmitting(false);
       onClose(true);
     }
@@ -18338,7 +18252,7 @@ export function CompletionPanel({
         lastSubmitBodyRef.current = null;
         setCommittedReplayReady(false);
         if (!completionPanelClosedRef.current) {
-          alert(
+          await inform(
             "Completion needs another try: " +
               (status.error || "the previous attempt did not finish."),
           );
@@ -18351,7 +18265,7 @@ export function CompletionPanel({
     // when the chain committed.
     sideEffectsRetryRef.current = 0;
     if (!completionPanelClosedRef.current) {
-      alert(SIDE_EFFECTS_GIVE_UP_MESSAGE);
+      await inform(SIDE_EFFECTS_GIVE_UP_MESSAGE);
       setSubmitting(false);
     }
   }
@@ -18398,17 +18312,17 @@ export function CompletionPanel({
     // Upload-mode dictation lands asynchronously after the mic stops; a
     // completion posted now would ship notes without it (pre-push P1).
     if (anyDictationPending || (dictation.mode === "upload" && (dictation.starting || dictation.listening || dictation.uploading))) {
-      alert("Stop dictation and wait for the transcript to appear in your notes before completing.");
+      await inform("Stop dictation and wait for the transcript to appear in your notes before completing.");
       return;
     }
     if (photoDescriptionOpen) {
-      alert(PHOTO_DESCRIPTION_OPEN_ALERT);
+      await inform(PHOTO_DESCRIPTION_OPEN_ALERT);
       return;
     }
     // Marks restored with a draft are checked against the promise list once
     // it loads; completing before then would drop them (Codex #5516).
     if (!reconcileConfirmed && !rulesConfirmed && !promisesConfirmed && !resumingPoll && promiseMarksPending) {
-      alert(PROMISE_MARKS_LOADING_ALERT);
+      await inform(PROMISE_MARKS_LOADING_ALERT);
       return;
     }
     // A promise mark changed after the report was written and the tech kept
@@ -18418,7 +18332,7 @@ export function CompletionPanel({
       && installedReportDraftRef.current
       && generationPromiseSignatureRef.current != null
       && generationPromiseSignatureRef.current !== effectivePromiseSignature
-      && !window.confirm(PROMISE_MARKS_CHANGED_PROMPT)) {
+      && !(await ask(PROMISE_MARKS_CHANGED_PROMPT, { confirmLabel: "OK" }))) {
       return;
     }
     const specialtyPrecheckAlert = [
@@ -18450,7 +18364,7 @@ export function CompletionPanel({
       ),
     ].find(Boolean);
     if (specialtyPrecheckAlert) {
-      alert(specialtyPrecheckAlert);
+      await inform(specialtyPrecheckAlert);
       return;
     }
     if (zeroChem.shouldPrompt([zeroChemConfirmed, resumingPoll, reconcileConfirmed, rulesConfirmed, promisesConfirmed].some(Boolean))) return;
@@ -18458,7 +18372,7 @@ export function CompletionPanel({
     // replace the notes, and submitting now would either lose the generated copy
     // or rebuild the structured fields from soon-to-be-overwritten notes.
     if (generating) {
-      alert("Hang on — finishing the AI draft. Try again in a moment.");
+      await inform("Hang on — finishing the AI draft. Try again in a moment.");
       return;
     }
     // A billing-detour draft can restore station pins, moves, statuses, and
@@ -18469,7 +18383,7 @@ export function CompletionPanel({
     // the registry confirms, or the tech explicitly discards the edits via
     // the registry note.
     if (stationEditsBlocked) {
-      alert(stationEditsBlockTransient
+      await inform(stationEditsBlockTransient
         ? "Hang on — confirming the existing trap/station map. Try again in a moment."
         : "The trap/station map isn't available for this completion, so it can't save the map edits restored from your draft. Discard them from the station section, or reload to retry.");
       return;
@@ -18477,14 +18391,14 @@ export function CompletionPanel({
     // WaveGuard lawn: the compliance advisories come from the plan request —
     // completing before it settles would record conditions the tech never saw.
     if (closeoutAdvisoriesPending) {
-      alert("Hang on — loading the WaveGuard plan. Try again in a moment.");
+      await inform("Hang on — loading the WaveGuard plan. Try again in a moment.");
       return;
     }
     // The turf-height flag drives the (optional) gauge-reading section on lawn
     // visits; don't submit until its state is loaded so a pre-load submit can't
     // silently drop a reading/photo. The flag is session-cached so this rarely waits.
     if (isLawn && !turfHeightFlagReady) {
-      alert("Completion options are still loading — please try again in a moment.");
+      await inform("Completion options are still loading — please try again in a moment.");
       return;
     }
     // Tree/Shrub closeout findings warn inline in TreeShrubCloseoutBlock without blocking submission (owner 2026-11-26).
@@ -18495,7 +18409,7 @@ export function CompletionPanel({
     if (liveAdjustEligible && String(adjustedTimeOnSite || "").trim() !== "") {
       const adjusted = Math.round(Number(adjustedTimeOnSite));
       if (!Number.isFinite(adjusted) || adjusted < 1 || adjusted > 720) {
-        alert("Adjusted time on site must be 1–720 minutes.");
+        await inform("Adjusted time on site must be 1–720 minutes.");
         return;
       }
     }
@@ -18548,7 +18462,7 @@ export function CompletionPanel({
         ["Recommendations", recommendationEntries, normalizedEntries(recommendationFreeText())],
       ]);
       if (freeTextProblems.length) {
-        alert(`Shorten these before submitting — ${freeTextProblems.join("; ")}.`);
+        await inform(`Shorten these before submitting — ${freeTextProblems.join("; ")}.`);
         return;
       }
     }
@@ -18575,7 +18489,7 @@ export function CompletionPanel({
         && typedActivityScore == null;
       if (missingTypedRequired.length || typedScoreMissing) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(
+        await inform(
           `Complete the required service findings before submitting: ${[
             ...missingTypedRequired,
             ...(typedScoreMissing ? [typedFindingsSchema.activity.label] : []),
@@ -18592,7 +18506,7 @@ export function CompletionPanel({
       );
       if (scoreConflict) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(`Fix the activity score before submitting: ${scoreConflict}.`);
+        await inform(`Fix the activity score before submitting: ${scoreConflict}.`);
         return;
       }
       // Mirror the server's field-value contradiction rejections (termite
@@ -18604,7 +18518,7 @@ export function CompletionPanel({
       );
       if (fieldConflicts.length) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(
+        await inform(
           `Fix the findings before submitting: ${fieldConflicts.join("; ")}.`,
         );
         return;
@@ -18630,7 +18544,7 @@ export function CompletionPanel({
         )
       ) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(
+        await inform(
           'A trap marked "Serviced" contradicts an initial setup — the traps went out on this visit. Clear the serviced mark, or set this visit to "Follow-up check".',
         );
         return;
@@ -18660,7 +18574,7 @@ export function CompletionPanel({
           !!schema.activity && !schema.activity.deriveField && entry.score == null;
         if (missingCompanionRequired.length || companionScoreMissing) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          alert(
+          await inform(
             `${label}: complete the required service findings before submitting: ${[
               ...missingCompanionRequired,
               ...(companionScoreMissing ? [schema.activity.label] : []),
@@ -18675,9 +18589,7 @@ export function CompletionPanel({
         );
         if (companionScoreConflict) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          alert(
-            `${label}: fix the activity score before submitting: ${companionScoreConflict}.`,
-          );
+          await inform(`${label}: fix the activity score before submitting: ${companionScoreConflict}.`);
           return;
         }
         const companionFieldConflicts = typedFieldValueConflicts(
@@ -18687,15 +18599,13 @@ export function CompletionPanel({
         );
         if (companionFieldConflicts.length) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          alert(
-            `${label}: fix the findings before submitting: ${companionFieldConflicts.join("; ")}.`,
-          );
+          await inform(`${label}: fix the findings before submitting: ${companionFieldConflicts.join("; ")}.`);
           return;
         }
       }
     }
     if (calibrationRequired && !isIncompleteVisit && !selectedProducts.length) {
-      alert(
+      await inform(
         "Add the products applied on this visit before closeout — a WaveGuard lawn completion records product actuals.",
       );
       return;
@@ -18704,7 +18614,7 @@ export function CompletionPanel({
       productActualsRequired &&
       selectedProductsMissingActualAmount.length
     ) {
-      alert(
+      await inform(
         `Enter actual product amount and unit before closeout: ${selectedProductsMissingActualAmount
           .map((product) => product.name || "Selected product")
           .join(", ")}.`,
@@ -18716,7 +18626,7 @@ export function CompletionPanel({
       !isIncompleteVisit &&
       treatmentPlanGatingInventoryBlocks.length
     ) {
-      alert(
+      await inform(
         `Resolve inventory blocks before closeout: ${treatmentPlanGatingInventoryBlocks
           .map((block) => block.message)
           .filter(Boolean)
@@ -18727,7 +18637,7 @@ export function CompletionPanel({
     const selectedReviewDelayMinutes = reviewDelayMinutes();
     const selectedReviewScheduledFor = reviewScheduledFor();
     if (!oneTimeRecapOnly && willReview && selectedReviewDelayMinutes === null) {
-      alert("Choose a review request time.");
+      await inform("Choose a review request time.");
       return;
     }
     // "Automatic" is a server decision bucketed by time of day: re-check it
@@ -18757,7 +18667,7 @@ export function CompletionPanel({
       if (lateCloseAskKeptFrom(probe)) {
         setReviewSendPreview(probe);
         setReviewLateCloseAskKept(true);
-        alert(LATE_CLOSE_NOW_KEPT_MESSAGE);
+        await inform(LATE_CLOSE_NOW_KEPT_MESSAGE);
         return;
       }
     }
@@ -18796,7 +18706,7 @@ export function CompletionPanel({
       if (verdict) {
         if (verdict.noticed) previewFailureNoticedRef.current = true;
         if (verdict.dropShown) setReviewSendPreview(null);
-        alert(verdict.message);
+        await inform(verdict.message);
         return;
       }
     }
@@ -18810,18 +18720,18 @@ export function CompletionPanel({
       sideEffectsCommitted: sideEffectsCommittedRef.current, panelIsAdmin, composerMeta: visitComposerMeta,
       willReview, oneTimeRecapOnly, backfillQuietCloseout, visitComposer, reviewTiming, reviewCustomAt, customReviewTimeProblem,
     });
-    if (reviewTimeProblem) { alert(reviewTimeProblem); return; }
+    if (reviewTimeProblem) { await inform(reviewTimeProblem); return; }
     // An incomplete visit skips the ordinary row checks, but a submitted add-on row still needs its actuals (the server refuses it).
     // The feed could not say whether this visit carries add-on treatments: a completed visit is not submitted blind.
     if (service?.areaAddOnsLookupFailed === true && !isIncompleteVisit) {
-      alert(AREA_ADDONS_LOOKUP_FAILED_MESSAGE);
+      await inform(AREA_ADDONS_LOOKUP_FAILED_MESSAGE);
       return;
     }
     // Chemical add-on actuals / missing records are shown as non-blocking warnings in AreaAddOnFields
     // and routed to office billing review on the server (owner 2026-11-26).
     const productRowProblem = isIncompleteVisit ? null : completionProductRowProblem(service, selectedProducts, typeFor);
     if (productRowProblem) {
-      alert(productRowProblem);
+      await inform(productRowProblem);
       return;
     }
     setSubmitting(true);
@@ -18981,7 +18891,7 @@ export function CompletionPanel({
         // Only meaningful when an invoice/pay link would be texted; mirror the
         // sub-toggle's visibility (invoice + SMS being sent) so a stale false
         // never posts when the completion SMS is off. false = report-only SMS.
-        includePayLink: willInvoice && effectiveSendSms ? includePayLink : true,
+        ...skipCard.submitFields(willInvoice, effectiveSendSms),
         // Only meaningful on an inspection closeout; mirror the toggle's
         // visibility so a stale cleared box can't suppress the credit on a
         // non-inspection visit (where the server ignores it anyway).
@@ -19286,7 +19196,7 @@ export function CompletionPanel({
     const reconcileText = completionReconcilePrompt(e);
     if (reconcileText) {
       setSubmitting(false);
-      if (window.confirm(reconcileText)) {
+      if (await ask(reconcileText, { confirmLabel: "OK" })) {
         return handleSubmit(true, { rulesConfirmed, promisesConfirmed });
       }
       return;
@@ -19296,7 +19206,7 @@ export function CompletionPanel({
     const rulesText = completionReportRulesPrompt(e);
     if (rulesText) {
       setSubmitting(false);
-      if (window.confirm(rulesText)) {
+      if (await ask(rulesText, { confirmLabel: "OK" })) {
         return handleSubmit(reconcileConfirmed, { rulesConfirmed: true, promisesConfirmed });
       }
       return;
@@ -19307,7 +19217,7 @@ export function CompletionPanel({
     const promiseText = completionPromiseMarksPrompt(e);
     if (promiseText) {
       setSubmitting(false);
-      if (window.confirm(promiseText)) {
+      if (await ask(promiseText, { confirmLabel: "OK" })) {
         return handleSubmit(reconcileConfirmed, { rulesConfirmed, promisesConfirmed: true });
       }
       setPromiseReloadKey((key) => key + 1);
@@ -19339,7 +19249,7 @@ export function CompletionPanel({
       lastSubmitBodyRef.current = null;
       setCommittedReplayReady(false);
       clearCompletionResumeOwed(service.id);
-      alert(
+      await inform(
         "This closeout is already saved — the retry didn't match the original submission. The office can bill the visit from Billing Recovery.",
       );
       setSubmitting(false);
@@ -19377,7 +19287,7 @@ export function CompletionPanel({
       await persistCompletionResumeOwed(service.id, lastSubmitBodyRef.current);
       setCommittedReplayReady(true);
       if (!completionPanelClosedRef.current) {
-        alert(retryPlan.message);
+        await inform(retryPlan.message);
         setSubmitting(false);
       }
       return;
@@ -19510,7 +19420,7 @@ export function CompletionPanel({
           [option.action.label],
         );
         if (findingClash) {
-          alert(findingClash);
+          void inform(findingClash);
           return;
         }
         const reconciled = reconcileExclusiveProtocolSelections(
@@ -19588,7 +19498,7 @@ export function CompletionPanel({
       activeSelectedLabels(selectedProtocolActionLabels),
     );
     if (actionClash) {
-      alert(actionClash);
+      void inform(actionClash);
       return;
     }
     const detachedAfterInvalidation = invalidateGeneratedReportOnTypedEdit();
@@ -20017,37 +19927,18 @@ export function CompletionPanel({
     service,
   });
   if (isMobile) {
-    const M = {
-      page: "#FAFAFA",
-      card: "#FFFFFF",
-      pressed: "#F5F5F5",
-      muted: "#F5F5F5",
-      hairline: "#E5E5E5",
-      subtle: "#EEEEEE",
-      ink: "#111111",
-      ink2: "#333333",
-      ink3: "#737373",
-      ink4: "#A3A3A3",
-      success: "#16A34A",
-      warn: "#EA580C",
-      err: "#C2410C",
-      info: "#2563EB",
-      actionBg: "#111111",
-      actionBgActive: "#000000",
-      actionFg: "#FFFFFF",
-      destructive: "#C2410C",
-    };
+    const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
     const mono = "'JetBrains Mono', ui-monospace, Menlo, monospace";
 
     const eyebrowStyle = {
       display: "block",
       fontFamily: font,
-      fontSize: 11,
+      fontSize: 14,
       fontWeight: 500,
-      color: M.ink4,
-      textTransform: "uppercase",
-      letterSpacing: "0.3px",
+      color: M.ink3,
+      textTransform: "var(--cp-btn-transform, uppercase)",
+      letterSpacing: "var(--cp-btn-tracking, 0.3px)",
       marginBottom: 8,
     };
     const mInput = {
@@ -20055,10 +19946,10 @@ export function CompletionPanel({
       boxSizing: "border-box",
       height: 48,
       padding: "0 16px",
-      background: M.card,
+      background: "var(--cp-input-bg, #FFFFFF)",
       color: M.ink,
       border: `1px solid ${M.hairline}`,
-      borderRadius: 12,
+      borderRadius: "var(--cp-control-radius, 12px)",
       fontFamily: font,
       fontSize: 16,
       fontWeight: 400,
@@ -20081,15 +19972,15 @@ export function CompletionPanel({
     const primaryPill = {
       width: "100%",
       height: 48,
-      border: "none",
-      borderRadius: 999,
+      border: `1px solid ${M.actionBorder}`,
+      borderRadius: "var(--cp-btn-radius, 999px)",
       background: M.actionBg,
       color: M.actionFg,
       fontFamily: font,
       fontSize: 14,
-      fontWeight: 500,
-      textTransform: "uppercase",
-      letterSpacing: "0.3px",
+      fontWeight: "var(--cp-btn-weight, 500)",
+      textTransform: "var(--cp-btn-transform, uppercase)",
+      letterSpacing: "var(--cp-btn-tracking, 0.3px)",
       cursor: "pointer",
       display: "inline-flex",
       alignItems: "center",
@@ -20098,13 +19989,14 @@ export function CompletionPanel({
     };
     const secondaryPill = {
       ...primaryPill,
-      background: "transparent",
+      background: "var(--cp-secondary-bg, transparent)",
       color: M.ink,
-      border: `1px solid ${M.ink}`,
+      border: "1px solid var(--cp-secondary-border, #111111)",
     };
     const tertiaryPill = {
       ...primaryPill,
       background: "transparent",
+      border: "1px solid transparent",
       color: M.ink,
       height: 44,
     };
@@ -20116,7 +20008,7 @@ export function CompletionPanel({
 
     return createPortal(
       <>
-        {" "}
+        {dialog}
         <div
           role="presentation"
           onClick={(event) => { event.stopPropagation(); onClose(false); }}
@@ -20129,6 +20021,7 @@ export function CompletionPanel({
         />{" "}
         <div
           role="dialog"
+        className={panelPortalClass}
         ref={panelRef}
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
@@ -20143,14 +20036,14 @@ export function CompletionPanel({
             fontFamily: font,
             overflowY: "auto",
             WebkitOverflowScrolling: "touch",
-            paddingTop: "env(safe-area-inset-top)",
+            paddingTop: 0,
             paddingBottom: "calc(160px + env(safe-area-inset-bottom))",
             paddingLeft: "env(safe-area-inset-left, 0px)",
             paddingRight: "env(safe-area-inset-right, 0px)",
             animation: "slideIn 0.25s ease",
           }}
         >
-          {submitError && <div ref={submitErrorRef} tabIndex={-1} role="alert" style={{ padding: 20, fontSize: 14, color: "#C8312F" }}>{submitError}</div>}
+          {submitError && <div ref={submitErrorRef} tabIndex={-1} role="alert" style={{ padding: 20, fontSize: 14, color: M.err }}>{submitError}</div>}
           {success && (
             <div
               ref={successRef}
@@ -20164,7 +20057,7 @@ export function CompletionPanel({
                 // the top of the scrolled content, off-screen (owner 07-29).
                 position: "fixed",
                 inset: 0,
-                background: "rgba(250,250,250,0.96)",
+                background: M.overlayBg,
                 display: "flex",
                 flexDirection: "column",
                 // Scrollable, with margin-auto centering on the inner wrapper
@@ -20180,13 +20073,13 @@ export function CompletionPanel({
               <div
                 style={{
                   margin: "auto",
+                  overflowWrap: "anywhere",
                   display: "flex",
                   flexDirection: "column",
                   alignItems: "center",
                   width: "100%",
                 }}
               >
-              {" "}
               <div
                 style={{
                   width: 64,
@@ -20197,16 +20090,16 @@ export function CompletionPanel({
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  fontSize: 32,
                   marginBottom: 16,
                 }}
               >
-                </div>{" "}
+                <Check size={32} aria-hidden="true" />
+              </div>{" "}
               <div
                 style={{
                   fontFamily: font,
                   fontSize: 20,
-                  fontWeight: 500,
+                  fontWeight: 600,
                   color: M.ink,
                 }}
               >
@@ -20215,7 +20108,7 @@ export function CompletionPanel({
               <div
                 style={{
                   fontFamily: font,
-                  fontSize: 13,
+                  fontSize: 14,
                   color: M.ink3,
                   marginTop: 6,
                   textAlign: "center",
@@ -20246,12 +20139,12 @@ export function CompletionPanel({
                       fontFamily: font,
                       fontSize: 14,
                       color: M.warn,
-                      background: M.warn + "14",
+                      background: M.warnBg,
                       border: `1px solid ${M.warn}`,
                       borderRadius: 10,
                       padding: "10px 12px",
                       marginTop: 10,
-                      maxWidth: 360,
+                      maxWidth: "min(100%, 360px)",
                       textAlign: "left",
                       lineHeight: 1.4,
                     }}
@@ -20267,7 +20160,7 @@ export function CompletionPanel({
                 <div
                   style={{
                     fontFamily: font,
-                    fontSize: 13,
+                    fontSize: 14,
                     color: M.ink3,
                     marginTop: 8,
                     textAlign: "center",
@@ -20289,7 +20182,7 @@ export function CompletionPanel({
                 <button
                   type="button"
                   onClick={() => onClose(true)}
-                  style={{ ...secondaryPill, marginTop: 16 }}
+                  style={{ ...primaryPill, marginTop: 16, maxWidth: 360 }}
                 >
                   Done
                 </button>
@@ -20322,7 +20215,7 @@ export function CompletionPanel({
                   <button
                     type="button"
                     onClick={() => onClose(true)}
-                    style={secondaryPill}
+                    style={primaryPill}
                   >
                     Done
                   </button>
@@ -20331,18 +20224,21 @@ export function CompletionPanel({
               </div>
             </div>
           )}
-          {/* Sticky top bar — Square pattern: ← · centered title · ⋯ */}
+          {/* Sticky top bar — Waves completion header with phone safe-area */}
           <div
             style={{
               position: "sticky",
               top: 0,
               zIndex: 2,
-              background: M.page,
-              padding: "12px 12px",
+              background: M.card,
+              borderBottom: `1px solid ${M.hairline}`,
+              boxShadow: "var(--waves-shadow-bar, none)",
+              padding: "10px 12px",
+              paddingTop: "calc(10px + env(safe-area-inset-top, 0px))",
               display: "flex",
               alignItems: "center",
               gap: 8,
-              height: 64,
+              minHeight: "calc(64px + env(safe-area-inset-top, 0px))",
               boxSizing: "border-box",
             }}
           >
@@ -20355,7 +20251,7 @@ export function CompletionPanel({
                 width: 44,
                 height: 44,
                 minWidth: 44,
-                borderRadius: "50%",
+                borderRadius: "var(--cp-btn-radius, 50%)",
                 background: M.muted,
                 border: "none",
                 cursor: "pointer",
@@ -20386,8 +20282,8 @@ export function CompletionPanel({
                 style={{
                   fontFamily: font,
                   fontSize: 17,
-                  fontWeight: 500,
-                  color: M.ink,
+                  fontWeight: 600,
+                  color: "var(--cp-title, var(--cp-text, #111111))",
                   whiteSpace: "nowrap",
                   overflow: "hidden",
                   textOverflow: "ellipsis",
@@ -20401,22 +20297,14 @@ export function CompletionPanel({
                 type="button"
                 onClick={() => onViewDetails(service)}
                 style={{
-                  height: 44,
-                  minWidth: 72,
-                  borderRadius: 999,
-                  background: M.card,
-                  border: `1px solid ${M.hairline}`,
-                  color: M.ink,
+                  ...mobileDetailsStyle,
                   fontFamily: font,
-                  fontSize: 13,
-                  fontWeight: 500,
-                  cursor: "pointer",
                 }}
               >
                 Details
               </button>
             ) : (
-              <div style={{ width: 36, height: 36 }} aria-hidden />
+              <div style={{ width: 44, height: 44 }} aria-hidden />
             )}
           </div>{" "}
           <div style={{ padding: 20, maxWidth: 560, margin: "0 auto" }}>
@@ -20452,7 +20340,7 @@ export function CompletionPanel({
                 >
                   Restore saved draft?
                 </div>{" "}
-                <div style={{ fontFamily: font, fontSize: 12, color: M.ink3 }}>
+                <div style={{ fontFamily: font, fontSize: 14, color: M.ink3 }}>
                   Saved{" "}
                   {savedDraft?.savedAt
                     ? new Date(savedDraft.savedAt).toLocaleString()
@@ -20471,25 +20359,25 @@ export function CompletionPanel({
                     disabled={isLawn
                       && lawnAssessmentReady === false
                       && !!savedDraft?.generatedReportText}
-                    style={{ ...primaryPill, height: 40, fontSize: 12 }}
+                    style={{ ...primaryPill, height: 44, fontSize: 14 }}
                   >
                     Restore
                   </button>{" "}
                   <button
                     type="button"
                     onClick={discardDraft}
-                    style={{ ...secondaryPill, height: 40, fontSize: 12 }}
+                    style={{ ...secondaryPill, height: 44, fontSize: 14 }}
                   >
                     Discard
                   </button>{" "}
                 </div>{" "}
               </div>
             )}
-            {/* Customer contact card — name + tap-to-navigate / call / email */}
-            <div style={{ marginBottom: 20, lineHeight: 1.5 }}>
-              {(service.customerId || service.customer_id) ? (
+            {adminContact || (
+            <div style={{ marginBottom: 20, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+              {cid ? (
                 <a
-                  href={`/admin/customers?customerId=${encodeURIComponent(service.customerId || service.customer_id)}`}
+                  href={`/admin/customers?customerId=${encodeURIComponent(cid)}`}
                   style={{
                     display: "block",
                     fontFamily: font,
@@ -20521,7 +20409,7 @@ export function CompletionPanel({
                   href={directionsHref(service.address, service.gateWaypoint)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  style={{ display: "block", fontFamily: font, fontSize: 13, color: M.ink, textDecoration: "underline", marginTop: 2 }}
+                  style={{ display: "block", fontFamily: font, fontSize: 14, color: M.ink, textDecoration: "underline", marginTop: 2 }}
                 >
                   {service.address}
                 </a>
@@ -20529,7 +20417,7 @@ export function CompletionPanel({
               {service.customerPhone ? (
                 <a
                   href={`tel:${service.customerPhone}`}
-                  style={{ display: "block", fontFamily: font, fontSize: 13, color: M.ink, textDecoration: "underline", marginTop: 2 }}
+                  style={{ display: "block", fontFamily: font, fontSize: 14, color: M.ink, textDecoration: "underline", marginTop: 2 }}
                 >
                   {service.customerPhone}
                 </a>
@@ -20537,12 +20425,13 @@ export function CompletionPanel({
               {customerEmail ? (
                 <a
                   href={`mailto:${customerEmail}`}
-                  style={{ display: "block", fontFamily: font, fontSize: 13, color: M.ink, textDecoration: "underline", marginTop: 2, wordBreak: "break-word" }}
+                  style={{ display: "block", fontFamily: font, fontSize: 14, color: M.ink, textDecoration: "underline", marginTop: 2, wordBreak: "break-word" }}
                 >
                   {customerEmail}
                 </a>
               ) : null}
             </div>
+            )}
             <CompletionPricingCard service={service} adminFetch={adminFetch}
               onReviewChange={setCompletionPricing} reloadKey={pricingReloadKey}
               allowDiscounts={visitOutcome === "completed" && !backfillCloseout}
@@ -20602,7 +20491,7 @@ export function CompletionPanel({
                 <div
                   style={{
                     fontFamily: font,
-                    fontSize: 13,
+                    fontSize: 14,
                     color: M.ink,
                     lineHeight: 1.4,
                   }}
@@ -20673,7 +20562,7 @@ export function CompletionPanel({
                     ink: M.ink,
                     muted: M.ink3,
                     err: M.err,
-                    errBg: M.err + "10",
+                    errBg: M.errBg,
                     font,
                   }}
                 />
@@ -20694,7 +20583,7 @@ export function CompletionPanel({
                     key={i}
                     style={{
                       fontFamily: font,
-                      fontSize: 12,
+                      fontSize: 14,
                       color: M.ink3,
                       lineHeight: 1.35,
                       marginTop: i === 0 ? 0 : 6,
@@ -20778,27 +20667,11 @@ export function CompletionPanel({
                         ? "Transcribing…"
                         : dictation.listening ? "Stop dictation" : "Dictate notes"
                     }
-                    style={{
-                      position: "absolute",
-                      bottom: 10,
-                      right: 10,
-                      width: 44,
-                      height: 44,
-                      borderRadius: "50%",
-                      border: `1px solid ${dictation.listening ? M.err : M.hairline}`,
-                      background: dictation.listening ? M.err : M.card,
-                      color: dictation.listening ? M.card : M.ink2,
-                      fontSize: 17,
-                      lineHeight: 1,
-                      cursor: generating ? "not-allowed" : "pointer",
-                      opacity: generating ? 0.5 : 1,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      boxShadow: "0 1px 3px rgba(0,0,0,0.12)",
-                    }}
+                    aria-pressed={dictation.listening}
+                    className="ui-mic"
+                    style={{ position: "absolute", bottom: 10, right: 10 }}
                   >
-                    {dictation.listening ? <MicOff size={16} strokeWidth={2.2} /> : <Mic size={16} strokeWidth={2.2} />}
+                    <MicGlyph />
                   </button>
                 )}
               </div>
@@ -20809,7 +20682,7 @@ export function CompletionPanel({
                     photos={servicePhotos}
                     max={maxCompletionPhotos}
                     disabled={generating}
-                    palette={{ text: M.ink, muted: M.ink3, border: M.hairline, card: M.card, danger: M.err, onDanger: M.actionFg }}
+                    palette={{ text: M.ink, muted: M.ink3, border: M.hairline, card: M.card, danger: M.err, onDanger: M.onDanger }}
                     dictationServiceId={service.id}
                     onAdd={() => photoInputRef.current?.click()}
                     onRemove={removePhoto}
@@ -20853,7 +20726,7 @@ export function CompletionPanel({
                       alignItems: "center",
                       gap: 6,
                       fontFamily: font,
-                      fontSize: 12,
+                      fontSize: 14,
                       color: M.ink2,
                       background: M.muted,
                       border: `1px solid ${M.hairline}`,
@@ -20914,7 +20787,7 @@ export function CompletionPanel({
                 {completionImprovements && isLawn && <summary style={{ fontSize: 14, cursor: "pointer", padding: "12px 0" }}>Additional work{selectedProtocolActionCount ? ` · ${selectedProtocolActionCount} recorded` : ""}</summary>}
               <Field label="Protocol actions">
                 {!specialtyCompletion && protocolActionsLoading ? (
-                  <div style={{ fontFamily: font, fontSize: 13, color: M.ink4 }}>
+                  <div style={{ fontFamily: font, fontSize: 14, color: M.ink4 }}>
                     Loading protocol actions...
                   </div>
                 ) : (
@@ -20929,7 +20802,7 @@ export function CompletionPanel({
                       <div
                         style={{
                           fontFamily: font,
-                          fontSize: 12,
+                          fontSize: 14,
                           color: M.ink4,
                           marginBottom: 8,
                         }}
@@ -20971,7 +20844,7 @@ export function CompletionPanel({
                       <div
                         style={{
                           fontFamily: font,
-                          fontSize: 12,
+                          fontSize: 14,
                           color: M.ink3,
                           marginTop: 6,
                         }}
@@ -21104,7 +20977,7 @@ export function CompletionPanel({
                 marks={promiseMarks}
                 onChange={setPromiseMarks}
                 disabled={generating || submitting}
-                tokens={{ ink: M.ink, muted: M.ink3, border: M.hairline, card: M.card, onInk: M.actionFg, font }}
+                tokens={{ ink: M.ink, muted: M.ink3, border: M.hairline, card: M.card, onInk: M.selectedFg, selectedBg: M.selectedBg, selectedFg: M.selectedFg, selectedBorder: M.selectedBorder, font }}
               />
             )}
             {/* AI report — drafts customer-facing visit copy into the notes box
@@ -21148,7 +21021,7 @@ export function CompletionPanel({
                   alignItems: "center",
                   gap: 8,
                   fontSize: 14,
-                  color: "#71717A",
+                  color: M.ink3,
                   cursor: "pointer",
                   marginTop: -12,
                   marginBottom: 20,
@@ -21165,7 +21038,7 @@ export function CompletionPanel({
             )}
             {!quickComplete && <StandardWordingCard wording={standardWording} />}
             {!quickComplete && generatedReportCleared && (
-              <div style={{ fontSize: 13, color: "#B45309", marginTop: -12, marginBottom: 16 }}>
+              <div style={{ fontSize: 14, color: M.warn, marginTop: -12, marginBottom: 16 }}>
                 Findings changed after the AI report was generated — the draft
                 was cleared. Generate again to include the updated findings.
               </div>
@@ -21222,7 +21095,7 @@ export function CompletionPanel({
                     yardMode={isMosquitoTrace}
                   />
                 )}
-                <span style={{ fontSize: 14, color: "var(--muted, #667085)", marginLeft: 10 }}>
+                <span style={{ fontSize: 14, color: M.ink3, marginLeft: 10 }}>
                   {traceOutlineMode
                     ? (isMosquitoTrace
                       ? "Auto-trace the yard — lawn and landscape beds — on the satellite photo; it renders as the treated-area outline on the customer report."
@@ -21291,8 +21164,8 @@ export function CompletionPanel({
                             width: 22,
                             height: 22,
                             borderRadius: "50%",
-                            background: M.ink,
-                            color: M.actionFg,
+                            background: M.selectedBg,
+                            color: M.selectedFg,
                             border: "none",
                             fontSize: 14,
                             lineHeight: 1,
@@ -21342,7 +21215,7 @@ export function CompletionPanel({
                       {photoAnalyzing ? "Analyzing…" : "Analyze photos with AI"}
                     </button>
                     {photoAiError && (
-                      <div style={{ fontSize: 14, color: "#C2410C", marginTop: 6 }}>
+                      <div style={{ fontSize: 14, color: M.warn, marginTop: 6 }}>
                         {photoAiError}
                       </div>
                     )}
@@ -21414,7 +21287,7 @@ export function CompletionPanel({
             )}
             {((stationEditsBlocked && !stationEditsBlockTransient)
               || (stationFeatureOn && stationRegistryNoteVisible)) && (
-              <div style={{ fontSize: 14, color: "#b45309", marginTop: 6 }}>
+              <div style={{ fontSize: 14, color: M.warn, marginTop: 6 }}>
                 {stationEditsBlocked ? (
                   <>
                     Existing {stationProgram === "trapping" ? "traps" : "stations"} couldn&apos;t
@@ -21540,11 +21413,11 @@ export function CompletionPanel({
               ) : (
                 <>
                   {" "}
-                  <input
+                  <InlineSearchInput
                     type="text"
                     value={productSearch}
                     onChange={(e) => setProductSearch(e.target.value)}
-                    placeholder="Search products…"
+                    aria-label="Search products"
                     style={mInput}
                   />
                   {productSearch && filteredProducts.length > 0 && (
@@ -21617,7 +21490,7 @@ export function CompletionPanel({
                       >
                         {sp.displayName || sp.name}
                       </span>{" "}
-                      <span style={{ fontSize: 12, fontWeight: 500, color: M.ink3 }}>
+                      <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                         {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                       </span>{" "}
                       <input
@@ -21630,7 +21503,7 @@ export function CompletionPanel({
                         style={{
                           ...mInput,
                           width: 84,
-                          height: 40,
+                          height: 44,
                           padding: "0 12px",
                         }}
                       />{" "}
@@ -21646,7 +21519,7 @@ export function CompletionPanel({
                         style={{
                           ...mInput,
                           width: 78,
-                          height: 40,
+                          height: 44,
                           padding: "0 12px",
                         }}
                       >
@@ -21667,7 +21540,7 @@ export function CompletionPanel({
                       </select>{" "}
                       {isPerGallonUnit(sp.rateUnit) ? (
                         <>
-                          <span style={{ fontSize: 12, fontWeight: 500, color: M.ink3 }}>
+                          <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                             Gallons mixed
                           </span>{" "}
                           <input
@@ -21677,11 +21550,11 @@ export function CompletionPanel({
                             onChange={(e) =>
                               updateProduct(productRowId(sp), "carrierGallons", e.target.value)
                             }
-                            style={{ ...mInput, width: 84, height: 40, padding: "0 12px" }}
+                            style={{ ...mInput, width: 84, height: 44, padding: "0 12px" }}
                           />{" "}
                         </>
                       ) : null}
-                      <span style={{ fontSize: 12, fontWeight: 500, color: M.ink3 }}>
+                      <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                         Total used
                       </span>{" "}
                       <input
@@ -21751,7 +21624,7 @@ export function CompletionPanel({
                             <span
                               style={{
                                 width: "100%",
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: M.ink3,
                               }}
@@ -22006,10 +21879,10 @@ export function CompletionPanel({
                           minWidth: 44,
                           height: 44,
                           borderRadius: 12,
-                          background: selected ? M.ink : M.card,
-                          color: selected ? M.actionFg : M.ink,
+                          background: selected ? M.selectedBg : M.card,
+                          color: selected ? M.selectedFg : M.ink,
                           border: `1px solid ${
-                            selected ? M.ink : M.hairline
+                            selected ? M.selectedBorder : M.hairline
                           }`,
                           fontFamily: font,
                           fontSize: 16,
@@ -22027,8 +21900,8 @@ export function CompletionPanel({
                 <div
                   style={{
                     marginTop: 6,
-                    fontSize: 12,
-                    color: M.muted,
+                    fontSize: 14,
+                    color: M.ink3,
                     fontFamily: font,
                     textAlign: "center",
                   }}
@@ -22050,12 +21923,12 @@ export function CompletionPanel({
                   style={{
                     padding: "12px 16px",
                     marginBottom: 8,
-                    background: "#FFF7ED",
-                    border: "1px solid #FDBA74",
+                    background: M.warnBg,
+                    border: `1px solid ${M.warn}`,
                     borderRadius: 12,
                     fontFamily: font,
                     fontSize: 14,
-                    color: "#9A3412",
+                    color: M.warn,
                   }}
                 >
                   {payerBanner}
@@ -22092,7 +21965,7 @@ export function CompletionPanel({
                     <span
                       style={{
                         display: "block",
-                        fontSize: 12,
+                        fontSize: 14,
                         color: M.ink3,
                         marginTop: 2,
                       }}
@@ -22434,7 +22307,8 @@ export function CompletionPanel({
                       : "Send completion SMS to customer"}
                 </span>{" "}
               </label>{" "}
-              {willInvoice && effectiveSendSms && !oneTimeRecapOnly && !payerBanner && (
+              <SkipCardChargeSlot {...skipCard.slotProps} noticeStyle={{ fontFamily: font, fontSize: 14, color: M.ink3, margin: "0 0 8px 4px" }} blockStyle={{ margin: "0 0 8px" }} />
+              {skipCard.showPayLinkToggle(willInvoice, effectiveSendSms) && (
                 <label
                   style={{
                     display: "flex",
@@ -22465,7 +22339,7 @@ export function CompletionPanel({
                     <span
                       style={{
                         display: "block",
-                        fontSize: 12,
+                        fontSize: 14,
                         color: M.ink3,
                         marginTop: 2,
                       }}
@@ -22541,7 +22415,7 @@ export function CompletionPanel({
                 <div
                   style={{
                     fontFamily: font,
-                    fontSize: 13,
+                    fontSize: 14,
                     color: M.ink3,
                     marginTop: 2,
                   }}
@@ -22554,12 +22428,11 @@ export function CompletionPanel({
                     onClick={() => setShowNextVisitNote(true)}
                     style={{
                       ...tertiaryPill,
-                      height: 36,
                       padding: "0 14px",
                       marginTop: 10,
                       width: "auto",
                       border: `1px solid ${M.hairline}`,
-                      fontSize: 12,
+                      fontSize: 14,
                     }}
                   >
                     Needs adjustment?
@@ -22651,7 +22524,7 @@ export function CompletionPanel({
   const inputStyle = CP_DESKTOP_INPUT;
   return createPortal(
     <>
-      {" "}
+      {dialog}
       <div
         onClick={(event) => { event.stopPropagation(); onClose(false); }}
         style={{
@@ -22663,6 +22536,7 @@ export function CompletionPanel({
       />{" "}
       <div
         role="dialog"
+          className={panelPortalClass}
           ref={panelRef}
           tabIndex={-1}
           onClick={(event) => event.stopPropagation()}
@@ -22705,7 +22579,7 @@ export function CompletionPanel({
               minWidth: 360,
               maxWidth: 640,
               boxSizing: "border-box",
-              background: D.bg + "ee",
+              background: D.overlayBg,
               display: "flex",
               flexDirection: "column",
               // Scrollable, with margin-auto centering on the inner wrapper —
@@ -22770,7 +22644,7 @@ export function CompletionPanel({
                   style={{
                     fontSize: 14,
                     color: D.amber,
-                    background: D.amber + "14",
+                    background: D.warnBg,
                     border: `1px solid ${D.amber}`,
                     borderRadius: 8,
                     padding: "10px 12px",
@@ -22822,7 +22696,7 @@ export function CompletionPanel({
                       ...btnBase,
                       width: "100%",
                       background: D.teal,
-                      color: "#fff",
+                      color: D.selectedFg,
                       fontSize: 14,
                     }}
                   >
@@ -22854,61 +22728,13 @@ export function CompletionPanel({
         {/* Header */}
         <div
           style={{
-            padding: "20px 24px",
+            padding: isAdminV2 ? "14px 24px" : "20px 24px",
             borderBottom: `1px solid ${D.border}`,
             flexShrink: 0,
           }}
         >
-          {" "}
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              marginBottom: 8,
-            }}
-          >
-            {" "}
-            <div
-              id={`completion-panel-title-${service.id}`}
-              style={{ fontSize: 18, fontWeight: 500, color: D.heading }}
-            >
-              {onPrepared ? "Service form" : "Complete Service"}
-            </div>{" "}
-            <button
-              type="button"
-              aria-label="Close complete service"
-              onClick={(event) => { event.stopPropagation(); onClose(false); }}
-              style={{
-                background: "none",
-                border: "none",
-                color: D.muted,
-                fontSize: 24,
-                cursor: "pointer",
-                padding: 4,
-              }}
-            >
-              &times;
-            </button>{" "}
-          </div>{" "}
-          {(service.customerId || service.customer_id) ? (
-            <a
-              href={`/admin/customers?customerId=${encodeURIComponent(service.customerId || service.customer_id)}`}
-              style={{ display: "block", fontSize: 14, color: D.text, fontWeight: 500, textDecoration: "underline", cursor: "pointer" }}
-            >
-              {service.customerName}
-            </a>
-          ) : (
-            <div style={{ fontSize: 14, color: D.text, fontWeight: 500 }}>
-              {service.customerName}
-            </div>
-          )}{" "}
-          <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
-            {service.address}
-          </div>{" "}
-          <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
-            {service.serviceType}
-          </div>
+          <DesktopCompletionHeading service={service} admin={isAdminV2} onPrepared={onPrepared}
+            onViewDetails={onViewDetails} onClose={onClose} />
           {/* Service duration — prominent display */}
           {onSiteTime && (
             <div
@@ -22916,8 +22742,8 @@ export function CompletionPanel({
                 marginTop: 10,
                 padding: "10px 16px",
                 borderRadius: 10,
-                background: D.teal + "18",
-                border: `1px solid ${D.teal}44`,
+                background: D.accentBg,
+                border: `1px solid ${D.accentBorder}`,
                 display: "flex",
                 alignItems: "center",
                 gap: 10,
@@ -22958,8 +22784,8 @@ export function CompletionPanel({
           <div
             style={{
               padding: "10px 24px",
-              background: D.green + "18",
-              borderBottom: `1px solid ${D.green}44`,
+              background: D.accentBg,
+              borderBottom: `1px solid ${D.accentBorder}`,
               fontSize: 13,
               color: D.green,
               fontWeight: 500,
@@ -22971,7 +22797,8 @@ export function CompletionPanel({
           </div>
         )}
         {/* Body */}
-        <div style={{ flex: 1, padding: 24, overflowY: "auto" }}>
+        <div style={{ flex: 1, minHeight: 0, padding: 24, overflowY: "auto" }}>
+          {adminContact}
           <CompletionPricingCard service={service} adminFetch={adminFetch}
               onReviewChange={setCompletionPricing} reloadKey={pricingReloadKey}
               allowDiscounts={visitOutcome === "completed" && !backfillCloseout}
@@ -23012,7 +22839,7 @@ export function CompletionPanel({
                     height: 36,
                     padding: "0 14px",
                     background: D.teal,
-                    color: "#fff",
+                    color: D.selectedFg,
                   }}
                 >
                   Restore
@@ -23151,7 +22978,7 @@ export function CompletionPanel({
                     ink: D.heading,
                     muted: D.muted,
                     err: D.red,
-                    errBg: D.red + "12",
+                    errBg: D.errBg,
                   }}
                 />
               </div>
@@ -23163,7 +22990,7 @@ export function CompletionPanel({
                       <div
                         key={sub.id || `${sub.originalProductId}-${sub.substituteProductId}`}
                         style={{
-                          background: D.green + "12",
+                          background: D.accentBg,
                           border: `1px solid ${D.green}`,
                           borderRadius: 10,
                           padding: 10,
@@ -23190,7 +23017,7 @@ export function CompletionPanel({
                             padding: "0 10px",
                             borderRadius: 8,
                             border: `1px solid ${selected ? D.green : D.border}`,
-                            background: selected ? D.green + "18" : D.card,
+                            background: selected ? D.accentBg : D.card,
                             color: selected ? D.green : D.text,
                             fontSize: 12,
                             fontWeight: 500,
@@ -23311,26 +23138,11 @@ export function CompletionPanel({
                     ? "Transcribing…"
                     : dictation.listening ? "Stop dictation" : "Dictate notes"
                 }
-                style={{
-                  position: "absolute",
-                  bottom: 12,
-                  right: 10,
-                  width: 44,
-                  height: 44,
-                  borderRadius: "50%",
-                  border: `1px solid ${dictation.listening ? D.red : D.border}`,
-                  background: dictation.listening ? D.red : D.card,
-                  color: dictation.listening ? D.white : D.text,
-                  fontSize: 16,
-                  lineHeight: 1,
-                  cursor: generating ? "not-allowed" : "pointer",
-                  opacity: generating ? 0.5 : 1,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
+                aria-pressed={dictation.listening}
+                className="ui-mic"
+                style={{ position: "absolute", bottom: 12, right: 10 }}
               >
-                {dictation.listening ? <MicOff size={16} strokeWidth={2.2} /> : <Mic size={16} strokeWidth={2.2} />}
+                <MicGlyph />
               </button>
             )}
           </div>
@@ -23633,7 +23445,7 @@ export function CompletionPanel({
               onChange={setPromiseMarks}
               disabled={generating || submitting}
               compact
-              tokens={{ ink: D.text, muted: D.muted, border: D.border, card: D.card, onInk: D.white }}
+              tokens={{ ink: D.text, muted: D.muted, border: D.border, card: D.card, onInk: D.selectedFg, selectedBg: D.teal, selectedFg: D.selectedFg, selectedBorder: D.teal }}
             />
           )}
           {/* AI Service Report — drafts customer-facing visit copy into the
@@ -23729,7 +23541,7 @@ export function CompletionPanel({
                   ...btnBase,
                   background: "transparent",
                   color: D.teal,
-                  border: `1px solid ${D.teal}44`,
+                  border: `1px solid ${D.accentBorder}`,
                   height: 40,
                   fontSize: 13,
                   opacity: servicePhotos.length >= maxCompletionPhotos || generating ? 0.5 : 1,
@@ -24035,7 +23847,7 @@ export function CompletionPanel({
                       fontSize: 12,
                       fontWeight: 500,
                       cursor: "pointer",
-                      background: isSelected ? D.teal + "22" : D.card,
+                      background: isSelected ? D.accentBg : D.card,
                       color: isSelected ? D.teal : D.text,
                       border: `1px solid ${isSelected ? D.teal : D.border}`,
                     }}
@@ -24049,11 +23861,11 @@ export function CompletionPanel({
           ) : (
             <>
               {" "}
-              <input
+              <InlineSearchInput
                 type="text"
                 value={productSearch}
                 onChange={(e) => setProductSearch(e.target.value)}
-                placeholder="Search products..."
+                aria-label="Search products"
                 style={inputStyle}
               />
               {productSearch && filteredProducts.length > 0 && (
@@ -24255,7 +24067,7 @@ export function CompletionPanel({
                                 fontSize: 12,
                                 fontWeight: 500,
                                 cursor: "pointer",
-                                background: selected ? D.teal + "22" : D.card,
+                                background: selected ? D.accentBg : D.card,
                                 color: selected ? D.teal : D.muted,
                                 border: `1px solid ${selected ? D.teal : D.border}`,
                                 transition: "all 0.15s",
@@ -24477,7 +24289,7 @@ export function CompletionPanel({
                         minWidth: 44,
                         height: 40,
                         borderRadius: 10,
-                        background: selected ? D.teal + "18" : D.card,
+                        background: selected ? D.accentBg : D.card,
                         color: selected ? D.teal : D.text,
                         border: `1px solid ${selected ? D.teal : D.border}`,
                         fontSize: 14,
@@ -24769,7 +24581,8 @@ export function CompletionPanel({
                   : "Send completion SMS to customer"}
             </span>{" "}
           </label>{" "}
-          {willInvoice && effectiveSendSms && !oneTimeRecapOnly && !payerBanner && (
+          <SkipCardChargeSlot {...skipCard.slotProps} noticeStyle={{ fontSize: 14, color: D.muted, margin: "4px 0 8px" }} blockStyle={{ margin: "8px 0" }} />
+          {skipCard.showPayLinkToggle(willInvoice, effectiveSendSms) && (
             <label style={{ ...checkboxRow, marginLeft: 24 }}>
               {" "}
               <input
@@ -24909,9 +24722,13 @@ export function CompletionPanel({
               width: "100%",
               // Ink action pill like the mobile COMPLETE button (owner
               // 2026-08-27); green stays for the saved-state overlay.
-              background: D.teal,
-              color: "#fff",
-              borderRadius: 999,
+              background: D.ctaBg,
+              color: D.ctaFg,
+              border: `1px solid ${D.ctaBorder}`,
+              borderRadius: "var(--cp-btn-radius, 999px)",
+              fontWeight: "var(--cp-btn-weight, 500)",
+              textTransform: "var(--cp-btn-transform, uppercase)",
+              letterSpacing: "var(--cp-btn-tracking, 0.3px)",
               fontSize: 14,
               height: 52,
               opacity:
@@ -25679,7 +25496,7 @@ function TechTipPicker({
       ? "Tips unavailable"
       : full
         ? `${TECH_TIP_MAX} of ${TECH_TIP_MAX} — remove one to add another`
-        : "Search tips…";
+        : undefined;
 
   return (
     <div
@@ -25692,7 +25509,7 @@ function TechTipPicker({
       {yardLine && (
         <div style={{ fontFamily: theme.font, fontSize: 14, color: theme.mutedText, marginBottom: 8 }}>{yardLine}</div>
       )}
-      <input
+      <InlineSearchInput
         type="text"
         role="combobox"
         aria-label="Search tips"

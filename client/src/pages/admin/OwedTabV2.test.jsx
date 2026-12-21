@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OwedTabV2, { dueLabel, whoLabel } from "./OwedTabV2";
 
@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-09-05T15:00:00Z"));
   calls = [];
-  cards.summary = null;
+  Object.assign(cards, { summary: null, proposals: 0, refreshKey: null });
   localStorage.setItem("waves_admin_token", "t");
   vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
     calls.push({ url: String(url), method: options.method || "GET", body: options.body ? JSON.parse(options.body) : null });
@@ -52,10 +52,14 @@ afterEach(() => {
 // Follow-through has its own browser workflow; these tests isolate the legacy
 // ledger. The stub reports whatever summary a test hands it (null = the card
 // feed never loaded, which is also what a failed card request reports).
-const cards = vi.hoisted(() => ({ summary: null }));
+const cards = vi.hoisted(() => ({ summary: null, proposals: 0, refreshKey: null }));
 vi.mock("../../components/admin/AdminFollowThroughCards", async () => {
   const { useEffect } = await import("react");
-  return { default: ({ onSummary }) => { useEffect(() => { if (cards.summary) onSummary?.(cards.summary); }, [onSummary]); return null; } };
+  return { default: ({ onSummary, onProposalCount, refreshKey }) => {
+    cards.refreshKey = refreshKey;
+    useEffect(() => { if (cards.summary) onSummary?.(cards.summary); onProposalCount?.(cards.proposals); return () => onProposalCount?.(0); }, [onSummary, onProposalCount]);
+    return null;
+  } };
 });
 
 describe("OwedTabV2", () => {
@@ -68,21 +72,12 @@ describe("OwedTabV2", () => {
       return { ok: true, status: 200, json: async () => ({ commitments: [], overdue_implicit_days: 3 }) };
     });
     render(<OwedTabV2 />);
-    fireEvent.change(screen.getByLabelText("Whose promises"), { target: { value: "customer" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Customer agreed" }));
     await waitFor(() => expect(screen.getByText(/Nothing owed/)).toBeInTheDocument());
     releaseFirst();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByText("Send the caller an estimate")).not.toBeInTheDocument();
     expect(screen.getByText(/Nothing owed/)).toBeInTheDocument();
-  });
-
-  it.each([true, false])("explains the server's active callback deadline policy (cards enabled: %s)", async (enabled) => {
-    globalThis.fetch.mockResolvedValue({ ok: true, status: 200, json: async () => ({
-      commitments: rows(), overdue_implicit_days: 3, callbacks_enabled: enabled,
-    }) });
-    render(<OwedTabV2 />);
-    await waitFor(() => expect(screen.getByText(enabled ? /a callback after four staffed hours/ : /a callback after the day of the call/)).toBeInTheDocument());
-    expect(screen.queryByText(enabled ? /a callback after the day of the call/ : /a callback after four staffed hours/)).not.toBeInTheDocument();
   });
 
   it("lists open promises overdue-first with who, source, and the possibly-kept hint", async () => {
@@ -106,7 +101,7 @@ describe("OwedTabV2", () => {
     globalThis.fetch.mockImplementation(async (url) => (isAutoClosed(url) ? AUTO_CLOSED_EMPTY
       : { ok: true, status: 200, json: async () => ({ commitments: customerRows, overdue_implicit_days: 3 }) }));
     render(<OwedTabV2 />);
-    fireEvent.change(screen.getByLabelText("Whose promises"), { target: { value: "customer" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Customer agreed" }));
     await waitFor(() => expect(screen.getByText("Customer will text photos")).toBeInTheDocument());
     expect(screen.getByText(/1 open$/)).toBeInTheDocument();
     expect(screen.queryByText(/overdue/i)).not.toBeInTheDocument();
@@ -186,7 +181,7 @@ describe("OwedTabV2", () => {
 
     render(<OwedTabV2 />);
     await screen.findByText("Send the caller an estimate");
-    fireEvent.change(screen.getByLabelText("Whose promises"), { target: { value: "customer" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Customer agreed" }));
     await waitFor(() => expect(resolvePendingRead).toBeTypeOf("function"));
 
     fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
@@ -238,13 +233,13 @@ describe("OwedTabV2", () => {
     await act(async () => window.dispatchEvent(new Event("focus")));
     expect(await screen.findByText("Synthetic read failure")).toBeInTheDocument();
     expect(screen.getByText("Synthetic action failure")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
 
     failRead = false;
     await act(async () => window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(screen.queryByText("Synthetic read failure")).toBeNull());
     expect(screen.getByText("Synthetic action failure")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 
     failPatch = false;
     fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
@@ -266,7 +261,7 @@ describe("OwedTabV2", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, statusText: "Server Error", clone: () => ({ json: async () => ({ error: "boom" }) }) })));
     render(<OwedTabV2 />);
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("boom"));
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
   it("hides Mark done / Dismiss when the gate is off, keeps Open call", async () => {
@@ -275,7 +270,19 @@ describe("OwedTabV2", () => {
     await waitFor(() => expect(screen.getByText("Send the caller an estimate")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Mark done" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Open call" })).toHaveLength(2);
-    expect(screen.getByText(/GATE_CALL_COMMITMENTS is on/)).toBeInTheDocument();
+    expect(screen.getByText("Promise tracking is off. Rows already on record stay here.")).toBeInTheDocument();
+  });
+
+  it("asks before a promise is dismissed", async () => {
+    render(<OwedTabV2 />);
+    await screen.findByText("Send the caller an estimate");
+    const dismissed = () => globalThis.fetch.mock.calls.filter(([, options]) => String(options?.body).includes('"dismiss"'));
+    fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("Dismiss “Send the caller an estimate”?");
+    expect(dismissed()).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(dismissed()).toHaveLength(1));
   });
 
   it("lists what the portal closed on its own with the stored proof, and Reopen sends the reopen action at the row's version", async () => {
@@ -300,6 +307,18 @@ describe("OwedTabV2", () => {
     expect(patch.body).toEqual({ action: "reopen", expected_at: "2026-09-04T15:00:00.123Z" });
     // The action reloads both lists.
     await waitFor(() => expect(calls.filter((c) => c.url.includes("/commitments/auto-closed"))).toHaveLength(2));
+    // The callback cards own a reopened callback: they read again at once, not at their next poll.
+    expect(cards.refreshKey).toBe(1);
+  });
+  it("does not say nothing is owed while a visit change waits above the list", async () => {
+    Object.assign(cards, { summary: { enabled: true, open: 0, overdue: 0, hasMore: false }, proposals: 1 });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ commitments: [] }) })));
+    render(<OwedTabV2 />);
+    await screen.findByText("0 open");
+    expect(screen.queryByText(/Nothing owed/)).not.toBeInTheDocument();
+    // The customer's own promises have no visit changes above them.
+    fireEvent.click(screen.getByRole("tab", { name: "Customer agreed" }));
+    expect(await screen.findByText(/Nothing owed/)).toBeInTheDocument();
   });
 
   it("describes a close a model judged from a person's text or call back, with the quote it rested on", async () => {
@@ -388,7 +407,7 @@ describe("OwedTabV2", () => {
     autoClosedRows = [{ id: "k1", kind: "send_estimate", party: "waves", status: "fulfilled", updated_at: "2026-09-04T15:00:00.123Z", fulfillment: { kind: "estimate_sent", strength: "association", matched_at: "2026-09-03T12:45:00Z" } }];
     render(<OwedTabV2 />);
     await screen.findByText(/Closed automatically/);
-    fireEvent.change(screen.getByLabelText("Whose promises"), { target: { value: "customer" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Customer agreed" }));
     await waitFor(() => expect(screen.queryByText(/Closed automatically/)).not.toBeInTheDocument());
   });
 
@@ -412,7 +431,7 @@ describe("OwedTabV2", () => {
     expect(dueLabel({ overdue: true, due_at: null, source: "human", created_at: "2026-09-01T15:00:00Z", call_started_at: "2026-07-01T15:00:00Z" }, now).text).toMatch(/open since Sep 1/);
     expect(dueLabel({ overdue: true, due_at: null, source: "ai", created_at: "2026-09-01T15:00:00Z", call_started_at: "2026-07-01T15:00:00Z" }, now).text).toMatch(/open since Jul 1/);
     expect(whoLabel({ customer_first_name: "A", customer_last_name: "B" })).toBe("A B");
-    expect(whoLabel({ direction: "outbound", to_phone: "+15555550101", from_phone: "+15555550100" })).toBe("+15555550101");
+    expect(whoLabel({ direction: "outbound", to_phone: "+15555550101", from_phone: "+15555550100" })).toBe("(555) 555-0101");
   });
 });
 
@@ -512,7 +531,7 @@ it("keeps the rendered expanded queue when three walks never stabilize", async (
   expect(screen.getByText(first.description)).toBeInTheDocument();
   expect(screen.getByText(second.description)).toBeInTheDocument();
   unstable = false;
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(requestNumber).toBe(12));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByText(first.description)).toBeInTheDocument();

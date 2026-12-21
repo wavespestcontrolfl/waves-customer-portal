@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Link, MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
@@ -20,11 +23,17 @@ const inbound = (id, body, phone = "+19415550100") => ({
   id, from: phone, to: line, direction: "inbound", body, isRead: true,
   createdAt: "2024-07-01T12:00:00Z",
 });
-let messages, failLog, failStats, hasMore, loadLog;
+let messages, failLog, hasMore, loadLog;
 const attachment = { url: "https://example.invalid/gate.png", key: "fixture/gate", fileName: "gate.png", size: 4, mimeType: "image/png", attachmentToken: "fixture-token" };
 const response = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const tick = async (ms = 350) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const logRequests = () => fetch.mock.calls.filter(([url]) => String(url).includes("/communications/log?"));
+const PILES = { all: "All", unanswered: "Unanswered", unread: "Unread", unknown: "Unknown", spam: "Spam", log: "Log" };
+const pileTab = (name) => screen.getByRole("tab", { name: PILES[name] });
+const pile = async (name) => { fireEvent.click(pileTab(name)); await tick(); };
+const searchBox = () => screen.getByRole("searchbox", { name: "Search texts by name, phone, or message" });
+const chatIsOpen = () => Boolean(screen.queryByRole("button", { name: "Back" }));
+const markAll = () => screen.queryByRole("button", { name: "Mark all read" });
 const setup = (route = "/") => render(<SmsTab active />, { wrapper: ({ children }) => <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter> });
 const setupWithOwner = (id, props = {}) => render(<MemoryRouter><Routes><Route element={<Outlet context={{ user: { id, role: "admin" } }} />}><Route path="*" element={<SmsTab active {...props} />} /></Route></Routes></MemoryRouter>);
 const savedApproval = {
@@ -46,7 +55,7 @@ beforeEach(() => {
     static revokeObjectURL = vi.fn();
   });
   messages = [inbound("a", "Please check the gate")];
-  failLog = false; failStats = false; hasMore = false; loadLog = null;
+  failLog = false; hasMore = false; loadLog = null;
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const parsed = new URL(String(url), "http://localhost");
     if (parsed.pathname.endsWith("/log")) {
@@ -54,7 +63,6 @@ beforeEach(() => {
       return failLog ? response({ error: "Unavailable" }, 503) : response({ messages, hasMore, page: Number(parsed.searchParams.get("page")) });
     }
     if (parsed.pathname.endsWith("/blocked-numbers")) return response({ numbers: [] });
-    if (parsed.pathname.endsWith("/stats")) return failStats ? response({ error: "Unavailable" }, 503) : response({});
     if (parsed.pathname.endsWith("/attach")) return response({ attachments: [attachment] });
     if (parsed.pathname.endsWith("/sms")) return response({ sent: true, providerMessageId: "SMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
     if (parsed.pathname.endsWith("/drafts/approval-a")) return response({ id: "approval-a", draftResponse: "Original reply", recipientPhone: "+19415550100", customerPhone: "+19415550100", customerId: "customer-a", resolvedFromNumber: "+19415550199" });
@@ -100,35 +108,22 @@ it("pauses polling while hidden or on another channel and refreshes on return", 
   expect(logRequests()).toHaveLength(initialCalls + 2);
 });
 
-it("polls messages without repeating statistics and blocklist queries", async () => {
+it("polls messages without repeating the blocklist query", async () => {
   setup(); await tick();
   const callsTo = (path) => fetch.mock.calls.filter(([url]) => String(url).endsWith(path));
   await tick(90000);
   fireEvent(document, new Event("visibilitychange")); await tick();
   expect(logRequests()).toHaveLength(5);
-  expect(callsTo("/stats")).toHaveLength(1);
   expect(callsTo("/blocked-numbers")).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "Refresh messages" })); await tick();
-  expect(callsTo("/stats")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" })); await tick();
   expect(callsTo("/blocked-numbers")).toHaveLength(2);
-});
-
-it("keeps an active statistics filter available to clear after its refresh fails", async () => {
-  setup(); await tick();
-  fireEvent.click(screen.getByRole("button", { name: /Sent This Month/ }));
-  expect(screen.queryByText("Please check the gate")).not.toBeInTheDocument();
-  failStats = true;
-  fireEvent.click(screen.getByRole("button", { name: "Refresh messages" })); await tick();
-  expect(screen.getByRole("alert")).toHaveTextContent("Activity counts are unavailable");
-  fireEvent.click(screen.getByRole("button", { name: /Sent This Month/ }));
-  expect(screen.getByText("Please check the gate")).toBeInTheDocument();
 });
 
 it("requires a recipient before composing text, media, or a scheduled send", async () => {
   const { container } = setup(); await tick();
   expect(screen.getByRole("textbox", { name: "Text message" })).toBeDisabled();
   expect(container.querySelector('input[type="file"]')).toBeDisabled();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550100" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550100" } });
   expect(screen.getByRole("textbox", { name: "Text message" })).toBeEnabled();
   expect(container.querySelector('input[type="file"]')).toBeEnabled();
 });
@@ -139,7 +134,7 @@ it("keeps refreshed arrivals first in the log and uses the latest inbound for AI
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
   messages = [{ ...inbound("new", "The gate is now open"), createdAt: "2024-07-01T12:02:00Z" }, ...messages];
   await tick(30000);
-  fireEvent.click(screen.getByRole("button", { name: "Log View" }));
+  await pile("log");
   const latest = screen.getByText("The gate is now open");
   const older = screen.getByText("Please check the gate");
   expect(latest.compareDocumentPosition(older) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -164,7 +159,7 @@ it("does not replace a newer search with a delayed previous result", async () =>
   loadLog = (url) => url.searchParams.get("search") === "old"
     ? new Promise((resolve) => { resolveOld = resolve; })
     : response({ messages: [inbound("new", "Current search result")], page: 1 });
-  const search = screen.getByPlaceholderText("Search all SMS by name, phone, or message text…");
+  const search = searchBox();
   fireEvent.change(search, { target: { value: "old" } }); await tick();
   fireEvent.change(search, { target: { value: "new" } }); await tick();
   await act(async () => resolveOld(response({ messages: [inbound("old", "Stale result")], page: 1 })));
@@ -199,8 +194,6 @@ it("loads and paginates the server needs-response filter, then restores the ordi
     return response({ messages: [inbound("recent", "Recent ordinary message")], hasMore: false, page });
   };
   setup("/admin/communications?needsResponse=true"); await tick();
-  const filter = screen.getByRole("combobox", { name: "Filter conversations" });
-  expect(filter).toHaveValue("unanswered");
   expect(logRequests().at(-1)[0]).not.toContain("excludeHandled");
   expect(new URL(String(logRequests().at(-1)[0]), "http://localhost").searchParams.get("needsResponse")).toBe("true");
   expect(screen.getByText("Pending question 1")).toBeInTheDocument();
@@ -213,12 +206,12 @@ it("loads and paginates the server needs-response filter, then restores the ordi
   expect(screen.getByText("Pending question 2")).toBeInTheDocument();
 
   fireEvent.click(screen.getByText("Pending question 1"));
-  expect(screen.queryByRole("combobox", { name: "Filter conversations" })).not.toBeInTheDocument();
+  expect(chatIsOpen()).toBe(true);
   pendingAvailable = false;
   await tick(30000);
   expect(new URL(String(logRequests().at(-1)[0]), "http://localhost").searchParams.get("needsResponse")).toBe("true");
-  expect(screen.getByRole("combobox", { name: "Filter conversations" })).toBeInTheDocument();
-  fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "all" } }); await tick();
+  expect(chatIsOpen()).toBe(false);
+  await pile("all");
   expect(new URL(String(logRequests().at(-1)[0]), "http://localhost").searchParams.has("needsResponse")).toBe(false);
   expect(screen.getByText("Recent ordinary message")).toBeInTheDocument();
 });
@@ -230,22 +223,20 @@ it("updates the mounted inbox when badge navigation changes the route", async ()
   </MemoryRouter>);
   await tick();
   fireEvent.click(screen.getByRole("link", { name: "Pending badge" })); await tick();
-  expect(screen.getByRole("combobox", { name: "Filter conversations" })).toHaveValue("unanswered");
   expect(new URL(String(logRequests().at(-1)[0]), "http://localhost").searchParams.get("needsResponse")).toBe("true");
-  fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "all" } }); await tick();
+  await pile("all");
   expect(new URL(String(logRequests().at(-1)[0]), "http://localhost").searchParams.has("needsResponse")).toBe(false);
   fireEvent.click(screen.getByRole("link", { name: "Pending badge" })); await tick();
-  expect(screen.getByRole("combobox", { name: "Filter conversations" })).toHaveValue("unanswered");
   expect(new URL(String(logRequests().at(-1)[0]), "http://localhost").searchParams.get("needsResponse")).toBe("true");
 });
 
-it("restores the ordinary dataset when Log View hides the unanswered selector", async () => {
+it("reads every text again when staff go from Needs reply to the Log", async () => {
   loadLog = (url) => url.searchParams.get("needsResponse") === "true"
     ? response({ messages: [inbound("pending", "Pending filtered question")], page: 1 })
     : response({ messages: [inbound("ordinary", "Ordinary log message")], page: 1 });
   setup(); await tick();
-  fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
-  fireEvent.click(screen.getByRole("button", { name: "Log View" })); await tick();
+  await pile("unanswered");
+  await pile("log");
   expect(new URL(String(logRequests().at(-1)[0]), "http://localhost").searchParams.has("needsResponse")).toBe(false);
   expect(screen.getByText("Ordinary log message")).toBeInTheDocument();
 });
@@ -265,13 +256,13 @@ it("refreshes loaded unanswered pages without discarding a still-pending page-tw
     });
   };
   setup(); await tick();
-  fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
+  await pile("unanswered");
   fireEvent.click(screen.getByRole("button", { name: /Load older/ })); await tick();
   fireEvent.click(screen.getByText("Pending page 2"));
   await tick(30000);
   expect(logRequests().slice(-2).map(([url]) => new URL(String(url), "http://localhost").searchParams.get("page"))).toEqual(["1", "2"]);
   expect(screen.getAllByText("Pending page 2").length).toBeGreaterThan(0);
-  expect(screen.queryByRole("combobox", { name: "Filter conversations" })).not.toBeInTheDocument();
+  expect(chatIsOpen()).toBe(true);
 
   pageTwoFailure = true;
   await tick(30000);
@@ -281,7 +272,7 @@ it("refreshes loaded unanswered pages without discarding a still-pending page-tw
   pageTwoPending = false;
   await tick(30000);
   expect(screen.queryByText("Pending page 2")).not.toBeInTheDocument();
-  expect(screen.getByRole("combobox", { name: "Filter conversations" })).toBeInTheDocument();
+  expect(chatIsOpen()).toBe(false);
 });
 
 it("closes an answered open thread after a complete loaded-page refresh even when older pages remain", async () => {
@@ -303,15 +294,15 @@ it("closes an answered open thread after a complete loaded-page refresh even whe
     });
   };
   setup(); await tick();
-  fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
+  await pile("unanswered");
   fireEvent.click(screen.getByText("Selected pending question"));
-  expect(screen.queryByRole("combobox", { name: "Filter conversations" })).not.toBeInTheDocument();
+  expect(chatIsOpen()).toBe(true);
 
   answered = true;
   await tick(30000);
 
   expect(screen.queryByText("Selected pending question")).not.toBeInTheDocument();
-  expect(screen.getByRole("combobox", { name: "Filter conversations" })).toBeInTheDocument();
+  expect(chatIsOpen()).toBe(false);
   expect(screen.getByRole("button", { name: /Load older/ })).toBeInTheDocument();
 });
 
@@ -339,15 +330,15 @@ it("keeps an open pending thread when a newer peer pushes it beyond the loaded p
     });
   };
   setup(); await tick();
-  fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search all SMS by name, phone, or message text…"), { target: { value: "selected" } }); await tick();
+  await pile("unanswered");
+  fireEvent.change(searchBox(), { target: { value: "selected" } }); await tick();
   fireEvent.click(screen.getByText("Selected pending question"));
 
   shifted = true;
   await tick(30000);
 
   expect(screen.getAllByText("Selected pending question refreshed").length).toBeGreaterThan(0);
-  expect(screen.queryByRole("combobox", { name: "Filter conversations" })).not.toBeInTheDocument();
+  expect(chatIsOpen()).toBe(true);
   const targeted = logRequests().map(([url]) => new URL(String(url), "http://localhost"))
     .find((url) => url.searchParams.has("phone"));
   expect(targeted.searchParams.get("phone")).toBe("+19415550100");
@@ -372,14 +363,14 @@ it("keeps stale open-thread state and shows a recoverable error when peer confir
     });
   };
   setup(); await tick();
-  fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
+  await pile("unanswered");
   fireEvent.click(screen.getByText("Selected pending question"));
 
   shifted = true;
   await tick(30000);
 
   expect(screen.getAllByText("Selected pending question").length).toBeGreaterThan(0);
-  expect(screen.queryByRole("combobox", { name: "Filter conversations" })).not.toBeInTheDocument();
+  expect(chatIsOpen()).toBe(true);
   expect(screen.getByRole("alert")).toHaveTextContent("last successful load");
 });
 
@@ -396,7 +387,7 @@ it("refreshes every loaded unanswered page after a successful send", async () =>
     });
   };
   setup(); await tick();
-  fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
+  await pile("unanswered");
   fireEvent.click(screen.getByRole("button", { name: /Load older/ })); await tick();
   fireEvent.click(screen.getByText("Pending page 2"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
@@ -420,10 +411,10 @@ it("restarts an unanswered search at page one after paginating another query", a
     });
   };
   setup(); await tick();
-  fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
+  await pile("unanswered");
   fireEvent.click(screen.getByRole("button", { name: /Load older/ })); await tick();
 
-  fireEvent.change(screen.getByPlaceholderText("Search all SMS by name, phone, or message text…"), { target: { value: "gate" } });
+  fireEvent.change(searchBox(), { target: { value: "gate" } });
   await tick();
 
   const searched = logRequests()
@@ -473,7 +464,7 @@ it("does not carry a reply target into a manually changed recipient", async () =
   fireEvent.click(screen.getByText("Please check the gate"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Gate reply" } });
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550102" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550102" } });
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("");
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "New recipient reply" } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
@@ -488,7 +479,7 @@ it.each(["text", "media"])("keeps a saved %s draft's sender and reply target tog
     { ...inbound("applicant-b", "Reply on recruiting line"), to: "+19412972606", messageType: "job_applicant_reply", createdAt: "2024-07-01T12:01:00Z" },
   ];
   const { container } = setup(); await tick();
-  fireEvent.click(screen.getByRole("button", { name: "Log View" }));
+  await pile("log");
   fireEvent.click(screen.getByText("Request on original line"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
   if (content === "text") fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Keep this draft" } });
@@ -529,8 +520,8 @@ it("replies to the outstanding request on its own line after newer recruiting ac
     { ...inbound("request-a", "Need help"), messageType: "inbound", customerId: "customer-a" },
     { ...inbound("applicant-b", "Applicant reply"), to: "+19412972606", messageType: "job_applicant_reply", customerId: "customer-a", createdAt: "2024-07-01T12:01:00Z" },
   ];
-  const { container } = setup(); await tick();
-  fireEvent.change(container.querySelector("#sms-thread-filter"), { target: { value: "unanswered" } });
+  setup(); await tick();
+  await pile("unanswered");
   fireEvent.click(screen.getByText("Applicant reply"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
   expect(screen.getByRole("combobox", { name: "Send from" })).toHaveValue(line);
@@ -587,7 +578,7 @@ it("keeps a manually selected sending line when entering a new recipient", async
   const sender = screen.getByRole("combobox", { name: "Send from" });
   const chosenLine = [...sender.options].find((option) => option.value && option.value !== line).value;
   fireEvent.change(sender, { target: { value: chosenLine } });
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550108" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550108" } });
   expect(sender).toHaveValue(chosenLine);
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "New conversation" } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
@@ -635,7 +626,7 @@ it("keeps a manual profile sender override when newer history arrives", async ()
 
 it("requires an explicit sender for a new message without a saved line", async () => {
   setup(); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550101" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550101" } });
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "New conversation" } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
   expect(screen.getByText("Choose a sending number before sending this message.")).toBeInTheDocument();
@@ -727,7 +718,7 @@ it("keeps a recovered draft bound to its customer when another customer shares t
   fetch.mockImplementation(async (url, options) => String(url).includes("/admin/customers?")
     ? response({ customers: [{ id: "customer-b", first_name: "Property", last_name: "B", phone: "+19415550100" }] }) : originalFetch(url, options));
   setupWithOwner(owner); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "Property" } }); await tick();
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "Property" } }); await tick();
   fireEvent.click(screen.getByText("Property B")); await tick();
   expect(screen.getByText(/Saved draft kept with its original customer/)).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Reply for property A");
@@ -744,7 +735,7 @@ it("drops an unverifiable recovered agent selection while retaining the editable
   fetch.mockImplementation(async (url, options) => String(url).includes("/communications/agent-draft?")
     ? response({ error: "Unavailable" }, 503) : originalFetch(url, options));
   setupWithOwner(owner); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550100" } }); await tick();
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550100" } }); await tick();
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("My edited reply");
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
   const request = fetch.mock.calls.find(([url]) => String(url).endsWith("/communications/sms"));
@@ -1270,15 +1261,15 @@ it("a second Mark read sends the first one at once", async () => {
   expect(readPosts("/messages/read-all").map(([, init]) => JSON.parse(init.body).contactPhone)).toEqual(["+19415550100", "+19415550101"]);
 });
 
-it("Mark all read reads every text up to the newest loaded one, and only shows on the whole list", async () => {
+it("Mark all read reads every text up to the newest loaded one, and only shows while the whole list is loaded", async () => {
   messages = [
     { ...inbound("a", "Please check the gate"), isRead: false },
     { ...inbound("b", "Another request", "+19415550101"), isRead: false, createdAt: "2024-07-02T09:30:00Z" },
   ];
-  setup(); await tick();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "gate" } });
+  setup(); await tick(); await pile("unread");
+  fireEvent.change(searchBox(), { target: { value: "gate" } });
   expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "" } });
+  fireEvent.change(searchBox(), { target: { value: "" } });
   await tick();
 
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
@@ -1288,6 +1279,75 @@ it("Mark all read reads every text up to the newest loaded one, and only shows o
   const [[, init]] = readPosts("/messages/read-all");
   expect(JSON.parse(init.body)).toEqual({ readBefore: "2024-07-02T09:30:00Z" });
   expect(readPosts("/messages/read")).toHaveLength(0);
+});
+
+it("the Log reuses the loaded list, and tapping the open pile does not reload it", async () => {
+  messages = [inbound("a", "Please check the gate")];
+  setup(); await tick();
+  const loads = logRequests().length;
+  await pile("log"); await pile("all"); await pile("all");
+  expect(logRequests()).toHaveLength(loads);
+  await pile("unread");
+  const unreadLoads = logRequests().length;
+  expect(unreadLoads).toBeGreaterThan(loads);
+  await pile("log");
+  expect(screen.getByText("Please check the gate")).toBeInTheDocument();
+  expect(markAll()).toBeNull();
+  await pile("unread"); await pile("unread");
+  expect(logRequests()).toHaveLength(unreadLoads);
+});
+
+it("the Log filters texts by exact direction and type", async () => {
+  messages = [
+    inbound("a", "Thanks for the reminder"),
+    { ...inbound("b", "Your visit is tomorrow", "+19415550101"), from: line, to: "+19415550101", direction: "outbound", messageType: "reminder" },
+  ];
+  setup(); await tick(); await pile("log");
+  const choose = (name, value) => fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
+  choose("Type", "reminder");
+  expect(screen.getByText("Your visit is tomorrow")).toBeInTheDocument();
+  expect(screen.queryByText("Thanks for the reminder")).not.toBeInTheDocument();
+  choose("Type", "all"); choose("Direction", "inbound");
+  expect(screen.getByText("Thanks for the reminder")).toBeInTheDocument();
+  expect(screen.queryByText("Your visit is tomorrow")).not.toBeInTheDocument();
+});
+
+it("phones get no Log tab, and a window that narrows while the Log is open goes back to All", async () => {
+  const width = window.innerWidth;
+  messages = [inbound("a", "Please check the gate")];
+  setup(); await tick(); await pile("log");
+  try {
+    window.innerWidth = 390;
+    await act(async () => { window.dispatchEvent(new Event("resize")); });
+    await tick();
+    expect(screen.queryByRole("tab", { name: "Log" })).not.toBeInTheDocument();
+    expect(pileTab("all")).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("combobox", { name: "Direction" })).not.toBeInTheDocument();
+  } finally {
+    window.innerWidth = width;
+  }
+});
+
+it("the open tab says how many loaded conversations it shows", async () => {
+  messages = [{ ...inbound("a", "Please check the gate"), isRead: false }, inbound("b", "Another request", "+19415550101")];
+  setup(); await tick();
+  expect(screen.getByText("2 shown")).toBeInTheDocument();
+  await pile("unread");
+  expect(screen.getByText("1 shown")).toBeInTheDocument();
+});
+
+it("an open conversation keeps the search and Refresh, so a search that still filters new replies stays in view", async () => {
+  messages = [inbound("a", "Please check the gate")];
+  setup(); await tick();
+  fireEvent.change(searchBox(), { target: { value: "gate" } }); await tick(1000);
+  fireEvent.click(screen.getByText("Please check the gate")); await tick();
+  expect(chatIsOpen()).toBe(true);
+  expect(searchBox()).toHaveValue("gate");
+  const loads = logRequests().length;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await tick();
+  expect(logRequests().length).toBeGreaterThan(loads);
+  expect(new URL(String(logRequests().at(-1)[0]), "http://x").searchParams.get("search")).toBe("gate");
 });
 
 it("a failed list read says so and the text stays unread", async () => {
@@ -1334,30 +1394,30 @@ it("Mark all read leaves a recruiting reply's dot, as the server leaves it unrea
     { ...inbound("a", "Please check the gate"), isRead: false },
     { ...inbound("j", "I can interview Tuesday", "+19415550109"), isRead: false, messageType: "job_applicant_reply" },
   ];
-  setup(); await tick();
+  setup(); await tick(); await pile("unread");
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
   expect(screen.getAllByLabelText("Unread")).toHaveLength(1);
   await tick(5000);
   expect(screen.getAllByLabelText("Unread")).toHaveLength(1);
 });
 
-it("Mark all read stays on the whole list when the loaded rows are all read (older unread texts may not be loaded)", async () => {
-  setup(); await tick();
+it("Mark all read stays in the Unread pile when the loaded rows are all read (older unread texts may not be loaded)", async () => {
+  setup(); await tick(); await pile("unread");
   expect(screen.queryByLabelText("Unread")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Mark all read" })).toBeInTheDocument();
 });
 
 it("Mark all read waits for the whole list to load after a search is cleared, so its cutoff never comes from search results", async () => {
   messages = [{ ...inbound("a", "Please check the gate"), isRead: false }];
-  setup(); await tick();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "gate" } });
+  setup(); await tick(); await pile("unread");
+  fireEvent.change(searchBox(), { target: { value: "gate" } });
   await tick();
   let release;
   const okFetch = fetch.getMockImplementation();
   fetch.mockImplementation(async (url, init) => (String(url).includes("/communications/log?") && !String(url).includes("search=")
     ? new Promise((resolve) => { release = () => resolve(okFetch(url, init)); })
     : okFetch(url, init)));
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "" } });
+  fireEvent.change(searchBox(), { target: { value: "" } });
   await tick();
   expect(release).toBeDefined();
   expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument();
@@ -1417,7 +1477,7 @@ it("a background refresh that started before the read was confirmed does not bri
 it("a technician gets no Mark all read; its row Mark read sends the row's texts through the scoped id read", async () => {
   messages = [{ ...inbound("a", "Please check the gate"), isRead: false }];
   render(<MemoryRouter><Routes><Route element={<Outlet context={{ user: { id: "tech-1", role: "technician" } }} />}><Route path="*" element={<SmsTab active />} /></Route></Routes></MemoryRouter>);
-  await tick();
+  await tick(); await pile("unread");
   expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Mark +19415550100 read" }));
   await tick(5000);
@@ -1428,7 +1488,7 @@ it("a technician gets no Mark all read; its row Mark read sends the row's texts 
 
 it("a second Mark all read tap during the Undo window is ignored, so Undo still takes the first back", async () => {
   messages = [{ ...inbound("a", "Please check the gate"), isRead: false }];
-  setup(); await tick();
+  setup(); await tick(); await pile("unread");
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
   expect(screen.getByRole("button", { name: "Mark all read" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
@@ -1447,7 +1507,7 @@ it("Mark all read stays disabled while its write is out, so a slow write cannot 
   fetch.mockImplementation(async (url, init) => (String(url).endsWith("/messages/read-all") && init?.method === "POST"
     ? new Promise((resolve) => { answer = () => resolve(response({ success: true })); })
     : okFetch(url, init)));
-  setup(); await tick();
+  setup(); await tick(); await pile("unread");
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
   await tick(5000);
   expect(readPosts("/messages/read-all")).toHaveLength(1);
@@ -1679,7 +1739,7 @@ it.each([
   </Route></Routes></MemoryRouter>);
   await tick();
   expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
-  fireEvent.click(phoneButton("Needs reply"));
+  fireEvent.click(pileTab("unanswered"));
   expect(screen.queryByRole("link", { name: /Book visit/ })).toBeNull();
   await tick();
   expect(screen.getByText("Can I book?")).toBeInTheDocument();
@@ -1690,7 +1750,7 @@ it.each([
   link.addEventListener("click", (event) => event.preventDefault());
   fireEvent.click(link);
   await tick();
-  expect(phoneButton("Needs reply")).toHaveAttribute("aria-pressed", "true");
+  expect(pileTab("unanswered")).toHaveAttribute("aria-selected", "true");
   expect(readPosts("/messages/read")).toHaveLength(0);
 });
 
@@ -1707,8 +1767,8 @@ it("restores a filtered mobile search with fresh pages and no previous recipient
   };
   const list = showInbox(null);
   await tick();
-  fireEvent.click(phoneButton("Needs reply"));
-  fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "gate" } });
+  fireEvent.click(pileTab("unanswered"));
+  fireEvent.change(searchBox(), { target: { value: "gate" } });
   await tick();
   fireEvent.click(screen.getByRole("button", { name: /Load older conversations/ }));
   await tick();
@@ -1720,8 +1780,8 @@ it("restores a filtered mobile search with fresh pages and no previous recipient
   showInbox("communications");
   expect(screen.getByText("Updating conversations…")).toBeInTheDocument();
   await tick(0);
-  expect(phoneButton("Needs reply")).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("textbox", { name: /Search texts/ })).toHaveValue("gate");
+  expect(pileTab("unanswered")).toHaveAttribute("aria-selected", "true");
+  expect(searchBox()).toHaveValue("gate");
   expect(screen.getByText("Updated gate 2")).toBeInTheDocument();
   expect(logRequests()).toHaveLength(2);
   for (const [url] of logRequests()) {
@@ -1796,8 +1856,8 @@ it.each(["search", "filter"])("restarts a new phone reply %s if a prior Done fin
   await tick();
   fireEvent.click(phoneButton("Mark Office 1 done")); await tick();
   loadLog = () => new Promise((resolve) => { finishStale = resolve; });
-  if (change === "filter") fireEvent.click(phoneButton("Needs reply"));
-  else fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "Office 2" } });
+  if (change === "filter") fireEvent.click(pileTab("unanswered"));
+  else fireEvent.change(searchBox(), { target: { value: "Office 2" } });
   await tick();
   loadLog = () => response({ messages: [replyRow(2)], page: 1 });
   await act(async () => finishDone(response({ inboxHandledAt: "2026-12-18T14:00:00Z" })));
@@ -1892,8 +1952,8 @@ it.each(["filter", "search"])("waits for the phone reply %s before offering Done
   expect(Boolean(done())).toBe(change === "search");
   let finish;
   loadLog = () => new Promise((resolve) => { finish = resolve; });
-  if (change === "filter") fireEvent.click(phoneButton("Needs reply"));
-  else fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "Office" } });
+  if (change === "filter") fireEvent.click(pileTab("unanswered"));
+  else fireEvent.change(searchBox(), { target: { value: "Office" } });
   await tick();
   expect(screen.getByText("Question 1")).toBeVisible();
   expect(done()).toBeNull();
@@ -1922,7 +1982,7 @@ it.each(["question", "photo"])("offers Done on a confirmed %s after a past spam 
   messages = [kind === "photo" ? { ...recent, body: "", media: [{ url: "/fixture.jpg", contentType: "image/jpeg" }] } : recent, older];
   phoneInbox(); await tick();
   expect(screen.queryByRole("button", { name: "Mark Office 1 done" })).toBeNull();
-  fireEvent.click(phoneButton("Needs reply")); await tick();
+  fireEvent.click(pileTab("unanswered")); await tick();
   expect(phoneButton("Mark Office 1 done")).toBeEnabled();
   fireEvent.click(screen.getByText("Office 1")); await tick();
   expect(phoneButton("Not spam")).toBeEnabled();
@@ -1934,7 +1994,7 @@ it("offers Done for older chats in phone Needs reply from the list and reader, n
   messages = [replyRow(1, "2026-10-12T13:00:00Z")];
   phoneInbox(); await tick();
   expect(screen.queryByRole("button", { name: "Mark Office 1 done" })).toBeNull();
-  fireEvent.click(phoneButton("Needs reply")); await tick();
+  fireEvent.click(pileTab("unanswered")); await tick();
   expect(phoneButton("Mark Office 1 done")).toBeEnabled();
   fireEvent.click(screen.getByText("Question 1")); await tick();
   fireEvent.click(phoneButton("Done")); await tick();
@@ -1955,7 +2015,7 @@ it.each(["search", "history"])("rebuilds phone pages if %s moves a row without c
   };
   phoneInbox("/admin/communications?needsResponse=true#tab=sms"); await tick();
   if (kind === "search") {
-    fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "Office" } });
+    fireEvent.change(searchBox(), { target: { value: "Office" } });
     await tick();
   }
   shifted = true;
@@ -2083,33 +2143,26 @@ it("removes Done from phone Needs reply immediately and reopens for a later ques
   expect(screen.getByText("What about tomorrow?")).toBeVisible();
 });
 
-it("keeps bulk read out of phone searches and limited results, even during a reload", async () => {
+it("offers Mark all read only in the Unread pile, and never in a search or before the whole list is loaded", async () => {
   messages = [{ ...inbound("a", "Please check the gate"), isRead: false, responseNeedsResponse: true }];
   phoneInbox(); await tick();
-  const tools = phoneButton("Inbox tools");
-  const search = screen.getByRole("textbox", { name: /Search texts/ });
+  expect(phoneButton("Refresh")).toBeEnabled();
+  expect(markAll()).toBeNull();
+  await pile("unread");
+  expect(markAll()).toBeEnabled();
+  const search = searchBox();
   search.focus();
   fireEvent.change(search, { target: { value: "gate" } });
   expect(search).toHaveFocus();
+  expect(markAll()).toBeNull();
   await tick();
-  fireEvent.click(tools);
-  expect(phoneButton("Refresh messages")).toBeEnabled();
-  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
-  fireEvent.keyDown(document, { key: "Escape" });
-  expect(tools).toHaveFocus();
-  expect(tools).toHaveAttribute("aria-expanded", "false");
   fireEvent.change(search, { target: { value: "" } });
-  fireEvent.click(tools);
-  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  expect(markAll()).toBeNull();
   await tick();
-  expect(phoneButton("Mark all read")).toBeEnabled();
-  fireEvent.pointerDown(document.body);
-  expect(tools).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(phoneButton("Needs reply"));
-  await tick();
+  expect(markAll()).toBeEnabled();
+  await pile("unanswered");
   expect(logRequests().at(-1)[0]).toContain("needsResponse=true");
-  fireEvent.click(tools);
-  expect(screen.queryByRole("button", { name: "Mark all read" })).toBeNull();
+  expect(markAll()).toBeNull();
   expect(readPosts("/messages/read-all")).toHaveLength(0);
   expect(readPosts("/messages/read")).toHaveLength(0);
 });
@@ -2123,41 +2176,35 @@ it("keeps unread and waiting separate and lets staff undo a phone bulk read", as
     { ...inbound("c", "Thank you", "+19415550102"), createdAt, responseNeedsResponse: false },
   ];
   phoneInbox(); await tick();
-  expect(screen.getByText("2 shown").parentElement).toHaveTextContent("Needs reply");
-  expect(screen.getByText("Earlier & handled").parentElement).toHaveTextContent("1 shown");
+  const follows = (a, b) => screen.getByText(a).compareDocumentPosition(screen.getByText(b)) & Node.DOCUMENT_POSITION_FOLLOWING;
+  expect(screen.getByText("Needs reply (2)")).toBeVisible();
+  expect(follows("Please call", "Earlier and handled") && follows("Earlier and handled", "Thank you")).toBeTruthy();
   expect(logRequests()).toHaveLength(1);
-  fireEvent.click(phoneButton("Inbox tools"));
+  await pile("unread");
   expect(screen.getByText(/Includes older texts/)).toBeInTheDocument();
   fireEvent.click(phoneButton("Mark all read"));
-  expect(phoneButton("Inbox tools")).toHaveAttribute("aria-expanded", "false");
-  expect(screen.getByText("2 shown")).toBeVisible();
+  expect(screen.queryByText("Visit today?")).toBeNull();
+  await pile("all");
+  expect(screen.getByText("Needs reply (2)")).toBeVisible();
   expect(screen.queryByLabelText("Unread")).toBeNull();
   fireEvent.click(phoneButton("Undo"));
   await tick(5500);
   expect(readPosts("/messages/read-all")).toHaveLength(0);
   expect(screen.getByLabelText("Unread")).toBeInTheDocument();
-  fireEvent.click(phoneButton("Unread")); await tick();
-  expect(screen.getByText("1 shown")).toBeVisible();
+  await pile("unread");
   expect(screen.queryByText("Please call")).toBeNull();
   expect(screen.getByText("Visit today?")).toBeVisible();
 });
 
-it("identifies an empty phone filter, closes on selection and keeps refresh errors visible", async () => {
+it("shows an empty pile in one line and keeps the list when a refresh fails", async () => {
   phoneInbox(); await tick();
-  const more = phoneButton("More filters");
-  fireEvent.click(more);
-  fireEvent.click(phoneButton("Spam")); await tick();
-  expect(more).toHaveFocus();
-  expect(more).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByText("Spam").parentElement).toHaveTextContent("0 shown");
-  fireEvent.click(more);
-  fireEvent.click(phoneButton("Unknown")); await tick();
+  await pile("spam");
+  expect(screen.getByText("No conversations found.")).toBeVisible();
+  await pile("unknown");
   expect(screen.getByText("Please check the gate")).toBeVisible();
-  fireEvent.click(phoneButton("All")); await tick();
-  expect(more).toHaveAttribute("aria-pressed", "false");
+  await pile("all");
   failLog = true;
-  fireEvent.click(phoneButton("Inbox tools"));
-  fireEvent.click(phoneButton("Refresh messages")); await tick();
+  fireEvent.click(phoneButton("Refresh")); await tick();
   expect(screen.getByRole("alert")).toHaveTextContent("Messages could not be refreshed");
   expect(screen.getByText("Please check the gate")).toBeVisible();
 });
@@ -2213,7 +2260,7 @@ it("ignores a delayed phone detail after Back and searches full history", async 
   await tick();
   expect(screen.getByText("Short preview")).toBeVisible();
   expect(readPosts("/messages/read")).toHaveLength(0);
-  fireEvent.change(screen.getByRole("textbox", { name: /Search texts/ }), { target: { value: "Older" } });
+  fireEvent.change(searchBox(), { target: { value: "Older" } });
   await tick();
   expect(logRequests().at(-1)[0]).not.toContain("view=inbox");
   expect(screen.getByText("Older text")).toBeVisible();
@@ -2227,4 +2274,31 @@ it("upgrades both pages from a phone preview when loading older conversations", 
   expect(screen.getByText("Full first")).toBeVisible();
   expect(screen.getByText("Full second")).toBeVisible();
   expect(screen.queryByText("Short preview")).toBeNull();
+});
+
+it("gives the phone thread customer name a 44px hit target and keeps profile taps separate from thread taps", async () => {
+  messages = [{ ...inbound("a", "Short preview"), customerId: "acct-2", customerName: "Sample Contact" }];
+  phoneInbox();
+  await tick();
+
+  const nameBtn = screen.getByRole("button", { name: "Sample Contact" });
+  expect(nameBtn).toHaveAttribute("title", "Open customer profile");
+  const style = document.createElement("style");
+  style.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "staffInbox.css"), "utf8");
+  document.head.appendChild(style);
+  try {
+    expect(getComputedStyle(nameBtn).minHeight).toBe("44px");
+    expect(getComputedStyle(nameBtn).minWidth).toBe("44px");
+  } finally {
+    style.remove();
+  }
+
+  fireEvent.click(nameBtn);
+  await tick();
+  expect(document.querySelector(".staff-conversation-header")).toBeNull();
+  expect(screen.getByText("Short preview")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText("Short preview"));
+  await tick();
+  expect(document.querySelector(".staff-conversation-header")).toBeInTheDocument();
 });

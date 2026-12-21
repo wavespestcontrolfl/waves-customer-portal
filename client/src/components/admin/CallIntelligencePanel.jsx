@@ -20,7 +20,7 @@
 //   - the call sound check's notes (caller mood, talk-over, rushed, risky claim).
 import { renderWithDidYouMean } from "./DidYouMean";
 import { useEffect, useRef, useState } from "react";
-import { Badge, Button, Input, Select, cn } from "../ui";
+import { Badge, Button, Input, SearchInput, Select, cn } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { etDatetimeLocalToISO, etDatetimeLocalValue, formatETDateTime } from "../../lib/timezone";
 
@@ -160,29 +160,25 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
   const [editing, setEditing] = useState(null); // { id, description, due_at }
   const [adding, setAdding] = useState(null); // { party, kind, description, due_at }
   const [relink, setRelink] = useState(null); // { query, results }
-
+  const loadSeq = useRef(0);
   const load = async () => {
+    const seq = ++loadSeq.current;
     setState((s) => ({ ...s, status: "loading", error: null }));
-    try {
-      const body = await adminFetch(`/admin/call-recordings/calls/${encodeURIComponent(callId)}/intelligence`);
-      setState({ status: "ready", data: body.intelligence, error: null, canEdit: body.features?.commitments === true, isAdmin: body.features?.admin === true });
-    } catch (err) {
-      setState({ status: "error", data: null, error: err.message || "Could not load call intelligence." });
-    }
+    const next = await adminFetch(`/admin/call-recordings/calls/${encodeURIComponent(callId)}/intelligence`).then(
+      (body) => ({ status: "ready", data: body.intelligence, error: null, canEdit: body.features?.commitments === true, isAdmin: body.features?.admin === true }),
+      (err) => ({ status: "error", data: null, error: err.message || "Could not load call intelligence." }),
+    );
+    if (seq === loadSeq.current) setState(next);
   };
 
-  // Load once, the first time the panel is opened; `load` is stable for the
-  // life of the component (it closes over callId only).
-  useEffect(() => {
-    if (open && state.status === "idle") load();
-  }, [open, state.status]);
-  // Reload an already-loaded panel when the parent's row moved on; the
-  // first render of a key is never a reload (the idle→ready effect owns it).
+  useEffect(() => { if (open && state.status === "idle") load(); }, [open, state.status]);
+  // The parent's row moved on, so what was loaded is old. An open panel shows it until the new pass lands.
   const seenKey = useRef(refreshKey);
   useEffect(() => {
     if (seenKey.current === refreshKey) return;
     seenKey.current = refreshKey;
-    if (open && state.status === "ready") load();
+    loadSeq.current += 1;
+    setState((s) => ({ ...s, status: "idle", data: open ? s.data : null }));
   }, [refreshKey]);
 
   // Each customer search carries its sequence number; a response that is
@@ -190,16 +186,19 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
   // obsolete query (Codex r8 P2).
   const searchSeq = useRef(0);
 
+  // A recording can be adopted while its pass still waits, or be refused (409) because another pass runs.
   const act = async (label, fn) => {
     if (busy) return;
     setBusy(label);
     setNotice(null);
     try {
-      await fn();
+      const answer = await fn();
       await load();
       if (label === "adopt" || label === "relink" || label === "unlink") await onCallChanged?.();
+      if (answer?.warning || answer?.error) setNotice({ tone: "alert", text: answer.warning || answer.error });
     } catch (err) {
       setNotice({ tone: "alert", text: err.message || "That change did not save." });
+      if (err.status === 409) await Promise.all([load(), onCallChanged?.()]);
     } finally {
       setBusy(null);
     }
@@ -331,9 +330,8 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
           </div>
           {relink && (
             <div className="space-y-1.5">
-              <Input
+              <SearchInput
                 aria-label="Search customers by name or phone"
-                placeholder="Search customers by name or phone"
                 value={relink.query}
                 onChange={async (e) => {
                   const query = e.target.value;
@@ -366,7 +364,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                       setRelink(null);
                     })}
                   >
-                    {[cust.first_name, cust.last_name].filter(Boolean).join(" ") || cust.id}
+                    {[cust.firstName || cust.first_name, cust.lastName || cust.last_name].filter(Boolean).join(" ") || cust.id}
                   </Button>
                 ), { style: { flexBasis: "100%" } })}
                 {view.links.customer_id && (
@@ -396,9 +394,6 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                 </Button>
               )}
             </div>
-            {!canEdit && (
-              <div className="mt-1 text-13 md:text-12 text-ink-tertiary">Commitments are recorded and edited only while GATE_CALL_COMMITMENTS is on; rows already recorded stay visible.</div>
-            )}
             {adding && (
               <form
                 className="mt-1.5 space-y-1.5"
@@ -468,7 +463,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                           });
                         }}
                       >
-                        <Input aria-label="Edit description" value={editing.description} onChange={(e) => setEditing((s) => ({ ...s, description: e.target.value }))} />
+                        <Input aria-label="Edit description" required pattern=".*\S.*" value={editing.description} onChange={(e) => setEditing((s) => ({ ...s, description: e.target.value }))} />
                         <div className="flex flex-wrap items-center gap-1.5">
                           <Input aria-label="Edit due date" type="datetime-local" value={editing.due_at} onChange={(e) => setEditing((s) => ({ ...s, due_at: e.target.value }))} />
                           <Button size="sm" type="submit" disabled={!!busy}>Save</Button>

@@ -193,7 +193,6 @@ export default function InsertLinkSheet({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search links — try 'termite', 'pay', 'review'…"
             autoComplete="off"
             aria-label="Search links"
             className={cn(

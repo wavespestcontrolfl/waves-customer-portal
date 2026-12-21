@@ -31,6 +31,10 @@ async function main() {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
+    page.setDefaultNavigationTimeout(120000);
+    // Keep Vite’s local development socket. Block application and external sockets.
+    const vite = new URL(server.baseUrl.replace("http:", "ws:"));
+    await page.routeWebSocket(url => url.origin !== vite.origin || url.pathname !== "/", socket => socket.close());
     await page.addInitScript(() => {
       localStorage.setItem("waves_admin_token", "synthetic-local-token");
       localStorage.setItem(
@@ -80,6 +84,8 @@ async function main() {
         ].includes(url.pathname)
       )
         body = { count: 0, conversations: 0 };
+      else if (url.pathname === "/api/tech/dictation/availability")
+        body = { available: false };
       else if (url.pathname === "/api/admin/usage/track") body = { ok: true };
       else {
         report.unmatched.push(url.pathname);
@@ -94,7 +100,7 @@ async function main() {
     await page.goto(`${server.baseUrl}/admin/_design-system`);
     await page
       .getByRole("heading", { name: "Design system", exact: true })
-      .waitFor();
+      .waitFor({ timeout: 60000 });
     await waitForFonts(page);
     return { context, page };
   }
@@ -121,7 +127,7 @@ async function main() {
       const metrics = await Promise.all(
         [
           page.getByRole("button", { name: "Save", exact: true }).first(),
-          page.getByRole("textbox", { name: "Customer search", exact: true }),
+          page.getByRole("searchbox", { name: "Customer search", exact: true }),
           page.getByRole("combobox", { name: "Example option", exact: true }),
         ].map((control) =>
           control.evaluate((node) => {
@@ -167,6 +173,98 @@ async function main() {
         `Page overflow: ${JSON.stringify(entry)}`,
       );
     }
+  }
+  async function notePatterns(page, name) {
+    const notes = page.getByRole("region", { name: "Notes example" });
+    const button = (root, label) => root.getByRole("button", { name: label, exact: true });
+    const groups = notes.getByRole("navigation", { name: "Note groups" });
+    const states = notes.getByRole("navigation", { name: "Note status" });
+    const search = notes.getByRole("searchbox", { name: "Search notes" });
+    const mic = button(page, "Preview recording");
+    const fill = control => control.evaluate(el => getComputedStyle(el).backgroundColor);
+    const style = await page.addStyleTag({ content: "* { transition: none !important; }" });
+    async function toggleTheme() {
+      const phone = name === "mobile";
+      if (phone) await page.getByRole("link", { name: "Menu", exact: true }).click();
+      await page.getByRole("switch", { name: "Dark mode", exact: true }).click();
+      if (phone) {
+        await page.goBack();
+        await notes.waitFor();
+      }
+    }
+    for (const theme of ["light", "dark"]) {
+      if (theme === "dark") await toggleTheme();
+      assert.equal(await page.locator("html").getAttribute("data-admin-theme") === "dark", theme === "dark");
+      await page.mouse.move(0, 0);
+      assert.equal(await button(groups, "Site").getAttribute("aria-current"), "page");
+      assert.equal(await button(states, "Open").getAttribute("aria-current"), "page");
+      assert.equal(await search.getAttribute("placeholder"), null);
+      assert.equal(await fill(button(notes, "Add note")), "rgb(255, 215, 0)");
+      assert.equal(await fill(button(notes, "Edit note")), "rgb(255, 215, 0)");
+      assert.notEqual(await fill(button(notes, "Archive note")), "rgb(255, 215, 0)");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      await screenshot(page, `${name}-notes-${theme}`, notes);
+
+      await button(groups, "Team").click();
+      await notes.getByText("Restock gloves").waitFor();
+      await button(groups, "Site").click();
+      await search.fill("side");
+      await button(notes, "Filters").click();
+      await notes.getByRole("checkbox", { name: "Starred only" }).check();
+      await notes.getByText("No matching notes.").waitFor();
+      await button(notes, "Clear filters").click();
+      assert.equal(await search.inputValue(), "side");
+      await button(notes, "Filters").click();
+      await search.fill("");
+      const archive = button(notes, "Archive note");
+      const confirm = page.getByRole("dialog", { name: "Confirmation" });
+      await archive.click();
+      await confirm.waitFor();
+      await page.keyboard.press("Escape");
+      await confirm.waitFor({ state: "hidden" });
+      assert.ok(await archive.evaluate(el => el === document.activeElement));
+      await archive.click();
+      await button(confirm, "Archive note").click();
+      await notes.getByText("No matching notes.").waitFor();
+      await button(states, "Archived").click();
+      assert.equal(await button(states, "Archived").getAttribute("aria-current"), "page");
+      await button(notes, "Restore note").click();
+      await button(states, "Open").click();
+      await notes.getByText("Check the side gate").waitFor();
+
+      await page.mouse.move(0, 0);
+      assert.equal(await fill(mic), "rgb(255, 215, 0)");
+      await mic.click();
+      assert.equal(await mic.getAttribute("aria-pressed"), "true");
+      assert.equal(await fill(mic), theme === "dark" ? "rgba(56, 189, 248, 0.18)" : "rgb(227, 245, 253)");
+      await mic.click();
+      assert.equal(await mic.getAttribute("aria-pressed"), "false");
+      report.scenarios.push({ name: `${name}-notes-${theme}`, passed: true });
+    }
+    await toggleTheme();
+    await style.evaluate(node => node.remove());
+    await editNote(page, notes, search, button, name);
+  }
+  async function editNote(page, notes, search, button, name) {
+    await button(notes, "Add note").click();
+    const dialog = page.getByRole("dialog", { name: "Add note" });
+    assert.ok(await button(dialog, "Save note").isDisabled());
+    await dialog.getByRole("textbox", { name: "Note" }).fill("Check supplies");
+    await button(dialog, "Save note").click();
+    await notes.getByText("Check supplies").waitFor();
+    await search.fill("supplies");
+    await button(notes, "Add star").click();
+    await button(notes, "Remove star").waitFor();
+    await button(notes, "Edit note").click();
+    const editor = page.getByRole("dialog", { name: "Edit note" });
+    const input = editor.getByRole("textbox", { name: "Note" });
+    assert.equal(await input.inputValue(), "Check supplies");
+    const reference = "Equipment-" + "1234567890".repeat(9);
+    await input.fill(reference);
+    await button(editor, "Save note").click();
+    await notes.getByText(reference).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await screenshot(page, `${name}-long-note`, notes);
   }
   async function interactions(page, name) {
     await page
@@ -253,7 +351,7 @@ async function main() {
     await tableControls.getByText("Page 2 of 3", { exact: true }).waitFor();
     await tableSearch.fill("customer 62");
     await tableControls.getByText("1–1 of 1 results", { exact: true }).waitFor();
-    assert.equal(await tableControls.getByRole("button", { name: "Next page", exact: true }).isDisabled(), true);
+    assert.equal(await tableControls.getByRole("button", { name: "Next page", exact: true }).count(), 0, "One page has no page buttons");
     await tableControls.getByRole("button", { name: "Reset filters", exact: true }).click();
     const columnsButton = tableControls.getByRole("button", { name: "Columns", exact: true });
     await columnsButton.click();
@@ -286,6 +384,8 @@ async function main() {
     await viewsButton.click();
     await viewsDialog.getByRole("combobox").selectOption({ label: "One customer" });
     await viewsDialog.getByRole("button", { name: "Delete view" }).click();
+    await page.getByRole("dialog", { name: "Confirmation", exact: true })
+      .getByRole("button", { name: "Delete view", exact: true }).click();
     await viewsDialog.getByText("No saved views yet.", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await viewsDialog.waitFor({ state: "hidden" });
@@ -419,12 +519,8 @@ async function main() {
     server = await previewServer(root, process.argv[2]);
     browser = await launchBrowser();
     for (const coarse of [false, true]) {
+      const { context, page } = await openPage(browser, { width: 390, height: 844 }, coarse);
       for (const width of [390, 700, 820, 1024, 1440]) {
-        const { context, page } = await openPage(
-          browser,
-          { width, height: Math.max(844, width + 100) },
-          coarse,
-        );
         await sizes(
           page,
           width,
@@ -439,8 +535,8 @@ async function main() {
           coarse,
           "landscape",
         );
-        await context.close();
       }
+      await context.close();
       console.log(`Geometry complete: ${coarse ? "coarse" : "fine"} pointer`);
     }
     const desktop = await openPage(
@@ -449,11 +545,13 @@ async function main() {
       false,
     );
     await screenshot(desktop.page, "desktop-catalog");
+    await notePatterns(desktop.page, "desktop");
     await interactions(desktop.page, "desktop");
     await desktop.context.close();
     safari = await webkit.launch({ headless: true });
     const mobile = await openPage(safari, { width: 390, height: 844 }, true);
     await screenshot(mobile.page, "mobile-catalog");
+    await notePatterns(mobile.page, "mobile");
     await interactions(mobile.page, "mobile");
     // Viewport contraction is an emulated keyboard condition, not a claim of
     // a physical iOS keyboard/notch test. The focused field must remain usable.

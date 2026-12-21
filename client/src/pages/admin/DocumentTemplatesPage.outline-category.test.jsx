@@ -190,6 +190,8 @@ it("Preview forwards edited signerDisclosure alongside title and body for saved 
   });
 
   render(<DocumentTemplatesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Drywood Outline/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByDisplayValue("Drywood Termite Outline Title");
   fireEvent.change(screen.getByLabelText("Signer disclosure"), { target: { value: "Edited disclosure wording" } });
   fireEvent.click(screen.getAllByRole("button", { name: "Preview" })[0]);

@@ -1,3 +1,4 @@
+import { within } from '@testing-library/react';
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -470,11 +471,10 @@ it('arms beforeunload and leave guard when dirty and preserves the editor if pos
   window.dispatchEvent(unload);
   expect(unload.defaultPrevented).toBe(true);
 
-  const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
   fireEvent.click(screen.getByRole('button', { name: 'Estimates' }));
-  expect(confirmSpy).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Cancel" }));
   expect(screen.getByDisplayValue('Dirty proposal')).toBeInTheDocument();
-  confirmSpy.mockRestore();
 
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
   fireEvent.click(await screen.findByLabelText('Email'));

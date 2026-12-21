@@ -200,4 +200,51 @@ describe('TechInstantAnswers read-aloud', () => {
     });
     expect(screen.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
   });
+
+  it('routes Read aloud through native glasses bridge and resets speaking on speechFinished', async () => {
+    const posted = [];
+    window.webkit = {
+      messageHandlers: {
+        wavesAdmin: {
+          postMessage: (msg) => {
+            posted.push(msg);
+            setTimeout(() => {
+              if (msg.type === 'glassesSpeak') {
+                window.dispatchEvent(new CustomEvent('wavesadmin:glasses', {
+                  detail: { requestId: msg.requestId, status: 'ok', action: 'glassesSpeak' },
+                }));
+              }
+            }, 0);
+          },
+        },
+      },
+    };
+    const tf = vi.fn(async (path) => {
+      if (path === '/tech/answers') return { kinds: KINDS };
+      return NEXT_STOP_CARD;
+    });
+    const voiceEvents = [];
+    const onVoice = (e) => voiceEvents.push(e.detail);
+    window.addEventListener('waves:voice-command', onVoice);
+    try {
+      render(<TechInstantAnswers techFetch={tf} expanded={true} response={null} loading={false} />);
+      await screen.findByRole('button', { name: 'Close stop' });
+      fireEvent.click(screen.getByRole('button', { name: 'Close stop' }));
+      expect(voiceEvents).toEqual([{ command: 'close_stop', source: 'chip' }]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
+      await screen.findByText('Customer: Pat Sample');
+      fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }));
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+      expect(posted.some((m) => m.type === 'glassesSpeak' && m.privateOnly === true)).toBe(true);
+
+      act(() => {
+        window.dispatchEvent(new CustomEvent('wavesadmin:glasses', { detail: { event: 'speechFinished' } }));
+      });
+      expect(screen.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
+    } finally {
+      window.removeEventListener('waves:voice-command', onVoice);
+      delete window.webkit;
+    }
+  });
 });

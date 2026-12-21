@@ -41,6 +41,13 @@ const { parseHHMM } = require('./window-rules');
 const MAX_STOPS_PER_SHARED_HOUR = 2;
 const ARRIVAL_MARGIN_MIN = 15;
 const SHARED_WINDOW_MAX_WIDTH_MIN = 60;
+// Owner 2026-12-19 ('build 4mi'): single nearby-pair limit for every shared
+// arrival hour (~12-13 min road on 120d Bouncie GPS; blocks 5-18 mi cross-town pairs).
+const MAX_SHARED_PAIR_STRAIGHT_MILES = 4.0;
+// Owner 2026-12-19: automatic nightly packing allows at most 2 consecutive
+// shared hours before requiring a solo or open breather hour. (Stop times stay
+// universal 25m pest / 20m lawn per owner 2026-12-20 ruling.)
+const MAX_CONSECUTIVE_SHARED_HOURS = 2;
 const PACK_CLOSE_MIN = 18 * 60;
 const HOME_BY_SIX_MIN = 18 * 60;
 const MAX_SHARED_PERMUTATIONS = 64;
@@ -70,6 +77,72 @@ function hasUsableCoords(row) {
   const lat = Number(row.lat);
   const lng = Number(row.lng);
   return Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0;
+}
+
+/** Unrounded straight-line miles between two stops, or null when either lacks usable coordinates. */
+function sharedPairStraightMiles(stopA, stopB) {
+  if (!hasUsableCoords(stopA) || !hasUsableCoords(stopB)) return null;
+  return RouteOptimizer.haversine(Number(stopA.lat), Number(stopA.lng), Number(stopB.lat), Number(stopB.lng));
+}
+
+/** True when two stops have usable coordinates and lie within `maxMiles` straight-line miles (fail closed). */
+function sharedPairWithinDistance(stopA, stopB, maxMiles = MAX_SHARED_PAIR_STRAIGHT_MILES) {
+  if (maxMiles == null) return true;
+  const miles = sharedPairStraightMiles(stopA, stopB);
+  return miles != null && miles <= maxMiles;
+}
+
+/**
+ * Single pure shared-arrival-window verifier shared by day-replan commit
+ * (`verifyPostWriteSharedRoute`) and full-day-repack pre-check (`verifyPlannedDestRoute`).
+ */
+function verifyPlannedSharedDay({
+  stops,
+  origin,
+  departureMin = 8 * 60,
+  blockedIntervals = [],
+  returnByMin = null,
+  touchedHours = [],
+} = {}) {
+  const check = routeFitsSharedHour({
+    stops,
+    origin,
+    departureMin,
+    blockedIntervals,
+    returnByMin,
+    allowEqualHourPermutations: false,
+  });
+  if (!check.fits) return { ok: false, reason: check.reason || 'shared_route_failed', sharedHours: [] };
+  const shared = check.sharedHours || [];
+  const capBreached = shared.length > 0 && (touchedHours || []).some(
+    (h) => shared.includes(h) && exceedsConsecutiveSharedHours(shared, MAX_CONSECUTIVE_SHARED_HOURS, h),
+  );
+  if (capBreached) return { ok: false, reason: 'consecutive_shared_hours_exceeded', sharedHours: shared };
+  return { ok: true, reason: null, sharedHours: shared };
+}
+
+/**
+ * True when `sharedHours` contains a contiguous run exceeding `maxConsecutive`.
+ * When `targetHour` is provided, checks only the contiguous run containing `targetHour`
+ * so a pre-existing manual stack elsewhere on the day does not block an unrelated clean pair.
+ */
+function exceedsConsecutiveSharedHours(sharedHours, maxConsecutive = MAX_CONSECUTIVE_SHARED_HOURS, targetHour = null) {
+  if (!(maxConsecutive > 0) || !Array.isArray(sharedHours) || sharedHours.length <= maxConsecutive) return false;
+  const set = new Set(sharedHours.filter((h) => Number.isInteger(h)));
+  if (targetHour != null) {
+    if (!set.has(targetHour)) return false;
+    let run = 1;
+    for (let h = targetHour - 1; set.has(h); h -= 1) run += 1;
+    for (let h = targetHour + 1; set.has(h); h += 1) run += 1;
+    return run > maxConsecutive;
+  }
+  const sorted = [...set].sort((a, b) => a - b);
+  let run = 1;
+  for (let i = 1; i < sorted.length; i += 1) {
+    run = sorted[i] === sorted[i - 1] + 1 ? run + 1 : 1;
+    if (run > maxConsecutive) return true;
+  }
+  return false;
 }
 
 /** Booked span in minutes for a stop/row: window_end - window_start, else estimate, else 60. */
@@ -253,8 +326,21 @@ function summarizePhysicalStop(group) {
   };
 }
 
-/** Validate per-hour physical stop caps and exclusive-stop rules across a day. */
-function checkSharedHourOccupancy(physicalStops, { maxPerHour = MAX_STOPS_PER_SHARED_HOUR } = {}) {
+function allStopsWithinPairDistance(list, maxPairMiles) {
+  if (maxPairMiles == null) return true;
+  for (let i = 0; i < list.length; i += 1) {
+    for (let j = i + 1; j < list.length; j += 1) {
+      if (!sharedPairWithinDistance(list[i].lead, list[j].lead, maxPairMiles)) return false;
+    }
+  }
+  return true;
+}
+
+/** Validate per-hour physical stop caps, exclusive-stop rules, and pairwise distance across a day. */
+function checkSharedHourOccupancy(physicalStops, {
+  maxPerHour = MAX_STOPS_PER_SHARED_HOUR,
+  maxPairMiles = MAX_SHARED_PAIR_STRAIGHT_MILES,
+} = {}) {
   const byHour = new Map();
   for (const ps of physicalStops) {
     for (const h of ps.hours) {
@@ -266,7 +352,7 @@ function checkSharedHourOccupancy(physicalStops, { maxPerHour = MAX_STOPS_PER_SH
   const invalidHours = new Map();
   for (const [hour, list] of byHour.entries()) {
     if (list.length <= 1) continue;
-    const reason = hourViolationReason(list, maxPerHour);
+    const reason = hourViolationReason(list, maxPerHour, maxPairMiles);
     if (reason) invalidHours.set(hour, reason);
     else sharedHours.push(hour);
   }
@@ -278,11 +364,13 @@ function checkSharedHourOccupancy(physicalStops, { maxPerHour = MAX_STOPS_PER_SH
   return { ok: true, reason: null, hour: null, sharedHours, invalidHours };
 }
 
-function hourViolationReason(list, maxPerHour) {
+function hourViolationReason(list, maxPerHour, maxPairMiles = MAX_SHARED_PAIR_STRAIGHT_MILES) {
   if (list.length > maxPerHour) return 'shared_hour_cap_exceeded';
   if (list.some((ps) => !ps.shareable)) return 'exclusive_stop_overlap';
   const firstStart = list[0].startMin;
   if (list.some((ps) => ps.startMin !== firstStart)) return 'non_aligned_overlap';
+  if (maxPairMiles != null && list.some((ps) => !hasUsableCoords(ps.lead))) return 'missing_coordinates';
+  if (!allStopsWithinPairDistance(list, maxPairMiles)) return 'shared_pair_too_far';
   return null;
 }
 
@@ -296,14 +384,21 @@ function arrivalsKeepMargin(sim, seq, marginMin = ARRIVAL_MARGIN_MIN) {
   });
 }
 
+function physicalStopHasId(ps, idKey) {
+  return ps.rows.some((r) => String(r.id) === idKey);
+}
+
 /** Generate up to MAX_SHARED_PERMUTATIONS sequences by swapping pairs of equal-start physical stops. */
-function candidateSequences(physicalStops, allowEqualHourPermutations) {
+function candidateSequences(physicalStops, allowEqualHourPermutations, preserveExistingCandidateId = null) {
   const base = physicalStops.flatMap((ps) => ps.rows);
   if (!allowEqualHourPermutations) return [base];
+  const candKey = preserveExistingCandidateId != null ? String(preserveExistingCandidateId) : null;
   const swapIndexes = [];
   for (let i = 0; i < physicalStops.length - 1; i += 1) {
     if (physicalStops[i].startMin != null && physicalStops[i].startMin === physicalStops[i + 1].startMin) {
-      swapIndexes.push(i);
+      if (candKey == null || physicalStopHasId(physicalStops[i], candKey) || physicalStopHasId(physicalStops[i + 1], candKey)) {
+        swapIndexes.push(i);
+      }
       i += 1;
     }
   }
@@ -369,27 +464,37 @@ function orderStopsForSharedCheck(stops, candidateId = null) {
  * Certify that a technician-day's stops satisfy every Phase 1 shared-window
  * invariant under the free GPS-fitted drive clock (zero Google calls).
  */
-function routeFitsSharedHour({
-  stops,
-  origin = RouteOptimizer.HQ,
-  departureMin = 8 * 60,
-  marginMin = ARRIVAL_MARGIN_MIN,
-  maxPerHour = MAX_STOPS_PER_SHARED_HOUR,
-  blockedIntervals = [],
-  returnByMin = null,
-  allowEqualHourPermutations = false,
-  candidateId = null,
-} = {}) {
+function routeFitsSharedHour(opts) {
+  const cfg = opts || {};
+  const stops = cfg.stops;
   if (!Array.isArray(stops) || stops.length === 0) return { fits: false, reason: 'no_stops' };
   const precheck = precheckStopsForSharedRoute(stops);
   if (precheck) return { fits: false, reason: precheck };
-  const physical = collapsePhysicalStops(orderStopsForSharedCheck(stops, candidateId));
-  const occ = checkSharedHourOccupancy(physical, { maxPerHour });
+  const physical = collapsePhysicalStops(orderStopsForSharedCheck(stops, cfg.candidateId ?? null));
+  const occ = checkSharedHourOccupancy(physical, {
+    maxPerHour: cfg.maxPerHour ?? MAX_STOPS_PER_SHARED_HOUR,
+    maxPairMiles: cfg.maxPairMiles !== undefined ? cfg.maxPairMiles : MAX_SHARED_PAIR_STRAIGHT_MILES,
+  });
   if (!occ.ok) return { fits: false, reason: occ.reason, hour: occ.hour };
-  const simOpts = { origin, departureMin, marginMin, blockedIntervals, returnByMin };
+  if (cfg.maxConsecutiveSharedHours != null
+    && exceedsConsecutiveSharedHours(occ.sharedHours, cfg.maxConsecutiveSharedHours, cfg.targetHour ?? null)) {
+    return { fits: false, reason: 'consecutive_shared_hours_exceeded', hour: cfg.targetHour ?? null };
+  }
+  return pickBestSharedSequence(physical, occ.sharedHours, cfg);
+}
+
+function pickBestSharedSequence(physical, sharedHours, cfg) {
+  const simOpts = {
+    origin: cfg.origin ?? RouteOptimizer.HQ,
+    departureMin: cfg.departureMin ?? 8 * 60,
+    marginMin: cfg.marginMin ?? ARRIVAL_MARGIN_MIN,
+    blockedIntervals: cfg.blockedIntervals ?? [],
+    returnByMin: cfg.returnByMin ?? null,
+  };
   let best = null;
   let lastFail = 'arrival_margin_exceeded';
-  for (const seq of candidateSequences(physical, allowEqualHourPermutations)) {
+  const preserveCandId = cfg.preserveExistingOrder === true ? (cfg.candidateId ?? null) : null;
+  for (const seq of candidateSequences(physical, cfg.allowEqualHourPermutations === true, preserveCandId)) {
     const verdict = evaluateSharedSequence(seq, simOpts);
     if (!verdict.ok) { lastFail = verdict.reason; continue; }
     if (!best || verdict.sim.travelMin < best.sim.travelMin) best = verdict;
@@ -400,7 +505,7 @@ function routeFitsSharedHour({
     reason: null,
     sim: best.sim,
     order: best.seq.map((s) => s.id),
-    sharedHours: occ.sharedHours,
+    sharedHours,
     returnAtMin: best.sim.returnAtMin,
   };
 }
@@ -416,42 +521,60 @@ function precheckStopsForSharedRoute(stops) {
 }
 
 /**
- * Filter day-quality.js doubleBookedPairs: suppress a pair ONLY when the day's
- * route simulation proves zero lateness with ARRIVAL_MARGIN_MIN cushion AND
- * that pair's hour is a valid shared arrival window (<=2 shareable physical
- * stops, aligned on the hour). When `simulation` is null solely because an
- * unrelated `visit_id` grouped stop exists on the day (and every stop has
- * usable coordinates), run a local group-aware route simulation so an
- * unrelated afternoon group does not trigger false morning double-booking alerts.
+ * Filter day-quality.js doubleBookedPairs: suppress a pair ONLY when that
+ * pair's hour is a valid nearby shared arrival window (<=2 shareable physical
+ * stops, aligned on HH:00, <=4.0 mi straight-line). Late arrivals are reported
+ * separately so an unrelated afternoon delay never triggers false morning
+ * double-booking cards.
  */
-function resolveDayQualitySimulation(ordered, simulation, { origin, departureMin }) {
-  if (simulation) return simulation;
-  if (!origin || !Number.isFinite(departureMin)) return null;
-  if (precheckStopsForSharedRoute(ordered)) return null;
-  return simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, {
-    startMin: departureMin, origin, end: origin, reportLate: true,
-  });
-}
-
 function filterVerifiedDoubleBookedPairs({
   pairs,
   stops,
-  simulation,
-  origin = null,
-  departureMin = null,
-  marginMin = ARRIVAL_MARGIN_MIN,
   maxPerHour = MAX_STOPS_PER_SHARED_HOUR,
+  maxPairMiles = MAX_SHARED_PAIR_STRAIGHT_MILES,
 } = {}) {
   if (!Array.isArray(pairs) || pairs.length === 0) return pairs || [];
   const ordered = currentOrder(stops || []);
-  const sim = resolveDayQualitySimulation(ordered, simulation, { origin, departureMin });
-  if (!sim) return pairs;
-  if (!arrivalsKeepMargin(sim, ordered, marginMin)) return pairs;
+  // Per-hour Bad Pair check (owner 2026-12-19): valid nearby shared pairs
+  // (<=2 shareable stops, aligned, <=4.0 mi) are NOT double-bookings even when
+  // another hour on the day is overbooked or runs late (day-quality reports late
+  // arrivals separately).
   const physical = collapsePhysicalStops(ordered);
-  const occ = checkSharedHourOccupancy(physical, { maxPerHour });
+  const occ = checkSharedHourOccupancy(physical, { maxPerHour, maxPairMiles });
   const verifiedHours = new Set(occ.sharedHours);
   const stopById = new Map(ordered.map((s) => [String(s.id), s]));
   return pairs.filter((pair) => !pairIsVerifiedShared(pair, stopById, verifiedHours));
+}
+
+/**
+ * Whole-day forward route pass to flag stops projected past their 2-hour customer
+ * arrival window (`lateMinutes > 0`). Kept separate from per-hour Bad Pair checks
+ * so nearby valid pairs never trigger false double-booking alarms while real
+ * downstream lateness stays visible.
+ */
+function isSimulatableRouteStop(s) {
+  return Boolean(s && parseHHMM(s.window_start) != null && hasUsableCoords(s)
+    && s._interview !== true && s.kind !== 'interview' && !isHoldStop(s));
+}
+
+function findProjectedLateStops(stops, opts) {
+  const cfg = opts || {};
+  const ordered = currentOrder(stops || []).filter(isSimulatableRouteStop);
+  if (!ordered.length) return [];
+  const origin = cfg.origin || RouteOptimizer.HQ;
+  const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, {
+    startMin: cfg.departureMin ?? 8 * 60, origin, end: origin, reportLate: true, blockedIntervals: cfg.blockedIntervals || [],
+  });
+  if (!sim || !Array.isArray(sim.arrivals) || sim.arrivals.length !== ordered.length) return [];
+  return ordered.reduce((late, stop, i) => {
+    const range = effectiveWindowRange(stop);
+    const arr = sim.arrivals[i]?.arrivalMin;
+    const lateMinutes = range && Number.isFinite(arr) ? Math.round(arr - range.endMin) : 0;
+    if (lateMinutes > 0) {
+      late.push({ id: stop.id, customerName: stop.customer_name || null, windowStart: stop.window_start, lateMinutes });
+    }
+    return late;
+  }, []);
 }
 
 function pairIsVerifiedShared(pair, stopById, verifiedHours) {
@@ -552,8 +675,46 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
 }
 
 function attachRampIfMissing(stop, rampExtraMinutes) {
-  if (!stop || !rampExtraMinutes || stop.ramp_extra_minutes != null) return stop;
-  return { ...stop, ramp_extra_minutes: rampExtraMinutes };
+  if (stop && rampExtraMinutes && stop.ramp_extra_minutes == null) {
+    return { ...stop, ramp_extra_minutes: rampExtraMinutes };
+  }
+  return stop;
+}
+
+/**
+ * Per-hour Bad Pair verification for one clock hour on a technician's day
+ * (owner 2026-12-19). Isolates clean nearby shared hours (<=2 shareable stops,
+ * aligned on HH:00, <=4.0 mi straight-line) from unrelated overbooked or late
+ * hours elsewhere on the same day. Fails closed on missing coords or read error.
+ */
+async function verifyTechDaySharedHour(conn, {
+  dateStr,
+  techId,
+  hour,
+  maxPerHour = MAX_STOPS_PER_SHARED_HOUR,
+  maxPairMiles = MAX_SHARED_PAIR_STRAIGHT_MILES,
+  excludeStatuses = null,
+} = {}) {
+  if (!conn || !dateStr || !techId || !Number.isInteger(hour)) {
+    return { ok: false, reason: 'missing_context' };
+  }
+  try {
+    const day = await loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuses });
+    const ordered = currentOrder(day.stops || []);
+    const physical = collapsePhysicalStops(ordered);
+    const occ = checkSharedHourOccupancy(physical, { maxPerHour, maxPairMiles });
+    if (occ.invalidHours.has(hour)) {
+      return { ok: false, reason: occ.invalidHours.get(hour), hour };
+    }
+    if (!occ.sharedHours.includes(hour)) {
+      const inHour = physical.filter((ps) => ps.hours.includes(hour));
+      if (inHour.length <= 1) return { ok: true, reason: null, hour };
+      return { ok: false, reason: 'not_shared_hour', hour };
+    }
+    return { ok: true, reason: null, hour };
+  } catch {
+    return { ok: false, reason: 'verification_error', hour };
+  }
 }
 
 /**
@@ -562,36 +723,33 @@ function attachRampIfMissing(stop, rampExtraMinutes) {
  * Fails closed ({ fits: false }) on any missing coordinate, untimed stop, or
  * read error (including an unreadable shift when GATE_TECH_SHIFT_HOURS is on).
  */
-async function verifyTechDaySharedHours(conn, {
-  dateStr,
-  techId,
-  candidateStop = null,
-  candidateId = null,
-  replaceServiceId = null,
-  excludeServiceIds = [],
-  excludeStatuses = null,
-  enforceReturnBySix = false,
-  allowEqualHourPermutations = false,
-  shift = undefined,
-} = {}) {
-  if (!conn || !dateStr || !techId) return { fits: false, reason: 'missing_context' };
+async function verifyTechDaySharedHours(conn, opts) {
+  const cfg = opts || {};
+  if (!conn || !cfg.dateStr || !cfg.techId) return { fits: false, reason: 'missing_context' };
   try {
     const day = await loadTechDayForSharedCheck(conn, {
-      dateStr, techId, excludeStatuses, shift, loadShift: enforceReturnBySix,
+      dateStr: cfg.dateStr,
+      techId: cfg.techId,
+      excludeStatuses: cfg.excludeStatuses ?? null,
+      shift: cfg.shift,
+      loadShift: cfg.enforceReturnBySix === true,
     });
-    const excluded = new Set((excludeServiceIds || []).map(String));
-    if (replaceServiceId != null) excluded.add(String(replaceServiceId));
+    const excluded = new Set((cfg.excludeServiceIds || []).map(String));
+    if (cfg.replaceServiceId != null) excluded.add(String(cfg.replaceServiceId));
     const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
-    if (candidateStop) combined.push(attachRampIfMissing(candidateStop, day.rampExtraMinutes));
-    const policy = enforceReturnBySix ? packingPolicyForTech({ role: day.role, shift: day.shift }) : null;
+    if (cfg.candidateStop) combined.push(attachRampIfMissing(cfg.candidateStop, day.rampExtraMinutes));
+    const policy = cfg.enforceReturnBySix === true ? packingPolicyForTech({ role: day.role, shift: day.shift }) : null;
     return routeFitsSharedHour({
       stops: combined,
       origin: day.origin,
       departureMin: day.departureMin,
       blockedIntervals: day.blockedIntervals,
       returnByMin: policy ? policy.returnByMin : null,
-      allowEqualHourPermutations,
-      candidateId,
+      allowEqualHourPermutations: cfg.allowEqualHourPermutations === true,
+      maxPairMiles: cfg.maxPairMiles !== undefined ? cfg.maxPairMiles : MAX_SHARED_PAIR_STRAIGHT_MILES,
+      maxConsecutiveSharedHours: cfg.maxConsecutiveSharedHours ?? null,
+      targetHour: cfg.targetHour ?? null,
+      candidateId: cfg.candidateId ?? null,
     });
   } catch {
     return { fits: false, reason: 'verification_error' };
@@ -784,12 +942,18 @@ module.exports = {
   MAX_STOPS_PER_SHARED_HOUR,
   ARRIVAL_MARGIN_MIN,
   SHARED_WINDOW_MAX_WIDTH_MIN,
+  MAX_SHARED_PAIR_STRAIGHT_MILES,
+  MAX_CONSECUTIVE_SHARED_HOURS,
   PACK_CLOSE_MIN,
   HOME_BY_SIX_MIN,
   sharedArrivalWindowsMode,
   sharedArrivalWindowsLive,
   sharedArrivalWindowsShadow,
   hasUsableCoords,
+  sharedPairStraightMiles,
+  sharedPairWithinDistance,
+  verifyPlannedSharedDay,
+  exceedsConsecutiveSharedHours,
   rowSlotWidthMin,
   coveredHours,
   canShareHour,
@@ -802,8 +966,10 @@ module.exports = {
   arrivalsKeepMargin,
   routeFitsSharedHour,
   filterVerifiedDoubleBookedPairs,
+  findProjectedLateStops,
   loadTechDayForSharedCheck,
   loadServiceCoordsForSharedCheck,
+  verifyTechDaySharedHour,
   verifyTechDaySharedHours,
   verifyTechDayCoVisitSameHour,
   verifyNonOverlappingReturnCutoff,

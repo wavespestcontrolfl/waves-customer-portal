@@ -23,7 +23,7 @@ function rowsQB(rows) {
 // What pg hands back for a DATE column on the UTC server.
 const pgDate = (y, m, d) => new Date(Date.UTC(y, m - 1, d));
 const invoice = (id, amount, dueDate) => ({
-  id, total: String(amount), amount_due: String(amount), status: 'sent', due_date: dueDate,
+  id, invoice_number: `WPC-${id}`, total: String(amount), amount_due: String(amount), status: 'sent', due_date: dueDate,
   created_at: new Date('2026-06-01T12:00:00Z'), customer_id: `cust-${id}`, first_name: 'Synthetic', last_name: id,
 });
 
@@ -51,7 +51,48 @@ describe('get_outstanding_balances aging', () => {
     expect(result.aging).toEqual(expect.objectContaining({
       current: 647, days_30: 350, days_60: 129, days_90: 0, days_120: 0, days_120_plus: 996, days_90_plus: 996,
     }));
+    expect(result.top_balances.map((row) => [row.invoice_id, row.days_past_due])).toEqual([
+      ['due-today', 0], ['due-today-string', 0], ['no-due-date', 0], ['16-days', 16], ['60-days', 60], ['145-days', 145],
+    ]);
     // A bill due today is not overdue.
     expect(result.total_overdue).toBe(1475);
+    // The 60-day alert starts where the 61-90 bucket does.
+    expect(result).toEqual(expect.objectContaining({ overdue_count: 3, over_60_count: 1, over_60_amount: 996 }));
+  });
+
+  test('lists the 15 largest, or every bill for the page that shows the whole list', async () => {
+    jest.useFakeTimers({ now: new Date('2026-10-24T13:00:00Z') });
+    const bills = Array.from({ length: 17 }, (_, i) => invoice(`bill-${i + 1}`, 100 - i, pgDate(2026, 10, 23 - i)));
+    const qb = rowsQB(bills);
+    db.mockImplementation(() => qb);
+    const top = await executeDashboardTool('get_outstanding_balances', {});
+    const every = await executeDashboardTool('get_outstanding_balances', { list_all: true });
+    expect(top.top_balances.map((row) => row.invoice_id)).toEqual(bills.slice(0, 15).map((bill) => bill.id));
+    expect(every.top_balances.map((row) => [row.invoice_id, row.invoice_number, row.days_past_due])).toEqual(bills.map((bill, i) => [bill.id, bill.invoice_number, i + 1]));
+    expect(qb.select.mock.calls[0]).toContain('i.invoice_number');
+    expect(every.top_balances).toHaveLength(every.invoice_count);
+    expect({ ...every, top_balances: null }).toEqual({ ...top, top_balances: null });
+  });
+
+  test.each([
+    ['clocks go back', '2026-11-02T13:00:00Z', [2026, 9, 3]],
+    ['clocks go forward', '2026-03-09T13:00:00Z', [2026, 1, 8]],
+  ])('60 days is still 60 days across the night the %s', async (_label, now, due) => {
+    jest.useFakeTimers({ now: new Date(now) });
+    const [y, m, d] = due;
+    db.mockImplementation(() => rowsQB([
+      invoice('60-days', 10, pgDate(y, m, d)), invoice('61-days', 100, pgDate(y, m, d - 1)),
+    ]));
+    const result = await executeDashboardTool('get_outstanding_balances', {});
+    expect(result.aging).toEqual(expect.objectContaining({ days_60: 10, days_90: 100 }));
+    expect(result).toEqual(expect.objectContaining({ over_60_count: 1, over_60_amount: 100 }));
+  });
+
+  test('average days open counts from the day the invoice was made, and is empty when nothing is owed', async () => {
+    jest.useFakeTimers({ now: new Date('2026-06-21T12:00:00Z') });
+    db.mockImplementation(() => rowsQB([invoice('a', 10, pgDate(2026, 7, 1)), invoice('b', 10, null)]));
+    expect((await executeDashboardTool('get_outstanding_balances', {})).avg_days_open).toBe(20);
+    db.mockImplementation(() => rowsQB([]));
+    expect((await executeDashboardTool('get_outstanding_balances', {})).avg_days_open).toBeNull();
   });
 });

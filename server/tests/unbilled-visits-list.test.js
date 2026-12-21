@@ -85,8 +85,40 @@ describe('the list', () => {
     expect(nextStepWords(voided)).toBe('bill or mark free; invoice WPC-TEST-0001 was voided');
     expect(nextStepWords(elsewhere)).toBe('bill or mark free; it was marked billed on WPC-TEST-0002, which is no longer live');
     // owner 2026-11-06 "fix": a visit an unpaid prepay bill covers is recorded on that bill, never billed again
-    expect(nextStepWords(prepay)).toBe('prepay bill WPC-TEST-0003 covers it, so mark it billed elsewhere on that bill');
-    expect(nextStepWords(prepayNoRecord)).toBe('finish its completion first');
+    expect(nextStepWords(prepay)).toBe('mark it billed elsewhere; prepay bill WPC-TEST-0003 covers it');
+    expect(nextStepWords(prepayNoRecord)).toBe('finish its completion first; prepay bill WPC-TEST-0003 covers it');
+  });
+
+  // The page offers no draft on these visits. The next step never hides a known fact.
+  const prepayBill = { prepay_invoice_number: 'WPC-TEST-0003' };
+  const partPaid = 'part of it is already paid';
+  test.each([
+    ['a failed check for another bill', { review_reasons: ['coverage_unchecked'] }, 'check it again on the page; the check for another bill failed', 'the check for another bill failed'],
+    ['a failed check on a visit a prepay bill covers', { review_reasons: ['prepay_bill', 'coverage_unchecked'], ...prepayBill }, 'check it again on the page; prepay bill WPC-TEST-0003 covers it; the check for another bill failed', 'prepay bill WPC-TEST-0003 covers it'],
+    ['a combined invoice to review', { review_reasons: ['combined_invoice'] }, 'open the customer first; its combined invoice needs review', 'its combined invoice needs review'],
+    ['a failed check beside a combined invoice to review', { review_reasons: ['combined_invoice', 'coverage_unchecked'] }, 'check it again on the page; the check for another bill failed; its combined invoice needs review', 'the check for another bill failed'],
+    ['a part-paid visit a monthly plan may cover', { review_reasons: ['partial_prepay', 'monthly'] }, `check if a plan covers the rest, and if not, bill the rest by hand; ${partPaid}`, partPaid],
+    ['a part-paid visit with no service record', { review_reasons: ['partial_prepay'], billable: false }, `finish its completion first; ${partPaid}`, partPaid],
+    ['a visit with no service record', { billable: false }, 'finish its completion first', null],
+  ])('%s: the bell asks for a check and says what is known', (_case, over, words, fact) => {
+    const composed = composeList(listItems(pageList({ needsReview: [visit({ customer: 'Al Test', service_type: 'Pest Control', ...over })] })));
+    const alert = composeAdminAlert(composed.spec);
+    expect(alert.headline).toBe("Billing — check Al Test's unbilled visit");
+    expect(alert.why).toContain(fact ? ` has no invoice of its own; ${fact}.` : ' has no invoice; $97.00 is not billed.');
+    expect(composed.detail.split('\n')[2]).toBe(`Al Test · Pest Control · done Oct 20 · $97.00 · ${words}`);
+  });
+
+  test('a list asks to bill only when every visit in it can be billed', () => {
+    const headline = (...rows) => composeAdminAlert(composeList(listItems(pageList({
+      needsReview: rows.map((over, n) => visit({ scheduled_service_id: `ss-${n}`, ...over })),
+    }))).spec).headline;
+    const monthly = { review_reasons: ['monthly'] };
+    const onBill = { review_reasons: ['prepay_bill'], ...prepayBill };
+    expect(headline(monthly, monthly)).toBe('Billing — bill or mark free 2 unbilled visits');
+    expect(headline(monthly, { review_reasons: ['partial_prepay'] })).toBe('Billing — check 2 unbilled visits');
+    expect(headline(monthly, { review_reasons: ['partial_prepay'], billable: false })).toBe('Billing — check 2 unbilled visits');
+    expect(headline(onBill, { ...onBill, review_reasons: ['prepay_bill', 'coverage_unchecked'] })).toBe('Billing — check 2 unbilled visits');
+    expect(headline(monthly, onBill)).toBe('Billing — check 2 unbilled visits');
   });
 
   test('several visits: one rule-clean Billing bell that opens Billing recovery, the list in the detail', () => {
@@ -106,7 +138,7 @@ describe('the list', () => {
       'Oldest first:',
       'Pat Synthetic · Quarterly Pest Control Service · done Oct 2 · $97.00 · check, then bill or mark free',
       'Lee Example · Lawn Care Service · done Oct 21 · $196.00 · bill or mark free',
-      'Open Billing recovery to bill each visit or mark it free.',
+      'Open Billing recovery to do the next step of each visit.',
     ]);
   });
 
@@ -149,8 +181,8 @@ describe('the list', () => {
     expect(alert.headline).toBe("Billing — mark Pat Synthetic's visit billed elsewhere");
     expect(alert.why).toBe('One visit done Nov 5 has no invoice of its own; prepay bill WPC-TEST-0003 covers it.');
     expect(one.detail.split('\n').slice(2)).toEqual([
-      'Pat Synthetic · Quarterly Pest Control Service · done Nov 5 · $97.00 · prepay bill WPC-TEST-0003 covers it, so mark it billed elsewhere on that bill',
-      'Open Billing recovery to bill each visit, mark it free, or mark it billed elsewhere on its prepay bill.',
+      'Pat Synthetic · Quarterly Pest Control Service · done Nov 5 · $97.00 · mark it billed elsewhere; prepay bill WPC-TEST-0003 covers it',
+      'Open Billing recovery to do the next step of each visit.',
     ]);
 
     // every visit on a prepay bill: the count asks for the prepay records and the why names no unbilled money
@@ -160,9 +192,9 @@ describe('the list', () => {
     expect(two.headline).toBe('Billing — mark 2 visits billed on their prepay bills');
     expect(two.why).toBe('2 visits have no invoice of their own; their prepay bills cover them, and the oldest was done Nov 5.');
 
-    // a list with any visit to bill keeps the plain ask and money
+    // a list with one visit to bill asks for a check, and keeps the plain money
     const mixed = composeAdminAlert(composeList(listItems(pageList({ leaks: [visit({ scheduled_service_id: 'c' })], needsReview: [prepay({ scheduled_service_id: 'a' })] }))).spec);
-    expect(mixed.headline).toBe('Billing — bill or mark free 2 unbilled visits');
+    expect(mixed.headline).toBe('Billing — check 2 unbilled visits');
     expect(mixed.why).toBe('2 visits have no invoice, $194 in all; the oldest was done Oct 20.');
   });
 

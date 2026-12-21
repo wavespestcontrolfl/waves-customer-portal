@@ -31,9 +31,9 @@ function LinkDecisions({ linkReviewNote, setLinkReviewNote, selectedLink, linkAc
       />
       <DecisionButtons
         actions={[
-          { decision: "requeue", label: "Requeue", icon: RotateCcw, variant: "secondary" },
+          { decision: "requeue", label: "Requeue", icon: RotateCcw },
           { decision: "verify_now", label: "Verify", icon: CheckCircle2 },
-          { decision: "dismiss", label: "Dismiss", icon: XCircle, variant: "danger" },
+          { decision: "dismiss", label: "Dismiss", icon: XCircle, variant: "ghost" },
         ]}
         allowed={selectedLink.review_actions || {}}
         pending={linkActionPending}

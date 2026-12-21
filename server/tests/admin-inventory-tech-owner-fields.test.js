@@ -102,11 +102,12 @@ describe('GET / product list', () => {
     expect(listSql()).toContain('"needs_pricing" = ?');
   });
 
-  test('the list header counts carry no priced / needs-price split for a technician', async () => {
-    const tech = await list(technician);
-    expect(tech.stats).toMatchObject({ total: 1, priced: null, needsPrice: null, avgPrice: null });
-    const admin = await list();
-    expect(admin.stats).toMatchObject({ total: 1, priced: 0, needsPrice: 1 });
+  test('the list carries no header counts for either role; GET /stats below is their one source', async () => {
+    for (const body of [await list(technician), await list()]) {
+      expect(body.products).toHaveLength(1);
+      expect(body).not.toHaveProperty('stats');
+      expect(body).not.toHaveProperty('categories');
+    }
   });
 });
 

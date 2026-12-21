@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
+import { bagWeightForProductName, calcBagBreakdown } from '../../lib/product-use-rates';
+import TechProductMixTab from './TechProductMixTab';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -60,9 +62,78 @@ function computeTopOffLocal(currentGal, targetGal, ratePer1000, carrierGalPer100
   };
 }
 
-function RouteTab({ plan, loading }) {
-  if (loading && !plan) return <p role="status">Loading morning route mix…</p>;
-  if (!plan) return <p className="tf-muted">Connect once to cache today&apos;s morning route mix.</p>;
+function SprayerWarnings({ compatibility }) {
+  const warnings = compatibility?.warnings || [];
+  if (!warnings.length) return null;
+  return warnings.map((w, i) => <div key={`sprayer-${i}`} className="tf-alert">{w.message}</div>);
+}
+
+const MIX_CODE_LABELS = {
+  PREFILL: 'Pre-fill',
+  S: 'S (Solubles)',
+  E: 'E (EC/Oils)',
+  ADJ: 'Surfactant',
+};
+
+function mixOrderMeta(steps) {
+  const list = Array.isArray(steps) ? steps : [];
+  const sIdx = list.findIndex((s) => s.code === 'S');
+  const eIdx = list.findIndex((s) => s.code === 'E');
+  const eBeforeS = eIdx >= 0 && sIdx >= 0 && eIdx < sIdx;
+  const title = eBeforeS ? 'Tank Mixing Order (W-A-L-E-S)' : 'Tank Mixing Order (Solubles Before Oils)';
+  const summary = list.length >= 2
+    ? `${list.map((s) => MIX_CODE_LABELS[s.code] || s.code).join(' → ')} (label overrides)`
+    : 'Pre-fill → W → A → L → S (Solubles) → E (EC/Oils) → Surfactant (label overrides)';
+  return { title, summary };
+}
+
+function CollapsibleRuleCard({ title, summary, showLabel, hideLabel, hasDetails, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="tf-card tf-card-main">
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+        <h3 style={{ margin: 0, flex: '1 1 auto', minWidth: 0 }}>{title}</h3>
+        {hasDetails && (
+          <button
+            type="button"
+            className="tf-button"
+            style={{ minHeight: 44, padding: '6px 12px', flexShrink: 0 }}
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? hideLabel : showLabel}
+          </button>
+        )}
+      </div>
+      <p className="tf-muted" style={{ marginTop: 6 }}>{summary}</p>
+      {open && hasDetails && children}
+    </div>
+  );
+}
+
+function CollapsibleInlineNote({ summaryLines, showLabel, hideLabel, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div style={{ marginTop: 10, display: 'grid', gap: 6 }}>
+      {open ? children : summaryLines.map((line, idx) => (
+        <p key={idx} className="tf-muted" style={{ margin: 0 }}>{line}</p>
+      ))}
+      <div>
+        <button
+          type="button"
+          className="tf-button"
+          style={{ minHeight: 44, padding: '6px 12px' }}
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? hideLabel : showLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function RouteLoadsCard({ plan }) {
   const loads = plan.estimatedRigLoads || {};
   const tank1 = loads.tank_110_1 || {};
   const tank2 = loads.tank_110_2 || {};
@@ -70,35 +141,55 @@ function RouteTab({ plan, loading }) {
   const bg = loads.bg_1_gal || {};
   const lawnSqft = Number(plan.totalLawnSqft || 0).toLocaleString();
   const warnings = plan.routeWarnings || [];
+  return (
+    <div className="tf-card tf-card-main">
+      <h3>Today&apos;s Route Loads ({plan.date})</h3>
+      <p className="tf-muted">{plan.stopCount} stops · {lawnSqft} measured lawn sq ft</p>
+      <ul className="tf-bullet-list">
+        <li><strong>110-gal Tank #1 (Lawn, 2 gal/1k):</strong> {tank1.gallons ?? 0} gal</li>
+        <li><strong>110-gal Tank #2 (T&amp;S, 4 gal/1k):</strong> {tank2.treeShrubStops || 0} T&amp;S stop(s) (size from job cards)</li>
+        <li><strong>4-gal FlowZone (Pest):</strong> {flowzone.gallons ?? 0} gal ({flowzone.fills ?? 0} fills)</li>
+        <li><strong>1-gal B&amp;G (Interior):</strong> {bg.gallons ?? 0} gal</li>
+      </ul>
+      {warnings.map((w, i) => <div key={i} className="tf-alert">{w}</div>)}
+      <SprayerWarnings compatibility={plan.sprayerCompatibility} />
+    </div>
+  );
+}
+
+function RouteTab({ plan, loading }) {
+  if (loading && !plan) return <p role="status">Loading morning route mix…</p>;
+  if (!plan) return <p className="tf-muted">Connect once to cache today&apos;s morning route mix.</p>;
   const wales = plan.walesOrder || [];
   const rinsate = plan.rinsateRules || [];
+  const mixOrder = mixOrderMeta(wales);
   return (
     <div className="tf-stack">
-      <div className="tf-card tf-card-main">
-        <h3>Today&apos;s Route Loads ({plan.date})</h3>
-        <p className="tf-muted">{plan.stopCount} stops · {lawnSqft} measured lawn sq ft</p>
-        <ul className="tf-bullet-list">
-          <li><strong>110-gal Tank #1 (Lawn, 2 gal/1k):</strong> {tank1.gallons ?? 0} gal</li>
-          <li><strong>110-gal Tank #2 (T&amp;S, 4 gal/1k):</strong> {tank2.treeShrubStops || 0} T&amp;S stop(s) (size from job cards)</li>
-          <li><strong>4-gal FlowZone (Pest):</strong> {flowzone.gallons ?? 0} gal ({flowzone.fills ?? 0} fills)</li>
-          <li><strong>1-gal B&amp;G (Interior):</strong> {bg.gallons ?? 0} gal</li>
-        </ul>
-        {warnings.map((w, i) => <div key={i} className="tf-alert">{w}</div>)}
-      </div>
+      <RouteLoadsCard plan={plan} />
 
-      <div className="tf-card tf-card-main">
-        <h3>W-A-L-E-S Mixing Order</h3>
+      <CollapsibleRuleCard
+        title={mixOrder.title}
+        summary={mixOrder.summary}
+        showLabel="Show steps"
+        hideLabel="Hide steps"
+        hasDetails={wales.length > 0}
+      >
         <ol className="tf-step-list">
           {wales.map((s) => <li key={s.step}><strong>{s.code}:</strong> {s.label}</li>)}
         </ol>
-      </div>
+      </CollapsibleRuleCard>
 
-      <div className="tf-card tf-card-main">
-        <h3>Leftover &amp; Rinsate Rules</h3>
+      <CollapsibleRuleCard
+        title="Leftover & Rinsate Rules"
+        summary="Reuse rinsate in next compatible batch; never dump on driveways, curbs, or storm drains."
+        showLabel="Show rules"
+        hideLabel="Hide rules"
+        hasDetails={rinsate.length > 0}
+      >
         <ul className="tf-bullet-list">
           {rinsate.map((r, i) => <li key={i}>{r}</li>)}
         </ul>
-      </div>
+      </CollapsibleRuleCard>
     </div>
   );
 }
@@ -190,23 +281,72 @@ function formatSpreaderSummary({ matchedRow, picked, rateLb }) {
   return 'LESCO #12 is field-tested for 10-0-22 at 4.5 lb/1,000; weigh-test other settings.';
 }
 
+function optionBagWeight(picked, selectedProduct) {
+  const fromCatalog = picked?.rows?.[0]?.bagWeightLb ?? picked?.weighTestOnly?.bagWeightLb ?? picked?.noNumber?.bagWeightLb ?? null;
+  return bagWeightForProductName(selectedProduct, fromCatalog);
+}
+
+function SpreaderCalibrationRules({ firstUseRule, handheldRule }) {
+  if (!firstUseRule && !handheldRule) return null;
+  const summaryLines = [];
+  if (firstUseRule) summaryLines.push('First use: weigh-test over 4,000+ sq ft. Never re-treat a lean Atrazine lawn.');
+  if (handheldRule) summaryLines.push('LESCO 5 lb handheld (1–5 dial) never maps to 0–24 push scale — weigh dose.');
+  return (
+    <CollapsibleInlineNote
+      summaryLines={summaryLines}
+      showLabel="Calibration steps"
+      hideLabel="Hide steps"
+    >
+      {firstUseRule && <p className="tf-muted">{firstUseRule}</p>}
+      {handheldRule && <p className="tf-muted">{handheldRule}</p>}
+    </CollapsibleInlineNote>
+  );
+}
+
+function TreeShrubPanel() {
+  const [canopyFt, setCanopyFt] = useState('12');
+  const [bedSqft, setBedSqft] = useState('400');
+  const palmLb = Number(canopyFt) > 0 ? floorTenth((Number(canopyFt) * Number(canopyFt)) / 105) : 0;
+  const bed13013 = Math.round(((Number(bedSqft) || 0) / 100) * 0.75 * 100) / 100;
+  const bed8012 = Math.round(((Number(bedSqft) || 0) / 100) * 1.25 * 100) / 100;
+
+  return (
+    <div className="tf-card tf-card-main">
+      <h3>Tree &amp; Shrub: Palm Canopy &amp; Beds</h3>
+      <div className="tf-calc-grid">
+        <label>Palm canopy width (ft)<input type="number" className="tf-input" value={canopyFt} onChange={(e) => setCanopyFt(e.target.value)} /></label>
+        <label>Bed area (sq ft)<input type="number" className="tf-input" value={bedSqft} onChange={(e) => setBedSqft(e.target.value)} /></label>
+      </div>
+      <ul className="tf-bullet-list">
+        <li><strong>Palm dose (width² ÷ 105, floor 0.1):</strong> {palmLb} lb (8-0-12 non-blackout; 0-0-16 summer)</li>
+        <li><strong>Bed 13-0-13 (0.75 lb/100):</strong> {bed13013} lb · <strong>Bed 8-0-12 cap (1.25 lb/100):</strong> {bed8012} lb</li>
+      </ul>
+      <CollapsibleInlineNote
+        summaryLines={['Soil drench: verify DBH vs height label rules before dosing.']}
+        showLabel="Soil drench rates"
+        hideLabel="Hide rates"
+      >
+        <p className="tf-muted">
+          <strong>Soil drench bands:</strong> Merit 2F 0.1–0.2 fl oz/in DBH or ft height (trees &ge;15 in DBH have separate borer label directions); Zylam single shrubs/sagos ONLY 0.18–0.4 fl oz/ft height (never DBH); Sequestar up to 2 oz/100 sq ft or 2 oz/in DBH.
+        </p>
+      </CollapsibleInlineNote>
+    </div>
+  );
+}
+
 function SpreaderAndTsTab({ plan }) {
   const catalog = plan?.calculators?.spreaderCatalog || FALLBACK_SPREADER_CATALOG;
   const options = buildSpreaderOptions(catalog);
   const [selectedProduct, setSelectedProduct] = useState('LESCO 10-0-22');
   const [lawnSqft, setLawnSqft] = useState('30000');
   const [rateLb, setRateLb] = useState('4.5');
-  const [canopyFt, setCanopyFt] = useState('12');
-  const [bedSqft, setBedSqft] = useState('400');
 
   const picked = options.find((o) => o.key === selectedProduct) || null;
   const matchedRow = picked ? matchSpreaderRowForRate(picked.rows, rateLb) : null;
-  const totalLb = Math.round(((Number(lawnSqft) || 0) / 1000) * (Number(rateLb) || 0) * 100) / 100;
-  const bags = Math.ceil(totalLb / 50) || 0;
-  const palmLb = Number(canopyFt) > 0 ? floorTenth((Number(canopyFt) * Number(canopyFt)) / 105) : 0;
-  const bed13013 = Math.round(((Number(bedSqft) || 0) / 100) * 0.75 * 100) / 100;
-  const bed8012 = Math.round(((Number(bedSqft) || 0) / 100) * 1.25 * 100) / 100;
+  const bagWeightLb = optionBagWeight(picked, selectedProduct);
+  const { totalLb, wholeBags: bags, leftoverLb } = calcBagBreakdown(((Number(lawnSqft) || 0) / 1000) * (Number(rateLb) || 0), bagWeightLb);
   const dialSummary = formatSpreaderSummary({ matchedRow, picked, rateLb });
+  const leftoverText = leftoverLb > 0 ? ` (${leftoverLb} lb leftover)` : '';
 
   function handleProductChange(nextKey) {
     setSelectedProduct(nextKey);
@@ -219,7 +359,7 @@ function SpreaderAndTsTab({ plan }) {
   return (
     <div className="tf-stack">
       <div className="tf-card tf-card-main">
-        <h3>Lawn Spreader (50-lb Bags)</h3>
+        <h3>Lawn Spreader ({bagWeightLb}-lb Bags)</h3>
         <div className="tf-calc-grid">
           <label>
             Granular product
@@ -239,24 +379,18 @@ function SpreaderAndTsTab({ plan }) {
           <label>Rate (lb / 1,000)<input type="number" step="0.1" className="tf-input" value={rateLb} onChange={(e) => setRateLb(e.target.value)} /></label>
         </div>
         <p className="tf-alert">
-          <strong>{totalLb} lb total → {bags} whole 50-lb bag(s).</strong> {dialSummary}
+          <strong>
+            {totalLb} lb total → {bags} whole {bagWeightLb}-lb bag(s){leftoverText}.
+          </strong>{' '}
+          {dialSummary}
         </p>
-        {catalog.firstUseRule && <p className="tf-muted">{catalog.firstUseRule}</p>}
-        {catalog.handheldRule && <p className="tf-muted">{catalog.handheldRule}</p>}
+        <SpreaderCalibrationRules
+          firstUseRule={catalog.firstUseRule}
+          handheldRule={catalog.handheldRule}
+        />
       </div>
 
-      <div className="tf-card tf-card-main">
-        <h3>Tree &amp; Shrub: Palm Canopy &amp; Beds</h3>
-        <div className="tf-calc-grid">
-          <label>Palm canopy width (ft)<input type="number" className="tf-input" value={canopyFt} onChange={(e) => setCanopyFt(e.target.value)} /></label>
-          <label>Bed area (sq ft)<input type="number" className="tf-input" value={bedSqft} onChange={(e) => setBedSqft(e.target.value)} /></label>
-        </div>
-        <ul className="tf-bullet-list">
-          <li><strong>Palm dose (width² ÷ 105, floor 0.1):</strong> {palmLb} lb (8-0-12 non-blackout; 0-0-16 summer)</li>
-          <li><strong>Bed 13-0-13 (0.75 lb/100):</strong> {bed13013} lb · <strong>Bed 8-0-12 cap (1.25 lb/100):</strong> {bed8012} lb</li>
-          <li><strong>Soil drench bands:</strong> Merit 2F 0.1–0.2 fl oz/in DBH or ft height (trees &ge;15 in DBH have separate borer label directions); Zylam single shrubs/sagos ONLY 0.18–0.4 fl oz/ft height (never DBH); Sequestar up to 2 oz/100 sq ft or 2 oz/in DBH.</li>
-        </ul>
-      </div>
+      <TreeShrubPanel />
     </div>
   );
 }
@@ -319,7 +453,57 @@ function FlagTipTab({ serviceId }) {
   );
 }
 
-export default function TechMixCalcDrawer({ open, onClose, serviceId = null, reporterId = null }) {
+const MIX_TABS = [
+  ['route', 'Morning Mix'],
+  ['product', 'Product Mix'],
+  ['topoff', 'Top-Off'],
+  ['spreader', 'Spreader & T&S'],
+  ['flag', 'Flag Rate / Tip'],
+];
+
+function MixToolTabs({ tab, setTab }) {
+  const tabRefs = useRef({});
+  useEffect(() => {
+    tabRefs.current[tab]?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+  }, [tab]);
+
+  function handleTabKeyDown(event, idx) {
+    let nextIdx = null;
+    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % MIX_TABS.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + MIX_TABS.length) % MIX_TABS.length;
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = MIX_TABS.length - 1;
+    if (nextIdx === null) return;
+    event.preventDefault();
+    const [nextId] = MIX_TABS[nextIdx];
+    setTab(nextId);
+    tabRefs.current[nextId]?.focus();
+  }
+
+  return (
+    <div className="tf-mix-tabs-wrap">
+      <div className="tf-mix-tabs" role="tablist" aria-label="Mix tools">
+        {MIX_TABS.map(([id, label], idx) => (
+          <button
+            key={id}
+            ref={(el) => { tabRefs.current[id] = el; }}
+            type="button"
+            role="tab"
+            tabIndex={tab === id ? 0 : -1}
+            aria-selected={tab === id}
+            className={`tf-chip tf-mix-tab ${tab === id ? 'tf-chip-active' : ''}`}
+            onClick={() => setTab(id)}
+            onKeyDown={(e) => handleTabKeyDown(e, idx)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function TechMixCalcDrawer({ open, onClose, serviceId = null, reporterId = null, serviceLine = null }) {
   const [tab, setTab] = useState('route');
   const [plan, setPlan] = useState(() => readCachedPlan(reporterId));
   const [loading, setLoading] = useState(false);
@@ -350,35 +534,19 @@ export default function TechMixCalcDrawer({ open, onClose, serviceId = null, rep
   }, [open, reporterId]);
 
   if (!open) return null;
+  const activeServiceLine = serviceLine || (serviceId && plan?.stopServiceLines?.[serviceId]) || null;
 
   return (
     <div className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Mix and Calculators">
-      <div className="tf-drawer">
+      <div className="tf-drawer tf-mix-drawer">
         <div className="tf-drawer-head">
           <strong>Mix, Top-Off &amp; Spreader</strong>
           <button type="button" className="tf-button" onClick={onClose}>Close</button>
         </div>
         <div className="tf-drawer-body">
-          <div className="tf-pill-grid" role="tablist" aria-label="Mix tools">
-            {[
-              ['route', 'Morning Mix'],
-              ['topoff', 'Top-Off'],
-              ['spreader', 'Spreader & T&S'],
-              ['flag', 'Flag Rate / Tip'],
-            ].map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                className={`tf-chip ${tab === id ? 'tf-chip-active' : ''}`}
-                onClick={() => setTab(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <MixToolTabs tab={tab} setTab={setTab} />
           {tab === 'route' && <RouteTab plan={plan} loading={loading} />}
+          {tab === 'product' && <TechProductMixTab serviceLine={activeServiceLine} />}
           {tab === 'topoff' && <TopOffTab />}
           {tab === 'spreader' && <SpreaderAndTsTab plan={plan} />}
           {tab === 'flag' && <FlagTipTab serviceId={serviceId} />}

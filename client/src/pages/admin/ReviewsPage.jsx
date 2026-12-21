@@ -1,18 +1,19 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import {
   Award,
-  Building2,
   CalendarDays,
-  MessageSquareText,
   CheckCircle2,
   Download,
   RefreshCw,
   Search,
-  Send,
   Star,
   UserCheck,
 } from "lucide-react";
+import MobileListFilters from "../../components/admin/MobileListFilters";
+import useIsMobile from "../../hooks/useIsMobile";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   Badge,
@@ -24,7 +25,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
+  Input, SearchInput,
   Select as UiSelect,
   Textarea,
   UiSurface,
@@ -41,27 +42,22 @@ const REVIEWS_LEAF_SECTIONS = [
   {
     key: "reviews",
     label: "Reviews",
-    Icon: Star,
   },
   {
     key: "gbp",
     label: "GBP",
-    Icon: Building2,
   },
   {
     key: "outreach",
     label: "Requests",
-    Icon: Send,
   },
   {
     key: "incentives",
     label: "Incentives",
-    Icon: Award,
   },
   {
     key: "drafts",
     label: "Tech-voice texts",
-    Icon: MessageSquareText,
   },
 ];
 
@@ -71,19 +67,16 @@ const REVIEWS_TAB_GROUPS = [
   {
     key: "reviews",
     label: "Reviews",
-    Icon: Star,
     tabs: ["reviews"],
   },
   {
     key: "outreach",
     label: "Outreach",
-    Icon: Send,
     tabs: ["outreach", "incentives", "drafts"],
   },
   {
     key: "gbp",
     label: "GBP",
-    Icon: Building2,
     tabs: ["gbp"],
   },
 ];
@@ -341,7 +334,7 @@ function ConfirmActionDialog({
       </DialogHeader>
       <DialogBody>{children}</DialogBody>
       <DialogFooter>
-        <Button onClick={onCancel} disabled={busy} variant="secondary">
+        <Button onClick={onCancel} disabled={busy} variant="ghost">
           Cancel
         </Button>
         <Button
@@ -432,7 +425,7 @@ function ReviewAutoReplyPanel({
             the current review and edit it before posting.
           </div>
         )}
-        <Button onClick={onUseDraft} variant="secondary" className="mt-[8px]">
+        <Button onClick={onUseDraft} className="mt-[8px]">
           Use Draft
         </Button>{" "}
         {showAutoActions && (
@@ -450,7 +443,7 @@ function ReviewAutoReplyPanel({
               onClick={onSkipAuto}
               disabled={autoBusy}
               title="Take this review out of the automatic reply pipeline"
-              variant="secondary"
+              variant="ghost"
               className="mt-[8px] ml-[4px]"
             >
               Skip auto
@@ -483,7 +476,7 @@ function ReviewAutoReplyPanel({
         {postNowLabel}
       </Button>{" "}
       ·{" "}
-      <Button onClick={onSkipAuto} disabled={autoBusy} variant="secondary">
+      <Button onClick={onSkipAuto} disabled={autoBusy} variant="ghost">
         Skip auto
       </Button>
     </div>
@@ -516,6 +509,7 @@ function canDismissReview(review, onDismiss) {
 
 // --- Review Card ---
 function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
+  const { ask, dialog } = useAdminDialogs(review);
   const [autoBusy, setAutoBusy] = useState(false);
   const autoBusyRef = useRef(false);
   const [dismissBusy, setDismissBusy] = useState(false);
@@ -590,7 +584,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
   const runAuto = async (action) => {
     if (!onAutoReplyAction || autoBusyRef.current) return;
     if (action === "post-now" && !hasVisibleDraft) return;
-    if (action === "retract" && !window.confirm("Delete this reply on Google?"))
+    if (action === "retract" && !(await ask("Delete this reply on Google?", { confirmLabel: "Delete reply" })))
       return;
     autoBusyRef.current = true;
     setAutoBusy(true);
@@ -613,12 +607,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
       }
       if (action === "post-now") setConfirmPostOpen(false);
     } catch (e) {
-      const label =
-        action === "retract"
-          ? "Retract"
-          : action === "post-now"
-            ? "Post now"
-            : "Skip";
+      const label = action === "retract" ? "Retract" : action === "post-now" ? "Post now" : "Skip";
       setCardError(`${label} failed: ${e.message}`);
       if (action === "post-now") setConfirmPostOpen(false);
     } finally {
@@ -723,6 +712,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
   );
   return (
     <Card id={`review-${review.id}`} className="p-[20px] mb-[12px]">
+      {dialog}
       {/* Header */}
       <div className="flex justify-between items-start mb-[8px] flex-wrap gap-[8px]">
         {" "}
@@ -862,7 +852,6 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     setEditing(true);
                     setReplyText(review.reply);
                   }}
-                  variant="secondary"
                   className="min-h-[44px]"
                 >
                   Edit
@@ -870,7 +859,6 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                 <Button
                   onClick={handleAiReply}
                   disabled={aiLoading}
-                  variant="secondary"
                 >
                   {aiLoading ? "Generating..." : "AI Reply"}
                 </Button>{" "}
@@ -879,7 +867,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     onClick={() => runAuto("retract")}
                     disabled={autoBusy}
                     title="Delete this automatically posted reply on Google"
-                    variant="danger"
+                    variant="ghost"
                   >
                     {autoBusy ? "Working..." : "Retract"}
                   </Button>
@@ -917,12 +905,11 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
               <Button
                 onClick={handleAiReply}
                 disabled={aiLoading}
-                variant="secondary"
               >
                 {aiLoading ? "Generating..." : "AI Reply"}
               </Button>
               {replyText.trim() && (
-                <Button onClick={handleCopyReply} variant="secondary">
+                <Button onClick={handleCopyReply}>
                   {copied ? "Copied" : "Copy"}
                 </Button>
               )}
@@ -942,7 +929,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     setGroundingToken(null);
                     setFromAgentDraft(false);
                   }}
-                  variant="secondary"
+                  variant="ghost"
                 >
                   Cancel
                 </Button>
@@ -962,7 +949,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
               setConfirmDismissOpen(true);
             }}
             disabled={dismissBusy || autoBusy}
-            variant="secondary"
+            variant="ghost"
             className="opacity-[0.6]"
           >
             {dismissBusy ? "Dismissing..." : "Dismiss"}
@@ -1010,9 +997,33 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
 }
 
 // --- Select input ---
-function ReviewSelect({ value, onChange, options }) {
+function ReviewFilters({ search, onSearch, onUnpin, filters }) {
+  const mobile = useIsMobile();
+  const changeSearch = (value) => { onUnpin(); onSearch(value); };
+  const controls = filters.map(({ label, value, options, set }) => (
+    <ReviewSelect key={label} label={label} value={value} options={options}
+      onChange={(next) => { onUnpin(); set(next); }} />
+  ));
+  if (!mobile) return (
+    <>
+      {controls}
+      <SearchInput aria-label="Search reviews" value={search}
+        onChange={(event) => changeSearch(event.target.value)} className="flex-[1_1_180px] min-w-[160px]" />
+    </>
+  );
+  return (
+    <MobileListFilters searchLabel="Search reviews" search={search} onSearchChange={changeSearch}
+      className="w-full" activeFilterCount={filters.filter(({ value }) => value !== "all").length}
+      onClearFilters={() => { onUnpin(); filters.forEach(({ set }) => set("all")); }}>
+      {controls}
+    </MobileListFilters>
+  );
+}
+
+function ReviewSelect({ value, onChange, options, label }) {
   return (
     <UiSelect
+      aria-label={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className="w-full sm:!w-auto sm:min-w-[170px] bg-white border-hairline border-zinc-200 rounded-md text-zinc-900 text-ui-body cursor-pointer"
@@ -1302,7 +1313,6 @@ function PayoutLedgerCard({
         <Button
           onClick={onRequestMarkPaid}
           disabled={markingPaid || pendingCount === 0}
-          variant="secondary"
           className="inline-flex items-center gap-[6px]"
         >
           <CheckCircle2 size={15} />
@@ -1318,7 +1328,7 @@ function PayoutLedgerCard({
               ? ` Mark Pending Paid includes all ${pendingCount} pending (${money(pendingTotalCents)}).`
               : ""}
           </span>
-          <Button onClick={onToggleShowAll} variant="secondary">
+          <Button onClick={onToggleShowAll} variant="ghost">
             {showAllPayouts
               ? `Show first ${PAYOUT_LEDGER_INITIAL_LIMIT}`
               : `Show all ${payouts.length}`}
@@ -1685,7 +1695,6 @@ function ReviewIncentivesPanel() {
           </Button>
           <Button
             onClick={downloadCsv}
-            variant="secondary"
             className="inline-flex items-center gap-[6px]"
           >
             <Download size={15} />
@@ -1697,7 +1706,7 @@ function ReviewIncentivesPanel() {
       {readError && (
         <Card className="text-alert-fg p-[12px] mb-[14px] text-ui-body flex items-center justify-between gap-[12px]">
           <span>{readError}</span>
-          <Button onClick={() => load()} disabled={loading || running} variant="secondary">
+          <Button onClick={() => load()} disabled={loading || running}>
             Retry
           </Button>
         </Card>
@@ -1872,7 +1881,6 @@ function ReviewIncentivesPanel() {
                           <div className="flex gap-[8px] flex-wrap">
                             <Button
                               onClick={() => openRepair(review)}
-                              variant="secondary"
                               className="inline-flex items-center justify-center gap-[6px] whitespace-nowrap"
                             >
                               <Search size={14} />
@@ -1882,7 +1890,7 @@ function ReviewIncentivesPanel() {
                               <Button
                                 onClick={() => dismissNameMatch(review)}
                                 disabled={Boolean(dismissing[review.id])}
-                                variant="secondary"
+                                variant="ghost"
                                 className="whitespace-nowrap"
                               >
                                 {review.reason === "name_match_disputed"
@@ -2159,6 +2167,7 @@ function matchesReviewFilters(
 }
 
 export default function ReviewsPage() {
+  const { dialog, inform } = useAdminDialogs();
   const [activeTab, setActiveTab] = useState("reviews");
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -2175,9 +2184,7 @@ export default function ReviewsPage() {
   if (initialDeepLinkRef.current === null) {
     initialDeepLinkRef.current = readReviewsDeepLink();
   }
-  const [pinnedReviewId, setPinnedReviewId] = useState(
-    () => initialDeepLinkRef.current.review,
-  );
+  const [pinnedReviewId, setPinnedReviewId] = useState(() => initialDeepLinkRef.current.review);
   const [filterResponded, setFilterResponded] = useState(
     () => initialDeepLinkRef.current.responded || "needs-reply",
   );
@@ -2311,7 +2318,7 @@ export default function ReviewsPage() {
     const result = await adminFetch(path, body ? { method: "POST", body: JSON.stringify(body) } : { method: "POST" });
     // Post now on a 1-3★ / unrated review with no surfaced draft: the server
     // drafted + parked instead of posting; reload so the draft is rendered.
-    if (result && result.message) alert(result.message);
+    if (result && result.message) inform(result.message);
     await loadData();
   };
   const handleReply = async (
@@ -2373,7 +2380,7 @@ export default function ReviewsPage() {
       navigator.clipboard
         .writeText(loc.reviewUrl)
         .then(() => {
-          alert(`Review link for ${loc.name} copied to clipboard!`);
+          inform(`Review link for ${loc.name} copied to clipboard!`);
         })
         .catch(() => {
           window.open(loc.reviewUrl, "_blank");
@@ -2507,6 +2514,7 @@ export default function ReviewsPage() {
   const offlineLocations = locations.filter((l) => l.reviewsSource === "none");
   return (
     <UiSurface density="comfortable">
+      {dialog}
       {" "}
       <AdminCommandHeader
         variant="workspace"
@@ -2515,7 +2523,6 @@ export default function ReviewsPage() {
         sections={REVIEWS_TAB_GROUPS.map((g) => ({
           key: g.key,
           label: g.label,
-          Icon: g.Icon,
         }))}
         activeKey={activeGroup.key}
         onSectionChange={(key) => {
@@ -2523,28 +2530,11 @@ export default function ReviewsPage() {
           if (g) setActiveTab(g.tabs[0]);
         }}
         ariaLabel="Reviews section"
+        secondarySections={activeGroup.tabs.length > 1 ? activeGroup.tabs.map((key) => ({ key, label: REVIEWS_LEAF_BY_KEY[key].label })) : []}
+        secondaryActiveKey={activeTab}
+        onSecondaryChange={setActiveTab}
         navGridClassName="grid-cols-1 md:grid-cols-3"
       />
-      {activeGroup.tabs.length > 1 && (
-        <div className="flex flex-wrap justify-center gap-[8px] mb-[16px]">
-          {activeGroup.tabs.map((key) => {
-            const leaf = REVIEWS_LEAF_BY_KEY[key];
-            const active = activeTab === key;
-            const LeafIcon = leaf.Icon;
-            return (
-              <Button
-                key={key}
-                type="button"
-                onClick={() => setActiveTab(key)}
-                variant={active ? "primary" : "secondary"}
-              >
-                <LeafIcon size={14} strokeWidth={1.9} />
-                {leaf.label}
-              </Button>
-            );
-          })}
-        </div>
-      )}
       {/* ====================== TAB: REVIEWS ====================== */}
       {activeTab === "reviews" && (
         <div>
@@ -2585,7 +2575,7 @@ export default function ReviewsPage() {
                     Could not refresh reviews: {error}. The list below is
                     from the last successful load.
                   </span>
-                  <Button onClick={loadData} variant="secondary">
+                  <Button onClick={loadData}>
                     Retry
                   </Button>
                 </div>
@@ -2611,39 +2601,15 @@ export default function ReviewsPage() {
                   google_reviews fresh without anyone clicking sync. */}
 
               {/* Stats bar */}
-              <div className="flex gap-[12px] mb-[24px] flex-wrap">
-                {" "}
-                <StatCard
-                  label="Total Reviews"
-                  value={totalReviews}
-                  sub={
-                    <span>
-                      <span>{Number(avgRating).toFixed(1)}</span>{" "}
-                      <Stars count={Math.round(avgRating)} size={13} />
-                    </span>
-                  }
-                />{" "}
-                <StatCard
-                  label="No Portal Reply"
-                  value={unresponded}
-                  color={unresponded > 0 ? "text-warn-fg" : "text-green-700"}
-                  sub={
-                    unresponded > 0 ? "reply via AI Reply below" : "all replied"
-                  }
-                />{" "}
-                <StatCard label="New This Month" value={newThisMonth} />{" "}
-                <StatCard
-                  label="Response Rate"
-                  value={`${responseRate}%`}
-                  color={
-                    responseRate >= 90
-                      ? "text-green-700"
-                      : responseRate >= 70
-                        ? "text-warn-fg"
-                        : "text-alert-fg"
-                  }
-                  sub={`${respondedCount} of ${ratedTotal} replied`}
-                />{" "}
+              <div className="mb-6">
+                <CompactStatSummary columns={2} items={[
+                  { label: "Total Reviews", value: totalReviews, sub: <span><span>{Number(avgRating).toFixed(1)}</span> <Stars count={Math.round(avgRating)} size={13} /></span> },
+                  { label: "No Portal Reply", value: unresponded, tone: unresponded > 0 ? "warn" : "success", sub: unresponded > 0 ? "reply via AI Reply below" : "all replied" },
+                ]} />
+                <CompactStatDisclosure label="Review totals" columns={2} items={[
+                  { label: "New This Month", value: newThisMonth },
+                  { label: "Response Rate", value: `${responseRate}%`, tone: responseRate >= 90 ? "success" : responseRate >= 70 ? "warn" : "alert", sub: `${respondedCount} of ${ratedTotal} replied` },
+                ]} />
               </div>
               {/* Per-location cards */}
               <div className="flex gap-[12px] mb-[24px] flex-wrap">
@@ -2671,40 +2637,14 @@ export default function ReviewsPage() {
               {/* Filter bar */}
               <Card className="mb-5 flex flex-wrap items-center gap-3 rounded-md border border-hairline border-zinc-200 bg-white p-3">
                 {" "}
-                <ReviewSelect
-                  value={filterLocation}
-                  onChange={(v) => {
-                    setPinnedReviewId(null);
-                    setFilterLocation(v);
-                  }}
-                  options={locationOptions}
-                />{" "}
-                <ReviewSelect
-                  value={filterRating}
-                  onChange={(v) => {
-                    setPinnedReviewId(null);
-                    setFilterRating(v);
-                  }}
-                  options={ratingOptions}
-                />{" "}
-                <ReviewSelect
-                  value={filterResponded}
-                  onChange={(v) => {
-                    setPinnedReviewId(null);
-                    setFilterResponded(v);
-                  }}
-                  options={respondedOptions}
-                />{" "}
-                <Input
-                  type="text"
-                  value={search}
-                  onChange={(e) => {
-                    setPinnedReviewId(null);
-                    setSearch(e.target.value);
-                  }}
-                  placeholder="Search reviews..."
-                  className="flex-[1_1_180px] min-w-[160px]"
-                />{" "}
+                <ReviewFilters
+                  search={search} onSearch={setSearch} onUnpin={() => setPinnedReviewId(null)}
+                  filters={[
+                    { label: "Location", value: filterLocation, set: setFilterLocation, options: locationOptions },
+                    { label: "Rating", value: filterRating, set: setFilterRating, options: ratingOptions },
+                    { label: "Reply status", value: filterResponded, set: setFilterResponded, options: respondedOptions },
+                  ]}
+                />
                 <span className="text-ui-body text-ink-secondary" role="status">
                   {loading
                     ? "Updating..."
@@ -2745,7 +2685,6 @@ export default function ReviewsPage() {
                   <Button
                     onClick={loadMore}
                     disabled={loadingMore}
-                    variant="secondary"
                     className="min-h-[44px]"
                   >
                     {loadingMore ? "Loading..." : "Load more reviews"}

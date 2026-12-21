@@ -1,5 +1,6 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { createPortal } from 'react-dom';
+import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useModalFocus from '../../hooks/useModalFocus';
 import { cn } from './cn';
 import { useUiDensity } from './UiSurface';
@@ -10,12 +11,7 @@ export function Sheet({ open, onClose, children, width = 'md', className, ariaLa
   const panelRef = useModalFocus(open, onClose);
   const density = useUiDensity();
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = previousOverflow; };
-  }, [open]);
+  useLockBodyScroll(Boolean(open));
 
   if (!open && !keepMounted) return null;
 
@@ -29,7 +25,7 @@ export function Sheet({ open, onClose, children, width = 'md', className, ariaLa
       // C360 estimates panel (110). At the old z-[100] the overlay TIED the
       // sidebar and only won by portal DOM order. Palette/notification
       // popovers (9998/9999) still deliberately beat modals.
-      className="fixed inset-0"
+      className="ui-dialog fixed inset-0"
       style={{ zIndex: layer }}
       hidden={!open}
       role="dialog"
@@ -91,7 +87,7 @@ export function SheetFooter({ className, children, ...rest }) {
   return (
     <div
       className={cn(
-        'px-5 py-3 border-t border-hairline border-zinc-200 flex flex-wrap justify-end gap-2 shrink-0',
+        'ui-dialog-footer px-5 py-3 border-t border-hairline border-zinc-200 flex flex-wrap justify-end gap-2 shrink-0',
         className
       )}
       {...rest}

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/components/ServiceRecapModal.jsx
 //
 // Lightweight "Service Recap" modal for pest_control services — the slim
@@ -12,6 +13,7 @@
 // The `request(path, options)` prop is the surface's fetch helper
 // (adminFetch on admin; a bearer-token wrapper on tech). It must resolve
 // to parsed JSON and throw on non-2xx — matching adminFetch's contract.
+import { useAdminDialogs } from "../hooks/useAdminDialogs";
 import React, { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import { useFieldPortalClass } from './tech/fieldPortal';
 import { createPortal } from 'react-dom';
@@ -102,12 +104,7 @@ function taurusWarningRows(product, rateRow, ledgerRows) {
   }));
 }
 
-export default function ServiceRecapModal({
-  service,
-  request,
-  onClose,
-  onCompleted,
-}) {
+export default function ServiceRecapModal({ service, request, onClose, onCompleted }) {
   const fieldPortalClass = useFieldPortalClass();
   const isMobile = useIsMobile();
   // Escape must take the same guarded path as the Close button: no close
@@ -119,6 +116,7 @@ export default function ServiceRecapModal({
   useLockBodyScroll(true);
   const titleId = useId();
   const serviceId = service?.id;
+  const { ask, dialog } = useAdminDialogs(serviceId);
   const base = `/admin/dispatch/${serviceId}/pest-recap`;
 
   const [loading, setLoading] = useState(true);
@@ -394,7 +392,7 @@ export default function ServiceRecapModal({
     if (willSend) {
       const name = ctx?.service?.customerName || 'the customer';
 
-      if (!window.confirm(`Text this recap to ${name}?\n\n${message.trim()}`)) return;
+      if (!(await ask(`Text this recap to ${name}?\n\n${message.trim()}`, { confirmLabel: "Send recap" }))) return;
     }
     submitInFlight.current = true;
     setSubmitting(true);
@@ -463,7 +461,7 @@ export default function ServiceRecapModal({
       setSubmitting(false);
       submitInFlight.current = false;
     }
-  }, [base, ctx, draft, message, note, onCompleted, productById, rates, request, selected, sendText, zeroChem]);
+  }, [ask, base, ctx, draft, message, note, onCompleted, productById, rates, request, selected, sendText, zeroChem]);
 
   const timeline = (ctx?.timeline || []).filter((t) => t.to_status !== 'pending');
   const willSend = sendText && !!message.trim() && !!ctx?.service?.hasPhone;
@@ -477,6 +475,7 @@ export default function ServiceRecapModal({
         if (event.target === event.currentTarget) close();
       }}
     >
+      {dialog}
       <section
         ref={dialogRef}
         role="dialog"
@@ -545,7 +544,7 @@ export default function ServiceRecapModal({
               />
               {error && <ActionFeedback error className="tech-visit-feedback tech-visit-error-banner">{error}</ActionFeedback>}
               <div className="tech-visit-actions">
-                <Button variant="secondary" className="tech-visit-action" onClick={close} disabled={submitting}>Cancel</Button>
+                <Button variant="ghost" className="tech-visit-action" onClick={close} disabled={submitting}>Cancel</Button>
                 <Button
                   className="tech-visit-action tech-visit-complete"
                   onClick={() => handleSubmit(false)}
@@ -580,7 +579,6 @@ function RecapProducts({ products, catalogLoadFailed, selected, rates, productBy
           {products.map((product) => (
             <Button
               key={product.id}
-              variant="secondary"
               className="tech-visit-action tech-visit-product"
               aria-pressed={selected.has(product.id)}
               onClick={() => toggleProduct(product.id)}
@@ -631,7 +629,7 @@ function RecapMessage({ message, setMessage, drafting, handleDraft, includeComms
           placeholder="The recap your customer receives. Tap “Draft with AI” to generate from your note, then edit."
         />
       </Field>
-      <Button variant="secondary" className="tech-visit-action" onClick={handleDraft} loading={drafting}>
+      <Button className="tech-visit-action" onClick={handleDraft} loading={drafting}>
         {drafting ? 'Drafting…' : '✨ Draft with AI'}
       </Button>
       <label className="ui-choice-label tech-visit-choice">

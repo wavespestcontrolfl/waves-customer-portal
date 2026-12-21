@@ -154,6 +154,23 @@ async function autoResolveRecoveredAlert(customerId, alertType) {
   }
 }
 
+// Owner 2026-12-19: routine background health rescoring no longer creates new
+// unread customer_health_alerts rows, while still auto-resolving any existing
+// 'new' alert whose verified metrics have recovered.
+async function autoResolveRecoveredAlerts(customerId, scoreData) {
+  if (!scoreData || typeof scoreData !== 'object') return [];
+  for (const rule of ALERT_RULES) {
+    try {
+      if (!rule.check(scoreData) && (!rule.hasRecoveryData || rule.hasRecoveryData(scoreData))) {
+        await autoResolveRecoveredAlert(customerId, rule.type);
+      }
+    } catch (err) {
+      logger.error(`[health-alerts] Recovery check failed for rule ${rule.type}, customer ${customerId}:`, err.message);
+    }
+  }
+  return [];
+}
+
 // ---------------------------------------------------------------------------
 // Generate alerts for a customer
 // ---------------------------------------------------------------------------
@@ -455,6 +472,7 @@ async function executeAction(alertId, actionIndex) {
 
 module.exports = {
   generateAlerts,
+  autoResolveRecoveredAlerts,
   getAlerts,
   updateAlert,
   executeAction,

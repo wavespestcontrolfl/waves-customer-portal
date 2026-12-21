@@ -103,7 +103,7 @@ export default function VisualNotesReviewSection({ jobId }) {
           </div>
           <div className="text-14 text-ink-primary">Proof moments for this job.</div>
         </div>
-        <Button size="sm" variant="secondary" onClick={load} disabled={loading}>
+        <Button size="sm" onClick={load} disabled={loading}>
           {loading ? 'Loading...' : 'Refresh'}
         </Button>
       </div>
@@ -168,7 +168,6 @@ export default function VisualNotesReviewSection({ jobId }) {
               </Button>
               <Button
                 size="sm"
-                variant="secondary"
                 onClick={() => updateVisibility(moment.id, 'internal_only')}
                 disabled={busyId === moment.id}
               >
@@ -176,7 +175,7 @@ export default function VisualNotesReviewSection({ jobId }) {
               </Button>
               <Button
                 size="sm"
-                variant="secondary"
+                variant="ghost"
                 onClick={() => updateVisibility(moment.id, 'rejected')}
                 disabled={busyId === moment.id}
               >

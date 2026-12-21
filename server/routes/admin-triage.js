@@ -52,6 +52,12 @@ const NOT_A_VERDICT_MESSAGES = {
   unresolved_billing_party: 'This card holds billing for an unresolved third-party payer, not a call verdict — verify billing on the schedule, then use Resolve or Dismiss.',
 };
 
+// A card that carries a staged visit change (Communications -> Promises) is settled there: applied, confirmed
+// or dismissed. A call verdict or a sibling's verdict must never close it, or the customer's request is lost.
+function stagedVisitChange(payload) {
+  if (payload?.reschedule_proposal) return 'reschedule proposal';
+  return payload?.cancel_proposal ? 'cancellation request' : null;
+}
 
 const OPEN_STATES = ['open', 'in_progress'];
 const ALL_STATES = ['open', 'in_progress', 'resolved', 'dismissed'];
@@ -802,7 +808,7 @@ async function transitionCore({ id, nextStatus, note, assignedTo, expectedUpdate
     // place — a stale Resolve / Dismiss must not settle evidence the operator never saw.
     if (VERSION_BOUND_REASONS.includes(item.reason_code)
       || emailReviewCard
-      || requireVersion || live?.payload?.reschedule_proposal) {
+      || requireVersion || stagedVisitChange(live?.payload)) {
       if (!live || !expectedUpdatedAt
         || new Date(expectedUpdatedAt).getTime() !== new Date(live.updated_at).getTime()) {
         return { outcome: 'stale_version' };
@@ -2693,9 +2699,8 @@ router.post('/:id/verdict', async (req, res) => {
           .select('id');
       }
       const live = await trx('triage_items').where({ id }).first('payload');
-      if (live?.payload?.reschedule_proposal) {
-        throw Object.assign(new Error('Review or dismiss the reschedule proposal instead of recording a call verdict.'), { proposalConflict: true });
-      }
+      const staged = stagedVisitChange(live?.payload);
+      if (staged) throw Object.assign(new Error(`Review or dismiss the ${staged} instead of recording a call verdict.`), { proposalConflict: true });
       // Codex round-4 P1 (finding #2): only check (and only sweep, below)
       // email review cards when THIS verdict's own clicked item IS one —
       // an Accept on some OTHER card (address, name, ...) must never
@@ -2792,6 +2797,7 @@ router.post('/:id/verdict', async (req, res) => {
         // open, and they must be reviewed on their own (codex r33 P1).
         .modify((q) => { if (item.reason_code === 'auto_booking_skipped_after_approval') q.where({ id: item.id }); })
         .whereRaw("payload->'reschedule_proposal' IS NULL")
+        .whereRaw("payload->'cancel_proposal' IS NULL")
         // …and a street-level address hold whose visit is still pending: the
         // verdict is a call judgment, the hold is settled by its visit.
         .whereRaw(`NOT ${STREET_LEVEL_HOLD_OPEN_SQL}`)

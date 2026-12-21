@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <JobDrawer> — slide-in panel that opens when a job pin is clicked
  * on the dispatch map. Display + status-transition actions (Mark
@@ -56,8 +57,7 @@ import { JobOnSiteContactSection } from '../schedule/OnSiteContactRow';
 // design) — the drawer renders the same estimate-source lines and brief
 // facts in V2 zinc.
 import { fmtMoney, quotedLineLabel, quotedTermsLabel } from '../../pages/tech/visitBrief';
-import { formatWindowWithPlanned } from '../../lib/arrivalWindowDisplay';
-import { usePlannedArrivals } from './usePlannedArrivals';
+import { formatTimeWindow } from '../schedule/timeWindow';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -83,7 +83,7 @@ function Field({ label, children }) {
   if (children == null || children === '') return null;
   return (
     <div className="mb-3">
-      <div className="text-11 uppercase tracking-label font-medium text-ink-tertiary mb-1">
+      <div className="text-14 font-medium text-ink-tertiary mb-1">
         {label}
       </div>
       <div className="text-14 text-ink-primary">{children}</div>
@@ -199,40 +199,12 @@ function VisitExtras({ extras }) {
   );
 }
 
-const TERMINAL_PLANNED_STATUSES = new Set(['cancelled', 'completed', 'skipped', 'rescheduled', 'no_show']);
-
-function plannedArrivalTechForJob(job) {
-  if (!job || TERMINAL_PLANNED_STATUSES.has(job.status) || !job.window_start) return null;
-  return job.tech_id || null;
-}
-
-function plannedArrivalDateForJob(job) {
-  return job ? job.scheduled_date : null;
-}
-
-function plannedArrivalKeyForJob(job, refetchSignal) {
-  if (!job) return '';
-  return `${job.id || ''}:${job.updated_at || ''}:${job.window_start || ''}:${refetchSignal}`;
-}
-
-function plannedArrivalForJob(job, plannedArrivals) {
-  if (!job) return null;
-  if (job.planned_arrival_min != null) return job.planned_arrival_min;
-  const hit = plannedArrivals[String(job.id)];
-  return hit ? hit.planned_arrival_min : null;
-}
-
-function formatWindow(start, end, plannedArrivalMin = null) {
-  return formatWindowWithPlanned({ windowStart: start, windowEnd: end, plannedArrivalMin });
+function formatWindow(start, end) {
+  return formatTimeWindow(start, end) || null;
 }
 
 export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
   const [job, setJob] = useState(null);
-  const plannedArrivals = usePlannedArrivals(
-    plannedArrivalTechForJob(job),
-    plannedArrivalDateForJob(job),
-    plannedArrivalKeyForJob(job, refetchSignal)
-  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [busyAction, setBusyAction] = useState(null);
@@ -565,11 +537,11 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                 {job.address}
               </a>
             </Field>
-            <Field label="Arrival window">
-              {formatWindow(job.window_start, job.window_end, plannedArrivalForJob(job, plannedArrivals)) || 'Anytime'}
+            <Field label="Window">
+              {formatWindow(job.window_start, job.window_end) || 'Anytime'}
             </Field>
             <div className="mb-3">
-              <div className="text-11 uppercase tracking-label font-medium text-ink-tertiary mb-1">
+              <div className="text-14 font-medium text-ink-tertiary mb-1">
                 Tech
               </div>
               {/* Reassign-disabled when the job is in a terminal
@@ -585,7 +557,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                 <div className="flex items-center gap-2">
                   <Select
                     size="sm"
-                    className="flex-1"
+                    className="min-w-0 flex-1"
                     value={
                       pendingTechId === undefined
                         ? (job.tech_id || '')
@@ -610,7 +582,6 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                   </Select>
                   <Button
                     size="sm"
-                    variant="secondary"
                     onClick={handleAssign}
                     disabled={
                       savingAssign ||
@@ -623,10 +594,10 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                 </div>
               )}
               {assignError && (
-                <div className="text-12 text-alert-fg mt-1">{assignError}</div>
+                <div className="text-14 text-alert-fg mt-1">{assignError}</div>
               )}
               {assignWarnings.map((line) => (
-                <div key={line} role="status" className="text-12 text-ink-secondary mt-1">{line}</div>
+                <div key={line} role="status" className="text-14 text-ink-secondary mt-1">{line}</div>
               ))}
             </div>
             <Field label="Customer Phone">
@@ -650,7 +621,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
       </SheetBody>
 
       {job && (canMarkEnRoute || canMarkOnSite) && (
-        <SheetFooter>
+        <SheetFooter className="max-md:portrait:pb-[140px] max-md:[&>button]:w-full">
           {canMarkEnRoute && (
             <Button
               variant="primary"

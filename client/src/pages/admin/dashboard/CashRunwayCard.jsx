@@ -1,81 +1,57 @@
-import { Link } from "react-router-dom";
-import { UiSurface } from "../../../components/ui";
-import { EmptyState, fmtMoney } from "../../../components/dashboard/charts";
+// admin-ui-standard: v1
+import { UiSurface, buttonStyles, cn } from "../../../components/ui";
+import { fmtMoney } from "../../../components/dashboard/chartPrimitives";
+import { formatETDateOnly } from "../../../lib/timezone";
+import { RowLink } from "./RowLink";
 
-// 13-week Cash Forecast summary card for the Cash section (owner-only read via
-// /api/admin/banking/cash-forecast). Shows live bank balance, credit card owed,
-// and the lowest projected balance across the next 13 weeks.
-function fmtSignedMoney(v) {
-  if (v == null || !Number.isFinite(Number(v))) return "—";
-  const n = Number(v);
-  return n < 0 ? `-${fmtMoney(Math.abs(n))}` : fmtMoney(n);
-}
+// 13-week cash forecast in four numbers (owner only, /admin/banking/cash-forecast): bank balance, card owed and the
+// lowest projected balance. Without a bank balance the two lows are a net change, not a balance, and say so.
+const money = (v) => (v == null ? "—" : `${v < 0 ? "-" : ""}${fmtMoney(Math.abs(v))}`);
 
 function CashStat({ label, value, sub, alert = false }) {
   return (
-    <div className="rounded-md border border-hairline border-zinc-200 bg-surface-primary px-3 py-2.5">
-      <div className="text-ui-caption font-medium text-ink-secondary">{label}</div>
-      <div className={`mt-1 text-20 font-semibold u-nums ${alert ? "text-alert-fg" : "text-ink-primary"}`}>
-        {value}
-      </div>
-      <div className="mt-0.5 text-ui-caption text-ink-secondary">{sub}</div>
+    <div className="waves-surface-tile p-3 text-14 text-ink-secondary">
+      <div className="font-medium">{label}</div>
+      <div className={cn("mt-1 text-20 font-semibold u-nums", alert ? "text-alert-fg" : "text-zinc-900")}>{money(value)}</div>
+      {sub && <div className="mt-1">{sub}</div>}
     </div>
   );
 }
 
-function lowStatProps(baseLabel, netLabel, entry, fallbackSub, openingKnown) {
-  if (!openingKnown) {
-    return {
-      label: netLabel,
-      value: fmtSignedMoney(entry?.usd),
-      sub: "net cash change · opening balance unknown",
-      alert: false,
-    };
+function LowStat({ kind, low, missing, opening }) {
+  if (opening.bank_usd == null) {
+    return <CashStat label={`13-Wk Net Low (${kind})`} value={low?.usd} sub="net cash change · opening balance unknown" />;
   }
-  return {
-    label: baseLabel,
-    value: fmtSignedMoney(entry?.usd),
-    sub: entry?.week_start ? `week of ${entry.week_start}` : fallbackSub,
-    alert: entry?.usd != null && entry.usd < 0,
-  };
+  const week = low?.week_start && `week of ${formatETDateOnly(low.week_start, { month: "short", day: "numeric" })}`;
+  const cards = opening.card_owed_usd == null ? "card balance not counted" : opening.card_partial && "partial card feed";
+  return (
+    <CashStat
+      label={`13-Wk Low (${kind})`}
+      value={low?.usd}
+      sub={[week || missing, cards].filter(Boolean).join(" · ")}
+      alert={low?.usd < 0}
+    />
+  );
+}
+
+function bankNote(opening) {
+  if (opening.bank_usd == null) return "bank feed unavailable";
+  return opening.partial ? "partial bank feed" : null;
 }
 
 export default function CashRunwayCard({ data }) {
-  if (!data || !data.opening) return <EmptyState>Cash forecast unavailable</EmptyState>;
-  const bankUsd = data.opening.bank_usd;
-  const openingKnown = bankUsd != null;
-  const bankSub = !openingKnown
-    ? "bank feed unavailable"
-    : data.opening.partial ? "partial bank feed" : "live bank pool";
-  const booked = lowStatProps("13-Wk Low (Booked)", "13-Wk Net Low (Booked)", data.lowest?.booked, "booked work only", openingKnown);
-  const expectedFallback = data.expected_available === false ? "needs prior-year receipts" : "booked + seasonal new work";
-  const expected = lowStatProps("13-Wk Low (Expected)", "13-Wk Net Low (Expected)", data.lowest?.expected, expectedFallback, openingKnown);
-
+  const { opening, lowest = {} } = data;
   return (
     <UiSurface>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <CashStat
-          label="Checking Balance"
-          value={fmtSignedMoney(bankUsd)}
-          sub={bankSub}
-          alert={openingKnown && bankUsd < 0}
-        />
-        <CashStat
-          label="Card Balance Owed"
-          value={fmtSignedMoney(data.opening.card_owed_usd)}
-          sub="open credit card balance"
-        />
-        <CashStat {...booked} />
-        <CashStat {...expected} />
+      <div className="grid grid-cols-2 gap-2 md:gap-3 lg:grid-cols-4">
+        <CashStat label="Checking Balance" value={opening.bank_usd} sub={bankNote(opening)} alert={opening.bank_usd < 0} />
+        <CashStat label="Card Balance Owed" value={opening.card_owed_usd} sub={opening.card_owed_usd == null ? "card feed unavailable" : opening.card_partial && "partial card feed"} />
+        <LowStat kind="Booked" low={lowest.booked} opening={opening} />
+        <LowStat kind="Expected" low={lowest.expected} opening={opening} missing={data.expected_available === false && "needs prior-year receipts"} />
       </div>
-      <div className="mt-2.5 flex items-center justify-between gap-2 text-ui-caption text-ink-secondary">
-        <span className="u-nums">
-          {data.window_end ? `13-week window through ${data.window_end}` : "13-week rolling cash forecast"}
-        </span>
-        <Link to="/admin/banking?tab=forecast" className="font-medium hover:text-ink-primary underline-offset-2 hover:underline">
-          Open cash forecast →
-        </Link>
-      </div>
+      <RowLink href="/admin/banking?tab=forecast" className={buttonStyles({ density: "comfortable", className: "mt-3 w-full no-underline md:w-auto" })}>
+        Open cash forecast
+      </RowLink>
     </UiSurface>
   );
 }

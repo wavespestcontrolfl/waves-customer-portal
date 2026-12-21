@@ -2021,3 +2021,31 @@ describe('Phase 2B: Regular Lawn common-word alias guards', () => {
     ]);
   });
 });
+
+describe('visit dictation product keyword boosting', () => {
+  test('transcriptionKeywordsForVisit deduplicates names/aliases, skips long entries, and caps at 40', () => {
+    const products = Array.from({ length: 45 }, (_, i) => ({
+      name: `Product ${i}`,
+      aliases: i === 0 ? ['product 0', 'Alias A', 'x'.repeat(45)] : [],
+    }));
+    const keywords = VoiceFill.transcriptionKeywordsForVisit({ products });
+    expect(keywords).toHaveLength(40);
+    expect(keywords[0]).toBe('Product 0');
+    expect(keywords[1]).toBe('Alias A');
+    expect(keywords.every((k) => k.length <= 40)).toBe(true);
+  });
+
+  test('hearClip passes visit product keywords to the transcriber', async () => {
+    const transcribe = jest.fn().mockResolvedValue({ ok: true, text: 'Used Taurus SC around perimeter.' });
+    const res = await VoiceFill.hearClip(
+      { products: [{ name: 'Taurus SC', aliases: ['Taurus'] }] },
+      { audio: Buffer.from('abc'), mimeType: 'audio/webm', filename: 'clip.webm', durationSeconds: 3 },
+      transcribe,
+    );
+    expect(res).toEqual({ ok: true, text: 'Used Taurus SC around perimeter.' });
+    expect(transcribe).toHaveBeenCalledWith(
+      expect.any(Buffer),
+      expect.objectContaining({ keywords: ['Taurus SC', 'Taurus'] }),
+    );
+  });
+});

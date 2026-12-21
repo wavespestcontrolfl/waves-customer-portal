@@ -63,7 +63,7 @@ function payoutStateOf(payout) {
 // week's pay run is final and did not pay the bank out, so no run will until the owner acts.
 function BankPayout({ name, payout, weekStart, busy, onSet }) {
   const week = payout ? dayLabel(payout.weekStart) : '';
-  const takeBack = <Button variant="secondary" size="sm" disabled={busy} onClick={() => onSet(null)} aria-label={`Do not pay out the bank of ${name}`}>Do not pay out</Button>;
+  const takeBack = <Button variant="ghost" size="sm" disabled={busy} onClick={() => onSet(null)} aria-label={`Do not pay out the bank of ${name}`}>Do not pay out</Button>;
   if (payout && payout.missed) {
     return <span className="inline-flex flex-wrap items-center gap-2 text-warn-fg">
       Bank payout: set for the week of {week}, but that pay run is final and did not pay the bank out. Void that pay run and make it again, or press &quot;Do not pay out&quot; and pick another week.
@@ -77,8 +77,7 @@ function BankPayout({ name, payout, weekStart, busy, onSet }) {
     </span>;
   }
   if (payout && payout.weekStart === weekStart) return <span>Bank payout: {payout.hours} h on the pay run for the week of {week}, which is final.</span>;
-  return <Button
-    variant="secondary" size="sm" disabled={busy} onClick={() => onSet(weekStart)}
+  return <Button size="sm" disabled={busy} onClick={() => onSet(weekStart)}
     aria-label={`Pay out the bank of ${name} in the week of ${dayLabel(weekStart)}`}
   >Pay out the bank in the week of {dayLabel(weekStart)}</Button>;
 }
@@ -87,7 +86,7 @@ function EntriesTable({ title, entries, onEdit, onRemove, busy }) {
   if (!entries.length) return null;
   return <Table aria-label={title}>
     <THead><TR>
-      <TH>Date</TH><TH>Employee</TH><TH>Kind</TH><TH align="right">Hours</TH><TH>Note</TH><TH><span className="sr-only">Actions</span></TH>
+      <TH>Date</TH><TH>Employee</TH><TH>Kind</TH><TH align="right">Hours</TH><TH>Note</TH><TH aria-label="Actions" />
     </TR></THead>
     <TBody>
       {entries.map(entry => <TR key={entry.id}>
@@ -97,9 +96,9 @@ function EntriesTable({ title, entries, onEdit, onRemove, busy }) {
         <TD nums align="right">{entry.hours}</TD>
         <TD>{entry.note || ''}</TD>
         <TD>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" disabled={busy} onClick={() => onEdit(entry)} aria-label={`Edit time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Edit</Button>
-            <Button variant="secondary" disabled={busy} onClick={() => onRemove(entry)} aria-label={`Remove time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Remove</Button>
+          <div className="flex gap-2">
+            <Button disabled={busy} onClick={() => onEdit(entry)} aria-label={`Edit time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Edit</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => onRemove(entry)} aria-label={`Remove time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Remove</Button>
           </div>
         </TD>
       </TR>)}
@@ -173,7 +172,7 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
     if (!error) return null;
     return <div role="alert" className="flex flex-wrap items-center gap-2 text-ui-caption text-alert-fg">
       <span>Could not load time off: {error}</span>
-      <Button type="button" variant="secondary" size="sm" onClick={load}>Retry</Button>
+      <Button type="button" size="sm" onClick={load}>Retry</Button>
     </div>;
   }
 
@@ -242,17 +241,8 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
   const later = entries.filter(entry => entry.workDate > weekEnd);
   const ready = (editing || (form.technicianId && form.workDate)) && form.hours.trim();
 
-  return <section className="grid gap-3" aria-label="Time off">
-    <header>
-      <h3 className="m-0 text-ui-body font-medium">Time off</h3>
-      <p className="m-0 mt-1 text-ui-caption text-ink-secondary">
-        Paid time off and holidays are hours not worked. The pay run for that week pays them at the regular rate. They never count toward overtime.
-        Unpaid time off is unpaid, never drains the time-off bank, and lowers a technician&apos;s minimum paid week.
-        Once a week's pay run is final, void it before you change a day.
-        For an employee with a time-off bank, the pay run pays paid time off only from the bank. Hours past the bank are unpaid.
-        When an employee leaves and Waves owes the unused hours, press &quot;Pay out the bank&quot;: the pay run for that week pays every hour the bank holds.
-      </p>
-    </header>
+  return <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Time off">
+    <h3 className="m-0 text-ui-body font-medium">Time off</h3>
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {warning && <p role="status" className="m-0 text-ui-caption text-warn-fg">{warning}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
@@ -285,7 +275,7 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
         />}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" disabled={busy || !ready}>{editing ? 'Save changes' : 'Add time off'}</Button>
-          {editing && <Button type="button" variant="secondary" disabled={busy} onClick={reset}>Cancel</Button>}
+          {editing && <Button type="button" variant="ghost" disabled={busy} onClick={reset}>Cancel</Button>}
         </div>
       </form>
     </Card>

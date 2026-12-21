@@ -88,6 +88,27 @@ async function remindToClockOut(shift, hoursIn) {
   }
 }
 
+async function runTruckClockTick() {
+  try {
+    const { applyTruckStarts } = require('./truck-start-apply');
+    const result = await applyTruckStarts();
+    if (result.applied || result.skipped || result.bells || result.errors) {
+      logger.info(`[time-tracking-cron] truck start tick: ${JSON.stringify(result)}`);
+    }
+  } catch (err) {
+    logger.error(`[time-tracking-cron] truck start tick failed: ${errTag(err)}`);
+  }
+  try {
+    const { applyTruckClockOuts } = require('./truck-end-apply');
+    const outResult = await applyTruckClockOuts();
+    if (outResult.applied || outResult.shadow || outResult.skipped || outResult.bells || outResult.errors) {
+      logger.info(`[time-tracking-cron] truck clock-out tick: ${JSON.stringify(outResult)}`);
+    }
+  } catch (err) {
+    logger.error(`[time-tracking-cron] truck clock-out tick failed: ${errTag(err)}`);
+  }
+}
+
 /**
  * Initialize all time-tracking cron jobs.
  * Call this from your main scheduler / index.js setup.
@@ -265,7 +286,7 @@ function initTimeTrackingCrons() {
                   dedupeKey: `${AUTO_CLOSE_CARD_TYPE}:${shift.id}`,
                   headline: 'Your shift was closed automatically',
                   message,
-                  payload: { shift_id: shift.id, hours },
+                  payload: { shift_id: shift.id, hours, work_date: closed.workDate },
                 },
               );
             } catch (noticeErr) {
@@ -303,17 +324,7 @@ function initTimeTrackingCrons() {
   //    runExclusive: each row is claimed with FOR UPDATE SKIP LOCKED, so an overlapping tick
   //    (a deploy overlap, a second instance) never takes the same row twice.
   // -------------------------------------------------------------------------
-  cron.schedule('*/2 * * * *', async () => {
-    try {
-      const { applyTruckStarts } = require('./truck-start-apply');
-      const result = await applyTruckStarts();
-      if (result.applied || result.skipped || result.bells || result.errors) {
-        logger.info(`[time-tracking-cron] truck start tick: ${JSON.stringify(result)}`);
-      }
-    } catch (err) {
-      logger.error(`[time-tracking-cron] truck start tick failed: ${errTag(err)}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('*/2 * * * *', runTruckClockTick, { timezone: 'America/New_York' });
 
   logger.info('[time-tracking-cron] All time tracking cron jobs initialized');
 }

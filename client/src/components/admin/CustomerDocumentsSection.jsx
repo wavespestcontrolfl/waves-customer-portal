@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useState, useRef, useEffect, useCallback } from "react";
 import { Download, FileText, Mail, Trash2, Upload } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
@@ -22,9 +23,9 @@ async function readJsonOrThrow(res, fallback) {
 }
 function formatBytes(bytes) {
   if (!bytes || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024) return `${bytes}\u00a0B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)}\u00a0KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)}\u00a0MB`;
 }
 function formatDateLabel(value) {
   if (!value) return "—";
@@ -46,7 +47,7 @@ function UploadDocumentFields({
   fileInputRef, documentType, setDocumentType, file, onFileChange,
   title, setTitle, documentDate, setDocumentDate, description, setDescription, disabled,
 }) {
-  const fileHelp = file ? `${file.name} · ${formatBytes(file.size)}` : "Supported files: PDF, JPG, or PNG up to 7 MB.";
+  const fileHelp = file && `${file.name} · ${formatBytes(file.size)}`;
   return (
     <>
       <Field label="Category" help="WDO inspection reports stay in Reports so payment holds stay enforced.">
@@ -59,7 +60,7 @@ function UploadDocumentFields({
           ref={fileInputRef} type="file" aria-label="Document file"
           accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
           onChange={onFileChange} disabled={disabled}
-          className="block w-full text-14 text-ink-primary file:mr-3 file:rounded-sm file:border file:border-zinc-300 file:bg-zinc-50 file:px-3 file:py-1.5 file:text-14 file:font-medium file:text-zinc-900 hover:file:bg-zinc-100"
+          className="block w-full text-14 text-ink-primary file:mr-3 file:min-h-11 file:rounded-[10px] file:border file:border-solid file:border-[color:var(--border-strong)] file:bg-white file:px-3 file:text-14 file:font-medium file:text-[color:var(--waves-ocean)]"
         />
       </Field>
       <Field label="Title">
@@ -69,7 +70,7 @@ function UploadDocumentFields({
         <Input aria-label="Document date" type="date" value={documentDate} onChange={(e) => setDocumentDate(e.target.value)} disabled={disabled} />
       </Field>
       <Field label="Notes shown in customer portal (optional)">
-        <Textarea aria-label="Description" rows={2} maxLength={500} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional short summary for the customer's Documents tab." disabled={disabled} />
+        <Textarea aria-label="Description" rows={2} maxLength={500} value={description} onChange={(e) => setDescription(e.target.value)} disabled={disabled} />
       </Field>
       <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-ink-secondary">
         Uploading saves this file silently with zero customer emails or texts.
@@ -134,9 +135,9 @@ function UploadDocumentDialog({ open, onClose, customerId, onUploaded }) {
             description={description} setDescription={setDescription} disabled={submitting}
           />
         </DialogBody>
-        <DialogFooter>
-          <Button type="button" variant="secondary" onClick={onClose} disabled={submitting}>Cancel</Button>
-          <Button type="submit" disabled={submitting || !file || !title.trim()}>{submitting ? "Uploading…" : "Upload silently"}</Button>
+        <DialogFooter className="max-md:portrait:pb-[140px]">
+          <Button type="button" variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
+          <Button type="submit" variant="primary" disabled={submitting || !file || !title.trim()}>{submitting ? "Uploading…" : "Upload silently"}</Button>
         </DialogFooter>
       </form>
     </Dialog>
@@ -170,7 +171,7 @@ function EmailDocumentConfirmDialog({ doc, customer, onClose, onSent }) {
       <DialogHeader onClose={sending ? undefined : onClose}><DialogTitle>Email document to customer?</DialogTitle></DialogHeader>
       <DialogBody className="space-y-3">
         <AlertBanner message={error} />
-        <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 space-y-1.5 text-14">
+        <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 space-y-2 text-14">
           <div><span className="text-ink-secondary">To: </span><span className="font-medium text-ink-primary break-all">{recipient.label}</span></div>
           <div><span className="text-ink-secondary">Document: </span><span className="font-medium text-ink-primary break-words">{doc?.title}</span></div>
           <div className="text-14 text-ink-secondary break-all">{doc?.fileName}{sizeLabel}</div>
@@ -180,8 +181,8 @@ function EmailDocumentConfirmDialog({ doc, customer, onClose, onSent }) {
         </p>
       </DialogBody>
       <DialogFooter>
-        <Button type="button" variant="secondary" onClick={onClose} disabled={sending}>Cancel</Button>
-        <Button type="button" onClick={handleConfirm} disabled={sending || !recipient.email}>{sending ? "Sending…" : "Send email"}</Button>
+        <Button type="button" variant="ghost" onClick={onClose} disabled={sending}>Cancel</Button>
+        <Button type="button" variant="primary" onClick={handleConfirm} disabled={sending || !recipient.email}>{sending ? "Sending…" : "Send email"}</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -197,8 +198,8 @@ function DeleteDocumentConfirmDialog({ doc, busy, error, onClose, onConfirm }) {
         <p>This deletes the uploaded file permanently. Already-emailed documents cannot be removed.</p>
       </DialogBody>
       <DialogFooter>
-        <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button type="button" variant="danger" onClick={() => onConfirm(doc)} disabled={busy}>{busy ? "Removing…" : "Remove document"}</Button>
+        <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button type="button" variant="primary" onClick={() => onConfirm(doc)} disabled={busy}>{busy ? "Removing…" : "Remove document"}</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -215,17 +216,17 @@ function DocumentRow({ doc, customerEmail, emailEnabled, busyId, onView, onEmail
   const isBusy = busyId === doc.id;
   const emailTitle = customerEmail ? "Email this document to the customer" : "Customer has no email address on file";
   return (
-    <article className="rounded-sm border-hairline border-zinc-200 bg-white p-3.5">
+    <article className="rounded-sm border-hairline border-zinc-200 bg-white p-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex min-w-0 items-start gap-1.5 text-14 font-semibold text-ink-primary">
+            <span className="inline-flex min-w-0 items-start gap-2 text-14 font-semibold text-ink-primary">
               <FileText size={14} className="mt-1 shrink-0 text-ink-secondary" /><span className="min-w-0 [overflow-wrap:anywhere]">{doc.title}</span>
             </span>
             <Badge tone="neutral">{doc.documentTypeLabel || doc.documentType}</Badge>
             <EmailStatusBadge state={doc.emailSendState} />
           </div>
-          <div className="text-14 text-ink-secondary break-all">
+          <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">
             {formatDateLabel(doc.createdAt)} · {doc.fileName}{doc.fileSizeBytes ? ` · ${formatBytes(doc.fileSizeBytes)}` : ""}
           </div>
           {doc.description && <p className="text-14 text-ink-secondary break-words">{doc.description}</p>}
@@ -236,12 +237,12 @@ function DocumentRow({ doc, customerEmail, emailEnabled, busyId, onView, onEmail
             <div className="text-14 text-alert-fg">Previous email send could not be confirmed. Check email logs before resending.</div>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {doc.hasFile && <Button size="sm" variant="secondary" onClick={() => onView(doc)} disabled={isBusy}><Download size={14} className="mr-1" />View</Button>}
+        <div className="flex flex-wrap gap-2 shrink-0 [&>button]:grow [&>button]:basis-2/5 sm:flex-nowrap sm:[&>button]:grow-0 sm:[&>button]:basis-auto">
+          {doc.hasFile && <Button variant="primary" className="shrink-0" onClick={() => onView(doc)} disabled={isBusy}><Download size={14} className="mr-1" />View</Button>}
           {emailEnabled && doc.canEmail && (
-            <Button size="sm" variant="secondary" onClick={() => onEmailClick(doc)} disabled={isBusy || !customerEmail} title={emailTitle}><Mail size={14} className="mr-1" />Email</Button>
+            <Button variant="primary" className="shrink-0" onClick={() => onEmailClick(doc)} disabled={isBusy || !customerEmail} title={emailTitle}><Mail size={14} className="mr-1" />Email</Button>
           )}
-          {doc.canDelete && <Button size="sm" variant="secondary" onClick={() => onDeleteClick(doc)} disabled={isBusy}><Trash2 size={14} className="mr-1" />Remove</Button>}
+          {doc.canDelete && <Button variant="ghost" className="shrink-0" onClick={() => onDeleteClick(doc)} disabled={isBusy}><Trash2 size={14} className="mr-1" />Remove</Button>}
         </div>
       </div>
     </article>
@@ -289,14 +290,14 @@ function DocumentsListBody({
     return (
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border-hairline border-alert-fg/30 bg-alert-bg px-3 py-2 text-14 text-alert-fg" role="alert">
         <span>{loadError}</span>
-        <Button size="sm" variant="secondary" onClick={onRetry}>Retry</Button>
+        <Button variant="primary" className="w-full sm:w-auto" onClick={onRetry}>Retry</Button>
       </div>
     );
   }
   if (loading && documents.length === 0) return <div className="text-14 text-ink-secondary">Loading uploaded documents…</div>;
   if (documents.length === 0) return <div className="text-14 text-ink-secondary">No uploaded customer documents on file yet.</div>;
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       {documents.map((doc) => (
         <DocumentRow
           key={doc.id} doc={doc} customerEmail={customerEmail} emailEnabled={emailEnabled}
@@ -365,10 +366,9 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between mb-3">
         <div className="min-w-0">
           <h3 className="text-16 font-semibold text-ink-primary">Uploaded Documents</h3>
-          <p className="text-14 text-ink-secondary">Files here appear in the customer&apos;s portal Documents tab. Uploads are always silent.</p>
         </div>
-        <Button size="sm" onClick={() => setUploadOpen(true)} className="shrink-0 self-start">
-          <Upload size={14} className="mr-1.5" />Upload document
+        <Button variant="primary" onClick={() => setUploadOpen(true)} className="w-full sm:w-auto shrink-0 sm:self-start">
+          <Upload size={14} className="mr-2" />Upload document
         </Button>
       </div>
       {notice && <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-ink-primary">{notice}</div>}

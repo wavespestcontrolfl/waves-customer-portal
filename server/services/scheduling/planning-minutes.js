@@ -54,6 +54,9 @@ function planningTableLive() {
 // The legacy default charge. A stored estimate above it is a real long job
 // (e.g. pest + termite bait at 120) and is never planned shorter.
 const LEGACY_DEFAULT_MINUTES = 60;
+// Owner 2026-12-20 ("lets keep these 25 min pest / 20 min lawn., as universal"):
+// Reaffirms the Nov 22 universal 25m recurring pest / 20m recurring lawn standard
+// across all technicians including admin (superseding the Dec 19 admin-only 33/32 floor).
 
 const CADENCE = /quarterly|monthly|weekly|annual|every \d+ (weeks?|months?)|every other month/;
 const ONE_TIME = /one[- ]?time/;
@@ -75,7 +78,9 @@ const ROACH_RULES = [
   [/roach/, 'cockroach', 'cockroachFollowUp'],
 ];
 
-function pestMinutes(stop, name, { sizing = null, newVisit = false } = {}) {
+function pestMinutes(stop, name, opts) {
+  const sizing = opts?.sizing ?? null;
+  const newVisit = opts?.newVisit === true;
   const roach = ROACH_RULES.find(([re]) => re.test(name));
   if (roach) return PLANNING_MINUTES[isSecondStopFollowUp(stop) ? roach[2] : roach[1]];
   if (/vehicle|web sweep/.test(name)) return PLANNING_MINUTES.smallPestJob;
@@ -137,7 +142,9 @@ function mistingMaintenanceMinutes(stop, name) {
   return null;
 }
 
-function lawnTableMinutes(stop, name, { sizing = null, newVisit = false } = {}) {
+function lawnTableMinutes(stop, name, opts) {
+  const sizing = opts?.sizing ?? null;
+  const newVisit = opts?.newVisit === true;
   if (LAWN_SPOT.test(name) && !/fertiliz/.test(name)) return PLANNING_MINUTES.lawnSpot;
   if (!newVisit && !isRecurring(stop, name)) {
     return sizedServiceMinutes('lawnRound', sizing, { plan: true }) ?? PLANNING_MINUTES.lawnRound;

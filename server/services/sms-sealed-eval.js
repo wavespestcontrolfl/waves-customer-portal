@@ -41,7 +41,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const MODELS = require('../config/models');
 const {
-  COMPANY_FACTS_HEADER, BILLING_DELIMITER, exactStructureRegexSource, hasExactCompanyFacts, hasExactLabelFacts,
+  COMPANY_FACTS_HEADER, LIVE_PAYMENT_POLICY_HEADER, BILLING_DELIMITER, exactStructureRegexSource, hasExactCompanyFacts, hasExactLabelFacts,
 } = require('./sms-company-facts');
 const { LABEL_FACTS_MARKER, LABEL_SECTION_REGEX_SRC } = require('./sms-label-facts');
 const { MISSED_VISIT_SCOPE_LINE } = require('./visit-loops-facts');
@@ -218,6 +218,9 @@ const VERSION_SUFFIX_FACT_MARKERS = Object.freeze({
   // "not available"), so its absence always means "frozen before the fact existed": such an
   // item never grades an 'n' identity, and an 'n' item never grades an older one.
   n: [COMPANY_FACTS_HEADER, LABEL_FACTS_MARKER, VISIT_LOOPS_MARKER, V12_PAYMENT_OPTIONS_MARKER, MISSED_VISIT_SCOPE_LINE, PORTAL_CANCEL_FACT_LABEL],
+  // LIVE PAYMENT POLICY (owner 2026-12-19, Card #3): the next cumulative key — everything 'n' requires plus
+  // the live PAYMENT POLICY header rendered on every gate-on block right after SCHEDULE CHANGES.
+  o: [COMPANY_FACTS_HEADER, LABEL_FACTS_MARKER, VISIT_LOOPS_MARKER, V12_PAYMENT_OPTIONS_MARKER, MISSED_VISIT_SCOPE_LINE, PORTAL_CANCEL_FACT_LABEL, LIVE_PAYMENT_POLICY_HEADER],
 });
 // the markers one suffix token requires (a list)
 function suffixTokenMarkers(token) {
@@ -348,6 +351,12 @@ function hasRenderedMissedScope(facts) {
   const upcoming = head.split(UPCOMING_DELIMITER)[1];
   return typeof upcoming === 'string' && upcoming.includes(MISSED_SCOPE_LINE);
 }
+const PAYMENT_POLICY_LINE = `\n${LIVE_PAYMENT_POLICY_HEADER}\n`;
+function hasRenderedPaymentPolicy(facts) {
+  const head = String(facts).split(BILLING_DELIMITER)[0];
+  const upcoming = head.split(UPCOMING_DELIMITER)[1];
+  return typeof upcoming === 'string' && upcoming.includes(PAYMENT_POLICY_LINE);
+}
 // The scope line renders on EVERY '7_m' block, so contract compatibility alone never
 // proves the pool exercises the behavior the version was minted for (Codex #5610 r12
 // P1): a version carrying it also needs real MISSED VISIT cases — an item whose
@@ -372,6 +381,7 @@ function factsHasMarker(factsBlock, marker) {
   const facts = String(factsBlock || '');
   if (marker === VISIT_LOOPS_MARKER) return hasRenderedVisitLoops(facts);
   if (marker === MISSED_VISIT_SCOPE_LINE) return hasRenderedMissedScope(facts);
+  if (marker === LIVE_PAYMENT_POLICY_HEADER) return hasRenderedPaymentPolicy(facts);
   // COMPANY FACTS keeps main's exact-render trust test (a header typed into a multi-line SMS proves nothing).
   if (marker === COMPANY_FACTS_HEADER) return hasExactCompanyFacts(facts);
   if (marker === LABEL_FACTS_MARKER) return hasExactLabelFacts(facts);
@@ -396,11 +406,14 @@ function compatibleWhereRaw(markers, forbidden = [], { anyCompanyRender = false 
   const clauses = [];
   const bindings = [];
   const add = (marker, negate) => {
-    if (marker === VISIT_LOOPS_MARKER || marker === MISSED_VISIT_SCOPE_LINE) {
-      // the twin of hasRenderedVisitLoops / hasRenderedMissedScope: the line inside the text
-      // between the first UPCOMING SERVICES line and the first BILLING: line
+    if (marker === VISIT_LOOPS_MARKER || marker === MISSED_VISIT_SCOPE_LINE || marker === LIVE_PAYMENT_POLICY_HEADER) {
+      // the twin of hasRenderedVisitLoops / hasRenderedMissedScope / hasRenderedPaymentPolicy:
+      // the line inside the text between the first UPCOMING SERVICES line and the first BILLING: line
+      const line = marker === VISIT_LOOPS_MARKER
+        ? VISIT_LOOPS_LINE
+        : (marker === MISSED_VISIT_SCOPE_LINE ? MISSED_SCOPE_LINE : PAYMENT_POLICY_LINE);
       clauses.push(`${negate ? 'NOT ' : ''}(position(?::text in split_part(split_part(${col}, ?::text, 1), ?::text, 2)) > 0)`);
-      bindings.push(marker === VISIT_LOOPS_MARKER ? VISIT_LOOPS_LINE : MISSED_SCOPE_LINE, BILLING_DELIMITER, UPCOMING_DELIMITER);
+      bindings.push(line, BILLING_DELIMITER, UPCOMING_DELIMITER);
     } else if (marker === COMPANY_FACTS_HEADER || marker === LABEL_FACTS_MARKER) {
       // Exact-structure twin of hasExactCompanyFacts / hasExactLabelFacts: the
       // text before the first BILLING: line matches the same regex source.

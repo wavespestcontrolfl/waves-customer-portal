@@ -2,7 +2,7 @@
  * Admin neighborhood gate-code directory (PR 3b of the gate-code directory).
  *
  * GET    /                          — neighborhoods with their gate entries
- *                                     (?q= search, ?filter=needs_confirm,
+ *                                     (?q= search, ?filter=needs_confirm|missing_codes,
  *                                     ?include_retired=1, ?neighborhood=<id>, ?limit, ?offset)
  * GET    /customers/:customerId/properties — the customer's active properties, each
  *                                     with its neighborhood and that neighborhood's live entries
@@ -26,7 +26,11 @@
  *                                     neighborhood (a second is 409). Read back as
  *                                     gateLocation.
  * POST   /visits/:visitId/entries   — from a visit: add a keypad code to that
- *                                     visit's neighborhood ({ code, gateLabel? })
+ *                                     visit's neighborhood ({ code, gateLabel? });
+ *                                     a stop in no active neighborhood saves it to
+ *                                     the visit's home instead ({ scope: 'home' })
+ *                                     and rings the office to place the home
+ *                                     (owner 2026-12-20; services/visit-home-gate-code.js)
  * POST   /visits/:visitId/entries/:entryId/wrong — from a visit: report a
  *                                     neighborhood code wrong ({ code }: the code shown)
  * POST   /:neighborhoodId/merge     — merge this neighborhood into another of the
@@ -42,7 +46,7 @@
  * every route but the two /visits ones requires full admin, and every
  * response is no-store. The /visits routes (owner ruling 2026-10-03) also admit a technician, only
  * through a visit assigned to them: an added code is live at once, a code
- * marked wrong drops to needs_confirm and the office decides. No bell. QR / app passes are stored as instructions only,
+ * marked wrong drops to needs_confirm and the office decides. No bell, but for a code saved to an unplaced home. QR / app passes are stored as instructions only,
  * never as a code.
  *
  * Never log a code or an instructions value — ids and error codes only (knex
@@ -53,7 +57,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const {
-  isKeypadCode, lockCommunity, matchKey, visitNeighborhoodIds, parseGateLocation,
+  isKeypadCode, lockCommunity, matchKey, visitHomes, parseGateLocation,
 } = require('../services/neighborhood-access');
 const { isTechnicianRequest, lockOwnedLiveVisit } = require('../services/technician-visit-scope');
 const { emitDispatchJobUpdate } = require('../services/dispatch-assignment');
@@ -61,6 +65,7 @@ const {
   mergeNeighborhood, undoMerge, mergesInto, suggestMerges, dismissSuggestion,
 } = require('../services/neighborhood-merge');
 const { unplacedHomes } = require('../services/neighborhood-naming');
+const { saveHomeGateCode, ringUnplacedHome, closeUnplacedHomeBell } = require('../services/visit-home-gate-code');
 
 const router = express.Router();
 router.use(adminAuthenticate);
@@ -132,6 +137,42 @@ function positiveInt(value, fallback, max) {
 
 function likePattern(q) {
   return `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+}
+
+// Single search for neighborhoods, places, gate labels, people, and addresses.
+// Picker mode (?picker=1) stays on neighborhood names/aliases; directory mode
+// also matches linked confirmed properties (never exposing private codes).
+function directorySearchClause(like, picker) {
+  const parts = [
+    "n.name ILIKE ? ESCAPE '\\'",
+    "CAST(n.subdivision_names AS text) ILIKE ? ESCAPE '\\'",
+    `n.id IN (WITH RECURSIVE chain AS (
+      SELECT m.merged_into_id AS at_id FROM neighborhoods m WHERE m.merged_into_id IS NOT NULL
+        AND (m.name ILIKE ? ESCAPE '\\' OR CAST(m.subdivision_names AS text) ILIKE ? ESCAPE '\\')
+      UNION
+      SELECT x.merged_into_id FROM chain c JOIN neighborhoods x ON x.id = c.at_id WHERE x.merged_into_id IS NOT NULL
+    ) SELECT at_id FROM chain)`,
+  ];
+  const bindings = [like, like, like, like];
+  if (!picker) {
+    parts.push(
+      "COALESCE(n.county, '') ILIKE ? ESCAPE '\\'",
+      `EXISTS (SELECT 1 FROM neighborhood_access na
+        WHERE na.neighborhood_id = n.id AND na.status <> 'retired' AND na.gate_label ILIKE ? ESCAPE '\\')`,
+      `EXISTS (SELECT 1 FROM customer_properties cp JOIN customers c ON c.id = cp.customer_id
+        WHERE cp.neighborhood_id = n.id AND cp.active AND c.deleted_at IS NULL
+          AND cp.neighborhood_source IS DISTINCT FROM 'caller'
+          AND (CONCAT_WS(' ', c.first_name, c.last_name) ILIKE ? ESCAPE '\\'
+            OR COALESCE(c.company_name, '') ILIKE ? ESCAPE '\\'
+            OR COALESCE(cp.address_line1, '') ILIKE ? ESCAPE '\\'
+            OR COALESCE(cp.city, '') ILIKE ? ESCAPE '\\'
+            OR COALESCE(cp.zip, '') ILIKE ? ESCAPE '\\'
+            OR COALESCE(cp.label, '') ILIKE ? ESCAPE '\\'
+            OR COALESCE(cp.county_subdivision, '') ILIKE ? ESCAPE '\\'))`,
+    );
+    bindings.push(like, like, like, like, like, like, like, like, like);
+  }
+  return { sql: ` AND (${parts.join(' OR ')})`, bindings };
 }
 
 // Overlay the supplied text fields on the current entry; null on a bad type.
@@ -312,7 +353,8 @@ const NO_NEIGHBORHOOD = {
 //      reassignment or cancellation landing meanwhile cannot let a former
 //      assignee's write through;
 //   3. the neighborhood row (the lock every writer of its entries takes first).
-// Returns { neighborhoodId } or { status, body }.
+// Returns { neighborhoodId } or { status, body }; a stop in no active
+// neighborhood also carries `home` when it is at a live home.
 const VISIT_COLUMNS = [
   'scheduled_services.id', 'scheduled_services.customer_id', 'scheduled_services.property_id',
   'scheduled_services.service_address_line1', 'scheduled_services.service_address_zip',
@@ -336,11 +378,13 @@ async function lockVisitNeighborhood(trx, req, visitId) {
     throw err;
   }
   if (visit.customer_id !== peek.customer_id) return notFound;
-  const neighborhoodId = (await visitNeighborhoodIds(trx, [visit])).get(visit.id);
-  if (!neighborhoodId) return NO_NEIGHBORHOOD;
-  const hood = await trx('neighborhoods').where({ id: neighborhoodId }).forUpdate().first('id', 'active');
-  if (!hood || !hood.active) return NO_NEIGHBORHOOD;
-  return { neighborhoodId };
+  const home = (await visitHomes(trx, [visit])).get(visit.id);
+  // In no active neighborhood: a live home can still keep its own gate code.
+  const none = { ...NO_NEIGHBORHOOD, ...(home?.live ? { home: { customerId: visit.customer_id, propertyId: home.propertyId } } : {}) };
+  if (!home?.neighborhoodId) return none;
+  const hood = await trx('neighborhoods').where({ id: home.neighborhoodId }).forUpdate().first('id', 'active');
+  if (!hood || !hood.active) return none;
+  return { neighborhoodId: home.neighborhoodId };
 }
 
 // Returns { error } or { value: { code, gate_label } }. Keypad codes only: an
@@ -366,6 +410,8 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
   try {
     const result = await gateWrite(async (trx) => {
       const where = await lockVisitNeighborhood(trx, req, req.params.visitId);
+      // A home in no neighborhood keeps the code itself; the office is told to place it.
+      if (where.home) return saveHomeGateCode(trx, { ...where.home, code, staffId: req.technicianId });
       if (where.status) return where;
       const { neighborhoodId } = where;
       // The code that worked at the gate is the confirmed one (owner ruling
@@ -401,6 +447,7 @@ router.post('/visits/:visitId/entries', requireTechOrAdmin, async (req, res) => 
       return { status: 201, body: { id: newId, status: 'active' } };
     });
     await announceGateChange(req, result);
+    if (result.unplaced) await ringUnplacedHome(db, result.unplaced);
     return res.status(result.status).json(result.body);
   } catch (err) {
     if (err && err.code === '23505') return res.status(409).json({ error: 'That code is already on file for this neighborhood' });
@@ -454,40 +501,39 @@ router.post('/visits/:visitId/entries/:entryId/wrong', requireTechOrAdmin, async
 // ---- the directory (admin only) -----------------------------------------------
 router.use(requireAdmin);
 
+function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
+  const bindings = [cutoff];
+  // The picker, search and Missing codes include active neighborhoods
+  // even with zero homes and zero entries, so an empty one can be found or reused.
+  const includeEmpty = picker || Boolean(q) || filter === 'missing_codes';
+  let where = includeEmpty ? 'n.active' : 'n.active AND (COALESCE(f.live, 0) > 0 OR COALESCE(p.cnt, 0) > 0)';
+  if (onlyId) {
+    where += ' AND n.id = ?';
+    bindings.push(onlyId);
+  }
+  if (filter === 'needs_confirm') where += ' AND (f.needs_confirm OR f.conflict OR f.stale)';
+  else if (filter === 'missing_codes') where += ' AND COALESCE(f.live, 0) = 0';
+  if (q) {
+    const search = directorySearchClause(likePattern(q), picker);
+    where += search.sql;
+    bindings.push(...search.bindings);
+  }
+  return { where, bindings };
+}
+
 router.get('/', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim().slice(0, MAX_QUERY);
-    const needsConfirmOnly = req.query.filter === 'needs_confirm';
     const includeRetired = ['1', 'true'].includes(String(req.query.include_retired || ''));
     const limit = Math.max(1, positiveInt(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT));
     const offset = positiveInt(req.query.offset, 0, 1_000_000);
     const onlyId = req.query.neighborhood === undefined ? null : String(req.query.neighborhood);
     if (onlyId !== null && !UUID_RE.test(onlyId)) return res.status(400).json({ error: 'neighborhood must be an id' });
     const cutoff = staleCutoff();
-
-    const bindings = [cutoff];
-    // ?picker=1 (Customer 360's neighborhood picker): every active
-    // neighborhood, so an empty one can be reused instead of created again.
     const picker = req.query.picker === '1';
-    let where = picker ? 'n.active' : 'n.active AND (COALESCE(f.live, 0) > 0 OR COALESCE(p.cnt, 0) > 0)';
-    if (onlyId) {
-      where += ' AND n.id = ?';
-      bindings.push(onlyId);
-    }
-    if (needsConfirmOnly) where += ' AND (f.needs_confirm OR f.conflict OR f.stale)';
-    if (q) {
-      const like = likePattern(q);
-      // A merged-away entry's names still find the entry it went into, down
-      // the whole chain (A into B, then B into C: A finds C).
-      where += ` AND (n.name ILIKE ? ESCAPE '\\' OR CAST(n.subdivision_names AS text) ILIKE ? ESCAPE '\\'
-        OR n.id IN (WITH RECURSIVE chain AS (
-          SELECT m.merged_into_id AS at_id FROM neighborhoods m WHERE m.merged_into_id IS NOT NULL
-            AND (m.name ILIKE ? ESCAPE '\\' OR CAST(m.subdivision_names AS text) ILIKE ? ESCAPE '\\')
-          UNION
-          SELECT x.merged_into_id FROM chain c JOIN neighborhoods x ON x.id = c.at_id WHERE x.merged_into_id IS NOT NULL
-        ) SELECT at_id FROM chain))`;
-      bindings.push(like, like, like, like);
-    }
+    const { where, bindings } = buildDirectoryWhere({
+      q, filter: req.query.filter, picker, onlyId, cutoff,
+    });
     const matched = `WITH matched AS (
       SELECT n.id, n.name, n.county, COALESCE(p.cnt, 0)::int AS property_count
       FROM neighborhoods n
@@ -680,6 +726,7 @@ router.put('/properties/:propertyId/neighborhood', async (req, res) => {
       const updated = await trx('customer_properties').where({ id: propertyId }).first(PROPERTY_COLUMNS);
       return { status: 200, body: (await propertyViews(trx, [updated]))[0] };
     });
+    if (result.status === 200) await closeUnplacedHomeBell(db, propertyId);
     return res.status(result.status).json(result.body);
   } catch (err) {
     if (err && err.code === '23505') return res.status(409).json({ error: 'That neighborhood already exists' });

@@ -125,15 +125,45 @@ describe('equipment calibrations', () => {
   // verifying stay admin-only for now; a technician only reads.
   it('hides the new-calibration form from a technician', async () => {
     mountPage('tab=calibrations', 'technician');
-    await screen.findByText('Equipment Calibration');
+    await screen.findByText('Equipment system');
     expect(screen.queryByText('New calibration test')).toBeNull();
     expect(screen.queryByRole('button', { name: /Save Calibration/ })).toBeNull();
   });
 
   it('keeps the new-calibration form for an admin', async () => {
     mountPage('tab=calibrations', 'admin');
-    await screen.findByText('Equipment Calibration');
+    await screen.findByText('Equipment system');
     expect(screen.getByText('New calibration test')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Save Calibration/ })).toBeInTheDocument();
+  });
+});
+
+describe('equipment direct sections and hidden views', () => {
+  it('shows Assets, Maintenance, and Calibrations directly with no secondary group row and preserves aliases', async () => {
+    mountPage('tab=fleet', 'admin');
+    await screen.findByText(/1 Active Alert/);
+    const nav = screen.getByRole('navigation', { name: 'Equipment section' });
+    const buttons = Array.from(nav.querySelectorAll('button')).map((b) => b.textContent.trim());
+    expect(buttons).toEqual(['Assets', 'Maintenance', 'Calibrations']);
+    expect(screen.getByRole('button', { name: 'Maintenance' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('tablist', { name: /Maintenance views/ })).not.toBeInTheDocument();
+  });
+
+  it('shows actual headings on hidden views without highlighting Assets and blocks owner-only tabs for technicians', async () => {
+    mountPage('tab=tank-mixes', 'admin');
+    await screen.findByText(MIX.name);
+    expect(screen.getByRole('heading', { name: 'Tank Mixes', level: 2 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Assets' })).not.toHaveAttribute('aria-current', 'page');
+    cleanup();
+
+    mountPage('tab=job-costs', 'admin');
+    expect(await screen.findByRole('heading', { name: 'Job Costs', level: 2 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Assets' })).not.toHaveAttribute('aria-current', 'page');
+    cleanup();
+
+    mountPage('tab=job-costs', 'technician');
+    await screen.findByText(ASSET.name);
+    expect(screen.getByRole('button', { name: 'Assets' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('heading', { name: 'Job Costs', level: 2 })).not.toBeInTheDocument();
   });
 });

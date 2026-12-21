@@ -501,7 +501,7 @@ describe.each([['desktop', 1024], ['phone', 390]])('the Complete Service form, %
     await act(async () => {
       render(<CompletionPanel service={SHRUB_VISIT} products={[IMA_JET]} onClose={() => {}} onSubmit={vi.fn()} />);
     });
-    const search = screen.getByPlaceholderText(width < 640 ? 'Search products…' : 'Search products...');
+    const search = screen.getByLabelText('Search products');
     fireEvent.change(search, { target: { value: IMA_JET.name } });
     fireEvent.click(await screen.findByText(IMA_JET.name));
     await waitFor(() => expect(screen.getByLabelText('Injection product').value).toBe(IMA_JET.name));
@@ -517,7 +517,7 @@ describe.each([['desktop', 1024], ['phone', 390]])('the Complete Service form, %
     await act(async () => {
       render(<CompletionPanel service={SHRUB_VISIT} products={[PHOSPHO_JET]} onClose={() => {}} onSubmit={vi.fn()} />);
     });
-    const search = screen.getByPlaceholderText(width < 640 ? 'Search products…' : 'Search products...');
+    const search = screen.getByLabelText('Search products');
     fireEvent.change(search, { target: { value: PHOSPHO_JET.name } });
     fireEvent.click(await screen.findByText(PHOSPHO_JET.name));
     await waitFor(() => expect(screen.getByLabelText('Injection product').value).toBe(PHOSPHO_JET.name));

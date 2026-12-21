@@ -284,10 +284,10 @@ describe('forgotten-money-net', () => {
       droppedBookings: [],
       forgottenQuotes: [],
     });
-    expect(spec.link).toBe('/admin/dispatch?tab=schedule&date=2026-12-18');
+    expect(spec.link).toBe('/admin/dispatch?tab=schedule&view=follow-ups');
     expect(() => composeAdminAlert(spec)).not.toThrow();
     const composed = composeAdminAlert(spec);
-    expect(composed.headline).toBe('Schedule — review 46 open items on Schedule');
+    expect(composed.headline).toBe('Schedule — review 46 open follow-ups');
   });
 
   test('draftMatchesQuoteItem ignores drafts created before the call or for a conflicting service line', () => {
@@ -350,7 +350,7 @@ describe('forgotten-money-net', () => {
       expect.objectContaining({
         area: 'Schedule',
         severity: 'needs-you',
-        link: '/admin/dispatch?tab=schedule&date=2026-12-18',
+        link: '/admin/dispatch?tab=schedule&view=follow-ups',
       }),
       expect.objectContaining({
         dedupeKey: 'forgotten-money-daily:2026-12-18',

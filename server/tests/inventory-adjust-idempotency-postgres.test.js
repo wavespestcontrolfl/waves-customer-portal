@@ -23,6 +23,7 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 
 const { adjustStock } = require('../services/inventory-operations');
+const { stockHoldFor } = require('../services/inventory-count-guard');
 
 const TABLES = ['products_catalog', 'product_inventory_movements'];
 
@@ -70,6 +71,27 @@ jest.setTimeout(30000);
     expect(retry).toMatchObject({ success: true, replayed: true, movement: { id: first.movement.id } });
     expect(await stock()).toBe(15);
     expect(await movements()).toHaveLength(1);
+  });
+
+  test('a shelf count protects earlier visits and a retry preserves later stock changes', async () => {
+    const key = randomUUID();
+    const count = { movementType: 'correction', setTotal: 6, unit: 'lb' };
+    const { movement } = await adjustStock(product.id, count, options(key));
+    expect(await stock()).toBe(6);
+    expect(Number(movement.quantity)).toBe(-4);
+
+    await adjustStock(product.id, { movementType: 'correction', quantity: -2, unit: 'lb' }, options(randomUUID()));
+    const retry = await adjustStock(product.id, count, options(key));
+    expect(retry).toMatchObject({ replayed: true, movement: { id: movement.id } });
+    expect(await stock()).toBe(4);
+    expect(await movements()).toHaveLength(2);
+
+    const time = new Date(movement.created_at).getTime();
+    const visit = (offset) => ({ scheduledService: { arrived_at: new Date(time + offset) } });
+    expect(await stockHoldFor(mockConn, product.id, visit(-60000))).toMatchObject({
+      stockUnchanged: 'used_before_latest_count', countMovementId: movement.id,
+    });
+    expect(await stockHoldFor(mockConn, product.id, visit(60000))).toBeNull();
   });
 
   test('the same key with other values is refused and changes nothing', async () => {

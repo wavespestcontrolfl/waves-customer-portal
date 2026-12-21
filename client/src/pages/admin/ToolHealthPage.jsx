@@ -1,12 +1,10 @@
+// admin-ui-standard: v1
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import {
   Activity,
-  CalendarDays,
   ChevronDown,
   ChevronRight,
-  Clock,
-  Timer,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
@@ -50,9 +48,9 @@ function adminFetch(path, options = {}) {
 }
 
 const TOOL_HEALTH_WINDOWS = [
-  { key: 1, label: "1h", Icon: Timer },
-  { key: 24, label: "24h", Icon: Clock },
-  { key: 24 * 7, label: "7d", Icon: CalendarDays },
+  { key: 1, label: "1h" },
+  { key: 24, label: "24h" },
+  { key: 24 * 7, label: "7d" },
 ];
 
 function statusLabel(status) {
@@ -68,8 +66,9 @@ function statusTone(status) {
   return "neutral";
 }
 
-function pct(n) {
-  return `${Math.round((n || 0) * 100)}%`;
+function pct(rate, total) {
+  if (rate == null || total === 0) return "—";
+  return `${Math.round(rate * 100)}%`;
 }
 
 function formatRelative(iso) {
@@ -148,7 +147,7 @@ export default function ToolHealthPage() {
             : `Failed to load: ${err}`}
         </ActionFeedback>
       )}
-      {!data && !err ? (
+      {!err && (!data || loadedHours !== hours) ? (
         <ActionFeedback className="min-h-20">Loading tool health...</ActionFeedback>
       ) : data ? (
         <ToolHealthContent
@@ -195,7 +194,7 @@ function PdfRendererCard({ pdfRenderer }) {
         <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <Metric
             label="Success rate"
-            value={pdfRenderer.successRate == null ? "—" : pct(pdfRenderer.successRate)}
+            value={pct(pdfRenderer.successRate)}
           />
           <Metric label="Succeeded" value={pdfRenderer.succeeded || 0} />
           <Metric
@@ -219,7 +218,7 @@ function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setE
   const liveCircuitOpen = Boolean(liveCircuitBreakers?.anyOpen);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 [overflow-wrap:anywhere]">
       <Card className={!stale && overallStatus === "critical" ? "border-alert-fg" : undefined}>
         <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle>Overall status</CardTitle>
@@ -236,7 +235,7 @@ function ToolHealthContent({ data, stale, staleWindow, adminUser, expanded, setE
         <CardBody>
           <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
             <Metric label="Total calls" value={summary.total.toLocaleString()} />
-            <Metric label="Success rate" value={pct(1 - summary.errorRate)} />
+            <Metric label="Success rate" value={pct(1 - summary.errorRate, summary.total)} />
             <Metric label="Failures" value={summary.failed.toLocaleString()} alert={summary.failed > 0} />
             <Metric
               label={liveCircuitOpen ? "Circuit trips (open now)" : "Circuit trips"}
@@ -433,11 +432,11 @@ function ContextCard({ context, panelId, isOpen, onToggle }) {
         >
           <ExpandIcon size={18} strokeWidth={1.8} aria-hidden className="shrink-0" />
           <span className="min-w-0 flex-1">
-            <span className="block break-words text-ui-body font-medium text-zinc-900">
+            <span className="block text-ui-body font-medium text-zinc-900">
               {context.context}
             </span>
             <span className="mt-1 block text-ui-caption font-normal text-ink-secondary u-nums">
-              {context.toolsUsed} tools · {context.total} calls · {context.failed} failed ({pct(context.errorRate)})
+              {context.toolsUsed} tools · {context.total} calls · {context.failed} failed ({pct(context.errorRate, context.total)})
             </span>
           </span>
           <Badge tone={statusTone(status)} dot className="shrink-0">
@@ -471,7 +470,7 @@ function ContextCard({ context, panelId, isOpen, onToggle }) {
                       {tool.failed}
                     </TD>
                     <TD data-label="Error rate" nums className={tool.errorRate > 0 ? "text-alert-fg" : "text-ink-secondary"}>
-                      {pct(tool.errorRate)}
+                      {pct(tool.errorRate, tool.total)}
                     </TD>
                     <TD data-label="Avg" nums>{tool.avgDurationMs ? `${tool.avgDurationMs}ms` : "—"}</TD>
                   </TR>
@@ -495,20 +494,20 @@ function RecentErrorRow({ err }) {
       </span>
       <span className="min-w-0">
         <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-medium text-zinc-900">{err.toolName}</span>
+          <span className="min-w-0 font-medium text-zinc-900">{err.toolName}</span>
           {err.circuitOpen && (
             <Badge tone="alert" title="Circuit breaker is open" className="shrink-0">
               Open
             </Badge>
           )}
         </span>
-        <span className="block truncate text-ui-caption text-ink-secondary">
+        <span className="block text-ui-caption text-ink-secondary">
           {err.context || err.source}
         </span>
       </span>
       <span
         className={cn(
-          "whitespace-pre-wrap break-words text-ui-body text-zinc-700",
+          "min-w-0 whitespace-pre-wrap text-ui-body text-zinc-700",
           canExpand && !open && "max-h-11 overflow-hidden",
         )}
       >

@@ -269,7 +269,7 @@ function StopCreditForm({ call, technicianId, weekStart, stop, generation, onCha
     return <>
       <VisitReference stop={stop} />
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        <Button type="button" variant="secondary" disabled={busy} onClick={() => run('DELETE', clearBody)}>
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => run('DELETE', clearBody)}>
           {stop.kind === 'owner_set' ? 'Clear the credit I set' : 'Clear the old credit'}
         </Button>
         {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
@@ -298,7 +298,7 @@ function StopCreditForm({ call, technicianId, weekStart, stop, generation, onCha
       <Field label="Reason">
         <Input autoComplete="off" value={reason} onChange={event => setReason(event.target.value)} />
       </Field>
-      <Button type="submit" variant="secondary" disabled={busy || cents == null || !reason.trim()}>Set credit</Button>
+      <Button type="submit" disabled={busy || cents == null || !reason.trim()}>Set credit</Button>
       {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
     </form>
   </>;
@@ -361,8 +361,8 @@ function RefundTakeBackRow({ call, row, generation, onChanged }) {
         <Field label="Take back ($, up to the credit paid)">
           <Input inputMode="decimal" autoComplete="off" value={text} onChange={event => setText(event.target.value)} />
         </Field>
-        <Button type="submit" variant="secondary" disabled={busy || cents == null || tooMuch}>Save</Button>
-        {row.cents != null && <Button type="button" variant="secondary" disabled={busy} onClick={() => run('DELETE', { checkId: row.checkId, visitId: row.visitId, signalRevision: row.signalRevision, answerRevision: row.answerRevision || 'none' })}>Clear</Button>}
+        <Button type="submit" disabled={busy || cents == null || tooMuch}>Save</Button>
+        {row.cents != null && <Button type="button" variant="ghost" disabled={busy} onClick={() => run('DELETE', { checkId: row.checkId, visitId: row.visitId, signalRevision: row.signalRevision, answerRevision: row.answerRevision || 'none' })}>Clear</Button>}
         {tooMuch && <span role="alert" className="text-ui-caption text-alert-fg">More than the {centsToDollars(row.creditCents)} paid.</span>}
         {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
       </form>
@@ -481,13 +481,10 @@ export default function ProductionSharePanel({ call, technicians }) {
   const options = (technicians || []).filter(tech => !tech.notW2);
   return <Card>
     <div className="grid gap-4 p-4">
-      <header>
+      <header className="flex items-center justify-between gap-3">
         <h2 className="m-0 text-18 font-medium text-zinc-900">Production share preview</h2>
-        <p className="m-0 mt-1 text-ui-caption text-ink-secondary">
-          This is an estimate: the credit each employee earned in a pay week and the share it would give. The preview pays nothing. When the production share is turned on for pay runs, a pay run pays the share from these numbers.
-        </p>
+        {!open && <Button aria-label="Open the production share preview" onClick={() => setOpen(true)}>Open</Button>}
       </header>
-      {!open && <div><Button variant="secondary" onClick={() => setOpen(true)}>Open the production share preview</Button></div>}
       {open && <>
       <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); load(); }}>
         <Field label="Employee">
@@ -499,7 +496,7 @@ export default function ProductionSharePanel({ call, technicians }) {
         <Field label="Week starting (Monday)">
           <Input type="date" value={weekStart} onChange={event => select({ weekStart: event.target.value })} />
         </Field>
-        <Button type="button" variant="secondary" disabled={busy || !technicianId || !weekStart}
+        <Button type="button" disabled={busy || !technicianId || !weekStart}
           onClick={() => select({ weekStart: addStaffCalendarDays(weekStart, -7) })}>Week before</Button>
         <Button type="submit" disabled={busy || !technicianId || !weekStart}>Show the week</Button>
       </form>

@@ -1,10 +1,14 @@
-// Check tender — Square-style per IMG_3864. Amount is for tracking only;
+// admin-ui-standard: v1
+// Check tender. Amount is for tracking only;
 // no actual processing happens (the customer hands over a physical check).
 // Fires /admin/invoices/:id/record-payment with method='check'. Checkout
 // mints the invoice before this sheet opens, so the check payment must mark
 // that invoice paid for AR and completion-SMS branching.
 
-import { ArrowLeft } from 'lucide-react';
+import { PaymentSheet, PaymentTotal } from './PaymentSheet';
+import { Button } from '../ui/Button';
+import { Input } from '../ui/Input';
+import useModalFocus from '../../hooks/useModalFocus';
 import { useRef, useState } from 'react';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 
@@ -27,6 +31,8 @@ export default function MobileCheckTenderSheet({
   // page receipt names the whole bill too.
   const [recorded, setRecorded] = useState(null);
   const finish = () => { onRecorded?.(recorded); onClose?.(); };
+  const back = recorded ? finish : onClose;
+  const dialogRef = useModalFocus(true, () => { if (!saving) back?.(); });
 
   const amountText = `$${Number(amount || 0).toFixed(2)}`;
 
@@ -83,74 +89,47 @@ export default function MobileCheckTenderSheet({
   }
 
   return (
-    <div className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col ${desktopVisible ? '' : 'md:hidden'}`}>
-      {/* Header */}
-      <div
-        className="flex items-center px-3 border-b border-hairline border-zinc-200"
-        style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
-      >
-        <button
-          type="button"
-          onClick={recorded ? finish : onClose}
-          // Disabled while the payment request runs: closing then would drop its result (and the parent's refresh).
-          disabled={saving}
-          aria-label="Back"
-          className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900"
-        >
-          <ArrowLeft size={22} strokeWidth={2} />
-        </button>
-        <div className="flex-1 text-center font-medium text-zinc-900" style={{ fontSize: 16 }}>
-          {amountText} Check
-        </div>
-        <div className="w-11" />
-      </div>
+    <PaymentSheet
+      ref={dialogRef}
+      title="Check payment"
+      back
+      onClose={back}
+      busy={saving}
+      desktopVisible={desktopVisible}
+      stackedOverSheet={stackedOverSheet}
+    >
+      <PaymentTotal amount={amountText} />
+      <p className="text-center visit-sheet-muted text-16">
+        Amount entered is for tracking purposes only. You will not receive a deposit for this transaction.
+      </p>
 
-      <div className="px-5 pt-6 pb-6" style={{ maxWidth: 560, width: '100%', alignSelf: 'center' }}>
-        <p
-          className="text-center text-ink-secondary"
-          style={{ fontSize: 15, lineHeight: 1.4, marginBottom: 20 }}
-        >
-          Amount entered is for tracking purposes only. You will not receive a deposit for this transaction.
-        </p>
-
-        <input
-          type="text"
+      <label className="block text-14 font-medium">
+        Optional Note
+        <Input
+          density="touch"
           value={note}
+          disabled={saving || !!recorded}
           onChange={(e) => setNote(e.target.value)}
-          placeholder="Optional Note"
-          className="w-full border border-hairline border-zinc-200 rounded-sm text-zinc-900 outline-none"
-          style={{ padding: '16px 18px', fontSize: 16 }}
+          className="mt-2 w-full !min-h-12"
         />
+      </label>
 
-        <button
-          type="button"
-          onClick={recorded ? finish : handleRecord}
-          disabled={saving}
-          className="w-full u-focus-ring"
-          style={{
-            marginTop: 0,
-            padding: '18px 24px',
-            fontSize: 18,
-            fontWeight: 500,
-            background: '#111111',
-            color: '#FFFFFF',
-            border: 'none',
-            opacity: saving ? 0.6 : 1,
-          }}
-        >
-          {recorded ? 'Done' : saving ? 'Recording…' : 'Record Payment'}
-        </button>
-        {recorded && (
-          <div className="text-zinc-900" style={{ fontSize: 15, marginTop: 12, textAlign: 'center' }}>
-            Payment recorded. No receipt went out for this payment.
-          </div>
-        )}
-        {error && (
-          <div className="text-alert-fg" style={{ fontSize: 13, marginTop: 10, textAlign: 'center' }}>
-            {error}
-          </div>
-        )}
-      </div>
-    </div>
+      <Button density="touch" className="w-full !min-h-12"
+        onClick={recorded ? finish : handleRecord}
+        disabled={saving}
+      >
+        {recorded ? 'Done' : saving ? 'Recording…' : 'Record Payment'}
+      </Button>
+      {recorded && (
+        <div role="status" className="mt-3 rounded-lg bg-surface-hover px-3 py-3 text-center text-16 text-ink-primary break-words">
+          Payment recorded. No receipt went out for this payment.
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="mt-3 text-center text-14 text-alert-fg break-words">
+          {error}
+        </div>
+      )}
+    </PaymentSheet>
   );
 }

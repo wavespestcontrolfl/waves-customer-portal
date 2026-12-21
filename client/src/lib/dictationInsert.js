@@ -7,14 +7,14 @@ export const MIN_BOX_HEIGHT = 52;
 // Single-line text inputs must be wide and tall enough for a compact 28px mic without crowding text.
 export const MIN_INPUT_WIDTH = 180;
 export const MIN_INPUT_HEIGHT = 30;
-const ELIGIBLE_INPUT_TYPES = new Set(["", "text"]);
+const ELIGIBLE_INPUT_TYPES = new Set(["", "text", "search"]);
 const EXCLUDED_INPUT_MODES = new Set(["numeric", "decimal", "tel", "email", "url", "none"]);
 
 /**
  * True for a text box the shared mic may serve: a textarea or a single-line
- * plain text input that is not disabled, not read-only, and not inside a box
+ * plain text or search input that is not disabled, not read-only, and not inside a box
  * that has its own mic (`data-own-mic`) or opts out (`data-no-dictation`).
- * Sensitive/typed inputs (password, email, number, tel, date, search, etc.) and
+ * Sensitive/typed inputs (password, email, number, tel, date, etc.) and
  * restricted inputModes (numeric, decimal, tel, email, url, none) never
  * qualify. Size is checked where the mic is placed (`boxFits`).
  */
@@ -167,13 +167,18 @@ export function restoreBoxValue(el, prevValue) {
 }
 
 const SEARCH_HINT_RE = /\b(?:search|filter|find)\b/i;
+const SMS_HINT_RE = /\b(?:sms|text\s+message|quick\s+text|send\s+text)\b|smsReply/i;
 const NOTE_HINT_RE = /\b(?:note|finding|treatment|recap|comment|observation|summary)\b/i;
+const ALLOWED_CHANNELS = new Set(["sms", "tech_note", "search", "general"]);
 
-/** Infers the dictation channel ("search" | "tech_note" | "general") from the focused box and page context. */
+/** Infers the dictation channel ("sms" | "search" | "tech_note" | "general") from the focused box and page context. */
 export function detectDictationChannel(el, pageData) {
   if (!el) return "general";
+  const explicit = String(el.getAttribute?.("data-dictation-channel") || "").trim();
+  if (ALLOWED_CHANNELS.has(explicit)) return explicit;
   const hints = [el.getAttribute?.("name"), el.getAttribute?.("placeholder"), el.getAttribute?.("aria-label")].filter(Boolean).join(" ");
   if (el.tagName === "INPUT" && (el.type === "search" || SEARCH_HINT_RE.test(hints))) return "search";
+  if (SMS_HINT_RE.test(hints)) return "sms";
   if (pageData?.appointment_id || NOTE_HINT_RE.test(hints)) return "tech_note";
   return "general";
 }

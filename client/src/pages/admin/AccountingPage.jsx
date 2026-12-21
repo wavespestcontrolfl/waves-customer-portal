@@ -1,4 +1,8 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback } from "react";
+import { BookOpen } from "lucide-react";
+import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import {
   ActionFeedback,
   Badge,
@@ -36,112 +40,102 @@ function readInitialAccountingQuery() {
   };
 }
 
+function LedgerSummary({ overview }) {
+  const balanced = overview.trial_balance_ok && overview.balance_sheet_ok;
+  const kpis = [
+    { label: "Cash & Clearing", value: formatCents(overview.cash_total_cents) },
+    { label: "Accounts Receivable", value: formatCents(overview.accounts_receivable_cents) },
+    { label: "Sales Tax Payable", value: formatCents(overview.sales_tax_payable_cents) },
+    { label: "Unearned Revenue", value: formatCents(overview.unearned_revenue_cents) },
+    { label: "YTD Net Income", value: formatCents(overview.ytd?.net_income_cents || 0) },
+  ];
+
+  return (
+    <section aria-label="Ledger summary" className="overflow-hidden rounded-[14px] border border-[var(--waves-ice-border)] shadow-[var(--waves-shadow-panel)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--waves-ice)] px-4 py-2.5">
+        <span className="text-14 font-medium text-[var(--waves-navy)]">
+          {overview.as_of ? `As of ${overview.as_of}` : "Ledger summary"}
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone={balanced ? "accent" : "alert"}>{balanced ? "Books Balanced" : "Ledger Out of Balance"}</Badge>
+          <Badge tone="neutral">{overview.locked_through ? `Locked through ${overview.locked_through}` : "No Locked Periods"}</Badge>
+        </div>
+      </div>
+      <dl className="grid grid-cols-2 xl:grid-cols-5 gap-px bg-[var(--border-subtle)] m-0">
+        {kpis.map(({ label, value }) => (
+          <div key={label} className="min-w-0 bg-[var(--surface-primary)] px-3 py-2.5 last:col-span-2 xl:last:col-span-1">
+            <dt className="text-14 text-[var(--text-secondary)]">{label}</dt>
+            <dd className="m-0 mt-0.5 font-mono u-nums text-16 sm:text-18 font-medium text-[var(--waves-navy)]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export default function AccountingPage() {
   const [initialQuery] = useState(readInitialAccountingQuery);
-  const [status, setStatus] = useState({ loading: true, enabled: false });
+  const [status, setStatus] = useState(null);
   const [overview, setOverview] = useState(null);
   const [tab, setTab] = useState(initialQuery.tab);
   const [error, setError] = useState("");
 
   const loadOverview = useCallback(async () => {
+    setError("");
     try {
       const data = await getJson("/overview");
       setOverview(data);
     } catch (err) {
+      setOverview(null);
       setError(err.message || "Could not load accounting overview.");
     }
   }, []);
 
   useEffect(() => {
+    if (status) return;
     let active = true;
     (async () => {
       try {
         const s = await getJson("/status");
         if (!active) return;
-        setStatus({ loading: false, enabled: Boolean(s.enabled) });
+        setStatus({ enabled: Boolean(s.enabled) });
         if (s.enabled) await loadOverview();
       } catch (err) {
         if (!active) return;
-        setStatus({ loading: false, enabled: false });
-        setError(err.message || "Could not check accounting status.");
+        setStatus({ error: err.message || "Could not check accounting status." });
       }
     })();
     return () => { active = false; };
-  }, [loadOverview]);
+  }, [status, loadOverview]);
 
-  if (status.loading) {
-    return (
-      <UiSurface density="comfortable" className="p-4 sm:p-6 max-w-7xl mx-auto">
-        <div className="text-14 text-zinc-500">Loading General Ledger...</div>
-      </UiSurface>
-    );
+  if (!status) return <UiSurface role="status">Loading General Ledger...</UiSurface>;
+  if (status.error) {
+    return <UiSurface><ActionFeedback error onRetry={() => setStatus(null)}>{status.error}</ActionFeedback></UiSurface>;
   }
-
   if (!status.enabled) {
     return (
-      <UiSurface density="comfortable" className="p-4 sm:p-6 max-w-4xl mx-auto space-y-4">
+      <UiSurface className="max-w-4xl mx-auto">
         <Card>
-          <CardHeader>
-            <CardTitle>General Ledger (Double-Entry Accounting)</CardTitle>
-          </CardHeader>
-          <CardBody className="space-y-3 text-14 text-zinc-700">
-            <p>
-              The double-entry General Ledger is installed and dark behind <span className="font-mono">GATE_ACCOUNTING_GL=true</span>.
-            </p>
-            <p>
-              Enable <span className="font-mono">GATE_ACCOUNTING_GL=true</span> in Settings or Railway environment variables to unlock Chart of Accounts, Balanced Journal Entries, Statement Reconciliation, Period Locks, and Accrual/Cash Financial Statements.
-            </p>
-            {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
+          <CardHeader><CardTitle>General Ledger is disabled</CardTitle></CardHeader>
+          <CardBody className="text-14 text-[var(--text-secondary)]">
+            An administrator can enable the ledger with <code>GATE_ACCOUNTING_GL=true</code>.
           </CardBody>
         </Card>
       </UiSurface>
     );
   }
 
-  const kpis = overview ? [
-    { label: "Cash & Clearing", value: formatCents(overview.cash_total_cents) },
-    { label: "Accounts Receivable", value: formatCents(overview.accounts_receivable_cents) },
-    { label: "Sales Tax Payable", value: formatCents(overview.sales_tax_payable_cents) },
-    { label: "Unearned Revenue", value: formatCents(overview.unearned_revenue_cents) },
-    { label: "YTD Net Income", value: formatCents(overview.ytd?.net_income_cents || 0) },
-  ] : [];
-
   return (
-    <UiSurface density="comfortable" className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-20 font-semibold text-zinc-900">General Ledger</h1>
-          <p className="text-14 text-zinc-600 mt-0.5">
-            Double-entry Chart of Accounts, balanced journals, statement reconciliation, and financial statements.
-          </p>
-        </div>
-        {overview ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={overview.trial_balance_ok && overview.balance_sheet_ok ? "strong" : "alert"}>
-              {overview.trial_balance_ok && overview.balance_sheet_ok ? "Books Balanced" : "Ledger Out of Balance"}
-            </Badge>
-            <Badge tone="neutral">
-              {overview.locked_through ? `Locked through ${overview.locked_through}` : "No Locked Periods"}
-            </Badge>
-          </div>
-        ) : null}
-      </div>
+    <UiSurface
+      density="compact"
+      className="max-w-7xl mx-auto [overflow-wrap:anywhere] [&_td]:[overflow-wrap:anywhere]
+        [&_h3]:min-w-0 [&_h3]:text-[var(--waves-navy)] [&_.ui-records-table_td[data-label]::before]:text-[var(--text-secondary)]"
+    ><MobileActionScope className="space-y-4">
+      <AdminCommandHeader title="General Ledger" icon={BookOpen} sticky={false} className="max-md:sr-only md:!mb-0 md:!pb-0" />
+      {error ? <ActionFeedback error onRetry={loadOverview}>{error}</ActionFeedback> : null}
+      {overview ? <LedgerSummary overview={overview} /> : null}
 
-      {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
-      {kpis.length > 0 ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-          {kpis.map((item) => (
-            <Card key={item.label}>
-              <CardBody className="py-3 px-4">
-                <div className="text-14 text-zinc-600">{item.label}</div>
-                <div className="text-18 font-semibold font-mono text-zinc-900 mt-1">{item.value}</div>
-              </CardBody>
-            </Card>
-          ))}
-        </div>
-      ) : null}
-
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs variant="section" value={tab} onValueChange={setTab}>
         <TabList scrollable>
           <Tab value="reports">Financial Statements</Tab>
           <Tab value="coa">Chart of Accounts</Tab>
@@ -166,6 +160,6 @@ export default function AccountingPage() {
           <VendorsAndPeriodsTab onChanged={loadOverview} />
         </TabPanel>
       </Tabs>
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }

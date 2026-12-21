@@ -11,10 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 
-vi.mock('./StickyActionBar', async (importOriginal) => ({
-  ...await importOriginal(),
-  CustomerActionBar: () => null,
-}));
 vi.mock('./AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('./CustomerRequestsPanel', () => ({ default: () => null }));
 vi.mock('./CallBridgeLink', () => ({
@@ -75,36 +71,17 @@ async function mount(role, props) {
   await screen.findAllByText(/Avery/);
 }
 
-// DOM queries on purpose: the mobile bar is shown or hidden by a CSS rule, and
-// role queries would skip it when jsdom applies that rule.
-const moreButton = (label) => document.querySelector(`[aria-label="${label}"]`);
-
 describe.each([
-  ['overlay', {}],
-  ['embedded workspace', { embedded: true }],
+  ['popup', {}],
+  ['page', { embedded: true }],
 ])('customer profile (%s)', (_name, props) => {
-  it.each(['admin', 'technician'])('offers %s no Add note action, with each ⋯ menu open', async (role) => {
+  it.each(['admin', 'technician'])('offers %s no Add note action', async (role) => {
     await mount(role, props);
     expect(screen.queryByText(/add note/i)).toBeNull();
-    for (const label of ['More', 'More customer actions']) {
-      const button = moreButton(label);
-      if (!button) continue;
-      fireEvent.click(button);
-      expect(screen.queryByText(/add note/i)).toBeNull();
-      fireEvent.click(button);
-    }
-  });
-});
-
-describe('mobile ⋯ menu (overlay)', () => {
-  it('keeps the admin items for an admin', async () => {
-    await mount('admin', {});
-    fireEvent.click(moreButton('More'));
-    expect(screen.getByText('Edit customer')).toBeInTheDocument();
   });
 
-  it('is not rendered for a technician, whose menu would be empty', async () => {
-    await mount('technician', {});
-    expect(moreButton('More')).toBeNull();
+  it.each([['admin', 1], ['technician', 0]])('offers Edit customer to the office only (%s)', async (role, count) => {
+    await mount(role, props);
+    expect(screen.queryAllByRole('button', { name: 'Edit customer' })).toHaveLength(count);
   });
 });

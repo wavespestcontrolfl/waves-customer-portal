@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useState } from "react";
 import {
   ActionFeedback,
@@ -87,11 +88,11 @@ export default function VendorCancellationDialog({ request, onClose, onRecorded 
           disabled={saving}
         />
       </DialogBody>
-      <DialogFooter>
-        <Button type="button" variant="secondary" onClick={onClose} disabled={saving}>
+      <DialogFooter className="grid grid-cols-2 gap-2">
+        <Button type="button" variant="ghost" className="w-full" onClick={onClose} disabled={saving}>
           Keep order
         </Button>
-        <Button type="button" variant="danger" onClick={record} disabled={!confirmed || saving}>
+        <Button type="button" variant="primary" className="w-full" onClick={record} disabled={!confirmed || saving}>
           {saving ? "Recording..." : "Record cancellation"}
         </Button>
       </DialogFooter>

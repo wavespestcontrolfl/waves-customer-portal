@@ -344,6 +344,7 @@ module.exports = {
   eventTypeFromPayload,
   extractImei,
   firstPresent,
+  haversineMeters,
   normalizeEventType,
   normalizeTripCompletedPayload,
   normalizeTripMetricsPayload,
@@ -353,5 +354,7 @@ module.exports = {
   pointFromSource,
   stableJson,
   tripIdentity,
+  validLat,
+  validLng,
   webhookDedupeKey,
 };

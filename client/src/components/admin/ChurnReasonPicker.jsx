@@ -1,9 +1,10 @@
+// admin-ui-standard: v1
 // Shared one-tap churn taxonomy picker for admin stage→churned flows
 // (Customer 360 edit modal + Customers directory inline editor).
 // Keeps every manual churn out of the "unclassified" bucket on the dashboard
 // Churn Reasons Pareto card. Codes mirror customers_churn_reason_code_check
 // minus 'unclassified'.
-import { Select, cn } from "../ui";
+import { Button, Select } from "../ui";
 
 export const CHURN_REASON_OPTIONS = [
   { code: "price", label: "Price" },
@@ -71,29 +72,17 @@ export default function ChurnReasonPicker({
   const missing = required && !value;
   return (
     <div className="col-span-full flex flex-col gap-2 pt-1">
-      <label htmlFor={id} className="ui-label text-ink-secondary block">
+      <label htmlFor={id} className="block text-14 font-medium text-ink-primary">
         Churn reason {required ? "(required)" : "(optional)"}
       </label>
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Common churn reasons">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Common churn reasons">
         {QUICK_CODES.map((code) => {
           const opt = CHURN_REASON_OPTIONS.find((o) => o.code === code);
           const selected = value === code;
           return (
-            <button
-              key={code}
-              type="button"
-              disabled={disabled}
-              aria-pressed={selected}
-              onClick={() => onChange(code)}
-              className={cn(
-                "min-h-8 px-2.5 py-1 rounded-sm border-hairline text-14 transition-colors u-focus-ring disabled:opacity-50",
-                selected
-                  ? "bg-zinc-900 text-white border-zinc-900"
-                  : "bg-white text-zinc-800 border-zinc-300 hover:bg-zinc-50",
-              )}
-            >
+            <Button key={code} aria-pressed={selected} disabled={disabled} onClick={() => onChange(code)}>
               {opt.label}
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -103,7 +92,7 @@ export default function ChurnReasonPicker({
         value={value || ""}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
-        className="w-full h-9 px-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+        className="w-full"
       >
         <option value="">Select a churn reason…</option>
         {CHURN_REASON_OPTIONS.map((o) => (

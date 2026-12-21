@@ -1,5 +1,8 @@
+// admin-ui-standard: v1
+import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
+import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
-// Square-style day-view time grid for Dispatch.
+// Day-view time grid for Dispatch.
 // Tech columns × 30-min time rows from 6 AM → 8 PM. Drag a block to a new (tech, time)
 // to reschedule + reassign. Click a block to open the existing edit modal.
 //
@@ -18,7 +21,7 @@ import {
   pointerWithin,
 } from '@dnd-kit/core';
 import { BookOpen, Leaf, ShieldCheck } from 'lucide-react';
-import { Badge, cn } from '../ui';
+import { Badge, Button, buttonStyles, cn, useConfirmDialog } from '../ui';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import {
@@ -71,9 +74,8 @@ const GRID_HEIGHT = SLOT_COUNT * SLOT_HEIGHT;
 const COL_MIN_WIDTH = 200;
 const TIME_AXIS_WIDTH = 64;
 
-// Monochrome accent palette for per-tech column headers / block left-borders.
-// Cycles per tech order. Avoids hue to keep the V2 zinc ramp intact.
-const TECH_ACCENT_COLORS = ['#18181B', '#52525B', '#A1A1AA', '#D4D4D8'];
+// Keep each route's header and visit edge in sync as the theme changes.
+const TECH_ACCENT_COLORS = ['var(--waves-ocean)', 'var(--waves-navy)', 'var(--waves-ring-quality)', 'var(--waves-ring-reports)'];
 function techAccent(idx) {
   return TECH_ACCENT_COLORS[idx % TECH_ACCENT_COLORS.length];
 }
@@ -230,7 +232,7 @@ const ARRIVAL_WINDOW_MIN = 120;
 // Planned arrival outside the window the customer was told: a genuine alert (red left edge).
 const OUTSIDE_WINDOW_EDGE = '#DC2626';
 // A hairline across the middle of a 30-minute row (the 15-minute mark).
-const QUARTER_LINE = 'linear-gradient(to bottom, transparent calc(50% - 0.5px), #F7F7F8 calc(50% - 0.5px), #F7F7F8 calc(50% + 0.5px), transparent calc(50% + 0.5px))';
+const QUARTER_LINE = 'linear-gradient(to bottom, transparent calc(50% - 0.5px), var(--border-subtle, #f7f7f8) calc(50% - 0.5px), var(--border-subtle, #f7f7f8) calc(50% + 0.5px), transparent calc(50% + 0.5px))';
 
 // Where the visit sits on the day's PLANNED route (GET /admin/schedule stamps
 // plannedArrivalMin / plannedMinutes from the route model, owner 2026-11-24):
@@ -352,34 +354,6 @@ function offGridTitleLine(at, promise) {
   return `\n${own} · stop reached ${clockWithAp(promise.at)} · ${window}${verdict}`;
 }
 
-// Square-style flat color blocks. Default/scheduled → blue-500;
-// active states darken; completed fades to grey; skipped stays red.
-// White text reads on every non-completed bg.
-function statusBlockClasses(status) {
-  switch (status) {
-    case 'completed': return 'bg-zinc-200 text-zinc-500';
-    case 'skipped':   return 'bg-alert-bg text-alert-fg';
-    case 'on_site':   return 'bg-zinc-900 text-white';
-    case 'en_route':  return 'text-white';
-    case 'confirmed': return 'text-white';
-    default:          return 'text-white';
-  }
-}
-
-// Inline fill for the Square-blue states. Tailwind doesn't ship the
-// exact #3B82F6 / #1E40AF tokens we want here, so we set them as
-// inline backgrounds and skip a class+arbitrary-value combo.
-function statusBlockFill(status) {
-  switch (status) {
-    case 'en_route':  return '#1E40AF'; // blue-800 — actively heading
-    case 'on_site':   return null;      // bg-zinc-900 already applied
-    case 'completed': return null;      // bg-zinc-200 already applied
-    case 'skipped':   return null;      // bg-alert-bg already applied
-    case 'confirmed': return '#3B82F6'; // blue-500 — Square default
-    default:          return '#3B82F6';
-  }
-}
-
 // Greedy interval-scheduling lane layout: overlapping services share a
 // cluster; within a cluster each is placed in the first lane whose last
 // assigned service ends at or before this one starts. Returns a Map
@@ -451,34 +425,35 @@ function WeekStrip({ date, onDateChange }) {
   return (
     <div
       className="flex bg-white"
-      style={{ borderBottom: '1px solid #E4E4E7' }}
+      style={{ borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
     >
       {days.map((d) => {
-        const isSel = isSameISODate(d.iso, date);
+        const isSel = Boolean(isSameISODate(d.iso, date));
         const isToday = isSameISODate(d.iso, todayIso);
         return (
           <button
             key={d.iso}
             type="button"
+            aria-pressed={isSel}
             onClick={() => onDateChange?.(d.iso)}
             className={cn(
-              'flex-1 flex flex-col items-center justify-center py-2 text-zinc-900 u-focus-ring',
-              isSel ? 'bg-zinc-900 text-white' : 'hover:bg-zinc-50',
+              'flex-1 flex flex-col items-center justify-center py-2 u-focus-ring',
+              isSel ? 'waves-pill-selected' : 'text-[color:var(--text-primary)] hover:bg-[var(--surface-hover)]',
             )}
             style={{ minWidth: 40 }}
           >
             <span className={cn(
-              'text-14 uppercase tracking-label',
-              isSel ? 'text-zinc-300' : 'text-ink-tertiary',
+              'text-14 font-medium',
+              !isSel && 'text-[color:var(--text-secondary)]',
             )}>{d.dow}</span>
             <span className={cn(
               'u-nums text-14',
-              isSel ? 'font-medium' : isToday ? 'font-medium text-zinc-900' : '',
+              isSel ? 'font-medium' : isToday ? 'font-medium text-[color:var(--waves-ocean)]' : '',
             )}>{d.dom}</span>
             {isToday && !isSel && (
               <span
                 className="mt-0.5"
-                style={{ width: 4, height: 4, borderRadius: '50%', background: '#18181B' }}
+                style={{ width: 4, height: 4, borderRadius: '50%', background: 'var(--waves-ocean)' }}
               />
             )}
           </button>
@@ -527,7 +502,7 @@ function NowLine() {
 // still owed — the dispatch page's owesCompletion predicate decides; this
 // is the only visible cue on the grid that the visit still needs a resume.
 function CloseoutOwedChip({ onClick }) {
-  const className = 'inline-flex items-center h-4 px-1 rounded-xs bg-alert-bg text-alert-fg text-10 font-medium uppercase tracking-label whitespace-nowrap';
+  const className = 'inline-flex items-center min-h-5 px-1 rounded-md bg-alert-bg text-alert-fg text-14 font-medium whitespace-nowrap';
   if (onClick) {
     // All-day strip: the stop's own button opens the customer profile, so
     // the chip carries the resume action itself (Codex #3799 r1).
@@ -597,7 +572,7 @@ function PlannedHeadline({ service, planned, promise, promiseTitle, oneLine, rou
       <span className="u-nums shrink-0 opacity-90">{plannedClock(planned.start)}</span>
       {oneLine && nameRow}
       {oneLine && (
-        <span className="opacity-80 truncate min-w-0">
+        <span className="truncate min-w-0">
           · {serviceDisplayName(service)} · <span className="u-nums">{planned.minutes} min</span>
         </span>
       )}
@@ -722,19 +697,17 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
           const customerId = service.customerId || service.customer_id;
           if (customerId) onViewCustomer?.(service);
         }}
-        className={cn(
-          'text-left text-14 leading-tight font-medium truncate u-focus-ring rounded-[3px]',
-          'text-inherit bg-transparent border-0 p-0 cursor-pointer'
-        )}
+        className="text-left text-14 leading-tight font-medium truncate u-focus-ring rounded-[3px] text-inherit bg-transparent border-0 p-0 cursor-pointer"
         title={(service.customerId || service.customer_id) ? 'Open customer profile' : undefined}
       >
         {service.customerName || 'Unassigned'}
       </button>
+      <VisitDetailsButton service={service} />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && effectiveHeight >= SLOT_HEIGHT * 2 && (
         <span
           className="inline-flex items-center shrink-0 rounded-full uppercase tracking-label font-medium"
-          style={{ height: 18, padding: '0 6px', background: '#DCFCE7', color: '#166534', fontSize: 14 }}
+          style={{ height: 18, padding: '0 6px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
           title="Prepaid"
         >$</span>
       )}
@@ -771,10 +744,10 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
       }}
       className={cn(
         tiny ? 'py-0' : 'py-1',
-        'absolute px-2 rounded-[3px] cursor-grab active:cursor-grabbing select-none overflow-hidden text-14 leading-tight u-focus-ring',
+        'absolute px-2 rounded-md cursor-grab active:cursor-grabbing select-none overflow-hidden text-14 leading-tight u-focus-ring',
         statusBlockClasses(service.status),
-        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-zinc-900',
-        isSelected && !isDragging && 'ring-2 ring-zinc-900 ring-offset-1 ring-offset-white z-30',
+        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-[var(--waves-ocean)]',
+        isSelected && !isDragging && 'ring-2 ring-[var(--waves-ocean)] ring-offset-1 ring-offset-[var(--surface-primary)] z-30',
       )}
       style={{
         top,
@@ -806,7 +779,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
             e.stopPropagation();
             onViewAudit(service);
           }}
-          className={cn('absolute z-[1] right-0.5 inline-flex items-center justify-center rounded-xs bg-white/90 text-zinc-800 border-hairline border-zinc-300 u-focus-ring', actionBox)}
+          className={cn('absolute z-[1] right-0.5 inline-flex items-center justify-center rounded-xs bg-[var(--waves-gold)] text-[color:var(--waves-gold-ink)] border-hairline border-[var(--waves-gold-border)] u-focus-ring', actionBox)}
           title="View completion audit"
           aria-label="View completion audit"
         >
@@ -823,7 +796,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
             onProtocol(service);
           }}
           className={cn(
-            'absolute z-[1] inline-flex items-center justify-center rounded-xs bg-white/90 text-zinc-800 border-hairline border-zinc-300 u-focus-ring',
+            'absolute z-[1] inline-flex items-center justify-center rounded-xs bg-[var(--waves-gold)] text-[color:var(--waves-gold-ink)] border-hairline border-[var(--waves-gold-border)] u-focus-ring',
             actionBox,
             hasAuditAction ? 'right-6' : 'right-0.5'
           )}
@@ -842,7 +815,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
             onTreatmentPlan(service);
           }}
           className={cn(
-            'absolute z-[1] inline-flex items-center justify-center rounded-xs bg-white/90 text-zinc-800 border-hairline border-zinc-300 u-focus-ring',
+            'absolute z-[1] inline-flex items-center justify-center rounded-xs bg-[var(--waves-gold)] text-[color:var(--waves-gold-ink)] border-hairline border-[var(--waves-gold-border)] u-focus-ring',
             actionBox,
             hasAuditAction && hasProtocolAction ? 'right-11' : hasAuditAction || hasProtocolAction ? 'right-6' : 'right-0.5'
           )}
@@ -868,7 +841,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
         </>
       ) : (
         <div className={compact ? 'flex items-center gap-1 min-w-0' : undefined}>
-          <div className={cn('opacity-90 truncate', compact && 'shrink-0 max-w-[50%]')}>
+          <div className={cn('truncate', compact && 'shrink-0 max-w-[50%]')}>
             {service.windowDisplay || minutesToHHMM(parseHHMM(service.windowStart) || 0)}
           </div>
           {nameRow}
@@ -879,18 +852,18 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
           first. */}
       {effectiveHeight > SLOT_HEIGHT && !oneLine && (
         <div className="flex items-center gap-1 min-w-0">
-          <span className="opacity-80 truncate min-w-0">{serviceDisplayName(service)}</span>
-          {planned && <span className="opacity-80 shrink-0 u-nums">· {planned.minutes} min</span>}
+          <span className="truncate min-w-0">{serviceDisplayName(service)}</span>
+          {planned && <span className="shrink-0 u-nums">· {planned.minutes} min</span>}
           {showDrive && (
             <>
               <span className="opacity-70 shrink-0" aria-hidden="true">·</span>
-              <span className="opacity-70 shrink-0 u-nums" style={{ fontSize: 14 }}>{drive}</span>
+              <span className="shrink-0 u-nums" style={{ fontSize: 14 }}>{drive}</span>
             </>
           )}
         </div>
       )}
       {service.address && effectiveHeight > SLOT_HEIGHT * 2 && (
-        <div className="opacity-70 truncate">{service.address}</div>
+        <div className="truncate">{service.address}</div>
       )}
       {service.readiness && onProtocol && (
         <DispatchReadinessStrip
@@ -972,7 +945,7 @@ function SlotDroppable({ techId, slotIdx, onCreateStart, takesNew = true }) {
       )}
       style={{
         height: SLOT_HEIGHT,
-        borderTop: `1px solid ${isHour ? '#E4E4E7' : '#F4F4F5'}`,
+        borderTop: `1px solid ${isHour ? 'var(--border-strong, #e4e4e7)' : 'var(--border-default, #f4f4f5)'}`,
         // Planned blocks start on route minutes, not on the hour: a faint
         // 15-minute line (mid-row) to read them against.
         backgroundImage: QUARTER_LINE,
@@ -1082,11 +1055,11 @@ function TechColumn({ tech, services, reminders, onReminderStatusChange, onEditR
   return (
     <div
       className="flex-1 relative"
-      style={{ minWidth: COL_MIN_WIDTH, borderRight: '1px solid #E4E4E7' }}
+      style={{ minWidth: COL_MIN_WIDTH, borderRight: '1px solid var(--border-default, #e4e4e7)' }}
     >
       <div
-        className="sticky top-0 z-10 bg-zinc-50 px-3 py-2 text-14 font-medium text-zinc-900 flex items-center justify-between"
-        style={{ borderBottom: '1px solid #E4E4E7', borderTop: accent ? `2px solid ${accent}` : undefined }}
+        className="sticky top-0 z-10 bg-[var(--surface-hover)] px-3 py-2 text-14 font-medium text-[color:var(--text-primary)] flex items-center justify-between"
+        style={{ borderBottom: '1px solid var(--border-default, #e4e4e7)', borderTop: accent ? `2px solid ${accent}` : undefined }}
       >
         <span className="truncate min-w-0">{tech.name}</span>
         <span className="flex items-center gap-2 shrink-0">
@@ -1110,7 +1083,7 @@ function TechColumn({ tech, services, reminders, onReminderStatusChange, onEditR
         {fits && <LitHours fits={fits} best={best} minutesToTopPx={minutesToTopPx} hourHeight={(60 / SLOT_MIN) * SLOT_HEIGHT} />}
         {sel && (
           <div
-            className="absolute left-0 right-0 bg-zinc-900/10 border border-zinc-900 rounded-sm pointer-events-none z-20"
+            className="absolute left-0 right-0 bg-[var(--waves-ice)] border border-[var(--waves-ocean)] rounded-sm pointer-events-none z-20"
             style={{ top: selTop, height: selHeight }}
           />
         )}
@@ -1211,9 +1184,9 @@ function TimeAxis() {
   return (
     <div
       className="bg-white sticky left-0 z-20"
-      style={{ width: TIME_AXIS_WIDTH, borderRight: '1px solid #E4E4E7' }}
+      style={{ width: TIME_AXIS_WIDTH, borderRight: '1px solid var(--border-default, #e4e4e7)' }}
     >
-      <div style={{ height: 36, borderBottom: '1px solid #E4E4E7' }} />
+      <div style={{ height: 36, borderBottom: '1px solid var(--border-default, #e4e4e7)' }} />
       <div className="relative" style={{ height: GRID_HEIGHT }}>
         {Array.from({ length: SLOT_COUNT }).map((_, idx) => {
           const min = DAY_START_HOUR * 60 + idx * SLOT_MIN;
@@ -1239,7 +1212,7 @@ function AllDayStrip({ services, onEdit, onProtocol, onTreatmentPlan, onViewAudi
   return (
     <div
       className="bg-zinc-50/50 px-2 py-2 flex flex-wrap gap-1"
-      style={{ borderBottom: '1px solid #E4E4E7' }}
+      style={{ borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
     >
       <span className="text-14 uppercase tracking-label text-ink-tertiary self-center mr-2">All-day</span>
       {services.map((svc) => (
@@ -1253,12 +1226,13 @@ function AllDayStrip({ services, onEdit, onProtocol, onTreatmentPlan, onViewAudi
               }
               onEdit?.(svc);
             }}
-            className="px-2 py-1 rounded-[3px] text-14 font-medium text-white truncate max-w-[220px] u-focus-ring"
-            style={{ background: svc.status === 'completed' ? '#E4E4E7' : '#3B82F6', color: svc.status === 'completed' ? '#71717A' : '#FFFFFF', border: `1px solid ${svc.status === 'completed' ? '#E4E4E7' : '#3B82F6'}` }}
+            className={cn('px-2 py-1 rounded-md text-14 font-medium truncate max-w-[220px] u-focus-ring border-0', statusBlockClasses(svc.status))}
+            style={{ background: statusBlockFill(svc.status) || undefined }}
             title={(svc.customerId || svc.customer_id) && onViewCustomer ? 'Open customer profile' : undefined}
           >
             {svc.customerName || 'Unassigned'} · {serviceDisplayName(svc)}
           </button>
+          <VisitDetailsButton service={svc} />
           {owesCompletion?.(svc) && <CloseoutOwedChip onClick={() => onEdit?.(svc)} />}
           <DispatchReadinessStrip readiness={svc.readiness} onOpen={onProtocol ? () => onProtocol(svc) : null} compact />
           {isLawnService(svc) && onTreatmentPlan && (
@@ -1331,15 +1305,15 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
         onEdit?.(service);
       }}
       className={cn(
-        'px-2 py-2 rounded-[3px] cursor-grab active:cursor-grabbing select-none text-14 leading-tight u-focus-ring',
+        'px-2 py-2 rounded-md cursor-grab active:cursor-grabbing select-none text-14 leading-tight u-focus-ring',
         statusBlockClasses(service.status),
-        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-zinc-900',
-        isSelected && !isDragging && 'ring-2 ring-zinc-900',
+        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-[var(--waves-ocean)]',
+        isSelected && !isDragging && 'ring-2 ring-[var(--waves-ocean)]',
       )}
-      style={{ background: statusBlockFill(service.status) || undefined, border: `1px solid ${statusBlockFill(service.status) || '#E4E4E7'}`, ...dragStyle }}
+      style={{ background: statusBlockFill(service.status) || undefined, border: `1px solid ${statusBlockFill(service.status) || 'var(--border-default, #e4e4e7)'}`, ...dragStyle }}
       title={`${service.customerName || 'Unassigned'} · ${serviceDisplayName(service)} · ${service.windowDisplay || timeLabel}${bulkSelectHint(onToggleSelect)}`}
     >
-      <div className="u-nums opacity-90 mb-0.5">{timeLabel}</div>
+      <div className="u-nums mb-0.5 flex items-center justify-between">{timeLabel}<VisitDetailsButton service={service} /></div>
       <button
         type="button"
         onPointerDown={(e) => e.stopPropagation()}
@@ -1359,7 +1333,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
       {owesCompletion?.(service) && <div className="mt-0.5"><CloseoutOwedChip /></div>}
       <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} compact className="my-1" />
       {serviceDisplayName(service) && (
-        <div className="truncate opacity-90">{serviceDisplayName(service)}</div>
+        <div className="truncate">{serviceDisplayName(service)}</div>
       )}
       {isLawnService(service) && onTreatmentPlan && (
         <button
@@ -1369,7 +1343,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
             e.stopPropagation();
             onTreatmentPlan(service);
           }}
-          className="mt-1 h-7 w-full inline-flex items-center justify-center gap-1 rounded-xs bg-zinc-900 text-white text-14 uppercase tracking-label u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'mt-1 w-full gap-1' })}
         >
           <Leaf size={12} strokeWidth={1.75} />
           Plan
@@ -1384,7 +1358,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
             e.currentTarget.focus({ preventScroll: true });
             onProtocol(service);
           }}
-          className="mt-1 h-7 w-full inline-flex items-center justify-center gap-1 rounded-xs bg-white border-hairline border-zinc-300 text-zinc-900 text-14 uppercase tracking-label u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'mt-1 w-full gap-1' })}
         >
           <BookOpen size={12} strokeWidth={1.75} />
           Protocol
@@ -1398,7 +1372,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
             e.stopPropagation();
             onViewAudit(service);
           }}
-          className="mt-1 h-7 w-full inline-flex items-center justify-center gap-1 rounded-xs bg-white border-hairline border-zinc-300 text-zinc-900 text-14 uppercase tracking-label u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'mt-1 w-full gap-1' })}
         >
           <ShieldCheck size={12} strokeWidth={1.75} />
           Audit
@@ -1426,7 +1400,7 @@ function UnassignedRail({ services, onEdit, onProtocol, onTreatmentPlan, onViewA
         'bg-zinc-50 flex-shrink-0 overflow-auto transition-[width,background] duration-150',
         isOver && 'bg-zinc-100',
       )}
-      style={{ width: open ? 180 : 44, borderRight: '1px solid #E4E4E7' }}
+      style={{ width: open ? 180 : 44, borderRight: '1px solid var(--border-default, #e4e4e7)' }}
     >
       <button
         type="button"
@@ -1436,7 +1410,7 @@ function UnassignedRail({ services, onEdit, onProtocol, onTreatmentPlan, onViewA
         className={cn(
           'sticky top-0 z-10 bg-zinc-50 w-full px-3 py-2 flex items-center justify-between u-focus-ring hover:bg-zinc-100',
         )}
-        style={{ borderBottom: '1px solid #E4E4E7' }}
+        style={{ borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
       >
         {open ? (
           <>
@@ -1493,68 +1467,31 @@ function BulkActionBar({ count, defaultDate, selectedServices, onMove, onUnassig
   });
   return (
     <div
-      className="flex flex-wrap items-center gap-2 px-3 py-2 bg-zinc-900 text-white text-14"
-      style={{ borderBottom: '1px solid #E4E4E7' }}
+      className="flex flex-wrap items-center gap-2 px-3 py-2 bg-white text-ink-primary text-14"
+      style={{ borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
     >
       <span className="u-nums font-medium">{count} selected</span>
       <span className="mx-1 text-zinc-500">·</span>
-      <label className="flex items-center gap-1.5 text-14 text-zinc-300">
+      <label className="flex items-center gap-1.5 text-14 text-ink-secondary">
         Move to
         <input
           type="date"
           value={targetDate}
           onChange={(e) => setTargetDate(e.target.value)}
           disabled={busy}
-          className="u-nums text-14 text-zinc-900 bg-white px-2 py-1 rounded-sm"
-          style={{ border: '1px solid #3F3F46' }}
+          className="u-nums min-h-11 text-16 text-ink-primary bg-white px-2 py-1 border-hairline border-zinc-300 rounded-sm"
         />
       </label>
-      <button
-        type="button"
-        onClick={() => onMove(targetDate)}
-        disabled={busy || !targetDate || targetDate === defaultDate}
-        className="px-3 py-1 rounded-sm bg-white text-zinc-900 text-14 font-medium disabled:opacity-40 disabled:cursor-not-allowed"
-      >
-        Apply
-      </button>
-      <span className="mx-1 text-zinc-500">·</span>
-      <button
-        type="button"
-        onClick={onUnassign}
-        disabled={busy}
-        className="px-3 py-1 rounded-sm text-14 text-white disabled:opacity-40"
-        style={{ border: '1px solid #52525B' }}
-      >
-        Unassign all
-      </button>
-      {/* Visit group office action (visit-group-scope.md §3): Separate
-          splits a grouped row back out. */}
-      {separate && (
-        <>
-          <span className="mx-1 text-zinc-500">·</span>
-          <button
-            type="button"
-            onClick={onSeparate}
-            disabled={busy}
-            className="px-3 py-1 rounded-sm text-14 text-white disabled:opacity-40"
-            style={{ border: '1px solid #52525B' }}
-            title="Split this service out of its visit"
-          >
-            Separate
-          </button>
-        </>
-      )}
-      <div className="flex-1" />
-      <button
-        type="button"
-        onClick={onClear}
-        disabled={busy}
-        className="px-3 py-1 rounded-sm text-14 text-zinc-300 hover:text-white disabled:opacity-40"
-      >
-        Clear
-      </button>
+      <div className="u-scroll-strip flex min-w-0 flex-1 gap-2 [&>button]:shrink-0 [&>button]:min-h-11">
+        <Button density="comfortable" onClick={() => onMove(targetDate)} disabled={busy || !targetDate || targetDate === defaultDate}>Apply</Button>
+        <Button density="comfortable" onClick={onUnassign} disabled={busy}>Unassign all</Button>
+        {separate && (
+          <Button density="comfortable" onClick={onSeparate} disabled={busy} title="Split this service out of its visit">Separate</Button>
+        )}
+        <Button variant="ghost" density="comfortable" onClick={onClear} disabled={busy}>Clear</Button>
+      </div>
       {(bulkConflicts.conflictCount > 0 || bulkConflicts.truncated) && (
-        <span className="basis-full text-14" style={{ color: '#FDE68A' }}>
+        <span className="basis-full text-14 text-alert-fg">
           {bulkConflicts.conflictCount > 0
             ? `⚠️ ${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${targetDate}.`
             : '⚠️ Overlap check covered only the first 25 selected visits.'}
@@ -1588,10 +1525,9 @@ export default function TimeGridDay({
   bookingHours = null, reminders, scheduleBlocks, onReminderStatusChange, onEditReminder, reminderBusyId,
 }) {
   const todayIso = todayETIso();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const hourClock = useHourClock();
-  const handleCreateSlot = useCallback((slot) => {
-    onCreateSlot?.({ date, ...slot });
-  }, [onCreateSlot, date]);
+  const handleCreateSlot = useCallback((slot) => onCreateSlot?.({ date, ...slot }), [onCreateSlot, date]);
   const [optimistic, setOptimistic] = useState(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
@@ -1784,7 +1720,7 @@ export default function TimeGridDay({
       // A refused collective-move ack carries a refreshed preview — the modal
       // re-renders it and stays open; nothing moved, nothing to revert.
       if (parseSeriesAckError(err)?.code === SERIES_ACK_REQUIRED) throw err;
-      alert('Reschedule failed: ' + apiErrorMessage(err));
+      showScheduleSaveNotice('Reschedule failed: ' + apiErrorMessage(err));
       setOptimistic(null);
       setPending(null);
     } finally {
@@ -1833,7 +1769,7 @@ export default function TimeGridDay({
       setOptimistic(null);
       onChange?.();
     } catch (err) {
-      alert('Resize failed: ' + err.message);
+      showScheduleSaveNotice('Resize failed: ' + err.message);
       setOptimistic(null);
     } finally {
       setBusy(false);
@@ -1862,7 +1798,7 @@ export default function TimeGridDay({
       );
       const unreadable = previews.filter((p) => p.status !== 'fulfilled').length;
       if (unreadable > 0) {
-        alert(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'} — nothing was moved. Try again.`);
+        showScheduleSaveNotice(`Couldn't read the recurring plan for ${unreadable} selected visit${unreadable === 1 ? '' : 's'} — nothing was moved. Try again.`);
         setBusy(false);
         return;
       }
@@ -1872,9 +1808,8 @@ export default function TimeGridDay({
         seriesAcks.set(recurring[i].id, seriesAckPayload(p.value));
         lines.push(`${recurring[i].customerName || 'Unassigned'} — ${seriesMoveSummary(p.value)}`);
       });
-      if (lines.length > 0 && !window.confirm(
-        `Recurring plans in this selection move with their later visits:\n\n${lines.join('\n')}\n\nMove all ${toMove.length} selected visit${toMove.length === 1 ? '' : 's'} to ${newDate}?`,
-      )) {
+      const question = `Recurring plans in this selection move with their later visits:\n\n${lines.join('\n')}\n\nMove all ${toMove.length} selected visit${toMove.length === 1 ? '' : 's'} to ${newDate}?`;
+      if (lines.length && !(await confirm(question, { confirmLabel: 'Move visits' }))) {
         setBusy(false);
         return;
       }
@@ -1908,7 +1843,7 @@ export default function TimeGridDay({
       );
       const failed = results.filter((result) => result.status === 'rejected');
       if (failed.length > 0) {
-        alert(
+        showScheduleSaveNotice(
           failed.length === results.length
             ? `Bulk reschedule failed for all ${results.length} appointments.`
             : `Bulk reschedule partially completed: ${results.length - failed.length} moved, ${failed.length} failed. The schedule has been refreshed.`,
@@ -1924,13 +1859,13 @@ export default function TimeGridDay({
       }
       clearSelection();
     } catch (err) {
-      alert('Bulk reschedule failed: ' + err.message);
+      showScheduleSaveNotice('Bulk reschedule failed: ' + err.message);
     } finally {
       setOptimistic(null);
       setBusy(false);
       onChange?.();
     }
-  }, [selection, allServices, date, onChange, clearSelection]);
+  }, [selection, allServices, date, onChange, clearSelection, confirm]);
 
   const handleBulkUnassign = useCallback(async () => {
     if (selection.size === 0) return;
@@ -1948,7 +1883,7 @@ export default function TimeGridDay({
       );
       const failed = results.filter((result) => result.status === 'rejected');
       if (failed.length > 0) {
-        alert(
+        showScheduleSaveNotice(
           failed.length === results.length
             ? `Bulk unassign failed for all ${results.length} appointments.`
             : `Bulk unassign partially completed: ${results.length - failed.length} unassigned, ${failed.length} failed. The schedule has been refreshed.`,
@@ -1956,7 +1891,7 @@ export default function TimeGridDay({
       }
       clearSelection();
     } catch (err) {
-      alert('Bulk unassign failed: ' + err.message);
+      showScheduleSaveNotice('Bulk unassign failed: ' + err.message);
     } finally {
       setOptimistic(null);
       setBusy(false);
@@ -1983,7 +1918,7 @@ export default function TimeGridDay({
       });
       clearSelection();
     } catch (err) {
-      alert('Separate failed: ' + friendlyServerError(err));
+      showScheduleSaveNotice('Separate failed: ' + friendlyServerError(err));
     } finally {
       setBusy(false);
       onChange?.();
@@ -1999,7 +1934,7 @@ export default function TimeGridDay({
     return (
       <div
         className="bg-white rounded-md overflow-hidden"
-        style={{ border: '1px solid #E4E4E7' }}
+        style={{ border: '1px solid var(--border-default, #e4e4e7)' }}
       >
         {weekStrip}
         <div className="text-ink-secondary text-center py-16 text-14">
@@ -2012,8 +1947,9 @@ export default function TimeGridDay({
   return (
     <div
       className="bg-white rounded-md overflow-hidden"
-      style={{ border: '1px solid #E4E4E7' }}
+      style={{ border: '1px solid var(--border-default, #e4e4e7)' }}
     >
+      {confirmDialog}
       {weekStrip}
       <AllDayStrip services={allDay} onEdit={onEdit} onProtocol={onProtocol} onTreatmentPlan={onTreatmentPlan} onViewAudit={onViewAudit} owesCompletion={owesCompletion} onViewCustomer={onViewCustomer} />
       {showBulkBar && (
@@ -2105,7 +2041,7 @@ export default function TimeGridDay({
       {busy && (
         <div
           className="px-3 py-1 text-14 text-ink-secondary"
-          style={{ borderTop: '1px solid #E4E4E7' }}
+          style={{ borderTop: '1px solid var(--border-default, #e4e4e7)' }}
         >Saving…</div>
       )}
       <RescheduleConfirmModal

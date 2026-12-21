@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Button, Input, Select, UiSurface } from '../ui';
 
 export const ONSITE_ROLE_OPTIONS = [
   { value: '', label: 'Role (optional)' },
@@ -14,12 +15,6 @@ export const ONSITE_ROLE_OPTIONS = [
 
 const EMPTY_CONTACT = { name: '', phone: '', role: '', autoText: false };
 const VALID_ROLE_VALUES = new Set(ONSITE_ROLE_OPTIONS.map((o) => o.value).filter(Boolean));
-
-const INPUT_STYLE = {
-  width: '100%', boxSizing: 'border-box', padding: '8px 10px', fontSize: 14,
-  borderRadius: 4, border: '1px solid #d4d4d8', background: '#ffffff', color: '#18181b', minHeight: 40,
-};
-const LABEL_STYLE = { display: 'block', fontSize: 12, color: '#52525b', marginBottom: 4 };
 
 export function normalizeOnSiteDraft(contact) {
   if (!contact || typeof contact !== 'object') return { ...EMPTY_CONTACT };
@@ -74,22 +69,18 @@ export function savedServiceContactsOf(customer) {
 function SavedContactFillBar({ savedContacts, disabled, onSelect }) {
   if (!savedContacts.length) return null;
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-      <span style={{ fontSize: 12, color: '#52525b', alignSelf: 'center' }}>Fill once:</span>
+    <div className="flex flex-wrap items-center gap-2 mb-3">
+      <span className="text-14 text-ink-secondary">Fill once:</span>
       {savedContacts.map((sc, idx) => (
-        <button
+        <Button
           key={`${sc.phone}-${idx}`}
           type="button"
           disabled={disabled}
           onClick={() => onSelect(sc)}
-          style={{
-            padding: '4px 8px', borderRadius: 4, border: '1px solid #d4d4d8',
-            background: '#ffffff', color: '#18181b', fontSize: 12,
-            cursor: disabled ? 'default' : 'pointer',
-          }}
+          className="max-w-full whitespace-normal [overflow-wrap:anywhere]"
         >
           {sc.name || sc.phone}
-        </button>
+        </Button>
       ))}
     </div>
   );
@@ -98,34 +89,34 @@ function SavedContactFillBar({ savedContacts, disabled, onSelect }) {
 function OnSiteContactInputs({ draft, disabled, idPrefix, onField }) {
   return (
     <>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, marginBottom: 8 }}>
+      <div className="grid gap-3 sm:grid-cols-2 mb-3">
         <div>
-          <label htmlFor={`${idPrefix}-name`} style={LABEL_STYLE}>Name</label>
-          <input
+          <label htmlFor={`${idPrefix}-name`} className="block text-14 font-medium text-ink-primary mb-1">Name</label>
+          <Input
             id={`${idPrefix}-name`} type="text" value={draft.name}
             onChange={(e) => onField('name', e.target.value)} disabled={disabled}
-            maxLength={120} placeholder="Chris Carter" style={INPUT_STYLE}
+            maxLength={120} placeholder="Chris Carter"
           />
         </div>
         <div>
-          <label htmlFor={`${idPrefix}-phone`} style={LABEL_STYLE}>Phone</label>
-          <input
+          <label htmlFor={`${idPrefix}-phone`} className="block text-14 font-medium text-ink-primary mb-1">Phone</label>
+          <Input
             id={`${idPrefix}-phone`} type="tel" value={draft.phone}
             onChange={(e) => onField('phone', e.target.value)} disabled={disabled}
-            placeholder="(941) 555-0100" style={INPUT_STYLE}
+            placeholder="(941) 555-0100"
           />
         </div>
       </div>
       <div style={{ marginBottom: 6 }}>
-        <label htmlFor={`${idPrefix}-role`} style={LABEL_STYLE}>Role</label>
-        <select
+        <label htmlFor={`${idPrefix}-role`} className="block text-14 font-medium text-ink-primary mb-1">Role</label>
+        <Select
           id={`${idPrefix}-role`} value={draft.role}
-          onChange={(e) => onField('role', e.target.value)} disabled={disabled} style={INPUT_STYLE}
+          onChange={(e) => onField('role', e.target.value)} disabled={disabled}
         >
           {ONSITE_ROLE_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>{opt.label}</option>
           ))}
-        </select>
+        </Select>
       </div>
     </>
   );
@@ -144,11 +135,11 @@ function OnSiteAutoTextToggle({ checked, disabled, mode, idPrefix, onToggle }) {
         checked={checked}
         disabled={disabled}
         onChange={(e) => onToggle(e.target.checked)}
-        style={{ marginTop: 2, width: 16, height: 16, accentColor: '#18181b' }}
+        className="mt-0.5 w-5 h-5 shrink-0 accent-[var(--waves-ocean)]"
       />
-      <span style={{ fontSize: 13, color: '#18181b', lineHeight: 1.35 }}>
+      <span className="text-16 text-ink-primary leading-snug">
         Auto-send appointment reminders &amp; on-the-way map link to this contact
-        <span style={{ display: 'block', fontSize: 12, color: '#52525b', marginTop: 2 }}>
+        <span className="block text-14 text-ink-secondary mt-1">
           {mode === 'edit'
             ? 'Applies to upcoming reminders and on-the-way map link for this visit (saving never sends an immediate text).'
             : 'Single visit only. Informational texts and map-only link — no invoices or account details.'}
@@ -195,33 +186,29 @@ export default function OnSiteContactFields(props) {
   if (!isOpen) {
     return (
       <div style={{ marginBottom: 12 }}>
-        <button
+        <Button
           type="button" disabled={Boolean(disabled)} onClick={() => setExpanded(true)}
-          style={{
-            width: '100%', textAlign: 'left', padding: '10px 12px', borderRadius: 4,
-            border: '1px dashed #d4d4d8', background: '#fafafa', color: '#18181b',
-            fontSize: 14, fontWeight: 500, cursor: disabled ? 'default' : 'pointer', minHeight: 44,
-          }}
+          density="touch" className="w-full whitespace-normal"
         >
           + Add on-site contact (this visit only)
-        </button>
+        </Button>
       </div>
     );
   }
 
   return (
-    <div
+    <UiSurface density="touch"
       data-testid={`${prefix}-section`}
-      style={{ marginBottom: 12, padding: 12, borderRadius: 4, border: '1px solid #d4d4d8', background: '#fafafa' }}
+      className="mb-3 px-3 pb-3 pt-1 rounded-[14px] border border-[var(--border-default)] bg-surface-page"
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-        <div style={{ fontSize: 14, fontWeight: 600, color: '#18181b' }}>On-site contact (this visit only)</div>
-        <button
+        <div className="text-16 font-semibold text-ink-primary">On-site contact (this visit only)</div>
+        <Button
           type="button" disabled={Boolean(disabled)} onClick={clearAll}
-          style={{ border: 'none', background: 'transparent', color: '#52525b', fontSize: 13, textDecoration: 'underline', cursor: disabled ? 'default' : 'pointer', padding: '4px 6px' }}
+          variant="ghost" className="shrink-0"
         >
           {hasAny ? 'Clear' : 'Hide'}
-        </button>
+        </Button>
       </div>
       <SavedContactFillBar savedContacts={savedContacts || []} disabled={Boolean(disabled)} onSelect={applySaved} />
       <OnSiteContactInputs draft={draft} disabled={Boolean(disabled)} idPrefix={prefix} onField={setField} />
@@ -235,11 +222,11 @@ export default function OnSiteContactFields(props) {
         />
       )}
       {hasPartialOnSiteInput(draft) && (
-        <div role="status" style={{ fontSize: 12, color: '#b91c1c', marginBottom: 4 }}>
+        <div role="status" className="text-14 text-alert-fg mb-1">
           Enter both name and phone to save an on-site contact.
         </div>
       )}
-      <div style={{ fontSize: 12, color: '#52525b' }}>{onSiteHelperCopy(autoTextsEnabled, draft.autoText)}</div>
-    </div>
+      <div className="text-14 text-ink-secondary">{onSiteHelperCopy(autoTextsEnabled, draft.autoText)}</div>
+    </UiSurface>
   );
 }

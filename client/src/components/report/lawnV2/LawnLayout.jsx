@@ -39,6 +39,8 @@ import {
   ScoreRing,
   VisualDiagnosisCards,
   WaterIntakeBar,
+  hasMowingContent,
+  hasWaterIntakeContent,
   nextVisitSentence,
   scoreStatus,
   sinceLastLabel,
@@ -48,8 +50,8 @@ import {
   LAYOUT_COPY,
   OFFICE_PHONE,
   appliedRepeatsResult,
+  bannerCarriesWatering,
   bannerRepeatsAftercare,
-  bannerShowsAnything,
   insightsWithoutRepeats,
   mowingLine,
   pageCarriesInstruction,
@@ -58,7 +60,6 @@ import {
   watchingLine,
   whenToCallLines,
   withoutRepeatedApplied,
-  yourPartIsEmpty,
 } from './lawnLayoutRules';
 
 const TEXT = 'var(--text)';
@@ -72,7 +73,7 @@ const eyebrow = { fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, colo
 // The white sub-boxes the standard lead card uses inside its tan card.
 function LeadBox({ label, testId, children }) {
   return (
-    <div data-testid={testId} style={{ padding: '11px 13px', background: COLORS.white, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+    <div data-testid={testId} className="lawn-glass-inner" style={{ padding: '11px 13px', background: COLORS.white, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
       <div data-gt="eyebrow" style={eyebrow}>{label}</div>
       <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{children}</div>
     </div>
@@ -92,17 +93,23 @@ function Collapsible({ summary, className, children }) {
   );
 }
 
+function yourPartState({ banner, reentry, lines, nowMs, printing }) {
+  const hasActiveBanner = bannerCarriesWatering(banner, nowMs ?? Date.now(), Boolean(printing)) || Boolean(banner?.mowHold?.line);
+  const empty = !hasActiveBanner && !reentry && !(lines && lines.length);
+  return { hasActiveBanner, empty };
+}
+
 // ── (b) Your part ───────────────────────────────────────────────────────────
 // What the customer does after this visit, from data the report already has: the re-entry sentence
-// (the report's own, timed or condition), the watering banner (its water-in or hold lines and a label
-// mow hold, printed once, here), and the lead's own homeowner step. Nothing to do = one fixed sentence.
-export function LawnYourPartCard({ banner = null, reentry = null, lines = [], othersCarryInstruction = false, style = null }) {
-  const empty = yourPartIsEmpty({ banner, reentry, lines });
-  // Empty, but a later section carries a customer instruction (a recommendation, a finding's step, the weekly
-  // plan): the card says nothing, and is left out, rather than claim there is nothing to do.
+// (the report's own, timed or condition), the watering banner (its active water-in or hold lines and
+// a label mow hold, printed once, here), and the lead's own homeowner step. Expired visit-day
+// watering notes hide on screen (returning in browser Print). Nothing to do = one quiet fixed line.
+export function LawnYourPartCard({ banner, reentry, lines, othersCarryInstruction, nowMs, printing, style }) {
+  const stepLines = lines || [];
+  const { hasActiveBanner, empty } = yourPartState({ banner, reentry, lines: stepLines, nowMs, printing });
   if (empty && othersCarryInstruction) return null;
   return (
-    <Card style={{ background: TAN, ...(style || {}) }}>
+    <Card className={empty ? 'lawn-your-part-quiet' : 'lawn-your-part-action'} style={style}>
       <div data-testid="lawn-your-part">
         <CardTitle>{LAYOUT_COPY.yourPartTitle}</CardTitle>
         {empty ? (
@@ -122,13 +129,13 @@ export function LawnYourPartCard({ banner = null, reentry = null, lines = [], ot
                 )}
               />
             ) : null}
-            {bannerShowsAnything(banner) ? <LawnWateringBanner banner={banner} style={{ marginBottom: 0 }} /> : null}
-            {lines.length ? (
+            {hasActiveBanner ? <LawnWateringBanner banner={banner} hideExpired style={{ marginBottom: 0 }} /> : null}
+            {stepLines.length ? (
               <KeyLine
                 label={LAYOUT_COPY.alsoLabel}
                 dot={COLORS.glassNavy}
                 valueSize={16}
-                value={lines.map((line, i) => <div key={i} style={i ? { marginTop: 4 } : null}>{line}</div>)}
+                value={stepLines.map((line, i) => <div key={i} style={i ? { marginTop: 4 } : null}>{line}</div>)}
               />
             ) : null}
           </div>
@@ -162,22 +169,24 @@ function NextVisit({ data, slots }) {
 // ── (c) what we did + why now ───────────────────────────────────────────────
 // The parts this section prints: the lead's "since last visit" lines, the technician paragraph (less an applied
 // sentence the lead says in full) and the Visit Summary card.
+const normLine = (value) => String(value || '').replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '').toLowerCase();
+
+function resolvedVisitSummaryText({ summary, whole, applied, recordedFindings, todaysResult }) {
+  if (!summary) return null;
+  const text = whole ? summary.text || null : withoutRepeatedApplied(summary.text, applied);
+  if (!whole && !recordedFindings && text && normLine(text) === normLine(todaysResult)) return null;
+  return text;
+}
+
 function whatWeDidParts(data, slots) {
   const v2 = data.reportV2;
   const { lead } = v2;
   const sinceLast = Array.isArray(lead.sinceLast?.lines) ? lead.sinceLast.lines.filter(Boolean) : [];
   const tech = withoutRepeatedApplied(lead.techParagraph, lead.applied);
-  // The Visit Summary paragraph stays (it carries the season, the photo read and the next-visit topics);
-  // only an applied sentence the lead's own sentence already says in full is left out of it.
-  // The screened four-section technician report (summary.sections) prints as the standard page prints it,
-  // whole: the lead's applied sentence is not a substitute for its sections. The technician's own note
-  // (summaryIsOwnNote) prints whole too: it is their signed words.
   const summary = slots.visitSummary;
-  const sectioned = Boolean(summary) && Boolean(reportSectionsForText(summary.sections, summary.text));
-  const whole = sectioned || data.summaryIsOwnNote === true;
-  // The "What's next" date line prints only when no earlier printer (the plan area, the status card) printed the same visit.
+  const whole = Boolean(summary && reportSectionsForText(summary.sections, summary.text)) || data.summaryIsOwnNote === true;
   const summaryNextLabel = summary && !nextVisitPlacement(data, { summaryPrintsNext: summaryPrintsNextVisit(slots) }).summaryDrops ? summary.nextVisitLabel : null;
-  const summaryText = summary && !whole ? withoutRepeatedApplied(summary.text, lead.applied) : (summary && summary.text) || null;
+  const summaryText = resolvedVisitSummaryText({ summary, whole, applied: lead.applied, recordedFindings: slots.recordedFindings, todaysResult: v2.todaysResult });
   const sinceLastBox = sinceLast.length ? (
     <LeadBox label={sinceLastLabel(lead.sinceLast)} testId="lawn-since-last">
       {sinceLast.map((line, i) => <div key={i} style={i ? { marginTop: 4 } : null}>{line}</div>)}
@@ -221,6 +230,8 @@ function StoryWhatWeDid({ data, slots }) {
   );
 }
 
+const isBaselineLawnPhotos = (v2) => !v2.beforeAfter && !(v2.progression?.length >= 2);
+
 // ── (d) photos + findings ───────────────────────────────────────────────────
 function PhotosAndFindings({ data, slots, nowMs, printing }) {
   const v2 = data.reportV2;
@@ -229,7 +240,8 @@ function PhotosAndFindings({ data, slots, nowMs, printing }) {
   const insights = insightsWithoutRepeats(v2.insights, { banner: v2.banner, aftercare: v2.aftercare, nowMs, printing });
   return (
     <>
-      {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead /> : null}
+      {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead baselineNote={isBaselineLawnPhotos(v2)} /> : null}
+      <LawnProgressionSlider frames={v2.progression} note={v2.progressionNote} />
       {v2.photoSet?.length && v2.photoFindings?.length ? <LawnPhotoFindings findings={v2.photoFindings} /> : null}
       {v2.followUp?.scheduled && v2.followUp.reason && !lead.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
       {insights.length ? <LawnInsightCards insights={insights} lead={lead} /> : null}
@@ -266,7 +278,6 @@ function ScoreSection({ data }) {
   return (
     <Collapsible summary={summary} className="lawn-layout-score">
       {lead.why ? <Card><p style={{ margin: 0, fontSize: 16, color: BODY, lineHeight: 1.5 }}>{lead.why}</p></Card> : null}
-      {v2.progression?.length >= 2 ? <LawnProgressionSlider frames={v2.progression} note={v2.progressionNote} /> : null}
       {v2.diagnosis?.length ? <VisualDiagnosisCards categories={v2.diagnosis} lead scoreExplanation={explanation} /> : null}
       {v2.trends ? <LawnTrends trends={v2.trends} baselineScore={snapshot.overallScore} hasNextVisit={hasNext} /> : null}
     </Collapsible>
@@ -307,40 +318,50 @@ function WhenToCall({ treated }) {
   );
 }
 
-// ── (g) water this week, with the mowing height ─────────────────────────────
+// ── (g) Lawn care this week (water, 7-day rain, mowing stacked in one card) ──
 function WaterAndMowing({ data }) {
   const v2 = data.reportV2;
   const line = mowingLine(data.lawnLayout.mowingRange, v2.mowing);
   const coverageCardShown = (v2.insights || []).some((card) => card && card.kind === 'coverage_watch');
+  const hasWater = hasWaterIntakeContent(v2.water);
+  const hasRain = Array.isArray(v2.rain7d) && v2.rain7d.some((d) => d && Number.isFinite(Number(d.in)));
+  const hasMowing = hasMowingContent(v2.mowing);
+  if (!hasWater && !hasRain && !hasMowing && !line) return null;
   return (
-    <>
-      {v2.water ? <WaterIntakeBar water={v2.water} aftercare={v2.aftercare} lead coverageCardShown={coverageCardShown} /> : null}
-      {v2.rain7d?.length ? <RainLast7DaysChart days={v2.rain7d} confidence={v2.rain7dConfidence} source={v2.rain7dSource} /> : null}
-      {v2.mowing ? <MowingHeightGauge mowing={v2.mowing} /> : null}
-      {line ? <Card><p data-testid="lawn-mowing-line" style={{ margin: 0, fontSize: 16, color: BODY, lineHeight: 1.5 }}>{line}</p></Card> : null}
-    </>
+    <Card className="lawn-weekly-care-card">
+      <div data-testid="lawn-weekly-care">
+        <CardTitle>Lawn care this week</CardTitle>
+        {hasWater ? <WaterIntakeBar water={v2.water} aftercare={v2.aftercare} lead coverageCardShown={coverageCardShown} embedded /> : null}
+        {hasRain ? <RainLast7DaysChart days={v2.rain7d} confidence={v2.rain7dConfidence} source={v2.rain7dSource} embedded /> : null}
+        {hasMowing ? <MowingHeightGauge mowing={v2.mowing} embedded /> : null}
+        {line ? (
+          <div className="lawn-weekly-care-row">
+            <p data-testid="lawn-mowing-line" style={{ margin: 0, fontSize: 16, color: BODY, lineHeight: 1.5 }}>{line}</p>
+          </div>
+        ) : null}
+      </div>
+    </Card>
   );
 }
 
-// The ordered list. Each key names one section; the page prints them top to bottom (owner 2026-10-23: "How did
-// Adam do today ... towards the top", the technician's note "near the top", products with "why are we doing
-// this"; 2026-10-24 "keep both": Ask Waves in the page, the plan and the next visit after the lawn sections):
-//   status, then the review invitation and the technician's note together (personal)
-//   Your part, new sod
-//   what we did with each product explained, the program line, the Visit Summary (collapsed)
-//   photos and findings, recap, treatment map
-//   score (collapsed), what to expect, water this week, Ask Waves
-//   plan, upcoming visits, the next lawn visit, re-service
-//   when to call, near you, the blog post, cross-sell, referral
+// The ordered list. Hybrid Glass story order (owner 2026-12-21):
+//   status (unified hero + score), then review (Visit 3+) and technician note (personal)
+//   Your part (solid Waves Yellow action card), new sod
+//   photos, comparison slider, and findings first (above chemical specs), recap, treatment map
+//   what we did with compact tap-open product & safety details, program line, Visit Summary (collapsed)
+//   score (collapsed), cross-sell (middle ask — owner 2026-12-20 segmented front/middle/last)
+//   what to expect, Lawn care this week (Water + Rain + Mowing stacked), Ask Waves
+//   plan, upcoming visits, next lawn visit, re-service
+//   when to call, near you, blog post, referral (last ask)
 export const LAYOUT_ORDER = [
   'status', 'personal',
   'yourPart', 'newSod',
-  'whatWeDidStory',
   'photos', 'recap', 'treatmentMap',
-  'score',
+  'whatWeDidStory',
+  'score', 'crossSell',
   'expect', 'water', 'ask',
   'plan', 'upcoming', 'nextVisit', 'reservice',
-  'whenToCall', 'nearYou', 'blog', 'crossSell', 'referral',
+  'whenToCall', 'nearYou', 'blog', 'referral',
 ];
 
 const SECTIONS = {
@@ -354,7 +375,7 @@ const SECTIONS = {
   upcoming: ({ slots }) => slots.upcoming,
   nextVisit: (props) => <NextVisit {...props} />,
   newSod: ({ slots }) => slots.newSod,
-  yourPart: ({ data, slots, nowMs, printing }) => cloneElement(slots.yourPart, { othersCarryInstruction: pageCarriesInstruction(data, nowMs, printing) }),
+  yourPart: ({ data, slots, nowMs, printing }) => cloneElement(slots.yourPart, { othersCarryInstruction: pageCarriesInstruction(data, nowMs, printing), nowMs, printing }),
   photos: (props) => <PhotosAndFindings {...props} />,
   recap: ({ slots }) => slots.recap,
   treatmentMap: ({ data, slots }) => (data.treatmentMap?.traced?.snapshotUrl ? slots.tracedMap : null),

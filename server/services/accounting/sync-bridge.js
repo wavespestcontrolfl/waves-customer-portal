@@ -40,6 +40,17 @@ const {
   reverseJournalEntry,
   linkJournalEntryVendor,
 } = require('./ledger');
+const {
+  applyGenuineStripeGapFilter,
+  inspectGapInvoiceUnderLock,
+  isOffStripeSettledInvoice,
+} = require('./stripe-gap-guard');
+const {
+  loadPeriodAndReconcileCaches,
+  recordPreviewPeriodShift,
+  previewReversalEntry,
+  applySyncInvoicesWindow,
+} = require('./period-guard');
 const { checkDepositBankEvidenceValid, recordPreviewUndepositedDebit, syncCheckDepositTransfers } = require('./check-deposit-sync');
 const rules = require('./posting-rules');
 const plaidReconcile = require('./plaid-reconcile');
@@ -331,14 +342,14 @@ function buildInvoiceDeltaEntry(inv, desiredLines, bookedByCode, adjustmentDate,
 // ── Shared Execution & Dry-Run Helpers ───────────────────────────────────────
 
 async function loadSyncCaches(conn) {
-  const [accounts, lockedPeriods] = await Promise.all([
+  const [accounts, periodCaches] = await Promise.all([
     conn('gl_accounts').select('id', 'code', 'active'),
-    conn('gl_periods').where({ status: 'locked' }).select('period_month'),
+    loadPeriodAndReconcileCaches(conn),
   ]);
   return {
     accountsById: new Map(accounts.map((a) => [String(a.id).toLowerCase(), a])),
     accountsByCode: new Map(accounts.map((a) => [a.code, a])),
-    lockedMonths: new Set(lockedPeriods.map((p) => p.period_month)),
+    ...periodCaches,
     seenPreviewKeys: new Set(),
   };
 }
@@ -365,16 +376,9 @@ async function previewEntry(entryInput, ctx, bucket, { isAdjustment = false } = 
   }
 
   const key = normalized.idempotency_key;
-  if (key) {
-    if (ctx.caches.seenPreviewKeys.has(key)) {
-      ctx.stats[bucket].skipped += 1;
-      return false;
-    }
-    const existing = await ctx.conn('gl_journal_entries').where({ idempotency_key: key }).first('id');
-    if (existing) {
-      ctx.stats[bucket].skipped += 1;
-      return false;
-    }
+  if (key && (ctx.caches.seenPreviewKeys.has(key) || await ctx.conn('gl_journal_entries').where({ idempotency_key: key }).first('id'))) {
+    ctx.stats[bucket].skipped += 1;
+    return false;
   }
 
   const periodMonth = normalized.entry_date.slice(0, 7);
@@ -391,6 +395,7 @@ async function previewEntry(entryInput, ctx, bucket, { isAdjustment = false } = 
     ctx.stats[bucket].errors.push({ idempotencyKey: key, message: acctErr });
     return false;
   }
+  if (!recordPreviewPeriodShift(normalized.entry_date, normalized.lines, key, bucket, ctx)) return false;
 
   if (key) ctx.caches.seenPreviewKeys.add(key);
   recordPreviewUndepositedDebit(ctx, key, entryInput);
@@ -408,8 +413,18 @@ async function postOrPreview(entryInput, ctx, bucket, { isAdjustment = false, co
       conn: connOverride || ctx.conn,
       actorId: ctx.actorId,
       requestMeta: ctx.requestMeta,
+      autoShiftClosedPeriod: true,
     });
     if (res.created) {
+      if (res.shiftedFromDate) {
+        ctx.stats.shifted_entries.push({
+          bucket,
+          idempotencyKey: entryInput.idempotencyKey || null,
+          originalDate: res.shiftedFromDate,
+          postedDate: dateCellText(res.entry?.entry_date),
+          reason: res.shiftReason || 'soft_closed_period',
+        });
+      }
       if (isAdjustment) ctx.stats[bucket].adjusted += 1;
       else ctx.stats[bucket].posted += 1;
       return true;
@@ -425,36 +440,27 @@ async function postOrPreview(entryInput, ctx, bucket, { isAdjustment = false, co
 async function reverseOrPreview(origEntry, reversalDate, reason, ctx, bucket, { connOverride = null } = {}) {
   const revKey = `reversal:${origEntry.id}`;
   if (ctx.dryRun) {
-    if (origEntry.reversed_by_entry_id || ctx.caches.seenPreviewKeys.has(revKey)) {
-      ctx.stats[bucket].skipped += 1;
-      return false;
-    }
-    const existingRev = await ctx.conn('gl_journal_entries').where({ idempotency_key: revKey }).first('id');
-    if (existingRev) {
-      ctx.stats[bucket].skipped += 1;
-      return false;
-    }
-    const periodMonth = reversalDate.slice(0, 7);
-    if (ctx.caches.lockedMonths.has(periodMonth)) {
-      ctx.stats[bucket].errors.push({
-        idempotencyKey: revKey,
-        message: `Accounting period ${periodMonth} is locked. Reopen or reverse in an open period.`,
-      });
-      return false;
-    }
-    ctx.caches.seenPreviewKeys.add(revKey);
-    ctx.stats[bucket].would_reverse += 1;
-    return true;
+    return previewReversalEntry(origEntry, reversalDate, revKey, ctx, bucket);
   }
 
   try {
-    await reverseJournalEntry(origEntry.id, {
+    const revRes = await reverseJournalEntry(origEntry.id, {
       reversalDate,
       reason,
       actorId: ctx.actorId,
       requestMeta: ctx.requestMeta,
       conn: connOverride || ctx.conn,
+      autoShiftClosedPeriod: true,
     });
+    if (revRes?.shiftedFromDate) {
+      ctx.stats.shifted_entries.push({
+        bucket,
+        idempotencyKey: revKey,
+        originalDate: revRes.shiftedFromDate,
+        postedDate: dateCellText(revRes.reversal?.entry_date),
+        reason: revRes.shiftReason || 'soft_closed_period',
+      });
+    }
     ctx.stats[bucket].reversed += 1;
     return true;
   } catch (err) {
@@ -1004,36 +1010,12 @@ async function syncInvoices(conn, from, to, ctx) {
         });
       }
     })
-    .where((win) => {
-      win.whereRaw(
-        "COALESCE(i.service_date, DATE(i.sent_at AT TIME ZONE 'America/New_York'), DATE(i.created_at AT TIME ZONE 'America/New_York')) BETWEEN ?::date AND ?::date",
-        [from, to],
-      ).orWhere((edited) => {
-        edited.whereRaw("DATE(i.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to])
-          .whereExists(function alreadyBooked() {
-            this.select(conn.raw('1'))
-              .from('gl_journal_entries as ge')
-              .where('ge.status', 'posted')
-              .where((sub) => {
-                sub.whereRaw("ge.source_type = 'invoice' AND ge.source_id = i.id::text")
-                  .orWhereRaw("ge.source_type = 'unearned_recognition' AND ge.source_id = 'covered-inv:' || i.id::text");
-              });
-          });
-      }).orWhere((refundedInWin) => {
-        refundedInWin.where('i.status', 'refunded')
-          .whereRaw("DATE(i.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to]);
-      });
-      if (hasPayerStatements) {
-        win.orWhere((stmtWin) => {
-          stmtWin.whereNotNull('i.payer_statement_id')
-            .whereIn('ps.status', ISSUED_STATEMENT_STATUSES)
-            .whereRaw(
-              "DATE(COALESCE(ps.finalized_at, ps.sent_at, ps.period_end::timestamp) AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date",
-              [from, to],
-            );
-        });
-      }
-    })
+    .where((win) => applySyncInvoicesWindow(win, conn, {
+      from,
+      to,
+      hasPayerStatements,
+      issuedStatementStatuses: ISSUED_STATEMENT_STATUSES,
+    }))
     .select(...selectCols);
 
   const nonTestRows = rows.filter((r) => !isTestCustomerRow(r));
@@ -1674,18 +1656,33 @@ async function hasGenuinePaymentRowForPi(conn, piId, hasPayments) {
  * Pure: recover settled gross + documented card surcharge for a paid Stripe invoice
  * that has no payments row so 1050 Stripe Clearing matches the payout while 1100 A/R clears to $0.00.
  */
-function computeGapReceiptAmounts(inv) {
+function computeGapReceiptAmounts(inv, priorNonStripePaidCents = 0) {
   const creditCents = safeNonNegCents(inv?.credit_applied);
-  const principalDueCents = Math.max(0, billedInvoicePrincipalCents(inv) - creditCents);
-  const settledGrossCents = Math.max(0, safeNonNegCents(inv?.total) - creditCents);
+  const priorPaidCents = Math.max(0, Math.trunc(Number(priorNonStripePaidCents) || 0));
+  const principalDueCents = Math.max(0, billedInvoicePrincipalCents(inv) - creditCents - priorPaidCents);
+  const settledGrossCents = Math.max(0, safeNonNegCents(inv?.total) - creditCents - priorPaidCents);
   const grossCents = Math.max(principalDueCents, settledGrossCents);
   const surchargeCents = Math.max(0, grossCents - principalDueCents);
   return { grossCents, surchargeCents };
 }
 
-async function postGapReceiptSerialized({ piId, fallbackKey, hasPayments, entry, ctx }) {
+async function postGapReceiptSerialized({ piId, fallbackKey, hasPayments, inv = null, buildEntry = null, entry = null, ctx }) {
   const applyGap = async (trx) => {
-    if (await hasGenuinePaymentRowForPi(trx, piId, hasPayments)) {
+    let entryToPost = entry;
+    if (inv) {
+      const inspection = await inspectGapInvoiceUnderLock(trx, inv, hasPayments);
+      if (inspection.skip) {
+        ctx.stats.payments.skipped += 1;
+        return;
+      }
+      if (buildEntry) {
+        entryToPost = buildEntry(inspection.nonStripePaidCents);
+        if (!entryToPost) {
+          ctx.stats.payments.skipped += 1;
+          return;
+        }
+      }
+    } else if (await hasGenuinePaymentRowForPi(trx, piId, hasPayments)) {
       ctx.stats.payments.skipped += 1;
       return;
     }
@@ -1693,7 +1690,7 @@ async function postGapReceiptSerialized({ piId, fallbackKey, hasPayments, entry,
       ctx.stats.payments.skipped += 1;
       return;
     }
-    await postOrPreview(entry, ctx, 'payments', { connOverride: trx });
+    await postOrPreview(entryToPost, ctx, 'payments', { connOverride: trx });
   };
   if (ctx.dryRun) {
     await applyGap(ctx.conn);
@@ -1707,54 +1704,49 @@ async function syncStripeInvoiceGapPayments(conn, from, to, ctx) {
   const hasPayments = await conn.schema.hasTable('payments');
 
   let q = conn('invoices as i')
-    .leftJoin('customers as c', 'c.id', 'i.customer_id')
-    .where({ 'i.status': 'paid', 'i.processor': 'stripe' })
-    .whereNotNull('i.stripe_payment_intent_id')
-    .whereNull('i.archived_at')
+    .leftJoin('customers as c', 'c.id', 'i.customer_id');
+  q = applyGenuineStripeGapFilter(q, conn, { alias: 'i', hasPayments })
     .whereRaw("i.paid_at >= ?::timestamp AT TIME ZONE 'America/New_York'", [`${from}T00:00:00`])
     .whereRaw("i.paid_at < (?::timestamp + INTERVAL '1 day') AT TIME ZONE 'America/New_York'", [`${to}T00:00:00`]);
 
-  if (hasPayments) {
-    q = q.whereNotExists(function noGenuinePayment() {
-      this.select(conn.raw('1'))
-        .from('payments as p')
-        .whereRaw('p.stripe_payment_intent_id = i.stripe_payment_intent_id')
-        .whereRaw("COALESCE(p.metadata->>'source', '') <> 'invoice_refund'");
-    });
-  }
-
   const gapInvoices = await q.select(
-    'i.id', 'i.customer_id', 'i.subtotal', 'i.discount_amount', 'i.tax_amount', 'i.total',
-    'i.credit_applied', 'i.line_items', 'i.service_type', 'i.stripe_payment_intent_id', 'i.paid_at',
+    'i.id', 'i.invoice_number', 'i.customer_id', 'i.subtotal', 'i.discount_amount', 'i.tax_amount', 'i.total',
+    'i.credit_applied', 'i.line_items', 'i.service_type', 'i.stripe_payment_intent_id', 'i.stripe_charge_id', 'i.paid_at',
+    'i.payment_method', 'i.payment_recorded_by', 'i.archived_at',
     'c.first_name', 'c.last_name', 'c.email', 'c.phone', 'c.property_type',
   );
 
   for (const inv of gapInvoices) {
     if (isTestCustomerRow(inv)) continue;
-    const { grossCents, surchargeCents } = computeGapReceiptAmounts(inv);
+    if (isOffStripeSettledInvoice(inv)) continue;
     const paymentDate = timestampToEtDate(inv.paid_at);
-    if (!paymentDate || grossCents <= 0) continue;
+    if (!paymentDate) continue;
 
     const serviceLine = isCommercialProperty(inv.property_type) ? 'commercial' : (inv.service_type || 'pest');
-    const entry = rules.buildPaymentEntry({
-      paymentId: `gap:${inv.id}`,
-      idempotencyKey: `payment:gap:${inv.id}`,
-      paymentDate,
-      grossCents,
-      feeCents: 0,
-      surchargeCents,
-      method: 'stripe',
-      invoiceId: inv.id,
-      customerId: inv.customer_id,
-      serviceLine,
-      reference: inv.stripe_payment_intent_id,
-      memo: 'Stripe receipt (invoice gap recovery)',
-    });
+    const buildEntry = (nonStripePaidCents) => {
+      const { grossCents, surchargeCents } = computeGapReceiptAmounts(inv, nonStripePaidCents);
+      if (grossCents <= 0) return null;
+      return rules.buildPaymentEntry({
+        paymentId: `gap:${inv.id}`,
+        idempotencyKey: `payment:gap:${inv.id}`,
+        paymentDate,
+        grossCents,
+        feeCents: 0,
+        surchargeCents,
+        method: 'stripe',
+        invoiceId: inv.id,
+        customerId: inv.customer_id,
+        serviceLine,
+        reference: inv.stripe_payment_intent_id,
+        memo: 'Stripe receipt (invoice gap recovery)',
+      });
+    };
     await postGapReceiptSerialized({
       piId: inv.stripe_payment_intent_id,
       fallbackKey: `gap:${inv.id}`,
       hasPayments,
-      entry,
+      inv,
+      buildEntry,
       ctx,
     });
   }
@@ -1762,6 +1754,13 @@ async function syncStripeInvoiceGapPayments(conn, from, to, ctx) {
   if (hasPayments) {
     await syncRefundedGapReceiptMarkers(conn, from, to, ctx);
   }
+}
+
+function resolveMarkerSurchargeCents(marker, grossCents) {
+  const fromMarker = extractSurchargeCents(marker, grossCents);
+  if (fromMarker > 0 || !marker.invoice_id) return fromMarker;
+  const documented = Math.max(0, safeNonNegCents(marker.total) - billedInvoicePrincipalCents(marker));
+  return Math.min(grossCents, documented);
 }
 
 async function syncRefundedGapReceiptMarkers(conn, from, to, ctx) {
@@ -1783,6 +1782,7 @@ async function syncRefundedGapReceiptMarkers(conn, from, to, ctx) {
       'm.id', 'm.customer_id', 'm.amount', 'm.base_amount_cents', 'm.surcharge_amount_cents',
       'm.metadata', 'm.stripe_payment_intent_id', conn.raw('m.payment_date::text as payment_date'),
       'gi.id as invoice_id', 'gi.customer_id as invoice_customer_id', 'gi.service_type', 'gi.paid_at',
+      'gi.subtotal', 'gi.discount_amount', 'gi.tax_amount', 'gi.total', 'gi.line_items',
       'c.first_name', 'c.last_name', 'c.email', 'c.phone', 'c.property_type',
     );
 
@@ -1800,7 +1800,7 @@ async function syncRefundedGapReceiptMarkers(conn, from, to, ctx) {
       paymentDate,
       grossCents,
       feeCents: 0,
-      surchargeCents: extractSurchargeCents(m, grossCents),
+      surchargeCents: resolveMarkerSurchargeCents(m, grossCents),
       method: 'stripe',
       invoiceId: m.invoice_id || null,
       customerId,
@@ -4531,6 +4531,7 @@ async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = fal
     to,
     dry_run: Boolean(dryRun),
     missing_system_accounts: missingSystemAccounts,
+    shifted_entries: [],
     customer_credits: makeBucket(),
     invoices: makeBucket({ adjusted: 0, would_adjust: 0, reversed: 0, would_reverse: 0 }),
     deposits: makeBucket(),

@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import CustomerPropertiesPanelV2 from './CustomerPropertiesPanelV2';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 import AddressAutocomplete from '../AddressAutocomplete';
 
-vi.mock('./StickyActionBar', () => ({ CustomerActionBar: () => null }));
+// The record's header links need a router.
+const render = (ui) => renderView(ui, { wrapper: MemoryRouter });
+
 vi.mock('../../pages/admin/SchedulePage', () => ({ ZoneMarkingStep: () => null, StationMarkingStep: () => null }));
 vi.mock('../../hooks/useFeatureFlag', () => ({ useFeatureFlagReady: () => ({ enabled: false, ready: true }) }));
 
@@ -64,7 +67,7 @@ it('fills and explicitly saves a property, preserving a manually entered unit', 
 it('replaces the primary address without carrying the old unit to another property', async () => {
   const onCustomerMutation = vi.fn();
   render(<Customer360ProfileV2 customerId="fixture" onClose={() => {}} onCustomerMutation={onCustomerMutation} />);
-  fireEvent.click((await screen.findAllByRole('button', { name: /^edit$/i }))[0]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit customer' }));
   selectPlace(place());
   expect(screen.getByLabelText('Address')).toHaveValue('100 Example Street');
   expect(screen.getByLabelText('Address line 2')).toHaveValue('');
@@ -176,7 +179,7 @@ it('clears a unit when a later property selection changes the street', async () 
 
 it('preserves an existing unit across Google street spelling changes and omitted address components', async () => {
   render(<Customer360ProfileV2 customerId="fixture" onClose={() => {}} />);
-  fireEvent.click((await screen.findAllByRole('button', { name: /^edit$/i }))[0]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit customer' }));
   const normalized = {
     address_components: [
       component('street_number', '200'),

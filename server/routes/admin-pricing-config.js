@@ -1,3 +1,4 @@
+const { isDeepStrictEqual } = require('node:util');
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
@@ -959,10 +960,7 @@ router.get('/lawn-brackets', async (req, res, next) => {
       tracks[r.grass_track].push(r);
     }
     res.json({ tracks });
-  } catch (err) {
-    // Table may not exist yet
-    res.json({ tracks: {} });
-  }
+  } catch (err) { next(err); }
 });
 
 // PUT /lawn-brackets/:track — update brackets for a track
@@ -1050,9 +1048,7 @@ router.get('/discount-rules', async (req, res, next) => {
   try {
     const rules = await db('service_discount_rules').orderBy('service_key');
     res.json({ rules });
-  } catch (err) {
-    res.json({ rules: [] });
-  }
+  } catch (err) { next(err); }
 });
 
 // PUT /discount-rules/:serviceKey — update a service discount rule
@@ -1216,12 +1212,10 @@ router.put('/discount-rules/:serviceKey', requireAdmin, async (req, res, next) =
 // GET /audit-log — recent pricing config audit entries
 router.get('/audit-log', async (req, res, next) => {
   try {
-    const limit = parseInt(req.query.limit) || 50;
-    const logs = await db('pricing_config_audit').orderBy('changed_at', 'desc').limit(limit);
-    res.json({ logs });
-  } catch (err) {
-    res.json({ logs: [] });
-  }
+    const query = db('pricing_config_audit').orderBy('changed_at', 'desc');
+    if (req.query.limit !== 'all') query.limit(parseInt(req.query.limit) || 50);
+    res.json({ logs: await query });
+  } catch (err) { next(err); }
 });
 
 // GET /changelog — pricing_changelog entries (v4.3 Session 1)
@@ -1230,7 +1224,8 @@ router.get('/changelog', async (req, res, next) => {
     const { category } = req.query;
     const requested = parseInt(req.query.limit, 10);
     const limit = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 500) : 100;
-    let query = db('pricing_changelog').orderBy('changed_at', 'desc').limit(limit);
+    let query = db('pricing_changelog').orderBy('changed_at', 'desc');
+    if (req.query.limit !== 'all') query = query.limit(limit); // "all" lets a search cover every entry
     if (category && category !== 'all') query = query.where({ category });
     const rows = await query;
     res.json({ entries: rows });
@@ -1599,7 +1594,7 @@ router.get('/:key', async (req, res, next) => {
 // PUT /:key — update config data (with audit logging)
 router.put('/:key', requireAdmin, async (req, res, next) => {
   try {
-    const { data, name, description, reason } = req.body;
+    const { data, name, description, reason, expected } = req.body;
 
     // Read + validate + write in ONE transaction with the row locked
     // (Codex #3164 P2): an unlocked read here can capture a pre-deploy
@@ -1609,9 +1604,14 @@ router.put('/:key', requireAdmin, async (req, res, next) => {
     let oldConfig;
     let normalizedData;
     let validationError = null;
+    let changedSince = false;
     const found = await db.transaction(async (trx) => {
       oldConfig = await trx('pricing_config').where({ config_key: req.params.key }).forUpdate().first();
       if (!oldConfig) return false;
+      // The PUT replaces the whole setting, so one built on an older copy would
+      // silently undo whatever changed since that screen read it. Compared under
+      // the row lock: of two saves from the same copy only the first can pass.
+      if (data !== undefined && !isDeepStrictEqual(parseConfigData(oldConfig.data), expected)) { changedSince = true; return true; }
       const updates = { updated_at: new Date() };
       normalizedData = data !== undefined ? normalizeIncomingConfigData(req.params.key, data) : undefined;
       // rodent_waveguard persists a COMPLETE resolved policy (codex #3591
@@ -1620,16 +1620,12 @@ router.put('/:key', requireAdmin, async (req, res, next) => {
       // uses the code default — pod-dependent pricing. Absent booleans
       // inherit the CURRENT row's value (code defaults as last resort).
       if (req.params.key === 'rodent_waveguard' && normalizedData !== undefined) {
-        let currentPolicy = {};
-        try { currentPolicy = typeof oldConfig.data === 'string' ? JSON.parse(oldConfig.data) : (oldConfig.data || {}); } catch { currentPolicy = {}; }
+        const current = parseConfigData(oldConfig.data);
+        const firstBoolean = (...values) => values.find((value) => typeof value === 'boolean');
         normalizedData = {
           ...normalizedData,
-          tier_qualifier: typeof normalizedData.tier_qualifier === 'boolean'
-            ? normalizedData.tier_qualifier
-            : (typeof currentPolicy.tier_qualifier === 'boolean' ? currentPolicy.tier_qualifier : true),
-          exclude_from_pct_discount: typeof normalizedData.exclude_from_pct_discount === 'boolean'
-            ? normalizedData.exclude_from_pct_discount
-            : (typeof currentPolicy.exclude_from_pct_discount === 'boolean' ? currentPolicy.exclude_from_pct_discount : false),
+          tier_qualifier: firstBoolean(normalizedData?.tier_qualifier, current?.tier_qualifier, true),
+          exclude_from_pct_discount: firstBoolean(normalizedData?.exclude_from_pct_discount, current?.exclude_from_pct_discount, false),
         };
       }
       // Validate BEFORE the write — syncConstantsFromDB() below loads this
@@ -1653,40 +1649,28 @@ router.put('/:key', requireAdmin, async (req, res, next) => {
       // mirror failure rolls the whole edit back — an operator edit can never
       // split generated-estimate policy from invoice/schedule policy. The
       // audit row stays best-effort (insertPricingAudit never throws).
-      if (req.params.key === 'rodent_waveguard' && normalizedData
-        && (typeof normalizedData.tier_qualifier === 'boolean' || typeof normalizedData.exclude_from_pct_discount === 'boolean')
-        && await trx.schema.hasTable('service_discount_rules')) {
-        const ruleUpdates = { updated_at: new Date() };
-        if (typeof normalizedData.tier_qualifier === 'boolean') ruleUpdates.tier_qualifier = normalizedData.tier_qualifier;
-        if (typeof normalizedData.exclude_from_pct_discount === 'boolean') ruleUpdates.exclude_from_pct_discount = normalizedData.exclude_from_pct_discount;
-        let mirrored = await trx('service_discount_rules')
+      if (req.params.key === 'rodent_waveguard' && normalizedData && await trx.schema.hasTable('service_discount_rules')) {
+        const { tier_qualifier, exclude_from_pct_discount } = normalizedData;
+        const ruleUpdates = { updated_at: new Date(), tier_qualifier, exclude_from_pct_discount };
+        const mirrored = await trx('service_discount_rules')
           .where({ service_key: 'rodent_bait' })
           .update(ruleUpdates);
-        if (!mirrored) {
-          // No rule row yet (codex #3591 r51 P1): a zero-row update silently
-          // split the policies — UPSERT so the mirror always lands.
-          await trx('service_discount_rules').insert({
-            service_key: 'rodent_bait',
-            tier_qualifier: typeof normalizedData.tier_qualifier === 'boolean' ? normalizedData.tier_qualifier : true,
-            exclude_from_pct_discount: typeof normalizedData.exclude_from_pct_discount === 'boolean' ? normalizedData.exclude_from_pct_discount : false,
-            updated_at: new Date(),
-          });
-          mirrored = 1;
-        }
-        if (mirrored) {
-          await insertPricingAudit({
-            configKey: 'discount_rules:rodent_bait',
-            oldValue: null,
-            newValue: ruleUpdates,
-            changedBy: req.technician?.name,
-            reason: 'Mirrored from rodent_waveguard pricing-config edit (shared policy)',
-            conn: trx,
-          });
-        }
+        // No rule row yet (codex #3591 r51 P1): a zero-row update silently
+        // split the policies — UPSERT so the mirror always lands.
+        if (!mirrored) await trx('service_discount_rules').insert({ service_key: 'rodent_bait', ...ruleUpdates });
+        await insertPricingAudit({
+          configKey: 'discount_rules:rodent_bait',
+          oldValue: null,
+          newValue: ruleUpdates,
+          changedBy: req.technician?.name,
+          reason: 'Mirrored from rodent_waveguard pricing-config edit (shared policy)',
+          conn: trx,
+        });
       }
       return true;
     });
     if (!found) return res.status(404).json({ error: 'Config not found' });
+    if (changedSince) return res.status(409).json({ error: 'This setting changed after the screen read it. Nothing was saved.', data: parseConfigData(oldConfig.data) });
     if (validationError) return res.status(400).json({ error: validationError });
 
     try {
@@ -1718,7 +1702,7 @@ router.put('/:key', requireAdmin, async (req, res, next) => {
       });
     }
 
-    res.json({ success: true });
+    res.json({ success: true, data: normalizedData });
   } catch (err) { next(err); }
 });
 

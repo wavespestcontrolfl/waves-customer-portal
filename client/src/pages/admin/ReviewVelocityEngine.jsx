@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Phone, MessageSquare, X } from "lucide-react";
 import {
@@ -10,7 +11,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
+  SearchInput,
   Select,
   Sheet,
   SheetBody,
@@ -1078,8 +1079,7 @@ export default function ReviewVelocityEngine() {
           {tabs.map((t) => (
             <Button
               key={t.key}
-              onClick={() => setPage(t.key)}
-              variant={page === t.key ? "primary" : "secondary"}
+              onClick={() => setPage(t.key)} aria-pressed={page === t.key}
             >
               {t.label}
               {t.count !== undefined && (
@@ -1511,7 +1511,7 @@ function Dashboard({
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
                   title={loc.reviewUrl}
-                  className="mt-[10px] inline-block border-b border-dotted border-zinc-200 text-ui-body text-zinc-900 no-underline"
+                  className="mt-[10px] inline-flex min-h-11 items-center border-b border-dotted border-zinc-200 text-ui-body text-zinc-900 no-underline"
                 >
                   Open review link
                 </a>{" "}
@@ -1654,6 +1654,7 @@ function Pipeline({
   setDrawerCust,
   setBatchModal,
 }) {
+  const { ask, dialog, inform } = useAdminDialogs(customers);
   const [confirmSendId, setConfirmSendId] = useState(null);
   const openMessages = useCustomerSms();
   const confirmSendCust = confirmSendId
@@ -1718,15 +1719,15 @@ function Pipeline({
   };
   return (
     <div>
+      {dialog}
       {" "}
       <div className="text-ui-body font-medium mb-[0px]">Review Pipeline</div>
       {/* Filter bar */}
       <div className="mb-[12px] flex flex-wrap items-center gap-2 border-b border-hairline border-zinc-200 py-3">
         {" "}
-        <Input
+        <SearchInput aria-label="Search customers"
           value={pipeSearch}
           onChange={(e) => setPipeSearch(e.target.value)}
-          placeholder="Search customers..."
           className="flex-[1] min-w-[200px]"
         />{" "}
         <Select
@@ -1746,8 +1747,7 @@ function Pipeline({
           {filters.map((f) => (
             <Button
               key={f.key}
-              onClick={() => setCurrentFilter(f.key)}
-              variant={currentFilter === f.key ? "primary" : "secondary"}
+              onClick={() => setCurrentFilter(f.key)} aria-pressed={currentFilter === f.key}
             >
               {f.label}
             </Button>
@@ -1876,12 +1876,10 @@ function Pipeline({
                           type="button"
                           onClick={async (e) => {
                             e.stopPropagation();
-                            if (
-                              !window.confirm(
-                                `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
-                              )
-                            )
-                              return;
+                            if (!(await ask(
+                              `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
+                              { confirmLabel: "Call via Waves" },
+                            ))) return;
                             try {
                               // Let the server resolve the From line from its
                               // own TWILIO_NUMBERS source of truth — a stale
@@ -1894,12 +1892,12 @@ function Pipeline({
                                 },
                               );
                               if (!r?.success)
-                                alert(
+                                inform(
                                   "Call failed: " +
                                     (r?.error || "unknown error"),
                                 );
                             } catch (err) {
-                              alert("Call failed: " + err.message);
+                              inform("Call failed: " + err.message);
                             }
                           }}
                           aria-label="Call via Waves"
@@ -1913,7 +1911,6 @@ function Pipeline({
                       {c.phone && (
                         <Button
                           type="button"
-                          variant="secondary"
                           onClick={(e) => {
                             e.stopPropagation();
                             openMessages?.(
@@ -1957,7 +1954,6 @@ function Pipeline({
                             e.stopPropagation();
                             quickStartSequence(c.id);
                           }}
-                          variant="secondary"
                           className=" whitespace-nowrap"
                         >
                           {isStartingCadence ? "Starting…" : "Cadence"}
@@ -1969,7 +1965,6 @@ function Pipeline({
                           e.stopPropagation();
                           setDrawerCust(c);
                         }}
-                        variant="secondary"
                         className=""
                       >
                         Edit
@@ -2073,6 +2068,7 @@ function CustomerDrawer({
   startSequence: startSequenceFn,
   sequencesEnabled,
 }) {
+  const { ask, dialog } = useAdminDialogs(customer.id);
   const [msg, setMsg] = useState("");
   const [selectedTpl, setSelectedTpl] = useState("");
   const [sending, setSending] = useState(false);
@@ -2170,6 +2166,7 @@ function CustomerDrawer({
       width="md"
       ariaLabel={`Review outreach for ${c.name}`}
     >
+      {dialog}
       {/* Header */}
       <SheetHeader className="items-start">
         {" "}
@@ -2364,12 +2361,10 @@ function CustomerDrawer({
                 variant="primary"
                 disabled={!c.phone}
                 onClick={async () => {
-                  if (
-                    !window.confirm(
-                      `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
-                    )
-                  )
-                    return;
+                  if (!(await ask(
+                    `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
+                    { confirmLabel: "Call via Waves" },
+                  ))) return;
                   try {
                     // Server resolves the From line (TWILIO_NUMBERS) — a stale
                     // client-side GBP number would 400.

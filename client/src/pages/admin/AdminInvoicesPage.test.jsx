@@ -14,17 +14,25 @@ import {
   invoiceCreatedSendFailedToast,
   invoiceCreatedSendToast,
   invoiceDepositCreditTotal,
+  invoiceFormProblem,
   invoiceListRowDate,
+  invoiceSentToast,
   isAllowedAttachmentFile,
   noticeApplyConfirmMessage,
   noticeCandidateLabel,
+  noticeEffectiveReasonLabel,
+  noticeEmptyCandidatesText,
   noticeMemoLine,
   noticeEmailTag,
+  noticeRecentPaidHint,
   noticeSelectionHint,
   orderNoticeCandidates,
+  paymentPlanCreatedToast,
+  noticeApplyReceiptNote,
+  paymentRecordedToast,
   persistedSendDisposition,
+  pruneNoticeChoices,
   selectedNoticeInvoiceId,
-  sendErrorMessage,
   resendConflictMessage,
   sendOutcomeMessage,
   validateAttachmentFiles,
@@ -84,6 +92,142 @@ describe("AdminInvoicesPage Zelle notice candidates", () => {
     expect(noticeEmailTag({ source: "capitalone_zelle", email_id: "11111111-2222-4333-8444-555555abcdef" })).toBe(" · email …abcdef");
     expect(noticeEmailTag({ source: "plaid_zelle", email_id: null })).toBe("");
     expect(noticeMemoLine({ source: "capitalone_zelle", memo: null, email_subject: "Someone sent you money with Zelle" })).toBe("Email: Someone sent you money with Zelle");
+  });
+
+  it("derives stale/live reason badges from current exact-amount eligibility and prunes invalid selections on reload", () => {
+    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 2 }, [])).toBe("Saved matches no longer qualify");
+    expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 0 }, [near])).toBe("Saved matches no longer qualify");
+    expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 1 }, [exact])).toBe("Review matching invoice");
+    expect(noticeEffectiveReasonLabel({ park_reason: "multiple_matches", stale_candidates_filtered: 0 }, [exact, best])).toBe("Several invoices match");
+    expect(noticeEffectiveReasonLabel({ park_reason: "no_match", stale_candidates_filtered: 0 }, [exact])).toBe("Review matching invoice");
+    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 1 }, [exact])).toBe("Amount matches, name does not");
+    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 0 }, [best])).toBe("Review matching invoice");
+    expect(noticeEffectiveReasonLabel({ park_reason: "name_mismatch", stale_candidates_filtered: 0 }, [exactLast])).toBe("Review matching invoice");
+    expect(noticeEffectiveReasonLabel({ park_reason: "stale_notice", stale_candidates_filtered: 2 }, [])).toBe("Too old to record on its own");
+    expect(noticeEmptyCandidatesText({ live_match_truncated: true })).toContain("Too many open invoices");
+    expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 2 })).toContain("no longer qualify for Apply");
+    expect(noticeEmptyCandidatesText({ stale_candidates_filtered: 0 })).toContain("No candidate invoices");
+    expect(pruneNoticeChoices({ n1: "inv-gone", n2: "inv-ok" }, [
+      { id: "n1", candidates: [] },
+      { id: "n2", candidates: [{ invoice_id: "inv-ok" }] },
+    ])).toEqual({ n2: "inv-ok" });
+  });
+
+  it("formats factual recent-paid-Zelle hints without guessing tip and escalates open balances, competing transfers, and ambiguity", () => {
+    expect(noticeRecentPaidHint({ recent_paid_zelle: null })).toBeNull();
+
+    const overageZeroOpen = noticeRecentPaidHint({
+      payer_name: "Pat Doe",
+      amount_cents: 35000,
+      recent_paid_zelle: {
+        ambiguous: false,
+        match_kind: "full_name",
+        customer_name: "Pat Doe",
+        invoice_count: 1,
+        invoices: [{ invoice_number: "WPC-2026-0042", paid_cents: 25000, paid_date: "2026-11-21" }],
+        total_paid_cents: 25000,
+        overage_cents: 10000,
+        competing_parked_count: 1,
+        multiple_parked_notices: false,
+        open_balance_cents: 0,
+        open_balance_complete: true,
+      },
+    });
+    expect(overageZeroOpen.tone).toBe("neutral");
+    expect(overageZeroOpen.text).toBe("Pat Doe marked paid WPC-2026-0042 ($250.00 via Zelle, Nov 21) with no transfer linked. Transfer is $100.00 more. Open balance: $0.00.");
+    expect(overageZeroOpen.text.toLowerCase()).not.toContain("tip");
+
+    const openOwed = noticeRecentPaidHint({
+      payer_name: "Pat Doe",
+      amount_cents: 35000,
+      recent_paid_zelle: {
+        ambiguous: false,
+        match_kind: "full_name",
+        customer_name: "Pat Doe",
+        invoice_count: 1,
+        invoices: [{ invoice_number: "WPC-2026-0042", paid_cents: 25000, paid_date: "2026-11-21" }],
+        total_paid_cents: 25000,
+        overage_cents: 10000,
+        competing_parked_count: 1,
+        multiple_parked_notices: false,
+        open_balance_cents: 12000,
+        open_balance_complete: true,
+      },
+    });
+    expect(openOwed.tone).toBe("alert");
+    expect(openOwed.text).toContain("Open balance: $120.00 — check open invoices before ignoring.");
+
+    const competing = noticeRecentPaidHint({
+      payer_name: "Pat Doe",
+      recent_paid_zelle: {
+        ambiguous: false,
+        match_kind: "full_name",
+        customer_name: "Pat Doe",
+        competing_parked_count: 2,
+        multiple_parked_notices: true,
+      },
+    });
+    expect(competing.tone).toBe("alert");
+    expect(competing.text).toContain("Warning: 2 parked Zelle transfers match Pat Doe");
+
+    const household = noticeRecentPaidHint({
+      payer_name: "Pat Vance",
+      amount_cents: 35000,
+      recent_paid_zelle: {
+        ambiguous: false,
+        match_kind: "last_name",
+        customer_name: "Sam Vance",
+        invoice_count: 1,
+        invoices: [{ invoice_number: "WPC-2026-0092", paid_cents: 25000, paid_date: "2026-11-21" }],
+        total_paid_cents: 25000,
+        overage_cents: null,
+        competing_parked_count: 1,
+        multiple_parked_notices: false,
+        open_balance_cents: 0,
+        open_balance_complete: true,
+      },
+    });
+    expect(household.tone).toBe("neutral");
+    expect(household.text).toContain("Different first name, same last name (Sam Vance)");
+    expect(household.text).not.toContain("more");
+
+    const ambiguous = noticeRecentPaidHint({
+      payer_name: "Pat Smith",
+      recent_paid_zelle: { ambiguous: true, match_kind: "full_name", customer_count: 2 },
+    });
+    expect(ambiguous.tone).toBe("alert");
+    expect(ambiguous.text).toContain("Multiple customers named Pat Smith");
+
+    const ambiguousSurname = noticeRecentPaidHint({
+      payer_name: "Sam Smith",
+      recent_paid_zelle: { ambiguous: true, match_kind: "last_name", customer_count: 2 },
+    });
+    expect(ambiguousSurname.tone).toBe("alert");
+    expect(ambiguousSurname.text).toContain("Multiple customers matching this last name");
+
+    const unavailableBalance = noticeRecentPaidHint({
+      payer_name: "Pat Doe",
+      amount_cents: 25000,
+      recent_paid_zelle: {
+        ambiguous: false,
+        match_kind: "full_name",
+        customer_name: "Pat Doe",
+        invoice_count: 2,
+        invoices: [
+          { invoice_number: "WPC-2026-0041", paid_cents: 15000, paid_date: "2026-11-21" },
+          { invoice_number: "WPC-2026-0042", paid_cents: 10000, paid_date: "2026-11-21" },
+        ],
+        total_paid_cents: 25000,
+        overage_cents: 0,
+        competing_parked_count: 1,
+        multiple_parked_notices: false,
+        open_balance_cents: null,
+        open_balance_complete: false,
+      },
+    });
+    expect(unavailableBalance.tone).toBe("alert");
+    expect(unavailableBalance.text).toContain("2 unlinked Zelle invoices ($250.00 total: WPC-2026-0041, WPC-2026-0042)");
+    expect(unavailableBalance.text).toContain("Open balance: unavailable");
   });
 });
 
@@ -214,9 +358,7 @@ describe("AdminInvoicesPage create-path send toasts", () => {
         sms: { ok: true },
         email: { ok: true, recipient: { email: "billing@example.com" } },
       }),
-    ).toBe(
-      "Invoice created & sent: WPC-2026-0001 (SMS + email to billing@example.com)",
-    );
+    ).toEqual(["Invoice created: WPC-2026-0001. Invoice sent (SMS + email to billing@example.com)", "ok"]);
   });
 
   it("calls out the failed channel on a partial send instead of claiming a full send", () => {
@@ -226,14 +368,24 @@ describe("AdminInvoicesPage create-path send toasts", () => {
         sms: { ok: true },
         email: { ok: false, error: "no email on file" },
       }),
-    ).toBe("Invoice created: WPC-2026-0001 — sent via SMS; email failed");
+    ).toEqual(["Invoice created: WPC-2026-0001. Invoice sent (SMS). Email failed: no email on file.", "error"]);
     expect(
       invoiceCreatedSendToast("WPC-2026-0001", {
         ok: true,
         sms: { ok: false },
         email: { ok: true },
       }),
-    ).toBe("Invoice created: WPC-2026-0001 — sent via email; SMS failed");
+    ).toEqual(["Invoice created: WPC-2026-0001. Invoice sent (email). SMS failed: not sent.", "error"]);
+  });
+
+  it("never calls a text failed when the bill goes to a payer, who is not texted", () => {
+    expect(
+      invoiceCreatedSendToast("WPC-2026-0001", {
+        ok: true,
+        sms: { ok: false, code: "payer_billed", error: "Suppressed — invoice billed to a third-party payer" },
+        email: { ok: true, recipient: { email: "ap@example.com" } },
+      }),
+    ).toEqual(["Invoice created: WPC-2026-0001. Invoice sent (email to ap@example.com)", "ok"]);
   });
 
   it("points at Resend when no channel went out", () => {
@@ -243,9 +395,7 @@ describe("AdminInvoicesPage create-path send toasts", () => {
         sms: { ok: false },
         email: { ok: false },
       }),
-    ).toBe(
-      "Invoice created but not sent: WPC-2026-0001 — use Resend on the invoice",
-    );
+    ).toEqual(["Invoice created but not sent: WPC-2026-0001 — use Resend on the invoice", "error"]);
   });
 
   it("post-create failure toast names the action and surfaces the server reason", () => {
@@ -274,9 +424,7 @@ describe("AdminInvoicesPage create-path toast edge cases", () => {
         sms: { ok: false, code: "covered_by_credit" },
         email: { ok: false, code: "covered_by_credit" },
       }),
-    ).toBe(
-      "Invoice created: WPC-2026-0001 — fully covered by account credit, nothing to send",
-    );
+    ).toEqual(["Invoice created: WPC-2026-0001 — fully covered by account credit, nothing to send", "ok"]);
   });
 
   it("failure toast accepts a custom recovery instruction (schedule retry keeps the builder open)", () => {
@@ -305,7 +453,7 @@ describe("AdminInvoicesPage create-path toast edge cases", () => {
         sms: { ok: false, code: "already_delivered" },
         email: { ok: false, code: "already_delivered" },
       }),
-    ).toBe("Invoice created: WPC-2026-0001 — already delivered");
+    ).toEqual(["Invoice created: WPC-2026-0001 — already delivered", "ok"]);
   });
 
   it("reports a first-delivery queued_delivery outcome as a no-op success", () => {
@@ -316,7 +464,7 @@ describe("AdminInvoicesPage create-path toast edge cases", () => {
         sms: { ok: false, code: "queued_pay_link" },
         email: { ok: false, code: "queued_pay_link" },
       }),
-    ).toBe("Invoice created: WPC-2026-0001 — queued for the send window");
+    ).toEqual(["Invoice created: WPC-2026-0001 — queued for the send window", "ok"]);
   });
 });
 
@@ -345,26 +493,10 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     // void — POST /:id/send now resolves this with ok:true, voided:true —
     // is a genuine no-op success, never a failed-send toast.
     expect(sendOutcomeMessage({ ok: true, voided: true })).toBe(
-      "the linked visit is terminal — voided instead of sent, nothing due",
+      "voided instead of sent — the visit never happened, so nothing is due",
     );
     expect(sendOutcomeMessage({ ok: true, sms: { ok: true } })).toBeNull();
     expect(sendOutcomeMessage(null)).toBeNull();
-  });
-
-  // Reached only by an explicit Resend — a first delivery never throws
-  // these as errors (see the no-op-success cases above).
-  it("sendErrorMessage translates a thrown send error's code for a Resend", () => {
-    expect(sendErrorMessage({ code: "queued_pay_link" })).toBe(
-      "queued for the send window",
-    );
-    expect(sendErrorMessage({ code: "already_delivered" })).toBe(
-      "already delivered",
-    );
-    expect(sendErrorMessage({ code: "delivery_in_progress" })).toBe(
-      "already being delivered",
-    );
-    expect(sendErrorMessage({ code: "send_claim_lost" })).toBeNull();
-    expect(sendErrorMessage(new Error("boom"))).toBeNull();
   });
 
   // Codex round-3 P2 #4131: settled_count only exists on /batch/send — a
@@ -385,6 +517,99 @@ describe("AdminInvoicesPage send outcome/error helpers", () => {
     ).toBe(
       "Sent 1 of 4 invoices (1 settled — nothing due) (1 held for review) (1 failed)",
     );
+  });
+
+  it("batchSendToast names voided invoices and skipped receipts instead of a silent shortfall", () => {
+    expect(
+      batchSendToast(
+        { sent_count: 1, total: 3, settled_count: 2, settled: [{ code: "settled_zero_due" }, { code: "INVOICE_VISIT_TERMINAL" }] },
+        "invoice",
+      ),
+    ).toBe("Sent 1 of 3 invoices (1 settled — nothing due) (1 voided — the visit never happened)");
+    expect(
+      batchSendToast({ sent_count: 0, total: 2, failed_count: 0, skipped_count: 2 }, "receipt"),
+    ).toBe("Sent 0 of 2 receipts (2 skipped — already sent, sending now or not paid)");
+    expect(
+      batchSendToast({ sent_count: 1, total: 2, failed_count: 0, skipped_count: 1 }, "invoice"),
+    ).toBe("Sent 1 of 2 invoices (1 skipped — already sent or on its way)");
+    const skipped = [{ reason: "receipt_already_sent" }, { reason: "receipt_may_have_arrived" }];
+    const failed = [{ reason: "receipt_may_have_arrived" }, { error: "email: bounced" }];
+    expect(
+      batchSendToast({ sent_count: 1, total: 5, skipped_count: 2, skipped, failed_count: 2, failed }, "receipt"),
+    ).toBe("Sent 1 of 5 receipts (1 skipped — already sent, sending now or not paid) (1 failed) (2 may have arrived — check before you send again)");
+  });
+
+  it("a receipt another send delivered, or will deliver, never reads as failed", () => {
+    expect(paymentRecordedToast({ alreadySent: true }, { email: true, sms: true })).toEqual(["Payment recorded · receipt already sent", "ok"]);
+    expect(noticeApplyReceiptNote({ alreadySent: true })).toBe(" — receipt already sent");
+    // An earlier send ended without an answer from its provider.
+    const unsure = { alreadySent: true, mayHaveArrived: true };
+    expect(paymentRecordedToast(unsure, { email: true, sms: true })).toEqual([expect.stringContaining("may have arrived already"), "error"]);
+    expect(noticeApplyReceiptNote(unsure)).toContain("may have arrived already");
+    expect(noticeApplyReceiptNote({ queued: true })).toBe(" — receipt on its way");
+    expect(noticeApplyReceiptNote({ email: { ok: false }, sms: null })).toBe(" — receipt not delivered");
+    // The provider did not answer: the receipt may be with the customer, so it never reads as not delivered.
+    const noAnswer = { ok: false, deliveryOutcome: "uncertain" };
+    expect(noticeApplyReceiptNote({ email: noAnswer, sms: null })).toContain("may have arrived already");
+    expect(noticeApplyReceiptNote({ email: { ok: false }, sms: noAnswer })).toContain("may have arrived already");
+    expect(noticeApplyReceiptNote({ email: { ok: true }, sms: noAnswer })).toBe(" — receipt sent (email)");
+  });
+
+  it("invoiceSentToast names a leg that did not go out, and only a leg that was meant to", () => {
+    const both = { email: true, sms: true };
+    expect(invoiceSentToast({ ok: true, sms: { ok: true }, email: { ok: true, recipient: { email: "ap@example.invalid" }, cc: ["cc@example.invalid"] } }, both))
+      .toEqual(["Invoice sent (SMS + email to ap@example.invalid, CC cc@example.invalid)", "ok"]);
+    expect(invoiceSentToast({ ok: true, sms: { ok: true }, email: { ok: false, error: "mailbox full" } }, both))
+      .toEqual(["Invoice sent (SMS). Email failed: mailbox full.", "error"]);
+    expect(invoiceSentToast({ ok: true, sms: { ok: false, error: "Customer has no phone number" }, email: { ok: true } }, { email: true, sms: false }))
+      .toEqual(["Invoice sent (email)", "ok"]);
+    expect(invoiceSentToast({ ok: true, sms: { ok: false, error: "timed out", deliveryOutcome: "uncertain" }, email: { ok: true } }, both))
+      .toEqual(["Invoice sent (email). SMS may have been delivered (timed out). Check before sending it again.", "error"]);
+  });
+
+  it("invoiceSentToast says a text held for the send window is queued, not failed", () => {
+    const held = { ok: false, scheduled: true, error: "Outside the send window", code: "QUIET_HOURS_HOLD" };
+    expect(invoiceSentToast({ ok: true, sms: held, email: { ok: true } }, { email: true, sms: true }))
+      .toEqual(["Invoice sent (email + SMS queued for the send window)", "ok"]);
+    expect(invoiceSentToast({ ok: true, sms: held, email: { ok: false, error: "mailbox full" } }, { email: true, sms: true }))
+      .toEqual(["Invoice sent (SMS queued for the send window). Email failed: mailbox full.", "error"]);
+  });
+
+  it("invoiceSentToast says what became of the payer's text when the popup named the number", () => {
+    const toast = (payerText, named = true) =>
+      invoiceSentToast({ ok: true, sms: { ok: false }, email: { ok: true, payerText } }, { email: true, sms: false, payerText: named });
+    expect(toast({ ok: true })).toEqual(["Invoice sent (email + payer text)", "ok"]);
+    expect(toast({ ok: false, error: "Recipient is suppressed" }))
+      .toEqual(["Invoice sent (email). Payer text failed: Recipient is suppressed.", "error"]);
+    expect(toast({ ok: false, error: "timed out", deliveryOutcome: "uncertain" }))
+      .toEqual(["Invoice sent (email). Payer text may have been delivered (timed out). Check before sending it again.", "error"]);
+    expect(toast({ ok: false, error: "The payer has no mobile number" }, false)).toEqual(["Invoice sent (email)", "ok"]);
+  });
+
+  it("paymentRecordedToast says what happened to the receipt", () => {
+    const both = { email: true, sms: true };
+    expect(paymentRecordedToast(null, both)).toEqual(["Payment recorded", "ok"]);
+    expect(paymentRecordedToast({ queued: true }, both)).toEqual(["Payment recorded · receipt on its way", "ok"]);
+    expect(paymentRecordedToast({ email: { ok: true }, sms: { ok: true } }, both)).toEqual(["Payment recorded · receipt sent (email + sms)", "ok"]);
+    expect(paymentRecordedToast({ email: { ok: true }, sms: { ok: false, error: "opted out" } }, both))
+      .toEqual(["Payment recorded · receipt sent (email). Receipt: SMS failed: opted out.", "error"]);
+    expect(paymentRecordedToast({ email: { ok: true }, sms: { ok: false, error: "timed out", deliveryOutcome: "uncertain" } }, both))
+      .toEqual(["Payment recorded · receipt sent (email). Receipt: SMS may have been delivered (timed out). Check before sending it again.", "error"]);
+    expect(paymentRecordedToast({ email: { ok: false, error: "mailbox full" }, sms: null }, { email: true, sms: false }))
+      .toEqual(["Payment recorded. Receipt: Email failed: mailbox full.", "error"]);
+  });
+
+  it("paymentPlanCreatedToast says when the customer was not emailed the plan", () => {
+    expect(paymentPlanCreatedToast({ ok: true })).toEqual(["Payment plan created and emailed", "ok"]);
+    expect(paymentPlanCreatedToast({ ok: false, skipped: true, reason: "missing_email" }))
+      .toEqual(["Payment plan created, but not emailed to the customer: no email on file", "error"]);
+    expect(paymentPlanCreatedToast({ ok: false, skipped: true, error: "Plan is no longer active" }))
+      .toEqual(["Payment plan created, but not emailed to the customer: Plan is no longer active", "error"]);
+    // A send that broke off can still have reached the customer.
+    expect(paymentPlanCreatedToast({ ok: false, error: "socket hang up" }))
+      .toEqual(["Payment plan created, but the customer's email is not confirmed: socket hang up", "error"]);
+    expect(paymentPlanCreatedToast(undefined))
+      .toEqual(["Payment plan created, but not emailed to the customer: the email did not send", "error"]);
   });
 });
 
@@ -433,16 +658,42 @@ describe("AdminInvoicesPage ambiguous-send disposition", () => {
   });
 });
 
+describe("invoiceFormProblem", () => {
+  const ready = {
+    customer: { id: "c" }, lineItems: [{ description: "Pest", quantity: 1, unit_price: 120 }],
+    serviceDate: "2026-12-19", dueDate: "2026-12-19", now: "2026-12-19T18:30",
+  };
+  it("finds nothing wrong with a complete invoice, sent now or scheduled", () => {
+    expect(invoiceFormProblem(ready)).toBe("");
+    expect(invoiceFormProblem({ ...ready, scheduledFor: "2026-12-20T08:00", reviewDelay: 0, reviewAt: "2026-12-20T10:00" })).toBe("");
+  });
+  it.each([
+    [{ customer: null }, "Select a customer"],
+    [{ lineItems: [{ description: "Pest", unit_price: 0 }] }, "Add at least one line item"],
+    [{ lineItems: [{ _kind: "discount", description: "Ten off", unit_price: 10 }] }, "Add at least one line item"],
+    [{ serviceDate: "" }, "Choose a service date"],
+    [{ dueDate: null }, "Choose a due date"],
+    [{ sendTiming: "custom", scheduledFor: null }, "Choose an invoice send time"],
+    [{ scheduledFor: "2026-12-19T18:30" }, "That send time has passed. Choose a later one."],
+    [{ reviewDelay: null }, "Choose a review request time"],
+    [{ scheduledFor: "2026-12-20T08:00", reviewAt: "2026-12-20T08:00" }, "The review request must go out after the invoice. Choose a later time."],
+  ])("names what is wrong: %o", (change, words) => {
+    expect(invoiceFormProblem({ ...ready, ...change })).toBe(words);
+  });
+});
+
 describe("resendConflictMessage", () => {
   it("words a refused Resend as a block, distinct from the first-delivery no-op phrasing", () => {
     const blocked = resendConflictMessage({ code: "queued_pay_link" });
     expect(blocked).toMatch(/^Invoice send blocked:/);
-    expect(blocked).not.toBe(sendErrorMessage({ code: "queued_pay_link" }));
     expect(resendConflictMessage({ code: "already_delivered" })).toMatch(/^Invoice send blocked:/);
     // Pre-push audit P1 (PR #4633): a concurrent claim in progress is a
     // real conflict for a deliberate Resend, not the first-delivery no-op.
     expect(resendConflictMessage({ code: "delivery_in_progress" })).toBe(
       "Invoice send blocked: a delivery is already in progress",
+    );
+    expect(resendConflictMessage({ code: "INVOICE_DELIVERY_OUTCOME_UNCERTAIN" })).toBe(
+      "No confirmation came back, so the invoice may have gone out. Check before you send it again.",
     );
     expect(resendConflictMessage({ code: "send_claim_lost" })).toBeNull();
     expect(resendConflictMessage(new Error("boom"))).toBeNull();
@@ -500,10 +751,11 @@ describe("FollowupPanel send-now on combined reminders (Codex #5503 r2 P1)", () 
     for (const status of ["active", "held", "autopay_hold"]) {
       const controls = combinedReminderControls({ ...live, status });
       expect(controls.map((c) => c.control)).toEqual(["pause"]);
-      expect(controls[0].label).toBe("Pause combined");
-      expect(controls[0].promptText).toMatch(/^Why pause combined reminders for this customer\?/);
+      expect(controls[0].label).toBe("Pause combined reminders");
+      expect(controls[0].message).toBe("Pause the combined reminders for this customer? They cover every overdue invoice.");
+      expect(controls[0].asksReason).toBe(true);
     }
-    expect(combinedReminderControls({ ...live, status: "paused" }).map((c) => c.label)).toEqual(["Resume combined"]);
+    expect(combinedReminderControls({ ...live, status: "paused" }).map((c) => c.label)).toEqual(["Resume combined reminders"]);
     // a released customer is combined again by the next run, so the panel never offers it
     for (const status of ["active", "held", "autopay_hold", "paused"]) {
       expect(combinedReminderControls({ ...live, status }).map((c) => c.control)).not.toContain("release");
@@ -528,18 +780,18 @@ describe("FollowupPanel send-now on combined reminders (Codex #5503 r2 P1)", () 
     expect(combinedReminderSummary(byStaff)).toBe(
       'On combined reminders with 3 invoices for this customer. Combined reminders are paused (by the office: "customer will pay Friday").',
     );
-    expect(combinedReminderControls(byStaff)[0].confirmText).toBe(
+    expect(combinedReminderControls(byStaff)[0].message).toBe(
       'Resume combined reminders for this customer? They were paused by the office: "customer will pay Friday".',
     );
     const bySystem = { ...paused, pausedBy: "system", pausedReason: "there is no way to reach them" };
     expect(combinedReminderSummary(bySystem)).toBe(
       "On combined reminders with 3 invoices for this customer. Combined reminders are paused (automatically: there is no way to reach them).",
     );
-    expect(combinedReminderControls(bySystem)[0].confirmText).toBe(
+    expect(combinedReminderControls(bySystem)[0].message).toBe(
       "Resume combined reminders for this customer? They were paused automatically: there is no way to reach them.",
     );
     // no reason from the server: still a confirm, no made-up reason
-    expect(combinedReminderControls({ ...paused, pausedBy: "staff", pausedReason: null })[0].confirmText).toBe(
+    expect(combinedReminderControls({ ...paused, pausedBy: "staff", pausedReason: null })[0].message).toBe(
       "Resume combined reminders for this customer?",
     );
     expect(combinedReminderSummary({ ...paused, pausedReason: null })).toBe(

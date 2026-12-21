@@ -1484,7 +1484,7 @@ describe('a target on a spot fungicide or insecticide row', () => {
     try {
       await openSheet({ request, props: { catalog: [...CAT, { id: P_LEAD, name: 'Lead WG', category: 'herbicide', formulation: 'WG' }] } });
       fireEvent.click(screen.getByRole('button', { name: 'Treat Front, fungus' }));
-      expect(document.activeElement?.getAttribute('placeholder')).toBe('Search products');
+      expect(document.activeElement).toBe(screen.getByLabelText('Search products'));
 
       fireEvent.click(screen.getByRole('button', { name: 'Treat Front, weeds' }));
       fireEvent.click(screen.getByRole('button', { name: 'Treat Back, weeds' }));
@@ -1569,7 +1569,7 @@ describe('a target on a spot fungicide or insecticide row', () => {
     expect(within(chinchRow).getByRole('button', { name: /^Front/ }).getAttribute('aria-pressed')).toBe('true');
     expect(within(chinchRow).getByRole('button', { name: /^Back/ }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Treat Left side, chinch bugs' }));
-    expect(document.activeElement?.getAttribute('placeholder')).toBe('Search products');
+    expect(document.activeElement).toBe(screen.getByLabelText('Search products'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Treat Front, weeds' }));
     fireEvent.click(screen.getByRole('button', { name: 'Treat Back, weeds' }));

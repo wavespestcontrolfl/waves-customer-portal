@@ -77,6 +77,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { dateOnlyString } = require('../../utils/date-only');
 const { SCHEDULED_SMS_MAX_ATTEMPTS } = require('./scheduled-sms-limits');
+const { isNonCustomerContract } = require('../../config/contract-third-party');
 
 // Sequence-ending states a customer REPLY produces — 'completed' is the
 // final step's own natural advance (it marks completed right after queueing
@@ -1696,8 +1697,11 @@ const REGISTRY = {
         if (!meta.contract_id) return { eligible: true };
         const contract = await db('customer_contracts')
           .where({ id: meta.contract_id })
-          .first('status', 'signed_at', 'share_token_hash');
+          .first('status', 'signed_at', 'share_token_hash', 'recipient_type');
         if (!contract) return { eligible: false, reason: 'contract-missing' };
+        if (isNonCustomerContract(contract)) {
+          return { eligible: false, reason: `contract-${contract.recipient_type}` };
+        }
         if (contract.signed_at || CONTRACT_TERMINAL_STATUSES.has(String(contract.status || '').toLowerCase())) {
           return { eligible: false, reason: `contract-${contract.status || 'signed'}` };
         }

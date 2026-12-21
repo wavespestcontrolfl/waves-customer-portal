@@ -42,13 +42,17 @@
  * any audio is buffered, and every mic keeps the browser's behavior.
  */
 const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { MemoryStore } = rateLimit;
 
 const router = express.Router();
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
-const { dictationAudioUpload, dictationClipType, dictationLimiter } = require('../services/dictation-upload');
+const { rateLimitKey } = require('../middleware/rate-limit-key');
+const { dictationAudioUpload, dictationClipType, dictationLimiter, formatCaptureTelemetry } = require('../services/dictation-upload');
 const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { normalizeSpokenMoney } = require('../utils/spoken-money');
+const { scrubPansDetailed } = require('../utils/pan-scrub');
 const { respellRecordName } = require('../utils/name-spelling');
 const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
 const { formatDictationDeterministic, normalizeSmsPunctuation } = require('../utils/dictation-format');
@@ -82,7 +86,54 @@ async function fenceContext(req, res, next) {
 }
 
 const gateOn = () => featureGates.serverDictationLive() === true;
+const tidyGateOn = () => featureGates.dictationCleanupLive?.() === true;
 const NOT_AVAILABLE = { error: 'Server dictation is not available' };
+const TIDY_NOT_AVAILABLE = { error: 'Dictation tidy is not available' };
+const MAX_TIDY_CHARS = 4000;
+const OUTCOME_SURFACES = new Set(['sms', 'visit_note']);
+const OUTCOME_ACTIONS = new Set(['submitted', 'discarded']);
+const OUTCOME_KEYS = new Set([
+  'surface', 'action', 'clips', 'dictatedChars', 'finalChars', 'editDistance',
+  'tidyCount', 'undoCount', 'rawCount', 'retryCount', 'msToSubmit',
+]);
+
+// Dedicated zero-cost limiter for outcome telemetry so logging never spends paid transcription quota.
+const outcomeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  store: new MemoryStore(),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: rateLimitKey,
+  message: { error: 'Too many dictation outcome events.' },
+});
+
+function boundedIntField(v, min, max) {
+  return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : null;
+}
+
+function validateOutcomePayload(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const keys = Object.keys(body);
+  if (keys.length !== OUTCOME_KEYS.size || keys.some((k) => !OUTCOME_KEYS.has(k))) return null;
+  if (typeof body.surface !== 'string' || !OUTCOME_SURFACES.has(body.surface)) return null;
+  if (typeof body.action !== 'string' || !OUTCOME_ACTIONS.has(body.action)) return null;
+  const clips = boundedIntField(body.clips, 1, 50);
+  const dictatedChars = boundedIntField(body.dictatedChars, 0, 20000);
+  const finalChars = boundedIntField(body.finalChars, 0, 20000);
+  const editDistance = body.editDistance === null ? null : boundedIntField(body.editDistance, 0, 20000);
+  const tidyCount = boundedIntField(body.tidyCount, 0, 50);
+  const undoCount = boundedIntField(body.undoCount, 0, 50);
+  const rawCount = boundedIntField(body.rawCount, 0, 50);
+  const retryCount = boundedIntField(body.retryCount, 0, 50);
+  const msToSubmit = boundedIntField(body.msToSubmit, 0, 3600000);
+  if ([clips, dictatedChars, finalChars, tidyCount, undoCount, rawCount, retryCount, msToSubmit].includes(null)) return null;
+  if (body.editDistance !== null && editDistance === null) return null;
+  return {
+    surface: body.surface, action: body.action, clips, dictatedChars, finalChars, editDistance,
+    tidyCount, undoCount, rawCount, retryCount, msToSubmit,
+  };
+}
 
 router.get('/availability', (req, res) => {
   const available = gateOn() && Boolean(process.env.OPENAI_API_KEY);
@@ -91,6 +142,7 @@ router.get('/availability', (req, res) => {
     available,
     everyBox: available,
     liveWords: available && featureGates.dictationLiveWordsLive() === true,
+    tidyAvailable: available && tidyGateOn(),
   });
 });
 
@@ -104,19 +156,23 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
 
       // Ids only, already fenced. The prompt is built here from our own records;
       // nothing the client sends other than an id ever reaches the transcriber.
+      const totalStart = Date.now();
       const { buildDictationHints } = require('../services/dictation-word-list');
       const { customerId, serviceId } = req.dictationContext;
       // The customer-name section and surname keyword hints. A technician login's names come
       // from its OWN stops only (the word list reads req's scope from the login, never from
       // the client).
+      const hintsStart = Date.now();
       const { prompt, keywords, recordName, cleanupContext } = await buildDictationHints({
         customerId,
         serviceId,
         scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
       });
+      const hintsMs = Date.now() - hintsStart;
 
       const { transcribeWithOpenAI, isImplausibleTranscript } = require('../services/call-recording-processor');
       const voiceFill = require('../services/fast-complete-voice-fill');
+      const transcribeStart = Date.now();
       const result = await transcribeWithOpenAI(req.file.buffer, {
         model: process.env.OPENAI_VOICE_FILL_TRANSCRIBE_MODEL || voiceFill.VOICE_FILL_TRANSCRIBE_MODEL,
         prompt,
@@ -126,61 +182,104 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         // silence is an answer ({ text: '' }), not a provider failure
         emptyOk: true,
       });
+      const transcribeMs = Date.now() - transcribeStart;
       const heard = String(result?.text || '').trim();
       const context = serviceId ? 'service' : customerId ? 'customer' : 'none';
-      logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} context=${context} promptChars=${prompt.length} ok=${Boolean(result)} chars=${heard.length}`);
-      if (!result) return res.status(502).json({ error: 'Transcription unavailable. Type instead.' });
+      const durationSeconds = Number(req.body?.duration_seconds) || 0;
+      const channel = req.dictationChannel || 'general';
+      const captureMeta = formatCaptureTelemetry(req);
+      if (!result) {
+        logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=false chars=0 hintsMs=${hintsMs} transcribeMs=${transcribeMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
+        return res.status(502).json({ error: 'Transcription unavailable. Type instead.' });
+      }
       // Same hallucination guard as call recordings and field dictation: far
       // more characters than the clip's seconds can hold is a fabricated
       // transcript. The client reports the recorded seconds; unknown fails open.
-      const durationSeconds = Number(req.body?.duration_seconds) || 0;
       if (isImplausibleTranscript(heard, durationSeconds)) {
         logger.warn(`[server-dictation] implausible transcript rejected chars=${heard.length} seconds=${durationSeconds}`);
         return res.status(502).json({ error: 'Transcription looked unreliable. Try again or type.' });
       }
+      const finalizeStart = Date.now();
       const finalPayload = await finalizeDictationTranscript(heard, {
-        channel: req.dictationChannel || 'general',
+        channel,
         recordName,
         cleanupContext,
       });
+      const cleanupMs = Date.now() - finalizeStart;
+      logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
       return res.json(finalPayload);
     } catch (err) { return next(err); }
   });
+
+// Optional 1-tap Tidy (owner 2026-12-20): staff tap Tidy explicitly when they want
+// punctuation/filler cleanup on a dictated draft; default POST /api/tech/dictation stays as spoken.
+router.post('/tidy', (req, res, next) => (gateOn() && tidyGateOn() ? next() : res.status(404).json(TIDY_NOT_AVAILABLE)),
+  dictationLimiter, fenceContext, async (req, res, next) => {
+    try {
+      const input = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (!input) return res.status(400).json({ error: 'No text provided' });
+      if (input.length > MAX_TIDY_CHARS) return res.status(400).json({ error: 'Text too long to tidy' });
+      // Scrub any payment card numbers BEFORE sending text to the LLM provider and
+      // keep the scrubbed baseline for every fallback and response.
+      const raw = scrubPansDetailed(input).text.trim();
+      const totalStart = Date.now();
+      const { buildDictationHints } = require('../services/dictation-word-list');
+      const { customerId, serviceId } = req.dictationContext;
+      const channel = req.dictationChannel || 'general';
+      const { recordName, cleanupContext } = await buildDictationHints({
+        customerId,
+        serviceId,
+        scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
+      });
+      const rawMoney = normalizeSpokenMoney(raw);
+      const cleanupRes = await cleanupDictationTranscript(raw, { context: cleanupContext, channel });
+      const moneyChanged = hasMoneyNotes(rawMoney) && moneySignature(rawMoney) !== moneySignature(normalizeSpokenMoney(cleanupRes.text));
+      const base = moneyChanged ? raw : cleanupRes.text;
+      const { text: respelled } = respellRecordName(base, recordName || {});
+      const finalText = scrubPansDetailed(channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled).text.trim();
+      const cleaned = !moneyChanged && cleanupRes.cleaned && finalText !== raw;
+      const suggestions = suggestionsForChannel(channel, finalText, recordName, cleanupContext);
+      logger.info(`[server-dictation] tidy tech=${req.technicianId} channel=${channel} rawChars=${raw.length} outChars=${finalText.length} cleaned=${cleaned} totalMs=${Date.now() - totalStart}`);
+      return res.json({ ...dictationAnswer(finalText, { rawText: raw, cleaned, suggestions }), cleaned });
+    } catch (err) { return next(err); }
+  });
+
+// Zero-PII single-event dictation edit telemetry (owner 2026-12-20): counts & enums only, never text/ids.
+router.post('/outcome', outcomeLimiter, (req, res) => {
+  const v = validateOutcomePayload(req.body);
+  if (!v) return res.status(400).json({ error: 'Invalid dictation outcome payload' });
+  logger.info(
+    `[dictation-outcome] tech=${req.technicianId} surface=${v.surface} action=${v.action} clips=${v.clips} dictatedChars=${v.dictatedChars} finalChars=${v.finalChars} editDistance=${v.editDistance === null ? 'null' : v.editDistance} tidy=${v.tidyCount} undo=${v.undoCount} raw=${v.rawCount} retries=${v.retryCount} msToSubmit=${v.msToSubmit}`,
+  );
+  return res.status(204).end();
+});
 
 const hasMoneyNotes = (m) => Boolean(m && (m.changes.length || m.ambiguous.length));
 const moneySignature = (m) => JSON.stringify([m.changes.map((c) => c.to), m.ambiguous.map((a) => a.heard)]);
 
 const SUGGESTION_CHANNELS = new Set(['sms', 'tech_note']);
 
+function suggestionsForChannel(channel, text, recordName, cleanupContext) {
+  if (!SUGGESTION_CHANNELS.has(channel)) return [];
+  return buildDictationSuggestions(text, { recordName, customerNames: cleanupContext?.customerNames });
+}
+
 async function finalizeDictationTranscript(heard, { channel = 'general', recordName = null, cleanupContext = null } = {}) {
   if (channel === 'search') return dictationAnswer(heard, { rawText: heard, cleaned: false });
   const rawMoney = normalizeSpokenMoney(heard);
-  const { text: formatted, commands } = formatDictationDeterministic(heard, { channel });
-  const cleanupRes = await maybeCleanupTranscript(formatted, { context: cleanupContext, channel });
-  const moneyChanged = hasMoneyNotes(rawMoney) && moneySignature(rawMoney) !== moneySignature(normalizeSpokenMoney(cleanupRes.text));
-  const { text: respelled, fixes } = respellRecordName(moneyChanged ? formatted : cleanupRes.text, recordName || {});
+  const { text: formatted } = formatDictationDeterministic(heard, { channel });
+  const { text: respelled, fixes } = respellRecordName(formatted, recordName || {});
   if (fixes.length) logger.info(`[server-dictation] record name respelled count=${fixes.length}`);
   const finalText = channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled;
-  const cleaned = (!moneyChanged && cleanupRes.cleaned) || formatted !== heard;
-  const suggestions = SUGGESTION_CHANNELS.has(channel)
-    ? buildDictationSuggestions(finalText, { recordName, customerNames: cleanupContext?.customerNames })
-    : [];
-  return dictationAnswer(finalText, { rawText: heard, cleaned, commands, rawMoney, suggestions });
-}
-
-async function maybeCleanupTranscript(formatted, { context = null, channel = 'general' } = {}) {
-  if (!formatted || featureGates.dictationCleanupLive?.() !== true) return { text: formatted, cleaned: false };
-  const resCleanup = await cleanupDictationTranscript(formatted, { context, channel });
-  if (resCleanup.cleaned) {
-    logger.info(`[server-dictation] smart cleanup applied rawChars=${formatted.length} outChars=${resCleanup.text.length}`);
-  }
-  return resCleanup;
+  const cleaned = formatted !== heard;
+  const suggestions = suggestionsForChannel(channel, finalText, recordName, cleanupContext);
+  return dictationAnswer(finalText, { rawText: heard, cleaned, rawMoney, suggestions });
 }
 
 // Suggests "$61.33" for "sixty-one thirty-three" where a money cue is next to it, and flags an amount
 // that could be $61.33 or $6,133. The heard text is never rewritten.
 function dictationAnswer(text, opts = {}) {
-  const { rawText, cleaned, commands, rawMoney, suggestions } = opts;
+  const { rawText, cleaned, rawMoney, suggestions } = opts;
   const finalMoney = normalizeSpokenMoney(text);
   const money = hasMoneyNotes(finalMoney) ? finalMoney : (rawMoney || finalMoney);
   if (hasMoneyNotes(money)) {
@@ -191,7 +290,6 @@ function dictationAnswer(text, opts = {}) {
     out.cleaned = true;
     if (typeof rawText === 'string' && rawText !== text) out.rawText = rawText;
   }
-  if (commands?.sendNow) out.commands = { sendNow: true };
   if (suggestions?.length) out.suggestions = suggestions;
   return out;
 }

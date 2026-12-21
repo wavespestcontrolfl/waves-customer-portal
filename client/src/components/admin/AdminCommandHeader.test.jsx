@@ -9,19 +9,101 @@ import AdminCommandHeader from "./AdminCommandHeader";
 afterEach(cleanup);
 
 describe("AdminCommandHeader heading hierarchy", () => {
-  it("only compacts matching phone headings and keeps headings and subtitles accessible", () => {
-    const header = (title, subtitle, headingLevel = 1) => (
+  it("only compacts matching phone headings", () => {
+    const header = (title, headingLevel = 1) => (
       <AdminMobileTitleContext.Provider value="Inventory">
-        <AdminCommandHeader title={title} subtitle={subtitle} headingLevel={headingLevel}
+        <AdminCommandHeader title={title} headingLevel={headingLevel}
           sections={[{ key: "items", label: "Items" }]} />
       </AdminMobileTitleContext.Provider>
     );
     const { container, rerender } = render(header("Inventory"));
     expect(screen.getByRole("heading", { name: "Inventory" }).closest(".waves-repeat-heading")).toBeTruthy();
-    for (const props of [["Inventory", "Two open orders"], ["New product"], ["Inventory", undefined, 2]]) {
+    for (const props of [["New product"], ["Inventory", 2]]) {
       rerender(header(...props));
       expect(container.querySelector(".waves-repeat-heading")).toBeNull();
     }
+  });
+
+  it("never shows description text under the title", () => {
+    render(<AdminCommandHeader title="Reports" subtitle="Every report in one place." />);
+    expect(screen.getByRole("heading", { name: "Reports" })).toBeInTheDocument();
+    expect(screen.queryByText("Every report in one place.")).toBeNull();
+  });
+
+  it("reveals a partly visible action when the keyboard reaches either edge", () => {
+    const actions = ["Edit", "View details", "Download history"].map(label => ({ label }));
+    render(<AdminCommandHeader title="Office" actions={actions} />);
+    const first = screen.getByRole("button", { name: "Edit" });
+    const last = screen.getByRole("button", { name: "Download history" });
+    const row = first.parentElement;
+    Object.defineProperties(row, { clientWidth: { value: 320 }, scrollWidth: { value: 360 } });
+    row.getBoundingClientRect = () => ({ left: 16, right: 336 });
+    last.getBoundingClientRect = () => ({ left: 220, right: 376 });
+    last.focus();
+    expect(row.scrollLeft).toBe(40);
+    first.getBoundingClientRect = () => ({ left: -24, right: 72 });
+    first.focus();
+    expect(row.scrollLeft).toBe(0);
+  });
+
+  it("shows every action as a yellow button except a quiet way out", () => {
+    render(<AdminCommandHeader title="Invoices" actions={[
+      { label: "Invoice list", variant: "ghost" },
+      { label: "Record check", variant: "secondary" },
+      { label: "Remove", variant: "danger" },
+      { label: "Create invoice" },
+    ]} />);
+    for (const name of ["Record check", "Remove", "Create invoice"]) {
+      expect(screen.getByRole("button", { name })).toHaveClass("ui-btn-primary");
+    }
+    const wayOut = screen.getByRole("button", { name: "Invoice list" });
+    expect(wayOut).not.toHaveClass("ui-btn-primary");
+    expect(wayOut).toHaveClass("bg-transparent");
+  });
+
+  it.each([
+    ["Services", "Services"],
+    ["Recovery", "Billing recovery"],
+    ["Social", "Social media"],
+    ["Matching", "Price match"],
+  ])("keeps %s accessible without an empty header row", (phoneTitle, title) => {
+    const { container } = render(
+      <AdminMobileTitleContext.Provider value={phoneTitle}>
+        <AdminCommandHeader title={title} />
+      </AdminMobileTitleContext.Provider>,
+    );
+    expect(screen.getByRole("heading", { level: 1, name: title })).toHaveClass("sr-only");
+    expect(container.querySelector(".ui-workspace-command")).toBeNull();
+  });
+
+  it("keeps the Reports action when the phone bar supplies the title", () => {
+    const onCreate = vi.fn();
+    render(
+      <AdminMobileTitleContext.Provider value="Reports">
+        <AdminCommandHeader title="Reports" action={{ label: "New report", onClick: onCreate }} />
+      </AdminMobileTitleContext.Provider>,
+    );
+    expect(screen.getByRole("heading", { name: "Reports" }).closest(".waves-repeat-heading")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New report" }));
+    expect(onCreate).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["overflowSections", "More"],
+    ["secondarySections", "Open"],
+  ])("retains %s even without primary tabs", (prop, label) => {
+    const tabs = { [prop]: [{ key: "open", label: "Open" }] };
+    render(
+      <AdminMobileTitleContext.Provider value="Recovery">
+        <AdminCommandHeader title="Billing recovery" {...tabs} />
+      </AdminMobileTitleContext.Provider>,
+    );
+    expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+  });
+
+  it("shows the desktop title when there are no controls", () => {
+    render(<AdminCommandHeader title="Reports" />);
+    expect(screen.getByRole("heading", { name: "Reports" })).not.toHaveClass("sr-only");
   });
 
   it("lists permitted sections and reveals a deep link without scrolling the page", () => {
@@ -41,7 +123,7 @@ describe("AdminCommandHeader heading hierarchy", () => {
         secondaryActiveKey="a" onSecondaryChange={onSecondary} />);
       expect(screen.queryByRole("combobox")).toBeNull();
       const navs = screen.getAllByRole("navigation");
-      let width = 200;
+      const width = 200;
       for (const nav of navs) {
         Object.defineProperties(nav, { scrollWidth: { value: 300 }, clientWidth: { get: () => width } });
         Object.defineProperty(nav.parentElement, "clientWidth", { get: () => width });
@@ -52,14 +134,42 @@ describe("AdminCommandHeader heading hierarchy", () => {
         () => ({ left: 170 - first.scrollLeft, right: 265 - first.scrollLeft, width: 95 });
       act(() => observers.forEach(sync => sync()));
       expect(first.scrollLeft).toBeGreaterThanOrEqual(65);
-      const menu = screen.getByRole("combobox", { name: "Choose Staff section" });
-      expect(menu).toHaveDisplayValue("Schedule");
-      fireEvent.change(menu, { target: { value: "2" } });
-      expect(onChange).toHaveBeenCalledWith(2);
-      fireEvent.change(screen.getByRole("combobox", { name: "Choose Staff sub-section" }), { target: { value: "1" } });
+      expect(screen.queryByRole("combobox")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+      expect(onChange).toHaveBeenCalledWith(0);
+      fireEvent.click(screen.getByRole("button", { name: "Week" }));
       expect(onSecondary).toHaveBeenCalledWith("b");
-      width = 500;
+      unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("scrolls both section rows to the active section and shows no section picker", () => {
+    const observers = [];
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(sync) { observers.push(sync); }
+      observe() {}
+      disconnect() {}
+    });
+    try {
+      const { unmount } = render(<AdminCommandHeader title="SEO"
+        sections={[{ key: "a", label: "Overview" }, { key: "b", label: "Content" }]} activeKey="b"
+        secondarySections={[{ key: "x", label: "Audit" }, { key: "y", label: "Rankings" }]} secondaryActiveKey="y" />);
+      const navs = screen.getAllByRole("navigation");
+      for (const nav of navs) {
+        Object.defineProperties(nav, { scrollWidth: { value: 300 }, clientWidth: { value: 200 } });
+        Object.defineProperty(nav.parentElement, "clientWidth", { value: 200 });
+        nav.getBoundingClientRect = () => ({ left: 0, right: 200, width: 200 });
+      }
+      const [first, second] = navs;
+      screen.getByRole("button", { name: "Content" }).getBoundingClientRect =
+        () => ({ left: 170 - first.scrollLeft, right: 265 - first.scrollLeft, width: 95 });
+      screen.getByRole("button", { name: "Rankings" }).getBoundingClientRect =
+        () => ({ left: 170 - second.scrollLeft, right: 265 - second.scrollLeft, width: 95 });
       act(() => observers.forEach(sync => sync()));
+      expect(first.scrollLeft).toBeGreaterThanOrEqual(65);
+      expect(second.scrollLeft).toBeGreaterThanOrEqual(65);
       expect(screen.queryByRole("combobox")).toBeNull();
       unmount();
     } finally {
@@ -190,4 +300,38 @@ describe("AdminCommandHeader heading hierarchy", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
+  it("renders main and nested section rows as text-only buttons with no picker or icons", () => {
+    const DummyIcon = () => <svg data-testid="legacy-section-icon" />;
+    const { container } = render(
+      <AdminCommandHeader
+        title="Marketing"
+        sections={[
+          { key: "social", label: "Social", Icon: DummyIcon },
+          { key: "newsletter", label: "Newsletter", Icon: DummyIcon },
+        ]}
+        activeKey="social"
+        secondarySections={[
+          { key: "queue", label: "Queue", Icon: DummyIcon },
+          { key: "history", label: "History", Icon: DummyIcon },
+        ]}
+        secondaryActiveKey="queue"
+      />,
+    );
+
+    const navs = screen.getAllByRole("navigation");
+    expect(navs).toHaveLength(2);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(container.querySelector("select")).toBeNull();
+
+    const [mainNav, subNav] = navs;
+    expect(mainNav.parentElement).toHaveClass("waves-section-row");
+    expect(subNav.parentElement).toHaveClass("waves-section-row");
+    expect(mainNav).toHaveClass("ui-workspace-nav");
+    expect(mainNav).not.toHaveClass("ui-workspace-subnav");
+    expect(subNav).toHaveClass("ui-workspace-nav", "ui-workspace-subnav");
+
+    expect(mainNav.querySelectorAll("svg")).toHaveLength(0);
+    expect(subNav.querySelectorAll("svg")).toHaveLength(0);
+    expect(screen.queryByTestId("legacy-section-icon")).toBeNull();
+  });
 });

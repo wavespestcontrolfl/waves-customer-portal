@@ -6,6 +6,13 @@ const {
 const router = express.Router();
 const db = require('../models/db');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
+const { etDateString } = require('../utils/datetime-et');
+const featureGates = require('../config/feature-gates');
+const {
+  isThirdPartyTemplateAllowed,
+  validateCustomerModeOverrides,
+  validateThirdPartyInput,
+} = require('../config/contract-third-party');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const {
   ESIGN_DISCLOSURE,
@@ -37,6 +44,7 @@ router.use(adminAuthenticate, requireAdmin);
 function sendRouteError(res, err, next) {
   if (!err?.status) return next(err);
   const body = { error: err.message };
+  if (err.code) body.code = err.code;
   if (Array.isArray(err.violations) && err.violations.length) body.violations = err.violations;
   return res.status(err.status).json(body);
 }
@@ -147,12 +155,18 @@ router.get('/', async (req, res, next) => {
           .orWhereILike('dt.description', needle);
       });
     }
-    const rows = await query.orderBy('dt.category', 'asc').orderBy('dt.name', 'asc').limit(clampLimit(req.query.limit));
+    const rows = await query.orderBy('dt.name', 'asc').limit(clampLimit(req.query.limit));
     const templates = rows.map((row) => {
       const { template, activeVersion } = splitTemplateRow(row);
-      return serializeTemplate(template, activeVersion);
+      return {
+        ...serializeTemplate(template, activeVersion),
+        thirdPartyAllowed: isThirdPartyTemplateAllowed(template.template_key),
+      };
     });
-    res.json({ templates });
+    res.json({
+      templates,
+      thirdPartyEnabled: featureGates.contractThirdPartySendLive?.() === true,
+    });
   } catch (err) { next(err); }
 });
 
@@ -165,8 +179,12 @@ router.get('/:key', async (req, res, next) => {
       .orderBy('version_number', 'desc')
       .limit(50);
     res.json({
-      template: serializeTemplate(loaded.template, loaded.activeVersion),
+      template: {
+        ...serializeTemplate(loaded.template, loaded.activeVersion),
+        thirdPartyAllowed: isThirdPartyTemplateAllowed(loaded.template.template_key),
+      },
       versions: versions.map(serializeVersion),
+      thirdPartyEnabled: featureGates.contractThirdPartySendLive?.() === true,
     });
   } catch (err) { next(err); }
 });
@@ -452,6 +470,147 @@ router.post('/:key/issue-preview', async (req, res, next) => {
   }
 });
 
+const MANUAL_LINKAGE_KEYS = [
+  'estimate',
+  'estimate_id',
+  'source_estimate_id',
+  'visit',
+  'visit_id',
+  'service_id',
+  'scheduled_service_id',
+];
+
+function sanitizeManualValues(rawValues) {
+  if (rawValues == null) return {};
+  if (typeof rawValues !== 'object' || Array.isArray(rawValues)) {
+    const err = new Error('Values must be an object.');
+    err.status = 400;
+    throw err;
+  }
+  const copy = { ...rawValues };
+  for (const key of MANUAL_LINKAGE_KEYS) delete copy[key];
+  return copy;
+}
+
+function staffIssuerName(req) {
+  const tech = req?.technician;
+  if (!tech) return '';
+  return [tech.first_name, tech.last_name].filter(Boolean).join(' ').trim() || String(tech.name || '').trim();
+}
+
+function applyIssuerDefaults(values, req) {
+  const base = values && typeof values === 'object' ? values : {};
+  const existingIssuer = base.issuer && typeof base.issuer === 'object' ? base.issuer : {};
+  const name = existingIssuer.name || staffIssuerName(req);
+  const date = existingIssuer.date || etDateString();
+  if (!name && !date) return base;
+  return {
+    ...base,
+    issuer: {
+      ...existingIssuer,
+      ...(name ? { name } : {}),
+      ...(date ? { date } : {}),
+    },
+  };
+}
+
+async function renderIssuedTemplate({ loaded, sanitizedBody, customer, propertyAddress, req, trx }) {
+  const { values: rawValues } = await templateIssueWithWarnings(
+    loaded.template.template_key,
+    sanitizedBody,
+    customer,
+    trx,
+  );
+  const values = applyIssuerDefaults(rawValues, req);
+  const context = buildCustomerDocumentContext(customer, values);
+  if (propertyAddress) context.customer = { ...context.customer, address: propertyAddress };
+  const rendered = renderDocumentTemplate({
+    template: loaded.template,
+    version: loaded.activeVersion,
+    context,
+  });
+  return { context, rendered };
+}
+
+async function assertCustomerStillActive(trx, customerId) {
+  const row = await trx('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'active');
+  if (!row || row.active === false) {
+    const goneErr = new Error('This customer changed while issuing the document — reload and try again.');
+    goneErr.status = 409;
+    throw goneErr;
+  }
+}
+
+async function lockFreshActiveCustomer(trx, customerId) {
+  await lockCustomerComms(trx, customerId);
+  const freshDocCustomer = await trx('customers').where({ id: customerId }).whereNull('deleted_at').first();
+  if (!freshDocCustomer || freshDocCustomer.active === false) {
+    const goneErr = new Error('This customer changed while issuing the document — reload and try again.');
+    goneErr.status = 409;
+    throw goneErr;
+  }
+  return freshDocCustomer;
+}
+
+function resolveContractRecipientSpec(req, loaded) {
+  const rawType = String(req.body?.recipientType || 'customer').trim().toLowerCase();
+  if (rawType === 'customer') return { recipientType: 'customer', recipientRole: null };
+  if (rawType !== 'third_party') {
+    const err = new Error('recipientType must be customer or third_party.');
+    err.status = 400;
+    err.code = 'INVALID_RECIPIENT_TYPE';
+    throw err;
+  }
+  if (featureGates.contractThirdPartySendLive?.() !== true) {
+    const err = new Error('Third-party contract sending is currently disabled.');
+    err.status = 403;
+    err.code = 'THIRD_PARTY_SEND_DISABLED';
+    throw err;
+  }
+  if (!isThirdPartyTemplateAllowed(loaded.template.template_key)) {
+    const err = new Error('This document template must be sent directly to the customer.');
+    err.status = 422;
+    err.code = 'THIRD_PARTY_TEMPLATE_NOT_ALLOWED';
+    throw err;
+  }
+  const validated = validateThirdPartyInput({
+    recipientName: req.body?.recipientName,
+    recipientEmail: req.body?.recipientEmail,
+    recipientPhone: req.body?.recipientPhone,
+    recipientRole: req.body?.recipientRole,
+    authorityConfirmed: req.body?.authorityConfirmed === true,
+    requiresSignature: loaded.template.requires_signature !== false,
+  });
+  return { ...validated, authorityConfirmed: req.body?.authorityConfirmed === true };
+}
+
+function buildLiveRecipientColumns(recipientSpec, req, freshDocCustomer, explicitRecipientEmail) {
+  if (recipientSpec.recipientType === 'third_party') {
+    return {
+      recipient_type: 'third_party',
+      recipient_role: recipientSpec.recipientRole,
+      recipient_name: recipientSpec.recipientName,
+      recipient_email: recipientSpec.recipientEmail,
+      recipient_phone: null,
+    };
+  }
+  const customerSignerName = signerName(freshDocCustomer);
+  validateCustomerModeOverrides({
+    recipientName: req.body?.recipientName,
+    recipientEmail: explicitRecipientEmail,
+    recipientPhone: req.body?.recipientPhone,
+    customer: freshDocCustomer,
+    customerSignerName,
+  });
+  return {
+    recipient_type: 'customer',
+    recipient_role: null,
+    recipient_name: customerSignerName,
+    recipient_email: freshDocCustomer.email || null,
+    recipient_phone: freshDocCustomer.phone || null,
+  };
+}
+
 router.post('/:key/contracts', async (req, res, next) => {
   try {
     const loaded = await loadTemplateByKey(req.params.key);
@@ -460,14 +619,17 @@ router.post('/:key/contracts', async (req, res, next) => {
     if (!loaded.activeVersion) return res.status(409).json({ error: 'Document template has no active version' });
 
     const customerId = req.body?.customerId || req.body?.customer_id;
-    const customer = await db('customers')
-      .where({ id: customerId })
-      .whereNull('deleted_at')
-      .first();
+    const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
+    if (customer.active === false) {
+      return res.status(422).json({
+        error: 'This customer is inactive. Activate their profile before sending a contract.',
+        code: 'CUSTOMER_INACTIVE',
+      });
+    }
 
-    const { values } = await templateIssueWithWarnings(loaded.template.template_key, req.body, customer);
-    const context = buildCustomerDocumentContext(customer, values);
+    const recipientSpec = resolveContractRecipientSpec(req, loaded);
+    const sanitizedBody = { ...req.body, values: sanitizeManualValues(req.body?.values) };
     // The agreement may cover a property that differs from the customer's
     // primary address (rental/second property): buildCustomerDocumentContext
     // rebuilds customer.address from the row, so an explicit
@@ -475,12 +637,7 @@ router.post('/:key/contracts', async (req, res, next) => {
     // accepted property — same override the accept-time service applies
     // from estimate.address. Manual-prep bells carry the address to paste.
     const propertyAddress = String(req.body?.propertyAddress || '').trim();
-    if (propertyAddress) context.customer = { ...context.customer, address: propertyAddress };
-    const rendered = renderDocumentTemplate({
-      template: loaded.template,
-      version: loaded.activeVersion,
-      context,
-    });
+    const { rendered } = await renderIssuedTemplate({ loaded, sanitizedBody, customer, propertyAddress, req });
     if (rendered.unresolvedVariables.length && req.body?.allowUnresolved !== true) {
       return res.status(400).json({
         error: 'Document has unresolved merge fields.',
@@ -490,27 +647,14 @@ router.post('/:key/contracts', async (req, res, next) => {
 
     const token = mintContractToken();
     const expiresAt = documentContractExpiresAt(new Date(), loaded.template.expire_after_days, loaded.template);
-    const recipientName = cleanRecipientName(req.body?.recipientName) || signerName(customer);
-    const recipientEmail = cleanRecipientName(req.body?.recipientEmail) || customer.email || null;
-    const recipientPhone = cleanRecipientName(req.body?.recipientPhone) || customer.phone || null;
-
-    const recipientEmailExplicit = Boolean(cleanRecipientName(req.body?.recipientEmail));
+    const explicitRecipientEmail = cleanRecipientName(req.body?.recipientEmail);
     const contract = await db.transaction(async (trx) => {
       // Comms fence + post-lock re-read (Codex #3109 r29): the contract is
       // an email-bound bearer surface — taken BEFORE the row locks below,
       // so a merge-undo either committed (the fresh read sees post-undo
       // state) or waits its turn. When the recipient email came from the
       // customer fallback (no explicit override), mint from the LIVE row.
-      await lockCustomerComms(trx, customer.id);
-      const freshDocCustomer = await trx('customers')
-        .where({ id: customer.id })
-        .whereNull('deleted_at')
-        .first();
-      if (!freshDocCustomer || freshDocCustomer.active === false) {
-        const goneErr = new Error('This customer changed while issuing the document — reload and try again.');
-        goneErr.status = 409;
-        throw goneErr;
-      }
+      const freshDocCustomer = await lockFreshActiveCustomer(trx, customer.id);
       // Rebuild the ENTIRE customer-derived rendering from the row read
       // under the fence (r30): the pre-lock context/body/name/phone can
       // carry an inherited identity a merge-undo just restored elsewhere —
@@ -518,13 +662,8 @@ router.post('/:key/contracts', async (req, res, next) => {
       // overrides (name/email/phone/propertyAddress) still win.
       // Rebuilt on the transaction: the warranty re-reads its certificate
       // under a row lock, so an edit committed before this insert is in it.
-      const { values: liveValues } = await templateIssueWithWarnings(loaded.template.template_key, req.body, freshDocCustomer, trx);
-      const liveContext = buildCustomerDocumentContext(freshDocCustomer, liveValues);
-      if (propertyAddress) liveContext.customer = { ...liveContext.customer, address: propertyAddress };
-      const liveRendered = renderDocumentTemplate({
-        template: loaded.template,
-        version: loaded.activeVersion,
-        context: liveContext,
+      const { context: liveContext, rendered: liveRendered } = await renderIssuedTemplate({
+        loaded, sanitizedBody, customer: freshDocCustomer, propertyAddress, req, trx,
       });
       if (liveRendered.unresolvedVariables.length && req.body?.allowUnresolved !== true) {
         const unresolvedErr = new Error("Document has unresolved merge fields for the customer's current record — reload and try again.");
@@ -532,9 +671,7 @@ router.post('/:key/contracts', async (req, res, next) => {
         throw unresolvedErr;
       }
       assertConfirmedRender(loaded.template.template_key, req.body, liveRendered.body);
-      const recipientNameLive = cleanRecipientName(req.body?.recipientName) || signerName(freshDocCustomer);
-      const recipientEmailLive = recipientEmailExplicit ? recipientEmail : (freshDocCustomer.email || null);
-      const recipientPhoneLive = cleanRecipientName(req.body?.recipientPhone) || freshDocCustomer.phone || null;
+      const recipientCols = buildLiveRecipientColumns(recipientSpec, req, freshDocCustomer, explicitRecipientEmail);
       // Termite program agreements carry a service-wide invariant (one
       // live request per property) enforced under a per-customer advisory
       // lock by the accept-time service, the reconciliation sweeps, and
@@ -555,6 +692,7 @@ router.post('/:key/contracts', async (req, res, next) => {
       // send of the same template that holds the customer and waits for the
       // template (pre-push Codex P1 on d2316043f2).
       await trx('customers').where({ id: customer.id }).forUpdate().first('id');
+      await assertCustomerStillActive(trx, customer.id);
       // Template row lock + revalidation for EVERY template key, not only
       // the termite branch (Codex #5463 P1): `loaded` was read before this
       // transaction, so this request may have waited behind a publish, the
@@ -614,15 +752,14 @@ router.post('/:key/contracts', async (req, res, next) => {
         context: liveContext,
         actorId: req.technicianId,
       });
-      const delivery = issueDeliveryState(loaded.template.template_key, token, expiresAt);
+      const draftOnly = req.body?.draftOnly === true;
+      const delivery = issueDeliveryState(loaded.template.template_key, token, expiresAt, new Date(), { draftOnly });
       const [row] = await trx('customer_contracts').insert({
         customer_id: customer.id,
         created_by: req.technicianId || null,
         contract_type: 'document_template',
         title: liveRendered.title || loaded.activeVersion.title || loaded.template.name,
-        recipient_name: recipientNameLive,
-        recipient_email: recipientEmailLive,
-        recipient_phone: recipientPhoneLive,
+        ...recipientCols,
         service_name: liveContext.service?.name || null,
         esign_disclosure_snapshot: loaded.activeVersion.signer_disclosure || ESIGN_DISCLOSURE,
         contract_text_snapshot: liveRendered.body,
@@ -638,6 +775,9 @@ router.post('/:key/contracts', async (req, res, next) => {
         templateKey: loaded.template.template_key,
         templateVersionId: loaded.activeVersion.id,
         unresolvedVariables: liveRendered.unresolvedVariables,
+        recipientType: recipientSpec.recipientType,
+        ...(recipientSpec.recipientRole ? { recipientRole: recipientSpec.recipientRole } : {}),
+        ...(recipientSpec.recipientType === 'third_party' ? { authorityConfirmed: Boolean(recipientSpec.authorityConfirmed) } : {}),
       });
       if (delivery.linkCreated) await trx('customer_contract_events').insert({
         contract_id: row.id,

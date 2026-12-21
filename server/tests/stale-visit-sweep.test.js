@@ -345,8 +345,9 @@ describe('dashboard stale-card deep links (admin-command-center source contract)
     // open Day view on it — for tab=schedule. Without the tab param the
     // operator lands on the map board and the deep-linked day is ignored.
     expect(source).toMatch(/function dispatchDayHref\(date\) \{[\s\S]{0,500}return `\/admin\/dispatch\?tab=schedule&date=\$\{encodeURIComponent\(date\)\}`;\s*\n\}/);
-    // And the stale rows use the day-link builder for their href and sort newest first.
-    expect(source).toMatch(/href: dispatchDayHref\(scheduledDate\),/);
+    // A row names one visit, so its link also opens that visit's sheet (?appointment=), newest first.
+    expect(source).toMatch(/function dispatchVisitHref\(date, visitId\) \{\s*return `\$\{dispatchDayHref\(date\)\}&appointment=\$\{encodeURIComponent\(visitId\)\}`;\s*\}/);
+    expect(source).toMatch(/href: dispatchVisitHref\(scheduledDate, row\.id\),/);
     expect(source).toMatch(/\.orderBy\('s\.scheduled_date', 'desc'\)/);
   });
 });

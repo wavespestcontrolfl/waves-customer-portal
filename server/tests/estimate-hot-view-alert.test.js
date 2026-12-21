@@ -147,7 +147,7 @@ describe('maybeRaiseHotViewAlert', () => {
     const notify = jest.fn(async () => ({ id: 'n-1' }));
     const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(20), session(70)], rule: { params: {} }, now: NOW, dbh: fakeDb(), notify });
     expect(out).toEqual({ raised: true, reason: 'sent' });
-    expect(notify.mock.calls[0][2]).toBe('3rd visit in 72h — $75.08/mo, 123 Fixture Way, Testville, FL');
+    expect(notify.mock.calls[0][2]).toBe('3rd visit in 72h — $75.08/mo, [address], Testville, FL');
   });
 
   test('a match raises ONE bell with the category, deep link, metadata and the shared rolling dedupe', async () => {
@@ -158,7 +158,7 @@ describe('maybeRaiseHotViewAlert', () => {
     const [category, title, body, opts] = notify.mock.calls[0];
     expect(category).toBe(HOT_VIEW_CATEGORY);
     expect(title).toBe('Test Customer is reading their estimate again');
-    expect(body).toBe('4th visit in 72h — $75.08/mo, 123 Fixture Way, Testville, FL');
+    expect(body).toBe('4th visit in 72h — $75.08/mo, [address], Testville, FL');
     expect(opts.link).toBe('/admin/estimates?estimateId=est-1');
     expect(opts.metadata).toEqual({ estimateId: 'est-1', customerId: 'cust-1', sessions: 4 });
     // The dedupe is notifyAdmin's: a STABLE per-estimate key (never a time
@@ -193,6 +193,29 @@ describe('maybeRaiseHotViewAlert', () => {
     const out = await maybeRaiseHotViewAlert({ estimate: ESTIMATE, sessions: [session(1), session(2), session(3)], rule: RULE, now: NOW, notify: jest.fn(async () => { throw new Error('boom'); }) });
     expect(out).toEqual({ raised: false, reason: 'error' });
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('boom'));
+  });
+
+  test('skips raising a duplicate estimate_hot_view alert when termite-quote-hot-unfollowed is already open', async () => {
+    const notify = jest.fn(async () => ({ id: 'n-1' }));
+    const openRescueDb = jest.fn(() => {
+      const q = {
+        where: jest.fn(() => q),
+        whereNull: jest.fn(() => q),
+        whereRaw: jest.fn(() => q),
+        first: jest.fn(async () => ({ id: 'rescue-open-1' })),
+      };
+      return q;
+    });
+    const out = await maybeRaiseHotViewAlert({
+      estimate: ESTIMATE,
+      sessions: [session(1), session(2), session(3)],
+      rule: RULE,
+      now: NOW,
+      dbh: openRescueDb,
+      notify,
+    });
+    expect(out).toEqual({ raised: false, reason: 'covered_by_rescue_alert' });
+    expect(notify).not.toHaveBeenCalled();
   });
 
   test('a nameless estimate still reads sensibly', async () => {
@@ -233,7 +256,7 @@ describe('maybeRaiseHotViewAlert — alert episodes', () => {
     const [category, title, body, opts] = raise.mock.calls[0];
     expect(category).toBe(HOT_VIEW_CATEGORY);
     expect(title).toBe('Test Customer is reading their estimate again');
-    expect(body).toBe('3rd visit in 72h — $75.08/mo, 123 Fixture Way, Testville, FL');
+    expect(body).toBe('3rd visit in 72h — $75.08/mo, [address], Testville, FL');
     expect(opts).toEqual({
       link: '/admin/estimates?estimateId=est-1',
       metadata: { estimateId: 'est-1', customerId: 'cust-1', sessions: 3 },

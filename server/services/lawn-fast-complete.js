@@ -542,14 +542,28 @@ async function loadAssessmentPhotos(assessmentId, knex, readFailures) {
 
 // ── planned products ────────────────────────────────────────────────────────
 
+function parseConcentrationPct(raw) {
+  const match = String(raw || '').match(/(\d+(?:\.\d+)?)\s*%/);
+  if (!match) return null;
+  const pct = Number(match[1]);
+  return Number.isFinite(pct) && pct > 0 && pct <= 10 ? pct : null;
+}
+
 // GATE_LAWN_SPOT_RULES: the rate the program approved for a line the plan gave no rate (a
 // spot row: the plan sizes none), from its staged protocol row (`ratePer1000` / `rateUnit`,
 // the values v13SpotReference prints), so the sheet figures a spot amount from it rather
-// than the catalog default. `{}` when the gate is off, the plan already carries a rate, the
-// row has none, or the row states a concentration (a surfactant figures nothing).
+// than the catalog default. For a concentration-based surfactant ("0.25% v/v"), keeps
+// ratePer1000 null and passes concentrationPct (+ carrierGalPer1000) so the sheet computes
+// the true per-gallon rate and applied fl oz from the spot area.
 function programRateFor(item, programRows) {
   const row = programRows?.get(String(item.product.id));
-  if (!row || item.mix?.ratePer1000 != null || row.gates?.concentration) return {};
+  if (!row || item.mix?.ratePer1000 != null) return {};
+  if (row.gates?.concentration) {
+    const concentrationPct = parseConcentrationPct(row.gates.concentration);
+    if (concentrationPct == null) return {};
+    const carrierGalPer1000 = Number(row.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : 2;
+    return { concentrationPct, carrierGalPer1000 };
+  }
   return Number(row.ratePer1000) > 0 && row.rateUnit ? { ratePer1000: Number(row.ratePer1000), rateUnit: row.rateUnit } : {};
 }
 

@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardCheck } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -135,7 +137,7 @@ function CopyButton({ text, label }) {
       setDone(false);
     }
   };
-  return <Button size="sm" variant="secondary" onClick={copy} aria-label={`Copy ${label}`}>{done ? "Copied" : "Copy"}</Button>;
+  return <Button size="sm" onClick={copy} aria-label={`Copy ${label}`}>{done ? "Copied" : "Copy"}</Button>;
 }
 
 function FactLine({ fact }) {
@@ -462,8 +464,8 @@ function FileButtons({ entry, busy, onOpenFile, onUpload }) {
   const name = (row && row.label) || item.label;
   return (
     <>
-      {row && row.file && <Button size="sm" variant="secondary" disabled={busy} onClick={() => onOpenFile(row)}>Open file</Button>}
-      <Button size="sm" variant="secondary" disabled={busy} onClick={() => fileInput.current && fileInput.current.click()}>{row && row.file ? "Replace file" : "Upload file"}</Button>
+      {row && row.file && <Button size="sm" disabled={busy} onClick={() => onOpenFile(row)}>Open file</Button>}
+      <Button size="sm" disabled={busy} onClick={() => fileInput.current && fileInput.current.click()}>{row && row.file ? "Replace file" : "Upload file"}</Button>
       <input
         ref={fileInput} type="file" accept={ACCEPT} hidden aria-label={`File for ${name}`}
         onChange={(event) => { const file = event.target.files && event.target.files[0]; event.target.value = ""; if (file) onUpload(entry, file); }}
@@ -487,7 +489,7 @@ function Row({ entry, busy, editing, highlighted, handlers }) {
         <RowTitle entry={entry} />
         <div className="flex flex-wrap gap-2">
           {item.kind !== "fact" && <FileButtons entry={entry} busy={busy} onOpenFile={handlers.openFile} onUpload={handlers.upload} />}
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => handlers.edit(entry)}>{row ? "Edit" : "Add details"}</Button>
+          <Button size="sm" disabled={busy} onClick={() => handlers.edit(entry)}>{row ? "Edit" : "Add details"}</Button>
           {row && <SignOffButton entry={entry} busy={busy} onSignOff={handlers.signOff} />}
         </div>
       </div>
@@ -517,7 +519,7 @@ function Section({ section, counts, editing, busy, focusId, handlers }) {
       </ul>
       {section.key === "references" && (
         <>
-          <Button size="sm" variant="secondary" className="mt-2" disabled={busy} onClick={() => handlers.setEditing(NEW_REFERENCE)}>Add a reference</Button>
+          <Button size="sm" className="mt-2" disabled={busy} onClick={() => handlers.setEditing(NEW_REFERENCE)}>Add a reference</Button>
           {editing === NEW_REFERENCE && (
             <Editor
               entry={{ ...section.entries[0], row: null }} busy={busy} onDirtyChange={handlers.setEditorDirty}
@@ -537,7 +539,7 @@ function SummaryLine({ overall }) {
     overall.needs_expiry && `${overall.needs_expiry} need an expiry date`,
   ].filter(Boolean);
   return (
-    <span className="ml-2 text-ui-body font-medium text-zinc-900" data-testid="bid-kit-summary">
+    <span className="col-span-2 text-ui-body font-medium text-zinc-900" data-testid="bid-kit-summary">
       {overall.ready} of {overall.total} ready{overall.expiring > 0 && ` · ${overall.expiring} expiring soon`}
       {open.length > 0 && <span className="font-normal text-ink-secondary"> · {open.join(", ")}</span>}
     </span>
@@ -643,6 +645,7 @@ export default function BidKitPage({ embedded = false }) {
   const { data, loading, error, load } = useKit();
   const [view, setView] = useState("checklist");
   const [editing, setEditing] = useState("");
+  const { ask, dialog } = useAdminDialogs(editing);
   const [editorDirty, setEditorDirty] = useState(false);
   const closeEditors = useCallback(() => { setEditing(""); setEditorDirty(false); }, []);
   const actions = useKitActions(load, closeEditors);
@@ -666,18 +669,14 @@ export default function BidKitPage({ embedded = false }) {
     }
   }, [focusId, data, view]);
 
-  const confirmDiscardEditor = useCallback(
-    () => !editorDirty || window.confirm("Discard unsaved Bid Kit changes?"),
-    [editorDirty],
-  );
-  const switchView = (nextView) => {
-    if (nextView === view || !confirmDiscardEditor()) return;
+  const discardEditor = () => ask("Discard unsaved Bid Kit changes?", { confirmLabel: "Discard changes" });
+  const switchView = async (nextView) => {
+    if (nextView === view || (editorDirty && !(await discardEditor()))) return;
     closeEditors();
     setView(nextView);
   };
-  const openEditor = (nextId) => {
-    if (nextId === editing) return;
-    if (!confirmDiscardEditor()) return;
+  const openEditor = async (nextId) => {
+    if (nextId === editing || (editorDirty && !(await discardEditor()))) return;
     setEditorDirty(false);
     setEditing(nextId);
   };
@@ -689,6 +688,7 @@ export default function BidKitPage({ embedded = false }) {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1100px]">
+      {dialog}
       {!embedded && <AdminCommandHeader variant="workspace" title="Bid kit" icon={ClipboardCheck} />}
 
       <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
@@ -696,9 +696,9 @@ export default function BidKitPage({ embedded = false }) {
         anyone. A sign-off covers the item as you saw it; any change clears it.
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="View">
-        <Button size="sm" variant={view === "checklist" ? "primary" : "secondary"} aria-pressed={view === "checklist"} onClick={() => switchView("checklist")}>Checklist</Button>
-        <Button size="sm" variant={view === "facts" ? "primary" : "secondary"} aria-pressed={view === "facts"} onClick={() => switchView("facts")}>Facts sheet</Button>
+      <div className="mb-3 grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap" role="group" aria-label="View">
+        <Button size="sm" aria-pressed={view === "checklist"} onClick={() => switchView("checklist")}>Checklist</Button>
+        <Button size="sm" aria-pressed={view === "facts"} onClick={() => switchView("facts")}>Facts sheet</Button>
         {data && view === "checklist" && <SummaryLine overall={data.summary.overall} />}
       </div>
 
@@ -714,7 +714,7 @@ export default function BidKitPage({ embedded = false }) {
             <Section key={section.key} section={section} counts={sectionCounts[section.key]} editing={editing} busy={actions.busy} focusId={focusId} handlers={handlers} />
           ))}
           <div>
-            <Button size="sm" variant="secondary" disabled={actions.busy} onClick={() => openEditor(editing === NEW_CUSTOM ? "" : NEW_CUSTOM)}>Add another item</Button>
+            <Button size="sm" disabled={actions.busy} onClick={() => openEditor(editing === NEW_CUSTOM ? "" : NEW_CUSTOM)}>Add another item</Button>
             {editing === NEW_CUSTOM && (
               <Editor
                 entry={CUSTOM_ENTRY} busy={actions.busy} onDirtyChange={setEditorDirty} onArchive={() => {}} onCancel={closeEditors}

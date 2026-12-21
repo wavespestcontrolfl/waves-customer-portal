@@ -653,10 +653,29 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] [data-glass="chip"]:active,
   html[data-glass-theme] .sr-cell,
   html[data-glass-theme] .applied-product-card,
+  html[data-glass-theme] .solution-detail,
+  html[data-glass-theme] .lawn-glass-inner,
   html[data-glass-theme] .sr-shell .sr-grid-3,
   html[data-glass-theme] .waves-print-root [data-glass-clear] {
     background: rgba(255, 255, 255, 0.93) !important;
-    border-color: #7C8DA0 !important; /* opaque: the translucent white border vanishes on the solid surface */
+    border-top-color: #7C8DA0 !important; /* opaque: the translucent white border vanishes on the solid surface */
+    border-right-color: #7C8DA0 !important;
+    border-bottom-color: #7C8DA0 !important;
+  }
+  html[data-glass-theme] [data-glass],
+  html[data-glass-theme] [data-glass]:hover,
+  html[data-glass-theme] [data-glass="soft"],
+  html[data-glass-theme] [data-glass="soft"]:hover,
+  html[data-glass-theme] [data-glass="chip"],
+  html[data-glass-theme] [data-glass="chip"]:hover,
+  html[data-glass-theme] [data-glass="chip"]:active,
+  html[data-glass-theme] .sr-cell,
+  html[data-glass-theme] .applied-product-card,
+  html[data-glass-theme] .solution-detail,
+  html[data-glass-theme] .lawn-glass-inner:not(.lawn-glass-accent-left),
+  html[data-glass-theme] .sr-shell .sr-grid-3,
+  html[data-glass-theme] .waves-print-root [data-glass-clear] {
+    border-left-color: #7C8DA0 !important;
   }
   html[data-glass-theme] [data-glass-accent],
   html[data-glass-theme] [data-glass-accent]:hover,
@@ -686,12 +705,31 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] [data-glass="chip"]:active,
   html[data-glass-theme] .sr-cell,
   html[data-glass-theme] .applied-product-card,
+  html[data-glass-theme] .solution-detail,
+  html[data-glass-theme] .lawn-glass-inner,
   html[data-glass-theme] .sr-shell .sr-grid-3,
   html[data-glass-theme] .waves-print-root [data-glass-clear] {
     background: rgba(255, 255, 255, 0.93) !important;
-    border-color: #7C8DA0 !important; /* opaque: the translucent white border vanishes on the solid surface */
+    border-top-color: #7C8DA0 !important; /* opaque: the translucent white border vanishes on the solid surface */
+    border-right-color: #7C8DA0 !important;
+    border-bottom-color: #7C8DA0 !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+  }
+  html[data-glass-theme] [data-glass],
+  html[data-glass-theme] [data-glass]:hover,
+  html[data-glass-theme] [data-glass="soft"],
+  html[data-glass-theme] [data-glass="soft"]:hover,
+  html[data-glass-theme] [data-glass="chip"],
+  html[data-glass-theme] [data-glass="chip"]:hover,
+  html[data-glass-theme] [data-glass="chip"]:active,
+  html[data-glass-theme] .sr-cell,
+  html[data-glass-theme] .applied-product-card,
+  html[data-glass-theme] .solution-detail,
+  html[data-glass-theme] .lawn-glass-inner:not(.lawn-glass-accent-left),
+  html[data-glass-theme] .sr-shell .sr-grid-3,
+  html[data-glass-theme] .waves-print-root [data-glass-clear] {
+    border-left-color: #7C8DA0 !important;
   }
   html[data-glass-theme] [data-glass-scrim] {
     background: rgba(15, 23, 42, 0.72) !important;
@@ -721,6 +759,8 @@ html[data-glass-theme] .sr-shell .report-action-bar { margin-bottom: 0 !importan
   html[data-glass-theme] [data-glass-accent],
   html[data-glass-theme] .sr-cell,
   html[data-glass-theme] .applied-product-card,
+  html[data-glass-theme] .solution-detail,
+  html[data-glass-theme] .lawn-glass-inner,
   html[data-glass-theme] .sr-shell .sr-grid-3,
   html[data-glass-theme] .waves-print-root [data-glass-clear],
   /* The estimate page builds its cards from `.gc-*` classes rather than the

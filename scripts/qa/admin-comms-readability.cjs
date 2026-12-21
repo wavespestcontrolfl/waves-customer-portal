@@ -32,7 +32,6 @@ function fixture(url) {
   if (p === "/api/admin/usage/track") return {};
   if (p === "/api/admin/communications/unread-count") return { conversations: 0, messages: 0 };
   if (p === "/api/admin/communications/log") return { messages: [{ id: "sms-readable", from: "+19415550100", to: "+19413187612", direction: "inbound", body: smsBody, customerName: "Avery Sample", customerId: "customer-a", status: "received", messageType: "manual", createdAt: "2026-10-25T14:00:00Z", isRead: true }], page: 1, hasMore: false };
-  if (p === "/api/admin/communications/stats") return { totalSent: 1, totalReceived: 1, channelStats: [] };
   if (p === "/api/admin/communications/blocked-numbers") return { blocked: [], numbers: [] };
   if (p === "/api/admin/communications/ai-auto-reply-status") return { enabled: false };
   if (p === "/api/admin/communications/agent-draft") return { draft: null };
@@ -98,9 +97,11 @@ async function main() {
 
       await page.goto(`${server.baseUrl}/admin/communications#tab=sms`);
       const preview = page.getByText(smsBody, { exact: true }); await preview.waitFor(); await waitForFonts(page);
-      await page.locator("button").filter({ hasText: "Log View" }).first().evaluate((button) => button.click());
-      const logBody = page.locator("div.text-ui-body.break-words").filter({ hasText: smsBody }); await logBody.waitFor(); await fontAtLeast14(logBody, "SMS log body"); await logBody.scrollIntoViewIfNeeded(); await shot("sms-log");
-      await page.locator("button").filter({ hasText: "Conversations" }).first().evaluate((button) => button.click());
+      if (spec.width >= 768) { // The Log is a desktop view.
+        await page.locator('[role="tab"]').filter({ hasText: /^Log$/ }).evaluate((button) => button.click());
+        const logBody = page.locator("div.text-ui-body.break-words").filter({ hasText: smsBody }); await logBody.waitFor(); await fontAtLeast14(logBody, "SMS log body"); await logBody.scrollIntoViewIfNeeded(); await shot("sms-log");
+        await page.locator('[role="tab"]').filter({ hasText: /^All$/ }).evaluate((button) => button.click());
+      }
       await preview.click(); const bubble = page.locator("#sms-message-sms-readable").getByText(smsBody, { exact: true }); await fontAtLeast14(bubble, "SMS conversation body"); await bubble.scrollIntoViewIfNeeded(); await shot("sms-conversation");
 
       await page.goto(`${server.baseUrl}/admin/communications#tab=triage`); await page.getByRole("button", { name: "Needs review", exact: true }).waitFor();

@@ -8,7 +8,7 @@ import {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams } from "react-router-dom";
-import { Library, Percent, Plus, Sprout } from "lucide-react";
+import { Library, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import MobileServiceLibrary from "../../components/admin/MobileServiceLibrary";
 import {
@@ -23,17 +23,30 @@ import {
   Select,
   Textarea,
   UiSurface,
+  SearchInput,
+  useConfirmDialog,
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useIsMobile from "../../hooks/useIsMobile";
 import { SERVICE_CATEGORIES as CATEGORIES } from "../../constants/serviceCategories";
-import { omitUnchangedDurationFields } from "../../lib/serviceLibraryPayload";
+import { changedFields, keepEdits } from "../../lib/formChanges";
 import { DiscountsSection } from "./DiscountsTabs";
+import SaveActions from "./service-library/SaveActions";
+import useRecords from "./service-library/useRecords";
 import { filterAndRankServices } from "@service-search";
 
-const LawnProtocolCommandCenterPage = lazyPanel(
-  () => import("./LawnProtocolCommandCenterPage"),
-);
+const TREATMENT_SCREENS = {
+  mixing: lazyPanel(() => import("./ProtocolReferenceTabV2")),
+  "mix-safety": lazyPanel(() => import("./MixSafetySection")),
+  "truck-cards": lazyPanel(() => import("./TruckCardsSection")),
+};
+const TABS = [
+  { key: "catalog", label: "Catalog" },
+  { key: "mixing", label: "Mixing" },
+  { key: "mix-safety", label: "Mix safety" },
+  { key: "truck-cards", label: "Truck cards" },
+  { key: "discounts", label: "Discounts" },
+];
 const API = import.meta.env.VITE_API_URL || "/api";
 
 async function aFetch(path, opts = {}) {
@@ -46,7 +59,7 @@ async function aFetch(path, opts = {}) {
   });
   if (!r.ok) {
     const body = await r.json().catch(() => null);
-    throw new Error(body?.error || `HTTP ${r.status}`);
+    throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { code: body?.code });
   }
   return r.json();
 }
@@ -66,6 +79,7 @@ async function fetchAllServices(query = "") {
   } while (rows.length < total);
   return rows;
 }
+const fetchCatalog = () => fetchAllServices("include_archived=true");
 
 const EMPTY_SVC = {
   name: "",
@@ -120,10 +134,12 @@ const CLOSEOUT_REQUIREMENT_FIELDS = [
   "required_photo_count",
   "requires_customer_signature",
   "requires_customer_notice",
-  "closeout_requirements_source",
 ];
 
-const SERVICE_SEARCH_PLACEHOLDER = "Search services...";
+
+const CHANGED_ELSEWHERE =
+  "This service changed since you opened it. Check the latest values, then make your change again.";
+const LATEST_FAILED = "The latest values did not load. Try again.";
 
 function serviceSaveLabel(saving, isNew) {
   if (saving) return "Saving...";
@@ -243,46 +259,53 @@ function FormSection({ title, children }) {
   );
 }
 
-function ServiceForm({ svc, onSave, onCancel, isNew }) {
-  const originalService = useRef(svc);
-  const rawFormId = useId().replace(/:/g, "");
-  const fieldId = (key) => rawFormId + "-" + key;
-  const jsonForEdit = (value) => {
-    if (value === null || value === undefined || value === "") return "";
-    if (typeof value === "string") return value;
-    return JSON.stringify(value, null, 2);
-  };
-  const [form, setForm] = useState({
+function jsonForEdit(value) {
+  if (value === null || value === undefined || value === "") return "";
+  if (typeof value === "string") return value;
+  return JSON.stringify(value, null, 2);
+}
+
+function serviceFormValues(svc) {
+  return {
     ...EMPTY_SVC,
     ...svc,
     requires_certification: jsonForEdit(svc?.requires_certification),
     default_equipment: jsonForEdit(svc?.default_equipment),
     default_products: jsonForEdit(svc?.default_products),
-  });
+  };
+}
+
+function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoadLatest, onCancel, isNew }) {
+  const rawFormId = useId().replace(/:/g, "");
+  const fieldId = (key) => rawFormId + "-" + key;
+  const [form, setForm] = useState(() => serviceFormValues(svc));
+  // The values last read or saved. A save sends only what differs from them.
+  const [saved, setSaved] = useState(form);
+  const edits = changedFields(saved, form);
+  const unsaved = Object.keys(edits).length > 0;
+  const [refused, setRefused] = useState(false);
+  // While a write runs, nobody can say yet whose copy a newer one is.
+  const outdated = refused || (unsaved && !saving && !isNew && svc.updated_at > version.current);
   const [closeoutTouched, setCloseoutTouched] = useState(false);
-  // Active checkbox changes not saved yet; a save sends is_active only then.
-  const activeEdits = useRef(0);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // The draft stays when the latest copy cannot be shown.
+  const [latestFailed, setLatestFailed] = useState(false);
+  const message = latestFailed ? LATEST_FAILED : outdated ? CHANGED_ELSEWHERE : error;
   const set = (key, value) =>
     setForm((current) => ({ ...current, [key]: value }));
-  // The header toggle and Restore change the service outside this form:
-  // adopt the new status unless the operator edited the checkbox here.
+  // The form follows the newest copy. Edits move onto it only when this pane's own write made it;
+  // someone else's copy has to be loaded, and the edit typed again.
   useEffect(() => {
-    if (isNew || activeEdits.current) return;
-    setForm((current) =>
-      current.is_active === svc.is_active
-        ? current
-        : { ...current, is_active: svc.is_active },
-    );
-  }, [isNew, svc?.is_active]);
+    if (isNew || saving || outdated) return;
+    const latest = serviceFormValues(svc);
+    setForm((current) => keepEdits(current, saved, latest));
+    setSaved(latest);
+    version.current = svc.updated_at;
+  }, [isNew, saving, outdated, svc]);
+  // The server marks the closeout rules "manual" when one of them is sent.
   const setCloseout = (key, value) => {
     setCloseoutTouched(true);
-    setForm((current) => ({
-      ...current,
-      [key]: value,
-      closeout_requirements_source: "manual",
-    }));
+    set(key, value);
   };
 
   const submit = async () => {
@@ -290,28 +313,26 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
       setError("Service name is required");
       return;
     }
+    const payload = isNew ? { ...form } : edits;
+    if (isNew) delete payload.closeout_requirements_source;
+    if (isNew && !closeoutTouched)
+      CLOSEOUT_REQUIREMENT_FIELDS.forEach((key) => delete payload[key]);
     setSaving(true);
     setError("");
     try {
-      const payload = isNew
-        ? { ...form }
-        : omitUnchangedDurationFields(form, originalService.current);
-      if (isNew && !closeoutTouched)
-        CLOSEOUT_REQUIREMENT_FIELDS.forEach((key) => delete payload[key]);
-      const sentActiveEdits = activeEdits.current;
-      if (!isNew) {
-        // Status is owned by the header controls; send it only when edited here.
-        delete payload.is_archived;
-        if (!sentActiveEdits) delete payload.is_active;
-      }
       await onSave(payload);
-      // A checkbox change made while this save ran is still unsaved.
-      activeEdits.current -= sentActiveEdits;
+      setSaved((current) => ({ ...current, ...payload }));
+      onRefresh?.();
     } catch (saveError) {
       setError(saveError.message || "Save failed");
+      setRefused(saveError.code === "record_changed");
     } finally {
       setSaving(false);
     }
+  };
+  const loadLatest = () => {
+    setSaving(true);
+    return onLoadLatest().catch(() => setLatestFailed(true)).finally(() => setSaving(false));
   };
 
   const input = (key, type = "text", extra = {}) => (
@@ -354,10 +375,7 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
       name={key}
       label={label}
       checked={!!form[key]}
-      onChange={(event) => {
-        if (key === "is_active") activeEdits.current += 1;
-        set(key, event.target.checked);
-      }}
+      onChange={(event) => set(key, event.target.checked)}
     />
   );
   const closeoutChoice = (key, label) => (
@@ -380,9 +398,7 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
           <Field label="Service Key">
             {input("service_key", "text", {
               disabled: !isNew,
-              title: isNew
-                ? undefined
-                : "Service keys are locked after creation",
+              title: "Service keys are locked after creation",
             })}
           </Field>
           <Field label="Short Name">{input("short_name")}</Field>
@@ -561,23 +577,28 @@ function ServiceForm({ svc, onSave, onCancel, isNew }) {
           onChange={(event) => set("internal_notes", event.target.value)}
         />
       </Field>
-      {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="ui-record-actions">
-        <Button onClick={submit} loading={saving}>
-          {serviceSaveLabel(saving, isNew)}
-        </Button>
-        {onCancel && (
-          <Button variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
-      </div>
+      {message && <ActionFeedback error>{message}</ActionFeedback>}
+      <SaveActions
+        outdated={outdated}
+        onLoadLatest={loadLatest}
+        label={serviceSaveLabel(saving, isNew)}
+        onSave={submit}
+        saving={saving}
+        disabled={!isNew && !unsaved}
+        onCancel={onCancel}
+      />
     </div>
   );
 }
 
-function normalizeTab(value) {
-  return ["discounts", "protocols"].includes(value) ? value : "catalog";
+// Old links read ?tab=protocols&protocolTab=<screen>. A screen that is gone opens Mixing.
+function tabFromUrl(params) {
+  const tab = params.get("tab");
+  if (tab === "protocols") {
+    const screen = params.get("protocolTab");
+    return Object.hasOwn(TREATMENT_SCREENS, screen) ? screen : "mixing";
+  }
+  return TABS.some((item) => item.key === tab) ? tab : "catalog";
 }
 
 function ownValue(record, key) {
@@ -587,20 +608,13 @@ function ownValue(record, key) {
 function RailItem({ label, count, active, onClick }) {
   return (
     <Button
-      variant={active ? "primary" : "ghost"}
+      variant="secondary"
       onClick={onClick}
       aria-pressed={active}
-      className={
-        "mb-1 flex min-h-11 w-full items-center justify-between gap-2 rounded-sm px-3 text-left text-ui-body font-medium u-focus-ring " +
-        (active ? "bg-zinc-900 text-white" : "text-zinc-900 hover:bg-zinc-100")
-      }
+      className="mb-1 flex min-h-11 w-full items-center justify-between gap-2 px-3 text-left text-ui-body font-medium u-focus-ring"
     >
       <span className="truncate">{label}</span>
-      <span
-        className={
-          "u-nums shrink-0 " + (active ? "text-zinc-200" : "text-ink-secondary")
-        }
-      >
+      <span className="u-nums shrink-0">
         {count}
       </span>
     </Button>
@@ -658,12 +672,12 @@ function ServiceListRow({ svc, selected, onSelect }) {
         <div className="flex items-center gap-2 font-medium">
           <span className="truncate">{cleanName(svc)}</span>
           {svc.is_archived && (
-            <Badge className={selected ? "bg-zinc-700 text-white" : undefined}>
+            <Badge className={selected ? "!text-white" : undefined}>
               Archived
             </Badge>
           )}
           {svc.is_waveguard && (
-            <Badge tone={selected ? "neutral" : "strong"}>WG</Badge>
+            <Badge tone="strong" className={selected ? "!text-white" : undefined}>WG</Badge>
           )}
         </div>
         <div
@@ -720,14 +734,43 @@ function ServiceRows({
   });
 }
 
+// One service's writes. Each names the copy the form stands on, and the form moves on to the copy it made.
+function useServiceWrites(id, onWritten) {
+  // updated_at of that copy. The server refuses a write made on an older one.
+  const version = useRef(null);
+  const write = async (data) => {
+    const row = await aFetch(`/admin/services/${id}`, {
+      method: "PUT",
+      body: JSON.stringify({ ...data, expected_updated_at: version.current }),
+    });
+    version.current = row.updated_at;
+    onWritten(row);
+  };
+  const archive = () =>
+    aFetch(`/admin/services/${id}`, {
+      method: "DELETE",
+      body: JSON.stringify({ expected_updated_at: version.current }),
+    });
+  return { version, write, archive };
+}
+
 function DetailPane({
   svc,
+  saving,
+  setSaving,
   creating,
   onSaveNew,
   onCancelNew,
+  onWritten,
   onUpdated,
+  onLoadLatest,
   onDeleted,
 }) {
+  const { version, write, archive } = useServiceWrites(svc?.id, onWritten);
+  const [formKey, setFormKey] = useState(0);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  // A refused write is said beside the button that sent it: a tablet scrolls the pane with the page.
+  const [failure, setFailure] = useState(null);
   if (creating) {
     return (
       <div className="h-full min-h-0 overflow-y-auto">
@@ -743,6 +786,8 @@ function DetailPane({
         <div className="p-4 sm:p-6">
           <ServiceForm
             svc={null}
+            saving={saving}
+            setSaving={setSaving}
             onSave={onSaveNew}
             onCancel={onCancelNew}
             isNew
@@ -885,47 +930,30 @@ function DetailPane({
   ].filter((section) => section.visible);
 
   const handleDelete = async () => {
-    if (
-      !window.confirm(
-        'Archive "' +
-          cleanName(svc) +
-          '"?\n\nThis removes it from the active service catalog. The archive will be blocked if this service is still referenced by live schedules, packages, add-ons, or discount rules.',
-      )
-    )
-      return;
-    try {
-      await aFetch(`/admin/services/${svc.id}`, { method: "DELETE" });
-      onDeleted();
-    } catch (error) {
-      window.alert("Archive failed: " + (error?.message || "unknown error"));
-    }
+    const question = `Archive "${cleanName(svc)}"?\n\nThis removes it from the active service catalog. The archive will be blocked if this service is still referenced by live schedules, packages, add-ons, or discount rules.`;
+    if (!(await confirm(question, { confirmLabel: "Archive" }))) return;
+    sendFromPane(archive, onDeleted, "Archive failed", "record");
   };
 
-  const handleToggleActive = async () => {
+  // Once the latest copy is here, the form starts again from it.
+  const loadLatest = () => onLoadLatest().then(() => setFormKey((key) => key + 1));
+  const sendFromPane = async (send, done, failed, place) => {
+    setSaving(true);
+    setFailure(null);
     try {
-      await aFetch(`/admin/services/${svc.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_active: !svc.is_active }),
-      });
-      onUpdated();
+      await send();
+      done();
     } catch (error) {
-      window.alert(
-        "Status update failed: " + (error?.message || "unknown error"),
-      );
+      setFailure({ place, text: failed + ": " + (error?.message || "unknown error") });
+      if (error.code === "record_changed") onUpdated("");
+    } finally {
+      setSaving(false);
     }
   };
-
-  const handleRestore = async () => {
-    try {
-      await aFetch(`/admin/services/${svc.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_archived: false, is_active: true }),
-      });
-      onUpdated("Restored");
-    } catch (error) {
-      window.alert("Restore failed: " + (error?.message || "unknown error"));
-    }
-  };
+  const handleToggleActive = () =>
+    sendFromPane(() => write({ is_active: !svc.is_active }), () => onUpdated("Saved"), "Status update failed", "status");
+  const handleRestore = () =>
+    sendFromPane(() => write({ is_archived: false, is_active: true }), () => onUpdated("Restored"), "Restore failed", "record");
 
   return (
     <div className="h-full min-h-0 overflow-y-auto" key={svc.id}>
@@ -955,6 +983,7 @@ function DetailPane({
         <div className="u-nums mt-3 text-ui-body font-medium text-zinc-900">
           {headlineFacts}
         </div>
+        {failure?.place === "status" && <ActionFeedback error className="mt-2">{failure.text}</ActionFeedback>}
       </div>
 
       <div className="space-y-4 px-4 pt-5 sm:px-6">
@@ -963,17 +992,17 @@ function DetailPane({
 
       <div className="p-4 sm:p-6">
         <ServiceForm
-          key={svc.id}
+          key={formKey}
           svc={svc}
-          onSave={async (data) => {
-            await aFetch(`/admin/services/${svc.id}`, {
-              method: "PUT",
-              body: JSON.stringify(data),
-            });
-            onUpdated();
-          }}
+          version={version}
+          saving={saving}
+          setSaving={setSaving}
+          onRefresh={onUpdated}
+          onLoadLatest={loadLatest}
+          onSave={write}
         />
         <div className="mt-5 border-t border-hairline border-zinc-200 pt-4">
+          {failure?.place === "record" && <ActionFeedback error className="mb-3">{failure.text}</ActionFeedback>}
           {svc.is_archived ? (
             <Button variant="secondary" onClick={handleRestore}>
               Restore service
@@ -985,6 +1014,7 @@ function DetailPane({
           )}
         </div>
       </div>
+      {confirmDialog}
     </div>
   );
 }
@@ -1014,7 +1044,7 @@ function CompactCategoryChips({ counts, selectedView, onChange }) {
       {items.map((item) => (
         <Button
           key={item.key}
-          variant={selectedView === item.key ? "primary" : "secondary"}
+          variant="secondary" aria-pressed={selectedView === item.key}
           className="shrink-0"
           onClick={() => onChange(item.key)}
         >
@@ -1026,53 +1056,65 @@ function CompactCategoryChips({ counts, selectedView, onChange }) {
   );
 }
 
+function ServiceSecondaryPanes({ isMobile, tab, catalogReset, onBackToCatalog, onSecondaryNav }) {
+  const TreatmentScreen = ownValue(TREATMENT_SCREENS, tab);
+  if (TreatmentScreen) {
+    return (
+      <Suspense fallback={<ActionFeedback>Loading…</ActionFeedback>}>
+        <TreatmentScreen />
+      </Suspense>
+    );
+  }
+  if (isMobile) {
+    return (
+      <MobileServiceLibrary
+        initialView={tab === "discounts" ? "discounts" : "services"}
+        resetToken={catalogReset}
+        onBackToCatalog={onBackToCatalog}
+        onSecondaryNav={onSecondaryNav}
+      />
+    );
+  }
+  return tab === "discounts" ? <DiscountsSection /> : null;
+}
+
 export default function ServiceLibraryPage() {
   const isMobile = useIsMobile(768);
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [selectedView, setSelectedView] = useState("all");
   const [selectedId, setSelectedId] = useState(null);
   const [secondary, setSecondary] = useState(null);
   const [search, setSearch] = useState("");
   const [showNew, setShowNew] = useState(false);
+  // While a service saves, is made or is archived, nothing else in the catalog can be tapped, so its
+  // answer always finds the same service and form.
+  const [saving, setSaving] = useState(false);
+  const [catalogReset, setCatalogReset] = useState(0);
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
-  const [loadError, setLoadError] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tab, setTabState] = useState(() =>
-    normalizeTab(searchParams.get("tab")),
-  );
+  const tab = tabFromUrl(searchParams);
   const [isTablet, setIsTablet] = useState(
     () => typeof window !== "undefined" && window.innerWidth < 1280,
   );
 
-  useRenderedTabBeacon(
-    "/admin/service-library",
-    tab === "protocols" ? null : tab,
-    [searchParams],
-  );
+  useRenderedTabBeacon("/admin/service-library", tab, [searchParams]);
 
   useEffect(() => {
     const onResize = () => setIsTablet(window.innerWidth < 1280);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  useEffect(() => {
-    setTabState(normalizeTab(searchParams.get("tab")));
-  }, [searchParams]);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   const setTab = useCallback(
     (nextTab) => {
-      const normalized = normalizeTab(nextTab);
-      setTabState(normalized);
       const next = new URLSearchParams(searchParams);
-      if (normalized === "catalog") {
+      next.delete("protocolTab");
+      if (nextTab === "catalog") {
         next.delete("tab");
-        next.delete("protocolTab");
+        setCatalogReset((count) => count + 1);
       } else {
-        next.set("tab", normalized);
-        if (normalized !== "protocols") next.delete("protocolTab");
+        next.set("tab", nextTab);
       }
       setSearchParams(next, { replace: true });
     },
@@ -1085,30 +1127,14 @@ export default function ServiceLibraryPage() {
     toastTimer.current = setTimeout(() => setToast(""), 3000);
   };
 
-  const loadServices = useCallback(async () => {
-    setLoading(true);
-    try {
-      setLoadError("");
-      setServices(await fetchAllServices("include_archived=true"));
-    } catch (error) {
-      setLoadError(error?.message || "Failed to load the service catalog");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (tab !== "protocols") loadServices();
-  }, [loadServices, tab]);
-
-  if (isMobile && tab !== "protocols") {
-    return (
-      <MobileServiceLibrary
-        initialView={tab === "discounts" ? "discounts" : "menu"}
-        onOpenProtocols={() => setTab("protocols")}
-      />
-    );
-  }
+  const isDesktopCatalog = !isMobile && tab === "catalog";
+  const {
+    records: services,
+    loading,
+    error: loadError,
+    reload: loadServices,
+    showSaved: showSavedService,
+  } = useRecords(fetchCatalog, isDesktopCatalog);
 
   const activeServices = services.filter(isActiveCatalogService);
   const counts = {
@@ -1129,25 +1155,15 @@ export default function ServiceLibraryPage() {
     }, {}),
   };
 
-  const configuredViewPredicate = ownValue(
-    SERVICE_VIEW_PREDICATES,
-    selectedView,
-  );
-  const viewPredicate = configuredViewPredicate || (() => true);
-  const viewFiltered = filterAndRankServices(
-    services.filter(viewPredicate),
-    search,
-    { includeDescription: true },
-  );
-
+  const viewPredicate = ownValue(SERVICE_VIEW_PREDICATES, selectedView) || (() => true);
   const selectedSvc = services.find((service) => service.id === selectedId);
+  const found = filterAndRankServices(services.filter(viewPredicate), search, {
+    includeDescription: true,
+  });
+  // On a tablet the form opens inside the list, so the open service stays in it until it is closed.
+  const foundAndOpen = [...new Set([...found, selectedSvc])].filter(Boolean);
   const {
     actions: secondaryActions,
-    sections: secondarySections = [],
-    activeKey: secondaryActiveKey,
-    onChange: onSecondaryChange,
-    ariaLabel: secondaryAriaLabel,
-    navGridClassName: secondaryNavGridClassName,
   } = secondary ?? {};
   const handleCreate = async (data) => {
     const created = await aFetch("/admin/services", {
@@ -1164,35 +1180,31 @@ export default function ServiceLibraryPage() {
     loadServices();
     showToast(message);
   };
+  // Only the open service is put back, and only when the answer has it: else its form keeps the draft.
+  const handleLoadLatest = async () => {
+    const rows = await fetchCatalog();
+    showSavedService(rows.find((service) => service.id === selectedId));
+    showToast("Latest values loaded");
+  };
   const handleDeleted = () => {
     setSelectedId(null);
     loadServices();
     showToast("Archived");
   };
 
-  const tabs = [
-    { key: "catalog", label: "Services", Icon: Library },
-    { key: "protocols", label: "Treatments", Icon: Sprout },
-    { key: "discounts", label: "Discounts", Icon: Percent },
-  ];
-
   const selectView = (value) => {
     setSelectedView(value);
     setSelectedId(null);
   };
-  const headerAction = ownValue(
-    {
-      catalog: {
-        label: "Add Service",
-        icon: Plus,
-        onClick: () => {
-          setShowNew(true);
-          setSelectedId(null);
-        },
-      },
+  const headerAction = isDesktopCatalog && {
+    label: "Add Service",
+    icon: Plus,
+    disabled: saving,
+    onClick: () => {
+      setShowNew(true);
+      setSelectedId(null);
     },
-    tab,
-  );
+  };
 
   return (
     <UiSurface
@@ -1203,17 +1215,11 @@ export default function ServiceLibraryPage() {
         variant="workspace"
         title="Services"
         icon={Library}
-        sections={tabs}
+        sections={TABS}
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Services section"
-        navGridClassName="grid-cols-1 sm:grid-cols-3"
         actions={secondaryActions}
-        secondarySections={secondarySections}
-        secondaryActiveKey={secondaryActiveKey}
-        onSecondaryChange={onSecondaryChange}
-        secondaryAriaLabel={secondaryAriaLabel}
-        secondaryNavGridClassName={secondaryNavGridClassName}
         action={headerAction}
       />
 
@@ -1222,21 +1228,27 @@ export default function ServiceLibraryPage() {
           {toast}
         </ActionFeedback>
       )}
-      {tab === "catalog" && loadError && (
+      {isDesktopCatalog && loadError && (
         <Card className="mb-3">
           <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <ActionFeedback error className="flex-1">
               Service catalog unavailable: {loadError}
             </ActionFeedback>
-            <Button variant="secondary" onClick={loadServices}>
+            <Button variant="secondary" loading={loading} onClick={loadServices}>
               Retry
             </Button>
           </CardBody>
         </Card>
       )}
 
-      {tab === "catalog" &&
-        (isTablet ? (
+      <ServiceSecondaryPanes
+        isMobile={isMobile} tab={tab} catalogReset={catalogReset}
+        onBackToCatalog={() => setTab("catalog")} onSecondaryNav={setSecondary}
+      />
+
+      {isDesktopCatalog && (
+        <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
+        {isTablet ? (
           <div className="space-y-3">
             <CompactCategoryChips
               counts={counts}
@@ -1245,20 +1257,17 @@ export default function ServiceLibraryPage() {
             />
             <Card>
               <CardBody>
-                <Field label="Search services">
-                  <Input
-                    type="search"
-                    placeholder={SERVICE_SEARCH_PLACEHOLDER}
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                </Field>
+                <SearchInput
+                  aria-label="Search services"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
               </CardBody>
             </Card>
             {showNew && (
               <Card>
                 <DetailPane
-                  creating
+                  creating saving={saving} setSaving={setSaving}
                   onSaveNew={handleCreate}
                   onCancelNew={() => setShowNew(false)}
                 />
@@ -1267,7 +1276,7 @@ export default function ServiceLibraryPage() {
             <Card className="overflow-hidden">
               <ServiceRows
                 loading={loading}
-                services={viewFiltered}
+                services={foundAndOpen}
                 selectedId={selectedId}
                 showNew={showNew}
                 onSelect={(service) => {
@@ -1279,8 +1288,10 @@ export default function ServiceLibraryPage() {
                   selectedId === service.id ? (
                     <div className="border-b border-hairline border-zinc-200 bg-zinc-50">
                       <DetailPane
-                        svc={service}
+                        svc={service} saving={saving} setSaving={setSaving}
+                        onWritten={showSavedService}
                         onUpdated={handleUpdated}
+                        onLoadLatest={handleLoadLatest}
                         onDeleted={handleDeleted}
                       />
                     </div>
@@ -1363,23 +1374,20 @@ export default function ServiceLibraryPage() {
               aria-label="Services"
             >
               <div className="border-b border-hairline border-zinc-200 p-3">
-                <Field label="Search services">
-                  <Input
-                    type="search"
-                    placeholder={SERVICE_SEARCH_PLACEHOLDER}
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                  />
-                </Field>
+                <SearchInput
+                  aria-label="Search services"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
                 <div className="u-nums mt-2 text-ui-caption text-ink-secondary">
-                  {viewFiltered.length}{" "}
-                  {viewFiltered.length === 1 ? "service" : "services"}
+                  {found.length}{" "}
+                  {found.length === 1 ? "service" : "services"}
                 </div>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <ServiceRows
                   loading={loading}
-                  services={viewFiltered}
+                  services={found}
                   selectedId={selectedId}
                   showNew={showNew}
                   onSelect={(service) => {
@@ -1394,34 +1402,21 @@ export default function ServiceLibraryPage() {
               aria-label="Service details"
             >
               <DetailPane
+                key={selectedId} saving={saving} setSaving={setSaving}
                 svc={showNew ? null : selectedSvc}
                 creating={showNew}
                 onSaveNew={handleCreate}
                 onCancelNew={() => setShowNew(false)}
+                onWritten={showSavedService}
                 onUpdated={handleUpdated}
+                onLoadLatest={handleLoadLatest}
                 onDeleted={handleDeleted}
               />
             </section>
           </Card>
-        ))}
-
-      {tab === "protocols" && (
-        <Suspense
-          fallback={
-            <Card>
-              <CardBody className="py-10 text-center text-ink-secondary">
-                Loading protocol workspace…
-              </CardBody>
-            </Card>
-          }
-        >
-          <LawnProtocolCommandCenterPage
-            embedded
-            onSecondaryNav={setSecondary}
-          />
-        </Suspense>
+        )}
+        </fieldset>
       )}
-      {tab === "discounts" && <DiscountsSection />}
     </UiSurface>
   );
 }

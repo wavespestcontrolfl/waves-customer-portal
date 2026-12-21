@@ -95,7 +95,7 @@ describe("CommunicationsPageV2 Queue tab gating and lazy load", () => {
 
     const nav = screen.getByRole("navigation", { name: "Communications section" });
     const labels = within(nav).getAllByRole("button").map((b) => b.textContent.trim());
-    expect(labels.slice(0, 2)).toEqual(["SMS", "Queue"]);
+    expect(labels.slice(0, 6)).toEqual(["SMS", "Calls", "Email", "Portal", "Messenger", "Queue"]);
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/admin/leads/followup-queue"))).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: /^Queue/ }));
@@ -164,9 +164,9 @@ describe("WorkQueue", () => {
     expect(await screen.findByText("Alice Text")).toBeInTheDocument();
     expect(screen.queryByText("History Only")).not.toBeInTheDocument();
     expect(screen.queryByText("Ignored Winback")).not.toBeInTheDocument();
-    expect(screen.queryByText("+19415550888")).not.toBeInTheDocument();
-    expect(screen.queryByText("+19415550777")).not.toBeInTheDocument();
-    expect(screen.queryByText("+19415550666")).not.toBeInTheDocument();
+    expect(screen.queryByText("(941) 555-0888")).not.toBeInTheDocument();
+    expect(screen.queryByText("(941) 555-0777")).not.toBeInTheDocument();
+    expect(screen.queryByText("(941) 555-0666")).not.toBeInTheDocument();
 
     const smsLink = screen.getByRole("link", { name: /Alice Text/ });
     expect(smsLink).toHaveAttribute("href", "/admin/communications?message=SMabc123#tab=sms");
@@ -216,7 +216,7 @@ describe("WorkQueue", () => {
 
     // Retry only the failed calls feed.
     callsFail = false;
-    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("No missed calls in recent activity.")).toBeInTheDocument();
 
     // Refresh while attempt #1 SMS is still pending: abort + discard stale response.
@@ -229,11 +229,11 @@ describe("WorkQueue", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({})));
     mountQueue();
     await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(3));
-    expect(screen.getAllByRole("button", {name: "Retry"})).toHaveLength(3);
+    expect(screen.getAllByRole("button", {name: "Try again"})).toHaveLength(3);
     expect(screen.queryByText("No unresolved texts right now.")).toBeNull();
   });
 
-  it("caps each preview group at 3 rows and shows a view-all summary when truncated", async () => {
+  it("caps each preview group at 3 rows and shows how many there are in all", async () => {
     const tenSms = Array.from({ length: 10 }, (_, i) => ({
       id: `s-${i}`, twilioSid: `SM${i}`, customerName: `Customer ${i}`, body: `Msg ${i}`, responseNeedsResponse: true, createdAt: "2026-12-15T15:00:00Z",
     }));
@@ -248,6 +248,23 @@ describe("WorkQueue", () => {
     mountQueue();
     expect(await screen.findByText("Customer 0")).toBeInTheDocument();
     expect(screen.queryByText("Customer 3")).not.toBeInTheDocument();
-    expect(screen.getByText(/Showing 3 of 10\+/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Needs a reply/ })).toHaveTextContent("10+");
+  });
+
+  it("leaves out texts marked Done, and does not claim more when the page already reached older history", async () => {
+    const waiting = { id: "w", twilioSid: "SMw", customerName: "Waiting Sender", body: "Are you coming?", responseNeedsResponse: true, createdAt: "2026-12-15T15:00:00Z" };
+    const history = Array.from({ length: 24 }, (_, i) => ({ id: `h-${i}`, body: `Old ${i}`, responseNeedsResponse: false }));
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const p = new URL(String(url), "http://localhost").pathname;
+      if (p.endsWith("/communications/log")) return json({ messages: [waiting, ...history], hasMore: true });
+      if (p.endsWith("/followup-queue")) return json({ hotClicks: [], staleDrafts: [], quietCallers: [] });
+      return json({ calls: [] });
+    }));
+    mountQueue();
+    const group = (await screen.findByText("Waiting Sender")).closest("[class*='overflow-hidden']");
+    expect(within(group).getByText("1", { exact: true })).toBeInTheDocument();
+    expect(within(group).queryByText(/\+/)).not.toBeInTheDocument();
+    const log = fetch.mock.calls.map(([url]) => String(url)).find((url) => url.includes("/communications/log"));
+    expect(new URL(log, "http://localhost").searchParams.get("excludeHandled")).toBe("true");
   });
 });

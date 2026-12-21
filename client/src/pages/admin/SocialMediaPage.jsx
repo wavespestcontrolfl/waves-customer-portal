@@ -2,17 +2,8 @@ import { useState, useEffect, useCallback, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  Activity,
-  BarChart3,
-  CalendarDays,
-  FileText,
   History,
-  PenSquare,
-  Rss,
   Share2,
-  Sparkles,
-  Star,
-  TrendingUp,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import YouTubeShortsCard from "../../components/social/YouTubeShortsCard";
@@ -109,52 +100,42 @@ const SOCIAL_TABS = [
   {
     key: "campaigns",
     label: "Campaigns",
-    Icon: Sparkles,
   },
   {
     key: "audit",
     label: "Audit",
-    Icon: Activity,
   },
   {
     key: "reviews",
     label: "Graphics",
-    Icon: Star,
   },
   {
     key: "competitors",
     label: "Competitors",
-    Icon: TrendingUp,
   },
   {
     key: "compose",
     label: "Publish",
-    Icon: PenSquare,
   },
   {
     key: "rss",
     label: "RSS",
-    Icon: Rss,
   },
   {
     key: "calendar",
     label: "Calendar",
-    Icon: CalendarDays,
   },
   {
     key: "analytics",
     label: "Analytics",
-    Icon: BarChart3,
   },
   {
     key: "templates",
     label: "Templates",
-    Icon: FileText,
   },
   {
     key: "history",
     label: "History",
-    Icon: History,
   },
 ];
 
@@ -165,37 +146,31 @@ const SOCIAL_TAB_GROUPS = [
   {
     key: "studio",
     label: "Studio",
-    Icon: PenSquare,
     tabs: ["campaigns", "compose", "templates"],
   },
   {
     key: "posts",
     label: "Posts",
-    Icon: CalendarDays,
     tabs: ["calendar", "history"],
   },
   {
     key: "automation",
     label: "Automation",
-    Icon: Activity,
     tabs: ["rss", "audit"],
   },
   {
     key: "reviews",
     label: "Graphics",
-    Icon: Star,
     tabs: ["reviews"],
   },
   {
     key: "competitors",
     label: "Competitors",
-    Icon: TrendingUp,
     tabs: ["competitors"],
   },
   {
     key: "analytics",
     label: "Analytics",
-    Icon: BarChart3,
     tabs: ["analytics"],
   },
 ];
@@ -306,7 +281,7 @@ function FailureAlertBanner({ alert, onDismiss }) {
             })}
           </div>
         </div>
-        <Button onClick={onDismiss} variant="secondary">
+        <Button onClick={onDismiss} variant="ghost">
           Dismiss
         </Button>
       </Card>
@@ -436,7 +411,6 @@ export default function SocialMediaPage() {
         sections={SOCIAL_TAB_GROUPS.map((g) => ({
           key: g.key,
           label: g.label,
-          Icon: g.Icon,
         }))}
         activeKey={activeGroup.key}
         onSectionChange={(key) => {
@@ -444,35 +418,17 @@ export default function SocialMediaPage() {
           if (g) setTab(g.tabs[0]);
         }}
         ariaLabel="Social Media section"
+        secondarySections={activeGroup.tabs.length > 1 ? activeGroup.tabs.map((key) => ({ key, label: SOCIAL_LEAF_BY_KEY[key].label })) : []}
+        secondaryActiveKey={tab}
+        onSecondaryChange={setTab}
         navGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-6"
         variant="workspace"
       />
       {readError && (
         <Card className="mb-3 flex items-center justify-between gap-3 border-alert-fg bg-alert-bg border-l-4 text-alert-fg">
           <span>{readError}</span>
-          <Button onClick={loadData} variant="secondary">Retry</Button>
+          <Button onClick={loadData}>Retry</Button>
         </Card>
-      )}
-      {activeGroup.tabs.length > 1 && (
-        <div className="flex flex-wrap justify-center gap-2 mb-4">
-          {activeGroup.tabs.map((key) => {
-            const leaf = SOCIAL_LEAF_BY_KEY[key];
-            const active = tab === key;
-            const LeafIcon = leaf.Icon;
-            return (
-              <Button
-                key={key}
-                type="button"
-                onClick={() => setTab(key)}
-                variant={active ? "primary" : "secondary"}
-                className="gap-1.5"
-              >
-                <LeafIcon size={14} strokeWidth={1.9} />
-                {leaf.label}
-              </Button>
-            );
-          })}
-        </div>
       )}
       <FailureAlertBanner
         alert={alert}
@@ -774,7 +730,6 @@ function AutonomousStudioPanel({ showToast, onRan }) {
         <Button
           onClick={() => run("draft")}
           disabled={!!running}
-          variant="secondary"
         >
           {running === "draft" ? "Running..." : "Run Draft"}
         </Button>
@@ -844,7 +799,6 @@ function AutonomousDraftReview({ run, variants, chosenIdx, chosenVariant, chosen
                               }))
                             }
                             title={v?.conceptKey || `Variant ${idx + 1}`}
-                            variant="secondary"
                             className={cn(
                               "p-0 rounded-md cursor-pointer leading-none relative",
                               selected
@@ -930,7 +884,7 @@ function AutonomousDraftReview({ run, variants, chosenIdx, chosenVariant, chosen
                     <Button
                       onClick={() => rejectRun(run)}
                       disabled={busy}
-                      variant="danger"
+                      variant="ghost"
                     >
                       {acting === `reject-${run.id}`
                         ? "Rejecting..."
@@ -1278,7 +1232,6 @@ function AutonomousRunAuditTab({ showToast, onRan }) {
           <Button
             onClick={() => runNow("draft")}
             disabled={!!running}
-            variant="secondary"
           >
             {running === "draft" ? "Running..." : "Run Draft"}
           </Button>
@@ -1297,7 +1250,7 @@ function AutonomousRunAuditTab({ showToast, onRan }) {
       {loadError && (
         <Card className="text-alert-fg flex items-center justify-between gap-3">
           <span>{loadError}</span>
-          <Button onClick={() => load()} disabled={loading} variant="secondary">
+          <Button onClick={() => load()} disabled={loading}>
             Retry
           </Button>
         </Card>
@@ -1518,7 +1471,6 @@ function CampaignBuilderTab({ showToast, onSaved }) {
               <Button
                 onClick={saveDraft}
                 disabled={!preview || saving}
-                variant="secondary"
                 className="flex-1"
               >
                 {saving ? "Saving..." : "Save Draft"}
@@ -2302,7 +2254,6 @@ function ComposeTab({ showToast, onPublished }) {
             <Button
               onClick={handlePublish}
               disabled={publishing || !preview}
-              variant="secondary"
               className="flex-1"
             >
               {publishing ? "Publishing..." : "Publish All"}

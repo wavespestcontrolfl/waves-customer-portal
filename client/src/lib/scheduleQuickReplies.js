@@ -1,7 +1,8 @@
-// One-tap quick replies for the schedule message sheet (Phase 2).
-// Single source of truth for the owner-approved verbatim wording (2026-12-03),
-// greeting first-name fallback, and draft merge rules. Every tap only edits
-// the draft in place; nothing is sent until the user presses Send.
+// One-tap quick replies for the schedule message sheet (Phase 2 + 2026-12-19
+// expansion). Single source of truth for the owner-approved verbatim wording
+// (5 original on 2026-12-03 + 11 added on 2026-12-19), greeting first-name
+// fallback, and draft merge rules. Every tap only edits the draft in place;
+// nothing is sent until the user presses Send.
 
 const MAX_GREETING_FIRST_NAME_LEN = 24;
 const JUNK_FIRST_NAME_RE = /[0-9&@()/\\]/;
@@ -31,6 +32,61 @@ export const SCHEDULE_QUICK_REPLY_TEMPLATES = Object.freeze([
     id: "no_one_home",
     label: "No one home",
     body: "We're here for your inside service, but no one answered the door. Reply here if you'd like us to wait a few minutes.",
+  }),
+  Object.freeze({
+    id: "arrived",
+    label: "Arrived",
+    body: "We just arrived for your service today.",
+  }),
+  Object.freeze({
+    id: "running_early",
+    label: "Running early",
+    body: "We're running ahead of schedule today. Would it be okay if we stop by a little early?",
+  }),
+  Object.freeze({
+    id: "gate_code_needed",
+    label: "Gate code needed",
+    body: "We're at your gate and need an updated code or entry to get in. Could you reply with the code?",
+  }),
+  Object.freeze({
+    id: "outside_only",
+    label: "Outside only",
+    body: "We completed your exterior treatment today. Reply here if you need us inside too and our office will set up a visit.",
+  }),
+  Object.freeze({
+    id: "sprinklers_on",
+    label: "Sprinklers on",
+    body: "Your sprinklers are running right now. Could you pause them for a few minutes so we can treat?",
+  }),
+  Object.freeze({
+    id: "lawn_crew_here",
+    label: "Lawn crew here",
+    body: "Your lawn crew is working in the yard right now, so we'll wait a few minutes. Reply here if you'd rather we come back later.",
+  }),
+  Object.freeze({
+    id: "rain_delay",
+    label: "Rain delay",
+    body: "We're watching rain in your area and may need to shift today's visit so the treatment holds up. Our office will follow up.",
+  }),
+  Object.freeze({
+    id: "need_to_reschedule",
+    label: "Need to reschedule",
+    body: "We need to adjust today's visit time. Reply here with days or times that work for you and our office will get it updated.",
+  }),
+  Object.freeze({
+    id: "missed_you",
+    label: "Missed you",
+    body: "We stopped by for your visit today and missed you, so no service was completed. Reply here and our office will set a new time.",
+  }),
+  Object.freeze({
+    id: "inside_check_in",
+    label: "Inside check-in",
+    body: "Are you seeing any pest activity inside that you'd like us to focus on during today's visit?",
+  }),
+  Object.freeze({
+    id: "tried_calling",
+    label: "Tried calling",
+    body: "We just tried calling you about today's visit. Reply here or give us a call when you have a moment.",
   }),
 ]);
 

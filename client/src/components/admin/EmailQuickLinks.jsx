@@ -38,7 +38,7 @@ export default function EmailQuickLinks({ active, recipient, disabled, onInsert 
   };
 
   return <>
-    <Button variant="secondary" disabled={disabled} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}
+    <Button disabled={disabled} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}
       aria-haspopup="dialog" aria-expanded={active && open}>Quick Links</Button>
     <InsertLinkSheet open={active && open} onClose={() => setOpen(false)}
       layer={1100} links={[...STATIC_COMPOSER_LINKS, ...(library.referralPartners || []), ...STATIC_BOOKING_LINKS, ...HOW_TO_GUIDE_LINKS, ...(library.links || [])]}

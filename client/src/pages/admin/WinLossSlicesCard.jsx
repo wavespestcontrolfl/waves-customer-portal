@@ -135,7 +135,7 @@ export default function WinLossSlicesCard() {
               key={option}
               type="button"
               onClick={() => setDays(option)}
-              variant={option === days ? "primary" : "secondary"}
+              variant="secondary" aria-pressed={option === days}
               size="sm"
             >
               {option}d

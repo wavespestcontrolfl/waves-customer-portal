@@ -20,6 +20,9 @@ let mockPricingConfigRow = null;
 let mockDiscountRuleRow = null;
 let mockLawnBracketRows = [];
 let mockProposalRow = null;
+let mockReadError = null;
+let mockRuleRows = 1; // how many discount rules an update finds
+const mockLimits = []; // every row limit a read asked the database for
 const mockQualifyingEvidence = jest.fn();
 const mockActivePlanCustomer = jest.fn();
 jest.mock('../services/waveguard-existing-services', () => ({
@@ -38,16 +41,17 @@ jest.mock('../models/db', () => {
       join() { return b; },
       select() { return b; },
       orderBy() { return b; },
-      limit() { return b; },
+      limit(count) { mockLimits.push(count); return b; },
       async first() {
         if (table === 'pricing_config') return mockPricingConfigRow;
         if (table === 'service_discount_rules') return mockDiscountRuleRow;
         if (table === 'pricing_engine_proposals') return mockProposalRow;
         return null;
       },
-      async update(payload) { mockWrites.push({ table, op: 'update', payload }); return 1; },
+      async update(payload) { mockWrites.push({ table, op: 'update', payload }); return table === 'service_discount_rules' ? mockRuleRows : 1; },
       async insert(payload) { mockWrites.push({ table, op: 'insert', payload }); return [1]; },
       then(resolve, reject) {
+        if (mockReadError) return Promise.reject(mockReadError).then(resolve, reject);
         if (table === 'lawn_pricing_brackets') return Promise.resolve(mockLawnBracketRows).then(resolve, reject);
         return Promise.resolve([]).then(resolve, reject);
       },
@@ -104,21 +108,31 @@ async function withServer(fn) {
   }
 }
 
+// A whole-setting save names the values its screen started from: the stored ones, unless a test says otherwise.
+function withStartingValues(method, body) {
+  if (method !== 'PUT' || body?.data === undefined || 'expected' in body) return body;
+  const stored = mockPricingConfigRow?.data;
+  return { ...body, expected: typeof stored === 'string' ? JSON.parse(stored) : stored };
+}
+
 async function call(baseUrl, method, path, { role = 'technician', body } = {}) {
   const res = await fetch(`${baseUrl}/admin/pricing-config${path}`, {
     method,
     headers: { 'Content-Type': 'application/json', 'x-test-role': role },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(withStartingValues(method, body)),
   });
   return { status: res.status, json: await res.json().catch(() => null) };
 }
 
 beforeEach(() => {
   mockWrites.length = 0;
+  mockLimits.length = 0;
   mockPricingConfigRow = null;
   mockDiscountRuleRow = null;
   mockLawnBracketRows = [];
   mockProposalRow = null;
+  mockReadError = null;
+  mockRuleRows = 1;
   mockQualifyingEvidence.mockReset().mockResolvedValue({ tierKeys: [], setupWaiverKeys: [] });
   mockActivePlanCustomer.mockReset().mockResolvedValue(false);
 });
@@ -796,6 +810,103 @@ describe('pre-commit validation — nothing persists on a bad payload', () => {
   });
 });
 
+describe('a save names the value it started from', () => {
+  const save = (baseUrl, data, expected) => call(baseUrl, 'PUT', '/global_labor_rate', { role: 'admin', body: { data, expected } });
+  const configWrites = () => mockWrites.filter((w) => w.table === 'pricing_config');
+
+  test.each([
+    ['built on an older copy', { value: 35 }],
+    ['from a page opened before saves named their starting value', undefined],
+  ])('a save %s is refused: nothing is written and the stored value comes back', async (_from, expected) => {
+    mockPricingConfigRow = { config_key: 'global_labor_rate', category: 'global', data: { value: 36 } };
+    await withServer(async (baseUrl) => {
+      const res = await save(baseUrl, { value: 38 }, expected);
+      expect(res.status).toBe(409);
+      expect(res.json).toEqual({ error: 'This setting changed after the screen read it. Nothing was saved.', data: { value: 36 } });
+      expect(mockWrites).toEqual([]);
+    });
+  });
+
+  test('two saves from the same copy cannot both land', async () => {
+    const db = require('../models/db');
+    const { transaction } = db;
+    mockPricingConfigRow = { config_key: 'global_labor_rate', category: 'global', data: { value: 35 } };
+    // Two transactions at the same moment. A write shows to others when its transaction ends,
+    // and only `forUpdate()` makes a read wait for the one that holds the row.
+    let begin;
+    const both = new Promise((resolve) => { begin = resolve; });
+    let running = 0;
+    let rowFree = Promise.resolve();
+    db.transaction = async (fn) => {
+      let release = () => {};
+      let written;
+      const trx = (table) => {
+        const builder = db(table);
+        const { first, update } = builder;
+        let wait;
+        return Object.assign(builder, {
+          forUpdate() { wait = rowFree; rowFree = new Promise((resolve) => { release = resolve; }); return builder; },
+          async first() { await wait; return first(); },
+          async update(payload) { if (table === 'pricing_config') written = payload; return update(payload); },
+        });
+      };
+      running += 1;
+      if (running === 2) begin();
+      await both;
+      try { return await fn(trx); } finally {
+        if (written) mockPricingConfigRow = { ...mockPricingConfigRow, data: JSON.parse(written.data) };
+        release();
+      }
+    };
+    try {
+      await withServer(async (baseUrl) => {
+        const answers = await Promise.all([save(baseUrl, { value: 38 }, { value: 35 }), save(baseUrl, { value: 40 }, { value: 35 })]);
+        expect(answers.map((res) => res.status).sort()).toEqual([200, 409]);
+        expect(configWrites()).toHaveLength(1);
+      });
+    } finally { db.transaction = transaction; }
+  });
+
+  test('a save that starts from the stored value lands, in any key order, and returns what was stored', async () => {
+    mockPricingConfigRow = { config_key: 'pest_features', category: 'pest', data: JSON.stringify({ indoor: 15, cage: 10 }) };
+    await withServer(async (baseUrl) => {
+      const res = await call(baseUrl, 'PUT', '/pest_features', { role: 'admin', body: { data: { indoor: 16, cage: 10 }, expected: { cage: 10, indoor: 15 } } });
+      expect(res.status).toBe(200);
+      expect(res.json).toEqual({ success: true, data: { indoor: 16, cage: 10 } });
+      expect(JSON.parse(configWrites()[0].payload.data)).toEqual({ indoor: 16, cage: 10 });
+    });
+  });
+});
+
+// The Rodent WaveGuard policy lives in two tables. A save that names one field is completed from the stored row and written to both.
+test.each([[1, ['update']], [0, ['update', 'insert']]])('a rodent policy save reaches both tables whole, with %i discount rule rows', async (rows, ops) => {
+  const { schema } = require('../models/db');
+  mockRuleRows = rows;
+  mockPricingConfigRow = { config_key: 'rodent_waveguard', category: 'rodent', data: JSON.stringify({ tier_qualifier: false, exclude_from_pct_discount: false }) };
+  schema.hasTable.mockImplementation(async (table) => table === 'service_discount_rules');
+  try {
+    await withServer(async (baseUrl) => {
+      const res = await call(baseUrl, 'PUT', '/rodent_waveguard', { role: 'admin', body: { data: { exclude_from_pct_discount: true } } });
+      expect(res.status).toBe(200);
+    });
+  } finally { schema.hasTable.mockResolvedValue(false); }
+  const policy = { tier_qualifier: false, exclude_from_pct_discount: true };
+  expect(JSON.parse(mockWrites.find((w) => w.table === 'pricing_config').payload.data)).toEqual(policy);
+  const rules = mockWrites.filter((w) => w.table === 'service_discount_rules');
+  expect(rules.map((w) => w.op)).toEqual(ops);
+  rules.forEach((w) => expect(w.payload).toMatchObject(policy));
+  if (rows === 0) expect(rules[1].payload.service_key).toBe('rodent_bait');
+});
+
+test.each(['/lawn-brackets', '/discount-rules', '/audit-log'])('a failed read of %s is an error, never an empty list', async (path) => {
+  mockReadError = new Error('synthetic read failure');
+  await withServer(async (baseUrl) => {
+    const res = await call(baseUrl, 'GET', path, { role: 'admin' });
+    expect(res.status).toBe(500);
+    expect(res.json).toEqual({ error: 'synthetic read failure' });
+  });
+});
+
 describe('/margin-check — honors the requested tier, costs are fully allocated', () => {
   test('bronze prices a single-service bundle; platinum prices four', async () => {
     await withServer(async (baseUrl) => {
@@ -842,6 +953,17 @@ describe('/margin-check — honors the requested tier, costs are fully allocated
       const expected = Math.round((laborPerVisit + 6.34 + drivePerVisit) * 4 + GLOBAL.ADMIN_ANNUAL);
       expect(pest.estimatedCost).toBe(expected);
     });
+  });
+});
+
+describe('price history reads', () => {
+  it.each([
+    ['/audit-log?limit=all', []], ['/audit-log?limit=30', [30]], ['/audit-log', [50]],
+    ['/changelog?limit=all', []], ['/changelog?limit=900', [500]], ['/changelog', [100]],
+  ])('GET %s asks the database for rows up to %j (none = every entry, for a search)', async (path, limits) => {
+    const { status } = await withServer((baseUrl) => call(baseUrl, 'GET', path, { role: 'admin' }));
+    expect(status).toBe(200);
+    expect(mockLimits).toEqual(limits);
   });
 });
 

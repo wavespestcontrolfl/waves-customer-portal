@@ -1,9 +1,11 @@
+// admin-ui-standard: v1
 import "./customer-directory.css";
+import CallBridgeLink from "./CallBridgeLink";
 import CustomerHealthGrade from "./CustomerHealthGrade";
 import DidYouMean, { isApproximateRow } from "./DidYouMean";
-import { Fragment, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, CalendarDays, MapPin, MessageSquare, MoreHorizontal, PenLine, Phone, ShieldCheck, Trash2 } from "lucide-react";
-import { Button, Table, THead, TBody, TR, TH, TD } from "../ui";
+import { Children, Fragment, useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle, ArrowDown, ArrowUp, MessageSquare, MoreHorizontal, Phone, ShieldCheck, Trash2 } from "lucide-react";
+import { Button, buttonStyles, Table, THead, TBody, TR, TH, TD } from "../ui";
 import { formatETDateOnly } from "../../lib/timezone";
 import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
 
@@ -52,10 +54,7 @@ function resolveTier(tier) {
 function renderAddressContent(address, compact) {
   if (!compact) return address;
   const parts = splitAddressLocality(address);
-  return <>
-    <MapPin size={16} aria-hidden="true" />
-    {parts ? <span><span>{parts.street}</span>{" "}<span className="directory-city">{parts.locality}</span></span> : <span>{address}</span>}
-  </>;
+  return parts ? <span><span>{parts.street}</span>{" "}<span className="directory-city">{parts.locality}</span></span> : <span>{address}</span>;
 }
 
 function renderAttention(overdueCount, compact) {
@@ -67,7 +66,7 @@ function renderAttention(overdueCount, compact) {
 function ServiceDate({ date, compact }) {
   const next = date ? formatETDateOnly(date, { month: "short", day: "numeric" }) : null;
   if (!compact) return next || "Not scheduled";
-  return <><CalendarDays size={16} aria-hidden /><span>{next ? `Next ${next}` : "Not scheduled"}</span></>;
+  return <span>{next ? `Next ${next}` : "Not scheduled"}</span>;
 }
 
 function CustomerDirectoryCells({ customer, visible, compact, propertyId }) {
@@ -94,6 +93,7 @@ function CustomerDirectoryCells({ customer, visible, compact, propertyId }) {
 function DirectoryActions({ name, compact, descriptionId, children }) {
   // Avoid mounting the buttons and icons of every closed menu on a phone.
   const [visited, setVisited] = useState(false);
+  if (!Children.toArray(children).length) return null;
   return (
     <details onToggle={(event) => {
       if (event.currentTarget.open) setVisited(true);
@@ -116,15 +116,11 @@ function DirectoryActions({ name, compact, descriptionId, children }) {
   );
 }
 
-export default function CustomerDirectoryTable({ customers, onOpen, onEdit, onDelete, onCall, onMessage, canEdit, sortBy, sortDir, onSort, editingId, editor, visibleColumns = ["customer", "property", "tier", "nextService", "attention", "actions"], compact = false }) {
+export default function CustomerDirectoryTable({ customers, onOpen, onDelete, canEdit, sortBy, sortDir, onSort, visibleColumns = ["customer", "property", "tier", "nextService", "attention", "actions"], compact = false }) {
   const root = useRef(null);
   const tableId = useId();
   const openCustomerSms = useCustomerSms();
   const handleMessage = (customer) => {
-    if (onMessage) {
-      onMessage(customer);
-      return;
-    }
     openCustomerSms?.(
       { id: customer.id, firstName: customer.firstName, lastName: customer.lastName, phone: customer.phone },
       { layout: "sheet" },
@@ -151,7 +147,7 @@ export default function CustomerDirectoryTable({ customers, onOpen, onEdit, onDe
     // pointerup. iOS Safari releases the pointer BEFORE it dispatches the
     // compatibility mousedown that focuses the containing main, so clearing
     // on pointerup let that focusin close the menu and the click then landed
-    // on nothing — Open profile / Edit customer / Messages did nothing on
+    // on nothing — the menu actions did nothing on
     // phones. A cancelled gesture or a move to the keyboard still clears it.
     document.addEventListener("click", endPointer);
     document.addEventListener("pointercancel", endPointer);
@@ -181,6 +177,7 @@ export default function CustomerDirectoryTable({ customers, onOpen, onEdit, onDe
         const name = formatCustomerName(customer);
         const propertyId = visible.has("property") && duplicateNames?.has(normalizeCustomerName(name))
           ? `${tableId}-property-${at}` : undefined;
+        const canMessage = Boolean(customer.phone && canMessageCustomer(customer, canEdit));
         return <Fragment key={customer.id}>
           {isApproximateRow(customer) && !isApproximateRow(customers[at - 1]) && <TR className="customer-directory-did-you-mean"><TD colSpan={visibleColumnCount} className="p-0"><DidYouMean /></TD></TR>}
           <TR className="customer-directory-record" data-place-id={customer.id} data-place-name={name}>
@@ -194,21 +191,13 @@ export default function CustomerDirectoryTable({ customers, onOpen, onEdit, onDe
             <CustomerDirectoryCells customer={customer} visible={visible} compact={compact} propertyId={propertyId} />
             <TD className="customer-directory-actions">
               <DirectoryActions name={name} compact={compact} descriptionId={propertyId}>
-                {customer.phone && <>
-                  {onCall && <Button variant="ghost" className="ui-menu-action" onClick={() => onCall(customer)}><Phone size={16} />Call via Waves</Button>}
-                  {canMessageCustomer(customer, canEdit) && (
-                    <Button variant="ghost" className="ui-menu-action" onClick={() => handleMessage(customer)}><MessageSquare size={16} />Messages</Button>
-                  )}
-                </>}
-                {canEdit && <>
-                  <Button variant="ghost" className="ui-menu-action" onClick={() => onEdit(customer)}><PenLine size={16} />Edit customer</Button>
-                  <Button variant="ghost" className="ui-menu-action text-alert-fg" onClick={() => onDelete(customer.id, name)}><Trash2 size={16} />Delete customer</Button>
-                </>}
-                <Button variant="ghost" className="ui-menu-action" onClick={() => onOpen(customer.id)}>Open profile</Button>
+                {/* The call bridge is owner-only: no "Call via Waves" item for a technician. */}
+                {canEdit && <CallBridgeLink phone={customer.phone} customerName={name} customerIdHint={customer.id} aria-label={`Call ${name} via Waves`} styledButton stopPropagation={false} className={buttonStyles({ variant: "ghost", className: "ui-menu-action" })}><Phone size={16} />Call via Waves</CallBridgeLink>}
+                {canMessage && <Button variant="ghost" className="ui-menu-action" onClick={() => handleMessage(customer)}><MessageSquare size={16} />Messages</Button>}
+                {canEdit && <Button variant="ghost" className="ui-menu-action" onClick={() => onDelete(customer.id, name)}><Trash2 size={16} />Delete customer</Button>}
               </DirectoryActions>
             </TD>
           </TR>
-          {editingId === customer.id && <TR className="customer-directory-editor"><TD colSpan={visibleColumnCount}>{editor}</TD></TR>}
         </Fragment>;
       })}</TBody>
     </Table>

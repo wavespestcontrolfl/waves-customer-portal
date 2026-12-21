@@ -72,6 +72,7 @@ const BOARD_V2 = {
     totalCents: 46000,
   },
   busySeason: {
+    eligible: true,
     year: 2027,
     start: '2027-03-01',
     end: '2027-08-31',
@@ -110,16 +111,117 @@ async function showBoard(board) {
   await screen.findByLabelText(`Scoreboard for ${board.technician.name}`);
 }
 
-describe('Tech Scoreboard v2 tab', () => {
+const press = name => fireEvent.click(screen.getByRole('button', { name }));
+const reveal = () => press('Show my amounts');
+
+describe('Personal scoreboard', () => {
+  it('shows progress without promising unsigned rewards or inventing a plan count', async () => {
+    await showBoard({ ...BOARD_V2,
+      moneyThisMonth: { ...BOARD_V2.moneyThisMonth, planPending: true, monthlyBonusEligible: false,
+        monthlyBonusCents: 0, monthlyBonusPayDate: null, totalCents: 16000 },
+      busySeason: { ...BOARD_V2.busySeason, planPending: true, eligible: false, qualified: false,
+        prizeCents: 0, altPaidDaysOff: 0, choice: null, payDate: null },
+      leanV3: { salesLadder: { hasLadderEvents: false, effectivePlans90d: 0, tierLabel: 'Starter',
+        plansToNextTier: 5, nextTierLabel: 'Builder', effectiveRateBps: 1000 } },
+    });
+    expect(screen.getByText('2 straight Gold months')).toBeInTheDocument();
+    expect(screen.getByText('Awaiting verified plans')).toBeInTheDocument();
+    press('Sales');
+    expect(screen.getByText(/Plan progress will appear/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/0 qualifying plans|5 plans to Builder/);
+    press('Bonuses');
+    expect(screen.getByText(/signed rewards plan/i)).toBeInTheDocument();
+    expect(screen.getByText('5 / 6 Gold')).toBeInTheDocument();
+    reveal();
+    expect(screen.getByText('Pending')).toBeInTheDocument();
+    expect(screen.getByText('Signed rewards plan pending')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\$500|Jan 2027|Mar 2027|Qualified!/);
+    expect(screen.getAllByText('$300.00')).toHaveLength(1);
+    expect(document.body.textContent).toContain('Commission recorded, 2027$300.00');
+    expect(document.body.textContent).toContain('$160.00');
+  });
+
+  it.each([[false, true], [true, false], [false, false]])('keeps inactive sales tiers separate from earnings (%s / %s)', async (gateEnabled, pilotActive) => {
+    await showBoard({ ...BOARD_V2, leanV3: { salesLadder: {
+      gateEnabled, pilotActive, effectivePlans90d: 11, tierLabel: 'Builder', effectiveRateBps: 1000,
+      plansToNextTier: 1, nextTierLabel: 'Closer', qualityGateMet: true,
+    } } });
+    expect(screen.getByText('2 straight Gold months')).toBeInTheDocument();
+    press('Sales');
+    expect(screen.getByText('Pilot off')).toBeInTheDocument();
+    expect(screen.getByText('1 plan to Closer')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\$|13% active|20% active|unlocked/i);
+    reveal();
+    expect(screen.getByText(/\$200.00 paid/)).toBeInTheDocument();
+    press('Reviews');
+    expect(document.body.textContent).not.toMatch(/\$/);
+    expect(screen.getByText('4 reviews earn full quality points.')).toBeInTheDocument();
+    reveal();
+    fireEvent.blur(window);
+    expect(document.body.textContent).not.toMatch(/\$/);
+  });
+
+  it('uses the effective rate when quality limits an active pilot, even at the top plan tier', async () => {
+    await showBoard({ ...BOARD_V2, leanV3: { salesLadder: {
+      gateEnabled: true, pilotActive: true, tier: 'top_producer', tierLabel: 'Top Producer',
+      effectivePlans90d: 24, effectiveRateBps: 1000, qualityGateMet: false, qualityGateMinScore: 80,
+    } } });
+    press('Sales');
+    expect(screen.getByText('Pilot active')).toBeInTheDocument();
+    expect(screen.getByText(/Base rate applies. Prior-month quality needs 80 points/)).toBeInTheDocument();
+    expect(screen.getByText('Highest plan tier')).toBeInTheDocument();
+    expect(screen.getAllByText('10%')).toHaveLength(2);
+  });
+
+  it('shows no invented score or review step when no measurement or step is available', async () => {
+    await showBoard({ ...BOARD_V2, monthly: { ...BOARD_V2.monthly, complete: false, score: null, tier: 'none' },
+      reviews: { ...BOARD_V2.reviews, stepThresholdCount: null, stepAmountCents: null, stepReached: false } });
+    expect(screen.getByRole('img', { name: 'Monthly score not yet available' })).toBeInTheDocument();
+    press('Reviews');
+    expect(document.body.textContent).not.toMatch(/null|undefined|higher rate|rate changes/i);
+  });
+
+  it.each([['clocked_in', false, true], ['clocked_in', true, false], ['off_duty', false, false]])(
+    'limits milestone animation to a parked shift (%s, driving %s)', async (clockStatus, drivingNow, visible) => {
+      await showBoard({ ...BOARD_V2, leanV3: { dailyRings: { clockStatus, drivingNow } },
+        reviews: { ...BOARD_V2.reviews, count: 17, countedCount: 15 } });
+      expect(Boolean(screen.queryByText('Review milestone reached'))).toBe(visible);
+      press('Reviews');
+      expect(screen.getByText(/Monthly cap reached/)).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/\$/);
+    });
+
+  it('hides private amounts again after ten seconds', async () => {
+    await showBoard(BOARD_V2);
+    press('Bonuses');
+    vi.useFakeTimers();
+    try {
+      reveal();
+      expect(screen.getByTestId('year-statement')).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(10000);
+      await vi.waitFor(() => expect(screen.queryByTestId('year-statement')).not.toBeInTheDocument());
+      expect(document.body.textContent).not.toMatch(/\$/);
+    } finally { vi.useRealTimers(); }
+  });
   it('renders month score ring, tier, money earned this month, instant review notice, 6 parts, streak chips, busy-season top prize, and flat stay bonus', async () => {
     await showBoard(BOARD_V2);
     expect(adminFetch.mock.calls.map(c => c[0])).toEqual(['/tech/rewards-scoreboard']);
     expect(screen.getByRole('img', { name: /Monthly score 92\.5 out of 100, Gold/i })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/\$/);
+    expect(screen.queryByTestId('year-statement')).not.toBeInTheDocument();
+    press('Reviews');
+    reveal();
+    expect(screen.getByText(/Latest review landed on Jul 18, 2027 — \+\$20\.00/)).toBeInTheDocument();
+    press('Bonuses');
+    reveal();
     expect(screen.getByText('$460.00')).toBeInTheDocument(); // $300 + $160
     expect(screen.getAllByText('$300.00').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('$160.00')).toBeInTheDocument();
-    expect(screen.getByText(/Latest review landed on Jul 18, 2027 — \+\$20\.00/)).toBeInTheDocument();
-
+    expect(screen.getByText('5 / 6 Gold')).toBeInTheDocument();
+    expect(screen.getByText('$1,500.00 on Jan 12, 2028')).toBeInTheDocument();
+    expect(screen.getByTestId('year-statement')).toHaveTextContent(/^\/tech\/rewards-scoreboard\/year-statement$/);
+    press('Overview');
+    press('See my six scores');
     const parts = screen.getByRole('table', { name: 'Score parts' });
     expect(within(parts).getByText('Return visits')).toBeInTheDocument();
     expect(within(parts).getByText('Arrival on time')).toBeInTheDocument();
@@ -131,10 +233,7 @@ describe('Tech Scoreboard v2 tab', () => {
     expect(within(parts).getByText('Re-weighted (low volume)')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/owner rating/i);
 
-    expect(screen.getByText(/3\+ straight Gold months unlocked/i)).toBeInTheDocument();
-    expect(screen.getByText('5 / 6 Gold')).toBeInTheDocument();
-    expect(screen.getByText('$1,500.00 on Jan 12, 2028')).toBeInTheDocument();
-    expect(screen.getByTestId('year-statement')).toHaveTextContent(/^\/tech\/rewards-scoreboard\/year-statement$/);
+    expect(document.body.textContent).not.toMatch(/unlocked|\$/i);
   });
 
   it('switches months when another month is picked', async () => {
@@ -159,6 +258,8 @@ describe('Tech Scoreboard v2 tab', () => {
       stayBonus: { reason: 'no_hire_date' },
     });
     expect(screen.getByText(/Safety cap active: held at 79 \(uncapped 94\)/i)).toBeInTheDocument();
+    press('Bonuses');
+    reveal();
     expect(screen.getByText('Paid on your paycheck.')).toBeInTheDocument();
     expect(screen.getByText('Hire date not on file')).toBeInTheDocument();
   });
@@ -177,6 +278,8 @@ describe('Tech Scoreboard v2 tab', () => {
         year: 2026, eligible: false, qualified: false, prizeCents: 0, altPaidDaysOff: 0, payDate: null, choice: null,
       },
     });
+    press('Bonuses');
+    reveal();
     expect(screen.getByText('Monthly score bonuses begin Jan 2027.')).toBeInTheDocument();
     expect(screen.getByText(/Busy-season top prize starts Mar 2027/i)).toBeInTheDocument();
   });

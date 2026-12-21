@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { unansweredSmsReply } from "./sms-delivery";
+import { smsSendResult, unansweredSmsReply } from "./sms-delivery";
 
 const needsSmsReply = (messages) => Boolean(unansweredSmsReply(messages));
 
@@ -11,6 +11,22 @@ const message = (direction, createdAt, overrides = {}) => ({
   messageType: direction === "outbound" ? "manual" : "inbound",
   status: direction === "outbound" ? "sent" : "received",
   ...overrides,
+});
+
+describe("smsSendResult", () => {
+  it("accepts an ordinary text only with a provider id", () => {
+    expect(smsSendResult({ sent: true, providerMessageId: `SM${"a".repeat(32)}` }, "Hi", " Email sent.")).toEqual({
+      ok: true, text: "Provider accepted; delivery is not yet confirmed. Email sent.",
+    });
+    expect(() => smsSendResult({ sent: true, providerMessageId: "suppressed", reason: "Blocked" }, "Hi")).toThrow("Blocked");
+    expect(() => smsSendResult(null, "Hi")).toThrow("Your draft is retained");
+  });
+
+  it("reads an applicant text by its outcome, and an unknown outcome as not sent", () => {
+    expect(smsSendResult({ recruiting: true, outcome: "deferred" }, "Hi").ok).toBe(true);
+    expect(smsSendResult({ recruiting: true, outcome: "uncertain" }, "Hi")).toMatchObject({ ok: false, text: expect.stringMatching(/may already have this text.*: Hi$/) });
+    expect(() => smsSendResult({ recruiting: true, outcome: "failed" }, "Hi")).toThrow();
+  });
 });
 
 describe("needsSmsReply", () => {
@@ -314,4 +330,24 @@ it("does not treat a proactive approved draft as an answer but allows a nearby r
   expect(needsSmsReply([request, nudge])).toBe(true);
   const reply = message("outbound", "2026-09-21T13:01:30Z", { responseIsAnswer: true });
   expect(needsSmsReply([request, nudge, reply])).toBe(false);
+});
+
+it("clears on staff-action confirmations within 72h, keeps customer self-service, >72h, and reminders pending", () => {
+  const request = message("inbound", "2026-12-10T12:00:00Z");
+  expect(needsSmsReply([
+    request,
+    message("outbound", "2026-12-10T14:00:00Z", { messageType: "appointment_rescheduled", responseIsAnswer: true }),
+  ])).toBe(false);
+  expect(needsSmsReply([
+    request,
+    message("outbound", "2026-12-10T14:00:00Z", { messageType: "appointment_rescheduled", responseIsAnswer: false }),
+  ])).toBe(true);
+  expect(needsSmsReply([
+    request,
+    message("outbound", "2026-12-14T00:00:00Z", { messageType: "appointment_rescheduled", responseIsAnswer: true }),
+  ])).toBe(true);
+  expect(needsSmsReply([
+    request,
+    message("outbound", "2026-12-10T14:00:00Z", { messageType: "appointment_reminder", responseIsAnswer: false }),
+  ])).toBe(true);
 });

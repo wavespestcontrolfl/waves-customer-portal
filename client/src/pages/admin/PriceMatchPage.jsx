@@ -319,14 +319,13 @@ export default function PriceMatchPage() {
         is emailed until you review and click send.
       </p>
       <div
-        className="mb-5 flex flex-wrap gap-2"
+        className="mb-5 flex md:flex-wrap gap-2 u-mobile-slider"
         role="group"
         aria-label="Draft status"
       >
         {FILTERS.map((f) => (
           <Button
             key={f.key}
-            variant={filter === f.key ? "primary" : "secondary"}
             aria-pressed={filter === f.key}
             onClick={() => {
               setFilter(f.key);

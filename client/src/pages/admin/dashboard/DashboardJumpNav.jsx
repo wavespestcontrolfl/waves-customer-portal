@@ -1,28 +1,20 @@
+// admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
 import { LayoutDashboard } from "lucide-react";
 import AdminCommandHeader from "../../../components/admin/AdminCommandHeader";
-import {
-  Button,
-  Card,
-  CardBody,
-  Field,
-  Input,
-  Select,
-} from "../../../components/ui";
+import { Button, Card, CardBody, Field, Input } from "../../../components/ui";
+import { etDateString, formatETDateOnly } from "../../../lib/timezone";
 
-// Point-in-time → rolling windows (inclusive of today) → calendar-to-date.
-// Server resolves each id via the shared periodStartDate (admin-dashboard.js).
-// `long` is the mobile <select> label — the abbreviations earn their keep as
-// desktop pills but read like alphabet soup in a dropdown.
+// Every window ends today; the server resolves each id (periodStartDate in admin-dashboard.js).
 const PERIODS = [
-  { id: "today", label: "Today", long: "Today" },
-  { id: "last_7", label: "7D", long: "Last 7 days" },
-  { id: "last_30", label: "30D", long: "Last 30 days" },
-  { id: "last_90", label: "90D", long: "Last 90 days" },
-  { id: "wtd", label: "WTD", long: "Week to date" },
-  { id: "mtd", label: "MTD", long: "Month to date" },
-  { id: "qtd", label: "QTD", long: "Quarter to date" },
-  { id: "ytd", label: "YTD", long: "Year to date" },
+  { id: "wtd", label: "This week" },
+  { id: "mtd", label: "This month" },
+  { id: "qtd", label: "This quarter" },
+  { id: "ytd", label: "This year" },
+  { id: "today", label: "1 day" }, // "Today" is already a section tab right above
+  { id: "last_7", label: "7 days" },
+  { id: "last_30", label: "30 days" },
+  { id: "last_90", label: "90 days" },
 ];
 
 // A clicked tab keeps its highlight while its smooth scroll runs; the hold
@@ -41,10 +33,10 @@ function scrollParent(el) {
 
 // Scroll mode's active section, from live geometry: the last section whose
 // top has passed a line a quarter of the way down the area under the sticky
-// nav (measured, since the nav's height changes with the breakpoint and the
-// period card's wrapping). A jumped-to heading lands at its scroll margin
-// just under the nav, above that line. At the very end of the page the last
-// section wins: a short one can never reach the line.
+// nav (measured, since the nav's height changes with the breakpoint). A
+// jumped-to heading lands at its scroll margin just under the nav, above that
+// line. At the very end of the page the last section wins: a short one can
+// never reach the line.
 function activeSectionId(els, navBottom, atEnd) {
   if (atEnd) return els[els.length - 1].id;
   const line = navBottom + (window.innerHeight - navBottom) / 4;
@@ -55,6 +47,56 @@ function activeSectionId(els, navBottom, atEnd) {
   return id;
 }
 
+// One swipe row of periods. Custom asks for a start date and runs through today.
+function PeriodRow({ period, customRange, onSelectPeriod, onApplyCustomRange }) {
+  const [draftFrom, setDraftFrom] = useState(null); // null = the date box is closed
+  const today = etDateString();
+  return (
+    <div className="relative">
+      <div role="group" aria-label="Period" className="u-scroll-strip flex gap-2">
+        {PERIODS.map((p) => (
+          <Button
+            key={p.id}
+            aria-pressed={period === p.id}
+            className="shrink-0"
+            onClick={() => { onSelectPeriod(p.id); setDraftFrom(null); }}
+          >
+            {p.label}
+          </Button>
+        ))}
+        <Button
+          aria-pressed={period === "custom"}
+          className="shrink-0"
+          onClick={() => setDraftFrom(draftFrom === null ? customRange?.from || "" : null)}
+        >
+          {period === "custom" && customRange
+            ? `Since ${formatETDateOnly(customRange.from, { month: "short", day: "numeric", year: "numeric" })}`
+            : "Custom"}
+        </Button>
+      </div>
+      {draftFrom !== null && (
+        <Card className="absolute right-0 top-full z-30 mt-1 w-[min(320px,100%)]">
+          <CardBody className="space-y-3">
+            <Field label="Since">
+              <Input type="date" max={today} value={draftFrom} onChange={(e) => setDraftFrom(e.target.value)} />
+            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="ghost" className="w-full" onClick={() => setDraftFrom(null)}>Cancel</Button>
+              <Button
+                className="w-full"
+                disabled={!draftFrom || draftFrom > today}
+                onClick={() => { onApplyCustomRange(draftFrom); setDraftFrom(null); }}
+              >
+                Apply
+              </Button>
+            </div>
+          </CardBody>
+        </Card>
+      )}
+    </div>
+  );
+}
+
 // Sticky section tabs + the period selector that drives the period-scoped
 // panels (Core-KPI tiles + Marketing Attribution). Two modes:
 //   - scroll mode (default): sections are anchors on the same page; the active
@@ -63,22 +105,13 @@ function activeSectionId(els, navBottom, atEnd) {
 //     scorecard): the pills are real tabs; the parent owns which single
 //     section renders, so scroll tracking is skipped entirely.
 export default function DashboardJumpNav({
-  title,
-  dateLabel,
   sections,
-  period,
-  customRange,
-  todayISO,
-  periodLabel,
-  onSelectPeriod,
-  onApplyCustomRange,
   activeSection,
   onSelectSection,
+  ...periodProps
 }) {
   const controlled = typeof onSelectSection === "function";
   const [active, setActive] = useState(sections[0]?.id || null);
-  const [showRangePicker, setShowRangePicker] = useState(false);
-  const [draftFrom, setDraftFrom] = useState("");
   const navRef = useRef(null);
   // Set while scroll mode is tracking: hold(id) keeps a clicked section lit
   // while its smooth scroll passes other sections.
@@ -157,17 +190,11 @@ export default function DashboardJumpNav({
     }
   };
 
-  const applyCustom = () => {
-    if (!draftFrom || draftFrom > todayISO) return;
-    onApplyCustomRange(draftFrom);
-    setShowRangePicker(false);
-  };
-
+  // The negative offset lets the title row scroll away: only the tabs and the periods stay in view.
   return (
-    <div ref={navRef} data-qa="dashboard-jump-nav" className="z-20 mb-4 md:sticky md:top-0 md:bg-surface-page md:pb-2">
+    <div ref={navRef} data-qa="dashboard-jump-nav" className="z-20 mb-4 md:sticky md:-top-20 md:bg-surface-page md:pb-2">
       <AdminCommandHeader
-        title={title}
-        subtitle={dateLabel}
+        title="Dashboard"
         icon={LayoutDashboard}
         sections={sections.map((section) => ({ key: section.id, label: section.label }))}
         activeKey={current}
@@ -176,131 +203,9 @@ export default function DashboardJumpNav({
         navGridClassName="grid-cols-5"
         variant="workspace"
         sticky={false}
-        className="mb-2 md:mb-2 md:bg-transparent md:pb-0"
+        className="!mb-2 md:!pb-0"
       />
-
-      <Card>
-        <CardBody className="flex flex-col gap-2 py-2 xl:flex-row xl:items-center xl:justify-between">
-          {/* The period controls keep the dashboard's current state and fetch
-              semantics; shared controls provide the comfortable target size. */}
-          <div className="relative flex min-w-0 items-center gap-2">
-          {periodLabel && (
-            <span className="hidden whitespace-nowrap text-ui-caption text-ink-secondary lg:inline">
-              {periodLabel}
-            </span>
-          )}
-          <Select
-            aria-label="Period"
-            value={period}
-            onChange={(e) => {
-              const v = e.target.value;
-              if (v === "custom") {
-                // Selecting Custom… opens the date picker; the select snaps
-                // back to the current period until a date is actually applied.
-                setDraftFrom(customRange?.from || "");
-                setShowRangePicker(true);
-                return;
-              }
-              onSelectPeriod(v);
-              setShowRangePicker(false);
-            }}
-            className="md:hidden"
-          >
-            {PERIODS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.long}
-              </option>
-            ))}
-            <option value="custom">
-              {period === "custom" && customRange
-                ? `Since ${customRange.from}`
-                : "Custom range…"}
-            </option>
-          </Select>
-          {/* Re-selecting the already-active custom option fires no change
-              event, so once a range is applied the select alone can't reopen
-              the picker — this button is the way back in on mobile. */}
-          {period === "custom" && (
-            <Button
-              type="button"
-              onClick={() => {
-                setDraftFrom(customRange?.from || "");
-                setShowRangePicker((v) => !v);
-              }}
-              variant="secondary"
-              className="shrink-0 md:hidden"
-            >
-              Edit
-            </Button>
-          )}
-          <div className="hidden max-w-full overflow-x-auto md:block">
-            <div className="inline-flex items-center gap-1">
-              {PERIODS.map((p) => (
-                <Button
-                  key={p.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectPeriod(p.id);
-                    setShowRangePicker(false);
-                  }}
-                  variant={period === p.id ? "primary" : "secondary"}
-                  aria-pressed={period === p.id}
-                  className="shrink-0 px-3"
-                >
-                  {p.label}
-                </Button>
-              ))}
-              <Button
-                type="button"
-                onClick={() => {
-                  setDraftFrom(customRange?.from || "");
-                  setShowRangePicker((v) => !v);
-                }}
-                variant={period === "custom" ? "primary" : "secondary"}
-                aria-pressed={period === "custom"}
-                className="shrink-0 whitespace-nowrap px-3"
-                title="Custom lookback — pick a start date (through today)"
-              >
-                {period === "custom" && customRange
-                  ? `Since ${customRange.from}`
-                  : "Custom"}
-              </Button>
-            </div>
-          </div>
-          {showRangePicker && (
-            <Card className="absolute right-0 top-full z-30 mt-1 w-[min(320px,calc(100vw-32px))]">
-              <CardBody className="flex flex-col gap-3">
-                <Field label="Since">
-                  <Input
-                  type="date"
-                  max={todayISO}
-                  value={draftFrom}
-                  onChange={(e) => setDraftFrom(e.target.value)}
-                  />
-                </Field>
-                <div className="text-ui-caption text-ink-secondary">through today</div>
-                <div className="ui-record-actions justify-end">
-                <Button
-                  type="button"
-                  onClick={() => setShowRangePicker(false)}
-                  variant="ghost"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  onClick={applyCustom}
-                  disabled={!draftFrom}
-                >
-                  Apply
-                </Button>
-                </div>
-              </CardBody>
-            </Card>
-          )}
-        </div>
-        </CardBody>
-      </Card>
+      <PeriodRow {...periodProps} />
     </div>
   );
 }

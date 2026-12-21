@@ -18,10 +18,11 @@ const { createRoot } = (await import('/node_modules/.vite/deps/react-dom_client.
 const { default: MobileDispatchList } = await import('/src/components/schedule/MobileDispatchList.jsx');
 const { default: MobileAppointmentDetailSheet } = await import('/src/components/schedule/MobileAppointmentDetailSheet.jsx');
 const service = { id: 'fixture-visit', customerId: 'fixture-customer', customerName: 'Avery Example', address: '100 Example Boulevard, Building Three, Example City, FL 34201', serviceType: 'Pest Control', status: 'confirmed', windowStart: '08:00', windowEnd: '10:00', scheduledTime: '08:00', scheduledDate: '2026-10-26', technicianId: 'fixture-tech', prepaidAmount: 120, estimatedDriveMinutes: 105, notes: '' };
+const dayWeather = { weatherTemp: 57, windSpeed: 5, rainProbability: 0, sprayStatus: 'GO', zoneRainAlerts: [], zoneLabels: {} };
 function App() {
  const [selected, setSelected] = useState(null);
  return React.createElement(React.Fragment, null,
-  React.createElement('div', { 'data-fixture': 'schedule' }, React.createElement(MobileDispatchList, { mode: 'day', date: '2026-10-26', services: [service, { ...service, id: 'fixture-second', customerName: 'Jordan Example', status: 'completed' }], technicians: [{ id: 'fixture-tech', name: 'Example Technician' }], onEdit: setSelected, onEnRoute: () => {}, onProtocol: () => {} })),
+  React.createElement('div', { 'data-fixture': 'schedule' }, React.createElement(MobileDispatchList, { mode: 'day', date: '2026-10-26', dayWeather, services: [service, { ...service, id: 'fixture-second', customerName: 'Jordan Example', status: 'completed' }], technicians: [{ id: 'fixture-tech', name: 'Example Technician' }], onEdit: setSelected, onEnRoute: () => {}, onProtocol: () => {} })),
   selected && React.createElement(MobileAppointmentDetailSheet, { service: selected, onClose: () => setSelected(null), onEdit: () => {}, onReviewCheckout: () => {}, onCompleteService: () => {} }));
 }
 createRoot(document.getElementById('root')).render(React.createElement(App));
@@ -41,8 +42,31 @@ async function readable(locator) {
       }).map((node) => node.textContent.trim()),
       small: text.filter((node) => parseFloat(getComputedStyle(node).fontSize) < 14).map((node) => node.textContent.trim().slice(0, 90)),
       clipped: text.filter((node) => {
-        const box = node.getBoundingClientRect();
-        return box.left < -1 || box.right > innerWidth + 1;
+        const ticker = node.closest('.schedule-status-ticker');
+        if (ticker) {
+          const box = ticker.getBoundingClientRect();
+          return box.left < -1 || box.right > innerWidth + 1;
+        }
+        const nodeBox = node.getBoundingClientRect();
+        const slider = node.closest('.u-mobile-slider, .phone-stop-actions');
+        if (slider) {
+          const sliderStyle = getComputedStyle(slider);
+          if (['auto', 'scroll'].includes(sliderStyle.overflowX)) {
+            const sliderBox = slider.getBoundingClientRect();
+            const borderLeft = parseFloat(sliderStyle.borderLeftWidth) || 0;
+            const origin = sliderBox.left + borderLeft - slider.scrollLeft;
+            const relLeft = nodeBox.left - origin;
+            const relRight = nodeBox.right - origin;
+            return (
+              sliderBox.left < -1
+              || sliderBox.right > innerWidth + 1
+              || relLeft < -1
+              || relRight > slider.scrollWidth + 1
+              || nodeBox.width > slider.clientWidth + 1
+            );
+          }
+        }
+        return nodeBox.left < -1 || nodeBox.right > innerWidth + 1;
       }).map((node) => node.textContent.trim().slice(0, 90)),
     };
   });

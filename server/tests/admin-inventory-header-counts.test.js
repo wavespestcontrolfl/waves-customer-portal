@@ -1,6 +1,6 @@
 // Inventory header counts (metrics audit 2026-11-01): each card counts with the
-// same rule as the list it opens, a count the server cannot read is null (never
-// a zero), and the manual scrape trigger no longer records a job that never ran.
+// same rule as the list it opens, and a count the server cannot read is null
+// (never a zero).
 // Queries are built by real knex (pg dialect); a fake runner records the SQL and
 // answers each table from the test.
 jest.mock('../models/db', () => {
@@ -54,9 +54,7 @@ beforeEach(() => {
     if (fromTable(sql, 'products_catalog') && sql.includes('total_products')) {
       return [{ total_products: 3, priced: 1, needs_price: 2, low_stock: 0, avg_price: 10 }];
     }
-    if (fromTable(sql, 'vendors')) return [{ total_vendors: 2, scraping_enabled: 1 }];
     if (fromTable(sql, 'price_approvals')) return [{ pending: 4, approved: 1, rejected: 0 }];
-    if (fromTable(sql, 'price_scrape_jobs')) return [{ total_jobs: 0, completed: 0, failed: 0 }];
     if (fromTable(sql, 'product_restock_requests')) return [{ count: 5 }];
     if (sql.includes('count(*)')) return [{ count: 0 }];
     return [];
@@ -70,14 +68,12 @@ describe('GET /stats', () => {
     expect(res.body).toMatchObject({
       products: { total: 3, priced: 1, needsPrice: 2, lowStock: 0 },
       approvals: { pending: 4, approved: 1, rejected: 0 },
-      scrapeJobs: { total: 0, completed: 0, failed: 0 },
       restockRequests: { open: 5 },
     });
   });
 
   test.each([
     ['price_approvals', { approvals: null }],
-    ['price_scrape_jobs', { scrapeJobs: null }],
     ['product_restock_requests', { restockRequests: { open: null } }],
   ])('a failed %s read is null (unknown), never a zero', async (table, expected) => {
     failing.add(table);
@@ -89,7 +85,18 @@ describe('GET /stats', () => {
   test('a technician gets null restock when its read fails, too', async () => {
     failing.add('product_restock_requests');
     const { res } = await call('get', '/stats', { techRole: 'technician' });
-    expect(res.body).toMatchObject({ approvals: null, scrapeJobs: null, restockRequests: { open: null } });
+    expect(res.body).toMatchObject({ approvals: null, restockRequests: { open: null } });
+  });
+
+  test('a technician\'s product counts cover only the products a technician can list', async () => {
+    await call('get', '/stats', { techRole: 'technician' });
+    const counted = () => db.state.queries.find((q) => fromTable(q.sql, 'products_catalog'));
+    expect(counted().sql).toContain('where "tech_selectable" = ?');
+    expect(counted().bindings).toContain(true);
+
+    db.state.queries = [];
+    await call('get', '/stats');
+    expect(counted().sql).not.toContain('tech_selectable');
   });
 
   test('the Restock badge counts the active queue, including a received request whose order landed after the receipt', async () => {
@@ -114,22 +121,5 @@ describe('GET / (product list)', () => {
     expect(list.sql).toContain('where "needs_pricing" = ?');
     expect(list.bindings).toContain(false);
     expect(list.sql).not.toContain('best_price');
-  });
-});
-
-describe('POST /scrape-jobs/:vendorId/trigger', () => {
-  test('says no scraper is connected and writes nothing', async () => {
-    db.state.answer = (sql) => (fromTable(sql, 'vendors') ? [{ id: 'v1', name: 'Synthetic Vendor' }] : []);
-    const { res, next } = await call('post', '/scrape-jobs/:vendorId/trigger', { params: { vendorId: 'v1' } });
-    expect(next).not.toHaveBeenCalled();
-    expect(res.status).not.toHaveBeenCalled();
-    expect(res.body).toEqual({ scraped: false, message: 'Price scraping is not connected yet. Nothing was scraped for Synthetic Vendor, and no job was recorded.' });
-    expect(db.state.queries.map((q) => q.sql).filter((sql) => /^(insert|update|delete)/i.test(sql))).toEqual([]);
-  });
-
-  test('an unknown vendor is still a 404', async () => {
-    db.state.answer = () => [];
-    const { res } = await call('post', '/scrape-jobs/:vendorId/trigger', { params: { vendorId: 'missing' } });
-    expect(res.statusCode).toBe(404);
   });
 });

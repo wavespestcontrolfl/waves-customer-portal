@@ -370,16 +370,21 @@ function loadRecapCatalogProducts(knex = db, { extraColumns = [] } = {}) {
 // record counts too (the admin-projects create guard's own lookup). A linkage
 // read that fails counts as linked.
 async function sheetRecordFor(profile, svc, knex) {
-  const none = { lane: null, typedType: null };
+  const none = { lane: null, typedType: null, boraCareField: {}, hasSheetRecord: false };
   if (!profile || profile.projectBacked || profile.requiresProject) return none;
   const gates = require('../config/feature-gates');
   if (!gates.fastCompleteReportLive()) return none;
-  const record = {
-    lane: gates.laneVoiceFillLive() ? require('./visit-lane-facts').voiceLaneFor({ profile, serviceType: svc.service_type }) : null,
-    typedType: gates.typedVoiceFillLive() && !(profile.companions || []).length ? require('./visit-typed-facts').sheetTypeFor(profile) : null,
-  };
-  if (!record.lane && !record.typedType) return record;
-  return (await serviceHasLinkedProject(svc.id, knex)) ? none : record;
+  if (require('./boracare-closeout').isBoraCareFastCompleteProfile(profile, svc.service_type)) {
+    return (await serviceHasLinkedProject(svc.id, knex))
+      ? none
+      : { lane: null, typedType: null, boraCareField: { boraCare: true }, hasSheetRecord: true };
+  }
+  const lane = gates.laneVoiceFillLive() ? require('./visit-lane-facts').voiceLaneFor({ profile, serviceType: svc.service_type }) : null;
+  const typedType = gates.typedVoiceFillLive() && !(profile.companions || []).length ? require('./visit-typed-facts').sheetTypeFor(profile) : null;
+  if (!lane && !typedType) return none;
+  return (await serviceHasLinkedProject(svc.id, knex))
+    ? none
+    : { lane, typedType, boraCareField: {}, hasSheetRecord: true };
 }
 
 // Is a project linked to this visit, directly (projects.scheduled_service_id) or only through its service record
@@ -538,8 +543,8 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
 
   // The record the Fast Complete sheet reads from the note (null for both:
   // none). The recap's own `eligible` stays pest control only.
-  const { lane, typedType } = await sheetRecordFor(profile, svc, knex);
-  const traceOnReport = lane || typedType ? await visitTraceOnReport(svc, profile, lane, knex) : undefined;
+  const { lane, typedType, boraCareField, hasSheetRecord } = await sheetRecordFor(profile, svc, knex);
+  const traceOnReport = hasSheetRecord ? await visitTraceOnReport(svc, profile, lane, knex) : undefined;
   const dosageHints = includeCommonProducts
     ? await require('./closeout-dosage-hints').loadCloseoutDosageHints(knex, svc, { profile, catalog: products })
     : null;
@@ -548,6 +553,7 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
     ok: true,
     eligible,
     ...(typedType ? { typedType } : {}),
+    ...boraCareField,
     // Whether a saved trace would show on a lane or typed visit's report,
     // so the sheet holds only on a map the customer would see.
     ...(traceOnReport === undefined ? {} : { traceOnReport }),

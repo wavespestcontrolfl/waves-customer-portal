@@ -27,6 +27,7 @@ const agreement = (overrides = {}) => ({
   documentType: "service_agreement",
   status: "active",
   requiresSignature: true,
+  defaultDeliveryChannel: "email",
   variables: [],
   tags: [],
   ...overrides,
@@ -60,9 +61,16 @@ const bulkPreview = (sendable, name) => ({
   sampleCustomers: [{ id: `sample-${name}`, name }],
 });
 
-const CUSTOMER = { id: "customer-1", firstName: "Jordan", lastName: "Example", address: "1 Test St", phone: "(941) 555-0100" };
+const CUSTOMER = {
+  id: "customer-1",
+  firstName: "Jordan",
+  lastName: "Example",
+  address: "1 Test St",
+  phone: "(941) 555-0100",
+  email: "jordan@example.test",
+  active: true,
+};
 
-// Routes a request to the first matching handler; anything else fails the test.
 function routes(handlers) {
   adminFetch.mockImplementation((path, options = {}) => {
     for (const [match, handler] of handlers) {
@@ -91,7 +99,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("Create link sends only the Values staff entered, and a refusal names the missing fields", async () => {
+it("direct send sends only typed values staff entered (never sample defaults) and surfaces server missing-field refusals inline", async () => {
   routes([
     [isList, () => response({ templates: [agreement()] })],
     [is(`/admin/document-templates/${AGREEMENT_KEY}`, "GET"), () => response(agreementDetail())],
@@ -103,21 +111,26 @@ it("Create link sends only the Values staff entered, and a refusal names the mis
   ]);
 
   render(<DocumentTemplatesPage />);
-  await screen.findByDisplayValue("Lawn Agreement");
-  // No sample service or dates sit in the field; the hint names what this document uses.
-  expect(screen.getByLabelText("Values")).toHaveValue("");
-  expect(screen.getByText("Fields this document takes from Values: agreement.start_date, service.name.")).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: /Lawn Agreement/ }));
+  const startDate = await screen.findByLabelText("Agreement start date");
+  expect(startDate).toHaveValue("");
+  expect(screen.queryByLabelText("Values")).not.toBeInTheDocument();
 
   await pickCustomer();
-  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
+  fireEvent.change(startDate, { target: { value: "2026-12-22" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send email" }));
 
   expect(await screen.findByText("Document has unresolved merge fields. Missing: agreement.start_date.")).toBeInTheDocument();
   const [[, { body }]] = calls(`/admin/document-templates/${AGREEMENT_KEY}/contracts`, "POST");
-  expect(body).toMatchObject({ customerId: "customer-1", values: {} });
+  expect(body).toMatchObject({
+    customerId: "customer-1",
+    draftOnly: true,
+    values: { agreement: { start_date: "2026-12-22" } },
+  });
   expect(JSON.stringify(body)).not.toMatch(/Quarterly Pest Control|2026-06-10/);
 });
 
-it("a preview that lands after the audience changed is ignored, and Send batch sends the reviewed request with its count", async () => {
+it("a bulk preview that lands after the audience changed is ignored, and Send batch sends the reviewed request with its count", async () => {
   const late = deferred();
   const previews = [];
   routes([
@@ -131,6 +144,8 @@ it("a preview that lands after the audience changed is ignored, and Send batch s
   ]);
 
   render(<DocumentTemplatesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Pest Products Guide/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Bulk send" }));
   await screen.findByDisplayValue("Pest Products Guide");
   const [, bulkPreviewButton] = screen.getAllByRole("button", { name: "Preview" });
   fireEvent.click(bulkPreviewButton);
@@ -140,7 +155,6 @@ it("a preview that lands after the audience changed is ignored, and Send batch s
     await late.promise;
   });
 
-  // The pest-only counts never appear beside "All customers", and nothing can be sent from them.
   expect(screen.queryByText("Pest-only sample")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Send batch" })).toBeDisabled();
 
@@ -154,27 +168,6 @@ it("a preview that lands after the audience changed is ignored, and Send batch s
   const [[, { body }]] = calls(`/admin/document-templates/${GUIDE_KEY}/bulk-send`, "POST");
   expect(body).toMatchObject({ audience: "all", expectedSendable: 5 });
   expect(previews).toEqual(["active_pest", "all", "all"]);
-});
-
-it("Send batch refuses when the request changed after the preview, and asks for a fresh preview", async () => {
-  routes([
-    [isList, () => response({ templates: [guide] })],
-    [is(`/admin/document-templates/${GUIDE_KEY}`, "GET"), () => response(guideDetail)],
-    [is(`/admin/document-templates/${GUIDE_KEY}/bulk-preview`, "POST"), () => response(bulkPreview(2, "Pest sample"))],
-  ]);
-
-  render(<DocumentTemplatesPage />);
-  await screen.findByDisplayValue("Pest Products Guide");
-  fireEvent.click(screen.getAllByRole("button", { name: "Preview" })[1]);
-  await screen.findByText("Pest sample");
-  // Values feed every guide in the batch, but sit in another card: editing them does not clear the preview.
-  fireEvent.change(screen.getByLabelText("Values"), { target: { value: '{"service": {"name": "Changed"}}' } });
-  fireEvent.click(screen.getByRole("button", { name: "Send batch" }));
-  fireEvent.click(screen.getAllByRole("button", { name: "Send batch" }).at(-1));
-
-  expect(await screen.findByText("The bulk send settings or Values changed after the preview. Run Preview again before sending.")).toBeInTheDocument();
-  expect(calls(`/admin/document-templates/${GUIDE_KEY}/bulk-send`, "POST")).toHaveLength(0);
-  expect(screen.queryByText("Pest sample")).not.toBeInTheDocument();
 });
 
 it("saving one part of a template keeps the unsaved edits in the other part", async () => {
@@ -193,9 +186,10 @@ it("saving one part of a template keeps the unsaved edits in the other part", as
   ]);
 
   render(<DocumentTemplatesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Lawn Agreement/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByDisplayValue("Original body");
 
-  // Save metadata: the name saves, the unpublished body stays in the editor.
   fireEvent.change(screen.getByLabelText("Body"), { target: { value: "Unpublished body" } });
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Saved name" } });
   fireEvent.click(screen.getByRole("button", { name: "Save metadata" }));
@@ -204,7 +198,6 @@ it("saving one part of a template keeps the unsaved edits in the other part", as
   expect(screen.getByLabelText("Name")).toHaveValue("Saved name");
   expect(screen.getByLabelText("Body")).toHaveValue("Unpublished body");
 
-  // Publish version: the body publishes, the unsaved name stays; untouched fields take the saved values.
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Unsaved name" } });
   fireEvent.click(screen.getByRole("button", { name: "Publish version" }));
   await screen.findByText("Version published");
@@ -226,6 +219,8 @@ it("Preview renders the text in the editor, not the saved version", async () => 
   ]);
 
   render(<DocumentTemplatesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Lawn Agreement/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByDisplayValue("Lawn Agreement");
   fireEvent.change(screen.getByLabelText("Body"), { target: { value: "New clause, not yet published" } });
   fireEvent.click(screen.getAllByRole("button", { name: "Preview" })[0]);
@@ -249,7 +244,7 @@ it("a failed customer search says so instead of 'no matching customers', and Try
   ]);
 
   render(<DocumentTemplatesPage />);
-  await screen.findByDisplayValue("Lawn Agreement");
+  fireEvent.click(await screen.findByRole("button", { name: /Lawn Agreement/ }));
   fireEvent.change(screen.getByLabelText("Customer"), { target: { value: "Jordan" } });
 
   expect(await screen.findByText("Customer search failed.")).toBeInTheDocument();
@@ -260,31 +255,4 @@ it("a failed customer search says so instead of 'no matching customers', and Try
   expect(await screen.findByRole("button", { name: /Jordan Example/ })).toBeInTheDocument();
   expect(screen.queryByText("Customer search failed.")).not.toBeInTheDocument();
   expect(searches).toBe(2);
-});
-
-it("Copy reports success only when the clipboard accepts the link", async () => {
-  const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce(undefined);
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-  routes([
-    [isList, () => response({ templates: [agreement()] })],
-    [is(`/admin/document-templates/${AGREEMENT_KEY}`, "GET"), () => response(agreementDetail())],
-    [(path) => path.startsWith("/admin/customers?"), () => response({ customers: [CUSTOMER] })],
-    [is(`/admin/document-templates/${AGREEMENT_KEY}/contracts`, "POST"), () => response({ signingUrl: "https://portal.example/contract/fresh-token", rendered: null })],
-  ]);
-
-  render(<DocumentTemplatesPage />);
-  await screen.findByDisplayValue("Lawn Agreement");
-  await pickCustomer();
-  fireEvent.change(screen.getByLabelText("Values"), { target: { value: '{"agreement": {"start_date": "2026-11-03"}}' } });
-  fireEvent.click(screen.getByRole("button", { name: "Create link" }));
-  await screen.findByText("https://portal.example/contract/fresh-token");
-
-  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
-  expect(await screen.findByText("Could not copy the link. Select the link above and copy it.")).toBeInTheDocument();
-  expect(screen.queryByText("Document link copied")).not.toBeInTheDocument();
-
-  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
-  expect(await screen.findByText("Document link copied")).toBeInTheDocument();
-  expect(screen.queryByText("Could not copy the link. Select the link above and copy it.")).not.toBeInTheDocument();
-  expect(writeText).toHaveBeenCalledWith("https://portal.example/contract/fresh-token");
 });

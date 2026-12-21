@@ -10,12 +10,14 @@ import ReportRelevanceSection from '../components/report/ReportRelevanceCards';
 import PoisonControlCopy, { applicatorIdLine } from '../components/report/PoisonControlCopy';
 import { PrintContext as LawnPrintContext } from '../components/report/lawnV2/lawnPrintContext';
 import { LawnLayoutSwitch, alsoSteps, lawnLayoutActive, lawnLayoutStatusData, lawnTodaysResult, reentryIsTimed, reentryRow, withoutRepeatedAppliedCard } from '../components/report/lawnV2/lawnLayoutRules';
+import { usePrintRequested } from '../components/report/usePrintRequested';
 import '../components/report/lawnV2/lawnStory.css';
 import './ReportViewPage.css';
 import ReportText, { reportSectionsForText } from '../components/report/ReportSections';
 import { COCKROACH_V2_DASHBOARD_FIELD_KEYS } from '../components/report/cockroachV2/fieldKeys';
 import { TERMITE_V2_DASHBOARD_FIELD_KEYS } from '../components/report/termiteV2/fieldKeys';
 import { isProductApplication, reportHasRodenticide } from '../lib/product-application';
+import { formatApplicationRate, formatApplicationTotal, formatLabeledFact } from './serviceReportCleanup';
 import { isLawnFindingSelection } from '../lib/lawn-completion';
 import { serviceCompletionChoicesFor } from '../lib/service-completion-choices';
 import { sanitizeReentryCopy } from '../lib/sanitizeReentryCopy';
@@ -91,6 +93,7 @@ import {
   tracedVariantFallback,
 } from '../components/report/panels/serviceCoverageModel';
 import { PestLeadBody, PestLeadHeaderCard, PestLeadSwitch, pestLeadOrderActive, techNoteCoversPrimaryMove } from '../components/report/pestV2/PestLeadLayout';
+import BoraCareReportCard, { isBoraCareApplication, resolveBoraCareAreaLabel } from '../components/report/boracare/BoraCareReportCard';
 
 export {
   formatDate,
@@ -254,6 +257,7 @@ function CommercialPartnerLiveSlot({ data, token, mode }) {
 }
 
 function SpecialtyReportLiveSlot({ data, mode }) {
+  if (data?.boraCareSummary) return <BoraCareReportCard summary={data.boraCareSummary} />;
   if (mode !== 'live' || !data?.specialtyVisualV2?.family) return null;
   return <PreloadableSpecialtyReportSection visual={data.specialtyVisualV2} live />;
 }
@@ -1556,8 +1560,8 @@ export function applicationPurpose(app = {}, serviceLine = 'pest') {
     return 'Plant health treatment';
   }
   if (serviceLine === 'termite' || serviceLine === 'rodent') {
-    if (method.includes('station')) return 'Station service';
-    if (method.includes('bait')) return 'Bait placement';
+    const specialtyPurpose = termiteOrRodentPurpose(app, product, method);
+    if (specialtyPurpose) return specialtyPurpose;
   }
   if (method.includes('bait') || product.includes('bait') || product.includes('gel')) {
     const family = applicationPestFamily(app);
@@ -1571,6 +1575,25 @@ export function applicationPurpose(app = {}, serviceLine = 'pest') {
     return family ? `Targeted ${family.noun} treatment` : 'Space fog treatment';
   }
   return 'Treatment application';
+}
+
+const STATIC_APPLICATION_PURPOSE_COPY = Object.freeze({
+  'Lawn treatment application': 'Recorded as part of today’s lawn care visit and treatment plan.',
+  'Station service': 'Checked or serviced at the documented station locations.',
+  'Wood borate treatment': 'Applied to accessible bare wood framing so the borate penetrates and protects treated wood against wood-destroying insects and decay fungi.',
+  'Bait placement': 'Placed at documented activity or monitoring points.',
+  'Perimeter protection': 'Used along treated exterior zones to maintain the protective band.',
+  'Targeted bait placement': 'Placed at documented activity or monitoring points.',
+  'Space fog treatment': 'Applied as a fine mist within the treated areas documented for this visit.',
+  'Targeted treatment': 'Applied only where activity or conditions called for treatment.',
+  'Mosquito pressure reduction': 'Applied to reduce resting adult mosquito pressure around target areas.',
+});
+
+function termiteOrRodentPurpose(app = {}, product = '', method = '') {
+  if (isBoraCareApplication({ ...app, productName: product })) return 'Wood borate treatment';
+  if (method.includes('station')) return 'Station service';
+  if (method.includes('bait')) return 'Bait placement';
+  return null;
 }
 
 // Recorded per-application targets as customer-readable text. Targets arrive
@@ -1678,21 +1701,14 @@ export function applicationPurposeCopy(app = {}, serviceLine = 'pest', context =
     return nutrientDiagnosisCopy(app, context.diagnosis)
       || 'Used to support turf density, color, and recovery within the documented lawn program.';
   }
-  if (purpose === 'Lawn treatment application') return 'Recorded as part of today’s lawn care visit and treatment plan.';
-  if (purpose === 'Station service') return 'Checked or serviced at the documented station locations.';
-  if (purpose === 'Bait placement') return 'Placed at documented activity or monitoring points.';
-  if (purpose === 'Perimeter protection') return 'Used along treated exterior zones to maintain the protective band.';
+  if (STATIC_APPLICATION_PURPOSE_COPY[purpose]) return STATIC_APPLICATION_PURPOSE_COPY[purpose];
   const pestFamily = applicationPestFamily(app);
   if (pestFamily && purpose === `Targeted ${pestFamily.noun} bait`) {
     return `Placed in small amounts where ${pestFamily.plural} travel and hide, at the placement points documented for this visit.`;
   }
-  if (purpose === 'Targeted bait placement') return 'Placed at documented activity or monitoring points.';
   if (pestFamily && purpose === `Targeted ${pestFamily.noun} treatment`) {
     return `Applied as a fine mist within the treated areas for the ${pestFamily.plural} documented on this visit.`;
   }
-  if (purpose === 'Space fog treatment') return 'Applied as a fine mist within the treated areas documented for this visit.';
-  if (purpose === 'Targeted treatment') return 'Applied only where activity or conditions called for treatment.';
-  if (purpose === 'Mosquito pressure reduction') return 'Applied to reduce resting adult mosquito pressure around target areas.';
   const targets = (Array.isArray(app.targets) ? app.targets : []).filter(Boolean);
   const targetText = targets.length ? targets.join(', ').toLowerCase() : '';
   if (purpose === 'Systemic root-zone treatment') {
@@ -2361,7 +2377,7 @@ function useReadinessNow(context, mode) {
 // GATE_LAWN_REPORT_LAYOUT: the "Your part" card. The re-entry sentence is the report's own (the
 // re-entry builder's customerSummary, a timed line or a condition, with its pet advisory); the
 // card prints the watering banner once and the lead's own homeowner step beside it.
-function LawnYourPart({ data, mode, token, othersCarryInstruction = false }) {
+function LawnYourPart({ data, mode, token, othersCarryInstruction = false, nowMs: clockMs = Date.now(), printing = false }) {
   const context = data.dynamicContext?.reentry;
   const nowMs = useReadinessNow(context, mode);
   const reentry = context ? reentryRow(context, readinessView(context, mode, nowMs)) : null;
@@ -2379,6 +2395,8 @@ function LawnYourPart({ data, mode, token, othersCarryInstruction = false }) {
       reentry={reentry}
       lines={alsoSteps(data.reportV2?.lead)}
       othersCarryInstruction={othersCarryInstruction}
+      nowMs={clockMs}
+      printing={printing}
       style={{ marginTop: 16 }}
     />
   );
@@ -2425,8 +2443,31 @@ function LawnStatusCard({ data, mode, layout, compact = false }) {
   return <ServiceStatusCard data={props.data} mode={mode} resultOverride={props.override} compact={compact} />;
 }
 
+function LawnStoryConditionCard({ snapshot, lead }) {
+  const onJump = (event) => {
+    const section = document.getElementById('lawn-section-score');
+    const details = section?.querySelector('details');
+    if (!details) return;
+    event.preventDefault();
+    details.open = true;
+    if (window.location.hash !== '#lawn-section-score') {
+      window.history.pushState(window.history.state, '', '#lawn-section-score');
+    }
+    section.scrollIntoView({ block: 'start', behavior: 'instant' });
+    details.querySelector('summary')?.focus({ preventScroll: true });
+  };
+  return (
+    <div className="lawn-story-condition lawn-glass-inner">
+      <div className="section-eyebrow">Your lawn today</div>
+      <div className="lawn-story-score">{Math.round(snapshot.overallScore)}<span>/100</span></div>
+      <p>{snapshot.statusHeadline || lead?.headline || 'Lawn condition'}</p>
+      <a href="#lawn-section-score" onClick={onJump}>View lawn details <span aria-hidden="true">↓</span></a>
+    </div>
+  );
+}
+
 // compact (the lawn layout's status card). The headline names the lawn service plainly, the technician line steps aside
-// when the technician's note prints right below, and a lawn score card ("Your lawn today") joins the hero.
+// when the technician's note prints right below, and a lawn score panel ("Your lawn today") joins the unified hero card.
 function ServiceStatusCard({ data, mode, resultOverride = null, compact = false }) {
   const technician = data.technician?.name || data.technicianName || 'Your Waves technician';
   const nowMs = useReadinessNow(data.dynamicContext?.reentry, mode);
@@ -2447,12 +2488,14 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
     ? null
     : formatNextAppointmentLabel(data.nextAppointment);
 
+  const showLawnScore = compact && Number.isFinite(data.reportV2?.snapshot?.overallScore);
+
   return (
     <section className="service-report-hero" id="service-status">
-      {/* GATE_LAWN_REPORT_STAGE1_FIXES (the server sets lawnStage1Fixes on a lawn report only): the report link can be
-          shared, so the web hero keeps the name and the service address and leaves out the email and phone. The PDF
-          prints its own contact block. Outside the shared template the header keeps the classes and text it had
-          before: no style reads the report-header-* names outside .customer-report-template. */}
+      {/* Owner ruling 2026-12-20: lawn web reports show customer name, email, phone, and service
+          address just like pest, WDO, and other reports. Outside the shared template the header
+          keeps the classes and text it had before: no style reads report-header-* outside
+          .customer-report-template. */}
       <CustomerReportHeader
         className="service-report-hero-copy"
         eyebrow={`Service report${serviceLabel ? ` \u00B7 ${serviceLabel}` : ''}`}
@@ -2461,20 +2504,22 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
         customerEmail={data.customerEmail}
         customerPhone={data.customerPhone}
         address={data.serviceAddress}
-        hideContact={data.lawnStage1Fixes === true}
       />
       <div data-glass="card" className="service-status-card">
-        <div className="service-status-main">
-          <div>
-            <div className="section-eyebrow">Today&apos;s result</div>
-            <div className="smart-status-result">{resultOverride || smartStatus.result}</div>
-            {serviceDateTime && <div className="sr-meta">{serviceDateTime}</div>}
-          </div>
-          {(smartStatus.status || readinessBadge) && (
-            <div className={`status-badge status-${smartStatus.statusTone || (readinessBadge?.ready ? 'ready' : 'pending')}`}>
-              {smartStatus.status || readinessBadge.label}
+        <div className={showLawnScore ? 'lawn-hero-header' : undefined}>
+          <div className="service-status-main">
+            <div>
+              <div className="section-eyebrow">Today&apos;s result</div>
+              <div className="smart-status-result">{resultOverride || smartStatus.result}</div>
+              {serviceDateTime && <div className="sr-meta">{serviceDateTime}</div>}
             </div>
-          )}
+            {(smartStatus.status || readinessBadge) && (
+              <div className={`status-badge status-${smartStatus.statusTone || (readinessBadge?.ready ? 'ready' : 'pending')}`}>
+                {smartStatus.status || readinessBadge.label}
+              </div>
+            )}
+          </div>
+          {showLawnScore && <LawnStoryConditionCard snapshot={data.reportV2.snapshot} lead={data.reportV2.lead} />}
         </div>
         <div className="service-status-grid">
           <div className="sr-cell">
@@ -2565,28 +2610,6 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
             : null}
         />
       </div>
-      {compact && Number.isFinite(data.reportV2?.snapshot?.overallScore) && (
-        <div data-glass="card" className="lawn-story-condition">
-          <div className="section-eyebrow">Your lawn today</div>
-          <div className="lawn-story-score">{Math.round(data.reportV2.snapshot.overallScore)}<span>/100</span></div>
-          <p>{data.reportV2.snapshot.statusHeadline || data.reportV2.lead?.headline || 'Lawn condition'}</p>
-          <a
-            href="#lawn-section-score"
-            onClick={(event) => {
-              const section = document.getElementById('lawn-section-score');
-              const details = section?.querySelector('details');
-              if (!details) return;
-              event.preventDefault();
-              details.open = true;
-              if (window.location.hash !== '#lawn-section-score') {
-                window.history.pushState(window.history.state, '', '#lawn-section-score');
-              }
-              section.scrollIntoView({ block: 'start', behavior: 'instant' });
-              details.querySelector('summary')?.focus({ preventScroll: true });
-            }}
-          >View lawn details <span aria-hidden="true">↓</span></a>
-        </div>
-      )}
     </section>
   );
 }
@@ -2847,7 +2870,7 @@ function ReportPdfLink({ pdfUrl, fileName, onTap, children, ...anchorProps }) {
   );
 }
 
-function ReportActionBar({ pdfUrl, token, onShare, fileName = 'Waves-Service-Report.pdf' }) {
+function ReportActionBar({ pdfUrl, token, onShare, fileName = 'Waves-Service-Report.pdf', compactToolbar = false }) {
   const [copied, setCopied] = useState(false);
   const copiedTimerRef = useRef(null);
   // Clear the copied-feedback timer on unmount so it can't fire setState on
@@ -2861,26 +2884,38 @@ function ReportActionBar({ pdfUrl, token, onShare, fileName = 'Waves-Service-Rep
       copiedTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
     }
   };
+  const primaryProps = compactToolbar
+    ? { className: 'report-tool-btn report-tool-primary' }
+    : { 'data-glass-accent': '', style: actionButtonStyle('primary') };
+  const secondaryProps = compactToolbar
+    ? { className: 'report-tool-btn report-tool-secondary' }
+    : { 'data-glass-accent': '', style: actionButtonStyle('primary') };
+  const disabledPdfProps = compactToolbar
+    ? { className: 'report-tool-btn report-tool-primary', style: { opacity: 0.45, cursor: 'not-allowed' } }
+    : { 'data-glass-accent': '', style: { ...actionButtonStyle('primary'), opacity: 0.45, cursor: 'not-allowed' } };
   return (
-    <section data-glass="card" className="report-action-bar" aria-label="Report tools">
+    <section
+      data-glass="card"
+      className={`report-action-bar${compactToolbar ? ' report-action-bar-compact' : ''}`}
+      aria-label="Report tools"
+    >
       <div className="section-eyebrow">Report Tools</div>
       <div className="report-action-buttons">
         {pdfUrl
           ? <ReportPdfLink
-              data-glass-accent=""
+              {...primaryProps}
               pdfUrl={pdfUrl}
               fileName={fileName}
               onTap={() => trackReportEvent(token, 'pdf_downloaded')}
-              style={actionButtonStyle('primary')}
             ><Download size={16} /> <ToolLabel full="Download PDF" short="PDF" /></ReportPdfLink>
-          : <button data-glass-accent="" type="button" disabled style={{ ...actionButtonStyle('primary'), opacity: 0.45, cursor: 'not-allowed' }}><Download size={16} /> <ToolLabel full="Download PDF" short="PDF" /></button>}
-        <button data-glass-accent="" type="button" onClick={handleShare} style={actionButtonStyle('primary')}><Share2 size={16} /> {copied ? <ToolLabel full="Link copied" short="Copied" /> : 'Share'}</button>
+          : <button {...disabledPdfProps} type="button" disabled><Download size={16} /> <ToolLabel full="Download PDF" short="PDF" /></button>}
+        <button {...secondaryProps} type="button" onClick={handleShare}><Share2 size={16} /> {copied ? <ToolLabel full="Link copied" short="Copied" /> : 'Share'}</button>
         {/* window.print() is a no-op in the Capacitor webview — hide the
             button there; the Download PDF share sheet carries Print on iOS. */}
-        {isNativeApp() ? null : <button data-glass-accent="" type="button" onClick={() => window.print()} style={actionButtonStyle('primary')}><Printer size={16} /> Print</button>}
+        {isNativeApp() ? null : <button {...secondaryProps} type="button" onClick={() => window.print()}><Printer size={16} /> Print</button>}
         {signedInSafe()
-          ? <AccountHomeLink data-glass-accent="" style={actionButtonStyle('primary')}><Home size={16} /> <ToolLabel full="My account" short="Account" /></AccountHomeLink>
-          : <a data-glass-accent="" href="/login" style={actionButtonStyle('primary')}><Lock size={16} /> <ToolLabel full="Portal Login" short="Login" /></a>}
+          ? <AccountHomeLink {...secondaryProps}><Home size={16} /> <ToolLabel full="My account" short="Account" /></AccountHomeLink>
+          : <a {...secondaryProps} href="/login"><Lock size={16} /> <ToolLabel full="Portal Login" short="Login" /></a>}
       </div>
     </section>
   );
@@ -2953,7 +2988,7 @@ function ReentryReadinessCard({ context, mode, token }) {
           <div className="sr-cell-label">Precautions</div>
           <div className="sr-cell-value">{readiness.precautions}</div>
         </div>
-      ) : (
+      ) : targets.length === 0 && !context?.petAdvisory ? null : (
         <>
           <div className="readiness-facts">
             <div className="sr-cell">
@@ -3323,18 +3358,11 @@ function productWhyText(why, substitution) {
   return substitution ? `This approved seasonal equivalent was used for today's protocol window. ${why}` : why;
 }
 
-// The lawn layout's presentation 'story' (lawn only): one product as the lawn story explains it, purpose
-// first, then the product, where it went, why it was used, how it works, and its label and safety notes. The card's
-// details accordion is shared with the record presentation.
-function TreatmentStoryFace({ facts, commercialMode = false }) {
-  const { productName, purpose, why, usedIn, productSummary, precautionSummary, reentrySummary, manufacturer, reportCopy, substitution } = facts;
-  // Approved report_copy already says why the product is used (owner 2026-10-05), so the generic why line (which
-  // can carry the recorded targets) prints only where the record card prints it: no approved copy, or a substitution.
-  const showWhy = !reportCopy || substitution;
-  const howItWorks = reportCopy ? reportCopy.how_it_works : productSummary;
-  const labelLine = reportCopy?.also_labeled_for;
-  const petsKids = reportCopy?.pets_kids;
-  const safetyLines = petsKids ? [sanitizeReentryCopy(petsKids)] : [precautionSummary, reentrySummary].filter(Boolean);
+// The lawn layout's presentation 'story' (lawn only): keep plain purpose, exact product name,
+// manufacturer, and treated area always visible on the card face; fold the long prose and label
+// explanation into the tap-open details row (which auto-opens on Print).
+function TreatmentStoryFace({ facts }) {
+  const { productName, purpose, usedIn, manufacturer } = facts;
   return (
     <>
       <h3>{purpose.replace(/\s+application$/i, '')}</h3>
@@ -3350,57 +3378,112 @@ function TreatmentStoryFace({ facts, commercialMode = false }) {
           <span>{usedIn}</span>
         </div>
       )}
-      <div className="treatment-story-columns">
-        {showWhy && (
-          <div className="treatment-story-column">
-            <div className="sr-cell-label">Why we used it</div>
-            <p>{productWhyText(why, substitution)}</p>
-          </div>
-        )}
-        {howItWorks && (
-          <div className="treatment-story-column">
-            <div className="sr-cell-label">How it works</div>
-            <p>{howItWorks}</p>
-          </div>
-        )}
-      </div>
-      {(labelLine || safetyLines.length > 0) && (
-        <div className="treatment-story-notes">
-          {labelLine && (
-            <div className="treatment-story-note">
-              <div className="sr-cell-label">On the label</div>
-              <p>{labelLine}</p>
-            </div>
-          )}
-          {safetyLines.length > 0 && (
-            <div className="treatment-story-note">
-              <div className="sr-cell-label">{petsKids && !commercialMode ? 'Pets & kids' : 'Safety & re-entry'}</div>
-              {safetyLines.map((line) => <p key={line}>{line}</p>)}
-            </div>
-          )}
-        </div>
-      )}
     </>
   );
 }
 
+function TreatmentStorySafetyNotes({ labelLine, safetyLines, commercialMode, petsKids }) {
+  if (!labelLine && safetyLines.length === 0) return null;
+  const heading = petsKids && !commercialMode ? 'Pets & kids' : 'Safety & re-entry';
+  return (
+    <div className="treatment-story-notes">
+      {labelLine && (
+        <div className="treatment-story-note">
+          <div className="sr-cell-label">On the label</div>
+          <p>{labelLine}</p>
+        </div>
+      )}
+      {safetyLines.length > 0 && (
+        <div className="treatment-story-note">
+          <div className="sr-cell-label">{heading}</div>
+          {safetyLines.map((line) => <p key={line}>{line}</p>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TreatmentStoryDetails({ facts, commercialMode = false }) {
+  const { why, productSummary, precautionSummary, reentrySummary, reportCopy, substitution } = facts;
+  const showWhy = !reportCopy || substitution;
+  const howItWorks = reportCopy ? reportCopy.how_it_works : productSummary;
+  const petsKids = reportCopy?.pets_kids;
+  const safetyLines = petsKids ? [sanitizeReentryCopy(petsKids)] : [precautionSummary, reentrySummary].filter(Boolean);
+  return (
+    <>
+      {(showWhy || howItWorks) && (
+        <div className="treatment-story-columns">
+          {showWhy && (
+            <div className="treatment-story-column">
+              <div className="sr-cell-label">Why we used it</div>
+              <p>{productWhyText(why, substitution)}</p>
+            </div>
+          )}
+          {howItWorks && (
+            <div className="treatment-story-column">
+              <div className="sr-cell-label">How it works</div>
+              <p>{howItWorks}</p>
+            </div>
+          )}
+        </div>
+      )}
+      <TreatmentStorySafetyNotes
+        labelLine={reportCopy?.also_labeled_for}
+        safetyLines={safetyLines}
+        commercialMode={commercialMode}
+        petsKids={petsKids}
+      />
+    </>
+  );
+}
+
+function ProductDetailsAccordion({ app, serviceLine, storyPresentation, commercialMode, facts, technicalFacts, watering, isLawn, open }) {
+  return (
+    <details className="solution-detail report-accordion" open={open}>
+      <summary>
+        <span>{storyPresentation ? 'Full product & label details' : 'More information'}</span>
+        <span className="accordion-action">Details</span>
+      </summary>
+      <div className="accordion-body solution-detail-body">
+        {storyPresentation && <TreatmentStoryDetails commercialMode={commercialMode} facts={facts} />}
+        <div className="solution-product-detail">
+          <div className="solution-product-name">{facts.productName}</div>
+          {technicalFacts.length > 0 && <div className="solution-product-facts">{technicalFacts.join(' | ')}</div>}
+          {applicationTechnicalExplanation(app, serviceLine).map((detail) => <p key={detail}>{detail}</p>)}
+          {watering && (
+            <div className="product-watering-guidance">
+              <div className="sr-cell-label">Watering after this application</div>
+              <p className="watering-headline">{watering.headline}</p>
+              <p>{watering.detail}</p>
+            </div>
+          )}
+          {isLawn && facts.manufacturer && (
+            <p className="product-manufacturer-line">
+              Manufacturer: {facts.manufacturer}. Applied to the manufacturer&apos;s label directions.
+            </p>
+          )}
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function substitutionMap(data) {
+  const list = data.dynamicContext?.lawnProtocol?.application?.substitutions;
+  if (!Array.isArray(list)) return new Map();
+  return new Map(
+    list
+      .filter((sub) => sub && sub.substituteProductName)
+      .map((sub) => [String(sub.substituteProductName).toLowerCase(), sub]),
+  );
+}
+
 function AppliedProductsSection({ data, mode = 'live', presentation = 'record', intro = null }) {
-  // Shared product-identity rule (lib/product-application.js) on EVERY
-  // line, matching the PDF document and the header count: termite / rodent
-  // monitoring devices (stations, cartridges) are checks, not products
-  // applied (codex P2 #3600 r23).
+  const printRequested = usePrintRequested();
   const applications = (Array.isArray(data.applications) ? data.applications : []).filter(isProductApplication);
   const kind = appliedProductsKind(data);
   if (kind === 'none') return null;
   if (kind === 'poison') {
-    // No product rows, yet something went down: the server's applicationMade
-    // verdict from typed / specialty treatment evidence (product rows are
-    // optional there — Codex r1 #5032), an UNKNOWN verdict (null: the product
-    // read failed, so fail toward the safety line — Codex r4), or rodenticide
-    // in bait stations, which servicing does not count as an application
-    // (owner 2026-09-26). Poison Control prints on its own; this mount is the
-    // one slot both layouts share. The applicator is named only on real
-    // application evidence — a station check applied nothing (Codex r4).
     return (
       <section data-glass="card" className="sr-section applied-products-section" id="poison-control">
         <h2>Poison Control</h2>
@@ -3413,14 +3496,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
   const storyPresentation = presentation === 'story';
   const hideAreas = hidesTreatedAreas(data);
   const zoneById = new Map((data.zones || []).map((zone) => [String(zone.id), zone]));
-  const substitutions = Array.isArray(data.dynamicContext?.lawnProtocol?.application?.substitutions)
-    ? data.dynamicContext.lawnProtocol.application.substitutions
-    : [];
-  const substitutionByName = new Map(
-    substitutions
-      .filter((sub) => sub.substituteProductName)
-      .map((sub) => [String(sub.substituteProductName).toLowerCase(), sub]),
-  );
+  const substitutionByName = substitutionMap(data);
 
   return (
     <section
@@ -3434,7 +3510,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
           {storyPresentation && intro ? <p className="treatment-story-intro">{intro}</p> : null}
         </div>
       </div>
-      {isLawn && (
+      {isLawn && !storyPresentation && (
         <div className="manufacturer-guideline-note">
           <strong>Following the manufacturer&apos;s directions.</strong> Every product below is
           applied to its manufacturer&apos;s label directions, and each card shows who makes it.
@@ -3450,7 +3526,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
             const epa = applicationEpaReg(app);
             const purpose = applicationPurpose(app, data.serviceLine);
             const why = applicationPurposeCopy(app, data.serviceLine, { diagnosis: data.reportV2?.diagnosis });
-            const usedIn = hideAreas ? null : applicationZoneText(app, zoneById, data.serviceLine);
+            const usedIn = hideAreas ? null : resolveBoraCareAreaLabel(applicationZoneText(app, zoneById, data.serviceLine), data.boraCareSummary, { fallbackToTreatedAreas: true, app });
             const productSummary = applicationProductSummary(app);
             const precautionSummary = applicationPrecautionSummary(app);
             const reentrySummary = applicationReentrySummary(app);
@@ -3462,8 +3538,8 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
               storyPresentation && active ? `Active ingredient: ${active}` : null,
               epa ? `EPA reg. ${epa}` : null,
               app.product?.facts_approved ? 'Approved product facts' : null,
-              app.rate && app.rateUnit ? `Rate: ${app.rate} ${app.rateUnit}` : null,
-              app.totalAmount && app.amountUnit ? `Total: ${app.totalAmount} ${app.amountUnit}` : null,
+              formatLabeledFact('Rate', formatApplicationRate(app)),
+              formatLabeledFact('Total', formatApplicationTotal(app)),
               substitution ? `Approved substitute for ${substitution.originalProductName || 'planned protocol product'}` : null,
             ].filter(Boolean);
             return (
@@ -3472,10 +3548,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
                 key={app.id || `${productName}-${index}`}
               >
                 {storyPresentation ? (
-                  <TreatmentStoryFace
-                    commercialMode={commercialMode}
-                    facts={{ productName, purpose, why, usedIn, productSummary, precautionSummary, reentrySummary, manufacturer, reportCopy, substitution }}
-                  />
+                  <TreatmentStoryFace facts={{ productName, purpose, usedIn, manufacturer }} />
                 ) : (
                   <>
                     <h3>{productName}</h3>
@@ -3487,7 +3560,7 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
                         <div className="sr-cell-label">Purpose</div>
                         <p>{purpose}</p>
                       </div>
-                      {!hideAreas && (
+                      {usedIn && (
                         <div>
                           <div className="sr-cell-label">Used in</div>
                           <p>{usedIn}</p>
@@ -3562,35 +3635,17 @@ function AppliedProductsSection({ data, mode = 'live', presentation = 'record', 
                     )}
                   </>
                 )}
-              <details className="solution-detail report-accordion" open={mode !== 'live'}>
-                <summary>
-                  <span>More information</span>
-                  <span className="accordion-action">Details</span>
-                </summary>
-                <div className="accordion-body solution-detail-body">
-                  <div className="solution-product-detail">
-                    <div className="solution-product-name">{productName}</div>
-                    {technicalFacts.length > 0 && (
-                      <div className="solution-product-facts">{technicalFacts.join(' | ')}</div>
-                    )}
-                    {applicationTechnicalExplanation(app, data.serviceLine).map((detail) => (
-                      <p key={detail}>{detail}</p>
-                    ))}
-                    {watering && (
-                      <div className="product-watering-guidance">
-                        <div className="sr-cell-label">Watering after this application</div>
-                        <p className="watering-headline">{watering.headline}</p>
-                        <p>{watering.detail}</p>
-                      </div>
-                    )}
-                    {isLawn && manufacturer && (
-                      <p className="product-manufacturer-line">
-                        Manufacturer: {manufacturer}. Applied to the manufacturer&apos;s label directions.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </details>
+              <ProductDetailsAccordion
+                app={app}
+                serviceLine={data.serviceLine}
+                storyPresentation={storyPresentation}
+                commercialMode={commercialMode}
+                facts={{ productName, why, productSummary, precautionSummary, reentrySummary, manufacturer, reportCopy, substitution }}
+                technicalFacts={technicalFacts}
+                watering={watering}
+                isLawn={isLawn}
+                open={mode !== 'live' || printRequested}
+              />
             </article>
             );
           })}
@@ -4781,7 +4836,7 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             the report tools — Download PDF / Share / Print / Portal Login —
             render at the TOP of EVERY service report, above the Waves AI
             bar. */}
-        {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={share} fileName={reportPdfDownloadName(data)} />}
+        {mode === 'live' && !data.internalOnly && <ReportActionBar pdfUrl={pdfUrl} token={token} onShare={share} fileName={reportPdfDownloadName(data)} compactToolbar={lawnLayoutOn} />}
 
         {/* Ask Waves floats with the customer: sticky under the shell header for
             the whole scroll (owner ask 2026-07-09). Live only — the pdf/static

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Rate review → Send letters (annual rate review comms lane, plan
 // annual-rate-review-2026-09-30 step 4). Mounted in the Pricing hub → Rate
 // review screen under the batch table, after the owner approves the batch.
@@ -8,7 +9,7 @@
 // its reason), and Send posts the preview's digest: if the list or the cost
 // block changed in between, the server refuses and the panel reloads.
 // Dark behind GATE_RATE_REVIEW — every route answers 404 while it is off.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
@@ -33,8 +34,8 @@ function SendRow({ customer }) {
   const suppressed = customer.suppressedLines || [];
   return (
     <TR>
-      <TD data-label="Customer">{customer.name}</TD>
-      <TD data-label="Letter">
+      <TD className="font-medium">{customer.name}</TD>
+      <TD data-label="Letter"><div>
         {lines.map((l) => (
           <div key={l.noticeId} className="text-ui-body">{l.service}: {l.now} → {l.new} · from {fmtDay(l.effectiveDate)}</div>
         ))}
@@ -43,13 +44,13 @@ function SendRow({ customer }) {
         ))}
         {customer.alreadySent > 0 && <div className="text-ui-caption text-ink-tertiary">{plural(customer.alreadySent, "line")} already sent</div>}
         {customer.lastAttemptUnreachable && <div className="text-ui-caption text-ink-secondary">Last send reached no channel: fix the contact or notification preferences first</div>}
-      </TD>
+      </div></TD>
       <TD data-label="Channels">{channelText(customer)}</TD>
-      <TD data-label="Status" align="right">
+      <TD data-label="Status" align="right" className="max-[1100px]:text-left"><div>
         {customer.reason
           ? <Badge tone="warn">{customer.reasonLabel}</Badge>
           : lines.length ? <Badge tone="neutral">Will send</Badge> : <Badge tone="neutral">Nothing to send</Badge>}
-      </TD>
+      </div></TD>
     </TR>
   );
 }
@@ -70,13 +71,13 @@ function PanelBody({ state, error, view, onRetry }) {
       {!view.costBlockReady && (
         <ActionFeedback error>Write the cost block in Settings first. The letter prints it, and nothing sends without it.</ActionFeedback>
       )}
-      <div className="flex flex-wrap gap-4 text-ui-body text-ink-secondary">
-        {COUNT_LABELS.map(([key, label]) => (
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-ui-body text-ink-secondary">
+        {COUNT_LABELS.filter(([key]) => view.counts[key] > 0).map(([key, label]) => (
           <span key={key}><span className="u-nums text-zinc-900">{view.counts[key]}</span> {label}</span>
         ))}
       </div>
       {view.customers.length ? (
-        <Table>
+        <Table layout="records" aria-label="Letters to send">
           <THead>
             <TR><TH>Customer</TH><TH>Letter</TH><TH>Channels</TH><TH align="right">Status</TH></TR>
           </THead>
@@ -98,23 +99,23 @@ function PanelBody({ state, error, view, onRetry }) {
 // when the page saved something the preview depends on (an approval, the
 // cost block), so the preview is read again.
 export default function RateReviewSendPanel({ batchKey, disabled = false, refreshKey = 0, onBusyChange, onChanged }) {
-  const [preview, setPreview] = useState(null);
-  const [state, setState] = useState("loading"); // loading | ready | off | error
-  const [error, setError] = useState("");
+  const [{ state, error, preview }, setRead] = useState({ state: "loading" }); // loading | ready | off | error
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
+  // Only the newest read may land: an approval, a prepare and a cost block save
+  // can each start one, and an older answer would show a list that is gone.
+  const loadSeq = useRef(0);
   const load = useCallback(async () => {
     if (!batchKey) return;
-    setState("loading");
+    const seq = ++loadSeq.current;
+    const show = (next) => { if (loadSeq.current === seq) setRead((now) => ({ ...now, ...next })); };
+    show({ state: "loading" });
     try {
-      const data = await adminFetch(`/admin/rate-review/batches/${batchKey}/send-preview`);
-      setPreview(data);
-      setState("ready");
+      show({ state: "ready", preview: await adminFetch(`/admin/rate-review/batches/${batchKey}/send-preview`) });
     } catch (e) {
-      if (e.status === 404) setState("off");
-      else { setError(e.message || "Could not load the send preview."); setState("error"); }
+      show(e.status === 404 ? { state: "off" } : { state: "error", error: e.message || "Could not load the send preview." });
     }
   }, [batchKey, refreshKey]);
 
@@ -129,7 +130,7 @@ export default function RateReviewSendPanel({ batchKey, disabled = false, refres
     setFeedback(null);
     try {
       const data = await adminFetch(`/admin/rate-review/batches/${batchKey}/schedule`, { method: "POST", body: JSON.stringify({}) });
-      setFeedback({ ok: true, text: `${plural(data.created || 0, "notice")} ready to send${data.held?.length ? `, ${data.held.length} held` : ""}.` });
+      setFeedback({ ok: true, text: `${plural(data.created || 0, "notice")} ready to send${data.held?.length ? `; ${plural(data.held.length, "line")} held, the table above says why` : ""}.` });
     } catch (e) {
       setFeedback({ ok: false, text: e.message || "Could not create the notices." });
     } finally {
@@ -174,18 +175,13 @@ export default function RateReviewSendPanel({ batchKey, disabled = false, refres
   return (
     <Card>
       <CardBody className="space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="text-18 font-medium tracking-tight text-zinc-900">Send letters</div>
-            <div className="text-ui-body text-ink-secondary">
-              One letter per customer by email, with a short text pointing to it. The 30 days count from delivery.
-            </div>
-          </div>
-          <div className="flex gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="text-18 font-medium text-zinc-900">Send letters</div>
+          <div className="grid w-full auto-cols-fr grid-flow-col gap-2 sm:w-auto">
             {view.unscheduled > 0 && (
-              <Button variant="secondary" onClick={scheduleDrafts} disabled={busy || disabled}>Prepare {plural(view.unscheduled, "notice")}</Button>
+              <Button className="w-full" onClick={scheduleDrafts} disabled={busy || disabled}>Prepare {plural(view.unscheduled, "notice")}</Button>
             )}
-            <Button onClick={() => setConfirming(true)} disabled={!canSend || busy || disabled}>Send {lettersLabel}</Button>
+            <Button className="w-full" onClick={() => setConfirming(true)} disabled={!canSend || busy || disabled}>Send {lettersLabel}</Button>
           </div>
         </div>
         {feedback && <ActionFeedback error={!feedback.ok}>{feedback.text}</ActionFeedback>}
@@ -198,16 +194,17 @@ export default function RateReviewSendPanel({ batchKey, disabled = false, refres
           <p className="m-0">
             {view.counts.email} by email and {view.counts.sms} by text go out now. Each letter names the date its new rate
             starts: the first application, the first monthly charge or the prepaid renewal on or after that date. Every date
-            is at least 30 days from today (32 for a prepaid renewal).
+            is at least 30 days from today (32 for a prepaid renewal). The notice counts from the day each letter goes out;
+            a letter sent with less notice holds its rate change.
           </p>
           <p className="m-0 text-ink-secondary">
-            {plural(view.counts.suppressedLines, "line")} held back stay unsent. If the list or the cost block changed
+            Held back and not sent: {plural(view.counts.suppressedLines, "line")}. If the list or the cost block changed
             since this preview, nothing sends and the list reloads.
           </p>
         </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => setConfirming(false)} disabled={busy}>Cancel</Button>
-          <Button onClick={send} loading={busy} disabled={disabled}>Send {lettersLabel}</Button>
+        <DialogFooter className="grid grid-cols-2 gap-2">
+          <Button variant="ghost" className="w-full" onClick={() => setConfirming(false)} disabled={busy}>Cancel</Button>
+          <Button className="w-full" onClick={send} loading={busy} disabled={disabled}>Send {lettersLabel}</Button>
         </DialogFooter>
       </Dialog>
     </Card>

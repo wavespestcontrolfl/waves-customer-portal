@@ -88,6 +88,15 @@ describe('/api/tech/sos routes', () => {
     }));
   });
 
+  test('POST /api/tech/sos/alert takes an alert without a picked playbook as a general emergency', async () => {
+    const res = await postJson(buildApp(), '/api/tech/sos/alert', { category: 'general' });
+    expect(res.status).toBe(201);
+    expect(recordOwnerAlert).toHaveBeenCalledWith('tech-sos', expect.objectContaining({
+      action: 'Schedule: Matt triggered SOS (General emergency)',
+      metadata: expect.objectContaining({ category: 'general' }),
+    }));
+  });
+
   test('POST /api/tech/sos/alert returns 503 if office alert delivery fails', async () => {
     recordOwnerAlert.mockResolvedValueOnce({ ok: false });
     const res = await postJson(buildApp(), '/api/tech/sos/alert', {

@@ -168,6 +168,37 @@ const OLDER_RETIRED_COMPANY_FACT_LINES = Object.freeze({
 function renderCompanyFactsSection() {
   return renderCompanyFactsLines(COMPANY_FACTS.length);
 }
+
+// Live payment policy (owner 2026-12-19, Card #3): surcharge rate derived from
+// stripe-pricing.CONFIGURED_COST_BPS (never hardcoded) and Zelle lines gated on
+// live ZELLE_RECIPIENT (manualPayOptionsFromEnv). Rendered outside static
+// COMPANY_FACTS so sealed-eval/PRIOR_COMPANY_FACTS_RENDERS hashes stay untouched
+// and runtime env toggles take effect immediately across SMS, email, voice, and portal chat.
+const LIVE_PAYMENT_POLICY_HEADER = 'PAYMENT POLICY (live; state these verbatim when asked about card fees or switching from a saved card to Zelle; for invoice-specific Zelle instructions or eligibility, still follow BILLING only):';
+function creditCardSurchargePercentText() {
+  const { CONFIGURED_COST_BPS } = require('./stripe-pricing');
+  const pct = Number(CONFIGURED_COST_BPS) / 100;
+  return Number.isInteger(pct) ? String(pct) : String(Number(pct.toFixed(2)));
+}
+function livePaymentPolicyLines({ env = process.env } = {}) {
+  const { manualPayOptionsFromEnv } = require('../routes/pay-v2-helpers');
+  const zelleConfigured = Boolean(manualPayOptionsFromEnv(env)?.zelle?.recipient);
+  const pct = creditCardSurchargePercentText();
+  const lines = [
+    `Card fees: Credit cards carry a surcharge of up to ${pct}% (the exact amount shows before you confirm). One-time Apple Pay and Google Pay payments on the payment page, debit cards, prepaid cards, bank transfers (ACH), ${zelleConfigured ? 'Zelle, ' : ''}checks, and cash have no added fee.`,
+  ];
+  if (zelleConfigured) {
+    lines.push(
+      'Paying by Zelle with a card on file: If you have a card on file and would rather pay by Zelle, tell us and our team will turn off automatic card charges and send an invoice instead.',
+    );
+  }
+  return lines;
+}
+function renderLivePaymentPolicySection({ env = process.env, enabled = true } = {}) {
+  if (!enabled) return '';
+  const lines = livePaymentPolicyLines({ env });
+  return lines.length ? `${LIVE_PAYMENT_POLICY_HEADER}\n${lines.map((l) => `- ${l}`).join('\n')}\n` : '';
+}
 // `retired` says which lines of an earlier render still had the wording RETIRED_COMPANY_FACT_LINES keeps:
 // true = lines 0, 6 and 10 (the renders before 2026-10-22), or a list of indexes.
 // `olderRetired` lists indexes that still had OLDER_RETIRED_COMPANY_FACT_LINES; `overrides` supplies an explicit historical wording.
@@ -586,6 +617,10 @@ module.exports = {
   moneyPolicyFacts,
   COMPANY_FACTS_HEADER,
   renderCompanyFactsSection,
+  LIVE_PAYMENT_POLICY_HEADER,
+  creditCardSurchargePercentText,
+  livePaymentPolicyLines,
+  renderLivePaymentPolicySection,
   PRIOR_COMPANY_FACTS_RENDERS,
   knownCompanyFactsRenders,
 };

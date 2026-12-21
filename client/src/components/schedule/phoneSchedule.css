@@ -29,22 +29,10 @@
   font-weight: 500;
 }
 .phone-day-tools button:active { background: var(--waves-ice); }
-.phone-day-tools button[aria-expanded="true"],
-.admin-phone-days [role="option"][aria-selected="true"],
-html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 {
-  background: #065a8c;
-  color: white;
-  border-color: #065a8c;
+.phone-day-tools button[aria-expanded="true"] {
+  background: var(--waves-ice);
+  color: var(--waves-ocean);
 }
-html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 .text-white {
-  color: white;
-}
-html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 .bg-white {
-  background-color: white;
-}
-.admin-phone-days [role="option"] { border-radius: 10px; }
-.admin-phone-days [role="option"] > span:not([aria-hidden]) { color: inherit; }
-
 .phone-day-stop {
   margin-block: 8px;
   border: 1px solid var(--border-default);
@@ -52,6 +40,26 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   border-radius: 14px;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+.phone-drive-line {
+  padding: 6px 14px;
+  line-height: 1.35;
+  border-bottom: 1px solid var(--border-subtle, #e4e4e7);
+}
+.phone-drive-line:not([data-drive-late="true"]) {
+  background: var(--surface-page, #fafafa);
+}
+[data-compact-day="true"] .phone-drive-line {
+  border-bottom: 0;
+}
+[data-compact-day="true"] .phone-drive-line:not([data-drive-late="true"]) {
+  background: transparent;
+  padding: 2px 12px;
+}
+[data-compact-day="true"] .phone-drive-line[data-drive-late="true"] {
+  border-radius: 10px;
+  padding: 6px 12px;
+  margin-block: 4px;
 }
 [data-compact-day="true"] { background: transparent; }
 [data-compact-day="true"] .open-hour-book { color: var(--waves-ocean); }
@@ -62,52 +70,168 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   margin-bottom: 4px;
 }
 .phone-visit-time { margin-left: auto; color: var(--waves-ocean); font-size: 14px; font-weight: 600; }
-.phone-stop-actions { display: flex; align-items: stretch; flex-wrap: wrap; gap: 6px; }
-.phone-stop-actions > span { display: contents; }
-.phone-stop-actions :is(a, button) { border-radius: 10px; padding: 0 6px; }
-.phone-stop-actions a {
-  order: -1;
-  flex-direction: row;
-  column-gap: 4px;
-  text-decoration: none;
-  background: var(--waves-gold);
-  color: var(--waves-gold-ink);
-  border-color: var(--waves-gold-border);
+.phone-stop-actions {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  padding: 2px 0 4px;
 }
-.phone-stop-actions a:active { background: var(--waves-gold-active); }
-.phone-stop-actions button { border-color: var(--border-strong); color: var(--waves-ocean); }
+.phone-stop-actions::-webkit-scrollbar { display: none; }
+.phone-stop-actions > :is(a, button) {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  scroll-snap-align: start;
+  border-radius: 10px;
+  padding: 0 15px;
+  flex-direction: row;
+  column-gap: 6px;
+  text-decoration: none;
+}
+/* Rain clouds (owner 2026-12-20): two looks that are alike but not the same. */
+.rain-cloud { display: inline-block; vertical-align: -3px; margin-left: 6px; overflow: visible; }
+.rain-cloud__body { fill: currentColor; }
+.rain-cloud__drop { stroke: currentColor; stroke-width: 2; stroke-linecap: round; fill: none; animation: rain-cloud-drop .7s linear infinite; }
+.rain-cloud__drop:nth-of-type(3) { animation-delay: .2s; }
+.rain-cloud__drop:nth-of-type(4) { animation-delay: .4s; }
+.rain-cloud--forecast { animation: rain-cloud-drift 4s ease-in-out infinite; }
+.rain-cloud--forecast .rain-cloud__body { fill: none; stroke: currentColor; stroke-width: 1.8; }
+@keyframes rain-cloud-drop { 0% { transform: translateY(-3px); opacity: 0; } 40% { opacity: 1; } 100% { transform: translateY(4px); opacity: 0; } }
+@keyframes rain-cloud-drift { 50% { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .rain-cloud, .rain-cloud__drop { animation: none; } }
+/* Stop button motion (owner 2026-12-20: press darken only): the fill darkens
+   on press and eases back in 120ms. Nothing scales, slides or starts by itself. */
+.stop-action-btn { transition-duration: 120ms; }
+@media (prefers-reduced-motion: reduce) { .stop-action-btn { transition: none; } }
+:is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] {
+  min-width: 46px;
+  width: 46px;
+  padding: 0;
+}
 @media (max-width: 359px) {
   .admin-phone-days { margin-inline: -12px; }
   .phone-day-tools { flex-wrap: nowrap; }
   [data-compact-day="true"] .open-hour-row { padding-inline: 6px !important; gap: 6px !important; }
   .phone-day-tools > span { flex-basis: 0; }
   .phone-day-tools button { padding-inline: 0; }
-  .phone-stop-actions { gap: 4px; }
-  .phone-stop-actions :is(a, button) { padding-inline: 3px; }
+  .phone-stop-actions { gap: 6px; }
+  .phone-stop-actions > :is(a, button) { padding: 0 12px; }
+  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { min-width: 44px; width: 44px; padding: 0; }
 }
 
-/* Today uses one live card in the same time slot as its booking controls. */
-.phone-day-tools .phone-today-date {
-  flex: 1 1 0; gap: 5px; font-weight: 700; color: var(--waves-navy); line-height: 1.15;
+.schedule-status-header,
+[data-compact-day="true"] section > header.schedule-status-header {
+  display: block;
+  padding: 9px 0;
+  margin-bottom: 8px;
+  min-height: 0;
+  border: 1px solid var(--border-default, #e4e4e7);
+  border-radius: 12px;
+  background: var(--surface-primary, #ffffff);
+  box-shadow: var(--waves-shadow-panel, none);
+  overflow: hidden;
 }
-.phone-today-date[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
-.route-shortcuts.phone-today-alerts {
-  margin: 8px 0 0; background: var(--waves-ice); border-color: var(--waves-ice-border); border-radius: 12px;
+.schedule-status-ticker {
+  box-sizing: border-box;
+  position: relative;
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  container-type: inline-size;
+  mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 14px, #000 calc(100% - 14px), transparent);
 }
-.route-shortcuts.phone-today-alerts :is(a, button) { font-size: 14px; min-height: 44px; padding: 7px 10px; gap: 7px; }
-[data-today-weather="true"] {
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px;
-  padding: 8px 2px; margin: 0; border: none; background: transparent; white-space: normal; overflow-wrap: anywhere;
+.schedule-status-ticker__track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  will-change: transform;
+  animation: schedule-status-ticker-scroll var(--ticker-duration, 24s) linear infinite;
 }
-[data-today-weather="true"] > .text-zinc-300 { display: none; }
-[data-today-weather="true"] > .u-nums { display: inline-flex; align-items: center; gap: 3px; }
-[data-today-weather="true"] > .u-nums svg { display: inline; color: var(--waves-ocean); }
-[data-compact-day="true"] section > header[data-route-totals="true"] {
-  font-weight: 400; gap: 4px 8px;
-  background: var(--surface-page); border: 0; border-top: 1px solid var(--border-default); border-radius: 0;
-  padding: 7px 2px 0; font-size: 14px;
+.schedule-status-ticker:hover .schedule-status-ticker__track,
+.schedule-status-ticker:active .schedule-status-ticker__track,
+.schedule-status-ticker:focus .schedule-status-ticker__track,
+.schedule-status-ticker:focus-within .schedule-status-ticker__track,
+.schedule-status-ticker[data-paused="true"] .schedule-status-ticker__track {
+  animation-play-state: paused;
 }
-[data-route-totals="true"] > span:empty { display: none; }
+.schedule-status-ticker__group {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 20px;
+  padding-inline: 10px;
+  min-width: 100cqi;
+}
+.schedule-status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--text-primary, #18181b);
+}
+.schedule-status-item--alert {
+  color: #c8312f;
+}
+.schedule-status-item--caution {
+  color: #b45309;
+}
+.schedule-status-item__icon {
+  flex-shrink: 0;
+  color: var(--waves-ocean, #065a8c);
+}
+.schedule-status-item--alert .schedule-status-item__icon,
+.schedule-status-item--caution .schedule-status-item__icon {
+  color: currentColor;
+}
+html.admin-app[data-admin-theme="dark"] .schedule-status-item {
+  color: #f4f5f6;
+}
+html.admin-app[data-admin-theme="dark"] .schedule-status-item--alert {
+  color: #f87171;
+}
+html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution {
+  color: #fcd34d;
+}
+html.admin-app[data-admin-theme="dark"] .schedule-status-item__icon {
+  color: #7dd3fc;
+}
+html.admin-app[data-admin-theme="dark"] .schedule-status-item--alert .schedule-status-item__icon,
+html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution .schedule-status-item__icon {
+  color: currentColor;
+}
+@keyframes schedule-status-ticker-scroll {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-50%, 0, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .schedule-status-ticker {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    mask-image: none;
+    -webkit-mask-image: none;
+    padding-inline: 12px;
+  }
+  .schedule-status-ticker::-webkit-scrollbar { display: none; }
+  .schedule-status-ticker__track { animation: none; }
+  .schedule-status-ticker__group { min-width: 0; padding-inline: 0; }
+  .schedule-status-ticker__clone { display: none; }
+}
 .phone-day-stop[data-next-visit] { border-color: #09699d; }
 .phone-day-stop[data-next-visit] > [aria-hidden] { display: none; }
 .phone-day-stop[data-next-visit] .phone-visit-info {
@@ -132,12 +256,3 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
 .phone-day-stop[data-next-visit] .phone-visit-rain .text-alert-fg { background: var(--surface-primary); padding-inline: 4px; border-radius: 4px; }
 .phone-next-note { display: block; margin-top: 7px; padding: 6px 9px; border-radius: 8px; font-size: 14px; background: #04395e; }
 .phone-next-warning { color: #78350f; background: #fef3c7; font-weight: 600; }
-.phone-review-tools { flex: 1 0 100%; order: 1; display: flex; gap: 6px; }
-.phone-stop-actions .phone-review-tools button:first-child {
-  background: var(--waves-ice); color: var(--waves-ocean); border-color: var(--waves-ice-border);
-  flex-direction: row; gap: 4px;
-}
-@media (max-width: 359px) {
-  .phone-today-date svg:first-child, [data-today-weather="true"] > .u-nums svg { display: none; }
-  .phone-day-tools .phone-today-date { gap: 1px; }
-}

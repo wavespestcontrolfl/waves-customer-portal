@@ -65,6 +65,9 @@ describe('answers', () => {
         { kind: 'access_notes', label: 'Access notes' },
         { kind: 'last_treatment', label: 'Last treatment' },
         { kind: 'departure_check', label: 'Departure check' },
+        { kind: 'callback_anchor', label: 'Callback photo check' },
+        { kind: 'promises', label: 'Customer promises' },
+        { kind: 'pre_roll', label: 'Pre-roll check' },
       ],
     });
   });

@@ -1,9 +1,10 @@
+// admin-ui-standard: v1
 // 1-tap Post-Rain Route Mover sheet (GATE_RAINOUT_BATCH_MOVER, admin-only).
 // Opened from DispatchPageV2 toolbar when the gate is ON. Previews movable
 // outdoor stops, kept indoor/dry stops, pre-split reminders-off Office Call
 // List, and per-stop Pick-Link eligibility for today or tomorrow ($0 Maps).
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui';
+import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Select } from '../ui';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -58,42 +59,44 @@ function BatchControls({ targetDate, todayDate, tomorrowDate, setTargetDate, blo
       <div>
         <label className="block text-xs font-medium text-zinc-600 mb-1">Day</label>
         <div className="flex gap-1">
-          <button
-            type="button"
+          <Button
+            density="comfortable"
             disabled={disabled}
             onClick={() => setTargetDate(todayDate)}
-            className={`flex-1 px-2 py-1.5 text-xs rounded border disabled:opacity-50 ${targetDate === todayDate ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-300'}`}
+            aria-pressed={targetDate === todayDate}
+            className="min-w-0 flex-1 px-2 aria-pressed:!bg-[var(--waves-ice)]"
           >
             Today
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            density="comfortable"
             disabled={disabled}
             onClick={() => setTargetDate(tomorrowDate)}
-            className={`flex-1 px-2 py-1.5 text-xs rounded border disabled:opacity-50 ${targetDate === tomorrowDate ? 'bg-zinc-900 text-white border-zinc-900' : 'bg-white text-zinc-700 border-zinc-300'}`}
+            aria-pressed={targetDate === tomorrowDate}
+            className="min-w-0 flex-1 px-2 aria-pressed:!bg-[var(--waves-ice)]"
           >
             Tomorrow
-          </button>
+          </Button>
         </div>
       </div>
       <div>
         <label className="block text-xs font-medium text-zinc-600 mb-1">Block</label>
-        <select disabled={disabled} value={block} onChange={(e) => setBlock(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white disabled:opacity-50">
+        <Select aria-label="Block" disabled={disabled} value={block} onChange={(e) => setBlock(e.target.value)} density="comfortable">
           {BLOCK_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-        </select>
+        </Select>
       </div>
       <div>
         <label className="block text-xs font-medium text-zinc-600 mb-1">Technician</label>
-        <select disabled={disabled} value={techId} onChange={(e) => setTechId(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white disabled:opacity-50">
+        <Select aria-label="Technician" disabled={disabled} value={techId} onChange={(e) => setTechId(e.target.value)} density="comfortable">
           <option value="all">All technicians</option>
           {technicians.map((t) => <option key={t.id} value={t.id}>{t.name || t.first_name || t.id}</option>)}
-        </select>
+        </Select>
       </div>
       <div>
         <label className="block text-xs font-medium text-zinc-600 mb-1">Reason</label>
-        <select disabled={disabled} value={reasonCode} onChange={(e) => setReasonCode(e.target.value)} className="w-full px-2 py-1.5 text-xs rounded border border-zinc-300 bg-white disabled:opacity-50">
+        <Select aria-label="Reason" disabled={disabled} value={reasonCode} onChange={(e) => setReasonCode(e.target.value)} density="comfortable">
           {WEATHER_REASONS.map((r) => <option key={r.code} value={r.code}>{r.label}</option>)}
-        </select>
+        </Select>
       </div>
     </div>
   );
@@ -169,20 +172,20 @@ function MovableStopRow({ stop, checked, usePick, notifyCustomer, todayDate = ''
   const pickTitle = pickTooltip(stop, notifyCustomer);
   return (
     <div className="p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-      <label className="flex items-center gap-2 min-w-[200px]">
+      <label className="flex items-center gap-2 min-w-0 min-h-11 [overflow-wrap:anywhere]">
         <input type="checkbox" disabled={disabled} checked={checked} onChange={(e) => onToggleSelect(stop.serviceId, e.target.checked)} />
         <span>
           <strong>{formatClock(stop.currentWindow?.start)}</strong> · {stop.customerName}
           <span className="block text-zinc-500">{stop.serviceType}</span>
         </span>
       </label>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <StopSlotBadge stop={stop} usePick={usePick} notifyCustomer={notifyCustomer} todayDate={todayDate} tomorrowDate={tomorrowDate} commitOutcome={commitOutcome} />
         <span className="px-1.5 py-0.5 rounded bg-zinc-100 text-zinc-600">
           {stop.planMoves === 'whole_plan' ? 'Whole plan' : 'This visit'}
         </span>
         <label
-          className={`flex items-center gap-1 ${!pickDisabled ? 'text-zinc-700' : 'text-zinc-400'}`}
+          className={`flex min-h-11 items-center gap-1 ${!pickDisabled ? 'text-zinc-700' : 'text-zinc-400'}`}
           title={pickTitle}
         >
           <input
@@ -371,7 +374,7 @@ function PreviewBody({ preview, todayDate = '', tomorrowDate = '', notifyCustome
         </div>
       )}
       <div className="flex flex-wrap gap-4 pt-2 border-t border-zinc-200 text-xs">
-        <label className="flex items-center gap-1.5">
+        <label className="flex min-h-11 items-center gap-1.5">
           <input
             type="checkbox"
             disabled={submitting}
@@ -384,7 +387,7 @@ function PreviewBody({ preview, todayDate = '', tomorrowDate = '', notifyCustome
           />
           Send rain-out texts (held until 7:30 AM ET if early)
         </label>
-        <label className="flex items-center gap-1.5">
+        <label className="flex min-h-11 items-center gap-1.5">
           <input type="checkbox" disabled={submitting} checked={pauseOutdoorSelfBook} onChange={(e) => setPauseOutdoorSelfBook(e.target.checked)} />
           Pause online outdoor self-booking for these hours (indoor stays open)
         </label>
@@ -517,20 +520,18 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
   return (
     <Dialog open onClose={submitting ? undefined : onClose} size="lg">
       <DialogHeader className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <DialogTitle>Rain-Out Route Mover</DialogTitle>
-          <p className="mt-1 text-14 text-zinc-600">Preview and pack washed-out outdoor stops onto dry open hours. Indoor stops stay put.</p>
-        </div>
-        <button
-          type="button"
+        <DialogTitle>Rain-Out Route Mover</DialogTitle>
+        <Button
+          density="comfortable"
           disabled={submitting}
           onClick={onClose}
-          className="min-h-11 shrink-0 px-3 py-2 text-14 rounded border border-solid border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+          variant="ghost"
         >
           Close
-        </button>
+        </Button>
       </DialogHeader>
       <DialogBody className="text-zinc-900">
+        <p className="text-14 text-ink-secondary">Indoor stops stay put.</p>
         <BatchControls
           targetDate={targetDate} todayDate={todayDate} tomorrowDate={tomorrowDate} setTargetDate={setTargetDate}
           block={block} setBlock={setBlock} techId={techId} setTechId={setTechId}
@@ -550,23 +551,22 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
         )}
       </DialogBody>
       {!loading && previewMatchesControls && (
-        <DialogFooter>
-          <button
-            type="button"
+        <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2">
+          <Button
+            density="comfortable"
             disabled={submitting}
             onClick={onClose}
-            className="min-h-11 px-4 py-2 text-14 font-medium rounded border border-solid border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 disabled:opacity-50"
+            variant="ghost"
           >
             Cancel
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            density="comfortable"
             disabled={submitting || !previewMatchesControls || (!chosenStops.length && !pauseOutdoorSelfBook)}
             onClick={handleCommit}
-            className="min-h-11 px-4 py-2 text-14 font-semibold rounded border border-solid border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-50"
           >
             {submitting ? 'Moving…' : `Confirm Rain-Out (${chosenStops.length} stop${chosenStops.length === 1 ? '' : 's'})`}
-          </button>
+          </Button>
         </DialogFooter>
       )}
     </Dialog>

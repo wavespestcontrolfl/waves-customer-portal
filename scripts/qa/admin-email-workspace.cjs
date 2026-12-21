@@ -90,7 +90,6 @@ async function main() {
       else if (api === '/admin/customers') body = { customers: [{ id: 'fixture-customer', firstName: 'Avery', lastName: 'Sample', first_name: 'Avery', last_name: 'Sample', email: a.from_address, phone: '9415550111' }] };
       else if (api === '/admin/communications/send-prep') { record.payload = request.postDataJSON(); body = { success: true, message: 'Synthetic guide delivered by email.' }; }
       else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
-      else if (api === '/admin/communications/stats') body = {};
       else if (api === '/admin/communications/blocked-numbers') body = { blocked: [] };
       else if (api === '/admin/communications/agent-draft') body = { draft: null };
       // The Communications page reads the Portal and Messenger tab counts.
@@ -360,7 +359,7 @@ async function main() {
         await page.getByRole('heading', { name: a.subject, exact: true }).waitFor();
         assert.equal(await page.getByRole('heading', { name: a.subject, exact: true }).evaluate((node) => document.activeElement === node), true);
         const downloading = page.waitForEvent('download');
-        await page.getByRole('link', { name: /Patio notes.pdf/ }).click();
+        await page.getByRole('button', { name: /Patio notes.pdf/ }).click();
         const download = await downloading;
         assert.equal(download.suggestedFilename(), 'Patio notes.pdf');
         assert.equal(await download.failure(), null);

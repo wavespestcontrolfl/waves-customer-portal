@@ -33,7 +33,7 @@ const REPORT_DATA = {
   scaling_opportunities: [], capacity_warnings: [], insights: [],
 };
 
-function stubFetch({ report, onApply, onGenerate, loadFails, historyFails } = {}) {
+function stubFetch({ report, history = [], onApply, onGenerate, loadFails, historyFails } = {}) {
   const fetchMock = vi.fn(async (url, options = {}) => {
     const json = (body, ok = true, status = 200) => ({ ok, status, json: async () => body });
     if (url === "/api/admin/ads/campaigns") return json({ campaigns: [CAMPAIGN] });
@@ -42,7 +42,7 @@ function stubFetch({ report, onApply, onGenerate, loadFails, historyFails } = {}
     if (url === "/api/admin/ads/advisor" && loadFails) return json({ error: "boom" }, false, 500);
     if (url === "/api/admin/ads/advisor") return json({ report: report === undefined ? { date: "2026-10-01", grade: "B", report_data: REPORT_DATA } : report });
     if (url === "/api/admin/ads/advisor/history" && historyFails) return json({ error: "boom" }, false, 500);
-    if (url === "/api/admin/ads/advisor/history") return json({ reports: [] });
+    if (url === "/api/admin/ads/advisor/history") return json({ reports: history });
     if (url === "/api/admin/ads/advisor/apply") return onApply ? onApply(options) : json({ applied: true, result: {} });
     if (url === "/api/admin/ads/advisor/generate") return onGenerate ? onGenerate(options) : json({ report: REPORT_DATA });
     if (url === "/api/admin/ads/negatives") return json({ error: "not_found" }, false, 404);
@@ -87,11 +87,12 @@ describe("Ads page Advisor tab", () => {
   });
 
   it("Apply confirms campaign + value, then POSTs the body the route expects and shows success", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const fetchMock = stubFetch();
     await openAdvisor();
     fireEvent.click(await screen.findByRole("button", { name: /^Apply: increase budget to \$8\/day/ }));
-    expect(confirm).toHaveBeenCalledWith('Set "Synthetic Search" daily budget to $8/day?');
+    expect(screen.getByRole("dialog")).toHaveTextContent('Set "Synthetic Search" daily budget to $8/day?');
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/advisor/apply"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
     await screen.findByRole("button", { name: /^Applied at/ });
     const call = fetchMock.mock.calls.find(([url]) => url === "/api/admin/ads/advisor/apply");
     expect(call[1].method).toBe("POST");
@@ -102,7 +103,6 @@ describe("Ads page Advisor tab", () => {
   });
 
   it("a declined confirm sends nothing; a route refusal shows inline and never reads as applied", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const fetchMock = stubFetch({
       onApply: () => ({ ok: false, status: 422, json: async () => ({ applied: false, error: "Refusing a 3x move." }) }),
     });
@@ -111,8 +111,9 @@ describe("Ads page Advisor tab", () => {
     fireEvent.click(button);
     expect(fetchMock.mock.calls.some(([url]) => url === "/api/admin/ads/advisor/apply")).toBe(false);
 
-    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
     expect(await screen.findByText("Refusing a 3x move.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Applied at/ })).not.toBeInTheDocument();
   });
@@ -189,5 +190,54 @@ describe("Ads page Advisor tab", () => {
     expect(await screen.findByText("No analysis today")).toBeInTheDocument();
     expect(screen.getByText(/did not analyse the campaigns/)).toBeInTheDocument();
     expect(screen.queryByText(/nothing worth changing/)).not.toBeInTheDocument();
+  });
+
+  it("removes the broken SWFL Keyword Planner and renders stacked waste alerts without a table", async () => {
+    stubFetch();
+    await openAdvisor();
+    expect(await screen.findByText("Add a negative keyword")).toBeInTheDocument();
+    expect(screen.getByText("synthetic waste term")).toBeInTheDocument();
+    expect(screen.queryByText("SWFL Keyword Planner")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("formats ISO timestamps and plain calendar dates in the header and history without Invalid Date", async () => {
+    stubFetch({
+      report: { date: "2026-12-14T00:00:00.000Z", grade: "B", report_data: REPORT_DATA },
+      history: [
+        { date: "2026-12-14T00:00:00.000Z", grade: "B", recommendation_count: 2, applied_count: 0 },
+        { date: "2026-12-07T00:00:00.000Z", grade: "A", recommendation_count: 1, applied_count: 1 },
+        { date: "2026-11-30", grade: "C", recommendation_count: 3, applied_count: 0 },
+      ],
+    });
+    await openAdvisor();
+    expect(await screen.findByText("AI Campaign Advisor — December 14, 2026")).toBeInTheDocument();
+    expect(screen.getByText("Dec 7")).toBeInTheDocument();
+    expect(screen.getByText("Nov 30")).toBeInTheDocument();
+    expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
+  });
+
+  it("formats a plain calendar date in the header", async () => {
+    stubFetch({
+      report: { date: "2026-10-01", grade: "B", report_data: REPORT_DATA },
+    });
+    await openAdvisor();
+    expect(await screen.findByText("AI Campaign Advisor — October 1, 2026")).toBeInTheDocument();
+  });
+
+  it("falls back to 'Date unavailable' for malformed and impossible rollover dates", async () => {
+    stubFetch({
+      report: { date: "2026-02-31", grade: "B", report_data: REPORT_DATA },
+      history: [
+        { date: "2026-02-31", grade: "B", recommendation_count: 2, applied_count: 0 },
+        { date: "not-a-date", grade: "B", recommendation_count: 1, applied_count: 0 },
+        { date: "2026-02-29T00:00:00.000Z", grade: "B", recommendation_count: 0, applied_count: 0 },
+      ],
+    });
+    await openAdvisor();
+    expect(await screen.findByText("AI Campaign Advisor — Date unavailable")).toBeInTheDocument();
+    expect(screen.getAllByText("Date unavailable")).toHaveLength(2);
+    expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Mar/)).not.toBeInTheDocument();
   });
 });

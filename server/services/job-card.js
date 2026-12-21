@@ -1496,6 +1496,11 @@ const ALTERNATE_ADDRESS_BLOCK = { code: 'alternate_address', message: 'Visit is 
 const TICK_SELECTION_REASONS = new Set(['conditional_not_selected', 'base_or_explicit_selection', 'bermuda_step_selected_together']);
 const takesUseTick = (item) => item.conditional === true && TICK_SELECTION_REASONS.has(item.selectionReason);
 
+function procedureIdentity(programKey, match, visitNumber, visitMonth) {
+  const month = visitMonth && visitMonth !== 'Any' ? visitMonth : null;
+  return { programKey: programKey || match?.programKey || null, visitNumber: visitNumber ?? null, visitMonth: month };
+}
+
 async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps = {}, now = new Date(), selectedConditionalProductIds = [] }) {
   // Identity gates the primary line before any branch — a catalog
   // inspection or assessment resolves no treatment products even when its
@@ -1548,6 +1553,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
     const structured = plan.protocol?.structured;
     const procedure = isServingProtocol(structured) && structured.grassTrack === gate.trackKey && structured.window ? {
       name: structured.name,
+      ...procedureIdentity(gate.trackKey, null, gate.visit, gate.month),
       source: `Published protocol · version ${structured.version}`,
       title: structured.window.title,
       objective: structured.window.goal || null,
@@ -1691,6 +1697,7 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
   const fieldGuide = buildProcedureFieldGuide(visit, catalog, lines);
   return { visit, lines, procedure: {
     name: program.name,
+    ...procedureIdentity(programKey, match, visit.visit, visit.month),
     ...(fieldGuide ? { fieldGuide, safetyRules: program.safety_rules || [] } : {}),
     ...(fieldGuide ? {} : procedureMixRatesField(visit, catalog, lines)),
     // The misting program has no field guide, so its weather-shutdown, nozzle-placement and exposure-response rules ride the generic
@@ -2337,6 +2344,20 @@ function bermudaMixOrderForCards(steps, cards) {
   return whole ? steps.map((step) => ({ ...step, instruction: describeLine(step.instruction) })) : [];
 }
 
+function visitProtocolSummary(primaryKey, { visit, note, addons, procedure }) {
+  return {
+    visit: visit ? { number: visit.visit || null, month: visit.month || null } : null,
+    lineNote: note || null,
+    addons: addons.map(({ procedure: addonProcedure, serviceKey: _serviceKey, ...addon }) => addon),
+    protocol: {
+      enabled: true,
+      procedure: procedure || null,
+      serviceKey: primaryKey || undefined,
+      addons: addons.map(({ name, serviceKey, procedure: addonProcedure, note: addonNote }) => ({ name, serviceKey: serviceKey || undefined, procedure: addonProcedure || null, note: addonNote || null })),
+    },
+  };
+}
+
 async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), includePricing = false, readinessOnly = false, selectedConditionalProductIds = [] } = {}) {
   const facts = await loadJobCardFacts(serviceId, dbh, deps, { displayContext: !readinessOnly });
   if (!facts) return null;
@@ -2432,14 +2453,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     mixRequired,
     bermudaRequired,
     planBlocks: blocks,
-    visit: visit ? { number: visit.visit || null, month: visit.month || null } : null,
-    lineNote: note || null,
-    addons: addons.map(({ procedure: addonProcedure, serviceKey: _serviceKey, ...addon }) => addon),
-    protocol: {
-      enabled: true,
-      procedure: procedure || null,
-      addons: addons.map(({ name, procedure: addonProcedure, note: addonNote }) => ({ name, procedure: addonProcedure || null, note: addonNote || null })),
-    },
+    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure }),
   };
 }
 
@@ -3815,6 +3829,10 @@ module.exports = {
   mergeProductLines,
   resolveVisitLines,
   describeLine,
+  BILLING_ONLY_KEYS,
+  addonProgramKey,
+  procedureOnlySpec,
+  noProtocolNote,
   ALTERNATE_ADDRESS_BLOCK,
   _test: { primaryProgramKey, protocolBand, fieldGuideMixWarning, mixingOrderForCards, bermudaMixOrderForCards, lineService, heatSafetyAt, fieldGuideLineProduct, dispatchReadiness, weatherIssue, wavesRainRule, rainRulesFor, accessCodes, petLine, loadRain7d, wateringLine, precautionText, propertyCoords, isTankMixable, scrubKnownCodes, loadLastVisit, loadOpenIssues, loadCallsSince, loadCatalog, linesFromProtocolText, linesFromLineMeta, isConditionalLine, lineRate, orderFor, perGallonRate, serviceDayInstant, seasonalVisit, buildProductCards, rotationNote, awayUntil, loadPackSizes, loadAddons, describeLine, visitPinSql, loadRigCalibrations, loadRigSystems, rigRows, viewerRows, rigOptions, tankFromCalibrations, procedureCalibrationTank, textsWindow, attachMixCalibrationWarnings, mergeSprayCheckProducts, attachMixSprayVerdicts, sprayServicesForProduct },
 };

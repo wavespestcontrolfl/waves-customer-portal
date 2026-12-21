@@ -681,24 +681,19 @@ router.post('/customers/:id/charge-now', async (req, res, next) => {
  * GET /api/admin/billing-health
  * Returns a dashboard-ready snapshot of autopay health.
  */
-async function queryRecurringPlansBillingSummary(now, chargeableSql, chargeableBinding) {
-  try {
-    const [totalRow, coveredRow] = await Promise.all([
-      whereRecurringPlanCustomer(db('customers as c'), db, 'c')
-        .count('* as n')
-        .first(),
-      whereRecurringPlanCustomer(db('customers as c'), db, 'c')
-        .whereRaw(chargeableSql, [chargeableBinding])
-        .count('* as n')
-        .first(),
-    ]);
-    const total = parseInt(totalRow?.n || 0, 10);
-    const chargeable = parseInt(coveredRow?.n || 0, 10);
-    return { total, autopay_chargeable: chargeable, uncovered: Math.max(0, total - chargeable) };
-  } catch (err) {
-    logger.warn(`[billing-health] recurring_plans summary failed: ${err.message}`);
-    return null;
-  }
+async function queryRecurringPlansBillingSummary(chargeableSql, chargeableBinding) {
+  const [totalRow, coveredRow] = await Promise.all([
+    whereRecurringPlanCustomer(db('customers as c'), db, 'c')
+      .count('* as n')
+      .first(),
+    whereRecurringPlanCustomer(db('customers as c'), db, 'c')
+      .whereRaw(chargeableSql, [chargeableBinding])
+      .count('* as n')
+      .first(),
+  ]);
+  const total = parseInt(totalRow?.n || 0, 10);
+  const chargeable = parseInt(coveredRow?.n || 0, 10);
+  return { total, autopay_chargeable: chargeable, uncovered: Math.max(0, total - chargeable) };
 }
 
 router.get('/billing-health', async (req, res, next) => {
@@ -835,7 +830,7 @@ router.get('/billing-health', async (req, res, next) => {
       )
       .count('* as n').first();
 
-    const recurringPlansSummary = await queryRecurringPlansBillingSummary(now, chargeableSql, chargeableBinding);
+    const recurringPlansSummary = await queryRecurringPlansBillingSummary(chargeableSql, chargeableBinding);
 
     res.json({
       summary: {

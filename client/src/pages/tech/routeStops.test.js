@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentStopOf, findSelectedStop, groupServicesIntoStops, nextStopOf, resolveTrackingStop, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopSummaryLabel, stopWindow, stopPropertyAlerts, stopHasCustomerSentPhotos } from './routeStops';
+import { currentStopOf, findSelectedStop, groupServicesIntoStops, nextStopOf, quickMoveReasonForStop, resolveAlertVisitTarget, resolveTrackingStop, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopSummaryLabel, stopWindow, stopPropertyAlerts, stopHasCustomerSentPhotos } from './routeStops';
 
 const visit = { id: 'v1', serviceCount: 2 };
 
@@ -147,23 +147,23 @@ describe('currentStopOf / stillOpenStopsOf', () => {
   });
 });
 
-describe('planned arrival display (shared arrival windows parity)', () => {
-  it('shows planned arrival alongside the 2-hour window when stamped on a single stop', () => {
+describe('booked window display (no guessed planned arrival times)', () => {
+  it('shows only the booked window even when plannedArrivalMin is stamped on a single stop', () => {
     const [stop] = groupServicesIntoStops([
       { id: 's2', status: 'confirmed', windowStart: '09:00', windowEnd: '10:00', windowDisplay: '9:00 AM–10:00 AM', plannedArrivalMin: 9 * 60 + 50 },
     ]);
     const win = stopWindow(stop);
     expect(win.plannedArrivalMin).toBe(590);
-    expect(serviceWindowLabel(win)).toBe('~9:50 AM · 9:00–11:00 AM');
+    expect(serviceWindowLabel(win)).toBe('9:00 AM–10:00 AM');
   });
 
-  it('uses earliest live plannedStopArrivalMin on a grouped visit and falls back cleanly when unmodeled', () => {
+  it('shows only the booked union window on a grouped visit and falls back cleanly when unmodeled', () => {
     const [grouped] = groupServicesIntoStops([
       { id: 'a', status: 'completed', visit, windowStart: '09:00', windowEnd: '10:00', plannedStopArrivalMin: 540 },
       { id: 'b', status: 'confirmed', visit, windowStart: '10:00', windowEnd: '11:00', plannedStopArrivalMin: 555, plannedArrivalMin: 590 },
     ]);
-    expect(serviceWindowLabel(stopWindow(grouped))).toBe('~9:15 AM · 9:00–11:00 AM');
-    // Unmodeled stop falls back to windowDisplay / stored window
+    expect(serviceWindowLabel(stopWindow(grouped))).toBe('9:00 AM–11:00 AM');
+    expect(serviceWindowLabel({ windowStart: '07:00', windowEnd: '10:00', plannedArrivalMin: 7 * 60 + 54 })).toBe('7:00 AM–10:00 AM');
     expect(serviceWindowLabel({ windowStart: '09:00', windowEnd: '10:00', plannedArrivalMin: null })).toBe('9:00 AM–10:00 AM');
   });
 });
@@ -308,5 +308,22 @@ describe('findSelectedStop & resolveTrackingStop (late-arrival deep link & card 
       row('vg-2', { visit: { id: 'vg' }, status: 'on_site' }),
     ]);
     expect(resolveTrackingStop(trackingNotice('vg-1'), { stops: visitGroup, todayET: '2026-12-18', routeLive: true })).toBeNull();
+  });
+
+  it('quickMoveReasonForStop uses the 2-hour promised arrival deadline (start + 120), not duration-driven windowEnd', () => {
+    const shortSvc = row('short-1', { windowStart: '09:00:00', windowEnd: '09:30:00', scheduledDate: '2026-12-18' });
+    expect(quickMoveReasonForStop({ service: shortSvc, todayET: '2026-12-18', now: new Date('2026-12-18T15:00:00Z') })).toBeUndefined();
+    expect(quickMoveReasonForStop({ service: shortSvc, todayET: '2026-12-18', now: new Date('2026-12-18T16:05:00Z') })).toBe('running_late');
+    expect(quickMoveReasonForStop({ service: shortSvc, notice: trackingNotice('short-1'), todayET: '2026-12-18', now: new Date('2026-12-18T15:00:00Z') })).toBe('running_late');
+  });
+
+  it('blocks cached alerts when feedLive is false (pending refresh or read failure)', () => {
+    const stops = groupServicesIntoStops([row('s1')]);
+    const notices = [trackingNotice('s1')];
+    const failed = resolveAlertVisitTarget('s1', { stops, notices, todayET: '2026-12-18', routeLive: true, feedLive: false, feedError: true });
+    expect(failed.status).toBe('stale');
+    expect(failed.reasonLabel).toMatch(/Could not verify live arrival alerts/i);
+    const pending = resolveAlertVisitTarget('s1', { stops, notices, todayET: '2026-12-18', routeLive: true, feedLive: false, feedError: false });
+    expect(pending.status).toBe('stale');
   });
 });

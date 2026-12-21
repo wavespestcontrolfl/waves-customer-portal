@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import VisitSheet from './VisitSheet';
 import { seriesScopeSaveNotice, showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Service-line edit sheet opened from MobileCheckoutSheet per IMG_3730.
 // Lets the tech adjust the scheduled service mid-visit: tier (visit
@@ -8,11 +10,14 @@ import { seriesScopeSaveNotice, showScheduleSaveNotice } from './ScheduleSaveNot
 // field sent here). Parent refetches the schedule on success so the
 // checkout sheet's totals reflect the change.
 
+import { useAdminDialogs } from '../../hooks/useAdminDialogs';
+import { Button, buttonStyles } from '../ui/Button';
 import { createPortal } from 'react-dom';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { X, ChevronRight, Check } from 'lucide-react';
+import { ChevronRight, Check } from 'lucide-react';
 import { apiErrorMessage } from './seriesMove';
 import AutoDispatchLockBox, { autoDispatchLockSeed, isCoveredByAskedTime } from './AutoDispatchLockBox';
+import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from './ScheduleAppointmentNoteField';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -98,7 +103,7 @@ function makeInitialEditSnapshot(service, tier, autoDispatchLocked) {
     price: service?.estimatedPrice != null ? String(service.estimatedPrice) : '',
     technicianId: service?.technicianId || '',
     duration: service?.estimatedDuration || 30,
-    notes: service?.notes || '',
+    notes: initialEditableServiceNotes(service),
     autoDispatchLocked,
   };
 }
@@ -112,19 +117,29 @@ function isServiceEditDirty(initial, current) {
     || current.autoDispatchLocked !== initial.autoDispatchLocked;
 }
 
-function confirmDiscardEdit(dirty) {
-  if (!dirty) return true;
-  if (typeof window === 'undefined' || typeof window.confirm !== 'function') return true;
-  return window.confirm('Discard unsaved service changes?');
-}
-
 // Edit appointment's two price/service scopes, posted as priceServiceScope.
 const PRICE_SCOPE_OPTIONS = [
   { key: 'this_only', label: 'This appointment only' },
   { key: 'following', label: 'This and following appointments' },
 ];
 
-export default function MobileServiceEditModal({
+export default function MobileServiceEditSheet(props) {
+  return props.service ? <MobileServiceEditModal key={props.service.id} {...props} /> : null;
+}
+
+function useServiceEditClose(serviceId, savingRef, onClose) {
+  const { ask, dialog } = useAdminDialogs(serviceId);
+  const close = async (dirty) => {
+    if (savingRef.current) return;
+    if (dirty && !(await ask('Discard unsaved service changes?', {
+      title: 'Unsaved changes', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing',
+    }))) return;
+    if (!savingRef.current) onClose?.();
+  };
+  return { close, dialog };
+}
+
+function MobileServiceEditModal({
   desktopVisible = false,
   service,
   technicians = [],
@@ -141,7 +156,7 @@ export default function MobileServiceEditModal({
   });
   const [technicianId, setTechnicianId] = useState(() => service?.technicianId || '');
   const [duration, setDuration] = useState(() => service?.estimatedDuration || 30);
-  const [notes, setNotes] = useState(() => service?.notes || '');
+  const [notes, setNotes] = useState(() => initialEditableServiceNotes(service));
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [error, setError] = useState(null);
@@ -200,13 +215,10 @@ export default function MobileServiceEditModal({
 
   const initialSnapshot = useRef(makeInitialEditSnapshot(service, initialTier.current, autoDispatchLockedSeed));
 
-  const requestClose = () => {
-    if (savingRef.current) return;
-    const dirty = isServiceEditDirty(initialSnapshot.current, {
-      tier, price, technicianId, duration, notes, autoDispatchLocked,
-    });
-    if (confirmDiscardEdit(dirty)) onClose?.();
-  };
+  const { close, dialog } = useServiceEditClose(service.id, savingRef, onClose);
+  const requestClose = () => close(isServiceEditDirty(initialSnapshot.current, {
+    tier, price, technicianId, duration, notes, autoDispatchLocked,
+  }));
 
   // `comboMove`: the answer to the shared-stop question below, when asked.
   async function handleSave(comboMove) {
@@ -299,58 +311,23 @@ export default function MobileServiceEditModal({
     }
   }
 
-  if (!service) return null;
-
   return createPortal(
-    <div className={`fixed inset-0 z-[115] bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}>
-      {/* Header: X + title + Save */}
-      <div
-        className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center"
-        style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
-      >
-        <button
-          type="button"
-          onClick={requestClose}
-          disabled={saving}
-          aria-label="Close"
-          className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900 disabled:opacity-50"
-        >
-          <X size={22} strokeWidth={1.75} />
-        </button>
-        <div
-          className="flex-1 text-center font-medium text-zinc-900 truncate px-2"
-          style={{ fontSize: 16 }}
-        >
-          {headerTitle}
-        </div>
-        <button
-          type="button"
-          onClick={() => handleSave()}
-          disabled={saving}
-          className="bg-zinc-900 text-white font-medium u-focus-ring"
-          style={{
-            height: 56,
-            padding: '0 18px',
-            fontSize: 15,
-            opacity: saving ? 0.6 : 1,
-          }}
-        >
-          {saving ? 'Saving…' : 'Save'}
-        </button>
-      </div>
-
-      <div className="mx-auto" style={{ maxWidth: 560 }}>
+    <VisitSheet title={headerTitle} onClose={requestClose} busy={saving}
+      action={<Button disabled={saving || Boolean(dialog)} onClick={() => handleSave()}>{saving ? 'Saving…' : 'Save'}</Button>}
+      className={`z-[115] overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
+      {dialog}
+      <div className="mx-auto px-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))]" style={{ maxWidth: 560 }}>
         {/* Tier list */}
         <div
-          className="uppercase tracking-label font-medium text-ink-tertiary"
-          style={{ fontSize: 11, padding: '18px 16px 10px' }}
+          className="font-semibold text-inherit"
+          style={{ fontSize: 14, padding: '18px 0 8px' }}
         >
           {baseName.toUpperCase()}: CHOOSE ONE
         </div>
-        <div className="text-ink-secondary" style={{ fontSize: 14, padding: '0 16px 10px' }}>
+        <div className="visit-sheet-muted" style={{ fontSize: 14, padding: '0 0 12px' }}>
           Changes the visit name only. Use Edit appointment to change how often visits repeat.
         </div>
-        <div>
+        <div className="visit-sheet-panel mb-4">
           {TIER_OPTIONS.map((opt) => {
             const selected = tier === opt.key;
             const priceLabel = selected && price !== '' && !isNaN(parseFloat(price))
@@ -360,26 +337,26 @@ export default function MobileServiceEditModal({
               <button
                 key={opt.key}
                 type="button"
-                onClick={() => setTier(opt.key)}
-                className="w-full flex items-center gap-3 bg-white border-b border-hairline border-zinc-200 active:bg-zinc-50 text-left u-focus-ring"
+                aria-pressed={selected} onClick={() => setTier(opt.key)}
+                className="visit-sheet-option u-focus-ring"
                 style={{ padding: '14px 16px' }}
               >
                 <div className="flex-1 min-w-0">
                   <div
-                    className="font-medium text-zinc-900 truncate"
+                    className="font-medium text-inherit break-words"
                     style={{ fontSize: 15 }}
                   >
                     {opt.label}
                   </div>
                   <div
-                    className="text-ink-tertiary u-nums"
-                    style={{ fontSize: 12, marginTop: 2 }}
+                    className="visit-sheet-muted u-nums"
+                    style={{ fontSize: 14, marginTop: 2 }}
                   >
                     {opt.duration} min · {opt.subtitle}
                   </div>
                 </div>
                 <div
-                  className="u-nums text-ink-secondary shrink-0"
+                  className="u-nums visit-sheet-muted shrink-0"
                   style={{ fontSize: 14 }}
                 >
                   {priceLabel}
@@ -390,11 +367,11 @@ export default function MobileServiceEditModal({
                   style={{
                     width: 22,
                     height: 22,
-                    background: selected ? '#18181B' : 'transparent',
-                    border: selected ? 'none' : '1.5px solid #D4D4D8',
+                    background: selected ? 'var(--sheet-accent)' : 'transparent',
+                    border: selected ? 'none' : '1.5px solid var(--border-strong, #bfd2e2)',
                   }}
                 >
-                  {selected && <Check size={14} className="text-white" strokeWidth={3} />}
+                  {selected && <Check size={14} style={{ color: 'var(--surface-primary, white)' }} strokeWidth={3} />}
                 </span>
               </button>
             );
@@ -403,18 +380,18 @@ export default function MobileServiceEditModal({
 
         {/* Price override */}
         <div
-          className="bg-white border-b border-hairline border-zinc-200 flex items-center gap-3"
+          className="visit-sheet-panel mb-3 flex items-center gap-3"
           style={{ padding: '14px 16px', marginTop: 18 }}
         >
           <div
-            className="flex-1 text-zinc-900 font-medium"
+            className="flex-1 text-inherit font-medium"
             style={{ fontSize: 15 }}
           >
             Price
           </div>
           <div className="relative">
             <span
-              className="absolute text-ink-tertiary"
+              className="absolute visit-sheet-muted"
               style={{ left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 14 }}
             >
               $
@@ -425,7 +402,7 @@ export default function MobileServiceEditModal({
               value={price}
               onChange={(e) => setPrice(e.target.value.replace(/[^0-9.]/g, ''))}
               placeholder="0.00"
-              className="u-nums text-right border-hairline border-zinc-200 rounded-xs u-focus-ring"
+              className="u-nums text-right border-hairline border-[var(--sheet-border)] rounded-[10px] u-focus-ring"
               style={{
                 width: 120,
                 padding: '8px 10px 8px 22px',
@@ -441,12 +418,12 @@ export default function MobileServiceEditModal({
           <div>
             <div
               id={priceScopeLabelId}
-              className="uppercase tracking-label font-medium text-ink-tertiary"
-              style={{ fontSize: 11, padding: '18px 16px 10px' }}
+              className="font-semibold text-inherit"
+              style={{ fontSize: 14, padding: '18px 0 8px' }}
             >
               Apply price change to
             </div>
-            <div role="radiogroup" aria-labelledby={priceScopeLabelId}>
+            <div className="visit-sheet-panel mb-4" role="radiogroup" aria-labelledby={priceScopeLabelId}>
               {PRICE_SCOPE_OPTIONS.map((opt) => {
                 const selected = priceScope === opt.key;
                 return (
@@ -456,12 +433,12 @@ export default function MobileServiceEditModal({
                     role="radio"
                     aria-checked={selected}
                     onClick={() => setPriceScope(opt.key)}
-                    className="w-full flex items-center gap-3 bg-white border-b border-hairline border-zinc-200 active:bg-zinc-50 text-left u-focus-ring"
+                    className="visit-sheet-option u-focus-ring"
                     style={{ padding: '14px 16px' }}
                   >
                     <div className="flex-1 min-w-0">
                       <div
-                        className="font-medium text-zinc-900 truncate"
+                        className="font-medium text-inherit break-words"
                         style={{ fontSize: 15 }}
                       >
                         {opt.label}
@@ -473,11 +450,11 @@ export default function MobileServiceEditModal({
                       style={{
                         width: 22,
                         height: 22,
-                        background: selected ? '#18181B' : 'transparent',
-                        border: selected ? 'none' : '1.5px solid #D4D4D8',
+                        background: selected ? 'var(--sheet-accent)' : 'transparent',
+                        border: selected ? 'none' : '1.5px solid var(--border-strong, #bfd2e2)',
                       }}
                     >
-                      {selected && <Check size={14} className="text-white" strokeWidth={3} />}
+                      {selected && <Check size={14} style={{ color: 'var(--surface-primary, white)' }} strokeWidth={3} />}
                     </span>
                   </button>
                 );
@@ -490,7 +467,7 @@ export default function MobileServiceEditModal({
         <button
           type="button"
           onClick={() => setShowStaffPicker((v) => !v)}
-          className="w-full bg-white border-b border-hairline border-zinc-200 flex items-center gap-3 text-left active:bg-zinc-50 u-focus-ring"
+          className="w-full visit-sheet-panel mb-3 flex items-center gap-3 text-left active:bg-[var(--sheet-selected)] u-focus-ring"
           style={{ padding: '14px 16px', ...(priceScopeActive ? { marginTop: 18 } : null) }}
         >
           <span
@@ -498,37 +475,37 @@ export default function MobileServiceEditModal({
             style={{
               width: 3,
               alignSelf: 'stretch',
-              background: '#2563EB',
+              background: 'var(--sheet-accent)',
               borderRadius: 2,
             }}
           />
           <div
-            className="flex-1 text-zinc-900 font-medium"
+            className="flex-1 text-inherit font-medium"
             style={{ fontSize: 15 }}
           >
             Staff
           </div>
           <div
-            className="u-nums text-ink-secondary truncate"
+            className="u-nums visit-sheet-muted truncate"
             style={{ fontSize: 14, maxWidth: 180 }}
           >
             {selectedTechLabel}
           </div>
-          <ChevronRight size={16} className="text-ink-tertiary shrink-0" />
+          <ChevronRight size={16} className="visit-sheet-muted shrink-0" />
         </button>
         {showStaffPicker && (
-          <div className="bg-white border-b border-hairline border-zinc-200">
+          <div className="visit-sheet-panel mb-3">
             <button
               type="button"
               onClick={() => { setTechnicianId(''); setShowStaffPicker(false); }}
               className={
-                'w-full flex items-center justify-between text-left active:bg-zinc-100 ' +
-                (!technicianId ? 'text-zinc-900 font-medium' : 'text-ink-secondary')
+                'w-full flex items-center justify-between text-left active:bg-[var(--sheet-selected)] ' +
+                (!technicianId ? 'text-inherit font-medium' : 'visit-sheet-muted')
               }
               style={{ padding: '12px 16px', fontSize: 14 }}
             >
               <span>Unassigned</span>
-              {!technicianId && <Check size={16} className="text-zinc-900" strokeWidth={2.5} />}
+              {!technicianId && <Check size={16} className="text-inherit" strokeWidth={2.5} />}
             </button>
             {technicians.map((t) => {
               const active = String(t.id) === String(technicianId);
@@ -538,13 +515,13 @@ export default function MobileServiceEditModal({
                   type="button"
                   onClick={() => { setTechnicianId(t.id); setShowStaffPicker(false); }}
                   className={
-                    'w-full flex items-center justify-between text-left active:bg-zinc-100 border-t border-hairline border-zinc-200/60 ' +
-                    (active ? 'text-zinc-900 font-medium' : 'text-ink-secondary')
+                    'w-full flex items-center justify-between text-left active:bg-[var(--sheet-selected)] border-t border-hairline border-[var(--sheet-border)]/60 ' +
+                    (active ? 'text-inherit font-medium' : 'visit-sheet-muted')
                   }
                   style={{ padding: '12px 16px', fontSize: 14 }}
                 >
                   <span>{t.name || t.fullName || `Tech #${t.id}`}</span>
-                  {active && <Check size={16} className="text-zinc-900" strokeWidth={2.5} />}
+                  {active && <Check size={16} className="text-inherit" strokeWidth={2.5} />}
                 </button>
               );
             })}
@@ -553,11 +530,11 @@ export default function MobileServiceEditModal({
 
         {/* Duration */}
         <div
-          className="bg-white border-b border-hairline border-zinc-200 flex items-center gap-3"
+          className="visit-sheet-panel mb-3 flex items-center gap-3"
           style={{ padding: '14px 16px' }}
         >
           <div
-            className="flex-1 text-zinc-900 font-medium"
+            className="flex-1 text-inherit font-medium"
             style={{ fontSize: 15 }}
           >
             Duration
@@ -569,7 +546,7 @@ export default function MobileServiceEditModal({
             step="5"
             value={duration}
             onChange={(e) => setDuration(e.target.value)}
-            className="u-nums text-right border-hairline border-zinc-200 rounded-xs u-focus-ring"
+            className="u-nums text-right border-hairline border-[var(--sheet-border)] rounded-[10px] u-focus-ring"
             style={{
               width: 80,
               padding: '8px 10px',
@@ -578,8 +555,8 @@ export default function MobileServiceEditModal({
             }}
           />
           <span
-            className="text-ink-tertiary"
-            style={{ fontSize: 13 }}
+            className="visit-sheet-muted"
+            style={{ fontSize: 14 }}
           >
             mins
           </span>
@@ -591,48 +568,44 @@ export default function MobileServiceEditModal({
           onChange={setAutoDispatchLocked}
           disabled={saving}
           boxSize={22}
-          helperColor="#71717A"
+          helperColor="var(--text-secondary, #475569)"
           coveredByAskedTime={isCoveredByAskedTime(service, { hasWindowStart: Boolean(service.windowStart) })}
-          rowProps={{ className: 'bg-white border-b border-hairline border-zinc-200 text-zinc-900', style: { padding: '14px 16px' } }}
+          rowProps={{ className: 'visit-sheet-panel mb-3 text-inherit', style: { padding: '14px 16px' } }}
         />
 
         {/* Notes */}
         <div
-          className="bg-white"
+          className="visit-sheet-panel"
           style={{ padding: '16px' }}
         >
           <div
-            className="uppercase tracking-label font-medium text-ink-tertiary"
-            style={{ fontSize: 11, marginBottom: 6 }}
+            className="font-semibold text-inherit"
+            style={{ fontSize: 14, marginBottom: 6 }}
           >
             Notes
           </div>
-          <textarea
+          <ScheduleAppointmentNoteField
             value={notes}
-            onChange={(e) => setNotes(e.target.value)}
+            service={service}
+            disabled={saving}
+            onChange={setNotes}
             placeholder="Add Note"
             rows={3}
-            className="w-full text-zinc-900 u-focus-ring"
-            style={{
-              fontSize: 14,
-              background: 'transparent',
-              border: 'none',
-              outline: 'none',
-              resize: 'vertical',
-              minHeight: 60,
-              padding: 0,
-            }}
+            className="w-full text-inherit u-focus-ring"
+            style={{ fontSize: 14, background: 'var(--sheet-card)', border: '1px solid var(--sheet-border)', borderRadius: 10, resize: 'vertical', minHeight: 84, padding: 10 }}
+            hintClassName="visit-sheet-muted"
+            hintStyle={{ fontSize: 14, marginTop: 4 }}
           />
         </div>
 
         {sharedStopAsk && (
-          <div role="group" aria-label="This stop has more than one service" style={{ padding: '12px 16px', fontSize: 14 }} className="text-zinc-900">
+          <div role="group" aria-label="This stop has more than one service" style={{ padding: '12px 16px', fontSize: 14 }} className="text-inherit">
             <div className="font-medium">This stop has more than one service. Nothing was changed.</div>
-            <div className="flex gap-2" style={{ marginTop: 10 }}>
-              <button type="button" disabled={saving} onClick={() => handleSave('together')} className="bg-zinc-900 text-white font-medium u-focus-ring" style={{ minHeight: 44, padding: '0 14px', fontSize: 14, borderRadius: 6 }}>
+            <div className="grid grid-cols-2 gap-2" style={{ marginTop: 10 }}>
+              <button type="button" disabled={saving} onClick={() => handleSave('together')} className={buttonStyles({ density: 'comfortable', className: 'w-full' })} style={{ minHeight: 44, padding: '0 14px', fontSize: 14, borderRadius: 6 }}>
                 Change the whole stop
               </button>
-              <button type="button" disabled={saving} onClick={() => handleSave('separate')} className="bg-white text-zinc-900 font-medium u-focus-ring border border-zinc-300" style={{ minHeight: 44, padding: '0 14px', fontSize: 14, borderRadius: 6 }}>
+              <button type="button" disabled={saving} onClick={() => handleSave('separate')} className={buttonStyles({ density: 'comfortable', className: 'w-full' })} style={{ minHeight: 44, padding: '0 14px', fontSize: 14, borderRadius: 6 }}>
                 Separate this service
               </button>
             </div>
@@ -641,13 +614,13 @@ export default function MobileServiceEditModal({
         {error && (
           <div
             className="text-alert-fg"
-            style={{ padding: '12px 16px', fontSize: 13 }}
+            style={{ padding: '12px 16px', fontSize: 14 }}
           >
             {error}
           </div>
         )}
       </div>
-    </div>,
+    </VisitSheet>,
     document.body,
   );
 }

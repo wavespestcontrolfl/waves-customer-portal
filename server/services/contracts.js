@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { CONSENT_TEXT, CONSENT_VERSION, getConsentText } = require('./payment-method-consent-text');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
+const { isNonCustomerContract } = require('../config/contract-third-party');
 
 const BUSINESS_NAME = 'Waves Pest Control, LLC';
 const BUSINESS_EMAIL = 'billing@wavespestcontrol.com';
@@ -126,6 +127,20 @@ function isoDate(value) {
   return value;
 }
 
+function serializedRecipientFields(row, includeAudit) {
+  const recipientType = row.recipient_type || 'customer';
+  const hidePublicContact = includeAudit === false && isNonCustomerContract(row);
+  return {
+    recipientType,
+    recipientRole: row.recipient_role || null,
+    recipientName: row.recipient_name,
+    recipientEmail: hidePublicContact ? null : row.recipient_email,
+    recipientPhone: hidePublicContact ? null : row.recipient_phone,
+    signingAuthorityAttested: Boolean(row.signing_authority_attested),
+    signingAuthorityAttestedAt: isoDate(row.signing_authority_attested_at),
+  };
+}
+
 function serializeContract(row, options = {}) {
   if (!row) return null;
   const includeDocumentSnapshots = options.includeDocumentSnapshots ?? options.includeAudit !== false;
@@ -139,9 +154,7 @@ function serializeContract(row, options = {}) {
     contractType: row.contract_type,
     title: row.title,
     status: row.status,
-    recipientName: row.recipient_name,
-    recipientEmail: row.recipient_email,
-    recipientPhone: row.recipient_phone,
+    ...serializedRecipientFields(row, options.includeAudit),
     serviceName: row.service_name,
     renewalDate: row.renewal_date,
     cancellationDeadline: row.cancellation_deadline,

@@ -3,6 +3,8 @@
  * Keeps route handler concise and preserves exact field names and coercions.
  */
 
+const { resolveBillingLane } = require('../billing-lane');
+
 const COLLECTIBLE_STATUSES = new Set(['sent', 'viewed', 'overdue', 'paid']);
 
 function mapInvoiceFor360(inv, invoiceAmountDue) {
@@ -39,6 +41,7 @@ function mapCustomerCoreFor360(c, { lastContactDate, lifetimeRevenue, etDateStri
     property: { type: c.property_type, lawnType: c.lawn_type, sqft: c.property_sqft, lotSqft: c.lot_sqft, palmCount: c.palm_count },
     tier: c.waveguard_tier, monthlyRate: parseFloat(c.monthly_rate || 0),
     billingMode: c.billing_mode || null,
+    billingLane: resolveBillingLane(c).mode,
     servicePausedAt: c.service_paused_at || null,
     servicePausedOn: c.service_paused_at ? etDateString(new Date(c.service_paused_at)) : null,
     servicePauseReason: c.service_pause_reason || null,
@@ -87,7 +90,10 @@ function mapContractFor360(contract, documentRequiresSignature) {
     id: contract.id, customerId: contract.customer_id,
     paymentMethodId: contract.payment_method_id, createdBy: contract.created_by,
     contractType: contract.contract_type, title: contract.title, status: contract.status,
+    recipientType: contract.recipient_type || 'customer', recipientRole: contract.recipient_role || null,
     recipientName: contract.recipient_name, recipientEmail: contract.recipient_email, recipientPhone: contract.recipient_phone,
+    signingAuthorityAttested: Boolean(contract.signing_authority_attested),
+    signingAuthorityAttestedAt: contract.signing_authority_attested_at || null,
     serviceName: contract.service_name, renewalDate: contract.renewal_date, cancellationDeadline: contract.cancellation_deadline,
     autoRenewalNoticeRequired: !!contract.auto_renewal_notice_required, autoRenewalNoticeSentAt: contract.auto_renewal_notice_sent_at,
     consentTextVersion: contract.consent_text_version, consentTextSnapshot: contract.consent_text_snapshot,
@@ -215,4 +221,4 @@ function buildCustomer360Payload({ c, currentYear, sources, deps }) {
   };
 }
 
-module.exports = { buildCustomer360Payload };
+module.exports = { buildCustomer360Payload, mapContractFor360 };

@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { BadgeCheck, Camera, ClipboardList, FileText, Gauge, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
+import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle,
   Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea,
@@ -47,28 +49,10 @@ function useFetch(url, token, deps = []) {
 function ErrorState({ children, onRetry, className = "" }) {
   return <div className={`flex flex-wrap items-center gap-3 ${className}`}>
     <ActionFeedback error>{children}</ActionFeedback>
-    <Button variant="secondary" onClick={onRetry}>Retry</Button>
+    <Button onClick={onRetry}>Retry</Button>
   </div>;
 }
 
-// tone follows main's accent: amber for the nonblocking warning counts, red only
-// where main used D.red. A boolean "alert" flag collapsed both into reserved red.
-const STAT_TONES = {
-  alert: { border: "border-alert-fg", value: "text-alert-fg", sub: "text-alert-fg" },
-  warn: { border: "border-warn-fg", value: "text-warn-fg", sub: "text-warn-fg" },
-  neutral: { border: undefined, value: "text-zinc-900", sub: "text-ink-secondary" },
-};
-
-function StatCard({ label, value, sub, tone = "neutral" }) {
-  const { border, value: valueTone, sub: subTone } = STAT_TONES[tone] || STAT_TONES.neutral;
-  return <Card className={border}>
-    <CardBody>
-      <div className="text-ui-caption font-medium text-ink-secondary">{label}</div>
-      <div className={`mt-1 text-28 font-medium u-nums ${valueTone}`}>{value ?? "—"}</div>
-      {sub && <div className={`mt-1 text-ui-caption ${subTone}`}>{sub}</div>}
-    </CardBody>
-  </Card>;
-}
 
 function DashboardTab({ token }) {
   const { data, loading, error, reload } = useFetch(`${API}/dashboard`, token);
@@ -81,14 +65,16 @@ function DashboardTab({ token }) {
     : nitrogenLoading || !nitrogenData ? "Checking Nitrogen Blackout…"
       : blackoutActive ? "Nitrogen Blackout Active" : "No Active Nitrogen Blackout";
   return <div className="space-y-5">
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-      <StatCard label="YTD Applications" value={data.ytdApplications} />
-      <StatCard label="Unique Products" value={data.uniqueProducts} />
-      <StatCard label="Warnings" value={data.warningCount} tone={data.warningCount > 0 ? "warn" : "neutral"} />
-      <StatCard label="Licensed Techs" value={data.licensedTechs}
-        sub={data.expiringLicenses > 0 ? `${data.expiringLicenses} expiring soon` : "All current"}
-        tone={data.expiringLicenses > 0 ? "warn" : "neutral"} />
-      <StatCard label="Restricted Use Apps" value={data.restrictedUseApps} />
+    <div>
+      <CompactStatSummary columns={2} items={[
+        { label: "Warnings", value: data.warningCount, tone: data.warningCount > 0 ? "warn" : "neutral" },
+        { label: "Licensed Techs", value: data.licensedTechs, sub: data.expiringLicenses > 0 ? `${data.expiringLicenses} expiring soon` : "All current", tone: data.expiringLicenses > 0 ? "warn" : "neutral" },
+      ]} />
+      <CompactStatDisclosure label="Application totals" columns={3} items={[
+        { label: "YTD Applications", value: data.ytdApplications },
+        { label: "Unique Products", value: data.uniqueProducts },
+        { label: "Restricted Use Apps", value: data.restrictedUseApps },
+      ]} />
     </div>
     <Card className={blackoutActive ? "border-alert-fg" : undefined}>
       <CardHeader><CardTitle className={blackoutActive ? "text-alert-fg" : undefined}>
@@ -190,8 +176,8 @@ function ApplicationLogTab({ token }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-ui-caption text-ink-secondary u-nums">{data?.total || 0} total records</span>
         <div className="ui-record-actions">
-          <Button variant="secondary" disabled={filters.page === 0} onClick={() => setFilters((current) => ({ ...current, page: current.page - 1 }))}>Prev</Button>
-          <Button variant="secondary" disabled={(data?.applications?.length || 0) < APPLICATION_PAGE_SIZE} onClick={() => setFilters((current) => ({ ...current, page: current.page + 1 }))}>Next</Button>
+          <Button variant="ghost" disabled={filters.page === 0} onClick={() => setFilters((current) => ({ ...current, page: current.page - 1 }))}>Prev</Button>
+          <Button variant="ghost" disabled={(data?.applications?.length || 0) < APPLICATION_PAGE_SIZE} onClick={() => setFilters((current) => ({ ...current, page: current.page + 1 }))}>Next</Button>
         </div>
       </div>
     </>}
@@ -365,7 +351,7 @@ function TrainingLogDialog({ token, technician, onClose }) {
                 <TD data-label="Category">{day.category}</TD>
                 <TD data-label="Topics" className="text-ink-secondary">{day.topics}{day.materials ? ` (materials: ${day.materials})` : ""}</TD>
                 <TD data-label="Trainer" className="text-ink-secondary">{day.trainerName}</TD>
-                <TD className="text-right"><Button variant="secondary" disabled={saving} onClick={() => removeDay(day)}>Remove</Button></TD>
+                <TD className="text-right"><Button variant="ghost" disabled={saving} onClick={() => removeDay(day)}>Remove</Button></TD>
               </TR>)}</TBody>
             </Table>}
           </>}
@@ -384,7 +370,7 @@ function TrainingLogDialog({ token, technician, onClose }) {
         <Button type="submit" loading={saving}>Add day</Button>
       </form>
     </DialogBody>
-    <DialogFooter><Button variant="secondary" onClick={close} disabled={saving}>Close</Button></DialogFooter>
+    <DialogFooter><Button variant="ghost" onClick={close} disabled={saving}>Close</Button></DialogFooter>
   </Dialog>;
 }
 
@@ -428,7 +414,7 @@ function TrainingRecordDialog({ token, technician, onClose }) {
             <Field label="Course syllabus and notes (printed, not saved)" help="Add the written course syllabus here when the daily topics do not cover it."><Textarea rows={3} value={note} onChange={(event) => setNote(event.target.value)} /></Field>
           </>}
     </DialogBody>
-    <DialogFooter><Button variant="secondary" onClick={onClose}>Close</Button><Button onClick={print} disabled={!data}>Print</Button></DialogFooter>
+    <DialogFooter><Button variant="ghost" onClick={onClose}>Close</Button><Button onClick={print} disabled={!data}>Print</Button></DialogFooter>
   </Dialog>;
 }
 
@@ -499,9 +485,9 @@ function LicensesTab({ token }) {
         <TD data-label="Status"><StatusBadge status={technician.licenseStatus} /></TD>
         {trainingOn && <TD data-label="ID card and training"><TrainingCell technician={technician} /></TD>}
         <TD className="text-right"><div className="flex flex-wrap justify-end gap-2">
-          <Button variant="secondary" onClick={(event) => startEdit(event, technician)}>Edit</Button>
-          {technician.idCard && <Button variant="secondary" onClick={() => setLogFor(technician)}>Training log</Button>}
-          {technician.idCard && <Button variant="secondary" onClick={() => setRecordFor(technician)}>Print record</Button>}
+          <Button onClick={(event) => startEdit(event, technician)}>Edit</Button>
+          {technician.idCard && <Button onClick={() => setLogFor(technician)}>Training log</Button>}
+          {technician.idCard && <Button onClick={() => setRecordFor(technician)}>Print record</Button>}
         </div></TD>
       </TR>)}</TBody>
     </Table></CardBody></Card>
@@ -520,7 +506,7 @@ function LicensesTab({ token }) {
           </>}
           {saveError && <ActionFeedback error>{saveError}</ActionFeedback>}
         </DialogBody>
-        <DialogFooter><Button variant="secondary" onClick={closeEditor} disabled={saving}>Cancel</Button><Button type="submit" loading={saving}>Save</Button></DialogFooter>
+        <DialogFooter><Button variant="ghost" onClick={closeEditor} disabled={saving}>Cancel</Button><Button type="submit" loading={saving}>Save</Button></DialogFooter>
       </form>
     </Dialog>
     {logFor && <TrainingLogDialog token={token} technician={logFor} onClose={(changed) => { setLogFor(null); if (changed) reload(); }} />}
@@ -529,12 +515,12 @@ function LicensesTab({ token }) {
 }
 
 const COMPLIANCE_TABS = [
-  { key: "dashboard", label: "Dashboard", Icon: Gauge },
-  { key: "log", label: "Applications", Icon: ClipboardList },
-  { key: "limits", label: "Limits", Icon: ShieldCheck },
-  { key: "licenses", label: "Licenses", Icon: FileText },
-  { key: "credentials", label: "Credentials", Icon: BadgeCheck, adminOnly: true },
-  { key: "field-ai", label: "Field AI", Icon: Camera, adminOnly: true },
+  { key: "dashboard", label: "Dashboard" },
+  { key: "log", label: "Applications" },
+  { key: "limits", label: "Limits" },
+  { key: "licenses", label: "Licenses" },
+  { key: "credentials", label: "Credentials", adminOnly: true },
+  { key: "field-ai", label: "Field AI", adminOnly: true },
 ];
 
 export default function CompliancePage() {
@@ -552,7 +538,7 @@ export default function CompliancePage() {
     if (nextTab === "dashboard") nextParams.delete("tab"); else nextParams.set("tab", nextTab);
     setSearchParams(nextParams);
   };
-  return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary">
+  return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"><MobileActionScope>
     <AdminCommandHeader variant="workspace" title="Compliance" icon={ShieldCheck} sections={visibleTabs}
       activeKey={tab} onSectionChange={selectTab} ariaLabel="Compliance section"
       navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-6" : "grid-cols-2 lg:grid-cols-4"} />
@@ -562,5 +548,5 @@ export default function CompliancePage() {
     {tab === "licenses" && <LicensesTab token={token} />}
     {tab === "credentials" && isAdmin && <CredentialsPage embedded />}
     {tab === "field-ai" && isAdmin && <FieldAiScoreboardTab token={token} />}
-  </UiSurface>;
+    </MobileActionScope></UiSurface>;
 }

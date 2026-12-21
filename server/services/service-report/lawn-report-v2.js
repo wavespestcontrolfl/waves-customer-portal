@@ -24,7 +24,7 @@ const { photoZoneLabel } = require('../lawn-visit-input');
 const { waterPolishFields, snapshotForCard } = require('./lawn-report-polish');
 const { withCappedRain, rainCardAllowed, applyRainCard, waterStatusFor, deficitRootCause } = require('./lawn-water-rain');
 const { filterByCardStatus } = require('./lawn-photo-findings');
-const { NO_OBSERVATIONS } = require('../lawn-visit-customer-copy');
+const { resolveCustomerPhotoSummary, sanitizeCustomerPhotoSummary } = require('../lawn-visit-customer-copy');
 const cleanup1020 = require('./report-cleanup-1020');
 const {
   LEGACY_WATER_IN_COPY,
@@ -771,13 +771,10 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
     // Label = WHERE the photo was taken (zone) — "Best view" told the
     // customer nothing (owner 2026-07-21); isBest still drives ordering.
     .map((p) => ({ url: p.url, label: p.labelPicked || photoZoneLabel(p.zone) }));
-  // The stock "No additional observations from the photo review." placeholder
-  // is not a summary: it would print as a visible sentence under the photos
-  // (web strip and PDF), so it collapses to null like an empty summary.
-  const photoSummaryText = String(
-    lawnAssessment.observations || lawnAssessment.aiSummary || lawnAssessment.customerSummary || '',
-  ).trim();
-  const photoSummary = photoSummaryText && photoSummaryText !== NO_OBSERVATIONS ? photoSummaryText : null;
+  // Resolve customer-safe photo summary: prefer clean observations; when observations
+  // carries internal tech coaching (comparison / missing-shot notes), fall back to the
+  // safety-screened customer aiSummary / customerSummary already saved with the assessment.
+  const photoSummary = resolveCustomerPhotoSummary(lawnAssessment);
   const heroPhoto = photoList[0] || null;
 
   const overallScore = num(scores.overallScore);
@@ -940,10 +937,16 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
   };
 }
 
+function withCleanPhotoSummary(v2) {
+  if (!v2 || !v2.photoSummary) return v2;
+  const clean = sanitizeCustomerPhotoSummary(v2.photoSummary);
+  return clean === v2.photoSummary ? v2 : { ...v2, photoSummary: clean };
+}
+
 // The exported builder: the lawn reportV2 above, then (GATE_LAWN_REPORT_COPY_FIXES live) the copy
 // fixes, then (GATE_LAWN_REPORT_STAGE1_FIXES live) the stage 1 fixes. The builder above carries none of the gate's decisions; lawn-report-copy-fixes.js owns them.
 function buildLawnReportV2WithCopyFixes(args) {
-  const v2 = buildLawnReportV2(args);
+  const v2 = withCleanPhotoSummary(buildLawnReportV2(args));
   const fixed = v2 && copyFixesLive() ? applyLawnCopyFixes(v2, args) : v2;
   // GATE_LAWN_REPORT_STAGE1_FIXES: the damage finding names the targeted pest (a no-op while the gate is off).
   return applyStage1Fixes(fixed, args, classifyProduct);

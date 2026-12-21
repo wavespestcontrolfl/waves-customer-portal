@@ -30,7 +30,7 @@ describe("WorkAndRoutesCard", () => {
     render(<WorkAndRoutesCard data={DATA} />);
     expect(screen.getByText("31.5 h")).toBeInTheDocument();
     expect(screen.getByText(/28\.0 h per week over the last 12 weeks · from the time clock/)).toBeInTheDocument();
-    expect(screen.getByText("Last 4 weeks from the time clock")).toBeInTheDocument();
+    expect(screen.getByText("Hours from the time clock")).toBeInTheDocument();
     expect(screen.getByText(/25% of the last 12 months' stops done by someone other than the owner \(100 of 400\)/)).toBeInTheDocument();
     expect(screen.getByText("$200")).toBeInTheDocument();
     expect(screen.getByText("$250 over the last 90 days")).toBeInTheDocument();
@@ -44,7 +44,7 @@ describe("WorkAndRoutesCard", () => {
     const data = { ...DATA, ownerReliance: { ...DATA.ownerReliance, ownerFieldHoursPerWeek: { sources: { last4Weeks: "stops_standard", last12Weeks: "time_clock" }, last4Weeks: 20, last12Weeks: 22, basis: "" } } };
     render(<WorkAndRoutesCard data={data} />);
     // each window names its own source
-    expect(screen.getByText("Last 4 weeks estimated from completed stops (no time-clock shifts)")).toBeInTheDocument();
+    expect(screen.getByText("Hours estimated from completed stops (no time-clock shifts)")).toBeInTheDocument();
     expect(screen.getByText(/22\.0 h per week over the last 12 weeks · from the time clock/)).toBeInTheDocument();
   });
 

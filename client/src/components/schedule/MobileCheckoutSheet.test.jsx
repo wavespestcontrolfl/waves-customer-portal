@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import MobileCheckoutSheet from './MobileCheckoutSheet';
 
-vi.mock('./MobileServicePickerSheet', () => ({ default: () => null }));
 vi.mock('./MobileItemDiscountPickerSheet', () => ({ default: () => null }));
 vi.mock('../../hooks/useCustomerCards', () => ({
   // null = unknown → the card-on-file note renders nothing.
@@ -237,6 +236,80 @@ describe('MobileCheckoutSheet money lines', () => {
     // The base row and the total both carry cents now (the row used to say $113).
     expect(screen.getAllByText('$112.50').length).toBeGreaterThan(0);
     expect(screen.queryByText('$113')).not.toBeInTheDocument();
+  });
+});
+
+describe('Checkout service price entry', () => {
+  const view = (props = {}) => <MobileCheckoutSheet service={BASE_SERVICE} onClose={vi.fn()} {...props} />;
+  const expectOnlyCheckout = () => {
+    expect(screen.getAllByRole('dialog')).toEqual([screen.getByRole('dialog', { name: 'Check out appointment' })]);
+  };
+  const charge = () => screen.getByRole('button', { name: /^Charge \$/ });
+  const pick = async (pricing_type = 'quoted', base_price = 50) => {
+    const services = [{ id: 'extra', name: 'Extra treatment', pricing_type, base_price }];
+    const fetcher = vi.fn(async () => ({ ok: true, json: async () => ({ services }) }));
+    vi.stubGlobal('fetch', fetcher);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Service' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Extra treatment/ }));
+    return fetcher;
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps invalid prices editable and adds one corrected line without charging', async () => {
+    render(view());
+    const fetcher = await pick();
+    const price = screen.getByRole('textbox', { name: 'Price ($)' });
+    expect(price).toHaveValue('50');
+    expect([price.selectionStart, price.selectionEnd]).toEqual([0, 2]);
+    const add = screen.getByRole('button', { name: 'Add service' });
+    for (const value of ['', ' ', 'abc', '0', '-1', '1e309']) {
+      fireEvent.change(price, { target: { value } });
+      fireEvent.click(add);
+      expect(price).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByRole('alert')).toHaveTextContent('Enter a price above 0');
+      expect(price).toHaveValue(value);
+      expect(charge()).toHaveTextContent('$115.00');
+    }
+    fireEvent.change(price, { target: { value: '45.50' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    fireEvent.click(add);
+    expectOnlyCheckout();
+    expect(charge()).toHaveTextContent('$160.50');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0][0]).toContain('/admin/services?');
+  });
+
+  it('keeps the fixed line when staff cancel or escape from a price', async () => {
+    render(view());
+    await pick('fixed', 40);
+    expect(charge()).toHaveTextContent('$155.00');
+    await pick('variable', 25);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await pick('fixed', 0);
+    const price = screen.getByRole('textbox', { name: 'Price ($)' });
+    expect(price).toHaveValue('0');
+    fireEvent.keyDown(price, { key: 'Escape' });
+    expectOnlyCheckout();
+    expect(charge()).toHaveTextContent('$155.00');
+  });
+
+  it.each([
+    ['a new visit', { service: { ...BASE_SERVICE, id: 'svc-2' } }],
+    ['lost admin access', { isAdmin: false }],
+    ['an attached invoice', { service: { ...BASE_SERVICE, ...ATTACHED_INVOICE_FIELDS } }],
+  ])('drops an unfinished price on %s but keeps it during a same-visit refresh', async (_, props) => {
+    const { rerender } = render(view());
+    await pick();
+    const price = screen.getByRole('textbox', { name: 'Price ($)' });
+    fireEvent.change(price, { target: { value: '82' } });
+    rerender(view({ service: { ...BASE_SERVICE } }));
+    expect(price).toHaveValue('82');
+    expect(price).toBeInTheDocument();
+    rerender(view(props));
+    expectOnlyCheckout();
+    rerender(view());
+    expectOnlyCheckout();
+    expect(charge()).toHaveTextContent('$115.00');
   });
 });
 

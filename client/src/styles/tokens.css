@@ -87,3 +87,34 @@
 .u-scroll-strip::-webkit-scrollbar {
   display: none;
 }
+
+/* Mobile-only single-row horizontal slider for multi-button/filter strips
+   (<=767px). Leaves desktop layout unchanged while turning wrapped 2+ row
+   control bars on phones into a clean sideways-scrolling strip. */
+@media (max-width: 767px) {
+  .u-mobile-slider {
+    display: flex;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    /* A button stops this far from the edge, so a padded slider keeps its inset. */
+    scroll-padding-inline: 16px;
+    scrollbar-width: none;
+    padding-top: 2px;
+    padding-bottom: 4px;
+  }
+  .u-mobile-slider::-webkit-scrollbar {
+    display: none;
+  }
+  .u-mobile-slider > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    scroll-snap-align: start;
+  }
+}

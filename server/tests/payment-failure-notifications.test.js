@@ -1,5 +1,5 @@
 jest.mock('../models/db', () => jest.fn());
-jest.mock('../services/logger', () => ({ error: jest.fn() }));
+jest.mock('../services/logger', () => ({ warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn() }));
 
 const db = require('../models/db');

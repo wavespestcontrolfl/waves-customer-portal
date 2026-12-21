@@ -70,7 +70,7 @@ export function evaluateTechRaiseDrafts(raisableLines, drafts) {
 function QuickReasonPicker({ row, reasonStr, onChange, disabled }) {
   return (
     <>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 6 }}>
+      <div style={{ display: 'flex', overflowX: 'auto', gap: 6, marginBottom: 6, padding: 4 }}>
         {QUICK_REASONS.map((chip) => {
           const active = reasonStr.trim() === chip;
           return (
@@ -79,11 +79,8 @@ function QuickReasonPicker({ row, reasonStr, onChange, disabled }) {
               type="button"
               disabled={disabled}
               onClick={() => onChange(row.service, { reason: chip })}
-              style={{
-                minHeight: 36, padding: '4px 10px', borderRadius: 4, fontSize: 13, cursor: 'pointer',
-                border: active ? `1px solid ${INK}` : `1px solid ${LINE}`,
-                background: active ? INK : '#fff', color: active ? '#fff' : INK,
-              }}
+              aria-pressed={active}
+              className="tf-chip tf-mix-tab"
             >
               {chip}
             </button>
@@ -124,7 +121,7 @@ function RaiseLineRow({ row, draft, error, onChange, disabled }) {
     <div style={{ padding: '10px 0', borderTop: `0.5px solid ${LINE}` }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
         <span style={{ fontSize: 14, fontWeight: 500, color: INK }}>{row.label}</span>
-        <span style={{ fontSize: 13, color: MUTED, flexShrink: 0 }}>List: {money(row.listPrice)}{suffix}</span>
+        <span style={{ fontSize: 14, color: MUTED, flexShrink: 0 }}>List: {money(row.listPrice)}{suffix}</span>
       </div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 6 }}>
         <input
@@ -150,11 +147,11 @@ function RaiseLineRow({ row, draft, error, onChange, disabled }) {
       </div>
       {delta >= 0.01 && (
         <>
-          <div style={{ fontSize: 13, fontWeight: 500, color: INK, marginBottom: 6 }}>+{money(delta)}{suffix} above list</div>
+          <div style={{ fontSize: 14, fontWeight: 500, color: INK, marginBottom: 6 }}>+{money(delta)}{suffix} above list</div>
           <QuickReasonPicker row={row} reasonStr={reasonStr} onChange={onChange} disabled={disabled} />
         </>
       )}
-      {error && <div role="alert" style={{ fontSize: 13, color: '#a32d2d', marginTop: 2 }}>{error}</div>}
+      {error && <div role="alert" style={{ fontSize: 14, color: 'var(--tfx-red, #991b1b)', marginTop: 2 }}>{error}</div>}
     </div>
   );
 }

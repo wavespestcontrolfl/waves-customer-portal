@@ -66,7 +66,28 @@ function extractStripeClearing(trialBalance) {
   return { code: SYSTEM_CODES.STRIPE_CLEARING, balanceCents, cleared: balanceCents === 0 };
 }
 
-function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax, plaidReconciliation = null }) {
+function collectArIntegrityExceptions(arIntegrity) {
+  const out = [];
+  if (arIntegrity?.unavailable) {
+    out.push('Accounts Receivable integrity check failed — verify negative customer A/R and overpaid invoices manually before close');
+    return out;
+  }
+  const negAr = Array.isArray(arIntegrity?.negative_customer_ar) ? arIntegrity.negative_customer_ar : [];
+  if (negAr.length > 0) {
+    const totalNegCents = negAr.reduce((s, r) => s + Math.abs(Number(r.balance_cents || 0)), 0);
+    const noun = negAr.length === 1 ? 'customer shows' : 'customers show';
+    out.push(`${negAr.length} ${noun} negative Accounts Receivable totaling -$${(totalNegCents / 100).toFixed(2)}`);
+  }
+  const overpaid = Array.isArray(arIntegrity?.overpaid_invoices) ? arIntegrity.overpaid_invoices : [];
+  if (overpaid.length > 0) {
+    const totalOverCents = overpaid.reduce((s, r) => s + Number(r.overpayment_cents || 0), 0);
+    const noun = overpaid.length === 1 ? 'invoice has' : 'invoices have';
+    out.push(`${overpaid.length} ${noun} receipts exceeding billed total by $${(totalOverCents / 100).toFixed(2)}`);
+  }
+  return out;
+}
+
+function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax, plaidReconciliation = null, arIntegrity = null }) {
   const exceptions = [];
   if (!stripeClearing.cleared) {
     exceptions.push(`Stripe Clearing (${stripeClearing.code}) has an open balance of $${(stripeClearing.balanceCents / 100).toFixed(2)}`);
@@ -82,6 +103,7 @@ function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax,
     const absDollars = (Math.abs(acct.drift_cents) / 100).toFixed(2);
     exceptions.push(`${acct.name} (${acct.code}) differs from live Plaid balance by $${absDollars}`);
   }
+  exceptions.push(...collectArIntegrityExceptions(arIntegrity));
   return exceptions;
 }
 
@@ -115,6 +137,35 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
     conn,
   });
   const syncErrors = collectSyncErrors(sync);
+  const shifted = Array.isArray(sync?.shifted_entries) ? sync.shifted_entries : [];
+  if (shifted.length > 0) {
+    const dedupeKey = `gl-sync-shifted:${toDate}`;
+    try {
+      await raiseAdminAlert('tax', {
+        area: 'Billing',
+        action: `review ${shifted.length} shifted GL entr${shifted.length === 1 ? 'y' : 'ies'}`,
+        why: 'Late items hit a closed period and shifted into open books.',
+        severity: 'fyi',
+        link: '/admin/accounting?tab=journal',
+        subject: { type: 'check', id: dedupeKey },
+        doneWhen: 'shifted_gl_entries_reviewed',
+        who: 'person',
+      }, {
+        dedupeKey,
+        dedupeOpenOnly: false,
+        bellDefault: true,
+        fyiRow: true,
+        conn,
+        metadata: {
+          toDate,
+          shiftedCount: shifted.length,
+          shiftedEntries: shifted.slice(0, 20),
+        },
+      });
+    } catch (alertErr) {
+      if (!syncErrors.length) throw alertErr;
+    }
+  }
   if (syncErrors.length) {
     throw new Error(`Nightly GL sync failed with ${syncErrors.length} posting error(s): ${syncErrors.slice(0, 3).join('; ')}`);
   }
@@ -127,13 +178,19 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
  */
 async function buildMonthlyClosePacket({ month = null, now = new Date(), conn = db } = {}) {
   const range = month ? monthRange(month) : previousMonthRange(now);
-  const [pnlAccrual, pnlCash, salesTax, trialBalance, unreviewedBankCount, plaidReconciliation] = await Promise.all([
+  const [pnlAccrual, pnlCash, salesTax, trialBalance, unreviewedBankCount, plaidReconciliation, arIntegrity] = await Promise.all([
     statements.getProfitAndLoss({ from: range.from, to: range.to, basis: 'accrual', conn }),
     statements.getProfitAndLoss({ from: range.from, to: range.to, basis: 'cash', conn }),
     statements.getSalesTaxLiabilitySummary({ from: range.from, to: range.to, conn }),
     statements.getTrialBalance({ asOf: range.to, conn }),
     countUnreviewedBankTxns(conn, range),
     Promise.resolve(plaidReconcile.getPlaidReconciliationSnapshots({ conn })).catch(() => ({ as_of: null, accounts: [], unavailable: [] })),
+    Promise.resolve(statements.getArIntegritySummary({ asOf: range.to, conn })).catch((err) => ({
+      unavailable: true,
+      error: err?.message || 'A/R integrity check failed',
+      negative_customer_ar: [],
+      overpaid_invoices: [],
+    })),
   ]);
   const stripeClearing = extractStripeClearing(trialBalance);
   const currentMonth = etDateString(now).slice(0, 7);
@@ -143,6 +200,7 @@ async function buildMonthlyClosePacket({ month = null, now = new Date(), conn = 
     unreviewedBankCount,
     salesTax,
     plaidReconciliation: includePlaidExceptions ? plaidReconciliation : null,
+    arIntegrity,
   });
   return {
     month: range.month,
@@ -155,6 +213,7 @@ async function buildMonthlyClosePacket({ month = null, now = new Date(), conn = 
     stripeClearing,
     unreviewedBankCount,
     plaidReconciliation,
+    arIntegrity,
     exceptions,
   };
 }

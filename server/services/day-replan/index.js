@@ -1442,7 +1442,7 @@ async function buildEnv(conn, { apply, runId, deps, now }) {
     openMin: DAY_OPEN,
     closeMin: DAY_CLOSE,
     sharedWindowsMode,
-    techRoles: sharedWindowsMode !== 'off' ? await loadTechRoles(conn) : null,
+    techRoles: await loadTechRoles(conn),
     // GATE_TECH_SHIFT_HOURS: each technician's hours (techDayEnv). Gate off: nothing is read and no day has a shift.
     // A failed read throws, and the run plans nothing.
     shiftOf: await require('../technician-eligibility').loadTechShifts(conn, { now }),
@@ -1482,15 +1482,15 @@ async function runDayReplanIfEnabled({ now = new Date(), conn = db, deps = null 
 }
 
 /** Locks every live row of the date (in id order) before the day is read again: the scheduling fence's row locks. */
-async function lockDayRows(conn, dateStr) {
+async function lockDayRows(conn, dateStr, makeRoomWriteProof = false) {
   const { _internals } = require('../route-reorder');
-  return conn('scheduled_services')
+  const query = conn('scheduled_services')
     .where('scheduled_date', dateStr)
-    .whereNotIn('status', EXCLUDED_STATUSES)
-    .whereRaw(_internals.LIVE_HOLD_SQL)
-    .orderBy('id')
-    .forUpdate()
-    .select('id');
+    .whereNotIn('status', EXCLUDED_STATUSES);
+  const filtered = makeRoomWriteProof
+    ? query.where(bookedVisitOrLiveHold)
+    : query.whereRaw(_internals.LIVE_HOLD_SQL);
+  return filtered.orderBy('id').forUpdate().select('id');
 }
 
 /** The writer's collaborators, loaded when apply mode runs (never in shadow or off, except the repair of a committed day). */

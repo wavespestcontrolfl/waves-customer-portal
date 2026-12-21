@@ -88,5 +88,43 @@ function takeLiveSessionBudget(key) {
   return admitted;
 }
 
+function boundedIntHeader(raw, min, max) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(String(raw).trim());
+  if (!Number.isFinite(n)) return null;
+  const i = Math.round(n);
+  return i >= min && i <= max ? i : null;
+}
+
+const ALLOWED_AUDIO_ROUTES = new Set(['builtin', 'bluetooth', 'other']);
+
+function bitHeader(raw) {
+  const s = String(raw ?? '').trim();
+  return s === '0' || s === '1' ? s : null;
+}
+
+/** Formats optional privacy-safe numeric/enum capture headers for audit log lines (zero PII, zero device names). */
+function formatCaptureTelemetry(req) {
+  const h = req?.headers || {};
+  const parts = [];
+  const tapStartMs = boundedIntHeader(h['x-dictation-tap-start-ms'], 0, 600000);
+  if (tapStartMs !== null) parts.push(`tapStartMs=${tapStartMs}`);
+  const sampleRate = boundedIntHeader(h['x-dictation-sample-rate'], 8000, 192000);
+  if (sampleRate !== null) parts.push(`sampleRate=${sampleRate}`);
+  const ec = bitHeader(h['x-dictation-audio-ec']);
+  if (ec !== null) parts.push(`ec=${ec}`);
+  const ns = bitHeader(h['x-dictation-audio-ns']);
+  if (ns !== null) parts.push(`ns=${ns}`);
+  const agc = bitHeader(h['x-dictation-audio-agc']);
+  if (agc !== null) parts.push(`agc=${agc}`);
+  const route = String(h['x-dictation-audio-route'] ?? '').trim().toLowerCase();
+  if (ALLOWED_AUDIO_ROUTES.has(route)) parts.push(`route=${route}`);
+  const peak = boundedIntHeader(h['x-dictation-peak-level'], 0, 100);
+  if (peak !== null) parts.push(`peak=${peak}`);
+  const firstAudioMs = boundedIntHeader(h['x-dictation-first-audio-ms'], 0, 600000);
+  if (firstAudioMs !== null) parts.push(`firstAudioMs=${firstAudioMs}`);
+  return parts.length ? ` ${parts.join(' ')}` : '';
+}
+
 module.exports = {
-  takeLiveSessionBudget, DICTATION_AUDIO_TYPES, DICTATION_MAX_BYTES, DICTATION_TOO_LARGE, dictationBaseType, dictationAudioUpload, dictationClipType, dictationLimiter };
+  takeLiveSessionBudget, formatCaptureTelemetry, DICTATION_AUDIO_TYPES, DICTATION_MAX_BYTES, DICTATION_TOO_LARGE, dictationBaseType, dictationAudioUpload, dictationClipType, dictationLimiter };

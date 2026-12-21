@@ -1,23 +1,23 @@
 /* The directory renders before the lazy profile and owns its own styles. */
-.c360-directory-page { color: var(--text-primary, #18181b); }
+.c360-directory-page { color: var(--text-primary); }
 .customer-directory-table th[data-column="customer"] { width: 20%; }
 .customer-directory-table th[data-column="property"] { width: 24%; }
 .customer-directory-table th[data-column="tier"] { width: 20%; }
 .customer-directory-table th[data-column="nextService"] { width: 13%; }
 .customer-directory-table th[data-column="attention"] { width: 17%; }
 .customer-directory-table th[data-column="actions"] { width: 48px; }
-.customer-directory-identity > span { display: block; margin-top: 5px; color: var(--text-secondary, #71717a); }
-.c360-directory-page .customer-directory-table button.customer-directory-name { display: block; padding: 0; border: 0; background: transparent; text-align: left; color: var(--text-primary, #18181b); font-size: 16px; font-weight: 600; min-height: 24px; line-height: 1.6; }
+.customer-directory-identity > span { display: block; margin-top: 5px; color: var(--text-secondary); }
+.c360-directory-page .customer-directory-table button.customer-directory-name { display: block; padding: 0; border: 0; background: transparent; text-align: left; color: var(--text-primary); font-size: 16px; font-weight: 600; min-height: 24px; line-height: 1.6; }
 .customer-directory-name:hover, .customer-directory-property a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.customer-directory-property a { color: var(--waves-ocean, #065a8c); text-decoration: none; }
-.customer-directory-sort { display: flex; align-items: center; gap: 6px; border: 0; padding: 0; background: transparent; color: var(--text-secondary, #52525b); font: inherit; }
+.customer-directory-property a { color: var(--waves-ocean); text-decoration: none; }
+.customer-directory-sort { display: flex; align-items: center; gap: 6px; border: 0; padding: 0; background: transparent; color: var(--text-secondary); font: inherit; }
 .customer-directory-attention > span { display: block; margin-bottom: 5px; }
-.customer-directory-attention .customer-directory-health { display: flex; align-items: center; gap: 6px; color: var(--text-secondary, #52525b); }
+.customer-directory-attention .customer-directory-health { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
 .customer-directory-health i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
 .customer-directory-actions details { position: relative; }
-.customer-directory-actions summary { display: grid; place-items: center; width: 44px; min-height: 44px; border: 1px solid var(--border-default, #d4d4d8); border-radius: 10px; background: var(--surface-primary, white); color: var(--waves-ocean, #065a8c); cursor: pointer; list-style: none; }
+.customer-directory-actions summary { display: grid; place-items: center; width: 44px; min-height: 44px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--surface-primary); color: var(--waves-ocean); cursor: pointer; list-style: none; }
 .customer-directory-actions summary::-webkit-details-marker { display: none; }
-.customer-directory-actions summary:focus-visible { outline: 2px solid var(--text-secondary, #52525b); outline-offset: 2px; }
+.customer-directory-actions summary:focus-visible { outline: 2px solid var(--text-secondary); outline-offset: 2px; }
 .customer-directory-editor > td { padding: 16px; }
 @media (max-width: 1100px) {
   .customer-directory-table .customer-directory-record { position: relative; }
@@ -29,21 +29,19 @@
   .customer-directory-table .customer-directory-editor > td { padding: 0 16px 16px; }
 }
 
-.customer-directory-table .customer-directory-identity svg text { fill: var(--text-primary, #27272a); }
-.customer-directory-table .ui-action-menu { border-color: var(--border-default, #d4d4d8); border-radius: 12px; box-shadow: 0 6px 20px #04395e1a; }
-.c360-directory-page .c360-search-field { display: block; position: relative; }
-.c360-directory-page .c360-search-field > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.customer-directory-table .customer-directory-identity svg text { fill: var(--text-primary); }
+.customer-directory-table .ui-action-menu { border-color: var(--border-default); border-radius: 12px; box-shadow: 0 6px 20px #04395e1a; }
 @media (max-width: 1100px) {
   .c360-directory-page .customer-directory-table .ui-records-table > table { background: transparent; }
   .customer-directory-table .ui-records-table .customer-directory-record {
-    background: var(--surface-primary, white); border: 1px solid var(--border-default, #d7e4ef);
+    background: var(--surface-primary); border: 1px solid var(--border-default);
     border-radius: 14px; padding: 10px 14px 14px; gap: 6px; margin-bottom: 10px;
   }
   .customer-directory-table .customer-directory-actions { top: 10px; right: 14px; }
   .customer-directory-table .customer-directory-name { overflow-wrap: anywhere; min-width: 0; }
   .customer-directory-table .customer-directory-record td[data-label]:empty { display: none; }
   .customer-directory-table .customer-directory-record .customer-directory-attention > span { margin: 0; }
-  .customer-directory-table .customer-directory-record td[data-label]::before { color: var(--text-secondary, #52525b); }
+  .customer-directory-table .customer-directory-record td[data-label]::before { color: var(--text-secondary); }
 }
 @media (max-width: 767px) {
   .c360-directory-page section[aria-label="Customers controls"] { gap: 8px; }
@@ -55,17 +53,25 @@
 .customer-list-options { min-width: 0; }
 .customer-list-options[open] { flex-basis: 100%; }
 .customer-list-options summary {
-  color: var(--waves-ocean, #065a8c);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid;
   min-height: 44px;
-  padding: 11px 12px;
-  font-size: 15px;
-  font-weight: 600;
+  padding: 8px 14px;
+  font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
+  list-style: none;
 }
+.customer-list-options summary::-webkit-details-marker { display: none; }
+.customer-list-options[open] > summary > svg { transform: rotate(180deg); }
+.customer-filter-count { background-color: var(--waves-ocean); color: var(--surface-primary); }
 
 /* The office phone list shares the directory controls and table data. */
 .directory-phone-controls {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
   padding-bottom: 10px;
   color: var(--text-secondary);
@@ -73,17 +79,11 @@
 }
 .directory-phone-controls button { flex-shrink: 0; }
 .directory-phone-controls .u-nums { margin-right: auto; font-weight: 500; }
-.directory-phone-controls .c360-search-field > svg { color: var(--waves-ocean); }
-.directory-phone-controls .c360-search-field input { padding-left: 38px; border-radius: 11px; }
-.directory-phone-controls input::placeholder { color: var(--text-secondary); }
-.directory-phone-controls button[aria-controls] { padding-inline: 3px; color: var(--waves-ocean); gap: 3px; }
-.directory-phone-controls button[aria-expanded="true"] > svg { transform: rotate(180deg); }
-.directory-phone-controls .ui-btn-primary { padding-inline: 10px; gap: 5px; }
+.directory-phone-options > .ui-field { flex: 1 0 132px; min-width: 0; }
+.directory-phone-options > button { padding-inline: 10px; flex: auto; }
 .directory-phone-options { background: var(--surface-primary); border: 1px solid var(--border-default); border-radius: 14px; padding: 12px; }
 
 @media (max-width: 359px) {
-  .directory-phone-controls button[aria-controls] > svg { display: none; }
-  .directory-phone-controls .ui-btn-primary { padding-inline: 6px; }
   .directory-phone-controls button[aria-label="Filter customers"] { padding-inline: 10px; }
 }
 
@@ -97,9 +97,9 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 2px 8px;
+    gap: 4px 12px;
     margin: 0;
-    padding: 7px 14px 12px;
+    padding: 8px 14px 12px;
     background: transparent;
     border: none;
     border-radius: 0;

@@ -23,6 +23,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { etDateString } from "../../../lib/timezone";
+import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
 import { getJson, postJson, formatCents } from "./api";
 
 const ENTITY_OPTIONS = [
@@ -168,32 +169,32 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
           <CardTitle>Subledger Sync to General Ledger (Idempotent)</CardTitle>
         </CardHeader>
         <CardBody className="space-y-3">
-          <p className="text-14 text-zinc-600">
+          <p className="text-14 text-[var(--text-secondary)]">
             Posts balanced journal entries from Waves invoices, payments, Stripe payouts, expenses, and finalized pay runs into the General Ledger. Re-running skips already-posted items safely.
           </p>
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-end gap-3">
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="sync-from">From</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="sync-from">From</label>
               <Input id="sync-from" type="date" value={syncFrom} onChange={(e) => setSyncFrom(e.target.value)} />
             </div>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="sync-to">To</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="sync-to">To</label>
               <Input id="sync-to" type="date" value={syncTo} onChange={(e) => setSyncTo(e.target.value)} />
             </div>
-            <Button variant="secondary" loading={syncBusy} onClick={() => handleSync(true)}>Preview Dry Run</Button>
+            <Button loading={syncBusy} onClick={() => handleSync(true)}>Preview Dry Run</Button>
             <Button variant="primary" loading={syncBusy} onClick={() => handleSync(false)}>Sync to GL</Button>
           </div>
           {syncResult ? (
-            <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-800 space-y-1">
-              <div className="font-medium">
+            <div className="rounded-[12px] border border-[var(--border-default)] bg-[var(--surface-hover)] p-3 text-14 text-[var(--text-primary)] space-y-1">
+              <div className="font-medium text-[var(--waves-navy)]">
                 {syncResult.dry_run ? "Dry Run Preview" : "Sync Results"} ({syncResult.from} to {syncResult.to})
               </div>
               {["customer_credits", "invoices", "deposits", "payments", "refunds", "stripe_fees", "stripe_payouts", "expenses", "payroll_runs", "payroll_settlements"].map((k) => {
                 const b = syncResult[k];
                 if (!b) return null;
                 return (
-                  <div key={k} className="flex flex-wrap gap-3 font-mono text-zinc-700">
-                    <span className="w-36 font-sans font-medium">{k.replace(/_/g, " ")}:</span>
+                  <div key={k} className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[var(--text-secondary)]">
+                    <span className="sm:w-36 shrink-0 font-sans font-medium text-[var(--text-primary)]">{k.replace(/_/g, " ")}:</span>
                     {syncResult.dry_run
                       ? <span>would post {b.would_post}{b.would_adjust ? ` · would adjust ${b.would_adjust}` : ""}{b.would_reverse ? ` · would reverse ${b.would_reverse}` : ""}{b.would_link_vendors ? ` · would link ${b.would_link_vendors} vendor(s)` : ""} · skipped {b.skipped} · errors {b.errors.length}</span>
                       : <span>posted {b.posted}{b.adjusted ? ` · adjusted ${b.adjusted}` : ""}{b.reversed ? ` · reversed ${b.reversed}` : ""}{b.linked_vendors ? ` · linked ${b.linked_vendors} vendor(s)` : ""} · skipped {b.skipped} · errors {b.errors.length}</span>}
@@ -201,7 +202,7 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
                 );
               })}
               {syncResult.expenses?.unmatched_contractor_vendors?.length ? (
-                <div className="pt-1 text-14 text-amber-800">
+                <div className="mt-2 rounded-[10px] border border-warn-fg/25 bg-warn-bg px-3 py-2 text-14 text-warn-fg">
                   Unlinked contractor vendors ({syncResult.expenses.unmatched_contractor_vendors.length}): add them in Vendor Master below so 1099-NEC totals are complete.
                 </div>
               ) : null}
@@ -216,24 +217,24 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
           <CardTitle>Close &amp; Lock Accounting Periods</CardTitle>
         </CardHeader>
         <CardBody className="space-y-4">
-          <div className="flex flex-wrap items-end gap-3">
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-end gap-3">
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="lock-month">Month (YYYY-MM)</label>
-              <Input id="lock-month" placeholder="2026-10" value={lockMonth} onChange={(e) => setLockMonth(e.target.value)} className="w-40" />
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="lock-month">Month (YYYY-MM)</label>
+              <Input id="lock-month" placeholder="2026-10" value={lockMonth} onChange={(e) => setLockMonth(e.target.value)} className="w-full sm:w-40" />
             </div>
-            <div className="flex-1 min-w-[200px]">
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="lock-notes">Close / Lock Note</label>
+            <div className="min-w-0 sm:flex-1 sm:min-w-[200px]">
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="lock-notes">Close / Lock Note</label>
               <Input id="lock-notes" placeholder="e.g. Oct 2026 bank & card statements reconciled" value={lockNotes} onChange={(e) => setLockNotes(e.target.value)} />
             </div>
-            <Button variant="secondary" loading={periodBusy} onClick={() => handlePeriodAction(lockMonth, "close", lockNotes)}>
+            <Button loading={periodBusy} onClick={() => handlePeriodAction(lockMonth, "close", lockNotes)}>
               Soft Close
             </Button>
-            <Button variant="primary" loading={periodBusy} onClick={() => handlePeriodAction(lockMonth, "lock", lockNotes)}>
+            <Button loading={periodBusy} onClick={() => handlePeriodAction(lockMonth, "lock", lockNotes)}>
               Lock Period
             </Button>
           </div>
 
-          <Table>
+          <Table layout="records">
             <THead>
               <TR>
                 <TH>Period</TH>
@@ -245,24 +246,24 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
             </THead>
             <TBody>
               {periods.length === 0 ? (
-                <TR><TD colSpan={5} className="text-center text-zinc-500 py-6">No accounting periods recorded yet.</TD></TR>
+                <TR><TD colSpan={5} className="text-center text-[var(--text-tertiary)] py-6">No accounting periods recorded yet.</TD></TR>
               ) : periods.map((p) => (
                 <TR key={p.period_month}>
-                  <TD className="font-mono font-medium">{p.period_month}</TD>
-                  <TD>
+                  <TD data-label="Month" className="font-mono font-medium whitespace-nowrap text-[var(--waves-navy)]">{p.period_month}</TD>
+                  <TD data-label="Status">
                     <Badge tone={p.status === "locked" ? "strong" : p.status === "soft_closed" ? "warn" : "neutral"}>
                       {p.status}
                     </Badge>
                   </TD>
-                  <TD className="text-right font-mono">{p.entry_count}</TD>
-                  <TD className="text-zinc-600">{p.notes || "—"}</TD>
-                  <TD className="text-right space-x-2">
+                  <TD data-label="Entries" align="right" nums className="font-mono whitespace-nowrap">{p.entry_count}</TD>
+                  <TD data-label="Notes" className="text-[var(--text-secondary)]">{p.notes || "—"}</TD>
+                  <TD align="right" className="space-x-2 whitespace-nowrap">
                     {p.status !== "locked" ? (
-                      <Button variant="secondary" size="sm" onClick={() => handlePeriodAction(p.period_month, "lock", "Locked via Close Books")}>
+                      <Button size="sm" onClick={() => handlePeriodAction(p.period_month, "lock", "Locked via Close Books")}>
                         Lock
                       </Button>
                     ) : (
-                      <Button variant="secondary" size="sm" onClick={() => handlePeriodAction(p.period_month, "reopen", "Reopened for CPA adjustment")}>
+                      <Button size="sm" onClick={() => handlePeriodAction(p.period_month, "reopen", "Reopened for CPA adjustment")}>
                         Reopen
                       </Button>
                     )}
@@ -278,21 +279,21 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
       <Card>
         <CardHeader className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>Vendor Master &amp; {currentYear} 1099-NEC Readiness</CardTitle>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {summary1099 ? (
               <Badge tone={summary1099.missing_w9_count > 0 || summary1099.unlinked_contractor_count > 0 ? "alert" : "neutral"}>
                 Threshold: {formatCents(summary1099.threshold_cents)} · Missing W-9s: {summary1099.missing_w9_count}
                 {summary1099.unlinked_contractor_count > 0 ? ` · Unlinked contractor JEs: ${summary1099.unlinked_contractor_count}` : ""}
               </Badge>
             ) : null}
-            <Button variant="primary" size="sm" onClick={() => setVendorOpen(true)}>Add Vendor</Button>
+            <MobileCreateAction size="sm" onClick={() => setVendorOpen(true)}>Add Vendor</MobileCreateAction>
           </div>
         </CardHeader>
         <CardBody className="p-0">
           {loading ? (
-            <div className="p-6 text-14 text-zinc-500">Loading vendors...</div>
+            <div className="p-6 text-14 text-[var(--text-tertiary)]">Loading vendors...</div>
           ) : (
-            <Table>
+            <Table layout="records">
               <THead>
                 <TR>
                   <TH>Vendor</TH>
@@ -303,16 +304,16 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
               </THead>
               <TBody>
                 {vendors.length === 0 ? (
-                  <TR><TD colSpan={4} className="text-center text-zinc-500 py-6">No vendors added yet.</TD></TR>
+                  <TR><TD colSpan={4} className="text-center text-[var(--text-tertiary)] py-6">No vendors added yet.</TD></TR>
                 ) : vendors.map((v) => (
                   <TR key={v.id}>
                     <TD>
-                      <div className="font-medium text-zinc-900">{v.display_name}</div>
-                      {v.legal_name ? <div className="text-14 text-zinc-500">{v.legal_name}</div> : null}
+                      <div className="font-medium text-[var(--text-primary)]">{v.display_name}</div>
+                      {v.legal_name ? <div className="text-14 text-[var(--text-tertiary)]">{v.legal_name}</div> : null}
                     </TD>
-                    <TD className="text-zinc-600">{v.entity_type}</TD>
-                    <TD>{v.is_1099_eligible ? <Badge tone="warn">1099-NEC</Badge> : <Badge tone="neutral">No</Badge>}</TD>
-                    <TD className="text-zinc-700">
+                    <TD data-label="Entity" className="text-[var(--text-secondary)]">{v.entity_type}</TD>
+                    <TD data-label="1099">{v.is_1099_eligible ? <Badge tone="warn">1099-NEC</Badge> : <Badge tone="neutral">No</Badge>}</TD>
+                    <TD className="text-[var(--text-secondary)]">
                       {v.w9_received_at ? `W-9 ${v.w9_received_at}` : "Missing W-9"}
                       {v.tin_last4 ? ` · ***-${v.tin_last4}` : ""}
                     </TD>
@@ -324,39 +325,39 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
         </CardBody>
       </Card>
 
-      <Dialog open={vendorOpen} onClose={() => setVendorOpen(false)} size="md">
+      <Dialog open={vendorOpen} onClose={() => setVendorOpen(false)} size="md" className="admin-shell-v2">
         <form onSubmit={handleCreateVendor}>
           <DialogHeader>
             <DialogTitle>Add Vendor (1099 &amp; W-9 Profile)</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-3">
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="v-name">Display Name</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-name">Display Name</label>
               <Input id="v-name" required value={vForm.displayName} onChange={(e) => setVForm({ ...vForm, displayName: e.target.value })} />
             </div>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="v-legal">Legal Name (per W-9)</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-legal">Legal Name (per W-9)</label>
               <Input id="v-legal" value={vForm.legalName} onChange={(e) => setVForm({ ...vForm, legalName: e.target.value })} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="v-entity">Entity Type</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-entity">Entity Type</label>
                 <Select id="v-entity" value={vForm.entityType} onChange={(e) => setVForm({ ...vForm, entityType: e.target.value })}>
                   {ENTITY_OPTIONS.map(([val, lbl]) => <option key={val} value={val}>{lbl}</option>)}
                 </Select>
               </div>
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="v-w9">W-9 Received Date</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-w9">W-9 Received Date</label>
                 <Input id="v-w9" type="date" value={vForm.w9ReceivedAt} onChange={(e) => setVForm({ ...vForm, w9ReceivedAt: e.target.value })} />
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="v-tin">TIN / EIN (Encrypted, optional)</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-tin">TIN / EIN (Encrypted, optional)</label>
                 <Input id="v-tin" placeholder="9 digits" value={vForm.tin} onChange={(e) => setVForm({ ...vForm, tin: e.target.value })} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="v-email">Email</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-email">Email</label>
                 <Input id="v-email" type="email" value={vForm.email} onChange={(e) => setVForm({ ...vForm, email: e.target.value })} />
               </div>
             </div>
@@ -366,11 +367,11 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
                 checked={vForm.is1099Eligible}
                 onChange={(e) => setVForm({ ...vForm, is1099Eligible: e.target.checked })}
               />
-              <label htmlFor="v-1099" className="text-14 text-zinc-800">Track for Form 1099-NEC reporting</label>
+              <label htmlFor="v-1099" className="text-14 text-[var(--text-primary)]">Track for Form 1099-NEC reporting</label>
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setVendorOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setVendorOpen(false)}>Cancel</Button>
             <Button variant="primary" type="submit" loading={vSaving}>Save Vendor</Button>
           </DialogFooter>
         </form>

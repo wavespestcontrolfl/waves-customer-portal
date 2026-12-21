@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Schedule client search — type a customer name to find their upcoming
 // appointments from any schedule view, then open the visit on its scheduled day.
 //
@@ -12,10 +13,10 @@
 // Florida) so a late-night search doesn't drop the current ET day.
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Search, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, TIMEZONE } from '../../lib/timezone';
-import { cn } from '../ui';
+import { cn, SearchInput } from '../ui';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import { formatTimeWindow } from './timeWindow';
 
@@ -53,7 +54,7 @@ function groupByCustomer(services) {
   return Array.from(groups.values());
 }
 
-export default function ScheduleClientSearch({ onSelect, className, autoFocus = false, placeholder = "Search clients for upcoming appointments…" }) {
+export default function ScheduleClientSearch({ onSelect, className, autoFocus = false }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -111,12 +112,11 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
 
   const clear = useCallback(() => {
     setQuery('');
-    setResults([]);
-    setError(null);
     inputRef.current?.focus();
   }, []);
 
   function handleSelect(svc) {
+    setQuery('');
     setOpen(false);
     inputRef.current?.blur();
     onSelect?.(svc);
@@ -134,25 +134,17 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
   return (
     <div ref={containerRef} className={cn('relative scroll-mt-4', className)}>
       <div className="relative">
-        <Search
-          size={16}
-          strokeWidth={1.75}
-          className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none"
-          aria-hidden="true"
-        />
-        <input
+        <SearchInput
+          className="[&_input]:!pr-11 [&_input::-webkit-search-cancel-button]:hidden"
           ref={inputRef}
-          type="text" autoFocus={autoFocus}
-          inputMode="search"
+          autoFocus={autoFocus}
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
-          placeholder={placeholder}
-          aria-label="Search clients for upcoming appointments"
-          className="w-full h-11 md:h-10 pl-9 pr-11 text-16 md:text-14 rounded-[10px] bg-white border-hairline border-zinc-300 text-zinc-900 placeholder:text-ink-tertiary u-focus-ring"
+          aria-label="Search"
         />
         {query && (
           <button
@@ -171,7 +163,7 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
           {loading && <div role="status" className="p-3 text-14 text-ink-secondary">Searching…</div>}
           {!loading && error && <div role="alert" className="p-3 text-14 text-alert-fg">{error}</div>}
           {!loading && !error && results.length === 0 && (
-            <div className="px-3 py-3 text-13 text-ink-secondary">
+            <div className="px-3 py-3 text-14 text-ink-secondary">
               No upcoming appointments for “{trimmed}”.
             </div>
           )}

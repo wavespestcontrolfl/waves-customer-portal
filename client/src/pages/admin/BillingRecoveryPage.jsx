@@ -1,10 +1,11 @@
+// admin-ui-standard: v1
 /**
- * <BillingRecoveryPage> — /admin/billing-recovery (Tier 1 V2 styling).
+ * <BillingRecoveryPage> — /admin/billing-recovery.
  *
- * Three jobs:
+ * One tab per job (`?tab=drafts|unpaid|at-risk`; the plain link opens Visits):
  *   1. Surface completed visits that were never invoiced (the silent leak:
  *      priced, non-autopay, per-visit-billed customers whose completion missed
- *      the invoice gate). One-click "Bill" cuts a DRAFT invoice; "Mark free"
+ *      the invoice gate). "Create draft" creates a DRAFT invoice; "Mark free"
  *      records an intentionally-$0 visit (callback, in-window rodent trap check,
  *      waived inspection, follow-up, appointment service) so it leaves the queue
  *      and starts labeling the data.
@@ -23,28 +24,18 @@
  * The server enforces that guard too; this page never auto-bills. (Paused
  * autopay accounts DO appear in the at-risk MRR list — that's the point.)
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Banknote } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import React, { useCallback, useRef, useState } from "react";
+import { Banknote, ChevronRight } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { MoneyHeader, MoneySectionCard, MoneySectionNav } from "../../components/admin/MoneyLayout";
+import { etDateString } from "../../lib/timezone";
 import {
-  Button, Badge, Card, CardHeader, CardTitle, CardBody,
-  Table, THead, TBody, TR, TH, TD, Select, Textarea,
-  TablePagination, TableToolbar, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter,
-  ActionFeedback, Field, Input, UiSurface, buttonStyles, cn,
+  ActionFeedback, Badge, Button, SearchInput, UiSurface, buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
-
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
-
-// Preset reasons for an intentionally-$0 visit (Adam-locked no-cost taxonomy).
-export const FREE_REASONS = [
-  "Warranty callback / re-treat",
-  "In-window rodent trap check",
-  "Inspection (waived/credited)",
-  "Follow-up re-visit",
-  "Appointment service (no-cost)",
-  "Other (see note)",
-];
+import { adminFetch } from "../../utils/admin-fetch";
+import { draftQuestion, reviewTags } from "./billing-recovery/reviewReasons";
+import { BilledElsewhereDialog, MarkFreeDialog } from "./billing-recovery/VisitDialogs";
+import { useRecoveryRead } from "./billing-recovery/useRecoveryRead";
 
 export function formatMoney(n) {
   const v = Number(n) || 0;
@@ -59,11 +50,14 @@ export const AT_RISK_CAUSE_LABELS = {
   prepay_payment_pending: "Prepay invoice unpaid",
 };
 
+// Calendar days in Eastern Time, like the server's days late: a visit from
+// yesterday afternoon reads "1d ago" all of today.
 export function daysSince(dateStr) {
   if (!dateStr) return null;
   const then = new Date(dateStr);
   if (Number.isNaN(then.getTime())) return null;
-  return Math.max(0, Math.floor((Date.now() - then.getTime()) / 86400000));
+  const days = (Date.parse(etDateString()) - Date.parse(etDateString(then))) / 86400000;
+  return Math.max(0, Math.round(days));
 }
 
 // Date-only billing fields (e.g. invoice due_date 'YYYY-MM-DD') must NOT go
@@ -85,36 +79,6 @@ export function formatETDate(dateStr) {
   return d.toLocaleDateString("en-US", { timeZone: "America/New_York" });
 }
 
-async function adminFetch(path, options = {}) {
-  const r = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-      "Content-Type": "application/json",
-    },
-    ...options,
-  });
-  if (!r.ok) {
-    let message = `HTTP ${r.status}`;
-    try { const d = await r.clone().json(); message = d.error || d.message || message; } catch { /* noop */ }
-    const err = new Error(message);
-    err.status = r.status;
-    throw err;
-  }
-  return r.json();
-}
-
-function StatCard({ label, value, sub, alert }) {
-  return (
-    <Card>
-      <CardBody>
-        <div className="text-ui-label font-medium text-ink-secondary">{label}</div>
-        <div className={cn("text-22 sm:text-28 font-medium mt-1 u-nums break-words", alert ? "text-alert-fg" : "text-zinc-900")}>{value == null ? "—" : formatMoney(value)}</div>
-        {sub != null && <div className="text-ui-caption text-ink-secondary mt-1">{sub}</div>}
-      </CardBody>
-    </Card>
-  );
-}
-
 // Status-only completions (no service_records row) can't be billed here —
 // the completion flow must mint the record first. Same deep link the tech
 // home uses: DispatchPageV2 consumes ?completeService= once and opens
@@ -128,655 +92,451 @@ export function completionDeepLink(visit) {
   return `/admin/dispatch?${params.toString()}`;
 }
 
-const VISIT_PAGE_SIZE = 25;
-
-function visitSearchText(visit) {
-  return [
-    visit.customer,
-    visit.service_type,
-    visit.voided_invoice_number,
-    visit.billed_elsewhere_invoice_number,
-    visit.prepay_invoice_number,
-  ].filter(Boolean).join(" ").toLocaleLowerCase();
+function openVisitDialog(event, open, visit) {
+  event.currentTarget.focus({ preventScroll: true });
+  open(visit);
 }
 
-function VisitRow({ visit, busy, billing, onBill, onFree, onElsewhere }) {
-  const statusOnly = visit.leak_kind === "completed_no_service_record";
+// A link that leads to this visit's invoice waits like the buttons do.
+function ActionLink({ busy, to, children }) {
+  if (busy) return <Button variant="primary" disabled>{children}</Button>;
+  return <Link to={to} className={buttonStyles({ variant: "primary", density: "comfortable" })}>{children}</Link>;
+}
+
+const isStatusOnly = (visit) => visit.leak_kind === "completed_no_service_record";
+// The server refuses Create draft and Mark free on a part-paid visit.
+const isPartPaid = (visit) => !!visit.review_reasons?.includes("partial_prepay");
+
+// The step that moves a visit on. The order matters: nothing that makes an invoice
+// until the check for another bill works, then the visit's own completion. A
+// finished part-paid visit needs an invoice made by hand, unless a prepay bill
+// covers it.
+function nextStep(visit) {
+  if (visit.review_reasons?.includes("coverage_unchecked")) return "check";
+  if (isStatusOnly(visit)) return "complete";
+  if (visit.review_reasons?.includes("combined_invoice")) return "customer";
+  if (isPartPaid(visit)) return visit.prepay_invoice_number ? "elsewhere" : "by-hand";
+  return "draft";
+}
+
+const canBillOrFree = (visit) => nextStep(visit) === "draft" && !visit.prepay_invoice_number;
+
+// What staff must know before they act. A note gives an instruction only when the row
+// offers that step.
+const visitNotes = (visit) => [
+  isStatusOnly(visit) && { text: "Completed by status only — no service record yet", alert: true },
+  visit.voided_invoice_number && { text: `Invoice ${visit.voided_invoice_number} was voided — check for a replacement invoice before billing` },
+  visit.billed_elsewhere_invoice_number && {
+    text: `Marked as billed on ${visit.billed_elsewhere_invoice_number}, which is now ${visit.billed_elsewhere_invoice_status || "no longer live"}${canBillOrFree(visit) ? " — bill this visit or mark it free" : ""}`,
+    alert: true,
+  },
+  visit.prepay_invoice_number && { text: `Prepay bill ${visit.prepay_invoice_number} covers this visit — ${isStatusOnly(visit) ? "" : "mark it billed elsewhere on that bill, "}do not bill it again` },
+  // Neither a hand-made invoice nor a backdated closeout takes the payment off by itself.
+  isPartPaid(visit) && { text: `${formatMoney(visit.prepaid)} of this visit is already paid — check that its invoice takes it off`, alert: true },
+].filter(Boolean);
+
+function ReviewTags({ visit }) {
+  const tags = reviewTags(visit);
+  return tags.length > 0 && (
+    <div className="flex flex-wrap gap-1 mt-1">{tags.map((tag) => <Badge key={tag} tone="neutral">{tag}</Badge>)}</div>
+  );
+}
+
+// The right next step comes first. The other choices stay in view beside it, never
+// in a slider: a choice staff cannot see here ends as a wrong bill.
+function VisitActions({ visit, busy, billing, onBill, onCheckAgain, onFree, onElsewhere }) {
+  const button = (label, open, props) => (
+    <Button variant="primary" disabled={busy} onClick={(event) => openVisitDialog(event, open, visit)} {...props}>{label}</Button>
+  );
+  const customer = encodeURIComponent(visit.customer_id);
+  const draft = (props) => button("Create draft", onBill, { loading: billing, disabled: busy || !visit.billable, ...props });
+  // A status-only visit finishes its closeout first: the server refuses a covering invoice on it.
+  const elsewhere = !isStatusOnly(visit) && button("Billed elsewhere", onElsewhere);
+  const free = !isPartPaid(visit) && button("Mark free", onFree, { variant: "ghost" });
+  const step = nextStep(visit);
+  if (step === "check") return <>{button("Check again", onCheckAgain)}{elsewhere}{free}</>;
+  if (step === "complete") return <><ActionLink busy={busy} to={completionDeepLink(visit)}>Open completion</ActionLink>{free}</>;
+  if (step === "customer") return <><ActionLink busy={busy} to={`/admin/customers?customerId=${customer}`}>Open customer</ActionLink>{elsewhere}{free}</>;
+  if (step === "by-hand") return <><ActionLink busy={busy} to={`/admin/invoices?customerId=${customer}`}>Open invoices</ActionLink>{elsewhere}</>;
+  if (step === "elsewhere") return elsewhere;
+  if (visit.prepay_invoice_number) return <>{elsewhere}{draft({ variant: "ghost" })}{free}</>;
+  return <>{draft()}{elsewhere}{free}</>;
+}
+
+function VisitRow({ visit, busy, billing, onBill, onCheckAgain, onFree, onElsewhere }) {
   const ago = daysSince(visit.completed_at);
   return (
-    <TR>
-      <TD>{visit.customer || "—"}</TD>
-      <TD data-label="Visit" className="text-ink-secondary u-nums">
-        <span>
-        {formatETDate(visit.completed_at)}
-        {ago != null && <span> · {ago}d ago</span>}
-        </span>
-      </TD>
-      <TD data-label="Service">
-        <div>
-        {visit.service_type || "—"}
-        {statusOnly && (
-          <div className="text-ui-caption text-alert-fg mt-1">Completed by status only — no service record yet</div>
-        )}
-        {visit.voided_invoice_number && (
-          <div className="text-ui-caption text-ink-secondary mt-1">
-            Invoice {visit.voided_invoice_number} was voided — check for a replacement invoice before billing
-          </div>
-        )}
-        {visit.billed_elsewhere_invoice_number && (
-          <div className="text-ui-caption text-alert-fg mt-1">
-            Marked as billed on {visit.billed_elsewhere_invoice_number}, which is now {visit.billed_elsewhere_invoice_status || "no longer live"} — bill this visit or mark it free
-          </div>
-        )}
-        {visit.prepay_invoice_number && (
-          <div className="text-ui-caption text-ink-secondary mt-1">
-            Prepay bill {visit.prepay_invoice_number} covers this visit — mark it billed elsewhere on that bill, do not bill it again
-          </div>
-        )}
+    <tr className="money-visit-row">
+      <td className="money-visit-identity">
+        <div className="money-visit-customer">{visit.customer || "—"}</div>
+        <div className="money-subline u-nums">
+          {formatETDate(visit.completed_at)}
+          {ago != null && <> · {ago}d ago</>}
+          {" · "}
+          {visit.service_type || "—"}
         </div>
-      </TD>
-      <TD data-label="Price" nums>{visit.price == null ? "—" : formatMoney(visit.price)}</TD>
-      <TD data-label="Actions" align="right">
-        <div className="ui-record-actions justify-end">
-          {statusOnly ? (
-            <a
-              href={completionDeepLink(visit)}
-              className={buttonStyles({ variant: "secondary", density: "comfortable" })}
-              title="Opens this visit's completion on the dispatch day — completing it mints the service record and invoice"
-            >
-              Open completion
-            </a>
-          ) : (
-            <Button
-              size="sm"
-              variant="secondary"
-              loading={billing}
-              disabled={busy || !visit.billable}
-              onClick={() => onBill(visit)}
-              title={!visit.billable ? "No completion record — cannot invoice" : undefined}
-            >
-              Bill
-            </Button>
-          )}
-          {/* A status-only visit must finish its closeout first (the server refuses). */}
-          {!statusOnly && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              onElsewhere(visit);
-            }}>
-              Billed elsewhere
-            </Button>
-          )}
-          <Button size="sm" variant="ghost" disabled={busy} onClick={(event) => {
-            event.currentTarget.focus({ preventScroll: true });
-            onFree(visit);
-          }}>
-            Mark free
-          </Button>
-        </div>
-        {!statusOnly && !visit.billable && <p className="text-ui-caption text-ink-secondary">No completion record — cannot invoice</p>}
-      </TD>
-    </TR>
+        {visitNotes(visit).map((note) => (
+          <div key={note.text} className={cn("text-ui-caption mt-1", note.alert ? "text-alert-fg" : "text-ink-secondary")}>{note.text}</div>
+        ))}
+        <ReviewTags visit={visit} />
+      </td>
+      <td className="money-visit-price">{visit.price == null ? "—" : formatMoney(visit.price)}</td>
+      <td className="money-visit-actions">
+        <VisitActions visit={visit} busy={busy} billing={billing} onBill={onBill} onCheckAgain={onCheckAgain} onFree={onFree} onElsewhere={onElsewhere} />
+      </td>
+    </tr>
   );
 }
 
-function VisitTable({ label, visits, controlsEnabled, busyId, freeFor, elsewhereFor, confirmBill, onBill, onFree, onElsewhere }) {
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const shown = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase();
-    return query ? visits.filter((visit) => visitSearchText(visit).includes(query)) : visits;
-  }, [search, visits]);
-  const totalPages = Math.max(1, Math.ceil(shown.length / VISIT_PAGE_SIZE));
-  const displayed = controlsEnabled
-    ? shown.slice((page - 1) * VISIT_PAGE_SIZE, page * VISIT_PAGE_SIZE)
-    : visits;
+// `stale`: the rows may already be handled. Billing waits for a finished, good read.
+function VisitTable({ label, visits, stale, busyId, onBill, onCheckAgain, onFree, onElsewhere }) {
+  return (
+    <table className="money-visit-table" aria-label={label}>
+      <thead className="sr-only"><tr><th>Customer &amp; visit</th><th>Price</th><th>Action</th></tr></thead>
+      <tbody>{visits.map((visit) => (
+        <VisitRow key={visit.scheduled_service_id} visit={visit} busy={!!busyId || stale}
+          billing={busyId === visit.scheduled_service_id}
+          onBill={onBill} onCheckAgain={onCheckAgain} onFree={onFree} onElsewhere={onElsewhere} />
+      ))}</tbody>
+    </table>
+  );
+}
 
-  useEffect(() => {
-    if (!controlsEnabled) return;
-    setPage((current) => Math.min(Math.max(1, current), totalPages));
-  }, [controlsEnabled, totalPages]);
+const countLabel = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const sumOf = (rows, key) => rows.reduce((sum, row) => sum + Number(row[key] || 0), 0);
+const personName = (first, last) => `${first || ""} ${last || ""}`.trim();
 
+// One search for the whole page: every word typed must be among the words, dates
+// and amounts the row shows.
+const found = (query, rows, textOf) => {
+  const words = query.toLowerCase().split(/\s+/);
+  return (rows || []).filter((row) => {
+    const text = textOf(row).filter(Boolean).join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
+};
+const visitText = (visit) => [
+  visit.customer, visit.service_type, formatETDate(visit.completed_at), formatMoney(visit.price),
+  ...reviewTags(visit), ...visitNotes(visit).map((note) => note.text),
+];
+const MARKED_FREE_NOTE = "Visit marked free — resolve the conflict before sending";
+const draftText = (draft) => [
+  personName(draft.first_name, draft.last_name), draft.service_type, draft.invoice_number, draftDay(draft), formatMoney(draft.total),
+  draft.visit_marked_free && MARKED_FREE_NOTE,
+];
+// A late bill also answers to "overdue": its tag says how many days instead.
+const balanceText = (balance) => [
+  balance.customer, balance.invoice_number, ...balanceTags(balance), balance.days_past_due > 0 && "overdue", formatDateOnly(balance.due_date), formatMoney(balance.amount),
+];
+const accountText = (account) => [
+  personName(account.firstName, account.lastName), formatMoney(account.monthlyRate), ...account.causes.map((cause) => AT_RISK_CAUSE_LABELS[cause] || cause),
+];
+
+// Loading and failed look the same in every section. Rows stay on screen through
+// a refresh, so a failed refresh says they may be old.
+function SectionRead({ read, name, children }) {
   return (
     <>
-      {controlsEnabled && (
-        <div className="mb-3 grid gap-2">
-          <TableToolbar label={label} search={search}
-            onSearchChange={(value) => { setSearch(value); setPage(1); }}
-            searchPlaceholder="Search customer, service, or invoice"
-            onReset={() => { setSearch(""); setPage(1); }} canReset={Boolean(search)} />
-          <p className="text-ui-caption text-ink-secondary">Search and page counts apply only to this queue.</p>
+      {read.error && (
+        <div className="money-card-section-pad">
+          <ActionFeedback error onRetry={read.load}>
+            {read.data ? `${name} couldn't be refreshed. This list may be out of date.` : `${name} couldn't be loaded.`}
+          </ActionFeedback>
         </div>
       )}
-      {displayed.length ? (
-        <Table layout="records" aria-label={controlsEnabled ? label : undefined}>
-          <THead><TR><TH>Customer</TH><TH>Visit</TH><TH>Service</TH><TH align="right">Price</TH><TH align="right">Action</TH></TR></THead>
-          <TBody>{displayed.map((visit) => (
-            <VisitRow key={visit.scheduled_service_id} visit={visit} busy={!!busyId}
-              billing={busyId === visit.scheduled_service_id && !freeFor && !elsewhereFor}
-              onBill={(selected) => onBill(selected, confirmBill ? { confirm: true } : undefined)}
-              onFree={onFree} onElsewhere={onElsewhere} />
-          ))}</TBody>
-        </Table>
-      ) : <ActionFeedback className="justify-center py-6 text-center">No visits match these controls.</ActionFeedback>}
-      {controlsEnabled && <TablePagination label={label} page={page} totalPages={totalPages}
-        total={shown.length} pageSize={VISIT_PAGE_SIZE} onPageChange={setPage} itemLabel="visits" />}
+      {read.loading && !read.data && (
+        <div className="money-card-section-pad"><ActionFeedback>Loading…</ActionFeedback></div>
+      )}
+      {read.data && children}
     </>
   );
 }
 
-function EmptyFeedback({ feedbackEnabled, children, className }) {
-  return feedbackEnabled
-    ? <ActionFeedback className={className}>{children}</ActionFeedback>
-    : <div className={cn("text-ui-body text-ink-secondary", className)}>{children}</div>;
+function EmptyRow({ read, children }) {
+  return read.current && <div className="money-row"><ActionFeedback className="w-full">{children}</ActionFeedback></div>;
 }
 
-function VisitQueues({ feedbackEnabled, controlsEnabled, loading, error, onRetry, data, busyId, freeFor, elsewhereFor, onBill, onFree, onElsewhere }) {
+const RECENT_DAYS = 90;
+const OLDER_DAYS = 365;
+
+// Visits and drafts open on the recent window; older ones are one tap away.
+function WindowButton({ what, days, onDays }) {
+  const recent = days === RECENT_DAYS;
+  return (
+    <Button variant="ghost" className="w-full md:w-auto" onClick={() => onDays(recent ? OLDER_DAYS : RECENT_DAYS)}>
+      {recent ? `Show older ${what}` : `Show the last ${RECENT_DAYS} days only`}
+    </Button>
+  );
+}
+
+const visitsMeta = (visits) => [
+  countLabel(visits.length, "visit"),
+  countLabel(new Set(visits.map((visit) => visit.customer_id)).size, "customer"),
+  formatMoney(sumOf(visits, "price")),
+].join(" · ");
+
+function VisitsTab({ read, visits, review, query, days, onDays, onBill, onReview, ...rowProps }) {
   return (
     <>
-      {feedbackEnabled && loading && <ActionFeedback className="mb-5 min-h-20">Loading uninvoiced visits and review queue…</ActionFeedback>}
-      {feedbackEnabled && error && (
-        <ActionFeedback error onRetry={onRetry} className="mb-5">
-          Uninvoiced visits and Needs review couldn't be loaded. Other billing recovery sections are still available.
-        </ActionFeedback>
+      <MoneySectionCard title="Uninvoiced visits" right={read.current && visitsMeta(visits)}>
+        <SectionRead read={read} name="Visits">
+          {visits.length
+            ? <VisitTable label="Uninvoiced visits" visits={visits} stale={!read.current} onBill={onBill} {...rowProps} />
+            : <EmptyRow read={read}>{`${query ? "No match" : "No uninvoiced visits"} in the last ${days} days.`}</EmptyRow>}
+        </SectionRead>
+      </MoneySectionCard>
+      {review.length > 0 && (
+        <MoneySectionCard title="Needs review" right={read.current && visitsMeta(review)}>
+          <VisitTable label="Needs review visits" visits={review} stale={!read.current} onBill={onReview} onCheckAgain={read.load} {...rowProps} />
+        </MoneySectionCard>
       )}
-      {data && (
-        <>
-          <Card className="mb-6">
-            <CardHeader><CardTitle>Uninvoiced completed visits</CardTitle></CardHeader>
-            <CardBody>
-              {data.leaks?.length ? (
-                <VisitTable label="Uninvoiced visits" visits={data.leaks} controlsEnabled={controlsEnabled}
-                  busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor}
-                  onBill={onBill} onFree={onFree} onElsewhere={onElsewhere} />
-              ) : (
-                <EmptyFeedback feedbackEnabled={feedbackEnabled} className="justify-center py-6 text-center">No uninvoiced visits in this window.</EmptyFeedback>
-              )}
-            </CardBody>
-          </Card>
-          {data.needs_review?.length > 0 && (
-            <Card className="mb-6">
-              <CardHeader>
-                <CardTitle>Needs review — recurring or partially prepaid</CardTitle>
-                <p className="text-ui-caption text-ink-secondary mt-1">These have a monthly rate, a partial prepayment, or bill per application — confirm they aren't already billed (cadence or completion auto-charge), and bill partial-prepay visits manually so the credit is applied.</p>
-              </CardHeader>
-              <CardBody>
-                <VisitTable label="Needs review visits" visits={data.needs_review} controlsEnabled={controlsEnabled}
-                  busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor} confirmBill
-                  onBill={onBill} onFree={onFree} onElsewhere={onElsewhere} />
-              </CardBody>
-            </Card>
-          )}
-        </>
-      )}
+      <WindowButton what="visits" days={days} onDays={onDays} />
     </>
   );
 }
 
-function UnsentDraftsSection({ feedbackEnabled, loading, error, onRetry, unsentDrafts }) {
-  const drafts = unsentDrafts?.drafts || [];
-  let body;
-  if (loading) body = feedbackEnabled
-    ? <ActionFeedback className="min-h-20">Loading unsent draft invoices…</ActionFeedback>
-    : <div role="status" className="text-ui-body text-ink-secondary py-4 text-center">Loading…</div>;
-  else if (error) body = (
-    <ActionFeedback error onRetry={onRetry}>Unsent draft invoices couldn't be loaded. Other billing recovery sections are still available.</ActionFeedback>
-  );
-  else if (drafts.length) body = (
-    <>
-      <p className="text-ui-label font-medium text-ink-secondary mb-3 u-nums">
-        {drafts.length} draft{drafts.length === 1 ? "" : "s"} · {formatMoney(unsentDrafts.summary?.total)}
-      </p>
-      <Table layout="records">
-        <THead><TR><TH>Customer</TH><TH>Visit</TH><TH>Service</TH><TH align="right">Amount</TH><TH align="right">Invoice</TH></TR></THead>
-        <TBody>{drafts.map((draft) => (
-          <TR key={draft.invoice_id}>
-            <TD>{`${draft.first_name || ""} ${draft.last_name || ""}`.trim() || "—"}</TD>
-            <TD data-label="Visit" className="text-ink-secondary u-nums">{draft.scheduled_date ? formatDateOnly(draft.scheduled_date) : formatETDate(draft.completed_at)}</TD>
-            <TD data-label="Service">
-              <div>
-                {draft.service_type || "—"}
-                {draft.visit_marked_free && <div className="mt-1"><Badge tone="neutral">visit marked free</Badge></div>}
-              </div>
-            </TD>
-            <TD data-label="Amount" nums>{formatMoney(draft.total)}</TD>
-            <TD data-label="Invoice" align="right">
-              <a href={`/admin/invoices?invoice=${encodeURIComponent(draft.invoice_id)}`} className="inline-flex items-center text-zinc-900 underline-offset-2 hover:underline u-focus-ring" data-ui-text-action>
-                {draft.invoice_number}
-              </a>
-            </TD>
-          </TR>
-        ))}</TBody>
-      </Table>
-    </>
-  );
-  else body = <EmptyFeedback feedbackEnabled={feedbackEnabled} className="justify-center py-4 text-center">No unsent drafts.</EmptyFeedback>;
-
+// A row that opens its record: the whole row is the target.
+function RowLink({ to, title, lines, tags = [], amount }) {
   return (
-    <Card className="mb-6">
-      <CardHeader>
-        <CardTitle>Bill made, never sent</CardTitle>
-        <p className="text-ui-caption text-ink-secondary mt-1">The portal made these invoices as drafts. Nobody sent them, so the customer never got a bill.</p>
-      </CardHeader>
-      <CardBody>{body}</CardBody>
-    </Card>
-  );
-}
-
-function AgingSection({ feedbackEnabled, loading, error, onRetry, aging }) {
-  const buckets = aging?.aging || {};
-  let body;
-  if (feedbackEnabled && loading) body = <ActionFeedback className="min-h-20">Loading accounts receivable aging…</ActionFeedback>;
-  else if (feedbackEnabled && error) body = (
-    <ActionFeedback error onRetry={onRetry}>Accounts receivable aging couldn't be loaded. Visit recovery and at-risk MRR are still available.</ActionFeedback>
-  );
-  else body = (
-    <>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
-        <StatCard label="Current" value={buckets.current} />
-        <StatCard label="1–30 days" value={buckets.days_30} />
-        <StatCard label="31–60 days" value={buckets.days_60} />
-        <StatCard label="61–90+ days" value={buckets.days_90_plus} alert={buckets.days_90_plus > 0} />
+    <Link to={to} className="money-row money-row-link u-focus-ring">
+      <div className="money-row-main">
+        <div className="money-row-label">{title}</div>
+        {lines}
+        {tags.length > 0 && <div className="flex flex-wrap gap-1 mt-1">{tags}</div>}
       </div>
-      {aging?.top_balances?.length ? (
-        <Table layout="records">
-          <THead><TR><TH>Customer</TH><TH>Status</TH><TH>Due</TH><TH align="right">Amount</TH></TR></THead>
-          <TBody>{aging.top_balances.map((balance) => (
-            <TR key={balance.invoice_id}>
-              <TD>{balance.customer}</TD>
-              <TD data-label="Status"><span><Badge tone={String(balance.status).toLowerCase() === "overdue" ? "alert" : "neutral"}>{balance.status}</Badge></span></TD>
-              <TD data-label="Due" className="text-ink-secondary u-nums">{formatDateOnly(balance.due_date)}</TD>
-              <TD data-label="Amount" nums>{balance.amount == null ? "—" : formatMoney(balance.amount)}</TD>
-            </TR>
-          ))}</TBody>
-        </Table>
-      ) : <EmptyFeedback feedbackEnabled={feedbackEnabled} className="justify-center py-4 text-center">No outstanding balances.</EmptyFeedback>}
-    </>
+      <strong className="money-row-value">{amount}</strong>
+      <ChevronRight size={18} aria-hidden="true" />
+    </Link>
   );
-  return <Card><CardHeader><CardTitle>Accounts receivable aging</CardTitle></CardHeader><CardBody>{body}</CardBody></Card>;
 }
 
-function AtRiskSection({ feedbackEnabled, loading, error, onRetry, atRiskMrr }) {
-  let body;
-  if (feedbackEnabled && loading) body = <ActionFeedback className="min-h-20">Loading at-risk MRR accounts…</ActionFeedback>;
-  else if (feedbackEnabled && error) body = (
-    <ActionFeedback error onRetry={onRetry}>At-risk MRR accounts couldn't be loaded. Visit recovery and AR aging are still available.</ActionFeedback>
-  );
-  else if (atRiskMrr?.accounts?.length) body = (
-    <Table layout="records">
-      <THead><TR><TH>Customer</TH><TH>Why at risk</TH><TH align="right">Monthly</TH></TR></THead>
-      <TBody>{atRiskMrr.accounts.map((account) => (
-        <TR key={account.id}>
-          <TD><a href={`/admin/customers?customerId=${account.id}`} className="inline-flex items-center text-zinc-900 underline-offset-2 hover:underline u-focus-ring" data-ui-text-action>
-            {`${account.firstName || ""} ${account.lastName || ""}`.trim() || "Unnamed account"}
-          </a></TD>
-          <TD data-label="Why at risk"><span className="inline-flex flex-wrap gap-1">
-            {account.causes.map((cause) => <Badge key={cause} tone="neutral">{AT_RISK_CAUSE_LABELS[cause] || cause}</Badge>)}
-          </span></TD>
-          <TD data-label="Monthly" nums>{account.monthlyRate == null ? "—" : formatMoney(account.monthlyRate)}</TD>
-        </TR>
-      ))}</TBody>
-    </Table>
-  );
-  else if (atRiskMrr) body = <EmptyFeedback feedbackEnabled={feedbackEnabled} className="justify-center py-4 text-center">Every recurring account is clear to bill.</EmptyFeedback>;
-  else body = <ActionFeedback error onRetry={onRetry}>At-risk accounts couldn't be loaded — refresh to retry.</ActionFeedback>;
+const draftDay = (draft) => (draft.scheduled_date ? formatDateOnly(draft.scheduled_date) : formatETDate(draft.completed_at));
 
+function DraftsTab({ read, drafts, query, days, onDays }) {
   return (
-    <Card className="mt-6">
-      <CardHeader>
-        <CardTitle>At-risk MRR</CardTitle>
-        <p className="text-ui-caption text-ink-secondary mt-1">
-          Recurring accounts whose next monthly charge isn't expected to land. Same definition as the dashboard's MRR tile and its "MRR at risk" action item{atRiskMrr ? ` — ${formatMoney(atRiskMrr.atRisk)} across ${atRiskMrr.count} account${atRiskMrr.count === 1 ? "" : "s"}` : ""}.
-        </p>
-      </CardHeader>
-      <CardBody>{body}</CardBody>
-    </Card>
+    <>
+      <MoneySectionCard title="Unsent drafts" right={read.current && `${countLabel(drafts.length, "draft")} · ${formatMoney(sumOf(drafts, "total"))}`}>
+        <SectionRead read={read} name="Unsent drafts">
+          {drafts.map((draft) => (
+            <RowLink
+              key={draft.invoice_id}
+              to={`/admin/invoices?invoice=${encodeURIComponent(draft.invoice_id)}`}
+              title={personName(draft.first_name, draft.last_name) || "—"}
+              lines={(
+                <>
+                  <div className="money-subline u-nums">{draft.invoice_number} · {draftDay(draft)} · {draft.service_type || "—"}</div>
+                  {draft.visit_marked_free && <div className="text-ui-caption text-alert-fg mt-1">{MARKED_FREE_NOTE}</div>}
+                </>
+              )}
+              amount={formatMoney(draft.total)}
+            />
+          ))}
+          {!drafts.length && <EmptyRow read={read}>{query ? `No match in the last ${days} days.` : "No unsent drafts older than 24 hours."}</EmptyRow>}
+        </SectionRead>
+      </MoneySectionCard>
+      <WindowButton what="drafts" days={days} onDays={onDays} />
+    </>
   );
+}
+
+// Stored invoice status in words. It stays "sent" or "viewed" after the due date
+// passes, so a late bill also says how late it is, by the server's count.
+const BALANCE_STATUS_LABELS = { sent: "Sent", viewed: "Viewed", overdue: "Overdue" };
+function balanceTags(balance) {
+  const late = balance.days_past_due > 0;
+  return [
+    late && `${countLabel(balance.days_past_due, "day")} late`,
+    !(late && balance.status === "overdue") && (BALANCE_STATUS_LABELS[balance.status] || balance.status),
+  ].filter(Boolean);
+}
+
+function UnpaidTab({ read, balances, query }) {
+  const totals = read.current ? { ...read.data.aging, overdue: read.data.total_overdue } : {};
+  return (
+    <MoneySectionCard title="Unpaid invoices" right={read.current && `${countLabel(balances.length, "invoice")} · ${formatMoney(sumOf(balances, "amount"))}`}>
+      <SectionRead read={read} name="Unpaid invoices">
+        {/* Totals of every unpaid invoice, so a search (which narrows the rows) hides them. */}
+        {!query && [
+          ["Current", totals.current],
+          ["1–30 days", totals.days_30],
+          ["31–60 days", totals.days_60],
+          ["61 days or more", totals.days_90_plus, totals.days_90_plus > 0],
+          ["Overdue total", totals.overdue, totals.overdue > 0],
+        ].map(([label, amount, alert]) => (
+          <div key={label} className="money-row">
+            <span className="money-subline">{label}</span>
+            <strong className={cn("money-row-value", alert && "text-alert-fg")}>{amount == null ? "—" : formatMoney(amount)}</strong>
+          </div>
+        ))}
+        {balances.map((balance) => (
+          <RowLink
+            key={balance.invoice_id}
+            to={`/admin/invoices?invoice=${encodeURIComponent(balance.invoice_id)}`}
+            title={balance.customer}
+            lines={<div className="money-subline u-nums">{balance.invoice_number} · Due {formatDateOnly(balance.due_date)}</div>}
+            tags={balanceTags(balance).map((tag) => <Badge key={tag} tone={/late$|^Overdue$/.test(tag) ? "alert" : "neutral"}>{tag}</Badge>)}
+            amount={balance.amount == null ? "—" : formatMoney(balance.amount)}
+          />
+        ))}
+        {!balances.length && <EmptyRow read={read}>{query ? "No match." : "No outstanding balances."}</EmptyRow>}
+      </SectionRead>
+    </MoneySectionCard>
+  );
+}
+
+function AtRiskTab({ read, accounts, query }) {
+  return (
+    <MoneySectionCard title="Revenue at risk" right={read.current && `${countLabel(accounts.length, "account")} · ${formatMoney(sumOf(accounts, "monthlyRate"))}/mo`}>
+      <SectionRead read={read} name="Accounts at risk">
+        {accounts.map((account) => (
+          <RowLink
+            key={account.id}
+            to={`/admin/customers?customerId=${account.id}`}
+            title={personName(account.firstName, account.lastName) || "Unnamed account"}
+            tags={account.causes.map((cause) => <Badge key={cause} tone="neutral">{AT_RISK_CAUSE_LABELS[cause] || cause}</Badge>)}
+            amount={account.monthlyRate == null ? "—" : `${formatMoney(account.monthlyRate)}/mo`}
+          />
+        ))}
+        {!accounts.length && <EmptyRow read={read}>{query ? "No match." : "No accounts at risk."}</EmptyRow>}
+      </SectionRead>
+    </MoneySectionCard>
+  );
+}
+
+// What the last action did. It stays in view, because the row that was tapped
+// can be several screens down the list.
+function ActionNotice({ notice, onClose }) {
+  return (
+    <div className="money-notice">
+      <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>
+      <div className={cn("mt-2", notice.invoiceId && "grid grid-cols-2 gap-2")}>
+        <Button variant="ghost" className="w-full" onClick={onClose}>Close</Button>
+        {notice.invoiceId && (
+          <Link
+            to={`/admin/invoices?invoice=${encodeURIComponent(notice.invoiceId)}`}
+            className={cn(buttonStyles({ variant: "primary", density: "comfortable" }), "w-full")}
+          >
+            Open draft
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const TABS = { visits: "Visits", drafts: "Drafts", unpaid: "Unpaid", "at-risk": "At risk" };
+
+// One search narrows every list at once, so a tab's count shows where the match is.
+const searchLists = (query, { leaks, drafts, aging, atRisk }) => ({
+  visits: found(query, leaks.data?.leaks, visitText),
+  review: found(query, leaks.data?.needs_review, visitText),
+  drafts: found(query, drafts.data?.drafts, draftText),
+  balances: found(query, aging.data?.top_balances, balanceText),
+  accounts: found(query, atRisk.data?.accounts, accountText),
+});
+
+// A tab has no count until its read has finished well.
+function tabSections({ leaks, drafts, aging, atRisk }, lists) {
+  const counts = {
+    visits: leaks.current && lists.visits.length + lists.review.length,
+    drafts: drafts.current && lists.drafts.length,
+    unpaid: aging.current && lists.balances.length,
+    "at-risk": atRisk.current && lists.accounts.length,
+  };
+  return Object.entries(TABS).map(([key, label]) => ({ key, label: counts[key] === false ? label : `${label} ${counts[key]}` }));
 }
 
 export default function BillingRecoveryPage() {
-  const [searchParams] = useSearchParams();
-  const feedbackEnabled = searchParams.get("feedback") === "1";
-  const tableControlsEnabled = searchParams.get("tableControls") === "1";
-  const [days, setDays] = useState(90);
-  const [data, setData] = useState(null);
-  const [aging, setAging] = useState(null);
-  const [atRiskMrr, setAtRiskMrr] = useState(null);
-  const [unsentDrafts, setUnsentDrafts] = useState(null);
-  const [draftsLoading, setDraftsLoading] = useState(true);
-  const [draftsError, setDraftsError] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [leaksLoading, setLeaksLoading] = useState(true);
-  const [agingLoading, setAgingLoading] = useState(true);
-  const [atRiskLoading, setAtRiskLoading] = useState(true);
-  const [leaksError, setLeaksError] = useState(null);
-  const [agingError, setAgingError] = useState(null);
-  const [atRiskError, setAtRiskError] = useState(null);
+  const [params, setParams] = useSearchParams();
+  const tab = Object.hasOwn(TABS, params.get("tab")) ? params.get("tab") : "visits";
+  const [search, setSearch] = useState("");
+  const query = search.trim();
+  const [scope, setScope] = useState({ days: RECENT_DAYS });
+  const leaks = useRecoveryRead(() => adminFetch(`/admin/billing-recovery/leaks?days=${scope.days}`), scope);
+  const drafts = useRecoveryRead(() => adminFetch(`/admin/billing-recovery/unsent-drafts?days=${scope.days}`), scope);
+  const aging = useRecoveryRead(() => adminFetch(`/admin/billing-recovery/aging`));
+  const atRisk = useRecoveryRead(() => adminFetch(`/admin/billing-recovery/at-risk-mrr`));
   const [busyId, setBusyId] = useState(null);
   const busyRef = useRef(false);
-  const [actionError, setActionError] = useState(null);
-  const [actionNotice, setActionNotice] = useState(null);
-  const [freeError, setFreeError] = useState(null);
-  const [freeFor, setFreeFor] = useState(null); // visit pending "mark free"
-  const [freeReason, setFreeReason] = useState(FREE_REASONS[0]);
-  const [freeNote, setFreeNote] = useState("");
-  const [elsewhereFor, setElsewhereFor] = useState(null); // visit pending "billed elsewhere"
-  const [elsewhereInvoice, setElsewhereInvoice] = useState("");
-  const [elsewhereNote, setElsewhereNote] = useState("");
-  const [elsewhereError, setElsewhereError] = useState(null);
-  const readScopeRef = useRef({ days, feedbackEnabled, version: 0 });
-  const priorScope = readScopeRef.current;
-  if (priorScope.days !== days || priorScope.feedbackEnabled !== feedbackEnabled) {
-    readScopeRef.current = { days, feedbackEnabled, version: priorScope.version + 1 };
-  }
-  const readRequestsRef = useRef({ legacy: 0, leaks: 0, aging: 0, atRisk: 0, drafts: 0 });
-  const isCurrentRead = useCallback((source, requestId, scopeVersion) => (
-    readRequestsRef.current[source] === requestId && readScopeRef.current.version === scopeVersion
-  ), []);
+  const [actionNotice, setActionNotice] = useState(null); // { text, invoiceId?, error? }
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const [freeFor, setFreeFor] = useState(null); // visit in the "mark free" popup
+  const [elsewhereFor, setElsewhereFor] = useState(null); // visit in the "billed elsewhere" popup
 
-  const loadLegacy = useCallback(async () => {
-    const scope = readScopeRef.current;
-    if (scope.feedbackEnabled) return;
-    const requestId = ++readRequestsRef.current.legacy;
-    setActionError(null);
-    setLoading(true);
-    setError(null);
-    try {
-      const [leaks, ar, riskMrr] = await Promise.all([
-        adminFetch(`/admin/billing-recovery/leaks?days=${scope.days}`),
-        adminFetch(`/admin/billing-recovery/aging`),
-        adminFetch(`/admin/billing-recovery/at-risk-mrr`).catch(() => null),
-      ]);
-      if (!isCurrentRead("legacy", requestId, scope.version)) return;
-      setData(leaks);
-      setAging(ar);
-      setAtRiskMrr(riskMrr);
-    } catch (e) {
-      if (!isCurrentRead("legacy", requestId, scope.version)) return;
-      setError(e.message || "Failed to load");
-    } finally {
-      if (isCurrentRead("legacy", requestId, scope.version)) setLoading(false);
-    }
-  }, [isCurrentRead]);
+  const refreshAll = useCallback(
+    () => Promise.all([leaks.load(), drafts.load(), aging.load(), atRisk.load()]),
+    [leaks.load, drafts.load, aging.load, atRisk.load],
+  );
 
-  const loadLeaks = useCallback(async () => {
-    const scope = readScopeRef.current;
-    if (!scope.feedbackEnabled) return;
-    const requestId = ++readRequestsRef.current.leaks;
-    setLeaksLoading(true);
-    setLeaksError(null);
-    setData(null);
-    try {
-      const result = await adminFetch(`/admin/billing-recovery/leaks?days=${scope.days}`);
-      if (isCurrentRead("leaks", requestId, scope.version)) setData(result);
-    } catch (e) {
-      if (isCurrentRead("leaks", requestId, scope.version)) setLeaksError(e.message || "Failed to load uninvoiced visits");
-    } finally {
-      if (isCurrentRead("leaks", requestId, scope.version)) setLeaksLoading(false);
-    }
-  }, [isCurrentRead]);
-
-  const loadAging = useCallback(async () => {
-    const scope = readScopeRef.current;
-    if (!scope.feedbackEnabled) return;
-    const requestId = ++readRequestsRef.current.aging;
-    setAgingLoading(true);
-    setAgingError(null);
-    setAging(null);
-    try {
-      const result = await adminFetch(`/admin/billing-recovery/aging`);
-      if (isCurrentRead("aging", requestId, scope.version)) setAging(result);
-    } catch (e) {
-      if (isCurrentRead("aging", requestId, scope.version)) setAgingError(e.message || "Failed to load AR aging");
-    } finally {
-      if (isCurrentRead("aging", requestId, scope.version)) setAgingLoading(false);
-    }
-  }, [isCurrentRead]);
-
-  const loadAtRisk = useCallback(async () => {
-    const scope = readScopeRef.current;
-    if (!scope.feedbackEnabled) return;
-    const requestId = ++readRequestsRef.current.atRisk;
-    setAtRiskLoading(true);
-    setAtRiskError(null);
-    setAtRiskMrr(null);
-    try {
-      const result = await adminFetch(`/admin/billing-recovery/at-risk-mrr`);
-      if (isCurrentRead("atRisk", requestId, scope.version)) setAtRiskMrr(result);
-    } catch (e) {
-      if (isCurrentRead("atRisk", requestId, scope.version)) setAtRiskError(e.message || "Failed to load at-risk MRR accounts");
-    } finally {
-      if (isCurrentRead("atRisk", requestId, scope.version)) setAtRiskLoading(false);
-    }
-  }, [isCurrentRead]);
-
-  // Read-only and independent of the visit queues in both modes, so a failed
-  // draft read never blanks the leak list.
-  const loadDrafts = useCallback(async () => {
-    const scope = readScopeRef.current;
-    const requestId = ++readRequestsRef.current.drafts;
-    setDraftsLoading(true);
-    setDraftsError(null);
-    setUnsentDrafts(null);
-    try {
-      const result = await adminFetch(`/admin/billing-recovery/unsent-drafts?days=${scope.days}`);
-      if (isCurrentRead("drafts", requestId, scope.version)) setUnsentDrafts(result);
-    } catch (e) {
-      if (isCurrentRead("drafts", requestId, scope.version)) setDraftsError(e.message || "Failed to load unsent draft invoices");
-    } finally {
-      if (isCurrentRead("drafts", requestId, scope.version)) setDraftsLoading(false);
-    }
-  }, [isCurrentRead]);
-
-  const refreshAll = useCallback(async () => {
-    if (!readScopeRef.current.feedbackEnabled) {
-      await Promise.all([loadLegacy(), loadDrafts()]);
-      return;
-    }
-    await Promise.all([loadLeaks(), loadAging(), loadAtRisk(), loadDrafts()]);
-  }, [loadAging, loadAtRisk, loadDrafts, loadLeaks, loadLegacy]);
-
-  useEffect(() => { void loadDrafts(); }, [days, feedbackEnabled, loadDrafts]);
-
-  useEffect(() => {
-    if (feedbackEnabled) {
-      void loadLeaks();
-      void loadAging();
-      void loadAtRisk();
-    } else {
-      void loadLegacy();
-    }
-  }, [days, feedbackEnabled, loadAging, loadAtRisk, loadLeaks, loadLegacy]);
-
-  const bill = useCallback(async (visit, { confirm } = {}) => {
+  // A write the server turned away for an expired session or a rate limit never
+  // reached the route, so the shared helper may send it again.
+  const bill = useCallback(async (visit) => {
     if (busyRef.current) return;
-    const confirmMsg = visit.billing_mode === "per_application"
-      ? `${visit.customer} is billed per application (${formatMoney(visit.price)}/visit, auto-charged at completion). `
-        + `Confirm completion billing really did miss this visit before invoicing it. Continue?`
-      : `${visit.customer} has a monthly rate (${formatMoney(visit.monthly_rate)}). `
-        + `Confirm they are NOT billed on a recurring cadence before invoicing this visit. Continue?`;
-    if (confirm && !window.confirm(confirmMsg)) return;
     busyRef.current = true;
     setBusyId(visit.scheduled_service_id);
-    setActionError(null);
     setActionNotice(null);
     try {
-      await adminFetch(`/admin/billing-recovery/${visit.scheduled_service_id}/bill`, { method: "POST", body: "{}" });
-      if (readScopeRef.current.feedbackEnabled) setActionNotice("Draft invoice created. Review and send it from Invoices.");
+      const result = await adminFetch(`/admin/billing-recovery/${visit.scheduled_service_id}/bill`, { method: "POST", body: "{}" });
+      setActionNotice({ text: "Draft invoice created. Review and send it from Invoices.", invoiceId: result?.invoice?.id });
       await refreshAll();
     } catch (e) {
-      setActionError(e.message || "Could not create invoice");
+      setActionNotice({ text: `${visit.customer}: ${e.message || "Could not create invoice"}`, error: true });
     } finally {
       busyRef.current = false;
       setBusyId(null);
     }
   }, [refreshAll]);
 
-  const submitFree = useCallback(async () => {
-    if (!freeFor || busyRef.current) return;
-    busyRef.current = true;
-    setFreeError(null);
-    setActionNotice(null);
-    const reason = freeReason === "Other (see note)" ? (freeNote.trim() || "Other") : `${freeReason}${freeNote.trim() ? ` — ${freeNote.trim()}` : ""}`;
-    setBusyId(freeFor.scheduled_service_id);
-    try {
-      await adminFetch(`/admin/billing-recovery/${freeFor.scheduled_service_id}/dismiss`, {
-        method: "POST", body: JSON.stringify({ reason }),
-      });
-      setFreeFor(null);
-      setFreeNote("");
-      setFreeReason(FREE_REASONS[0]);
-      if (readScopeRef.current.feedbackEnabled) setActionNotice("Visit marked intentionally free. No invoice was created.");
-      await refreshAll();
-    } catch (e) {
-      setFreeError(e.message || "Could not record disposition");
-    } finally {
-      busyRef.current = false;
-      setBusyId(null);
-    }
-  }, [freeFor, freeReason, freeNote, refreshAll]);
+  // A popup awaits its save: a refused one throws, and the popup shows why.
+  const submitFree = useCallback(async (reason) => {
+    await adminFetch(`/admin/billing-recovery/${freeFor.scheduled_service_id}/dismiss`, {
+      method: "POST", body: JSON.stringify({ reason }),
+    });
+    setFreeFor(null);
+    setActionNotice({ text: "Visit marked intentionally free. No invoice was created." });
+    await refreshAll();
+  }, [freeFor, refreshAll]);
 
-  const submitElsewhere = useCallback(async () => {
-    if (!elsewhereFor || busyRef.current) return;
-    const invoiceNumber = elsewhereInvoice.trim();
-    if (!invoiceNumber) { setElsewhereError("Enter the invoice number that bills this visit."); return; }
-    busyRef.current = true;
-    setElsewhereError(null);
-    setActionNotice(null);
-    setBusyId(elsewhereFor.scheduled_service_id);
-    try {
-      await adminFetch(`/admin/billing-recovery/${elsewhereFor.scheduled_service_id}/billed-elsewhere`, {
-        method: "POST", body: JSON.stringify({ invoiceNumber, note: elsewhereNote.trim() || null }),
-      });
-      setElsewhereFor(null);
-      setElsewhereInvoice("");
-      setElsewhereNote("");
-      if (readScopeRef.current.feedbackEnabled) setActionNotice("Covering invoice recorded. The visit was removed from recovery.");
-      await refreshAll();
-    } catch (e) {
-      setElsewhereError(e.message || "Could not record the covering invoice");
-    } finally {
-      busyRef.current = false;
-      setBusyId(null);
-    }
-  }, [elsewhereFor, elsewhereInvoice, elsewhereNote, refreshAll]);
+  const submitElsewhere = useCallback(async (invoiceNumber, elsewhereNote) => {
+    await adminFetch(`/admin/billing-recovery/${elsewhereFor.scheduled_service_id}/billed-elsewhere`, {
+      method: "POST", body: JSON.stringify({ invoiceNumber, note: elsewhereNote.trim() || null }),
+    });
+    setElsewhereFor(null);
+    setActionNotice({ text: "Covering invoice recorded. The visit was removed from recovery." });
+    await refreshAll();
+  }, [elsewhereFor, refreshAll]);
 
-  const summary = feedbackEnabled || (!loading && !error) ? data?.summary : null;
-  const visibleAging = feedbackEnabled || (!loading && !error) ? aging : null;
-  const showFree = (visit) => {
-    setActionError(null);
-    setActionNotice(null);
-    setFreeFor(visit);
-    setFreeReason(FREE_REASONS[0]);
-    setFreeNote("");
-    setFreeError(null);
+  const showFree = (visit) => { setActionNotice(null); setFreeFor(visit); };
+  const showElsewhere = (visit) => { setActionNotice(null); setElsewhereFor(visit); };
+  const reviewThenBill = async (visit) => {
+    if (await confirm(draftQuestion(visit), { title: "Create a draft invoice?", confirmLabel: "Create draft" })) await bill(visit);
   };
-  const closeFree = () => { if (!busyRef.current) setFreeFor(null); };
-  const showElsewhere = (visit) => {
-    setActionError(null);
-    setActionNotice(null);
-    setElsewhereFor(visit);
-    // A visit an unpaid prepay bill covers opens with that bill's number filled in.
-    setElsewhereInvoice(visit.prepay_invoice_number || "");
-    setElsewhereNote("");
-    setElsewhereError(null);
-  };
-  const closeElsewhere = () => { if (!busyRef.current) setElsewhereFor(null); };
+
+  const showDays = (days) => { setActionNotice((notice) => (notice?.error ? null : notice)); setScope({ days }); };
+  const reads = { leaks, drafts, aging, atRisk };
+  const lists = searchLists(query, reads);
 
   return (
-    <UiSurface density="comfortable" className="max-w-[1300px] mx-auto">
-      <AdminCommandHeader title="Billing recovery" icon={Banknote} variant="workspace" />
-      <div className="flex flex-col sm:flex-row items-start justify-between gap-4 mb-5">
-        <div>
-          <p className="text-ui-body text-ink-secondary">
-            Completed visits that were never invoiced, plus aging receivables. Monthly-autopay visits are excluded — they bill separately; per-application visits surface under Needs review.
-          </p>
-        </div>
-        <Field label="Visit window" className="w-full sm:w-48 shrink-0">
-        <Select value={days} onChange={(e) => setDays(Number(e.target.value))}>
-          <option value={30}>Last 30 days</option>
-          <option value={60}>Last 60 days</option>
-          <option value={90}>Last 90 days</option>
-          <option value={365}>Last 365 days</option>
-        </Select>
-        </Field>
-      </div>
+    <UiSurface density="comfortable" className="money-page max-w-[1300px] mx-auto pb-20 md:pb-0">
+      <MoneyHeader title="Recovery" icon={Banknote} />
+      <MoneySectionNav label="Recovery section" activeKey={tab}
+        sections={tabSections(reads, lists)}
+        onChange={(key) => setParams(key === "visits" ? {} : { tab: key }, { replace: true })} />
+      <SearchInput className="money-search" value={search} onChange={(event) => setSearch(event.target.value)} />
 
-      {!feedbackEnabled && error && (
-        <ActionFeedback error onRetry={loadLegacy} className="mb-5">{error}</ActionFeedback>
+      {actionNotice && <ActionNotice notice={actionNotice} onClose={() => setActionNotice(null)} />}
+
+      {tab === "visits" && (
+        <VisitsTab read={leaks} visits={lists.visits} review={lists.review} query={query} days={scope.days} onDays={showDays}
+          busyId={busyId} onBill={bill} onReview={reviewThenBill} onFree={showFree} onElsewhere={showElsewhere} />
       )}
-      {actionError && <ActionFeedback error className="mb-5">{actionError}</ActionFeedback>}
-      {feedbackEnabled && actionNotice && <ActionFeedback className="mb-5">{actionNotice}</ActionFeedback>}
+      {tab === "drafts" && <DraftsTab read={drafts} drafts={lists.drafts} query={query} days={scope.days} onDays={showDays} />}
+      {tab === "unpaid" && <UnpaidTab read={aging} balances={lists.balances} query={query} />}
+      {tab === "at-risk" && <AtRiskTab read={atRisk} accounts={lists.accounts} query={query} />}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
-        <StatCard label="Uninvoiced (leak)" value={summary?.leak_dollars} sub={`${summary?.leak_visits ?? "—"} visits · ${summary?.leak_customers ?? "—"} customers`} />
-        <StatCard label="Needs review" value={summary?.review_dollars} sub={`${summary?.review_visits ?? "—"} recurring visits`} />
-        <StatCard label="AR outstanding" value={visibleAging?.total_outstanding} sub={`${visibleAging?.invoice_count ?? "—"} invoices`} />
-        <StatCard label="AR overdue" value={visibleAging?.total_overdue} alert={visibleAging?.total_overdue > 0} />
-      </div>
-
-      {!feedbackEnabled && loading ? (
-        <div role="status" className="text-ui-body text-ink-secondary min-h-[240px] py-10 text-center">Loading…</div>
-      ) : !feedbackEnabled && error ? null : (
-        <>
-          <VisitQueues feedbackEnabled={feedbackEnabled} loading={leaksLoading} error={leaksError}
-            controlsEnabled={tableControlsEnabled} onRetry={loadLeaks} data={data}
-            busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor}
-            onBill={bill} onFree={showFree} onElsewhere={showElsewhere} />
-          <UnsentDraftsSection feedbackEnabled={feedbackEnabled} loading={draftsLoading} error={draftsError}
-            onRetry={loadDrafts} unsentDrafts={unsentDrafts} />
-          <AgingSection feedbackEnabled={feedbackEnabled} loading={agingLoading} error={agingError}
-            onRetry={loadAging} aging={aging} />
-          <AtRiskSection feedbackEnabled={feedbackEnabled} loading={atRiskLoading} error={atRiskError}
-            onRetry={feedbackEnabled ? loadAtRisk : loadLegacy} atRiskMrr={atRiskMrr} />
-        </>
-      )}
-
-      <Dialog open={!!freeFor} onClose={closeFree} size="sm">
-        <DialogHeader><DialogTitle>Mark visit as intentionally free</DialogTitle></DialogHeader>
-        <DialogBody>
-          <p className="text-ui-body text-zinc-600 mb-3">
-            {freeFor?.customer} · {freeFor?.service_type} · {formatMoney(freeFor?.price)}. This records the visit as no-cost — no invoice is created.
-          </p>
-          <fieldset disabled={!!busyId} className="min-w-0 m-0 p-0 border-0 space-y-3">
-          <Field label="Reason">
-          <Select value={freeReason} onChange={(e) => setFreeReason(e.target.value)}>
-            {FREE_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
-          </Select>
-          </Field>
-          <Field label="Optional note">
-            <Textarea value={freeNote} onChange={(e) => setFreeNote(e.target.value)} placeholder="Optional note" rows={2} />
-          </Field>
-          </fieldset>
-          {freeError && <ActionFeedback error className="mt-3">{freeError}</ActionFeedback>}
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" disabled={!!busyId} onClick={closeFree}>Cancel</Button>
-          <Button variant="primary" loading={!!busyId} onClick={submitFree}>Mark free</Button>
-        </DialogFooter>
-      </Dialog>
-      <Dialog open={!!elsewhereFor} onClose={closeElsewhere} size="sm">
-        <DialogHeader><DialogTitle>Billed on another invoice</DialogTitle></DialogHeader>
-        <DialogBody>
-          <p className="text-ui-body text-zinc-600 mb-3">
-            {elsewhereFor?.customer} · {elsewhereFor?.service_type} · {formatMoney(elsewhereFor?.price)}. Name the invoice that already bills this visit. The visit leaves this list and keeps its revenue. If that invoice is voided later, the visit comes back here. For a duplicate row or a visit that never happened, use Mark free instead.
-          </p>
-          <fieldset disabled={!!busyId} className="min-w-0 m-0 p-0 border-0 space-y-3">
-          <Field label="Invoice number">
-            <Input value={elsewhereInvoice} onChange={(e) => setElsewhereInvoice(e.target.value)} placeholder="WPC-2026-0000" autoComplete="off" />
-          </Field>
-          <Field label="Optional note">
-            <Textarea value={elsewhereNote} onChange={(e) => setElsewhereNote(e.target.value)} placeholder="Optional note" rows={2} />
-          </Field>
-          </fieldset>
-          {elsewhereError && <ActionFeedback error className="mt-3">{elsewhereError}</ActionFeedback>}
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" disabled={!!busyId} onClick={closeElsewhere}>Cancel</Button>
-          <Button variant="primary" loading={!!busyId} onClick={submitElsewhere}>Save</Button>
-        </DialogFooter>
-      </Dialog>
+      {confirmDialog}
+      {freeFor && <MarkFreeDialog visit={freeFor} onSave={submitFree} onClose={() => setFreeFor(null)} />}
+      {elsewhereFor && <BilledElsewhereDialog visit={elsewhereFor} onSave={submitElsewhere} onClose={() => setElsewhereFor(null)} />}
     </UiSurface>
   );
 }

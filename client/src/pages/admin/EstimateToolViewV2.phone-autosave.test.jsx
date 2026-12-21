@@ -2,11 +2,12 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EstimateToolViewV2 from './EstimateToolViewV2';
 import { QUOTE_DRAFT_KEY_PREFIX, saveQuoteDraft } from '../../lib/quoteDraftAutosave';
 import { clearStaffDeviceData } from '../../lib/adminAuth';
+import { saveOfflineQuoteNote } from '../../lib/adminOfflineCore';
 
 vi.mock('../../components/admin/EstimateSendDialog', () => ({
   useEstimateSend: () => vi.fn(),
@@ -21,14 +22,12 @@ const json = (data, status = 200) => Promise.resolve({
 });
 
 let fetcher;
-let confirmSpy;
 let lookupHandler;
 
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('waves_admin_token', 'test-token');
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'adam-1', role: 'admin' }));
-  confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
   lookupHandler = () => json({
     enriched: {
       homeSqFt: 2100,
@@ -151,15 +150,13 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
       expect(screen.getByPlaceholderText('2000')).toHaveValue(2100);
     });
 
-    confirmSpy.mockReturnValueOnce(false);
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Cancel' })); });
     expect(screen.getByLabelText('Service address')).toHaveValue('123 Palm Ave, Bradenton, FL 34203');
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).not.toBeNull();
 
-    confirmSpy.mockClear();
-    confirmSpy.mockReturnValueOnce(true);
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Discard changes' })); });
     expect(screen.getByLabelText('Service address')).toHaveValue('');
     expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).not.toBeChecked();
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).toBeNull();
@@ -244,6 +241,56 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
       expect.objectContaining({ method: 'PUT' }),
     ));
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).toContain('888 Saved Draft Ct');
+  });
+
+  it('keeps an older unsent quote when the next estimate starts, and brings it back when the edit is left', async () => {
+    saveQuoteDraft('adam-1', { customerName: 'Older Unsent', svcLawn: true });
+    const slot = () => localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`);
+    const open = async () => {
+      const view = render(<MemoryRouter><EstimateToolViewV2 editEstimateId="existing-est-1" /></MemoryRouter>);
+      await screen.findByDisplayValue('Existing Contact');
+      return view;
+    };
+
+    const first = await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Next estimate (keep services)' }));
+    expect(screen.getByLabelText('Customer name')).toHaveValue('');
+    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Lawn Care', exact: true })).not.toBeChecked();
+    first.unmount();
+    expect(slot()).toContain('Older Unsent');
+
+    const second = await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Exit edit mode' }));
+    expect(await screen.findByText('Restored unsent quote draft from this device.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Customer name')).toHaveValue('Older Unsent');
+    second.unmount();
+    expect(slot()).toContain('Older Unsent');
+  });
+
+  it('asks before an offline note replaces unsaved work, then looks its address up once', async () => {
+    saveOfflineQuoteNote('adam-1', {
+      customerName: 'Sam Neighbor', address: '220 Oak Rd, Bradenton, FL 34203', serviceFlags: ['svcPest'], notes: 'Gate on left side',
+    });
+    const lookups = () => fetcher.mock.calls.filter(([url]) => String(url).endsWith('/property-lookup'));
+    const view = render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText('Customer name'), { target: { value: 'Typed First' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load into quote' }));
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Cancel' })); });
+    expect(screen.getByLabelText('Customer name')).toHaveValue('Typed First');
+    expect(lookups()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load into quote' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Discard changes' }));
+    await waitFor(() => expect(screen.getByPlaceholderText('2000')).toHaveValue(2100));
+    expect(screen.getByLabelText('Customer name')).toHaveValue('Sam Neighbor');
+    expect(screen.getByLabelText('Customer-visible notes')).toHaveValue('Gate on left side');
+    expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).toBeChecked();
+    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
+    expect(lookups()).toHaveLength(1);
+    view.unmount();
+    expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`) || '').not.toContain('Typed First');
   });
 
   it('clears prior property occupancy scope before auto-running GIS lookup on a new Places pick', async () => {

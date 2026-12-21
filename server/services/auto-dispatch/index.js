@@ -1166,9 +1166,13 @@ async function recheckMoveLimit(pm, run) {
   return moveLimitGate(pm.service, pm.ctx, run, counts, recent);
 }
 
+function actionableSourceConflict(current) {
+  return current?.conflict && current.conflict.alertOnly !== true ? current.conflict : null;
+}
+
 function groupPreviewConfig(evalResult, config, prefs, lockBoundary) {
   return {
-    ...config, prefs, lockBoundary, sourceConflict: (evalResult.current && evalResult.current.conflict) || null,
+    ...config, prefs, lockBoundary, sourceConflict: actionableSourceConflict(evalResult.current),
   };
 }
 
@@ -1761,8 +1765,9 @@ async function applyPlannedMove(pm, run, attempt) {
     ...config, remainingChanges: config.maxChangesPerRun - totals.changed, prefs: pm.prefs, lockBoundary,
     sourceCoVisitCheck: true,
     // The conflict that lifted the bar for this move; the move guard re-reads
-    // it on the move transaction and refuses when it is gone.
-    sourceConflict: (fresh.current && fresh.current.conflict) || null,
+    // it on the move transaction and refuses when it is gone. Alert-only
+    // overlaps never bypass ordinary move guards.
+    sourceConflict: actionableSourceConflict(fresh.current),
     // The start points this move (and any SLOT_TAKEN fallback) was scored from:
     // the run's cache. The move guard refuses when a Team-tab edit changed one.
     startPointFor: (technicianId) => require('./candidate-slots')._internals.scoredStartPoint(pm.ctx, technicianId),

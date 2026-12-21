@@ -135,9 +135,11 @@ async function getOpenHoursBoard({ conn = db, now = new Date() } = {}) {
     byBlock: listed.map(() => []),
     counts: { expiredQuotesChecked: 0, expiredQuotesFitted: 0, lapsedChecked: 0, lapsedFitted: 0 },
   };
+  let winbackFailed = false;
   try {
     winback = await matchWinbackToBlocks(conn, listed, now);
   } catch (err) {
+    winbackFailed = true;
     logger.warn(`[open-hours-board] winback match skipped (${err.message})`);
   }
 
@@ -168,6 +170,7 @@ async function getOpenHoursBoard({ conn = db, now = new Date() } = {}) {
     slots: sum.slots,
     blockCount: sum.blocks.length,
     fillError: fill?.error || null,
+    winbackFailed,
     summary: fill && !fill.error ? {
       estimatesChecked: fill.checked,
       estimatesFitted: fill.fitted,

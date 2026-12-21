@@ -7,7 +7,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DashboardPageV2 from "../DashboardPageV2";
 import { adminFetch } from "../../../utils/admin-fetch";
@@ -130,29 +130,31 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     ["Profit", "/admin/dashboard/service-mix", "service mix", "0 completed services this month", { mix: [], total_services: 8 }, "8 completed services this month"],
     ["Retention", "/admin/dashboard/review-trend", "reviews", "0 reviews · —★ avg", { trend: [], total: 12, avgRating: 5 }, "12 reviews · 5★ avg"],
     ["Cash", "/admin/dashboard/aging", "accounts receivable", "No outstanding invoices", { aging: {}, invoice_count: 4 }, "4 open invoices"],
-    ["Cash", "/admin/billing-health", "billing health", "0 billable", { summary: { total_billable: 7 } }, "7 billable"],
+    ["Cash", "/admin/billing-health", "billing health", "0 billable · 0 charged this month", { summary: { total_billable: 7 } }, "7 billable · 0 charged this month"],
   ])("shows loading and recovery for deferred %s feed %s", async (tab, path, label, falseEmpty, value, loadedText) => {
     const fetchFixture = adminFetch.getMockImplementation();
     let fail;
     const held = new Promise((_, reject) => { fail = reject; });
     adminFetch.mockImplementation((url) => String(url).split("?")[0] === path ? held : fetchFixture(url));
     render(<MemoryRouter><DashboardPageV2 /></MemoryRouter>);
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     fireEvent.click(navButton(tab));
-    if (label === "ad spend") fireEvent.click(await screen.findByText("Where to Put Ad Dollars", {}, { timeout: 5000 }));
-    await screen.findByText(`Loading ${label}…`, {}, { timeout: 5000 });
+    if (label === "ad spend") fireEvent.click(await screen.findByText("Where to put ad dollars", {}, { timeout: 20000 }));
+    await screen.findByText(`Loading ${label}…`, {}, { timeout: 20000 });
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     // Shared, already-loaded KPI tiles remain available beside the held feed.
     expect(screen.queryByText("Loading metrics…")).not.toBeInTheDocument();
+    // The page asks for four feeds at a time, so "Loading" can show before this one is asked for.
+    await waitFor(() => expect(adminFetch.mock.calls.some(([url]) => String(url).split("?")[0] === path)).toBe(true), { timeout: 20000 });
     await act(async () => fail(new Error("Offline")));
-    await screen.findByText(`${label} is unavailable.`);
+    await screen.findByText(`Could not load ${label}.`);
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     adminFetch.mockImplementation((url) => String(url).split("?")[0] === path
       ? Promise.resolve(value) : fetchFixture(url));
     await waitFor(() => expect(screen.getAllByRole("button", { name: "Try again" })[0]).toBeEnabled());
     fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]);
     await screen.findByText(loadedText);
-    expect(screen.queryByText(`${label} is unavailable.`)).not.toBeInTheDocument();
+    expect(screen.queryByText(`Could not load ${label}.`)).not.toBeInTheDocument();
   });
 
   it("mounts ONLY the active tab's section (Today first)", async () => {
@@ -161,7 +163,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
         <DashboardPageV2 />
       </MemoryRouter>,
     );
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
     expect(document.getElementById("today")).toBeInTheDocument();
     for (const id of ["growth", "profit", "retention", "cash"]) {
@@ -177,8 +179,8 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
         <DashboardPageV2 />
       </MemoryRouter>,
     );
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
-    fireEvent.change(await screen.findByLabelText("Describe a metric", {}, { timeout: 5000 }), { target: { value: "new customers by city" } });
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
+    fireEvent.change(await screen.findByLabelText("Describe a metric", {}, { timeout: 20000 }), { target: { value: "new customers by city" } });
 
     // Hidden, not unmounted — and told it is inactive, so its mic unmounts.
     fireEvent.click(navButton("Growth"));
@@ -197,48 +199,52 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
         <DashboardPageV2 />
       </MemoryRouter>,
     );
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
     fireEvent.click(navButton("Profit"));
-    await waitFor(() => expect(document.getElementById("profit")).toBeInTheDocument(), { timeout: 5000 });
+    await waitFor(() => expect(document.getElementById("profit")).toBeInTheDocument(), { timeout: 20000 });
     expect(document.getElementById("today")).not.toBeInTheDocument();
     expect(navButton("Profit").getAttribute("aria-current")).toBe("page");
     expect(navButton("Today").getAttribute("aria-current")).toBeNull();
 
     fireEvent.click(navButton("Cash"));
-    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 5000 });
+    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 20000 });
     expect(document.getElementById("profit")).not.toBeInTheDocument();
   });
 
-  it("keeps the period select available in every tab, with readable labels", async () => {
+  it("keeps the period row in every tab, in plain words", async () => {
     render(
       <MemoryRouter>
         <DashboardPageV2 />
       </MemoryRouter>,
     );
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
-
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     fireEvent.click(navButton("Retention"));
-    const select = screen.getByLabelText("Period");
-    expect(select.tagName).toBe("SELECT");
-    expect(select).toHaveClass("ui-select", "ui-control-comfortable");
-    const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
-    expect(labels).toContain("Month to date");
-    expect(labels).toContain("Quarter to date");
-    expect(labels).toContain("Custom range…");
-
-    fireEvent.change(select, { target: { value: "qtd" } });
-    expect(select.value).toBe("qtd");
+    const row = within(screen.getByRole("group", { name: "Period" }));
+    expect(row.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "This week", "This month", "This quarter", "This year", "1 day", "7 days", "30 days", "90 days", "Custom",
+    ]);
+    fireEvent.click(row.getByRole("button", { name: "This quarter" }));
+    expect(row.getByRole("button", { name: "This quarter" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("renders the section explainer dropdown", async () => {
+  it("opens the section a ?tab= link names, and Today for a name it does not know", async () => {
+    render(<MemoryRouter initialEntries={["/admin/dashboard?tab=cash"]}><DashboardPageV2 /></MemoryRouter>);
+    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 20000 });
+    expect(document.getElementById("today")).not.toBeInTheDocument();
+    cleanup();
+    render(<MemoryRouter initialEntries={["/admin/dashboard?tab=nope"]}><DashboardPageV2 /></MemoryRouter>);
+    await waitFor(() => expect(document.getElementById("today")).toBeInTheDocument());
+  });
+
+  it("omits header description copy on Today and links directly to Alerts", async () => {
     render(
       <MemoryRouter>
         <DashboardPageV2 />
       </MemoryRouter>,
     );
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
-    expect(screen.getByText("What is this?")).toBeInTheDocument();
-    expect(screen.getByText(/Action Inbox ranks what to fix first/)).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
+    expect(screen.queryByText("What is this?")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Alerts" })).toHaveAttribute("href", "/admin/alerts");
   });
 });

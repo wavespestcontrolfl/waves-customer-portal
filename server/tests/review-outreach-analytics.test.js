@@ -204,9 +204,9 @@ describe('admin-command-center getStaleVisits', () => {
       withinReviewWindow: v.metadata.withinReviewWindow,
       href: v.href,
     }))).toEqual([
-      { id: 'v-new', daysOverdue: 3, withinReviewWindow: true, href: '/admin/dispatch?tab=schedule&date=2026-12-12' },
-      { id: 'v-edge', daysOverdue: 7, withinReviewWindow: true, href: '/admin/dispatch?tab=schedule&date=2026-12-08' },
-      { id: 'v-old', daysOverdue: 8, withinReviewWindow: false, href: '/admin/dispatch?tab=schedule&date=2026-12-07' },
+      { id: 'v-new', daysOverdue: 3, withinReviewWindow: true, href: '/admin/dispatch?tab=schedule&date=2026-12-12&appointment=v-new' },
+      { id: 'v-edge', daysOverdue: 7, withinReviewWindow: true, href: '/admin/dispatch?tab=schedule&date=2026-12-08&appointment=v-edge' },
+      { id: 'v-old', daysOverdue: 8, withinReviewWindow: false, href: '/admin/dispatch?tab=schedule&date=2026-12-07&appointment=v-old' },
     ]);
 
     const countQuery = mockState.staleCalls[0];

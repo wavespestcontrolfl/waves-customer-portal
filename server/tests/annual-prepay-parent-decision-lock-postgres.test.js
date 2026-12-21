@@ -121,30 +121,53 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
     return withInvoice ? { termId: term.id, invoiceId: prepayInvoiceId } : term.id;
   };
 
-  // Holds the charge's session lock on `termId` for `holdMs`, then runs
-  // `write` once the lock is visibly held; returns the write's result, the
-  // order of events, and how long the write took.
+  // Requests queued on the key: ungranted advisory locks in pg_locks.
+  const gateWaiters = async (termId) => (await holder.raw(
+    "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = hashtext(?) AND objid = hashtext(?::text)",
+    ['annual-prepay-parent-decision', String(termId)],
+  )).rows[0].n;
+
+  // Every race below runs on these two signals. Fixed pauses lost the race on
+  // a busy runner, and a correct lock looked broken.
+  // 1. Starts a lock holder and resolves once its callback reports that it
+  //    holds the key. Rejects if the holder never gets it.
+  const startHolder = async (begin) => {
+    let done;
+    await new Promise((held, failed) => { done = begin(held); done.catch(failed); });
+    return { done };
+  };
+  // 2. The holder lets go only after the other side has queued on one of its
+  //    keys. Limited: if nobody comes, the hold ends and the test fails.
+  const untilContended = async (...termIds) => {
+    for (let waited = 0; waited < 4000; waited += 25) {
+      for (const termId of termIds) if (await gateWaiters(termId)) return true;
+      await sleep(25);
+    }
+    return false;
+  };
+
+  // Holds the charge's session lock on `termId` for at least `holdMs`, and
+  // until `write` has either queued on it or finished; runs `write` once the
+  // lock is visibly held; returns the write's result, the order of events,
+  // and how long the write took.
   // `sawAdvisoryWait` is the direct proof the write queued on THIS lock (an
   // ungranted advisory request on the key in pg_locks) — not merely on the
   // small test pool, which a write could also wait on.
   const raceWriteAgainstCharge = async (termId, write, { holdMs = 300 } = {}) => {
     const order = [];
     let sawAdvisoryWait = false;
-    const chargeDone = withParentDecisionLock(termId, async () => {
+    let writeSettled = false;
+    const { done: chargeDone } = await startHolder((held) => withParentDecisionLock(termId, async () => {
       order.push('charge-holds-lock');
-      for (let waited = 0; waited < holdMs; waited += 25) {
+      held();
+      for (let waited = 0; waited < holdMs || (waited < 4000 && !sawAdvisoryWait && !writeSettled); waited += 25) {
         await sleep(25);
-        const res = await holder.raw(
-          "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = hashtext(?) AND objid = hashtext(?::text)",
-          ['annual-prepay-parent-decision', String(termId)],
-        );
-        if (res.rows[0].n > 0) sawAdvisoryWait = true;
+        if (await gateWaiters(termId)) sawAdvisoryWait = true;
       }
       order.push('charge-releases');
-    });
-    await sleep(40);
+    }));
     const startedAt = Date.now();
-    const result = await write().then((value) => { order.push('write-runs'); return value; });
+    const result = await write().then((value) => { order.push('write-runs'); return value; }).finally(() => { writeSettled = true; });
     const elapsed = Date.now() - startedAt;
     await chargeDone;
     return { result, order, elapsed, sawAdvisoryWait };
@@ -319,16 +342,16 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
     // "the charge" — takes the lock first and holds it across a simulated
     // Stripe round trip.
     const chargeStartedAt = Date.now();
-    const chargeDone = withParentDecisionLock(termId, async () => {
+    const { done: chargeDone } = await startHolder((held) => withParentDecisionLock(termId, async () => {
       order.push('charge-holds-lock');
-      await sleep(300);
+      held();
+      await Promise.all([sleep(300), untilContended(termId)]);
       order.push('charge-releases');
       return 'charged';
-    });
-    // Give the charge a moment to actually claim the lock before the
-    // decline tries — otherwise this would just be a race for who gets
-    // there first, not a proof that the LOSER waits.
-    await sleep(40);
+    }));
+    // The decline tries only once the charge holds the lock — otherwise this
+    // would just be a race for who gets there first, not a proof that the
+    // LOSER waits.
 
     // "the decline" — starts while the charge is still mid-flight.
     const declineStartedAt = Date.now();
@@ -437,12 +460,10 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
     // a non-termite decision must never even ask for it.
     await holder.raw('SELECT pg_advisory_lock(hashtext(?), hashtext(?::text))', ['annual-prepay-parent-decision', termId]);
     try {
-      const startedAt = Date.now();
+      // The key stays held for the whole call: a decision that asked for it
+      // could only end in a lock timeout.
       const result = await recordDecision({ termId, action: 'renew', conn: db });
-      const elapsed = Date.now() - startedAt;
       expect(result).toMatchObject({ id: termId, status: 'renewed', renewal_decision: 'renew' });
-      // Byte-identical to main: no wait at all, since no lock is ever taken.
-      expect(elapsed).toBeLessThan(500);
       expect(db.client.pool.numUsed()).toBe(0);
     } finally {
       await holder.raw('SELECT pg_advisory_unlock(hashtext(?), hashtext(?::text))', ['annual-prepay-parent-decision', termId]);
@@ -454,16 +475,15 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
     const order = [];
 
     const chargeStartedAt = Date.now();
-    const chargeDone = withParentDecisionLock(termId, async () => {
+    const { done: chargeDone } = await startHolder((held) => withParentDecisionLock(termId, async () => {
       order.push('charge-holds-lock');
-      await sleep(300);
+      held();
+      await Promise.all([sleep(300), untilContended(termId)]);
       order.push('charge-releases');
       return 'charged';
-    });
-    // Give the charge a moment to actually claim the session lock first —
-    // otherwise this is just a race for who gets there first, not proof
-    // that the LOSER waits.
-    await sleep(40);
+    }));
+    // Only once the charge holds the session lock — otherwise this is just a
+    // race for who gets there first, not proof that the LOSER waits.
 
     const declineStartedAt = Date.now();
     const declineDone = recordDecision({ termId, action: 'cancel', conn: db }).then((term) => {
@@ -573,30 +593,26 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
     });
     afterAll(async () => { await writerDb?.destroy(); });
 
-    const gateWaiters = async (termId) => (await holder.raw(
-      "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = hashtext(?) AND objid = hashtext(?::text)",
-      ['annual-prepay-parent-decision', String(termId)],
-    )).rows[0].n;
-
-    // The charge: gate, then (after a beat) the customer row, held briefly.
-    const chargeHoldingGateThenCustomer = (termId, customerId, order) => withParentDecisionLock(termId, async () => {
+    // The charge: gate, then (once a writer queues on it) the customer row,
+    // held briefly. Resolves to whether a writer really queued.
+    const chargeHoldingGateThenCustomer = (termId, customerId, order, held) => withParentDecisionLock(termId, async () => {
       order.push('charge-gate');
-      await sleep(150);
+      held();
+      const sawGateWait = await untilContended(termId);
       await db.transaction(async (t) => {
         await t('customers').where({ id: customerId }).forUpdate().first('id');
         order.push('charge-customer-row');
         await sleep(100);
       });
       order.push('charge-done');
+      return sawGateWait;
     });
 
     test('a writer entering gate-first while the charge holds the gate and requests the customer row WAITS, then proceeds — no timeout, no deadlock', async () => {
       const { termId, invoiceId } = await insertTerm({ annualPlanVersion: 'v3', status: 'active', withInvoice: true });
       const { customer_id: customerId } = await db('annual_prepay_terms').where({ id: termId }).first('customer_id');
       const order = [];
-      let sawGateWait = false;
-      const charge = chargeHoldingGateThenCustomer(termId, customerId, order);
-      await sleep(40);
+      const { done: charge } = await startHolder((held) => chargeHoldingGateThenCustomer(termId, customerId, order, held));
       const startedAt = Date.now();
       const writer = writerDb.transaction(async (trx) => {
         // The writer's entry (reverse-prepaid / remove-flag / dispute shape):
@@ -607,8 +623,7 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
         await trx('annual_prepay_terms').where({ id: termId }).forUpdate().first('id');
         order.push('writer-rows');
       });
-      const poll = (async () => { while (!order.includes('writer-gate')) { if (await gateWaiters(termId)) sawGateWait = true; await sleep(20); } })();
-      await Promise.all([charge, writer, poll]);
+      const [sawGateWait] = await Promise.all([charge, writer]);
 
       expect(sawGateWait).toBe(true);
       expect(order).toEqual(['charge-gate', 'charge-customer-row', 'charge-done', 'writer-gate', 'writer-rows']);
@@ -634,9 +649,10 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
       });
       return { parentId: String(parentId), successorId, customerId };
     };
-    const withdrawalShape = (parentId, successorId, order, lockOptions) => withParentDecisionLock(parentId, async () => {
+    const withdrawalShape = (parentId, successorId, order, lockOptions, held) => withParentDecisionLock(parentId, async () => {
       order.push('withdrawal-gate');
-      await sleep(150);
+      held();
+      await untilContended(parentId, successorId);
       // voidInvoice / cancelTermWithRestorations: their own transaction's
       // gate, keyed on the successor.
       await db.transaction(async (t) => {
@@ -649,8 +665,7 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
     test('a customer-keyed refund gate arriving mid-withdrawal WAITS, then proceeds — no lock_timeout (parent + successor held together, sorted)', async () => {
       const { parentId, successorId, customerId } = await parentAndLowerSuccessor();
       const order = [];
-      const withdrawal = withdrawalShape(parentId, successorId, order, { alsoTermIds: [successorId] });
-      await sleep(40);
+      const { done: withdrawal } = await startHolder((held) => withdrawalShape(parentId, successorId, order, { alsoTermIds: [successorId] }, held));
       const startedAt = Date.now();
       const refund = writerDb.transaction(async (trx) => {
         const keys = await acquireTermiteGateAtEntry(trx, { customerIds: [customerId] });
@@ -669,8 +684,7 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
     test('control: holding only the PARENT key, the same refund and withdrawal wait on each other until a lock_timeout aborts one', async () => {
       const { parentId, successorId, customerId } = await parentAndLowerSuccessor();
       const order = [];
-      const withdrawal = withdrawalShape(parentId, successorId, order, {}).catch((err) => err);
-      await sleep(40);
+      const { done: withdrawal } = await startHolder((held) => withdrawalShape(parentId, successorId, order, {}, held).catch((err) => err));
       const refund = writerDb.transaction(async (trx) => acquireTermiteGateAtEntry(trx, { customerIds: [customerId] })).catch((err) => err);
       const outcomes = await Promise.all([refund, withdrawal]);
       expect(outcomes.some((o) => o instanceof Error && /could not acquire the parent-decision lock/.test(o.message))).toBe(true);
@@ -680,8 +694,7 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
       const { termId, invoiceId } = await insertTerm({ annualPlanVersion: 'v3', status: 'active', withInvoice: true });
       const { customer_id: customerId } = await db('annual_prepay_terms').where({ id: termId }).first('customer_id');
       const order = [];
-      const charge = chargeHoldingGateThenCustomer(termId, customerId, order);
-      await sleep(40);
+      const { done: charge } = await startHolder((held) => chargeHoldingGateThenCustomer(termId, customerId, order, held));
       const writer = writerDb.transaction(async (trx) => {
         await trx('customers').where({ id: customerId }).forUpdate().first('id');
         await acquireTermiteGateAtEntry(trx, { invoiceIds: [invoiceId] });
@@ -789,12 +802,12 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
       expect(disputeAfterCharge.result).toBe('dispute-phases-ran');
 
       const order = [];
-      const dispute = withTermiteGateForCharge({ chargeId }, async () => {
+      const { done: dispute } = await startHolder((held) => withTermiteGateForCharge({ chargeId }, async () => {
         order.push('dispute-phase-one');
-        await sleep(250);
+        held();
+        await untilContended(termId);
         order.push('dispute-reopen-committed');
-      });
-      await sleep(40);
+      }));
       await withParentDecisionLock(termId, async () => { order.push('renewal-charge-runs'); });
       await dispute;
       expect(order).toEqual(['dispute-phase-one', 'dispute-reopen-committed', 'renewal-charge-runs']);
@@ -804,11 +817,11 @@ postgres('parent-decision lock — real Postgres advisory-lock mechanics', () =>
       const plain = await insertTerm({ annualPlanVersion: null, status: 'active', withInvoice: true });
       const plainTerm = await db('annual_prepay_terms').where({ id: plain.termId }).first('customer_id');
       const chargeId = await insertPayment({ customerId: plainTerm.customer_id, metadata: { invoice_id: plain.invoiceId } });
-      const { result, sawAdvisoryWait, elapsed } = await raceWriteAgainstCharge(plain.termId,
+      const { result, order, sawAdvisoryWait } = await raceWriteAgainstCharge(plain.termId,
         gatedWrite((trx) => acquireTermiteGateForCharge(trx, { chargeId })));
       expect(result).toEqual([]);
       expect(sawAdvisoryWait).toBe(false);
-      expect(elapsed).toBeLessThan(250);
+      expect(order).toEqual(['charge-holds-lock', 'write-runs', 'charge-releases']);
       expect(await db.transaction((trx) => acquireTermiteGateForCharge(trx, {}))).toEqual([]);
     });
 

@@ -7,6 +7,7 @@ const mockSyncSubledgers = jest.fn();
 const mockGetProfitAndLoss = jest.fn();
 const mockGetSalesTax = jest.fn();
 const mockGetTrialBalance = jest.fn();
+const mockGetArIntegrity = jest.fn().mockResolvedValue({ negative_customer_ar: [], overpaid_invoices: [] });
 const mockRaiseAdminAlert = jest.fn();
 const mockGetPlaidSnapshots = jest.fn().mockResolvedValue({ as_of: '2026-12-01', accounts: [], unavailable: [] });
 const mockHasTable = jest.fn().mockResolvedValue(true);
@@ -35,6 +36,7 @@ jest.mock('../services/accounting/statements', () => ({
   getProfitAndLoss: (...args) => mockGetProfitAndLoss(...args),
   getSalesTaxLiabilitySummary: (...args) => mockGetSalesTax(...args),
   getTrialBalance: (...args) => mockGetTrialBalance(...args),
+  getArIntegritySummary: (...args) => mockGetArIntegrity(...args),
 }));
 jest.mock('../services/accounting/plaid-reconcile', () => ({
   getPlaidReconciliationSnapshots: (...args) => mockGetPlaidSnapshots(...args),
@@ -80,6 +82,7 @@ beforeEach(() => {
   mockGetTrialBalance.mockResolvedValue({
     rows: [{ code: '1050', debit_balance_cents: 1500, credit_balance_cents: 0 }],
   });
+  mockGetArIntegrity.mockResolvedValue({ negative_customer_ar: [], overpaid_invoices: [] });
   mockRaiseAdminAlert.mockResolvedValue({ id: 'alert-1' });
 });
 
@@ -182,6 +185,46 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
     const [cat, spec] = mockRaiseAdminAlert.mock.calls[0];
     expect(require('../services/admin-alert-retention').KEEP_UNTIL_SETTLED_CATEGORIES).toContain(cat);
     expect(() => jest.requireActual('../services/admin-alert-compose').composeAdminAlert(spec)).not.toThrow();
+  });
+
+  test('runNightlyGlSync raises an admin alert when late entries shift out of closed/reconciled periods', async () => {
+    process.env.GATE_ACCOUNTING_GL = 'true';
+    mockSyncSubledgers.mockResolvedValueOnce({
+      invoices: { posted: 1, errors: [] },
+      shifted_entries: [
+        { bucket: 'expenses', idempotencyKey: 'expense:e1', originalDate: '2026-11-29', postedDate: '2026-12-02', reason: 'soft_closed_and_reconciled' },
+      ],
+    });
+    const out = await runNightlyGlSync({ now: new Date('2026-12-19T12:00:00Z'), conn: {} });
+    expect(out.skipped).toBe(false);
+    expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
+      'tax',
+      expect.objectContaining({
+        area: 'Billing',
+        action: 'review 1 shifted GL entry',
+        link: '/admin/accounting?tab=journal',
+      }),
+      expect.objectContaining({
+        dedupeKey: 'gl-sync-shifted:2026-12-19',
+        bellDefault: true,
+        fyiRow: true,
+      }),
+    );
+    const [cat, spec] = mockRaiseAdminAlert.mock.calls[0];
+    expect(require('../services/admin-alert-retention').KEEP_UNTIL_SETTLED_CATEGORIES).toContain(cat);
+    expect(() => jest.requireActual('../services/admin-alert-compose').composeAdminAlert(spec)).not.toThrow();
+
+    // Still alerts on committed shifted entries even when an unrelated bucket reports a posting error
+    mockRaiseAdminAlert.mockClear();
+    mockSyncSubledgers.mockResolvedValueOnce({
+      invoices: { posted: 0, errors: [{ idempotencyKey: 'invoice:i1', message: 'period locked' }] },
+      shifted_entries: [
+        { bucket: 'expenses', idempotencyKey: 'expense:e2', originalDate: '2026-11-30', postedDate: '2026-12-02', reason: 'soft_closed_period' },
+      ],
+    });
+    await expect(runNightlyGlSync({ now: new Date('2026-12-19T12:00:00Z'), conn: {} }))
+      .rejects.toThrow(/Nightly GL sync failed/);
+    expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
   });
 
   test('GET /api/admin/accounting/reports/monthly-packet returns packet or 400 on invalid month', async () => {

@@ -8,9 +8,11 @@ import AdminWorkspaceNavigation from './AdminWorkspaceNavigation';
 import { AdminNavigationProvider } from '../../hooks/useAdminNavigation';
 import useRenderedTabBeacon from '../../hooks/useRenderedTabBeacon';
 import { markUsageSource } from '../../lib/adminUsage';
+import { preloadAdminRouteOnIntent } from '../../lib/adminRoutePreload';
 
 vi.mock('../NotificationBell', () => ({ default: () => null }));
 vi.mock('../../lib/adminUsage', () => ({ markUsageSource: vi.fn(), trackAdminPageView: vi.fn() }));
+vi.mock('../../lib/adminRoutePreload', () => ({ preloadAdminRouteOnIntent: vi.fn() }));
 
 function RenderedPage() {
   const location = useLocation();
@@ -65,7 +67,7 @@ describe('workspace navigation (5 flat groups)', () => {
   it('closes an auto-opened group when navigation leaves it, and keeps groups opened by hand', async () => {
     render(<Fixture route="/admin/invoices" />);
     expect(screen.getByRole('link', { name: 'Recovery' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Field Ops' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Field' }));
     expect(screen.getByRole('link', { name: 'Inventory' })).toBeVisible();
     fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }));
     await waitFor(() => expect(screen.getByTestId('route')).toHaveTextContent('/admin/dashboard'));
@@ -101,7 +103,7 @@ describe('workspace navigation (5 flat groups)', () => {
   it('persists expansion per account, drops retired group keys, and scopes technician access', () => {
     localStorage.setItem('waves_admin_navigation:fixture-admin', '{broken');
     const view = render(<Fixture />);
-    fireEvent.click(screen.getByRole('button', { name: 'Field Ops' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Field' }));
     expect(screen.getByRole('link', { name: 'Inventory' })).toBeVisible();
     view.unmount();
     const reload = render(<Fixture />);
@@ -167,5 +169,15 @@ describe('workspace navigation (5 flat groups)', () => {
     expect(growthBtn).toHaveAttribute('aria-expanded', 'false');
     expect(growthHeader).not.toHaveClass('admin-nav-group-open');
     expect(growthHeader).toHaveClass('admin-nav-group-active');
+  });
+
+  it('prefetches route chunks on pointer enter and keyboard focus', () => {
+    render(<Fixture />);
+    const customers = screen.getByRole('link', { name: 'Customers' });
+    fireEvent.pointerEnter(customers);
+    expect(preloadAdminRouteOnIntent).toHaveBeenCalledWith('/admin/customers');
+    const quotes = screen.getByRole('link', { name: 'Quotes' });
+    fireEvent.focus(quotes);
+    expect(preloadAdminRouteOnIntent).toHaveBeenCalledWith('/admin/pipeline?tab=leads');
   });
 });

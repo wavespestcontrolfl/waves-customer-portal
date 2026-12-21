@@ -72,7 +72,7 @@ it("lets a slow initial load finish and establish the first selection after a po
     await Promise.resolve();
     await Promise.resolve();
   });
-  expect(screen.getByLabelText("Name")).toHaveValue("Slow initial template");
+  expect(screen.getByRole("button", { name: /Slow initial template/ })).toBeInTheDocument();
 });
 
 it("refreshes the template list in the background without blanking it or overwriting a dirty draft", async () => {
@@ -91,6 +91,8 @@ it("refreshes the template list in the background without blanking it or overwri
   });
 
   render(<DocumentTemplatesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Original template/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByDisplayValue("Original template");
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Unsaved local name" } });
 
@@ -105,7 +107,6 @@ it("refreshes the template list in the background without blanking it or overwri
   background.resolve(response({ templates: [template("Server renamed template")] }));
   await screen.findByText("Server renamed template");
   expect(screen.getByLabelText("Name")).toHaveValue("Unsaved local name");
-  expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
 });
 
 it("ignores a late detail response after the user selects another template", async () => {
@@ -127,6 +128,7 @@ it("ignores a late detail response after the user selects another template", asy
 
   render(<DocumentTemplatesPage />);
   fireEvent.click(await screen.findByRole("button", { name: /Other template/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByDisplayValue("Current title");
 
   firstDetail.resolve(response(detail("Stale first template")));
@@ -153,9 +155,9 @@ it("retries the failed detail read without reloading the list", async () => {
   render(<DocumentTemplatesPage />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Detail unavailable");
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await screen.findByDisplayValue("Recovered template");
+  await waitFor(() => expect(detailCalls).toBe(2));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(listCalls).toBe(1);
-  expect(detailCalls).toBe(2);
 });
 
 it("does not let a successful background list refresh erase an operation error", async () => {
@@ -163,7 +165,7 @@ it("does not let a successful background list refresh erase an operation error",
   adminFetch.mockImplementation((path, options = {}) => {
     if (path.startsWith("/admin/document-templates?") && !options.method) {
       listCalls += 1;
-      return Promise.resolve(response({ templates: path.includes("category=wdo") ? [] : [template("Operation template")] }));
+      return Promise.resolve(response({ templates: [template("Operation template")] }));
     }
     if (path === "/admin/document-templates/agreement.standard" && options.method === "PUT") {
       return Promise.resolve(response({ error: "Save rejected" }, { ok: false, status: 409 }));
@@ -175,6 +177,8 @@ it("does not let a successful background list refresh erase an operation error",
   });
 
   render(<DocumentTemplatesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Operation template/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByDisplayValue("Operation template");
   fireEvent.click(screen.getByRole("button", { name: "Save metadata" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Save rejected");
@@ -183,82 +187,4 @@ it("does not let a successful background list refresh erase an operation error",
   await waitFor(() => expect(listCalls).toBe(2));
   expect(screen.getByRole("alert")).toHaveTextContent("Save rejected");
   expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "WDO", exact: true }));
-  await screen.findByText("No templates for this filter.");
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-});
-
-it("keeps a matching selection and draft when its category has a different first result", async () => {
-  const other = { ...template("Other agreement"), templateKey: "agreement.other" };
-  adminFetch.mockImplementation((path) => {
-    if (path.startsWith("/admin/document-templates?")) return Promise.resolve(response({
-      templates: path.includes("category=") ? [other, template("Selected agreement")] : [template("Selected agreement"), other],
-    }));
-    return Promise.resolve(response(path.endsWith("agreement.other") ? { template: other } : detail("Selected agreement")));
-  });
-  render(<DocumentTemplatesPage />);
-  await screen.findByDisplayValue("Selected agreement");
-  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Unsaved agreement" } });
-  fireEvent.click(screen.getByRole("button", { name: "Agreements", exact: true }));
-  await waitFor(() => expect(screen.queryByText("Loading templates…")).not.toBeInTheDocument());
-  expect(screen.getByLabelText("Name")).toHaveValue("Unsaved agreement");
-  expect(adminFetch.mock.calls.filter(([path]) => path === "/admin/document-templates/agreement.standard")).toHaveLength(1);
-});
-
-it("selects the recovered category result after that category initially fails", async () => {
-  const wdo = { ...template("Recovered WDO template"), templateKey: "wdo.recovered", category: "wdo" };
-  let listCalls = 0;
-  adminFetch.mockImplementation((path) => {
-    if (path.startsWith("/admin/document-templates?")) {
-      listCalls += 1;
-      if (listCalls === 1) return Promise.resolve(response({ templates: [template("Agreement template")] }));
-      if (listCalls === 2) return Promise.resolve(response({ error: "WDO list unavailable" }, { ok: false, status: 503 }));
-      return Promise.resolve(response({ templates: [wdo] }));
-    }
-    if (path === "/admin/document-templates/agreement.standard") {
-      return Promise.resolve(response(detail("Agreement template")));
-    }
-    if (path === "/admin/document-templates/wdo.recovered") {
-      return Promise.resolve(response({
-        template: { ...wdo, activeVersion: { versionNumber: 1, title: "Recovered WDO", body: "WDO body" } },
-        versions: [],
-      }));
-    }
-    throw new Error(`Unexpected request: ${path}`);
-  });
-
-  render(<DocumentTemplatesPage />);
-  await screen.findByDisplayValue("Agreement template");
-  fireEvent.click(screen.getByRole("button", { name: "WDO" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("WDO list unavailable");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-
-  await screen.findByDisplayValue("Recovered WDO template");
-  expect(screen.getByLabelText("Document title")).toHaveValue("Recovered WDO");
-});
-
-it("clears the prior editor when a recovered category is empty", async () => {
-  let listCalls = 0;
-  adminFetch.mockImplementation((path) => {
-    if (path.startsWith("/admin/document-templates?")) {
-      listCalls += 1;
-      if (listCalls === 1) return Promise.resolve(response({ templates: [template("Agreement template")] }));
-      if (listCalls === 2) return Promise.resolve(response({ error: "WDO list unavailable" }, { ok: false, status: 503 }));
-      return Promise.resolve(response({ templates: [] }));
-    }
-    if (path === "/admin/document-templates/agreement.standard") {
-      return Promise.resolve(response(detail("Agreement template")));
-    }
-    throw new Error(`Unexpected request: ${path}`);
-  });
-
-  render(<DocumentTemplatesPage />);
-  await screen.findByDisplayValue("Agreement template");
-  fireEvent.click(screen.getByRole("button", { name: "WDO" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("WDO list unavailable");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-
-  await screen.findByText("No templates for this filter.");
-  expect(screen.getByLabelText("Name")).toHaveValue("");
-  expect(screen.getByText("Select a template")).toBeInTheDocument();
 });

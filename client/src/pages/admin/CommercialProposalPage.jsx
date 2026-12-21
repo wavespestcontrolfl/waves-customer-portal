@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Button, Input, Select, Switch, Textarea, Badge, Card, CardHeader, CardTitle, CardBody } from '../../components/ui';
@@ -365,11 +367,11 @@ function FoldCard({ title, summary, open, onToggle, bodyClassName, children }) {
   return (
     <Card>
       {/* Folded, the card is only this header: no divider line under it. */}
-      <CardHeader style={open ? undefined : { borderBottomWidth: 0 }}>
-        <button type="button" className="flex w-full items-center gap-2 text-left bg-transparent border-0 p-0 cursor-pointer u-focus-ring" aria-expanded={open} onClick={onToggle}>
+      <CardHeader style={{ padding: 0, borderBottomWidth: open ? undefined : 0 }}>
+        <button type="button" className="flex w-full min-h-11 items-center gap-2 text-left bg-transparent border-0 px-4 py-2 cursor-pointer u-focus-ring" aria-expanded={open} onClick={onToggle}>
           <CardTitle className="shrink-0">{title}</CardTitle>
           {/* The space keeps title and summary apart in the button's spoken name. */}
-          {!open && summary && <>{' '}<span className="min-w-0 truncate text-13 text-zinc-500">{summary}</span></>}
+          {!open && summary && <>{' '}<span className="min-w-0 truncate text-14 text-zinc-500">{summary}</span></>}
           <span className="ml-auto shrink-0 text-zinc-400">{open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}</span>
         </button>
       </CardHeader>
@@ -391,6 +393,7 @@ function CommercialProposalEditor() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [estimate, setEstimate] = useState(null);
+  const { ask, dialog, inform } = useAdminDialogs(estimate);
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -1265,9 +1268,9 @@ function CommercialProposalEditor() {
 
   // "Add program" opens a chooser: one button per template plus a blank row.
   const programChooser = (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Choose a program to add">
+    <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Choose a program to add">
       {PROGRAM_TEMPLATES.map((t) => (
-        <Button key={t.service} variant="secondary" size="sm" onClick={() => addProgramFromTemplate(t)}>
+        <Button key={t.service} size="sm" onClick={() => addProgramFromTemplate(t)}>
           {t.label} · {PROGRAM_FREQUENCY_PRESETS.find((f) => f.perYear === t.frequencyPerYear)?.label || `${t.frequencyPerYear} visits a year`}
         </Button>
       ))}
@@ -1370,9 +1373,7 @@ function CommercialProposalEditor() {
         // Unpriced rows would be FILTERED from the payload and silently
         // deleted by the reload — surface the server's minimum-price rule
         // instead (codex 1A-ii r3).
-        const incompleteProgram = formRef.current.programsState.find(
-          (row) => !programRowIsPriced(row),
-        );
+        const incompleteProgram = formRef.current.programsState.find((row) => !programRowIsPriced(row));
         if (incompleteProgram) {
           setError(`Program “${incompleteProgram.label?.trim() || '(unnamed)'}” needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52) — fix or remove it.`);
           return false;
@@ -1509,7 +1510,7 @@ function CommercialProposalEditor() {
     const confirmMsg = invoiceMode
       ? `Mark ${estimate?.customerName || 'this proposal'} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. No invoice is created now: each visit is billed once when it is completed, including any one-time work booked on it. The customer is NOT texted and NOT auto-scheduled.`
       : `Mark ${estimate?.customerName || 'this proposal'} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. The customer is NOT texted, NOT auto-scheduled, and NO invoice is created — bill it from the proposal when ready.`;
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await ask(confirmMsg, { confirmLabel: "Mark won" }))) return;
     setMarkingWon(true);
     try {
       if (dirty) {
@@ -1523,7 +1524,7 @@ function CommercialProposalEditor() {
       const notes = [];
       if (result?.createdCustomer?.id) notes.push('A new customer record was created from the proposal.');
       if (result?.warnings?.length) notes.push(...result.warnings);
-      if (notes.length) window.alert(`Marked won:\n\n${notes.join('\n')}`);
+      if (notes.length) await inform(`Marked won:\n\n${notes.join('\n')}`);
       await reload();
     } catch (e) {
       setError(e.message);
@@ -1568,6 +1569,7 @@ function CommercialProposalEditor() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-5">
+      {dialog}
       {/* Header */}
       <AdminCommandHeader
         title={`Commercial proposal — ${estimate?.customerName || 'Estimate'}`}
@@ -1579,8 +1581,8 @@ function CommercialProposalEditor() {
             size: 'sm',
             variant: 'ghost',
             icon: ArrowLeft,
-            onClick: () => {
-              if (!dirty || window.confirm('Leave this proposal with unsaved changes?')) {
+            onClick: async () => {
+              if (!dirty || (await ask('Leave this proposal with unsaved changes?', { confirmLabel: 'Discard changes' }))) {
                 navigate('/admin/estimates');
               }
             },
@@ -1617,7 +1619,7 @@ function CommercialProposalEditor() {
         <fieldset disabled={sending || markingWon} className="flex-1 min-w-0 w-full space-y-5 m-0 p-0 border-0">
           {!locked && (
             <div className="flex flex-wrap items-center gap-3">
-              <Button variant="secondary" size="sm" onClick={generateFromEstimate} disabled={generating}>
+              <Button size="sm" onClick={generateFromEstimate} disabled={generating}>
                 {generating ? <Loader2 size={15} className="animate-spin" /> : <Wand2 size={15} />}
                 Generate from estimate
               </Button>
@@ -1711,7 +1713,7 @@ function CommercialProposalEditor() {
               <CardHeader>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2 text-left bg-transparent border-0 p-0 cursor-pointer u-focus-ring"
+                  className="flex w-full min-h-11 items-center gap-2 text-left bg-transparent border-0 px-4 py-2 cursor-pointer u-focus-ring"
                   onClick={() => setBriefOpen((v) => !v)}
                 >
                   <ClipboardList size={15} className="text-zinc-500" />
@@ -1840,7 +1842,7 @@ function CommercialProposalEditor() {
                   Price by service program (a price per application) instead of building line items?
                 </span>
                 {programChooserOpen ? programChooser : (
-                  <Button variant="secondary" size="sm" onClick={() => setProgramChooserOpen(true)}>
+                  <Button size="sm" onClick={() => setProgramChooserOpen(true)}>
                     <Plus size={14} /> Add program
                   </Button>
                 )}
@@ -1992,7 +1994,7 @@ function CommercialProposalEditor() {
                 building lines are not saved alongside programs. Use each program&rsquo;s &ldquo;Covers&rdquo; field for building labels.
               </span>
               {!locked && buildings.some((b) => (b.lineItems || []).some((l) => String(l.description || '').trim())) && (
-                <Button variant="secondary" size="sm"
+                <Button variant="ghost" size="sm"
                   onClick={() => { markBuildingsEdit(); setBuildings([emptyBuilding(0, taxUnderUse(familyRule('other')))]); }}>
                   <Trash2 size={14} /> Clear building lines
                 </Button>
@@ -2013,11 +2015,11 @@ function CommercialProposalEditor() {
                   />
                   {!locked && (
                     <div className="flex items-center gap-1">
-                      <Button variant="ghost" size="sm" onClick={() => duplicateBuilding(bi)} title="Duplicate building">
+                      <Button variant="ghost" size="sm" className="min-w-11" onClick={() => duplicateBuilding(bi)} title="Duplicate building" aria-label="Duplicate building">
                         <Copy size={14} />
                       </Button>
                       {buildings.length > 1 && (
-                        <Button variant="ghost" size="sm" onClick={() => removeBuilding(bi)} title="Remove building">
+                        <Button variant="ghost" size="sm" className="min-w-11" onClick={() => removeBuilding(bi)} title="Remove building" aria-label="Remove building">
                           <Trash2 size={15} />
                         </Button>
                       )}
@@ -2136,7 +2138,7 @@ function CommercialProposalEditor() {
           })}
 
           {!locked && !programsMode && (
-            <Button variant="secondary" size="sm" onClick={addBuilding}>
+            <Button size="sm" onClick={addBuilding}>
               <Plus size={15} /> Add building
             </Button>
           )}
@@ -2386,7 +2388,6 @@ function CommercialProposalEditor() {
                       <Button
                         type="button"
                         size="sm"
-                        variant="secondary"
                         className="mt-2"
                         data-testid="proposal-fix-terms-conflict"
                         onClick={() => {
@@ -2444,7 +2445,7 @@ function CommercialProposalEditor() {
                   {saving ? 'Saving…' : dirty || !savedOnce ? 'Save proposal' : 'Saved'}
                 </Button>
               )}
-              <Button variant="secondary" className="w-full" onClick={downloadPdf} disabled={downloading}>
+              <Button className="w-full" onClick={downloadPdf} disabled={downloading}>
                 {downloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />} Download PDF
               </Button>
 
@@ -2452,7 +2453,7 @@ function CommercialProposalEditor() {
                 <p className="text-13 text-zinc-600">The bid validity date has passed. Save a later Valid through date before sending or marking this proposal won.</p>
               )}
               {!locked && !fixedDeadlinePassed && (
-                <Button variant="secondary" className="w-full" onClick={sendProposal} disabled={sending || saving}>
+                <Button className="w-full" onClick={sendProposal} disabled={sending || saving}>
                   {sending ? <Loader2 size={15} className="animate-spin" /> : <SendIcon size={15} />} Review and send
                 </Button>
               )}
@@ -2468,7 +2469,7 @@ function CommercialProposalEditor() {
               )}
 
               {savedOnce && !estimate?.archivedAt && !fixedDeadlinePassed && canMarkProposalWon(estimate) && (
-                <Button variant="secondary" className="w-full" onClick={markWon} disabled={markingWon}>
+                <Button className="w-full" onClick={markWon} disabled={markingWon}>
                   {markingWon ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} Mark won
                 </Button>
               )}

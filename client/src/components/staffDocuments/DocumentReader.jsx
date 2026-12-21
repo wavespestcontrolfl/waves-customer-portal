@@ -45,7 +45,7 @@ function PolicyAcknowledgmentSection({ version, rendered, ownAck, canRecord, man
         <form onSubmit={event => { event.preventDefault(); onSign(); }}>
           <p>{rendered.acknowledgment_statement}</p>
           <Field label="Type your full name (first and last)"><input required maxLength={180} autoComplete="name" placeholder="First and last name" style={inputStyle} value={name} onChange={e => setName(e.target.value)} /></Field>
-          {name.trim() && !nameReady && <p style={{ color: '#991B1B', fontSize: 14, marginTop: -8 }}>Enter both your first and last name to sign.</p>}
+          {name.trim() && !nameReady && <p className="staff-name-error" style={{ color: '#991B1B', fontSize: 14, marginTop: -8 }}>Enter both your first and last name to sign.</p>}
           <label style={{ ...row, marginBottom: 16 }}><input type="checkbox" required checked={accepted} onChange={e => setAccepted(e.target.checked)} style={{ width: 20, height: 20, accentColor: D.accent }} />I acknowledge version {version.version_number} shown above.</label>
           <button type="submit" disabled={busy || !accepted || !nameReady} style={{ ...primaryStyle, opacity: busy || !accepted || !nameReady ? 0.6 : 1 }}>Sign acknowledgment</button>
         </form>

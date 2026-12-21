@@ -49,7 +49,7 @@ function ScopeToggle({ scope, onChange }) {
           aria-pressed={scope === key}
           onClick={() => onChange(key)}
           className={cn(
-            "border-0 appearance-none px-2.5 py-1 rounded-sm text-ui-caption font-medium transition-colors",
+            "ui-btn-secondary border-0 appearance-none px-2.5 py-1 rounded-sm text-ui-caption font-medium transition-colors",
             scope === key ? "bg-zinc-900 text-white" : "bg-transparent text-ink-secondary hover:text-ink-primary",
           )}
         >
@@ -179,25 +179,26 @@ export default function RecurringPlansToggleCard({
   recurringPlansBridge,
   mrrTrend,
   mrrBridge,
-  kpis,
   pending = {},
   onRetry,
   isMobile = false,
 }) {
   const [scope, setScope] = useState("all");
   const meta = trendMeta(scope, recurringPlansBridge, mrrTrend);
+  const thisMonth = recurringPlansBridge?.months?.at(-1);
 
   const trendContent = scope === "all" ? (
-    <DashboardFeed value={recurringPlansBridge} pending={pending.recurringPlansBridge} label="recurring plans trend" onRetry={onRetry}>
-      <AllPlansTrendChart months={recurringPlansBridge?.months || []} />
-    </DashboardFeed>
-  ) : (
     <>
-      <DashboardFeed value={mrrTrend} pending={pending.mrrTrend} label="recurring revenue trend" onRetry={onRetry}>
-        <MrrTrendChart trend={mrrTrend?.trend || []} />
+      <DashboardFeed value={recurringPlansBridge} pending={pending.recurringPlansBridge} label="recurring plans trend" onRetry={onRetry}>
+        <AllPlansTrendChart months={recurringPlansBridge?.months || []} />
       </DashboardFeed>
-      <Verdict verdict={mrrVerdict(kpis?.momentum?.mrr)} />
+      {/* Same plans and same month as the movement card; the KPI tile also counts commercial accounts. */}
+      <Verdict verdict={mrrVerdict(thisMonth && { new: thisMonth.added.monthly, churned: thisMonth.lost.monthly, net: thisMonth.net })} />
     </>
+  ) : (
+    <DashboardFeed value={mrrTrend} pending={pending.mrrTrend} label="recurring revenue trend" onRetry={onRetry}>
+      <MrrTrendChart trend={mrrTrend?.trend || []} />
+    </DashboardFeed>
   );
 
   const bridgeContent = scope === "all" ? (

@@ -162,3 +162,57 @@ test('retrying a failed starters load re-fetches /starters and populates the dra
   expect(startersCalls).toBe(2);
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
+
+test('field staff view uses compact Staff documents header and hides the admin history date filter', async () => {
+  request.mockImplementation(path => {
+    if (path === '/people') return Promise.resolve({ self_id: 'tech-1', people: [], can_manage: false });
+    return Promise.resolve({ documents: [{ id: 'doc-1', version_id: 'v1', version_number: 1, title: 'Vehicle Policy', staff_kind: 'policy', issued: true, owner_role: 'Office' }] });
+  });
+  render(<MemoryRouter initialEntries={['/']}><Library /></MemoryRouter>);
+  expect(await screen.findByRole('heading', { name: 'Staff documents' })).toBeInTheDocument();
+  expect(screen.queryByText(/Controlled documents/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Waves Pest Control policies, working procedures/i)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/In force at/i)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /History filter/i })).not.toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /Vehicle Policy/ })).toHaveClass('tf-docs-row');
+  const search = screen.getByRole('searchbox', { name: 'Search documents' });
+  expect(search.closest('.tf-docs-filter-grid')).not.toBeNull();
+  expect(search).toHaveClass('tf-input');
+  expect(search).toHaveAttribute('inputmode', 'search');
+  expect(search).not.toHaveAttribute('placeholder');
+  expect(search.parentElement.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+  expect(screen.queryByText('Search documents')).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Document type'), { target: { value: 'form' } });
+  expect(screen.getByText('No issued documents are available for this view.')).toBeInTheDocument();
+  expect(screen.queryByText('Vehicle Policy')).not.toBeInTheDocument();
+});
+
+test('admin manage view tucks the In force at picker behind a collapsible History filter toggle', async () => {
+  request.mockImplementation(path => {
+    if (path === '/people') return Promise.resolve({ self_id: 'admin-1', people: [], can_manage: true });
+    if (path === '/onboarding-status') return Promise.resolve({ people: [] });
+    if (path === '/starters') return Promise.resolve({ starters: [] });
+    return Promise.resolve({ documents: [] });
+  });
+  render(<MemoryRouter initialEntries={['/']}><Library manage /></MemoryRouter>);
+  const search = screen.getByRole('searchbox', { name: 'Search documents' });
+  expect(search).toHaveStyle({ minHeight: '44px', fontSize: '16px', paddingLeft: '40px' });
+  expect(search).toHaveAttribute('enterkeyhint', 'search');
+  expect(search).not.toHaveAttribute('placeholder');
+  expect(search).not.toHaveClass('tf-input');
+  expect(screen.getByLabelText('Document type')).toHaveStyle({ fontSize: '16px' });
+  const toggle = await screen.findByRole('button', { name: 'History filter' });
+  expect(screen.getByTestId('staff-document-library').querySelector('[class*="tf-"]')).toBeNull();
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByLabelText(/In force at/i)).not.toBeInTheDocument();
+
+  fireEvent.click(toggle);
+  const input = screen.getByLabelText(/In force at/i);
+  fireEvent.change(input, { target: { value: '2026-12-01T09:00' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Hide history filter' }));
+  expect(screen.queryByLabelText(/In force at/i)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'History filter (active)' })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Clear date' }));
+  expect(screen.getByRole('button', { name: 'History filter' })).toBeInTheDocument();
+});

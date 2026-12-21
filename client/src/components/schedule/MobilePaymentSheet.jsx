@@ -1,7 +1,8 @@
-// Payment method picker — mobile-only, full-screen sheet opened from
+// admin-ui-standard: v1
+// Payment method picker — full-screen sheet opened from
 // MobileCheckoutSheet's "Charge $X.XX" button.
 //
-// Tender rows each open a dedicated Square-style sheet:
+// Payment methods and their destinations:
 //   Tap to Pay           → native Stripe Terminal (WavesPay deep link; in-page
 //                          inside the Waves Admin app)
 //   Cash                 → MobileCashTenderSheet (numpad + Tender)
@@ -34,13 +35,14 @@
 //   so a network retry doesn't double-record.
 
 import { createPortal } from 'react-dom';
-import { X, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { launchTapToPay } from '../../lib/tapToPay';
 import { getAdminUser } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { isBrowserOffline, offlineBlockMessage, useOfflineStatus } from '../../lib/adminOfflineCore';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
+import { PaymentSheet, PaymentTotal } from './PaymentSheet';
+import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
 import MobileManualCardSheet from './MobileManualCardSheet';
 import MobileCashTenderSheet from './MobileCashTenderSheet';
@@ -83,42 +85,106 @@ function buildPaymentSheetMethods({
   ];
 }
 
-function TapToPaySection({ offline, charging, onTapToPay }) {
-  const disabled = charging || offline;
+const SAFARI_POLL_DELAYS_MS = [0, 1500, 3500, 7000, 12000];
+
+async function fetchSafariReturnInvoice(API_BASE, invoiceId) {
+  try {
+    const r = await fetch(`${API_BASE}/admin/invoices/${encodeURIComponent(invoiceId)}`, {
+      cache: 'no-store',
+      headers: { Authorization: `Bearer ${localStorage.getItem('waves_admin_token')}` },
+    });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+function isInvoicePaidStatus(inv) {
+  const status = String(inv?.status || '').toLowerCase();
+  return status === 'paid' || status === 'prepaid';
+}
+
+function useSafariTapToPayReturnPoll({
+  API_BASE, awaitingSafariReturn, setAwaitingSafariReturn, invoiceId, chargingRef, setCharging, setError, onChargeSuccess, onClose,
+}) {
+  const [checkingSafariPayment, setCheckingSafariPayment] = useState(false);
+  const checkingSafariRef = useRef(false);
+  const settledInvoiceRef = useRef(null);
+  const latestRef = useRef({ API_BASE, chargingRef, setAwaitingSafariReturn, setCharging, setError, onChargeSuccess, onClose });
+  latestRef.current = { API_BASE, chargingRef, setAwaitingSafariReturn, setCharging, setError, onChargeSuccess, onClose };
+
+  useEffect(() => {
+    if (!awaitingSafariReturn || !invoiceId) return undefined;
+    let cancelled = false;
+    let activeTimer = null;
+    const targetKey = String(invoiceId);
+    const clearLocks = () => {
+      const cur = latestRef.current;
+      checkingSafariRef.current = false;
+      cur.chargingRef.current = false;
+      setCheckingSafariPayment(false);
+      cur.setCharging(false);
+      cur.setAwaitingSafariReturn(false);
+    };
+    const settlePaid = (inv) => {
+      clearLocks();
+      if (settledInvoiceRef.current === targetKey) return;
+      settledInvoiceRef.current = targetKey;
+      const cur = latestRef.current;
+      cur.onChargeSuccess?.({ paymentIntentId: inv?.stripe_payment_intent_id || null });
+      cur.onClose?.();
+    };
+    const step = async (idx) => {
+      const inv = await fetchSafariReturnInvoice(latestRef.current.API_BASE, invoiceId);
+      if (cancelled) return;
+      if (isInvoicePaidStatus(inv)) { settlePaid(inv); return; }
+      const nextIdx = idx + 1;
+      if (nextIdx < SAFARI_POLL_DELAYS_MS.length) {
+        activeTimer = setTimeout(() => { void step(nextIdx); }, SAFARI_POLL_DELAYS_MS[nextIdx] - SAFARI_POLL_DELAYS_MS[idx]);
+        return;
+      }
+      clearLocks();
+      latestRef.current.setError('No Tap to Pay payment recorded yet. Confirm before tapping again, or pick another payment method.');
+    };
+    const pollSafariReturn = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      if (checkingSafariRef.current || settledInvoiceRef.current === targetKey) return;
+      checkingSafariRef.current = true;
+      setCheckingSafariPayment(true);
+      void step(0);
+    };
+    document.addEventListener('visibilitychange', pollSafariReturn);
+    window.addEventListener('pageshow', pollSafariReturn);
+    window.addEventListener('focus', pollSafariReturn);
+    return () => {
+      cancelled = true;
+      if (activeTimer) clearTimeout(activeTimer);
+      checkingSafariRef.current = false;
+      document.removeEventListener('visibilitychange', pollSafariReturn);
+      window.removeEventListener('pageshow', pollSafariReturn);
+      window.removeEventListener('focus', pollSafariReturn);
+    };
+  }, [awaitingSafariReturn, invoiceId]);
+
+  return { checkingSafariPayment, checkingSafariRef };
+}
+
+function TapToPaySection({ offline, charging, checkingPayment = false, sendingInvoice, onTapToPay }) {
+  const disabled = charging || checkingPayment || sendingInvoice || offline;
   return (
     <>
       {offline && (
         <div
           role="alert"
           data-testid="payment-offline-block"
-          className="mt-4 rounded-sm border border-hairline border-[#C8312F] bg-white px-3 py-2 text-14 text-[#C8312F]"
+          className="mt-4 rounded-sm border border-hairline border-alert-fg bg-surface-primary px-3 py-2 text-14 text-alert-fg"
         >
           {offlineBlockMessage('charge')}
         </div>
       )}
-      <div
-        className="mt-5 rounded-md border-hairline border-zinc-200 bg-white"
-        style={{
-          padding: '20px 16px 16px',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.04), 0 4px 10px rgba(0,0,0,0.04)',
-        }}
-      >
-        <button
-          type="button"
-          onClick={onTapToPay}
-          disabled={disabled}
-          className="w-full bg-zinc-900 text-white font-medium rounded-full u-focus-ring"
-          style={{ padding: '16px 20px', fontSize: 16, opacity: disabled ? 0.6 : 1 }}
-        >
-          {charging ? 'Opening Tap to Pay…' : 'Tap to Pay on iPhone'}
-        </button>
-        <div
-          className="text-center text-ink-tertiary"
-          style={{ fontSize: 13, marginTop: 10 }}
-        >
-          Powered by Stripe Terminal
-        </div>
-      </div>
+      <Button density="touch" className="w-full !min-h-12" onClick={onTapToPay} disabled={disabled}>
+        {checkingPayment ? 'Checking payment…' : charging ? 'Opening Tap to Pay…' : 'Tap to Pay on iPhone'}
+      </Button>
     </>
   );
 }
@@ -149,48 +215,22 @@ export default function MobilePaymentSheet({
   const sendingInvoiceRef = useRef(false);
 
   const API_BASE = import.meta.env.VITE_API_URL || '/api';
+  const { checkingSafariPayment, checkingSafariRef } = useSafariTapToPayReturnPoll({
+    API_BASE, awaitingSafariReturn, setAwaitingSafariReturn, invoiceId, chargingRef, setCharging, setError, onChargeSuccess, onClose,
+  });
   // Missing or unknown role fails closed to the technician's card-only list:
   // the server refuses the office tenders to anyone but an admin.
   const isAdmin = useIsStaffAdmin();
   const offline = useOfflineStatus();
   const subSheetOpen = showManualCard || showCash || showCheck || showCardOnFile;
+  // Keep one checkout action active until the native result or Safari poll
+  // settles. Each nested form owns Back and Escape, including its busy lock.
+  const checkoutBusy = sendingInvoice || charging || checkingSafariPayment;
   const dialogRef = useModalFocus(
     Boolean(service && invoiceId),
-    () => {
-      if (showManualCard) setShowManualCard(false);
-      else if (showCash) setShowCash(false);
-      else if (showCheck) setShowCheck(false);
-      else if (showCardOnFile) setShowCardOnFile(false);
-      else if (!sendingInvoice) onClose?.();
-    },
+    () => { if (!checkoutBusy && !subSheetOpen) onClose?.(); },
     !subSheetOpen,
   );
-
-  // Safari Tap-to-Pay hands off via deep link without a callback: if the user
-  // cancels WavesPay or returns to Safari, unlock the button instead of leaving
-  // it stuck on "Opening Tap to Pay…".
-  useEffect(() => {
-    if (!awaitingSafariReturn) return undefined;
-    const resetOnReturn = () => {
-      if (document.visibilityState && document.visibilityState !== 'visible') return;
-      chargingRef.current = false;
-      setCharging(false);
-      setAwaitingSafariReturn(false);
-    };
-    const onPageShow = () => {
-      chargingRef.current = false;
-      setCharging(false);
-      setAwaitingSafariReturn(false);
-    };
-    document.addEventListener('visibilitychange', resetOnReturn);
-    window.addEventListener('pageshow', onPageShow);
-    window.addEventListener('focus', onPageShow);
-    return () => {
-      document.removeEventListener('visibilitychange', resetOnReturn);
-      window.removeEventListener('pageshow', onPageShow);
-      window.removeEventListener('focus', onPageShow);
-    };
-  }, [awaitingSafariReturn]);
 
   useEffect(() => {
     if (isAdmin || !invoiceId) return undefined;
@@ -228,7 +268,7 @@ export default function MobilePaymentSheet({
             'Content-Type': 'application/json',
             Authorization: `Bearer ${localStorage.getItem('waves_admin_token')}`,
           },
-          body: JSON.stringify({ firstDelivery: true }),
+          body: JSON.stringify({ firstDelivery: true, checkoutSendInvoice: true }),
         });
         if (!r.ok) {
           const d = await r.json().catch(() => ({}));
@@ -254,7 +294,7 @@ export default function MobilePaymentSheet({
   }
 
   async function handleTapToPay() {
-    if (chargingRef.current || charging) return;
+    if (chargingRef.current || charging || checkingSafariRef.current || checkingSafariPayment) return;
     if (isBrowserOffline()) {
       setError(offlineBlockMessage('charge'));
       return;
@@ -308,99 +348,44 @@ export default function MobilePaymentSheet({
 
   return createPortal(
     <>
-      <div
+      <PaymentSheet
         ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Take payment"
-        className={`fixed inset-0 ${stackedOverSheet ? 'z-[1020]' : 'z-[110]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}
+        title="Take payment"
+        inert={subSheetOpen ? '' : undefined}
+        aria-hidden={subSheetOpen}
+        onClose={() => onClose?.()}
+        busy={checkoutBusy}
+        desktopVisible={desktopVisible}
+        stackedOverSheet={stackedOverSheet}
       >
-        {/* Header */}
-        <div
-          className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
-          style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
-        >
-          <button
-            type="button"
-            onClick={() => { if (!sendingInvoice) onClose?.(); }}
-            disabled={sendingInvoice}
-            aria-label="Close"
-            className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900 disabled:opacity-50"
-          >
-            <X size={22} strokeWidth={1.75} />
-          </button>
-          <div className="flex-1" />
-        </div>
-
-        <div className="px-5 pt-8 pb-10 mx-auto" style={{ maxWidth: 560 }}>
-          {/* Amount */}
-          <div
-            className="text-zinc-900"
-            style={{ fontSize: 64, fontWeight: 400, letterSpacing: '-0.02em', lineHeight: 1 }}
-          >
-            ${amount.toFixed(2)}
+        <PaymentTotal amount={`$${amount.toFixed(2)}`} />
+        <TapToPaySection offline={offline} charging={charging} checkingPayment={checkingSafariPayment} onTapToPay={handleTapToPay} sendingInvoice={sendingInvoice} />
+        {error && (
+          <div className="text-alert-fg text-center text-14">
+            {error}
           </div>
-          <div
-            className="text-ink-tertiary"
-            style={{ fontSize: 14, marginTop: 10 }}
-          >
-            ${amount.toFixed(2)}
-          </div>
+        )}
 
-          {/* Tap to Pay card */}
-          <TapToPaySection offline={offline} charging={charging} onTapToPay={handleTapToPay} />
-          {error && (
-            <div
-              className="text-alert-fg text-center"
-              style={{ fontSize: 13, marginTop: 8 }}
+        <div className="grid grid-cols-2 gap-3">
+          {methods.map((m) => (
+            <Button
+              key={m.key}
+              density="touch"
+              onClick={m.onClick}
+              disabled={checkoutBusy || m.disabled}
+              className="w-full min-w-0 !min-h-12 flex-col !gap-0 text-center whitespace-normal last:odd:col-span-2"
             >
-              {error}
-            </div>
-          )}
-
-          {/* Tender rows */}
-          <div className="mt-6 bg-white">
-            {methods.map((m) => (
-              <button
-                key={m.key}
-                type="button"
-                onClick={m.onClick}
-                disabled={m.disabled}
-                className={
-                  'w-full flex items-center justify-between py-4 border-b border-hairline border-zinc-200 text-left u-focus-ring bg-white ' +
-                  (m.disabled ? 'opacity-60 cursor-not-allowed' : 'active:bg-zinc-50')
-                }
-              >
-                <span
-                  className={
-                    'font-medium ' +
-                    (m.disabled ? 'text-ink-tertiary' : 'text-zinc-900')
-                  }
-                  style={{ fontSize: 15 }}
-                >
-                  {m.label}
-                </span>
-                <div className="flex items-center gap-2">
-                  {m.subtitle && (
-                    <span
-                      className="text-ink-tertiary"
-                      style={{ fontSize: 14 }}
-                    >
-                      {m.subtitle}
-                    </span>
-                  )}
-                  <ChevronRight size={16} className="text-ink-tertiary" />
-                </div>
-              </button>
-            ))}
-          </div>
-          {!isAdmin && (
-            <div className="text-ink-tertiary" style={{ fontSize: 14, marginTop: 12 }}>
-              Cash or check: the office records it.
-            </div>
-          )}
+              <span>{m.label}</span>
+              {m.subtitle && <span className="font-normal">{m.subtitle}</span>}
+            </Button>
+          ))}
         </div>
-      </div>
+        {!isAdmin && (
+          <div className="text-14 text-center visit-sheet-muted">
+            Cash or check: the office records it.
+          </div>
+        )}
+      </PaymentSheet>
 
       {showManualCard && invoiceToken && (
         <MobileManualCardSheet
@@ -450,8 +435,6 @@ export default function MobilePaymentSheet({
           stackedOverSheet={stackedOverSheet}
           service={service}
           invoiceId={invoiceId}
-          customerId={service?.customerId || service?.customer_id}
-          customerName={service?.customerName || service?.customer_name}
           onClose={() => setShowCardOnFile(false)}
           onChargeSuccess={(r) => {
             onChargeSuccess?.(r);

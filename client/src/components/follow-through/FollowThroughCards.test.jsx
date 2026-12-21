@@ -37,7 +37,7 @@ describe('callback cards', () => {
     adminFetch.mockResolvedValue({ ...feed, commitments: [{ ...row, evidence: [{ quote: 'I will call you back tomorrow', speaker: 'agent' }] }] });
     const first = render(<FollowThroughCards ui={ui} />);
     await screen.findByText('“I will call you back tomorrow”');
-    expect(screen.getByText(/\+15555550176 · Call /)).toBeInTheDocument();
+    expect(screen.getByText(/\(555\) 555-0176 · Call /)).toBeInTheDocument();
     first.unmount();
     const { from_phone: _from, ...technicianRow } = row;
     adminFetch.mockResolvedValue({ ...feed, commitments: [technicianRow] });
@@ -53,6 +53,14 @@ describe('callback cards', () => {
     await screen.findByText(row.description);
     expect(adminFetch).toHaveBeenCalledWith(LIST);
     expect(screen.getByText(/^Due /)).toBeInTheDocument();
+  });
+  it('reads again as soon as the host says it reopened a callback', async () => {
+    const view = render(<FollowThroughCards ui={ui} refreshKey={0} />);
+    await screen.findByText(row.description);
+    adminFetch.mockResolvedValue({ ...feed, commitments: [row, { ...row, id: 'reopened', description: 'Reopened callback' }] });
+    view.rerender(<FollowThroughCards ui={ui} refreshKey={1} />);
+    expect(await screen.findByText('Reopened callback')).toBeInTheDocument();
+    expect(adminFetch).toHaveBeenCalledTimes(2);
   });
   it('renders nothing while callback cards are off', async () => {
     adminFetch.mockResolvedValue({ ...feed, callbacks_enabled: false, commitments: [] });
@@ -116,28 +124,13 @@ describe('callback cards', () => {
     expect(screen.getByText('1 snoozed callback')).toBeInTheDocument();
     expect(screen.getByText(/^Snoozed until /)).toBeInTheDocument();
   });
-  it('passes the hints filter through and reports its counts to the host', async () => {
+  it('reports its counts to the host', async () => {
     const onSummary = vi.fn();
     adminFetch.mockResolvedValue({ ...feed, commitments: [row, { ...row, id: 'late', description: 'Late callback', overdue: true }] });
-    render(<FollowThroughCards ui={ui} hints={false} onSummary={onSummary} />);
+    render(<FollowThroughCards ui={ui} onSummary={onSummary} />);
     await screen.findByText('Late callback');
-    expect(adminFetch).toHaveBeenCalledWith(LIST.replace('&limit', '&hints=0&limit'));
+    expect(adminFetch).toHaveBeenCalledWith(LIST);
     await waitFor(() => expect(onSummary).toHaveBeenLastCalledWith({ enabled: true, open: 2, overdue: 1, hasMore: false }));
-  });
-  it('drops the previous filter\'s rows and pagination when the hints filter changes', async () => {
-    adminFetch.mockImplementation(async (url) => {
-      if (url.includes('hints=0')) throw new Error('Could not load follow-through.');
-      return { ...feed, has_more: true, next_offset: 100 };
-    });
-    const onSummary = vi.fn();
-    const { rerender } = render(<FollowThroughCards ui={ui} hints onSummary={onSummary} />);
-    await screen.findByText('Load more');
-    rerender(<FollowThroughCards ui={ui} hints={false} onSummary={onSummary} />);
-    await screen.findByText('Could not load follow-through.');
-    await waitFor(() => expect(onSummary).toHaveBeenLastCalledWith({ enabled: false, open: 0, overdue: 0, hasMore: false }));
-    expect(screen.queryByText(row.description)).not.toBeInTheDocument();
-    expect(screen.queryByText('Load more')).not.toBeInTheDocument();
-    expect(screen.queryByText('No follow-through needs attention.')).not.toBeInTheDocument();
   });
   it('re-reads every loaded page on a background refresh instead of snapping back to page one', async () => {
     const second = { ...row, id: 'callback-2', description: 'Second page callback' };
@@ -153,7 +146,7 @@ describe('callback cards', () => {
     expect(screen.getByText('Second page callback')).toBeInTheDocument();
     expect(screen.getByText(row.description)).toBeInTheDocument();
   });
-  it('lets a Load more page land when a focus, poll or manual refresh fires mid-read', async () => {
+  it('lets a Load more page land when a focus or poll refresh fires mid-read', async () => {
     let releasePage;
     adminFetch.mockImplementation((url) => url.includes('offset=100')
       ? new Promise((resolve) => { releasePage = () => resolve({ ...feed, commitments: [{ ...row, id: 'callback-2', description: 'Second page callback' }] }); })
@@ -163,7 +156,6 @@ describe('callback cards', () => {
     await waitFor(() => expect(releasePage).toBeTypeOf('function'));
     adminFetch.mockClear();
     fireEvent(window, new Event('focus'));
-    fireEvent.click(screen.getByText('Refresh'));
     expect(adminFetch).not.toHaveBeenCalled();
     releasePage();
     await screen.findByText('Second page callback');
@@ -184,7 +176,7 @@ describe('callback cards', () => {
   it.each(['outbound', 'outbound-api', 'outbound-dial'])('shows and dials the customer side of a %s call', async (direction) => {
     adminFetch.mockResolvedValue({ ...feed, commitments: [{ ...row, direction, from_phone: '+15555550100', to_phone: '+15555550199' }] });
     render(<FollowThroughCards ui={ui} />);
-    await screen.findByText(/^\+15555550199 · Call /);
+    await screen.findByText(/^\(555\) 555-0199 · Call /);
     fireEvent.click(screen.getByText('Call'));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/communications/call', expect.objectContaining({
       body: JSON.stringify({ to: '+15555550199', relatedCommitmentId: 'callback-1', expected_at: row.updated_at }),
@@ -195,28 +187,21 @@ describe('callback actions', () => {
   it.each(['fulfill', 'dismiss', 'two_hours', 'tomorrow'])('sends a versioned canonical PATCH for %s', async (action) => {
     render(<FollowThroughCards ui={ui} />);
     await screen.findByText(row.description);
-    const button = { fulfill: 'Done', dismiss: 'Dismiss' }[action];
-    if (button) fireEvent.click(screen.getByText(button));
-    else fireEvent.change(screen.getByLabelText('Snooze callback for Synthetic Caller'), { target: { value: action } });
+    const snooze = { two_hours: 'Snooze 2 hours', tomorrow: 'Snooze to next working morning' }[action];
+    fireEvent.click(screen.getByText(snooze || { fulfill: 'Done', dismiss: 'Dismiss' }[action]));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/call-recordings/commitments/callback-1', {
-      method: 'PATCH', body: JSON.stringify({ action: button ? action : 'snooze',
-        ...(button ? {} : { snooze: action }), expected_at: row.updated_at }),
+      method: 'PATCH', body: JSON.stringify({ ...(snooze ? { action: 'snooze', snooze: action } : { action }), expected_at: row.updated_at }),
     }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(3));
   });
-  it('refreshes after an action through the hints filter in force when the action finishes', async () => {
-    let releasePatch;
-    adminFetch.mockImplementation((url, options) => options
-      ? new Promise((resolve) => { releasePatch = () => resolve({ success: true }); }) : Promise.resolve(feed));
-    const { rerender } = render(<FollowThroughCards ui={ui} hints />);
-    fireEvent.click(await screen.findByText('Done'));
-    await waitFor(() => expect(releasePatch).toBeTypeOf('function'));
-    rerender(<FollowThroughCards ui={ui} hints={false} />);
-    adminFetch.mockClear();
-    releasePatch();
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(LIST.replace('&limit', '&hints=0&limit')));
-    await waitFor(() => expect(screen.queryByText(/Done/)).toBeEnabled());
-    expect(adminFetch.mock.calls.map(([url]) => url)).not.toContain(LIST);
+  it('dismisses only after the page asked', async () => {
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    render(<FollowThroughCards ui={ui} confirm={confirm} />);
+    fireEvent.click(await screen.findByText('Dismiss'));
+    await waitFor(() => expect(confirm).toHaveBeenCalledWith('Dismiss the callback to Synthetic Caller?', { confirmLabel: 'Dismiss' }));
+    expect(adminFetch.mock.calls.every(([, options]) => !options)).toBe(true);
+    fireEvent.click(screen.getByText('Dismiss'));
+    await waitFor(() => expect(adminFetch.mock.calls.filter(([, options]) => options)).toHaveLength(1));
   });
   it('refreshes a stale callback after a rejected update and displays the conflict', async () => {
     adminFetch.mockImplementation(async (url, options) => {

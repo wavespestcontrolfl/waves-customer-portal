@@ -354,6 +354,9 @@ app.use('/api/public/visit-check', require('./routes/public-visit-check'));
 // other dark public routes use (codex P0 r1 on #5399). The route re-runs it.
 app.use('/api/booking/preferred-time', ...require('./routes/booking').preferredTimePreParserGuard);
 
+// Ahead of every staff route: a 502 or 504 would reach staff without its reason.
+app.use(['/api/admin', '/api/tech', '/api/ai/admin'], require('./middleware/keep-error-reason').keepErrorReason);
+
 // Staff two-step code step (GATE_ADMIN_MFA, dark): no-store/noindex headers
 // and the generic unknown-route 404 while the gate is off, mounted in the same
 // position — above cors(), the global `/api/` limiter, the login limiter and
@@ -1201,6 +1204,7 @@ app.use('/api/admin/pricing', require('./routes/admin-pricing-strategy'));
 app.use('/api/admin/lawn-assessment', require('./routes/admin-lawn-assessment'));
 // Read-only preview of a not-yet-completed visit's customer report (admin only; sends/writes nothing).
 app.use('/api/admin/report-preview', require('./routes/admin-report-preview'));
+app.use('/api/admin/report-archive', require('./routes/admin-report-archive'));
 // Photo-assessment lead magnets (lawn + pest) — admin list/detail/send surface.
 app.use('/api/admin/photo-assessments', require('./routes/admin-photo-assessments'));
 // Recruiting queue — job applications from the public careers funnel.
@@ -1278,8 +1282,6 @@ app.use('/api/admin/pest-pressure', require('./routes/admin-pest-pressure'));
 app.use('/api/admin/pricing-proposals', require('./routes/admin-pricing-proposals'));
 app.use('/api/admin/pricing-reality-check', require('./routes/admin-pricing-reality-check'));
 app.use('/api/admin/rate-review', require('./routes/admin-rate-review'));
-app.use('/api/admin/route-scorecard', require('./routes/admin-route-scorecard'));
-app.use('/api/admin/call-capacity-ledger', require('./routes/admin-call-capacity-ledger'));
 app.use('/api/tech/field-lead', require('./routes/tech-field-lead'));
 // Technician estimate tool (GATE_TECH_ESTIMATES, dark): every path answers 404 {enabled:false} while the gate or the technician's switch is off.
 app.use('/api/tech/estimates', require('./routes/tech-estimates'));
@@ -1351,8 +1353,8 @@ if (config.nodeEnv === 'production') {
     {
       prefix: '/admin/today',
       manifest: '/tech-manifest.json',
-      title: 'Waves Tech',
-      appleTitle: 'Waves Tech',
+      title: 'Waves Admin',
+      appleTitle: 'Waves Admin',
       themeColor: '#18181B',
       htmlClass: 'admin-app',
     },
@@ -1372,8 +1374,8 @@ if (config.nodeEnv === 'production') {
     {
       prefix: '/tech',
       manifest: '/tech-manifest.json',
-      title: 'Waves Tech',
-      appleTitle: 'Waves Tech',
+      title: 'Waves Admin',
+      appleTitle: 'Waves Admin',
       themeColor: '#18181B',
     },
   ];

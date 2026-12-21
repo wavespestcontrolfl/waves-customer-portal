@@ -154,7 +154,54 @@ async function apiGet(path) {
   return res.ok ? res.json() : Promise.reject(new Error(`${res.status}`));
 }
 
-export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = null, onReplySending = null, resolveTrackingActions }) {
+function reconcileFeedCards(prev, notifications, fresh, seenIds, seenAt, replyStates) {
+  const listed = new Set(notifications.map((n) => n.id));
+  const refreshedCards = new Map(notifications.filter((n) => PHOTO_TYPES.has(n.type) || VISIT_TYPES.has(n.type)).map((n) => [n.id, n]));
+  const gone = prev.filter((n) => !listed.has(n.id) && !replyStates.has(n.id));
+  gone.forEach((n) => { seenIds.delete(n.id); seenAt.delete(n.id); });
+  let refreshed = false;
+  const kept = prev.filter((n) => !gone.includes(n)).map((n) => {
+    const latest = refreshedCards.get(n.id);
+    if (!latest || (latest.type === n.type && JSON.stringify(latest.payload) === JSON.stringify(n.payload))) return n;
+    refreshed = true;
+    return { ...n, type: latest.type, payload: latest.payload };
+  });
+  return gone.length === 0 && fresh.length === 0 && !refreshed ? prev : [...kept, ...fresh];
+}
+
+function useTrackingNoticesSync({ active, dismiss, loaded, error, refresh, onChange }) {
+  useEffect(() => {
+    if (!onChange) return;
+    onChange({
+      notices: active.filter((n) => TRACKING_TYPES.has(n.type)),
+      dismiss, loaded, error, refresh,
+    });
+  }, [active, dismiss, loaded, error, refresh, onChange]);
+}
+
+function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
+  const [feedLoaded, setFeedLoaded] = useState(false);
+  const [feedError, setFeedError] = useState(false);
+  const pollSeqRef = useRef(0);
+  const poll = useCallback(async () => {
+    const seq = ++pollSeqRef.current;
+    try {
+      const { notifications = [] } = await apiGet('/api/tech/notifications');
+      if (seq !== pollSeqRef.current) return;
+      const fresh = notifications.filter((n) => !seenIds.current.has(n.id));
+      fresh.forEach((n) => seenIds.current.add(n.id));
+      setActive((prev) => reconcileFeedCards(prev, notifications, fresh, seenIds.current, seenAt.current, replyStatesRef.current));
+      setFeedError(false);
+      setFeedLoaded(true);
+    } catch {
+      if (seq !== pollSeqRef.current) return;
+      setFeedError(true);
+    }
+  }, [seenIds, seenAt, replyStatesRef, setActive]);
+  return { feedLoaded, feedError, poll };
+}
+
+export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = null, onReplySending = null, resolveTrackingActions, onTrackingNoticesChange }) {
   const elsewhere = placement === 'elsewhere';
   const [active, setActive] = useState([]);
   const seenIds = useRef(new Set());
@@ -189,45 +236,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     setSeenTick((t) => t + 1);
   }, []);
 
-  const poll = useCallback(async () => {
-    try {
-      const { notifications = [] } = await apiGet('/api/tech/notifications');
-      const fresh = notifications.filter((n) => !seenIds.current.has(n.id));
-      fresh.forEach((n) => seenIds.current.add(n.id));
-      // The server feed is the source of truth for what is still open: a
-      // card the feed no longer lists leaves this screen too (tapped "Got it"
-      // on the tech's other device, pushed out of the feed window by a burst,
-      // or aged out by the server: a storm nudge after 6 hours).
-      // It is forgotten, so it can come back if the feed lists it again. No
-      // /read post: the server already stopped serving it, or another device
-      // handled it. A text card whose Reply is open or sending stays until the
-      // compose closes (the next poll then removes it): its draft or send
-      // result must not vanish under the tech.
-      const listed = new Set(notifications.map((n) => n.id));
-      // A photo card's date is re-read from the live visit on every poll
-      // (visit-prep-tech-alert.js refreshPhotoCardDates), so a card already
-      // on screen takes the new payload when the visit moves (Codex #5303 r6).
-      // A schedule-change card is re-read the same way, and can change kind
-      // too (a moved visit, one now on another route, a cancellation:
-      // tech-visit-notifications.js refreshVisitCards).
-      const refreshedCards = new Map(notifications.filter((n) => PHOTO_TYPES.has(n.type) || VISIT_TYPES.has(n.type)).map((n) => [n.id, n]));
-      setActive((prev) => {
-        const gone = prev.filter((n) => !listed.has(n.id) && !replyStatesRef.current.has(n.id));
-        gone.forEach((n) => { seenIds.current.delete(n.id); seenAt.current.delete(n.id); });
-        let refreshed = false;
-        const kept = prev.filter((n) => !gone.includes(n)).map((n) => {
-          const latest = refreshedCards.get(n.id);
-          if (!latest || (latest.type === n.type && JSON.stringify(latest.payload) === JSON.stringify(n.payload))) return n;
-          refreshed = true;
-          return { ...n, type: latest.type, payload: latest.payload };
-        });
-        if (gone.length === 0 && fresh.length === 0 && !refreshed) return prev;
-        return [...kept, ...fresh];
-      });
-    } catch {
-      // network hiccups are fine; next poll will retry
-    }
-  }, []);
+  const { feedLoaded, feedError, poll } = useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive });
 
   // One read on mount. After that the shared hook reads every POLL_MS only while
   // the page is visible and online, and once at once when the tech comes back
@@ -349,10 +358,12 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
   // "Got it" on a visit card: optimistic, but a dismiss the network lost
   // must not hide the card for the rest of the session — the server still
   // lists it, so forgetting the id lets the next poll bring it back.
-  function dismissVisitCard(id) {
+  const dismissVisitCard = useCallback((id) => {
     setActive((prev) => prev.filter((n) => n.id !== id));
     apiPost(`/api/tech/notifications/${id}/dismiss`).catch(() => { seenIds.current.delete(id); });
-  }
+  }, []);
+
+  useTrackingNoticesSync({ active, dismiss: dismissVisitCard, loaded: feedLoaded, error: feedError, refresh: poll, onChange: onTrackingNoticesChange });
 
   // Only types with a card render (and wait to be seen); the rest ride the timer above.
   const shownCards = cards.filter((n) => TIMED_RENDERED_TYPES.has(n.type) || KEPT_TYPES.has(n.type));
@@ -701,6 +712,89 @@ function TextCardActions({ n, onDismiss, techLine, request, onReplyState }) {
   );
 }
 
+// Inline missed-time form for auto clock-out cards (GATE_TRUCK_CLOCK_OUT):
+// posts to POST /api/tech/timetracking/report-missed-time so post-stop work
+// (fueling, supplies, notes) creates a logged audit row + admin review bell.
+const makeMissedSubmissionId = () => `mt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+function MissedTimeReportControl({ workDate }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const [minutes, setMinutes] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [errMsg, setErrMsg] = useState('');
+  const submissionIdRef = useRef(makeMissedSubmissionId());
+
+  if (sent) {
+    return (
+      <div data-testid="missed-time-sent" style={{ fontSize: 13, color: '#166534', marginBottom: 10 }}>
+        Missed time sent to the office for payroll review.
+      </div>
+    );
+  }
+  if (!open) {
+    return (
+      <button type="button" onClick={() => { setOpen(true); setErrMsg(''); }} style={{ ...btnPrimary, width: '100%', marginBottom: 8 }}>
+        Report missed time
+      </button>
+    );
+  }
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const trimmed = note.trim();
+    if (trimmed.length < 3) {
+      setErrMsg('Add a short note describing the extra work (at least 3 characters).');
+      return;
+    }
+    setSending(true);
+    setErrMsg('');
+    try {
+      const payload = { note: trimmed, submissionId: submissionIdRef.current };
+      if (workDate) payload.workDate = workDate;
+      if (minutes.trim()) payload.minutes = Number(minutes.trim());
+      await apiPost('/api/tech/timetracking/report-missed-time', payload);
+      setSent(true);
+      setOpen(false);
+    } catch {
+      setErrMsg('Could not send right now — please try again or let the office know.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} data-testid="missed-time-form" style={{ marginBottom: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <input
+        type="number"
+        min="1"
+        max="480"
+        inputMode="numeric"
+        placeholder="Extra minutes (optional)"
+        value={minutes}
+        onChange={(e) => { setMinutes(e.target.value); submissionIdRef.current = makeMissedSubmissionId(); }}
+        style={{ padding: '8px 10px', borderRadius: 4, border: `1px solid ${COLORS.borderStrong}`, fontSize: 14 }}
+      />
+      <textarea
+        rows={2}
+        maxLength={300}
+        placeholder="What did you work on after your last stop? (e.g., fueled truck, supply run)"
+        value={note}
+        onChange={(e) => { setNote(e.target.value); submissionIdRef.current = makeMissedSubmissionId(); }}
+        style={{ padding: '8px 10px', borderRadius: 4, border: `1px solid ${COLORS.borderStrong}`, fontSize: 14, resize: 'vertical' }}
+      />
+      {errMsg && <div style={{ fontSize: 13, color: COLORS.red }}>{errMsg}</div>}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="submit" disabled={sending} style={{ ...btnPrimary, opacity: sending ? 0.6 : 1 }}>
+          {sending ? 'Sending…' : 'Send to office'}
+        </button>
+        <button type="button" disabled={sending} onClick={() => setOpen(false)} style={btnSecondary}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
 // The 7 PM reminder that visits from today are still open
 // (tech-open-visit-nudge.js). The server composes `message`: a count line,
 // then one line per stop. Kept until "Got it" like a visit card.
@@ -714,6 +808,7 @@ function OpenVisitsCard({ n, onDismiss }) {
       <div style={{ fontSize: 14, color: COLORS.text, marginBottom: 12, lineHeight: 1.4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
         {n.message}
       </div>
+      {n.type === 'tech_auto_clock_out' && Boolean(p.work_date) && <MissedTimeReportControl workDate={p.work_date} />}
       <button onClick={onDismiss} style={{ ...btnSecondary, width: '100%' }}>Got it</button>
     </div>
   );

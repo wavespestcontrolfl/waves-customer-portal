@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import DispatchPageV2 from './DispatchPageV2';
+import DispatchPageV2, { ScheduleFollowUps } from './DispatchPageV2';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString } from '../../lib/timezone';
 
@@ -20,8 +20,8 @@ vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
 vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, EditReminderModal: () => null, patchCalendarReminder: vi.fn() }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
-vi.mock('./ForgottenMoneyStrip', () => ({ default: () => null }));
-vi.mock('./OnHoldStrip', () => ({ default: () => null }));
+vi.mock('./ForgottenMoneyStrip', () => ({ default: () => <div>Money queue</div> }));
+vi.mock('./OnHoldStrip', () => ({ default: () => <div>Hold queue</div> }));
 vi.mock('../../components/schedule/BatchRainOutSheet', () => ({ default: () => null }));
 vi.mock('../../components/schedule/TimeGridDay', () => ({ default: () => <div data-testid="day-grid">Day grid</div> }));
 vi.mock('./SchedulePage', () => ({
@@ -171,19 +171,15 @@ describe('Today on an office phone', () => {
     expect(adminFetch.mock.calls.filter(([, options]) => options?.method && options.method !== 'GET')).toEqual([]);
   });
 
-  it('shares one set of arrows with the calendar, search and day tools', async () => {
+  it('shares one set of arrows with the calendar and appointment search', async () => {
     appointments = [NEXT];
     renderPage({ role: 'admin' });
-    const calendar = await screen.findByRole('button', { name: /Choose day/ });
-    expect(calendar).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByText('Day strip')).toBeNull();
-    fireEvent.click(calendar);
-    expect(screen.getByText('Day strip')).toBeVisible();
+    expect(await screen.findByText('Day strip')).toBeVisible();
+    expect(screen.queryByText(/(Money|Hold) queue/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Previous day' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Next day' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Day tools' }));
-    expect(screen.queryByText('Day strip')).toBeNull();
-    expect(calendar).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Search appointments' }));
+    expect(screen.getByText('Day strip')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Search appointments' })).toBeEnabled();
   });
 
@@ -199,6 +195,18 @@ describe('Today on an office phone', () => {
     renderPage({ role });
     await screen.findAllByText('Jordan Brooks');
     expect(Boolean(screen.queryByTestId('route-focus'))).toBe(hasHero);
-    expect(screen.queryByRole('button', { name: /Choose day/ })).toBeNull();
+    expect(screen.getByText('Day strip')).toBeVisible();
+  });
+
+  it('keeps ScheduleFollowUps focused on money and held visits without a gate entrances banner', () => {
+    render(
+      <MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&view=follow-ups']}>
+        <ScheduleFollowUps />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('Money queue')).toBeVisible();
+    expect(screen.getByText('Hold queue')).toBeVisible();
+    expect(screen.queryByTestId('gate-coverage-banner')).toBeNull();
+    expect(screen.queryByText(/Gate entrances/i)).toBeNull();
   });
 });

@@ -103,10 +103,10 @@ function useGateActions(visitId, onChanged, onFresh) {
     setBusy(true);
     setNote(null);
     try {
-      await adminFetch(`/admin/neighborhood-access/visits/${encodeURIComponent(visitId)}/entries${suffix}`, {
+      const saved = await adminFetch(`/admin/neighborhood-access/visits/${encodeURIComponent(visitId)}/entries${suffix}`, {
         method: 'POST', body: JSON.stringify(body),
       });
-      setNote({ ok });
+      setNote({ ok: typeof ok === 'function' ? ok(saved) : ok });
       await refresh();
       return true;
     } catch (err) {
@@ -123,7 +123,8 @@ function useGateActions(visitId, onChanged, onFresh) {
     note,
     clearNote: () => setNote(null),
     reportWrong: (line) => post(`/${encodeURIComponent(line.entryId)}/wrong`, { code: line.entryCode }, 'Reported. The office will check that code.'),
-    add: (code) => post('', { code }, "Saved to this neighborhood's gate codes."),
+    // A home in no neighborhood keeps the code itself (the server says which).
+    add: (code) => post('', { code }, (saved) => (saved?.scope === 'home' ? 'Saved to this home.' : "Saved to this neighborhood's gate codes.")),
   };
 }
 

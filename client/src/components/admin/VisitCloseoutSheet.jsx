@@ -1,6 +1,8 @@
+// admin-ui-standard: v1
 import { useState } from 'react';
 import { X, CheckCircle2, ClipboardList } from 'lucide-react';
 import { Button, Sheet, SheetBody, SheetFooter, SheetHeader } from '../ui';
+import { useAdminPortalShellClass, useFieldPortalClass } from '../tech/fieldPortal';
 import { CompletionPanel } from '../../pages/admin/SchedulePage';
 import { putVisitCompletionDraft } from '../../lib/completion-resume-store';
 import { useCloseoutLoad, useCloseoutSend } from '../../hooks/useVisitCloseout';
@@ -28,7 +30,7 @@ function MemberCard({ service, form, packet, busy, onOpen }) {
           <h3 className="text-base font-medium">{service.serviceType}</h3>
           <p className="mt-1 text-sm text-zinc-600">{status}</p>
           {photos > 0 && <p className="mt-1 text-sm text-zinc-600">{photos} {photos === 1 ? 'photo' : 'photos'} saved</p>}
-          {!packet && <Button variant="secondary" className="mt-3 text-sm" disabled={busy} onClick={onOpen}>{form ? 'Edit form' : 'Open form'}</Button>}
+          {!packet && <Button className="mt-3 w-full text-sm sm:w-auto" disabled={busy} onClick={onOpen}>{form ? 'Edit form' : 'Open form'}</Button>}
         </div>
       </div>
     </section>
@@ -51,12 +53,13 @@ function CloseoutNotes({ visit, packet, state, result, prepared, total, busy, on
       {finished && <p role="status" className={`rounded-sm border p-4 ${officeReview ? 'border-alert-fg text-alert-fg' : 'border-zinc-200 bg-zinc-50'}`}>{officeReview ? 'Visit recorded. The office has an alert to review the service closeout, billing, or delivery.' : 'Visit closeout is complete.'}</p>}
       {paymentLine(result) && <p className="text-sm text-zinc-600">{paymentLine(result)}</p>}
       {visit.summaryRevoked && <p className="text-sm text-zinc-600">The shared summary link has been revoked.</p>}
-      {visit.canRevokeSummary && <Button variant="secondary" className="text-sm" disabled={busy} onClick={onRevoke}>Revoke shared summary link</Button>}
+      {visit.canRevokeSummary && <Button variant="ghost" className="text-sm" disabled={busy} onClick={onRevoke}>Revoke shared summary link</Button>}
     </>
   );
 }
 
 export default function VisitCloseoutSheet({ visitId, products, operatorId, onClose, onSaved }) {
+  const sheetClassName = [useAdminPortalShellClass(), useFieldPortalClass(), 'waves-visit-closeout-sheet'].filter(Boolean).join(' ');
   const scope = operatorScope(operatorId);
   const load = useCloseoutLoad(visitId, scope);
   const [editing, setEditing] = useState(null);
@@ -90,9 +93,9 @@ export default function VisitCloseoutSheet({ visitId, products, operatorId, onCl
   };
 
   return (
-    <Sheet open onClose={closeIfIdle} width="lg" ariaLabel="Close out visit">
+    <Sheet open onClose={closeIfIdle} width="lg" ariaLabel="Close out visit" className={sheetClassName}>
       <SheetHeader>
-        <div>
+        <div className="min-w-0 [overflow-wrap:anywhere]">
           <h2 className="text-xl font-medium text-zinc-900">{finished ? 'Visit recorded' : 'Close out visit'}</h2>
           <p className="mt-1 text-sm text-zinc-600">{services[0]?.customerName || 'Combined service visit'}</p>
         </div>
@@ -101,7 +104,7 @@ export default function VisitCloseoutSheet({ visitId, products, operatorId, onCl
       <SheetBody className="space-y-5 text-base text-zinc-900">
         {!visit && !error && <p role="status">Loading the visit…</p>}
         {error && <div role="alert" className="rounded-sm border border-alert-fg p-4 text-alert-fg">{error}</div>}
-        {!visit && error && <Button className="text-sm" onClick={load.retry}>Try again</Button>}
+        {!visit && error && <Button className="w-full text-sm sm:w-auto" onClick={load.retry}>Try again</Button>}
         {visit && <>
           <CloseoutNotes visit={visit} packet={packet} state={state} result={send.result} prepared={services.filter(formOf).length} total={services.length} busy={send.busy} onRevoke={send.revokeSummary}>
             <div className="space-y-3">
@@ -110,8 +113,8 @@ export default function VisitCloseoutSheet({ visitId, products, operatorId, onCl
           </CloseoutNotes>
         </>}
       </SheetBody>
-      <SheetFooter>
-        <Button variant="secondary" className="text-sm" disabled={send.busy} onClick={closeIfIdle}>{finished ? 'Done' : 'Close'}</Button>
+      <SheetFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-flow-col max-md:auto-cols-fr max-md:[&>button]:px-2">
+        <Button variant="ghost" className="text-sm" disabled={send.busy} onClick={closeIfIdle}>{finished ? 'Done' : 'Close'}</Button>
         {visit && !finished && <Button className="text-sm" disabled={send.busy || (!packet && !send.ready)} onClick={() => send.submit()}>{send.busy ? 'Saving visit…' : packet ? 'Resume closeout' : 'Complete visit'}</Button>}
       </SheetFooter>
     </Sheet>

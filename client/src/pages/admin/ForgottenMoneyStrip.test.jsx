@@ -63,11 +63,17 @@ describe('ForgottenMoneyStrip', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('renders nothing when totalCount is 0', async () => {
+  it('shows an empty result only after a successful read', async () => {
     adminFetch.mockResolvedValueOnce({ asOfDateEt: '2026-12-18', totalCount: 0, summary: {}, stuckOnSite: [], droppedBookings: [], forgottenQuotes: [] });
-    const { container } = render(<ForgottenMoneyStrip enabled />);
-    await screen.findByText(() => true).catch(() => {});
-    expect(container).toBeEmptyDOMElement();
+    render(<ForgottenMoneyStrip enabled />);
+    expect(await screen.findByText(/No missed bookings/)).toBeVisible();
+  });
+
+  it('distinguishes an unavailable list from a clean one', async () => {
+    adminFetch.mockRejectedValueOnce(new Error('offline'));
+    render(<ForgottenMoneyStrip enabled />);
+    expect(await screen.findByText(/Could not load money follow-ups/)).toBeVisible();
+    expect(screen.queryByText(/No missed bookings/)).toBeNull();
   });
 
   it('shows summary counts and links for all three forgotten-money buckets', async () => {

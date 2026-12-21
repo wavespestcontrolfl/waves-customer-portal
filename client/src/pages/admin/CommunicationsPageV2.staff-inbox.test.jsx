@@ -16,7 +16,7 @@ const jsonResponse = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 const tick = async (ms = 350) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
-let messages, blockedNumbers, statsHandler, sendHandler;
+let messages, blockedNumbers, sendHandler;
 
 const setup = (route = "/", props = {}, ownerId = "admin-1") =>
   render(
@@ -40,13 +40,11 @@ beforeEach(() => {
     inbound("m2", "Thanks for treating the yard", "+19415550101", { customerName: "Bob Marsh", customerId: "cust-2", isRead: true }),
   ];
   blockedNumbers = [];
-  statsHandler = () => jsonResponse({ totalSent: 12, totalReceived: 8, channelStats: [{ type: "auto_reply", sent: 3 }] });
   sendHandler = () => jsonResponse({ sent: true, providerMessageId: "SMaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
   vi.stubGlobal("fetch", vi.fn(async (url, init) => {
     const parsed = new URL(String(url), "http://localhost");
     if (parsed.pathname.endsWith("/log")) return jsonResponse({ messages, hasMore: false, page: 1 });
     if (parsed.pathname.endsWith("/blocked-numbers")) return jsonResponse({ numbers: blockedNumbers });
-    if (parsed.pathname.endsWith("/stats")) return statsHandler(init?.signal);
     if (parsed.pathname.endsWith("/sms")) return sendHandler(init);
     if (parsed.pathname.endsWith("/drafts/approval-1")) {
       return jsonResponse({ id: "approval-1", draftResponse: "Pending draft reply", recipientPhone: "+19415550100", customerPhone: "+19415550100", resolvedFromNumber: line });
@@ -62,7 +60,7 @@ afterEach(() => {
   window.history.replaceState({}, "", "/");
 });
 
-it("defaults the empty staff composer collapsed on phone while keeping the form mounted and toggle accessible", async () => {
+it("keeps the empty staff composer closed, with the form mounted, until New text opens it at the To box", async () => {
   const { container } = setup();
   await tick();
 
@@ -74,18 +72,16 @@ it("defaults the empty staff composer collapsed on phone while keeping the form 
   expect(container.querySelector('input[type="file"]')).toBeDisabled();
 
   const toggle = screen.getByRole("button", { name: "New text" });
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(toggle).toHaveAttribute("aria-controls", "sms-compose-v2");
-  expect(toggle).toHaveClass("md:hidden", "staff-inbox-new-text");
-  expect(screen.getByRole("button", { name: "Refresh messages" })).toBeInTheDocument();
-  expect(screen.getByText("Updates automatically while this inbox is open.")).toHaveClass("hidden", "md:inline");
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
 
   fireEvent.click(toggle);
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(toggle).toHaveTextContent("Close new text");
   expect(composer).not.toHaveClass("staff-inbox-composer-collapsed");
+  expect(screen.getByLabelText("Search by name or enter phone number")).toHaveFocus();
 
   fireEvent.click(toggle);
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(toggle).toHaveTextContent("New text");
   expect(composer).toHaveClass("staff-inbox-composer-collapsed");
 });
 
@@ -93,7 +89,7 @@ it("keeps empty composer collapsed for list filter queries like needsResponse=tr
   const { container } = setup("/admin/communications?needsResponse=true");
   await tick();
   expect(container.querySelector("#sms-compose-v2")).toHaveClass("staff-inbox-composer-collapsed");
-  expect(screen.getByRole("button", { name: "New text" })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("button", { name: "New text" })).toBeInTheDocument();
 });
 
 it("keeps inline customer composer outside staff-inbox scope and always visible", () => {
@@ -110,16 +106,11 @@ it("keeps composer visible for active conversation, reply handlers, deep links, 
   const { container } = setup();
   await tick();
   const composer = container.querySelector("#sms-compose-v2");
-  const toggle = screen.getByRole("button", { name: "New text" });
 
-  // Active conversation opens composer
+  // An open chat opens its reply box, so New text is not offered
   fireEvent.click(screen.getByText("Can we move Tuesday to afternoon?"));
   expect(composer).not.toHaveClass("staff-inbox-composer-collapsed");
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
-
-  expect(toggle).toHaveTextContent("View composer");
-  fireEvent.click(toggle);
-  expect(composer).not.toHaveClass("staff-inbox-composer-collapsed");
+  expect(screen.queryByRole("button", { name: "New text" })).not.toBeInTheDocument();
 
   // Reply handler from conversation view keeps composer open
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
@@ -163,49 +154,12 @@ it("treats errors, pending sends, and any non-empty compose state as active", ()
   expect(isStaffComposerActive({ search: "?needsResponse=true" })).toBe(false);
 });
 
-it("decouples optional stats so pending or failed stats never block threads or render bogus 0s, and keeps blocked filtering", async () => {
-  let resolveStats;
-  let statsSignal;
+it("keeps a blocked sender out of the list", async () => {
   blockedNumbers = [{ number: "+19415550101", blockType: "full" }];
-  statsHandler = (signal) => {
-    statsSignal = signal;
-    return new Promise((resolve) => { resolveStats = resolve; });
-  };
-
-  const view = setup();
-  await tick();
-
-  // Thread list renders immediately while stats is still pending; blocked sender is filtered out
-  expect(screen.getByText("Alice Lane")).toBeInTheDocument();
-  expect(screen.queryByText("Bob Marsh")).not.toBeInTheDocument();
-  // No bogus 0 stat cards while stats is pending
-  expect(screen.queryByRole("button", { name: /Sent This Month/ })).not.toBeInTheDocument();
-
-  // Once stats resolves, cards appear with real counts
-  await act(async () => {
-    resolveStats(jsonResponse({ totalSent: 12, totalReceived: 8, channelStats: [{ type: "auto_reply", sent: 3 }] }));
-  });
-  expect(screen.getByRole("button", { name: /Sent This Month/ })).toHaveTextContent("12");
-
-  // Unmount aborts an in-flight refresh stats request cleanly
-  statsHandler = (signal) => {
-    statsSignal = signal;
-    return new Promise(() => {});
-  };
-  fireEvent.click(screen.getByRole("button", { name: "Refresh messages" }));
-  await tick(50);
-  expect(statsSignal.aborted).toBe(false);
-  view.unmount();
-  expect(statsSignal.aborted).toBe(true);
-});
-
-it("shows unavailable feedback without bogus 0s when initial stats fails", async () => {
-  statsHandler = () => Promise.reject(new Error("Stats timeout"));
   setup();
   await tick();
   expect(screen.getByText("Alice Lane")).toBeInTheDocument();
-  expect(screen.getByRole("alert")).toHaveTextContent("Activity counts are unavailable");
-  expect(screen.queryByRole("button", { name: /Sent This Month/ })).not.toBeInTheDocument();
+  expect(screen.queryByText("Bob Marsh")).not.toBeInTheDocument();
 });
 
 it("loads messages immediately but waits for typing to stop before searching", async () => {
@@ -214,7 +168,7 @@ it("loads messages immediately but waits for typing to stop before searching", a
   expect(screen.getByText("Alice Lane")).toBeInTheDocument();
   const requests = () => fetch.mock.calls.filter(([url]) => String(url).includes("/log?")).length;
   const count = requests();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "Alice" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "Alice" } });
   await tick(299);
   expect(requests()).toBe(count);
   await tick(1);

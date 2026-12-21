@@ -43,8 +43,8 @@ describe('RemovePaymentMethodDialog', () => {
     const onDone = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
     render(<RemovePaymentMethodDialog customer={customer} method={method} onClose={onClose} onDone={onDone} />);
-    expect(screen.getByText('Remove VISA ending 4242?')).toBeInTheDocument();
-    const remove = screen.getByRole('button', { name: 'Remove' });
+    expect(screen.getByText('Remove Visa ending 4242?')).toBeInTheDocument();
+    const remove = screen.getByRole('button', { name: 'Remove payment method' });
     await waitFor(() => expect(remove).toBeEnabled());
     fireEvent.click(remove);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
@@ -57,7 +57,7 @@ describe('RemovePaymentMethodDialog', () => {
     const onDone = vi.fn();
     const onClose = vi.fn();
     render(<RemovePaymentMethodDialog customer={customer} method={method} onClose={onClose} onDone={onDone} />);
-    const remove = screen.getByRole('button', { name: 'Remove' });
+    const remove = screen.getByRole('button', { name: 'Remove payment method' });
     await waitFor(() => expect(remove).toBeEnabled());
     fireEvent.click(remove);
     expect(await screen.findByText(/currently used for Auto Pay/)).toBeInTheDocument();
@@ -65,12 +65,12 @@ describe('RemovePaymentMethodDialog', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('discloses the held appointment and its fee before "Remove anyway"', async () => {
+  it('discloses the held appointment and its fee before "Remove card anyway"', async () => {
     routes({ holdsAppointment: { start: '2026-10-08T13:00:00.000Z', serviceType: 'Pest Control', feeAmount: 49 }, holdLookupFailed: false });
     render(<RemovePaymentMethodDialog customer={customer} method={method} onClose={vi.fn()} onDone={vi.fn()} />);
     expect(await screen.findByText('This card holds an appointment')).toBeInTheDocument();
     expect(screen.getByText(/Pest Control visit on .*\$49\.00 late-cancel fee/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove anyway' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Remove card anyway' })).toBeEnabled();
   });
 
   it('warns that a verified bank debit can take 3 business days to stop', async () => {
@@ -85,6 +85,6 @@ describe('RemovePaymentMethodDialog', () => {
     adminFetch.mockRejectedValueOnce(new Error('down'));
     render(<RemovePaymentMethodDialog customer={customer} method={method} onClose={vi.fn()} onDone={vi.fn()} />);
     expect(await screen.findByText(/Couldn.t check whether this card holds an upcoming appointment/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Remove payment method' })).toBeEnabled();
   });
 });

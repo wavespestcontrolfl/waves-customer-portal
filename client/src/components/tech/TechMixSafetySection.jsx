@@ -1,4 +1,6 @@
+// admin-ui-standard: v1
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { SearchInput } from '../ui/SearchInput';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -96,7 +98,7 @@ function TankCheckerCard({ products }) {
         <div className="tf-muted" style={{ fontSize: 13, marginTop: 2 }}>Warnings only — never blocks a visit. Check every product label.</div>
       </div>
       <div style={{ display: 'grid', gap: 8 }}>
-        <input type="search" aria-label="Filter tank mix products" className="tf-input" placeholder="Filter products to add..." value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <SearchInput density="touch" aria-label="Filter tank mix products" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <div style={ROW_STYLE}>
           <select aria-label="Pick a product to check" className="tf-input" style={{ flex: '1 1 200px', minHeight: 44 }} value={selectedId} onChange={(e) => setSelectedId(e.target.value)} disabled={tankIds.length >= TANK_MAX}>
             <option value="">Pick a product…</option>

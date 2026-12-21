@@ -367,9 +367,27 @@ async function enrollPaidInvoiceReviewWithAlert(updatedInvoice) {
 function classifyReceiptClaim(claim) {
   if (claim.inFlight && !claim.byOperator) return { queued: true, canSend: false, error: null };
   if (claim.inFlight) return { queued: false, canSend: false, error: 'another receipt send for this invoice is in progress — resend from the Invoices page' };
-  if (claim.alreadySent) return { queued: false, canSend: false, error: 'receipt already sent' };
+  // A receipt that may have arrived is never repeated by itself. Staff can send it again from the invoice.
+  if (claim.alreadySent || claim.mayHaveArrived) return { queued: false, alreadySent: true, mayHaveArrived: claim.mayHaveArrived, canSend: false, error: null };
   if (claim.error) return { queued: false, canSend: false, error: `receipt claim failed: ${claim.error}` };
   return { queued: false, canSend: true, error: null };
+}
+
+// The receipt text's result. A provider timeout is 'uncertain': the text may have arrived, so it must not read as a failure
+// that invites a second one. A text the provider accepted is sent, even when the bookkeeping after it failed.
+async function sendReceiptText(id, hasEmailLeg) {
+  const { smsDelivery } = require('./invoice-receipt-resend');
+  let answer = null;
+  let thrown = null;
+  try {
+    answer = await InvoiceService.sendReceipt(id, { force: true, recordActivity: false, hasEmailLeg, operatorInitiated: true });
+  } catch (err) {
+    thrown = err;
+  }
+  const delivery = smsDelivery(answer, thrown);
+  if (delivery === 'sent') return { ok: true };
+  const error = thrown?.message || answer?.reason || answer?.code || 'not-sent';
+  return delivery === 'unknown' ? { ok: false, error, deliveryOutcome: 'uncertain' } : { ok: false, error };
 }
 
 async function sendInlineReceiptChannels(id, claim, via, database) {
@@ -388,15 +406,15 @@ async function sendInlineReceiptChannels(id, claim, via, database) {
       if (emailDelivered) await recordOperatorReceiptDelivered(claim, 'email');
     }
     if (smsLeg) {
-      const r = await InvoiceService.sendReceipt(id, { force: true, recordActivity: false, hasEmailLeg: emailLeg, operatorInitiated: true })
-        .catch((err) => ({ sent: false, reason: err.message }));
-      smsDelivered = r.sent === true;
-      smsResult = smsDelivered ? { ok: true } : { ok: false, error: r.reason || r.code || 'not-sent' };
+      smsResult = await sendReceiptText(id, emailLeg);
+      smsDelivered = smsResult.ok;
       if (smsDelivered) await recordOperatorReceiptDelivered(claim, 'sms');
     }
     if (emailDelivered || smsDelivered) await database('invoices').where({ id }).update({ receipt_sent_at: database.fn.now() });
   } finally {
-    await releaseOperatorReceiptClaim(claim, { emailDelivered, smsDelivered, smsResult, emailResult });
+    // A leg that may have arrived is never handed back to the automatic retry.
+    const holdForReconciliation = [emailResult, smsResult].some((leg) => leg?.deliveryOutcome === 'uncertain');
+    await releaseOperatorReceiptClaim(claim, { emailDelivered, smsDelivered, smsResult, emailResult, holdForReconciliation });
   }
   return { emailResult, smsResult };
 }
@@ -406,7 +424,7 @@ async function deliverInlineManualReceipt(id, updatedInvoice, via, database) {
   const claim = await claimReceiptJobForOperatorSend(id, { sawUnsent: !updatedInvoice.receipt_sent_at }).catch((err) => ({ error: err.message }));
   const state = classifyReceiptClaim(claim);
   if (!state.canSend) {
-    return { queued: state.queued, emailResult: state.error ? { ok: false, error: state.error } : null, smsResult: null };
+    return { ...state, emailResult: state.error ? { ok: false, error: state.error } : null, smsResult: null };
   }
   const { emailResult, smsResult } = await sendInlineReceiptChannels(id, claim, via, database);
   const channels = [];
@@ -426,6 +444,7 @@ function formatReceiptOutcome(opts, delivery) {
   if (!opts.sendReceipt) return null;
   if (opts.queueReceipt && !opts.receiptQueued) return { manual: true };
   if (delivery.queued) return { queued: true };
+  if (delivery.alreadySent) return { alreadySent: true, mayHaveArrived: delivery.mayHaveArrived };
   return { email: delivery.emailResult, sms: delivery.smsResult };
 }
 

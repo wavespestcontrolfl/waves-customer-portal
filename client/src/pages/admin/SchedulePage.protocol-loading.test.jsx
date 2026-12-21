@@ -3,6 +3,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
+import { AdminPortalShellContext } from "../../components/tech/fieldPortal";
 import { ProtocolPanel } from "./SchedulePage";
 
 const service = {
@@ -124,6 +125,36 @@ describe("ProtocolPanel mix previews", () => {
 });
 
 describe("ProtocolPanel independent request failures", () => {
+  it("keeps the admin theme through service sections and the full procedure dialog", async () => {
+    const procedure = {
+      name: "Fixture service", steps: ["Read the visit notes."], visitNotes: [], safety: [], conditional: [], notes: [],
+    };
+    fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
+      enabled: true, serviceId: service.id, strip: { name: "Fixture account" }, addons: [], planBlocks: [],
+      products: [{ id: "sample", name: "Fixture product", verdict: "caution", verdictLevel: "warning" }],
+      sprayCheck: { window: "not_today" }, hideTank: true,
+      protocol: { enabled: true, procedure, addons: [] },
+    } : fixture(url)));
+    render(
+      <AdminPortalShellContext.Provider value="admin-shell-v2">
+        <ProtocolPanel service={{ ...service, serviceType: "Pest Control" }} onClose={() => {}} />
+      </AdminPortalShellContext.Provider>,
+    );
+    const job = await screen.findByRole("button", { name: "Job" });
+    expect(job.closest(".admin-shell-v2")).not.toBeNull();
+    expect(job).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: /Spray check.*Warning/i })).toBeVisible();
+    const protocol = screen.getByRole("button", { name: "Protocol" });
+    fireEvent.click(protocol);
+    expect(job).not.toHaveAttribute("aria-current");
+    expect(protocol).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Read SOP" }));
+    const sop = screen.getByRole("dialog", { name: "Service SOP" });
+    expect(sop.closest(".admin-shell-v2")).not.toBeNull();
+    fireEvent.click(within(sop).getByRole("button", { name: "Close" }));
+    expect(protocol).toBeVisible();
+  });
+
   it("renders only Job + Protocol (+ Plan on Lawn) and skips legacy tab fetches", async () => {
     fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
       enabled: true, serviceId: service.id, serviceLine: "pest",
@@ -163,7 +194,7 @@ describe("ProtocolPanel independent request failures", () => {
     expect(await screen.findByTestId("job-card-heat-safety")).toHaveTextContent("Heat index 104°F");
     expect(screen.queryByText("Spray check")).not.toBeInTheDocument();
     expect(screen.queryByText("Tank")).not.toBeInTheDocument();
-    expect(screen.queryByPlaceholderText("Search a product to mix")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Search a product to mix")).not.toBeInTheDocument();
   });
 
   it("retains mix and calibration when the annual program fails, then restores the calendar on retry", async () => {
@@ -372,7 +403,7 @@ describe("Job card Tank section rigs", () => {
     const rows = rigs.map((r) => screen.getByText(r.name).closest("button"));
     expect(rows.map((row) => row.textContent)).toEqual(["110-Gallon Spray Tank #1110 gal", "Tank #2110 gal", "FlowZone Typhoon 3.0 #14 gal"]);
 
-    fireEvent.change(screen.getByPlaceholderText("Search a product to mix"), { target: { value: "cel" } });
+    fireEvent.change(screen.getByLabelText("Search a product to mix"), { target: { value: "cel" } });
     fireEvent.click(await screen.findByRole("button", { name: "Celsius WG" }));
     expect(await screen.findByText("in 110 gal · covers 55,000 sq ft")).toBeVisible();
     expect(mixCalls().at(-1)).toContain("gallons=110");
@@ -401,7 +432,7 @@ describe("Job card Tank section rigs", () => {
       return reply(fixture(url));
     });
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "main" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "main" } });
     fireEvent.click(await screen.findByRole("button", { name: "Mainspring GNL" }));
     expect(await screen.findByText("1 tsp – 1¾ tsp")).toBeVisible();
     expect(document.body.textContent).not.toMatch(/\bml\b/i);
@@ -419,7 +450,7 @@ describe("Job card Tank section rigs", () => {
       return reply(fixture(url));
     });
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "super" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "super" } });
     fireEvent.click(await screen.findByRole("button", { name: "SUPERthrive" }));
     expect(await screen.findByText("1¼ tsp – 4 tsp")).toBeVisible();
     expect(screen.getByText("Label rate 0.042–0.169 fl oz per gallon")).toBeVisible();
@@ -439,7 +470,7 @@ describe("Job card Tank section rigs", () => {
       return reply(fixture(url));
     });
     const view = await act(async () => render(<ProtocolPanel service={service} onClose={() => {}} />));
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "tekko" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "tekko" } });
     fireEvent.click(await screen.findByRole("button", { name: "Tekko Pro IGR" }));
     expect(await screen.findByText("Spray 1 gal per 1,000 sq ft. More water per area puts down more than the label amount, less water puts down less.")).toBeVisible();
     expect(screen.getByText(/covers 4,000 sq ft/)).toBeVisible();
@@ -447,7 +478,7 @@ describe("Job card Tank section rigs", () => {
 
     bound = false;
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "tekko" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "tekko" } });
     fireEvent.click(await screen.findByRole("button", { name: "Tekko Pro IGR" }));
     expect(await screen.findByText("Label rate 2 fl oz per gallon")).toBeVisible();
     expect(screen.queryByText(/gal per 1,000 sq ft\. More water/)).toBeNull();
@@ -466,7 +497,7 @@ describe("Job card Tank search warnings (owner 2026-11-26: warned, never blocked
       return reply(fixture(url));
     });
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "celsius" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "celsius" } });
     fireEvent.click(await screen.findByRole("button", { name: "Celsius WG" }));
     expect(await screen.findByText("Warning: Label rate not yet verified")).toBeVisible();
     expect(screen.getByText("Warning: Spray check: wind over 10 mph")).toBeVisible();
@@ -483,7 +514,7 @@ describe("Job card Tank search warnings (owner 2026-11-26: warned, never blocked
       return reply(fixture(url));
     });
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "tekko" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "tekko" } });
     fireEvent.click(await screen.findByRole("button", { name: "Tekko Pro IGR" }));
   };
 

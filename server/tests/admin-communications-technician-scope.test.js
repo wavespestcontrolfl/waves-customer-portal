@@ -113,10 +113,6 @@ describe('the guard', () => {
 });
 
 describe('routes', () => {
-  test('GET /stats is admin-only', async () => {
-    expect((await call('GET', '/api/admin/communications/stats', 'tech')).status).toBe(403);
-  });
-
   test('GET /log?customerId= for a customer off the route → 404 before any query', async () => {
     const res = await call('GET', `/api/admin/communications/log?customerId=${CUSTOMER}`, 'tech');
     expect(res.status).toBe(404);

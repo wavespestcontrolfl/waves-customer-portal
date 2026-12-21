@@ -937,6 +937,7 @@ async function runDayReplanNightlyWithAudit(runReplan) {
 }
 
 async function runMorningEstimateSweeps() {
+  void runMorningOpsAuditTick();
   logger.info('Running: converted-customer estimate archive sweep');
   try {
     const { archiveConvertedOpenEstimates } = require('./estimate-conversion-guard');
@@ -1084,6 +1085,51 @@ async function runMondayLeadAndRiskyClaimTick() {
   }
 }
 
+let catcherRetiredOnProcess = false;
+async function runOutboundCommsCatcherCron() {
+  const catcher = require('./outbound-comms-catcher');
+  if (!catcher.trialActive()) {
+    if (!catcherRetiredOnProcess) {
+      try {
+        await catcher.retireCatcherIfInactive();
+        catcherRetiredOnProcess = true;
+      } catch (err) {
+        logger.warn(`Outbound comms catcher retire cleanup failed: ${err.message}`);
+      }
+    }
+    return;
+  }
+  catcherRetiredOnProcess = false;
+  const etHour = Number(new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York', hour: '2-digit', hour12: false,
+  }).format(new Date()));
+  if (etHour < 8 || etHour >= 20) return;
+  try {
+    await runExclusive('outbound-comms-catcher', async () => {
+      const result = await catcher.runOutboundCommsCatcher();
+      if (result && !result.skipped && result.issues > 0) {
+        logger.info(`Outbound comms catcher: ${result.issues} issue(s) across ${result.checked} auto message(s)`);
+      }
+    });
+  } catch (err) {
+    logger.error(`Outbound comms catcher failed: ${err.message}`);
+  }
+}
+
+async function runAppointmentRemindersAndCatcherTick() {
+  try {
+    await runExclusive('appointment-reminders', async () => {
+      const reminders = require('./appointment-reminders');
+      const scan = await reminders.checkAndSendReminders();
+      await reminders.sweepStaleCancellationClaims();
+      if (scan?.scanFailed) throw new Error('appointment-reminders: reminder scan failed');
+    });
+  } catch (err) {
+    logger.error(`Reminder check failed: ${err.message}`);
+  }
+  await runOutboundCommsCatcherCron();
+}
+
 async function runThreeMinuteInboxAndRescueTick() {
   try {
     await runExclusive('messenger-inbox', async () => {
@@ -1115,6 +1161,39 @@ async function runDaytimeHourlyAlertsTick() {
   const gates = require('../config/feature-gates');
   if (gates.techRewardsScoreboardLive()) {
     try { await runExclusive('scoreboard-v3-weekly-recap', () => require('./tech-scoreboard-v3-notifications').dispatchWeeklyRecapsIfDue()); } catch (err) { logger.error(`[scoreboard-v3-push] weekly recap failed: ${err.message}`); }
+  }
+}
+
+async function runTwoMinuteLiveAndWideNetTick() {
+  try {
+    await runExclusive('visit-live-activity', async () => {
+      const result = await require('./visit-live-activity').sweep();
+      if (result.started || result.updated || result.ended || result.failed || result.channelsRemoved) {
+        logger.info(`[visit-live-activity] sweep: cards=${result.cards} started=${result.started} updated=${result.updated} ended=${result.ended} failed=${result.failed} channels_removed=${result.channelsRemoved}`);
+      }
+    });
+  } catch (err) {
+    logger.error(`[visit-live-activity] sweep failed: ${err.message}`);
+  }
+  // Phase 2a gated wide-net call SMS offers (DARK by default; exits with 0 DB queries when all 4 gates are off).
+  try {
+    const result = await require('./call-wide-net-sms').runCallWideNetSmsSweep();
+    if (result && !result.skipped && result.sent > 0) {
+      logger.info(`[call-wide-net-sms] sent=${result.sent}`);
+    }
+  } catch (err) {
+    logger.error(`[call-wide-net-sms] sweep failed (${err?.code || err?.name || 'error'})`);
+  }
+}
+
+async function runWeeklyTaxReport() {
+  const result = await require('./tax-advisor').generateWeeklyReport({ useAi: false });
+  if (result?.status === 'failed' || result?.stored === false) {
+    throw new Error('Tax Advisor report storage failed');
+  } else if (result?.status === 'partial') {
+    logger.warn(`Tax Advisor weekly report partial (${result.gaps?.join(', ') || 'alert sync failed'})`);
+  } else {
+    logger.info('Tax Advisor weekly report generated');
   }
 }
 
@@ -1632,18 +1711,7 @@ function initScheduledJobs() {
   // step past its time limit ends the card), a visit that just went live with no card gets one, and the
   // Apple channels of long-ended cards are removed. Gate off = live cards are ended and nothing starts;
   // with no card and the gate off it is two empty reads.
-  cron.schedule('*/2 * * * *', async () => {
-    try {
-      await runExclusive('visit-live-activity', async () => {
-        const result = await require('./visit-live-activity').sweep();
-        if (result.started || result.updated || result.ended || result.failed || result.channelsRemoved) {
-          logger.info(`[visit-live-activity] sweep: cards=${result.cards} started=${result.started} updated=${result.updated} ended=${result.ended} failed=${result.failed} channels_removed=${result.channelsRemoved}`);
-        }
-      });
-    } catch (err) {
-      logger.error(`[visit-live-activity] sweep failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('*/2 * * * *', runTwoMinuteLiveAndWideNetTick, { timezone: 'America/New_York' });
 
   // EVERY 5 MIN — reconcile missed Realtime V2 staff callback cards/commitments (call-commitments-watchdog owns the 30-biz-min overdue bell).
   cron.schedule('*/5 * * * *', async () => {
@@ -5242,6 +5310,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`[event-expiry] failed: ${err.message}`);
     }
+    void runMorningOpsAuditTick();
   }, { timezone: 'America/New_York' });
 
   // Retired 2026-12-15 (owner Core Trim Pack): event-dedup cron removed.
@@ -5356,23 +5425,7 @@ function initScheduledJobs() {
   // =========================================================================
   // EVERY 15 MIN — Appointment reminders (72h, 24h) from appointment_reminders table
   // =========================================================================
-  cron.schedule('*/15 * * * *', async () => {
-    try {
-      await runExclusive('appointment-reminders', async () => {
-        const reminders = require('./appointment-reminders');
-        const scan = await reminders.checkAndSendReminders();
-        // Settle stale cancellation-notice leases (GATE_CANCEL_NOTICE_HOOK;
-        // no-op while the gate is off) — the durable half of the
-        // shared-writer cancellation-notice hook in job-status.js.
-        await reminders.sweepStaleCancellationClaims();
-        // After the later step ran: a failed main scan (not one customer's
-        // send) must reach job_health, which records only a throwing body.
-        if (scan?.scanFailed) throw new Error('appointment-reminders: reminder scan failed');
-      });
-    } catch (err) {
-      logger.error(`Reminder check failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('*/15 * * * *', runAppointmentRemindersAndCatcherTick, { timezone: 'America/New_York' });
 
   // =========================================================================
   // EVERY 5 MIN — Intelligence Bar cancel recovery (GATE_IB_CANCEL_WITH_EFFECTS follow-up). The bar's approved cancel
@@ -8171,12 +8224,14 @@ function initScheduledJobs() {
           logger.warn(`[email-digest] action section collection failed: ${e.message}`);
         }
 
+        const commsCatcherWeeklyLine = await require('./outbound-comms-catcher').collectMondayWeeklyLine();
+
         // Through NotificationService (not a raw insert) so the admin bell
         // policy chokepoint covers the digest; notifyAdmin never throws.
         await require('./notification-service').notifyAdmin(
           'email_digest',
           'Morning Email Digest',
-          `${emails.length} emails overnight. ${parts.join(', ')}.${actionSections.text} Check /admin/email for details.`,
+          `${emails.length} emails overnight. ${parts.join(', ')}.${actionSections.text}${commsCatcherWeeklyLine} Check /admin/email for details.`,
           {
             icon: '\uD83D\uDCE7',
             link: '/admin/email',
@@ -8501,7 +8556,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Late-sent bill check failed: ${err.message}`);
     }
-    await require('./card-pause-truncation-check').runScheduledTick(runExclusive);
+    await require('./card-pause-truncation-check').runScheduledTick(runExclusive).finally(() => require('./lawn-report-photo-check').runScheduledTick(runExclusive));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -8575,17 +8630,12 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // SUNDAY 7AM — Weekly Tax Advisor report (owner spend approved 2026-12-02:
-  // ~$0.75-$1.25/mo for weekly MODELS.FLAGSHIP + Anthropic web_search run)
+  // SUNDAY 7AM — Weekly Tax Advisor report (deterministic data-only, $0, no AI)
   // =========================================================================
   cron.schedule('0 7 * * 0', async () => {
     try {
-      // runExclusive: a deploy overlap must not run the paid analysis twice.
-      await runExclusive('tax-advisor-weekly', async () => {
-        const TaxAdvisor = require('./tax-advisor');
-        await TaxAdvisor.generateWeeklyReport();
-        logger.info('Tax Advisor weekly report generated');
-      });
+      // runExclusive: a deploy overlap must not store duplicate weekly reports.
+      await runExclusive('tax-advisor-weekly', runWeeklyTaxReport);
     } catch (err) {
       logger.error(`Tax Advisor failed: ${err.message}`);
     }
@@ -8760,10 +8810,10 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Ad route-areas record failed: ${err.message}`);
     }
-    // Ads follow the route, step 2 (record only, $0): for each campaign marked with a route line, what the route rule
-    // would do (base or stop, and the change to its location list). Its own try and its own job_health row, after
-    // the budget run, so it can never delay or fail a budget change. It reads Google Ads and changes nothing. With
-    // no marked campaign it is one read of ad_campaigns. See ads/route-fill.js.
+    // Ads Route Fill autonomous controller + independent portfolio spend watch (ads/route-fill.js).
+    // Runs on every 2-hour tick under its own try and job_health row ('ads-route-fill'): always runs read-only
+    // Google+LSA+Meta spend watch, evaluates 14-day capacity + 90-day CPA guards, and mutates Google Ads ONLY when
+    // GATE_ADS_ROUTE_FILL_LIVE=true and GATE_ADS_BUDGET_LIVE_PUSH=true (never mutates geo targets or Meta Ads).
     try {
       await runExclusive('ads-route-fill', () => require('./ads/route-fill').recordRouteFill());
     } catch (err) {
@@ -11312,16 +11362,31 @@ function initScheduledJobs() {
   cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
 
-  // FRIDAYS 6:15 AM ET — Zero-tech-work full-auto inventory estimator (runs
-  // 15 min before the 6:30 AM ET Mac SiteOne runner; shadow-only when
-  // GATE_FULL_AUTO_INVENTORY is off, live Taurus SC + Crosscheck Plus when on).
+  scheduleMorningOpsAndInventory();
+
+  logger.info('Scheduled jobs initialized');
+}
+
+// DAILY 5:30 AM ET (6:00 AM ET catch-up) — Morning Ops & Money Audit email
+// to contact@wavespestcontrol.com ($0 spend, idempotent per ET day; owner 2026-12-19).
+// Piggybacks on existing 5:30 AM event-expiry and 6:00 AM estimate-sweep crons (0 new cron slots).
+function runMorningOpsAuditTick() {
+  return runExclusive('morning-ops-audit-email', async () => {
+    const res = await require('./morning-ops-audit-email').runMorningOpsAuditEmail({ nowDate: new Date() });
+    if (res && res.error === true) throw new Error('morning-ops audit email delivery failed');
+  }).catch((err) => logger.error(`[morning-ops-audit] cron failed: ${err.message}`));
+}
+
+function scheduleMorningOpsAndInventory() {
+  // FRIDAYS 5:00 AM ET — Zero-tech-work full-auto inventory estimator (runs
+  // 10 min before the 5:10 AM ET Mac SiteOne runner and 30 min before the
+  // 5:30 AM ET Morning Ops audit email; owner 2026-12-19).
   const runAutoInventoryShadowTick = () => runExclusive('auto-inventory-shadow', () => (
     require('./procurement/auto-inventory-shadow').runAutoInventoryShadowSweep()
   )).catch((err) => logger.error(`[auto-inventory-shadow] failed: ${err.message}`));
-  cron.schedule('15 6 * * 5', runAutoInventoryShadowTick, { timezone: 'America/New_York' });
+  cron.schedule('0 5 * * 5', runAutoInventoryShadowTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('auto-inventory-shadow', runAutoInventoryShadowTick);
-
-  logger.info('Scheduled jobs initialized');
+  registerDeployKillRetry('morning-ops-audit-email', runMorningOpsAuditTick);
 }
 
 // Banking sync is a passive Stripe→DB mirror with no customer-facing side

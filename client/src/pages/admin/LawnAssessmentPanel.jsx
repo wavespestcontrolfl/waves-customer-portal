@@ -1,7 +1,9 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect, useRef } from "react";
 import { cleanSearchInput, matchesRecordQuery } from "@search-query";
-import { ArrowLeft, Leaf } from "lucide-react";
+import { ArrowLeft, Leaf, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import ActionSlider from "../../components/admin/ActionSlider";
 import {
   ActionFeedback,
   Badge,
@@ -9,7 +11,7 @@ import {
   Card,
   Checkbox,
   Field,
-  Input,
+  Input, SearchInput,
   Select,
   Textarea,
   UiSurface,
@@ -100,10 +102,66 @@ const EMPTY_TURF_PROFILE = {
   active: true,
 };
 
+// Non-blocking framing helper rendered directly on the photo capture step.
+// Keeps the 1-line angle/distance cue visible without gating the screen behind
+// a first-run modal (owner 2026-12-19).
+function CapturePhotoTips({ open, onToggle }) {
+  return (
+    <div className="mb-3 rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-ui-body text-ink-secondary">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>45° angle, 6–8 ft of turf, avoid shadows and feet.</span>
+        <Button
+          type="button"
+          size="sm"
+          aria-expanded={open}
+          onClick={onToggle}
+          className="min-h-11 shrink-0"
+        >
+          {open ? "Hide tips" : "Photo tips"}
+        </Button>
+      </div>
+      {open && (
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-ui-body text-ink-secondary">
+          <li>Stand upright, point camera at the turf at roughly 45°, capture a 6–8 ft area of lawn.</li>
+          <li>Avoid shadows and feet in frame.</li>
+          <li>Take 1–3 photos per visit: front yard, side yard, trouble spots.</li>
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// The customer search on the list step. While it is on screen the hub header
+// shows New Assessment, which puts the cursor in this search.
+function CustomerSearch({ value, onChange, onSecondaryNav }) {
+  const searchRef = useRef(null);
+  useEffect(() => {
+    if (!onSecondaryNav) return undefined;
+    onSecondaryNav({
+      actions: [
+        { key: "new-assessment", label: "New Assessment", icon: Plus, onClick: () => searchRef.current.focus() },
+      ],
+    });
+    return () => onSecondaryNav(null);
+  }, [onSecondaryNav]);
+  return (
+    <SearchInput
+      ref={searchRef}
+      value={value}
+      onChange={onChange}
+      aria-label="Search today's lawn customers"
+    />
+  );
+}
+
 // `embedded` — rendered as the "Field Assessment" tab inside
 // AssessmentsHubPage: the hub owns the AdminCommandHeader, so skip ours and
-// render the Back action as an inline button instead.
-export default function LawnAssessmentPanel({ embedded = false }) {
+// render the Back action as an inline button instead. With `onSecondaryNav`
+// the hub header also owns New Assessment (same spot as Schedule's Add
+// Appointment): it puts the cursor in the customer search, and tapping a
+// customer starts their assessment.
+export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }) {
+  const { dialog, inform } = useAdminDialogs();
   // 'profile' step lets the tech edit a customer's turf profile from
   // the lawn-care surface — feeds the WaveGuard plan engine later.
   const [step, setStep] = useState("select"); // select, capture, analyzing, review, history, profile
@@ -145,9 +203,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
   const [confirming, setConfirming] = useState(false);
   const [assessmentConfirmed, setAssessmentConfirmed] = useState(false);
   const [history, setHistory] = useState([]);
-  const [showGuide, setShowGuide] = useState(
-    () => !localStorage.getItem("lawn_guide_seen"),
-  );
+  const [showPhotoTips, setShowPhotoTips] = useState(false);
   const fileRef = useRef(null);
   // Every step change takes a new view number. A history, profile or analysis
   // response for an earlier view (another customer, or a view the operator
@@ -262,14 +318,11 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       // tiles match what will be persisted if the tech makes no changes.
       const initialScores = r.adjustedScores || r.displayScores;
       setTechScores({ ...initialScores });
-      setProtocolChecks({
-        irrigation_inches_per_week: "",
-        protocol_field_notes: "",
-      });
+      setProtocolChecks({ irrigation_inches_per_week: "", protocol_field_notes: "" });
       setStep("review");
     } catch (e) {
       if (seq !== viewSeq.current) return;
-      alert("Analysis failed: " + e.message);
+      inform("Analysis failed: " + e.message);
       setStep("capture");
     } finally {
       setAnalyzing(false);
@@ -323,13 +376,13 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       }
       if (response.confirmed === false) {
         setAssessmentConfirmed(false);
-        alert("Scores saved. Complete the missing scores before confirming.");
+        inform("Scores saved. Complete the missing scores before confirming.");
       } else {
         setAssessmentConfirmed(true);
-        alert("Assessment confirmed.");
+        inform("Assessment confirmed.");
       }
     } catch (e) {
-      alert("Confirm failed: " + e.message);
+      inform("Confirm failed: " + e.message);
     }
     setConfirming(false);
   };
@@ -373,7 +426,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       setStep("history");
     } catch (e) {
       if (seq !== viewSeq.current) return;
-      alert("Failed to load history: " + e.message);
+      inform("Failed to load history: " + e.message);
     }
   };
 
@@ -407,7 +460,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       setStep("profile");
     } catch (e) {
       if (seq !== viewSeq.current) return;
-      alert("Failed to load turf profile: " + e.message);
+      inform("Failed to load turf profile: " + e.message);
     } finally {
       if (seq === viewSeq.current) setProfileLoading(false);
     }
@@ -438,7 +491,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
           body: JSON.stringify(payload),
         },
       );
-      alert("Turf profile saved");
+      inform("Turf profile saved");
       if (seq !== viewSeq.current) return;
       setCountyTouched(false);
       setGrassTouched(false);
@@ -455,7 +508,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
         ),
       });
     } catch (e) {
-      alert("Save failed: " + e.message);
+      inform("Save failed: " + e.message);
     } finally {
       setProfileSaving(false);
     }
@@ -478,7 +531,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
         bermuda_removal: d.profile?.bermuda_removal === true,
       }));
     } catch (e) {
-      alert("Bermuda removal switch failed: " + e.message);
+      inform("Bermuda removal switch failed: " + e.message);
     } finally {
       setBermudaRemovalSaving(false);
     }
@@ -487,62 +540,32 @@ export default function LawnAssessmentPanel({ embedded = false }) {
   const updateProfileField = (key, value) =>
     setTurfProfile((prev) => ({ ...prev, [key]: value }));
 
+  const startAssessment = (c) => {
+    startView();
+    setSelectedCustomer(c);
+    setStep("capture");
+  };
+
   const backToSelect = () => {
     startView();
     setStep("select");
     setPhotos([]);
     setResult(null);
     setAssessmentConfirmed(false);
+    setShowPhotoTips(false);
   };
-
-  // First-use guide
-  if (showGuide) {
-    return (
-      <UiSurface
-        density="comfortable"
-        className="mx-auto max-w-[1200px] text-ui-body"
-      >
-        {!embedded && (
-          <AdminCommandHeader title="Lawn assessment" icon={Leaf} />
-        )}
-        <Card className="mx-auto max-w-[420px] p-6 text-center">
-          <h2 className="mb-2 text-18 font-medium text-zinc-900">
-            Lawn Assessment Guide
-          </h2>
-          <div className="mb-5 space-y-2 text-ui-body text-ink-secondary">
-            <p>
-              Stand upright, point camera at the turf at roughly 45°, capture a
-              6–8 ft area of lawn.
-            </p>
-            <p>Avoid shadows and feet in frame.</p>
-            <p>
-              Take 1-3 photos per visit: front yard, side yard, trouble spots.
-            </p>
-          </div>
-          <Button
-            onClick={() => {
-              setShowGuide(false);
-              localStorage.setItem("lawn_guide_seen", "1");
-            }}
-          >
-            Got It — Let&apos;s Go
-          </Button>
-        </Card>
-      </UiSurface>
-    );
-  }
 
   return (
     <UiSurface
       density="comfortable"
       className="mx-auto max-w-[1200px] text-ui-body text-ink-primary"
     >
-      {" "}
+      {dialog}
       {embedded ? (
         step !== "select" && (
           <Button
             onClick={backToSelect}
-            variant="secondary"
+            variant="ghost"
             className="mb-3 gap-1.5"
           >
             <ArrowLeft size={14} aria-hidden="true" /> Back
@@ -567,72 +590,55 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       {/* STEP 1: Select Customer */}
       {step === "select" && (
         <div>
-          {" "}
-          <Input
+          <CustomerSearch
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search today's lawn customers..."
-            aria-label="Search today's lawn customers"
+            onSecondaryNav={onSecondaryNav}
           />{" "}
-          <div className="mt-3 grid gap-2">
+          <div className="mt-3 grid grid-cols-1 gap-2">
             {filteredCustomers.slice(0, 20).map((c) => (
               // key uses serviceId when present so a customer with two
               // scheduled visits on the same day renders as two distinct
               // rows. Falls back to customer id on the no-services path.
               <Card
                 key={c.serviceId || c.id}
-                className="flex cursor-pointer flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center"
-                onClick={() => {
-                  startView();
-                  setSelectedCustomer(c);
-                  setStep("capture");
-                }}
+                className="min-w-0 [overflow-wrap:anywhere] flex flex-col justify-between gap-3 rounded-[14px] p-4 sm:flex-row sm:items-center"
               >
-                {" "}
-                <div>
-                  {" "}
-                  <div className="text-ui-body font-medium text-zinc-900">
+                <button
+                  type="button"
+                  onClick={() => startAssessment(c)}
+                  className="min-h-[48px] w-full sm:w-auto flex-1 min-w-0 whitespace-normal [overflow-wrap:anywhere] cursor-pointer rounded-[10px] border-0 bg-transparent p-0 text-left u-focus-ring"
+                >
+                  <div className="min-w-0 [overflow-wrap:anywhere] text-ui-body font-medium text-ink-primary">
                     {c.windowStart && (
                       <span className="mr-2">{c.windowStart}</span>
                     )}
                     {c.firstName} {c.lastName}
-                  </div>{" "}
-                  <div className="text-ui-caption text-ink-secondary">
+                  </div>
+                  <div className="min-w-0 [overflow-wrap:anywhere] text-14 text-ink-secondary">
                     {c.address} · {c.phone}
                   </div>
                   {c.serviceType && (
-                    <div className="mt-1 text-ui-caption text-ink-secondary">
+                    <div className="mt-1 min-w-0 [overflow-wrap:anywhere] text-14 text-ink-secondary">
                       {c.serviceType}
                     </div>
                   )}
-                </div>{" "}
+                </button>
                 <div className="flex flex-wrap items-center gap-2">
                   {c.lastAssessment && (
-                    <span className="text-ui-caption text-ink-secondary">
+                    <span className="text-14 text-ink-secondary">
                       Last: {new Date(c.lastAssessment).toLocaleDateString()}
                     </span>
                   )}
-                  <Button
-                    variant="secondary"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedCustomer(c);
-                      loadTurfProfile(c.id);
-                    }}
-                  >
-                    Profile
-                  </Button>{" "}
-                  <Button
-                    variant="secondary"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      loadHistory(c.id);
-                      setSelectedCustomer(c);
-                    }}
-                  >
-                    History
-                  </Button>{" "}
-                </div>{" "}
+                  <ActionSlider
+                    label="Customer actions"
+                    className="max-w-full"
+                    actions={[
+                      { key: "profile", label: "Profile", density: "touch", onClick: () => { setSelectedCustomer(c); loadTurfProfile(c.id); } },
+                      { key: "history", label: "History", density: "touch", onClick: () => { loadHistory(c.id); setSelectedCustomer(c); } },
+                    ]}
+                  />
+                </div>
               </Card>
             ))}
             {customersState === "failed" && (
@@ -670,6 +676,10 @@ export default function LawnAssessmentPanel({ embedded = false }) {
               {selectedCustomer.address}
             </div>{" "}
           </Card>
+          <CapturePhotoTips
+            open={showPhotoTips}
+            onToggle={() => setShowPhotoTips((v) => !v)}
+          />
           {/* Photo grid */}
           <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             {photos.map((p, i) => (
@@ -685,9 +695,9 @@ export default function LawnAssessmentPanel({ embedded = false }) {
                 />{" "}
                 <Button
                   onClick={() => removePhoto(i)}
-                  variant="danger"
+                  variant="ghost"
                   aria-label={`Remove photo ${i + 1}`}
-                  className="absolute right-1 top-1 !h-11 !min-h-11 !w-11 !min-w-11 !rounded-full !p-0"
+                  className="absolute right-1 top-1 !h-11 !min-h-11 !w-11 !min-w-11 !rounded-full !p-0 !bg-[var(--surface-primary)] !text-[color:var(--text-primary)] !text-22 shadow-sm"
                 >
                   ×
                 </Button>{" "}
@@ -696,7 +706,6 @@ export default function LawnAssessmentPanel({ embedded = false }) {
             {photos.length < 3 && (
               <Button
                 onClick={() => fileRef.current?.click()}
-                variant="secondary"
                 className="aspect-[4/3] h-auto flex-col border-dashed text-ui-body"
               >
                 {" "}
@@ -955,7 +964,6 @@ export default function LawnAssessmentPanel({ embedded = false }) {
             <Button
               onClick={() => setStep("capture")}
               disabled={assessmentConfirmed || confirming}
-              variant="secondary"
             >
               Retake
             </Button>{" "}

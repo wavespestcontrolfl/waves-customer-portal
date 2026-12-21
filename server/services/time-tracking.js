@@ -15,7 +15,7 @@ const {
 const { PAYROLL_SCALE, payrollUnits } = require('../utils/payroll-units');
 const { lockPayrollMutationsShared } = require('./payroll-lock');
 const { paidLineCoveringWeeks, finalRunClosesWeeks } = require('./payroll-paid-line-weeks');
-const { shiftCloseReviewLive } = require('../config/feature-gates');
+const { shiftCloseReviewLive, truckClockInMode, truckClockOutMode } = require('../config/feature-gates');
 const { recordAuditEvent } = require('./audit-log');
 const { formatETTime } = require('../utils/datetime-et');
 
@@ -159,6 +159,73 @@ async function lastRealActivityAt(trx, shift, forcedAt) {
   return new Date(Math.max(...times.map((value) => value.getTime())));
 }
 
+async function closeShiftChildren(trx, technicianId, { closeAt, now, trimmed, childNoteSuffix }) {
+  if (trimmed) {
+    await trx('time_entries')
+      .where({ technician_id: technicianId, status: 'active' })
+      .whereIn('entry_type', ['job', 'break', 'drive', 'admin_time'])
+      .where('clock_in', '>=', closeAt)
+      .update({
+        status: 'voided',
+        edit_reason: 'Automatic clock-out: started after the last recorded activity',
+        updated_at: now,
+      });
+  }
+  const childUpdates = {
+    status: 'completed',
+    clock_out: closeAt,
+    duration_minutes: completedDurationSql(trx, closeAt),
+    updated_at: now,
+    ...(childNoteSuffix ? { notes: trx.raw("COALESCE(notes, '') || ?", [childNoteSuffix]) } : {}),
+  };
+  await trx('time_entries')
+    .where({ technician_id: technicianId, status: 'active' })
+    .whereIn('entry_type', ['job', 'break', 'drive', 'admin_time'])
+    .update(childUpdates);
+}
+
+async function resolveShiftCloseInstant(trx, activeShift, now, options) {
+  if (options.clockOutAt) {
+    const closeAt = options.clockOutAt instanceof Date ? options.clockOutAt : new Date(options.clockOutAt);
+    return {
+      closeAt,
+      markAutoClose: options.markAutoClose === true && shiftCloseReviewLive(),
+      trimmed: closeAt.getTime() < new Date(now).getTime(),
+    };
+  }
+  const markAutoClose = Boolean(options.autoCloseReason) && shiftCloseReviewLive();
+  const activityAt = markAutoClose ? await lastRealActivityAt(trx, activeShift, now) : null;
+  const closeAt = activityAt || now;
+  return { closeAt, markAutoClose, trimmed: Boolean(activityAt) && activityAt.getTime() < new Date(now).getTime() };
+}
+
+async function closeActiveShiftInTransaction(trx, activeShift, options = {}) {
+  const now = options.now || new Date();
+  const { closeAt, markAutoClose, trimmed } = await resolveShiftCloseInstant(trx, activeShift, now, options);
+  await closeShiftChildren(trx, activeShift.technician_id, { closeAt, now, trimmed, childNoteSuffix: options.childNoteSuffix });
+
+  const duration = roundCompletedDuration(activeShift.clock_in, closeAt);
+  const noteSuffix = trimmed && options.shiftNote && !options.clockOutAt
+    ? `${options.shiftNote}, ended at last recorded activity`
+    : options.shiftNote;
+  const shiftUpdates = {
+    status: 'completed',
+    clock_out: closeAt,
+    duration_minutes: duration,
+    notes: appendEntryNote(activeShift.notes, noteSuffix),
+    updated_at: now,
+    ...(markAutoClose ? { auto_closed_at: now, auto_close_reason: options.autoCloseReason } : {}),
+    ...(options.includeLocation ? { clock_out_lat: options.lat || null, clock_out_lng: options.lng || null } : {}),
+  };
+  const [entry] = await trx('time_entries')
+    .where({ id: activeShift.id, status: 'active' })
+    .whereNull('clock_out')
+    .update(shiftUpdates)
+    .returning('*');
+  if (!entry) return null;
+  return { entry, activeShift, duration, closedAt: closeAt, forcedAt: now, autoClosed: markAutoClose, trimmed, workDate: staffWorkDate(activeShift.clock_in) };
+}
+
 /**
  * Close a shift and every active child while holding the shift row lock.
  * startJob/startBreak take the same lock before creating an
@@ -177,81 +244,7 @@ async function closeActiveShiftAtomically(technicianId, options = {}) {
       if (options.missingError) throw new Error(options.missingError);
       return null;
     }
-
-    // Capture the close time only after acquiring the lock. A child-start
-    // transaction may have held it; using a pre-lock timestamp could produce
-    // a negative duration for the child that just committed.
-    const now = options.now || new Date();
-    const markAutoClose = Boolean(options.autoCloseReason) && shiftCloseReviewLive();
-    const activityAt = markAutoClose ? await lastRealActivityAt(trx, activeShift, now) : null;
-    const closeAt = activityAt || now;
-    const trimmed = Boolean(activityAt) && activityAt.getTime() < new Date(now).getTime();
-
-    if (trimmed) {
-      // A timer that began after the last real activity has no real end to
-      // pay: it would run past the shift it sits in. Void it, as the office
-      // would on review.
-      await trx('time_entries')
-        .where({ technician_id: technicianId, status: 'active' })
-        .whereIn('entry_type', ['job', 'break', 'drive', 'admin_time'])
-        .where('clock_in', '>=', closeAt)
-        .update({
-          status: 'voided',
-          edit_reason: 'Automatic clock-out: started after the last recorded activity',
-          updated_at: now,
-        });
-    }
-
-    const childUpdates = {
-      status: 'completed',
-      clock_out: closeAt,
-      duration_minutes: completedDurationSql(trx, closeAt),
-      updated_at: now,
-    };
-    if (options.childNoteSuffix) {
-      childUpdates.notes = trx.raw("COALESCE(notes, '') || ?", [options.childNoteSuffix]);
-    }
-
-    await trx('time_entries')
-      .where({ technician_id: technicianId, status: 'active' })
-      .whereIn('entry_type', ['job', 'break', 'drive', 'admin_time'])
-      .update(childUpdates);
-
-    const duration = roundCompletedDuration(activeShift.clock_in, closeAt);
-    const shiftUpdates = {
-      status: 'completed',
-      clock_out: closeAt,
-      duration_minutes: duration,
-      notes: appendEntryNote(
-        activeShift.notes,
-        trimmed && options.shiftNote ? `${options.shiftNote}, ended at last recorded activity` : options.shiftNote,
-      ),
-      updated_at: now,
-    };
-    if (markAutoClose) {
-      shiftUpdates.auto_closed_at = now;
-      shiftUpdates.auto_close_reason = options.autoCloseReason;
-    }
-    if (options.includeLocation) {
-      shiftUpdates.clock_out_lat = options.lat || null;
-      shiftUpdates.clock_out_lng = options.lng || null;
-    }
-
-    const [entry] = await trx('time_entries')
-      .where({ id: activeShift.id, status: 'active' })
-      .update(shiftUpdates)
-      .returning('*');
-
-    return {
-      entry,
-      activeShift,
-      duration,
-      closedAt: closeAt,
-      forcedAt: now,
-      autoClosed: markAutoClose,
-      trimmed,
-      workDate: staffWorkDate(activeShift.clock_in),
-    };
+    return closeActiveShiftInTransaction(trx, activeShift, options);
   });
 }
 
@@ -572,6 +565,8 @@ async function getStatus(technicianId) {
       jobMinutes: Math.round(todayJobMin * 100) / 100,
       jobCount: todayJobCount,
     },
+    truckClockInActive: truckClockInMode() === 'start',
+    truckClockOutActive: truckClockOutMode() === 'live',
   };
 }
 
@@ -900,7 +895,7 @@ async function lockTruckStartDay(trx, technicianId, workDate) {
   const validDate = validateWorkDate(workDate);
   await lockStaffWeeks(trx, technicianId, [staffWeekStartForWorkDate(validDate)]);
   await lockPayrollMutationsShared(trx);
-  const technician = await trx('technicians').where({ id: technicianId }).forUpdate().first('id', 'name', 'active');
+  const technician = await trx('technicians').where({ id: technicianId }).forUpdate().first('id', 'name', 'active', 'bouncie_imei', 'bouncie_imei_changed_at');
   const entries = await trx('time_entries')
     .where({ technician_id: technicianId })
     .whereRaw(`${STAFF_WORK_DATE_SQL} = ?::date`, [validDate])
@@ -1008,6 +1003,61 @@ async function moveShiftStartToTruck(trx, shift, { at, now = new Date() }) {
   });
   if (saved.status !== 'active') await recomputeEntryMutationSummaries(trx, shift.technician_id, [workDate]);
   return saved;
+}
+
+const TRUCK_END_LATE_COMPLETE_REASON = 'truck_gps_late_complete';
+
+function validateTruckClockOutWindow(shift, clockOutAt, now) {
+  const closeInstant = clockOutAt instanceof Date ? clockOutAt : new Date(clockOutAt);
+  const nowInstant = now instanceof Date ? now : new Date(now);
+  const workDate = staffWorkDate(shift.clock_in);
+  if (Number.isNaN(closeInstant.getTime()) || closeInstant.getTime() <= new Date(shift.clock_in).getTime()) {
+    throw staffTimeHttpError(409, 'Truck clock-out time must be after shift start.');
+  }
+  if (closeInstant.getTime() > nowInstant.getTime() || staffWorkDate(closeInstant) !== workDate) {
+    throw staffTimeHttpError(409, 'Truck clock-out time must stay within today and not in the future.');
+  }
+  return { closeInstant, nowInstant, workDate };
+}
+
+/** Close an active shift from truck GPS (GATE_TRUCK_CLOCK_OUT=live) inside lockTruckStartDay. */
+async function closeShiftFromTruck(trx, shift, { clockOutAt, now = new Date(), markReview = false, autoCloseReason = null, shiftNote = null, detail = {} }) {
+  const { closeInstant, nowInstant, workDate } = validateTruckClockOutWindow(shift, clockOutAt, now);
+  if (markReview && !shiftCloseReviewLive()) {
+    throw staffTimeHttpError(409, 'Shift-close review gate must be active before trimming a late completion.');
+  }
+  const activeChild = await trx('time_entries')
+    .where({ technician_id: shift.technician_id, status: 'active' })
+    .whereIn('entry_type', ['job', 'break', 'drive', 'admin_time'])
+    .first('id');
+  if (activeChild) {
+    throw staffTimeHttpError(409, 'Cannot auto clock out while a work or break timer is active.');
+  }
+  await assertEntryMutable(trx, {
+    technician_id: shift.technician_id, clock_in: shift.clock_in, status: 'completed', approval_status: shift.approval_status || 'pending',
+  }, 'edit', [workDate], workDate);
+
+  const closed = await closeActiveShiftInTransaction(trx, shift, {
+    now: nowInstant,
+    clockOutAt: closeInstant,
+    markAutoClose: markReview,
+    autoCloseReason: markReview ? (autoCloseReason || TRUCK_END_LATE_COMPLETE_REASON) : null,
+    shiftNote: shiftNote || `Auto clock-out from truck GPS at ${formatETTime(closeInstant)}`,
+    childNoteSuffix: ' [auto-closed truck GPS]',
+  });
+  if (!closed) return null;
+
+  await recomputeEntryMutationSummaries(trx, shift.technician_id, [workDate]);
+  await recordAuditEvent({
+    trx,
+    critical: true,
+    actor_type: 'system',
+    action: 'payroll.truck_clock_out',
+    resource_type: 'time_entries',
+    resource_id: shift.id,
+    metadata: { technician_id: shift.technician_id, work_date: workDate, clock_out: closeInstant.toISOString(), mark_review: markReview, ...detail },
+  });
+  return closed;
 }
 
 /**
@@ -1635,5 +1685,7 @@ module.exports = {
   createTruckStartShift,
   moveShiftStartToTruck,
   assertTruckStartDayOpen,
+  closeShiftFromTruck,
   TRUCK_START_SOURCE,
+  TRUCK_END_LATE_COMPLETE_REASON,
 };

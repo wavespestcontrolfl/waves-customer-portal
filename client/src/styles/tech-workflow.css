@@ -10,17 +10,51 @@
   --tech-bg: var(--surface-primary, #ffffff);
   --tech-page: var(--surface-page, #fafaf9);
   --tech-card: var(--surface-primary, #ffffff);
+  --tech-input-bg: var(--tech-card);
   --tech-subtle: var(--surface-hover, #f5f5f4);
   --tech-border: var(--border-default, #e7e5e4);
   --tech-border-strong: var(--border-strong, #d6d3d1);
   --tech-accent: var(--text-primary, #1c1917);
+  --tech-focus: var(--tech-accent);
   --tech-text: var(--text-primary, #1c1917);
+  --tech-title-color: var(--tech-text);
   --tech-muted: var(--text-secondary, #57534e);
   --tech-faint: var(--text-tertiary, #78716c);
+  --tech-section-color: var(--tech-muted);
+  --tech-link-color: inherit;
+  --tech-card-radius: 6px;
+  --tech-card-shadow: none;
+  --tech-header-shadow: none;
+  --tech-control-radius: 4px;
+  --tech-btn-radius: 4px;
+  --tech-btn-weight: 500;
+  --tech-btn-transform: none;
+  --tech-btn-tracking: normal;
+  --tech-btn-bg: var(--tech-card);
+  --tech-btn-border: var(--tech-border-strong);
+  --tech-cta-bg: var(--tech-accent);
+  --tech-cta-bg-hover: var(--tech-accent);
+  --tech-cta-border: var(--tech-accent);
+  --tech-cta-fg: var(--tfx-on-accent, #fff);
+  --tech-cta-disabled-bg: var(--tech-cta-bg);
+  --tech-cta-disabled-border: var(--tech-cta-border);
+  --tech-cta-disabled-fg: var(--tech-cta-fg);
+  --tech-cta-disabled-opacity: 0.5;
+  --tech-selected-bg: var(--tech-accent);
+  --tech-selected-border: var(--tech-accent);
+  --tech-selected-fg: var(--tfx-on-accent, #fff);
+  --tech-selected-subfg: #e7e5e4;
+  --tech-inline-primary-bg: var(--tech-accent);
+  --tech-inline-primary-border: var(--tech-accent);
+  --tech-inline-primary-fg: var(--tfx-on-accent, #fff);
   --tech-warn-bg: #fef3c7;
   --tech-warn-line: #fcd34d;
   --tech-warn-text: #854d0e;
   --tech-error-text: #a32d2d;
+  --tech-error-bg: rgba(194, 65, 12, 0.13);
+  --tech-danger-bg: #dc2626;
+  --tech-danger-border: #b91c1c;
+  --tech-danger-fg: #ffffff;
   color: var(--tech-text);
   font-family: "Roboto", system-ui, sans-serif;
   font-size: 14px;
@@ -50,7 +84,7 @@
   overflow: hidden;
   box-sizing: border-box;
   border: 0.5px solid var(--tech-border-strong);
-  border-radius: 6px 6px 0 0;
+  border-radius: var(--tech-card-radius) var(--tech-card-radius) 0 0;
   background: var(--tech-bg);
   box-shadow: 0 -8px 40px rgba(28, 25, 23, .18);
 }
@@ -72,16 +106,17 @@
   justify-content: space-between;
   gap: 12px;
   padding: 16px 18px 12px;
-  border-bottom: 0.5px solid var(--tech-border);
+  border-bottom: 1px solid var(--tech-border);
   background: var(--tech-bg);
+  box-shadow: var(--tech-header-shadow);
 }
 .tech-visit-header-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .tech-visit-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.tech-visit-title { margin: 0; font-family: inherit; font-size: 18px; font-weight: 500; line-height: 1.35; letter-spacing: -0.005em; }
+.tech-visit-title { margin: 0; color: var(--tech-title-color); font-family: inherit; font-size: 18px; font-weight: 500; line-height: 1.35; letter-spacing: -0.005em; }
 /* An UPPERCASE section label like the Today page's overlines, at the 14px floor
    (the portal-brand gate bans smaller text in this stylesheet). */
-.tech-visit-section-title { margin: 0 0 8px; color: var(--tech-muted); font-size: 14px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
-.tech-visit-light-card { padding: 12px; border: 0.5px solid var(--tech-border); border-radius: 6px; background: var(--tech-card); color: var(--tech-text); }
+.tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
+.tech-visit-light-card { padding: 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); color: var(--tech-text); box-shadow: var(--tech-card-shadow); }
 .tech-visit-muted { margin: 4px 0; color: var(--tech-muted); font-size: 14px; overflow-wrap: anywhere; }
 .tech-visit-warning { color: var(--tech-error-text); }
 /* Scrollable middle region — header and footer stay fixed around it so the
@@ -107,26 +142,32 @@
 }
 .tech-visit-footer .tech-visit-actions { flex: 1; margin-top: 0; }
 .tech-visit-footer .tech-visit-error-banner { flex-basis: 100%; margin: 0; }
-.tech-visit-card { margin-bottom: 16px; padding: 12px; border: 0.5px solid var(--tech-border); border-radius: 6px; background: var(--tech-card); }
+.tech-visit-card { margin-bottom: 16px; padding: 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
+.tech-visit-discard-card { margin: 8px 12px 0; border-color: var(--tech-border-strong); }
 .tech-visit-field { margin-bottom: 16px; }
 .tech-visit-field > .ui-label { color: var(--tech-text); }
-.ui-control.tech-visit-control { color: var(--tech-text); background: var(--tech-card); border-color: var(--tech-border-strong); border-radius: 4px; }
-.ui-control.tech-visit-control:focus { --tw-ring-color: var(--tech-accent); border-color: var(--tech-accent); }
+.ui-control.tech-visit-control { color: var(--tech-text); background: var(--tech-input-bg); border-color: var(--tech-border-strong); border-radius: var(--tech-control-radius); }
+.ui-control.tech-visit-control:focus { --tw-ring-color: var(--tech-focus); border-color: var(--tech-focus); }
 .ui-control.tech-visit-control::placeholder { color: var(--tech-faint); }
-.ui-action.tech-visit-action { font-family: inherit; font-size: 14px; font-weight: 500; border-radius: 4px; color: var(--tech-text); border: 0.5px solid var(--tech-border-strong); background: var(--tech-card); }
+.ui-action.tech-visit-action { font-family: inherit; font-size: 14px; font-weight: var(--tech-btn-weight); text-transform: var(--tech-btn-transform); letter-spacing: var(--tech-btn-tracking); border-radius: var(--tech-btn-radius); color: var(--tech-text); border: 1px solid var(--tech-btn-border); background: var(--tech-btn-bg); }
 .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: var(--tech-subtle); }
-.ui-action.tech-visit-primary { background: var(--tech-accent); border-color: var(--tech-accent); color: var(--tfx-on-accent, #fff); }
-.ui-action.tech-visit-primary:hover:where(:not(:disabled)) { background: var(--tech-accent); opacity: .9; }
+.ui-action.tech-visit-primary { background: var(--tech-cta-bg); border-color: var(--tech-cta-border); color: var(--tech-cta-fg); }
+.ui-action.tech-visit-primary:hover:where(:not(:disabled)) { background: var(--tech-cta-bg-hover); }
+.ui-action.tech-visit-primary:not(.ui-btn-primary) { background: var(--tech-inline-primary-bg); border-color: var(--tech-inline-primary-border); color: var(--tech-inline-primary-fg); }
+.ui-action.tech-visit-primary:not(.ui-btn-primary):hover:where(:not(:disabled)) { background: var(--tech-inline-primary-bg); opacity: 0.92; }
+.ui-action.tech-visit-action.tech-visit-danger { background: var(--tech-danger-bg); border-color: var(--tech-danger-border); color: var(--tech-danger-fg); }
+.ui-action.tech-visit-action.tech-visit-danger:hover:where(:not(:disabled)) { background: var(--tech-danger-border); }
 .ui-action.tech-visit-wide { width: 100%; }
-.ui-action.tech-visit-action:focus-visible { outline: 2px solid var(--tech-accent); outline-offset: 2px; }
+.ui-action.tech-visit-action:focus-visible { outline: 2px solid var(--tech-focus); outline-offset: 2px; }
 .ui-action.tech-visit-action[aria-pressed='true'],
-.ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)) { background: var(--tech-accent); border-color: var(--tech-accent); color: var(--tfx-on-accent, #fff); }
+.ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)) { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
 .ui-action.tech-visit-close { flex-shrink: 0; width: 48px; padding: 0; background: transparent; border-color: transparent; font-size: 24px; }
-.ui-action.tech-visit-complete { flex: 1; background: var(--tech-accent); border-color: var(--tech-accent); color: var(--tfx-on-accent, #fff); }
-.ui-action.tech-visit-complete:hover:where(:not(:disabled)) { background: var(--tech-accent); opacity: .9; }
+.ui-action.tech-visit-complete { flex: 1; min-height: 48px; background: var(--tech-cta-bg); border-color: var(--tech-cta-border); color: var(--tech-cta-fg); }
+.ui-action.tech-visit-complete:hover:where(:not(:disabled)) { background: var(--tech-cta-bg-hover); }
+.ui-action.tech-visit-complete:disabled { background: var(--tech-cta-disabled-bg); border-color: var(--tech-cta-disabled-border); color: var(--tech-cta-disabled-fg); opacity: var(--tech-cta-disabled-opacity); }
 .tech-visit-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .tech-visit-products { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.ui-action.tech-visit-product { border-radius: 4px; white-space: normal; }
+.ui-action.tech-visit-product { border-radius: var(--tech-btn-radius); white-space: normal; }
 /* Fast Complete (PR C): a deselected default-mix tile stays visible, struck
    through, rather than disappearing — tapping again restores it. */
 .ui-action.tech-visit-product--off { text-decoration: line-through; opacity: 0.55; }
@@ -149,11 +190,11 @@
 .tech-visit-tip-own-row { align-items: center; }
 /* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the words and the photos
    share one box. */
-.tech-visit-note-box { flex: 1; min-width: 0; display: flex; flex-direction: column; border: 0.5px solid var(--tech-border-strong); border-radius: 4px; background: var(--tech-card); }
+.tech-visit-note-box { flex: 1; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-control-radius); background: var(--tech-input-bg); }
 /* The box stacks the words over the photos, so the row rule's `flex: 1` would
    size the words on the vertical axis and ignore the height the note grows to
    (useAutoGrowTextarea): the words keep their own height here. */
-.tech-visit-note-box .ui-control.tech-visit-control { flex: none; border: none; border-radius: 4px 4px 0 0; background: transparent; }
+.tech-visit-note-box .ui-control.tech-visit-control { flex: none; border: none; border-radius: var(--tech-control-radius) var(--tech-control-radius) 0 0; background: transparent; }
 .tech-note-photo-after { display: grid; gap: 8px; padding: 0 12px 12px; }
 .tech-note-photo-confirm { display: grid; gap: 8px; }
 .tech-note-photo-confirm p { margin: 0; }
@@ -171,7 +212,7 @@
 .tech-visit-tip-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 .ui-action.tech-visit-tip { justify-content: flex-start; height: auto; min-height: 56px; padding: 8px 12px; text-align: left; white-space: normal; }
 .tech-visit-tip-copy { display: block; color: var(--tech-muted); font-size: 14px; font-weight: 400; }
-.ui-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: #e7e5e4; }
+.ui-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: var(--tech-selected-subfg); }
 .tech-visit-timeline-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; }
 .tech-visit-choice { display: flex; gap: 12px; color: var(--tech-text); margin-top: 8px; font-size: 14px; }
 .tech-visit-checkbox { flex-shrink: 0; background: var(--tech-card); border-color: var(--tech-faint); }
@@ -180,8 +221,15 @@
 .tech-visit-feedback { color: var(--tech-muted); margin: 8px 0 16px; }
 /* Fast Complete Wrap-up: the full form's Options and Next scheduled visit. */
 .tech-wrapup .tech-visit-choice { align-items: center; }
+.tech-wrapup-toggle-row { cursor: default; }
+.tech-wrapup-toggle-label { flex: 1; min-width: 0; }
+.tech-wrapup-compact-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 6px 0; }
+.tech-wrapup .ui-action.tech-visit-action.tech-wrapup-compact-btn { min-height: 36px; padding: 0 12px; font-size: 14px; text-transform: none; letter-spacing: 0; }
+.tech-wrapup-footer-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.tech-wrapup-footer-pill { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; border: 0.5px solid var(--tech-border-strong); background: var(--tech-subtle); color: var(--tech-text); font-size: 14px; font-weight: 500; }
+.tech-wrapup-footer-pill--warn { border-color: var(--tech-warn-line); background: var(--tech-warn-bg); color: var(--tech-warn-text); font-weight: 600; }
 .tech-wrapup-indent { margin-left: 30px; }
-.tech-wrapup-block { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 12px; border: 0.5px solid var(--tech-border); border-radius: 6px; background: var(--tech-card); }
+.tech-wrapup-block { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
 .tech-wrapup-block .tech-visit-muted { margin: 0; }
 .tech-wrapup-stepper { display: flex; align-items: center; gap: 8px; }
 .tech-wrapup-stepper-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
@@ -192,54 +240,80 @@
 .tech-wrapup-hint { display: block; }
 .tech-wrapup-timing { display: grid; gap: 8px; margin-top: 8px; }
 .tech-wrapup-next { margin: 0; font-size: 16px; font-weight: 500; }
-/* One look for the Wrap-up on every sheet (owner 2026-10-12): the full Complete Service form's own, which the lawn
-   sheet already wears (the M tokens above .tech-lawn-sheet): ink #111111 on white, hairline #e5e5e5, grey labels,
-   48px inputs with a 12px radius, and 999px outline pills. Scoped to the section, so the rest of each sheet is unchanged. */
+/* Wrap-up defaults keep legacy M values for the field workspace while letting
+   Waves Admin V2 remap semantic tokens cleanly without !important. */
 .tech-wrapup {
   --tech-card: #ffffff;
+  --tech-input-bg: #ffffff;
   --tech-subtle: #f5f5f5;
   --tech-border: #e5e5e5;
   --tech-border-strong: #e5e5e5;
   --tech-accent: #111111;
+  --tech-focus: #111111;
   --tech-text: #111111;
   --tech-muted: #737373;
   --tech-faint: #a3a3a3;
+  --tech-section-color: #a3a3a3;
+  --tech-card-radius: 6px;
+  --tech-card-shadow: none;
+  --tech-selected-bg: #111111;
+  --tech-selected-border: #111111;
+  --tech-selected-fg: #ffffff;
+  --tech-warn-text: #52525b;
   --tech-error-text: #c2410c;
-  color: #111111;
+  --tech-wrapup-control-radius: 12px;
+  --tech-wrapup-btn-radius: 999px;
+  --tech-wrapup-btn-bg: transparent;
+  --tech-wrapup-btn-border: #111111;
+  --tech-wrapup-btn-transform: uppercase;
+  --tech-wrapup-btn-tracking: 0.3px;
+  --tech-wrapup-btn-weight: 500;
+  --tech-wrapup-chip-border: #d4d4d8;
+  --tech-wrapup-chip-bg: #ffffff;
+  --tech-wrapup-preview-bg: #fafafa;
+  color: var(--tech-text);
   font-family: "Roboto", Arial, sans-serif;
 }
-.tech-wrapup .tech-visit-section-title { margin: 0 0 8px; color: #a3a3a3; font-size: 14px; font-weight: 500; letter-spacing: 0.3px; text-transform: uppercase; }
-.tech-wrapup .tech-visit-muted { color: #737373; }
-.tech-wrapup .ui-control.tech-visit-control { min-height: 48px; padding: 0 16px; border: 1px solid #e5e5e5; border-radius: 12px; background: #ffffff; color: #111111; font-size: 16px; font-weight: 400; }
-.tech-wrapup .ui-control.tech-visit-control:focus { border-color: #111111; --tw-ring-color: #111111; }
+.tech-wrapup .tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; letter-spacing: 0.3px; text-transform: uppercase; }
+.tech-wrapup .tech-visit-muted { color: var(--tech-muted); }
+.tech-wrapup .ui-control.tech-visit-control { min-height: 48px; padding: 0 16px; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-wrapup-control-radius); background: var(--tech-input-bg); color: var(--tech-text); font-size: 16px; font-weight: 400; }
+.tech-wrapup .ui-control.tech-visit-control:focus { border-color: var(--tech-focus); --tw-ring-color: var(--tech-focus); }
 .tech-wrapup select.ui-control.tech-visit-control { padding: 0 32px 0 16px; }
-.tech-wrapup .ui-action.tech-visit-action { min-height: 44px; border: 1px solid #111111; border-radius: 999px; background: transparent; color: #111111; font-weight: 500; letter-spacing: 0.3px; text-transform: uppercase; }
-.tech-wrapup .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: #f5f5f5; }
+.tech-wrapup .ui-action.tech-visit-action { min-height: 44px; border: 1px solid var(--tech-wrapup-btn-border); border-radius: var(--tech-wrapup-btn-radius); background: var(--tech-wrapup-btn-bg); color: var(--tech-text); font-weight: var(--tech-wrapup-btn-weight); letter-spacing: var(--tech-wrapup-btn-tracking); text-transform: var(--tech-wrapup-btn-transform); }
+.tech-wrapup .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: var(--tech-subtle); }
+.tech-wrapup .ui-action.tech-visit-action[aria-pressed='true'],
+.tech-wrapup .ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)) { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
 /* The Time on-site clock outside the lawn sheet (the Tree & Shrub Wrap-up); the lawn sheet's own, more specific rule wins there. */
 .tech-visit-on-site-time { margin: 0; font-variant-numeric: tabular-nums; font-size: 28px; font-weight: 500; }
 .tech-visit-feedback[role='alert'] { color: var(--tech-error-text); }
 
-/* Post-visit Follow-Up & Review composer (GATE_VISIT_FOLLOWUP_COMPOSER, admin-only monochrome). */
+/* Post-visit Follow-Up & Review composer (GATE_VISIT_FOLLOWUP_COMPOSER). */
 .tech-followup-composer { display: grid; gap: 10px; margin-top: 8px; }
 .tech-followup-card { gap: 8px; margin-top: 0; }
 .tech-followup-days-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .tech-followup-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.tech-followup-chip { font-size: 14px; min-height: 40px; padding: 0 12px; border: 1px solid #d4d4d8; border-radius: 8px; background: #ffffff; color: #111111; font-weight: 500; cursor: pointer; }
-.tech-followup-chip[aria-pressed='true'] { background: #111111; border-color: #111111; color: #ffffff; }
-.tech-followup-days-label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: #737373; }
-.ui-control.tech-visit-control.tech-followup-days-input { width: 78px; min-height: 40px; padding: 0 10px; text-align: center; font-size: 16px; }
+.tech-followup-chip { font-size: 14px; min-height: 44px; padding: 0 12px; border: 1px solid var(--tech-wrapup-chip-border, var(--tech-border-strong)); border-radius: var(--tech-btn-radius, 8px); background: var(--tech-wrapup-chip-bg, var(--tech-card)); color: var(--tech-text); font-weight: 500; cursor: pointer; }
+.tech-followup-chip:hover:where(:not(:disabled)) { background: var(--tech-subtle); }
+.tech-followup-chip[aria-pressed='true'],
+.tech-followup-chip[aria-pressed='true']:hover:where(:not(:disabled)) { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
+.tech-followup-days-label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--tech-muted); }
+.ui-control.tech-visit-control.tech-followup-days-input { width: 78px; min-height: 44px; padding: 0 10px; text-align: center; font-size: 16px; }
 .ui-control.tech-visit-control.tech-followup-textarea { min-height: 68px; padding: 10px 12px; font-size: 16px; line-height: 1.4; resize: vertical; }
+.ui-control.tech-visit-control.tech-followup-bar { min-height: 44px; padding: 10px 12px; font-size: 16px; line-height: 1.35; resize: none; }
+.tech-followup-primary { display: grid; gap: 8px; }
+.tech-followup-primary-controls { display: grid; gap: 8px; }
 .ui-control.tech-visit-control.tech-followup-textarea:focus,
-.ui-control.tech-visit-control.tech-followup-days-input:focus { outline: none; border-color: #111111; box-shadow: 0 0 0 1px #111111; }
-.tech-followup-preview { padding: 10px 12px; border: 0.5px solid #e5e5e5; border-radius: 8px; background: #fafafa; color: #111111; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
-.tech-followup-row { display: grid; gap: 8px; padding-top: 10px; border-top: 0.5px solid #e5e5e5; }
-.tech-followup-row-title { font-size: 14px; font-weight: 600; color: #111111; }
-.tech-followup-remove { min-height: 36px; padding: 0 10px; font-size: 14px; }
+.ui-control.tech-visit-control.tech-followup-bar:focus,
+.ui-control.tech-visit-control.tech-followup-days-input:focus { outline: none; border-color: var(--tech-focus); box-shadow: 0 0 0 1px var(--tech-focus); }
+.tech-followup-preview { padding: 10px 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-control-radius, 8px); background: var(--tech-wrapup-preview-bg, var(--tech-subtle)); color: var(--tech-text); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.tech-followup-row { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--tech-border); }
+.tech-followup-row-title { font-size: 14px; font-weight: 600; color: var(--tech-text); }
+.tech-followup-remove { min-height: 44px; padding: 0 12px; font-size: 14px; }
 .ui-action.tech-visit-action.tech-followup-add { font-size: 14px; padding: 0 16px; }
-.tech-followup-queued { display: grid; gap: 2px; padding: 8px 10px; border: 0.5px solid #e5e5e5; border-radius: 8px; background: #fafafa; font-size: 14px; }
-.tech-followup-queued-date { font-weight: 500; color: #111111; }
-.tech-followup-err { margin: 0; font-size: 14px; color: #dc2626; font-weight: 500; }
-.tech-followup-warn { margin: 0; font-size: 14px; color: #52525b; }
+.tech-followup-queued { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--tech-border); border-radius: var(--tech-control-radius, 8px); background: var(--tech-wrapup-preview-bg, var(--tech-subtle)); font-size: 14px; }
+.tech-followup-queued-date { font-weight: 500; color: var(--tech-text); }
+.tech-followup-err { margin: 0; font-size: 14px; color: var(--tech-error-text); font-weight: 500; }
+.tech-followup-warn { margin: 0; font-size: 14px; color: var(--tech-warn-text); }
 
 .tech-visit-photo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .tech-visit-photo-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
@@ -295,15 +369,15 @@
 /* Fast Complete "+ Other product" (slice 1b). The form area under the sheet
    header holds the phone picker, so the header stays in view above it. */
 .tech-visit-form-area { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.ui-action.tech-visit-action.tech-visit-product--added { background: var(--tech-accent); border-color: var(--tech-accent); color: #fff; }
-.ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-card); border-color: var(--tech-accent); box-shadow: inset 0 0 0 1px var(--tech-accent); }
+.ui-action.tech-visit-action.tech-visit-product--added { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
+.ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-card); border-color: var(--tech-focus); box-shadow: inset 0 0 0 1px var(--tech-focus); }
 /* A tracked stock at zero: /complete would refuse the whole visit. */
 .ui-action.tech-visit-action.tech-visit-product--stock { flex-direction: column; gap: 2px; border-color: var(--tech-warn-line); background: var(--tech-warn-bg); color: var(--tech-warn-text); }
 .tech-visit-stock-flag { display: inline-flex; align-items: center; gap: 4px; color: var(--tech-warn-text); font-size: 14px; font-weight: 500; }
 .tech-product-other { position: relative; margin-top: 8px; }
 
 /* An added product's editor, under the product grid. */
-.tech-product-editor { display: flex; flex-direction: column; gap: 14px; margin-top: 8px; padding: 14px; border: 0.5px solid var(--tech-accent); border-radius: 6px; background: var(--tech-card); }
+.tech-product-editor { display: flex; flex-direction: column; gap: 14px; margin-top: 8px; padding: 14px; border: 1px solid var(--tech-focus); border-radius: var(--tech-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
 .tech-product-editor-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
 .tech-product-editor-name { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
 .tech-product-editor-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 500; }
@@ -314,8 +388,8 @@
 .tech-product-amount-input::-webkit-inner-spin-button,
 .tech-product-amount-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .tech-product-units { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.ui-action.tech-visit-action.tech-product-unit { min-height: 56px; padding: 0 4px; border-radius: 4px; background: var(--tech-bg); }
-.ui-action.tech-visit-action.tech-product-unit[aria-pressed='true'] { background: var(--tech-accent); border-color: var(--tech-accent); color: #fff; }
+.ui-action.tech-visit-action.tech-product-unit { min-height: 56px; padding: 0 4px; border-radius: var(--tech-btn-radius); background: var(--tech-bg); }
+.ui-action.tech-visit-action.tech-product-unit[aria-pressed='true'] { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
 .tech-product-editor-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .ui-action.tech-visit-action.tech-product-remove { background: transparent; color: var(--tech-muted); font-weight: 500; }
 
@@ -339,7 +413,7 @@
 .tech-product-search--inline .tech-product-inline-results { margin-top: 8px; max-height: 308px; overflow-y: auto; overscroll-behavior: contain; }
 .tech-product-picker-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 12px; padding: 10px 18px 12px; }
 .tech-product-group-title { margin: 0 0 4px; color: var(--tech-muted); font-size: 14px; font-weight: 500; letter-spacing: 0.04em; line-height: 1.25; text-transform: uppercase; }
-.tech-product-list { display: flex; flex-direction: column; overflow: hidden; border: 0.5px solid var(--tech-border); border-radius: 6px; background: var(--tech-card); }
+.tech-product-list { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); }
 .ui-action.tech-visit-action.tech-product-option { justify-content: space-between; gap: 10px; width: 100%; height: auto; min-height: 56px; padding: 8px 12px; border: 0; border-radius: 0; background: transparent; text-align: left; white-space: normal; }
 .ui-action.tech-visit-action.tech-product-option + .tech-product-option { border-top: 0.5px solid var(--tech-border); }
 .ui-action.tech-visit-action.tech-product-option:hover:where(:not(:disabled)) { background: var(--tech-subtle); }
@@ -418,108 +492,134 @@
   --tech-bg: #fafafa;
   --tech-page: #fafafa;
   --tech-card: #ffffff;
+  --tech-input-bg: #ffffff;
   --tech-subtle: #f5f5f5;
   --tech-border: #e5e5e5;
   --tech-border-strong: #e5e5e5;
   --tech-accent: #111111;
+  --tech-focus: #111111;
   --tech-text: #111111;
+  --tech-title-color: #111111;
   --tech-muted: #737373;
   --tech-faint: #a3a3a3;
+  --tech-section-color: #a3a3a3;
+  --tech-link-color: #111111;
   --tech-error-text: #c2410c;
-  background: #fafafa;
-  color: #111111;
+  --tech-lawn-header-bg: #fafafa;
+  --tech-lawn-header-border: transparent;
+  --tech-lawn-card-radius: 16px;
+  --tech-lawn-control-radius: 12px;
+  --tech-lawn-btn-radius: 999px;
+  --tech-lawn-btn-bg: transparent;
+  --tech-lawn-btn-border: #111111;
+  --tech-lawn-btn-weight: 500;
+  --tech-lawn-btn-transform: uppercase;
+  --tech-lawn-btn-tracking: 0.3px;
+  --tech-lawn-selected-bg: #f5f5f5;
+  --tech-lawn-selected-border: #111111;
+  --tech-lawn-selected-fg: #111111;
+  --tech-lawn-selected-subfg: #737373;
+  --tech-cta-bg: #111111;
+  --tech-cta-bg-hover: #000000;
+  --tech-cta-border: transparent;
+  --tech-cta-fg: #ffffff;
+  --tech-cta-disabled-bg: #111111;
+  --tech-cta-disabled-border: transparent;
+  --tech-cta-disabled-fg: #ffffff;
+  --tech-cta-disabled-opacity: 0.5;
+  background: var(--tech-page);
+  color: var(--tech-text);
   font-family: "Roboto", Arial, sans-serif;
 }
 /* The sticky top bar: round back arrow, centred title, Details pill. */
-.tech-lawn-sheet .tech-lawn-header { flex-shrink: 0; display: flex; align-items: center; gap: 8px; height: 64px; padding: 12px; box-sizing: border-box; background: #fafafa; }
-.tech-lawn-sheet .tech-lawn-back { flex-shrink: 0; width: 44px; height: 44px; min-width: 44px; padding: 0; display: flex; align-items: center; justify-content: center; border: none; border-radius: 50%; background: #f5f5f5; color: #111111; font-family: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
-.tech-lawn-sheet .tech-lawn-title { flex: 1; min-width: 0; margin: 0; padding: 0 8px; text-align: center; font-family: inherit; font-size: 17px; font-weight: 500; line-height: 1.2; letter-spacing: 0; color: #111111; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tech-lawn-sheet .tech-lawn-details { flex-shrink: 0; height: 44px; min-width: 72px; padding: 0 16px; border: 1px solid #e5e5e5; border-radius: 999px; background: #ffffff; color: #111111; font-family: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+.tech-lawn-sheet .tech-lawn-header { flex-shrink: 0; display: flex; align-items: center; gap: 8px; height: 64px; padding: 12px; box-sizing: border-box; background: var(--tech-lawn-header-bg); border-bottom: 1px solid var(--tech-lawn-header-border); box-shadow: var(--tech-header-shadow); }
+.tech-lawn-sheet .tech-lawn-back { flex-shrink: 0; width: 44px; height: 44px; min-width: 44px; padding: 0; display: flex; align-items: center; justify-content: center; border: none; border-radius: 50%; background: var(--tech-subtle); color: var(--tech-title-color); font-family: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
+.tech-lawn-sheet .tech-lawn-title { flex: 1; min-width: 0; margin: 0; padding: 0 8px; text-align: center; font-family: inherit; font-size: 17px; font-weight: 600; line-height: 1.2; letter-spacing: 0; color: var(--tech-title-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tech-lawn-sheet .tech-lawn-details { flex-shrink: 0; height: 44px; min-width: 72px; padding: 0 16px; border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-btn-radius); background: var(--tech-card); color: var(--tech-text); font-family: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
 .tech-lawn-sheet .tech-lawn-details-spacer { flex-shrink: 0; width: 36px; height: 36px; }
 .tech-lawn-sheet .tech-lawn-back:disabled, .tech-lawn-sheet .tech-lawn-details:disabled { opacity: .5; cursor: not-allowed; }
 /* Page body and the customer block. */
 /* Bottom padding clears the bar, so the last rows (the inline product results) can scroll fully clear of it. */
-.tech-lawn-sheet .tech-visit-body { padding: 8px 20px 96px; background: #fafafa; }
+.tech-lawn-sheet .tech-visit-body { padding: 8px 20px 96px; background: var(--tech-page); }
 .tech-lawn-sheet .tech-lawn-contact { margin-bottom: 20px; line-height: 1.5; }
-.tech-lawn-sheet .tech-lawn-contact a { display: block; margin-top: 2px; color: #111111; font-size: 14px; text-decoration: underline; }
+.tech-lawn-sheet .tech-lawn-contact a { display: block; margin-top: 2px; color: var(--tech-link-color); font-size: 14px; text-decoration: underline; }
 /* styledButton: no inline defaults, so this rule strips the native button chrome itself. */
-.tech-lawn-sheet .tech-lawn-contact .tech-lawn-call { display: block; margin: 2px 0 0; padding: 0; border: 0; background: transparent; font-family: inherit; line-height: inherit; text-align: left; cursor: pointer; color: #111111; font-size: 14px; text-decoration: underline; }
-.tech-lawn-sheet .tech-lawn-contact .tech-lawn-name { margin: 0 0 4px; color: #111111; font-size: 16px; font-weight: 500; }
+.tech-lawn-sheet .tech-lawn-contact .tech-lawn-call { display: block; margin: 2px 0 0; padding: 0; border: 0; background: transparent; font-family: inherit; line-height: inherit; text-align: left; cursor: pointer; color: var(--tech-link-color); font-size: 14px; text-decoration: underline; }
+.tech-lawn-sheet .tech-lawn-contact .tech-lawn-name { margin: 0 0 4px; color: var(--tech-title-color); font-size: 16px; font-weight: 500; }
 
 /* Section labels: the page's small uppercase grey label (at the 14px floor). */
 .tech-lawn-sheet .tech-visit-choice-section { margin-bottom: 20px; }
-.tech-lawn-sheet .tech-visit-section-title { margin: 0 0 8px; color: #a3a3a3; font-size: 14px; font-weight: 500; letter-spacing: 0.3px; text-transform: uppercase; }
+.tech-lawn-sheet .tech-visit-section-title { margin: 0 0 8px; color: var(--tech-section-color); font-size: 14px; font-weight: 500; letter-spacing: 0.3px; text-transform: uppercase; }
 .tech-lawn-sheet .tech-visit-section-title label { color: inherit; }
-.tech-lawn-sheet .tech-visit-muted { color: #737373; }
-/* Time on-site: the page's card (white, 0.5px #e5e5e5, 16px radius, 16px padding,
+.tech-lawn-sheet .tech-visit-muted { color: var(--tech-muted); }
+/* Time on-site: the page's card (white, hairline, rounded, 16px padding,
    20px below), the small uppercase label, and big tabular digits (28px / 500 / 1.15). */
-.tech-lawn-sheet .tech-visit-on-site { margin-bottom: 20px; padding: 16px; border: 0.5px solid #e5e5e5; border-radius: 16px; background: #ffffff; }
+.tech-lawn-sheet .tech-visit-on-site { margin-bottom: 20px; padding: 16px; border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
 .tech-lawn-sheet .tech-visit-on-site .tech-visit-section-title { margin: 0 0 8px; }
-.tech-lawn-sheet .tech-visit-on-site-time { margin: 0; color: #111111; font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 28px; font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.tech-lawn-sheet .tech-visit-on-site-time { margin: 0; color: var(--tech-title-color); font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace; font-size: 28px; font-weight: 500; line-height: 1.15; font-variant-numeric: tabular-nums; }
 /* Cards. */
-.tech-lawn-sheet .tech-product-editor { padding: 16px; border: 0.5px solid #e5e5e5; border-radius: 16px; background: #ffffff; }
+.tech-lawn-sheet .tech-product-editor { padding: 16px; border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
 .tech-lawn-sheet .tech-product-editor-name { font-size: 16px; }
-.tech-lawn-sheet .tech-visit-card, .tech-lawn-sheet .tech-visit-light-card { border: 0.5px solid #e5e5e5; border-radius: 16px; background: #ffffff; }
+.tech-lawn-sheet .tech-visit-card, .tech-lawn-sheet .tech-visit-light-card { border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
 /* The amount row's unit box: wide enough for "fl oz" beside the 16px padding and the chevron. */
 .tech-lawn-sheet .tech-visit-amount-row { grid-template-columns: minmax(0, 1fr) 96px 104px; }
-/* Inputs: the page's mInput (48px, 12px radius, 1px hairline, 16px). */
-.tech-lawn-sheet .ui-control.tech-visit-control { min-height: 48px; padding: 0 16px; border: 1px solid #e5e5e5; border-radius: 12px; background: #ffffff; color: #111111; font-size: 16px; font-weight: 400; }
+/* Inputs: the page's mInput (48px, 12px/10px radius, 1px hairline, 16px). */
+.tech-lawn-sheet .ui-control.tech-visit-control { min-height: 48px; padding: 0 16px; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-lawn-control-radius); background: var(--tech-input-bg); color: var(--tech-text); font-size: 16px; font-weight: 400; }
 .tech-lawn-sheet textarea.ui-control.tech-visit-control { padding: 14px; }
 /* The mic inside the note's box (VisitNote micInside): bottom-right corner, with room so words never run under it. */
 .tech-visit-note-row--inside { position: relative; display: block; }
 .tech-visit-note-row--inside .tech-visit-note-field { position: relative; }
-.tech-visit-note-row--inside .tech-visit-note-mic { position: absolute; right: 8px; bottom: 8px; display: flex; }
+.tech-visit-note-row--inside .tech-visit-note-mic { position: absolute; right: 8px; bottom: 8px; display: flex; align-items: center; justify-content: flex-end; gap: 6px; max-width: calc(100% - 16px); }
 .tech-visit-note-row--inside textarea.ui-control.tech-visit-control { padding-right: 60px; }
 .tech-lawn-sheet .tech-visit-note-row--inside textarea.ui-control.tech-visit-control { padding: 14px 60px 14px 14px; }
-.tech-lawn-sheet .ui-control.tech-visit-control:focus { border-color: #111111; --tw-ring-color: #111111; }
+.tech-lawn-sheet .ui-control.tech-visit-control:focus { border-color: var(--tech-focus); --tw-ring-color: var(--tech-focus); }
 .tech-lawn-sheet .ui-control.tech-visit-control.tech-product-amount-input { width: 120px; min-height: 48px; font-size: 16px; text-align: right; }
 .tech-lawn-sheet select.ui-control.tech-visit-control { padding: 0 32px 0 16px; }
-/* Buttons: pills. Secondary = ink outline; chips and options keep a hairline. */
-.tech-lawn-sheet .ui-action.tech-visit-action { min-height: 44px; border: 1px solid #111111; border-radius: 999px; background: transparent; color: #111111; font-weight: 500; letter-spacing: 0.3px; text-transform: uppercase; }
-.tech-lawn-sheet .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: #f5f5f5; }
-.tech-lawn-sheet .ui-action.tech-visit-action.tech-product-remove { color: #111111; }
+/* Buttons: legacy pills on Today; 10px sentence-case inside Waves Admin V2. */
+.tech-lawn-sheet .ui-action.tech-visit-action { min-height: 44px; border: 1px solid var(--tech-lawn-btn-border); border-radius: var(--tech-lawn-btn-radius); background: var(--tech-lawn-btn-bg); color: var(--tech-text); font-weight: var(--tech-lawn-btn-weight); letter-spacing: var(--tech-lawn-btn-tracking); text-transform: var(--tech-lawn-btn-transform); }
+.tech-lawn-sheet .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: var(--tech-subtle); }
+.tech-lawn-sheet .ui-action.tech-visit-action.tech-product-remove { color: var(--tech-muted); }
 /* "Also in this month's protocol": the window's products as one hairline list. */
 .tech-spot-area { display: flex; flex-direction: column; gap: 8px; }
-.tech-lawn-sheet .tech-protocol-addons { border: 1px solid #e5e5e5; border-radius: 12px; background: #ffffff; overflow: hidden; }
-.tech-lawn-sheet .tech-protocol-addons-head { padding: 12px 14px 10px; border-bottom: 1px solid #e5e5e5; }
-.tech-lawn-sheet .tech-protocol-addons-title { margin: 0; font-size: 14px; font-weight: 600; }
+.tech-lawn-sheet .tech-protocol-addons { border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-card-radius); background: var(--tech-card); overflow: hidden; box-shadow: var(--tech-card-shadow); }
+.tech-lawn-sheet .tech-protocol-addons-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--tech-border); }
+.tech-lawn-sheet .tech-protocol-addons-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--tech-title-color); }
 .tech-lawn-sheet .tech-protocol-addons-head .tech-visit-muted { margin: 2px 0 0; }
 .tech-lawn-sheet .tech-protocol-addon { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 56px; padding: 8px 14px; }
-.tech-lawn-sheet .tech-protocol-addon + .tech-protocol-addon { border-top: 1px solid #e5e5e5; }
+.tech-lawn-sheet .tech-protocol-addon + .tech-protocol-addon { border-top: 1px solid var(--tech-border); }
 .tech-lawn-sheet .tech-protocol-addon-text { display: flex; flex-direction: column; min-width: 0; }
 .tech-lawn-sheet .tech-protocol-addon-name { font-size: 14px; font-weight: 500; line-height: 1.25; overflow-wrap: anywhere; }
-.tech-lawn-sheet .ui-action.tech-visit-action.tech-protocol-addon-add { flex-shrink: 0; min-height: 40px; padding: 0 16px; }
-.tech-lawn-sheet .ui-action.tech-visit-action.tech-protocol-addon-add:disabled { border-color: #e5e5e5; opacity: 1; }
+.tech-lawn-sheet .ui-action.tech-visit-action.tech-protocol-addon-add { flex-shrink: 0; min-height: 44px; padding: 0 16px; }
+.tech-lawn-sheet .ui-action.tech-visit-action.tech-protocol-addon-add:disabled { border-color: var(--tech-border); opacity: 0.6; }
 .tech-lawn-sheet .tech-guide-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; }
-.tech-lawn-sheet .tech-guide-card + .tech-guide-card { border-top: 1px solid #e5e5e5; }
+.tech-lawn-sheet .tech-guide-card + .tech-guide-card { border-top: 1px solid var(--tech-border); }
 /* New sod: the banner at the top of the lawn sheet, and the lines the holds keep off it, greyed. */
-.tech-lawn-sheet .tech-sod-banner { margin: 0 0 16px; padding: 12px 14px; border: 1px solid #e5e5e5; border-radius: 12px; background: #fafafa; }
+.tech-lawn-sheet .tech-sod-banner { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-card-radius); background: var(--tech-subtle); }
 .tech-lawn-sheet .tech-sod-banner-title { margin: 0; font-size: 14px; font-weight: 500; line-height: 1.3; }
 .tech-lawn-sheet .tech-sod-tick { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 6px; }
 .tech-lawn-sheet .tech-sod-tick input { width: 20px; height: 20px; flex-shrink: 0; }
-.tech-lawn-sheet .tech-sod-held-line .tech-protocol-addon-name { color: #737373; }
-.tech-lawn-sheet .tech-guide-check { margin: 0; padding: 6px 8px; border: 1px solid #e5e5e5; border-radius: 8px; background: #fafafa; color: #171717; font-size: 14px; font-weight: 500; }
+.tech-lawn-sheet .tech-sod-held-line .tech-protocol-addon-name { color: var(--tech-muted); }
+.tech-lawn-sheet .tech-guide-check { margin: 0; padding: 6px 8px; border: 1px solid var(--tech-border); border-radius: 8px; background: var(--tech-subtle); color: var(--tech-text); font-size: 14px; font-weight: 500; }
 .tech-lawn-sheet .tech-guide-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tech-lawn-sheet .tech-guide-empty { margin: 0; padding: 10px 14px; }
 /* Catalog search results stay a plain list inside one hairline card: the pill
    rule above would otherwise give each row its own ink pill and uppercase it. */
-.tech-lawn-sheet .tech-product-list { border: 1px solid #e5e5e5; border-radius: 12px; }
+.tech-lawn-sheet .tech-product-list { border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-control-radius); }
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-product-option { min-height: 56px; border: 0; border-radius: 0; letter-spacing: 0; text-transform: none; }
-.tech-lawn-sheet .ui-action.tech-visit-action.tech-product-option + .tech-product-option { border-top: 1px solid #e5e5e5; }
-.tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-product[aria-pressed] { border-color: #e5e5e5; background: #ffffff; letter-spacing: 0; text-transform: none; }
-.tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-tip { border: 1px solid #e5e5e5; border-radius: 12px; background: #ffffff; letter-spacing: 0; text-transform: none; }
+.tech-lawn-sheet .ui-action.tech-visit-action.tech-product-option + .tech-product-option { border-top: 1px solid var(--tech-border); }
+.tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-product[aria-pressed='false'] { border-color: var(--tech-border-strong); background: var(--tech-card); letter-spacing: 0; text-transform: none; }
+.tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-tip { border: 1px solid var(--tech-border-strong); border-radius: var(--tech-lawn-control-radius); background: var(--tech-card); letter-spacing: 0; text-transform: none; }
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-tip .tech-visit-tip-copy { text-transform: none; letter-spacing: 0; }
-/* Selected options: a SOFT state, light fill, ink border and a check (owner
-   2026-10-05), in place of solid ink. */
+/* Selected options keep a visible check mark in all themes. */
 .tech-lawn-sheet .ui-action.tech-visit-action[aria-pressed='true'],
-.tech-lawn-sheet .ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)) { background: #f5f5f5; border: 1px solid #111111; color: #111111; }
+.tech-lawn-sheet .ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)) { background: var(--tech-lawn-selected-bg); border: 1px solid var(--tech-lawn-selected-border); color: var(--tech-lawn-selected-fg); }
 .tech-lawn-sheet .ui-action.tech-visit-action[aria-pressed='true']::before { content: "\2713"; flex-shrink: 0; }
-.tech-lawn-sheet .ui-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: #737373; }
-/* The bottom bar and its one full-width pill. */
-.tech-lawn-sheet .tech-visit-footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 0.5px solid #e5e5e5; background: #ffffff; }
-.tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-complete { height: 48px; border: none; background: #111111; color: #ffffff; }
-.tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-complete:hover:where(:not(:disabled)) { background: #000000; }
-.tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-complete:disabled { opacity: .5; }
+.tech-lawn-sheet .ui-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: var(--tech-lawn-selected-subfg); }
+/* The bottom bar and its full-width primary CTA. */
+.tech-lawn-sheet .tech-visit-footer { padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--tech-border); background: var(--tech-card); }
+.tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-complete { height: 48px; border: 1px solid var(--tech-cta-border); background: var(--tech-cta-bg); color: var(--tech-cta-fg); }
+.tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-complete:hover:where(:not(:disabled)) { background: var(--tech-cta-bg-hover); }
+.tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-complete:disabled { background: var(--tech-cta-disabled-bg); border-color: var(--tech-cta-disabled-border); color: var(--tech-cta-disabled-fg); opacity: var(--tech-cta-disabled-opacity); }
 
 /* The sheet header's call and email links (owner 2026-10-22). Each wraps on its own;
    a long email breaks rather than widen the header. */
@@ -550,64 +650,68 @@
 
 @media not print {
   html.admin-app[data-admin-theme="dark"] .tech-visit-surface {
+    color-scheme: dark;
     --tech-warn-bg: rgba(217, 119, 6, 0.2);
     --tech-warn-line: rgba(252, 211, 77, 0.45);
     --tech-warn-text: #fcd34d;
     --tech-error-text: #f87171;
+    --tech-error-bg: rgba(239, 68, 68, 0.16);
   }
-  html.admin-app[data-admin-theme="dark"] .tech-wrapup {
+  html.admin-app[data-admin-theme="dark"] .tech-wrapup:not(.admin-shell-v2 *) {
     --tech-card: #181b1f;
+    --tech-input-bg: #14171a;
     --tech-subtle: #22262c;
     --tech-border: #2c313a;
     --tech-border-strong: #3d4450;
     --tech-accent: #f4f5f6;
+    --tech-focus: #60a5fa;
     --tech-text: #f4f5f6;
     --tech-muted: #b4bac4;
     --tech-faint: #8b93a0;
+    --tech-section-color: #8b93a0;
     --tech-error-text: #f87171;
-    color: #f4f5f6;
+    --tech-wrapup-btn-border: #8b93a0;
+    --tech-wrapup-chip-border: #3d4450;
+    --tech-wrapup-chip-bg: #181b1f;
+    --tech-wrapup-preview-bg: #14171a;
+    --tech-selected-bg: #f4f5f6;
+    --tech-selected-border: #f4f5f6;
+    --tech-selected-fg: #111315;
+    --tech-warn-text: #fcd34d;
   }
-  html.admin-app[data-admin-theme="dark"] .tech-wrapup .tech-visit-section-title { color: #8b93a0; }
-  html.admin-app[data-admin-theme="dark"] .tech-wrapup .tech-visit-muted { color: #b4bac4; }
-  html.admin-app[data-admin-theme="dark"] .tech-wrapup .ui-control.tech-visit-control { border-color: #3d4450; background: #14171a; color: #f4f5f6; }
-  html.admin-app[data-admin-theme="dark"] .tech-wrapup .ui-control.tech-visit-control:focus { border-color: #60a5fa; --tw-ring-color: #60a5fa; }
-  html.admin-app[data-admin-theme="dark"] .tech-wrapup .ui-action.tech-visit-action { border-color: #8b93a0; background: transparent; color: #f4f5f6; }
-  html.admin-app[data-admin-theme="dark"] .tech-wrapup .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: #22262c; }
 
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet {
+  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet:not(.admin-shell-v2 *) {
     --tech-bg: #111315;
     --tech-page: #111315;
     --tech-card: #181b1f;
+    --tech-input-bg: #14171a;
     --tech-subtle: #22262c;
     --tech-border: #2c313a;
     --tech-border-strong: #3d4450;
     --tech-accent: #f4f5f6;
+    --tech-focus: #60a5fa;
     --tech-text: #f4f5f6;
+    --tech-title-color: #f4f5f6;
     --tech-muted: #b4bac4;
     --tech-faint: #8b93a0;
+    --tech-section-color: #8b93a0;
+    --tech-link-color: #f4f5f6;
     --tech-error-text: #f87171;
-    background: #111315;
-    color: #f4f5f6;
+    --tech-lawn-header-bg: #111315;
+    --tech-lawn-btn-border: #8b93a0;
+    --tech-lawn-selected-bg: #f4f5f6;
+    --tech-lawn-selected-border: #f4f5f6;
+    --tech-lawn-selected-fg: #111315;
+    --tech-lawn-selected-subfg: #3f3f46;
+    --tech-cta-bg: #f4f5f6;
+    --tech-cta-bg-hover: #e2e5e9;
+    --tech-cta-border: #f4f5f6;
+    --tech-cta-fg: #111315;
+    --tech-cta-disabled-bg: #2c313a;
+    --tech-cta-disabled-border: #3d4450;
+    --tech-cta-disabled-fg: #9aa2af;
+    --tech-cta-disabled-opacity: 1;
   }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet :is(.tech-lawn-header, .tech-visit-body) { background: #111315; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .tech-lawn-back { background: #22262c; color: #f4f5f6; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet :is(.tech-lawn-title, .tech-lawn-contact a, .tech-lawn-contact .tech-lawn-call, .tech-lawn-contact .tech-lawn-name, .tech-visit-on-site-time) { color: #f4f5f6; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .tech-lawn-details { border-color: #3d4450; background: #181b1f; color: #f4f5f6; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .tech-visit-section-title { color: #8b93a0; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet :is(.tech-visit-muted, .tech-sod-held-line .tech-protocol-addon-name) { color: #b4bac4; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet :is(.tech-visit-on-site, .tech-product-editor, .tech-visit-card, .tech-visit-light-card, .tech-protocol-addons, .tech-product-list, .tech-visit-footer) { border-color: #2c313a; background: #181b1f; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet :is(.tech-protocol-addons-head, .tech-protocol-addon + .tech-protocol-addon, .tech-guide-card + .tech-guide-card, .tech-product-option + .tech-product-option) { border-color: #2c313a; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet :is(.tech-sod-banner, .tech-guide-check) { border-color: #2c313a; background: #14171a; color: #f4f5f6; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-control.tech-visit-control { border-color: #3d4450; background: #14171a; color: #f4f5f6; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-control.tech-visit-control:focus { border-color: #60a5fa; --tw-ring-color: #60a5fa; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-action.tech-visit-action { border-color: #8b93a0; background: transparent; color: #f4f5f6; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-action.tech-visit-action:hover:where(:not(:disabled)) { background: #22262c; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-action.tech-visit-action.tech-product-remove { color: #b4bac4; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-action.tech-visit-action.tech-protocol-addon-add:disabled { border-color: #2c313a; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet :is(.ui-action.tech-visit-action.tech-visit-product[aria-pressed], .ui-action.tech-visit-action.tech-visit-tip) { border-color: #2c313a; background: #181b1f; color: #f4f5f6; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet :is(.ui-action.tech-visit-action[aria-pressed='true'], .ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)), .ui-action.tech-visit-action.tech-visit-complete) { background: #f4f5f6; border-color: #f4f5f6; color: #111315; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-action.tech-visit-action.tech-visit-complete:hover:where(:not(:disabled)) { background: #e2e5e9; }
-  html.admin-app[data-admin-theme="dark"] .tech-lawn-sheet .ui-action.tech-visit-tip[aria-pressed='true'] .tech-visit-tip-copy { color: #3f3f46; }
 
   /* Rodent Inspection Mode: always-dark obsidian surface (desktop + mobile)
      for low-glare attic work regardless of admin shell theme. */
@@ -616,58 +720,64 @@
     --tech-bg: #181b1f;
     --tech-page: #111315;
     --tech-card: #181b1f;
+    --tech-input-bg: #14171a;
     --tech-subtle: #22262c;
     --tech-border: #2c313a;
     --tech-border-strong: #3d4450;
     --tech-accent: #f4f5f6;
+    --tech-focus: #f4f5f6;
     --tech-text: #f4f5f6;
+    --tech-title-color: #f4f5f6;
     --tech-muted: #b4bac4;
     --tech-faint: #9aa2af;
+    --tech-section-color: #9aa2af;
     --tfx-on-accent: #111315;
+    --tech-btn-bg: #181b1f;
+    --tech-btn-border: #3d4450;
+    --tech-cta-bg: #f4f5f6;
+    --tech-cta-bg-hover: #e2e5e9;
+    --tech-cta-border: #f4f5f6;
+    --tech-cta-fg: #111315;
+    --tech-cta-disabled-bg: #2c313a;
+    --tech-cta-disabled-border: #3d4450;
+    --tech-cta-disabled-fg: #9aa2af;
+    --tech-cta-disabled-opacity: 1;
+    --tech-selected-bg: #f4f5f6;
+    --tech-selected-border: #f4f5f6;
+    --tech-selected-fg: #111315;
+    --tech-warn-text: #fcd34d;
+    --tech-selected-subfg: #3f3f46;
+    --tech-inline-primary-bg: #f4f5f6;
+    --tech-inline-primary-border: #f4f5f6;
+    --tech-inline-primary-fg: #111315;
     --tech-warn-bg: rgba(217, 119, 6, 0.2);
     --tech-warn-line: rgba(252, 211, 77, 0.45);
     --tech-warn-text: #fcd34d;
     --tech-error-text: #f87171;
-    color: #f4f5f6;
+    --tech-error-bg: rgba(239, 68, 68, 0.16);
+    color: var(--tech-text);
   }
-  .tech-visit-surface.tech-visit-surface--dark .ui-control.tech-visit-control {
-    background-color: #14171a;
-    border-color: #3d4450;
-    color: #f4f5f6;
-  }
-  .tech-visit-surface.tech-visit-surface--dark .tech-visit-note-box {
-    background-color: #14171a;
-    border-color: #3d4450;
-  }
-  .tech-visit-surface.tech-visit-surface--dark .tech-visit-note-box .ui-control.tech-visit-control {
-    background-color: transparent;
-  }
-  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-action {
-    background-color: #181b1f;
-    border-color: #3d4450;
-    color: #f4f5f6;
-  }
-  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-action:hover:where(:not(:disabled)) {
-    background-color: #22262c;
+  .tech-visit-surface.tech-visit-surface--dark .tech-wrapup {
+    --tech-card: #181b1f;
+    --tech-input-bg: #14171a;
+    --tech-subtle: #22262c;
+    --tech-border: #2c313a;
+    --tech-border-strong: #3d4450;
+    --tech-accent: #f4f5f6;
+    --tech-focus: #f4f5f6;
+    --tech-text: #f4f5f6;
+    --tech-muted: #b4bac4;
+    --tech-faint: #9aa2af;
+    --tech-section-color: #9aa2af;
+    --tech-wrapup-btn-border: #3d4450;
+    --tech-wrapup-chip-border: #3d4450;
+    --tech-wrapup-chip-bg: #181b1f;
+    --tech-wrapup-preview-bg: #14171a;
   }
   .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-close {
     background-color: transparent;
     border-color: transparent;
-    color: #f4f5f6;
-  }
-  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-primary:not(:disabled),
-  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-complete:not(:disabled),
-  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-action[aria-pressed='true'],
-  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-action[aria-pressed='true']:hover:where(:not(:disabled)) {
-    background-color: #f4f5f6;
-    border-color: #f4f5f6;
-    color: #111315;
-  }
-  .tech-visit-surface.tech-visit-surface--dark .ui-action.tech-visit-complete:disabled {
-    background-color: #2c313a;
-    border-color: #3d4450;
-    color: #9aa2af;
-    opacity: 1;
+    color: var(--tech-text);
   }
 }
 
@@ -824,17 +934,49 @@
   gap: 8px;
   cursor: pointer;
 }
-.tech-driveway-strip { flex-shrink: 0; border-left-color: var(--tech-ink, #18181b); margin: 10px 18px 8px; }
-.tech-addon-check { margin: 0 0 14px; padding: 12px; border: 1px solid var(--tech-border-strong); border-radius: 8px; background: var(--tech-card, #ffffff); }
-.tech-addon-check-title { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--tech-text); }
-.tech-addon-check-row + .tech-addon-check-row { margin-top: 10px; padding-top: 10px; border-top: 0.5px solid var(--tech-border); }
+.tech-driveway-strip { flex-shrink: 0; border-left-color: var(--tech-focus, #18181b); margin: 10px 18px 8px; }
+.tech-addon-check { margin: 0 0 14px; padding: 12px; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius, 8px); background: var(--tech-card, #ffffff); box-shadow: var(--tech-card-shadow); }
+.tech-addon-check-title { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--tech-title-color, var(--tech-text)); }
+.tech-addon-check-row + .tech-addon-check-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--tech-border); }
 .tech-addon-check-name { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
 .tech-addon-check-pills { display: flex; flex-wrap: wrap; gap: 8px; }
-.tech-addon-pill { min-height: 44px; padding: 6px 12px; border: 1px solid var(--tech-border-strong); border-radius: 6px; background: var(--tech-surface, #ffffff); color: var(--tech-text); font-size: 14px; font-weight: 500; cursor: pointer; }
-.tech-addon-pill.is-selected { background: var(--tech-ink, #18181b); border-color: var(--tech-ink, #18181b); color: #ffffff; }
-.tech-addon-input { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--tech-border-strong); border-radius: 6px; font-size: 14px; background: var(--tech-surface, #ffffff); color: var(--tech-text); }
+.tech-addon-pill { min-height: 44px; padding: 6px 12px; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-btn-radius, 6px); background: var(--tech-btn-bg, #ffffff); color: var(--tech-text); font-size: 14px; font-weight: 500; cursor: pointer; }
+.tech-addon-pill.is-selected { background: var(--tech-selected-bg, #18181b); border-color: var(--tech-selected-border, #18181b); color: var(--tech-selected-fg, #ffffff); }
+.tech-addon-input { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--tech-border-strong); border-radius: var(--tech-control-radius, 6px); font-size: 16px; background: var(--tech-input-bg, #ffffff); color: var(--tech-text); }
 .tech-preview-guard--check input {
   margin-top: 3px;
   min-width: 18px;
   min-height: 18px;
 }
+
+.tech-estimate-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.tech-estimate-controls { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.tech-estimate-controls .tech-estimate-options {
+  flex: 1;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 4px;
+  scrollbar-width: thin;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 4px;
+}
+.tech-estimate-controls .tech-estimate-options > button {
+  flex: none;
+  max-width: 100%;
+  white-space: normal;
+  scroll-snap-align: start;
+}
+.tech-estimate-arrow {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--tech-btn-border);
+  border-radius: var(--tech-btn-radius);
+  color: var(--tech-text);
+  background: var(--tech-btn-bg);
+  cursor: pointer;
+}
+.tech-estimate-arrow:disabled { opacity: .45; cursor: default; }

@@ -15,6 +15,7 @@ import { Chip, ChoiceSection } from './FastCompleteParts';
 import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
+import { Search } from 'lucide-react';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
 import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction } from '../../lib/service-completion-presets';
@@ -385,15 +386,15 @@ function BlogPostOption({ post, pressed = false, locked, onPick }) {
 // `quiet` (the lawn sheet): no "Search the Waves blog" label and no "Pick 1
 // (optional)" hint; the box keeps its name as an aria-label and the section keeps
 // the hint as its aria-description.
-export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false, placeholder = 'e.g. ghost ants' }) {
+export function BlogPostSection({ search, value, locked, onChange, quiet = false, pairedFromTip = false }) {
   // The search's coverage and "Suggest a post" belong to the office form only
   // (owner 2026-10-03: the tech screen is going away and new work goes to the
   // admin UI), so this sheet keeps the plain list it had.
   const { query, setQuery, results, status } = useBlogPostSearch(search);
   return (
-    <section className="tech-visit-choice-section" aria-label="Blog post for the customer" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
+    <section className="tech-visit-choice-section" aria-label="Blog post" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
       <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Blog post for the customer</h3>
+        <h3 className="tech-visit-section-title">Blog post</h3>
         {(!quiet || value) && <span className="tech-visit-muted">{value ? (pairedFromTip ? 'Paired from tip' : '1 picked') : 'Pick 1 (optional)'}</span>}
       </div>
       {value ? (
@@ -408,12 +409,13 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
       ) : (
         <>
           {quiet ? (
-            <div className="ui-field tech-visit-field">
-              <Input className="tech-visit-control" type="search" aria-label="Search the Waves blog" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} placeholder={placeholder} />
+            <div className="ui-field tech-visit-field relative">
+              <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />
+              <Input className="tech-visit-control !pl-10" type="search" aria-label="Search the Waves blog" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
             </div>
           ) : (
             <Field label="Search the Waves blog" className="tech-visit-field">
-              <Input className="tech-visit-control" type="search" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} placeholder={placeholder} />
+              <Input className="tech-visit-control" type="search" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
             </Field>
           )}
           <div className="tech-visit-tip-list">
@@ -1051,11 +1053,12 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, onWrite
 
 // A footer for a step that is not the completion itself: the reason it is
 // held, then one full-width action (`children` go first, e.g. "Check stock").
-export function StepFooter({ reason, error = '', warn, label, onAction, busy, disabled, secondaryAction = null, coverProps, children }) {
+export function StepFooter({ reason, error = '', warn, statusStrip, label, onAction, busy, disabled, secondaryAction = null, coverProps, children }) {
   return (
     <footer className={cn('tech-visit-footer tech-visit-footer--stacked', secondaryAction && 'tech-visit-footer--one-tap')} {...coverProps}>
       {error && <ActionFeedback error className="tech-visit-feedback">{error}</ActionFeedback>}
       {reason && <p className={cn('tech-visit-muted', warn && 'tech-visit-status--warn')} role="status">{reason}</p>}
+      {statusStrip}
       <div className="tech-visit-actions">
         {children}
         <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={onAction} loading={busy} disabled={disabled || !!reason}>
@@ -1252,28 +1255,38 @@ export function collectibleBill(result) {
   return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount } : null;
 }
 
+// An accepted tender can still be pending. Some card flows return only an
+// intent ID, which does not tell us whether the invoice has settled.
+function paymentSummary(receipt) {
+  if (receipt?.status === 'processing') return 'Payment processing.';
+  if (receipt?.covered_by_credit) return 'Covered by account credit.';
+  if (receipt?.status === 'paid') return 'Payment collected.';
+  if (receipt?.method === 'cash' || receipt?.method === 'check') return 'Payment recorded.';
+  return 'Payment submitted. Check the invoice for status.';
+}
+
 // Collect it on the spot via the role-scoped MobilePaymentSheet (owner ruling
 // 2026-11-04: technicians take cards only — Tap to Pay / Card on File — never
 // the public /pay/:token page which offers bank ACH transfer).
 export function CollectPayment({ result, service = null, onCollected = null, onPaymentOpen = null }) {
   const bill = useMemo(() => collectibleBill(result), [result]);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const [collected, setCollected] = useState(false);
+  const [paymentMessage, setPaymentMessage] = useState('');
   useEffect(() => {
     onPaymentOpen?.(sheetOpen);
     return () => { onPaymentOpen?.(false); };
   }, [sheetOpen, onPaymentOpen]);
   if (!bill) return null;
-  if (collected) {
+  if (paymentMessage) {
     return (
       <div data-testid="fast-complete-collect">
-        <p className="tech-visit-muted" role="status">Payment collected.</p>
+        <p className="tech-visit-muted" role="status">{paymentMessage}</p>
       </div>
     );
   }
   const paymentService = service || { id: result?.serviceId || 'visit' };
-  const handlePaid = () => {
-    setCollected(true);
+  const handlePaid = (receipt) => {
+    setPaymentMessage(paymentSummary(receipt));
     setSheetOpen(false);
     onCollected?.();
   };

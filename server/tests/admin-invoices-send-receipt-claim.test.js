@@ -181,8 +181,69 @@ describe('POST /batch/send-receipts', () => {
     expect(sendReceiptEmail).toHaveBeenCalledTimes(1);
     expect(closeOutVisitForIssuedInvoice).toHaveBeenCalledTimes(1);
     expect(claimReceiptJobForOperatorSend.mock.invocationCallOrder[0]).toBeLessThan(closeOutVisitForIssuedInvoice.mock.invocationCallOrder[0]);
+    // A paid closeout that left work behind is finished before the customer gets anything (#4127).
+    expect(closeOutVisitForIssuedInvoice).toHaveBeenCalledWith({ invoiceId: ids[0], trigger: 'paid', actorTechnicianId: 'admin-1', recordHold: false });
+    expect(closeOutVisitForIssuedInvoice.mock.invocationCallOrder[0]).toBeLessThan(sendReceiptEmail.mock.invocationCallOrder[0]);
     expect(releaseOperatorReceiptClaim).toHaveBeenCalledTimes(1);
     expect(releaseOperatorReceiptClaim).toHaveBeenCalledWith({ id: 'job-1', token: 't1', prior: null }, expect.objectContaining({ emailDelivered: true, smsDelivered: true }));
     expect(recordOperatorReceiptDelivered.mock.calls.map(([, leg]) => leg)).toEqual(['email', 'sms']);
+  });
+
+  test('an invoice that is not paid is skipped before its visit is closed out or anything is sent', async () => {
+    const table = db.getMockImplementation();
+    db.mockImplementation((name) => Object.assign(table(name), { first: jest.fn(async () => ({ id: INVOICE_ID, status: 'sent', customer_id: 'cust-1' })) }));
+    const r = await withServer((base) => post(base, '/batch/send-receipts', { invoiceIds: [INVOICE_ID] }));
+    expect(r.body.skipped).toEqual([{ invoiceId: INVOICE_ID, reason: 'status=sent' }]);
+    expect(closeOutVisitForIssuedInvoice).not.toHaveBeenCalled();
+    expect(sendReceiptEmail).not.toHaveBeenCalled();
+  });
+
+  test('a receipt whose last send may have arrived is not repeated by the batch; a single resend still goes out', async () => {
+    claimReceiptJobForOperatorSend.mockResolvedValueOnce({ id: null, mayHaveArrived: true });
+    const batch = await withServer((base) => post(base, '/batch/send-receipts', { invoiceIds: [INVOICE_ID] }));
+    expect(batch.body.skipped).toEqual([{ invoiceId: INVOICE_ID, reason: 'receipt_may_have_arrived' }]);
+    expect(sendReceiptEmail).not.toHaveBeenCalled();
+    expect(InvoiceService.sendReceipt).not.toHaveBeenCalled();
+    claimReceiptJobForOperatorSend.mockResolvedValueOnce({ id: null, mayHaveArrived: true });
+    const single = await withServer((base) => post(base, `/${INVOICE_ID}/send-receipt`, { via: 'both' }));
+    expect(single.status).toBe(200);
+    expect(sendReceiptEmail).toHaveBeenCalledTimes(1);
+  });
+
+  const refused = { deliveryOutcome: 'not_sent', blocked: true };
+  const noAnswer = { deliveryOutcome: 'uncertain', blocked: false };
+  test.each([
+    ['the email provider did not answer', { ok: false, error: 'no answer', deliveryOutcome: 'uncertain' }, refused, true],
+    ['the text provider did not answer', { ok: false, error: 'bounced' }, noAnswer, true],
+    ['both were refused', { ok: false, error: 'bounced' }, refused, false],
+  ])('%s: the receipt is held from later batches only if it may have arrived', async (_name, email, providerOutcome, held) => {
+    sendReceiptEmail.mockResolvedValueOnce(email);
+    InvoiceService.sendReceipt.mockRejectedValueOnce(Object.assign(new Error('text failed'), { providerOutcome }));
+    const r = await withServer((base) => post(base, '/batch/send-receipts', { invoiceIds: [INVOICE_ID] }));
+    expect(r.body.sent).toEqual([]);
+    expect(r.body.failed.map((row) => row.reason)).toEqual([held ? 'receipt_may_have_arrived' : undefined]);
+    expect(releaseOperatorReceiptClaim).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ holdForReconciliation: held }));
+  });
+
+  test('a text the provider accepted counts as sent, even when the bookkeeping after it failed', async () => {
+    sendReceiptEmail.mockResolvedValueOnce({ ok: false, error: 'bounced' });
+    InvoiceService.sendReceipt.mockRejectedValueOnce(Object.assign(new Error('audit write failed'), { providerOutcome: { deliveryOutcome: 'accepted', blocked: false } }));
+    const r = await withServer((base) => post(base, '/batch/send-receipts', { invoiceIds: [INVOICE_ID] }));
+    expect(r.body.sent).toEqual([{ invoiceId: INVOICE_ID, channels: { email: false, sms: true } }]);
+    expect(releaseOperatorReceiptClaim).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ smsDelivered: true, holdForReconciliation: false }));
+  });
+
+  test('a receipt that went out after the list loaded is not sent again, and an id listed twice is claimed once', async () => {
+    const table = db.getMockImplementation();
+    db.mockImplementation((name) => Object.assign(table(name), {
+      first: jest.fn(async () => ({ id: INVOICE_ID, status: 'paid', customer_id: 'cust-1', invoice_number: 'WPC-2026-0900', receipt_sent_at: 'T' })),
+    }));
+    claimReceiptJobForOperatorSend.mockResolvedValueOnce({ alreadySent: true });
+    const r = await withServer((base) => post(base, '/batch/send-receipts', { invoiceIds: [INVOICE_ID, INVOICE_ID] }));
+    // The list offers unsent receipts only, so the claim is told so whatever the row says now.
+    expect(claimReceiptJobForOperatorSend.mock.calls).toEqual([[INVOICE_ID, { sawUnsent: true, requirePaid: true }]]);
+    expect(r.body.skipped).toEqual([{ invoiceId: INVOICE_ID, reason: 'receipt_already_sent' }]);
+    expect(sendReceiptEmail).not.toHaveBeenCalled();
+    expect(InvoiceService.sendReceipt).not.toHaveBeenCalled();
   });
 });

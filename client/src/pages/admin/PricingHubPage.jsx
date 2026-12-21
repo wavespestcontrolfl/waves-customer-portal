@@ -1,31 +1,33 @@
-import React, { useState } from "react";
-import { Calculator, ClipboardList, Megaphone } from "lucide-react";
+// admin-ui-standard: v1
+import React, { useRef, useState } from "react";
+import { Calculator } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import PricingLogicPage from "./PricingLogicPage";
+import { MARGIN_SAMPLE, MarginCalculator } from "./PricingLogicPage";
 import AdminPriceChangePage from "./AdminPriceChangePage";
 import RateReviewPage, { useRateReviewAvailable } from "./RateReviewPage";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminUser } from "../../lib/adminAuth";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import PricingLogicPanel from "../../components/admin/PricingLogicPanel";
+import { ActionFeedback, UiSurface } from "../../components/ui";
 
-import { UiSurface } from "../../components/ui";
-
+// One row of tabs, and each tab renders only its own content.
 export const PRICING_AREAS = [
-  { key: "logic", label: "Logic", Icon: Calculator },
-  { key: "notices", label: "Notices", Icon: Megaphone },
+  { key: "prices", label: "Prices" },
+  { key: "margins", label: "Margins" },
   // Dark behind GATE_RATE_REVIEW: /api/admin/rate-review answers 404 while
   // the gate is off, so the area exists only once the probe says enabled.
-  { key: "rate-review", label: "Rate review", Icon: ClipboardList, adminOnly: true, gated: true },
+  { key: "rate-review", label: "Rate review", adminOnly: true, gated: true },
+  { key: "notices", label: "Notices" },
 ];
 
-// The page each area renders; Logic hands its section tabs up.
-const AREA_PAGES = {
-  logic: (onSecondaryNav) => <PricingLogicPage embedded onSecondaryNav={onSecondaryNav} />,
-  notices: () => <AdminPriceChangePage embedded />,
-  "rate-review": () => <RateReviewPage embedded />,
-};
-// The migrated (Tier 1) areas; the rest render at the legacy density.
-const COMFORTABLE_AREAS = new Set(["notices", "rate-review"]);
+// Links saved before the one-row layout carried ?area=logic or only ?section=.
+// Margins has its own tab; every other old section is now part of Prices.
+function areaFromParams(searchParams) {
+  const area = searchParams.get("area");
+  if (area && area !== "logic") return area;
+  return searchParams.get("section") === "margins" ? "margins" : "prices";
+}
 
 export default function PricingHubPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -33,78 +35,60 @@ export default function PricingHubPage() {
   // 'pending' | 'on' | 'off' — one probe per mount, admins only.
   const rateReview = useRateReviewAvailable(isAdmin);
   const visibleAreas = PRICING_AREAS.filter(({ adminOnly, gated }) => (!adminOnly || isAdmin) && (!gated || rateReview === "on"));
-  const visibleAreaKeys = new Set(visibleAreas.map(({ key }) => key));
-  const requestedArea = searchParams.get("area");
+  const requestedArea = areaFromParams(searchParams);
   // A deep link to the gated area waits for the probe instead of flashing
-  // Logic & Margins first (the ops email links straight to ?area=rate-review).
+  // Prices first (the ops email links straight to ?area=rate-review).
   const awaitingGate = requestedArea === "rate-review" && isAdmin && rateReview === "pending";
-  const activeArea = visibleAreaKeys.has(requestedArea)
+  const activeArea = visibleAreas.some(({ key }) => key === requestedArea)
     ? requestedArea
-    : awaitingGate ? null : "logic";
+    : awaitingGate ? null : "prices";
 
-  // Usage beacon for the area that actually RENDERS — an invalid or
-  // missing ?area= resolves to Logic & Margins without rewriting the URL
-  // (Codex #2961 r17). The Logic area DEFERS (null) to PricingLogicPage,
-  // which owns the deeper ?section= leaf and reports it itself — a parent
-  // 'logic' beacon here would suppress the raw beacon that used to carry
-  // the section (Codex #2961 r18).
-  useRenderedTabBeacon(
-    "/admin/pricing-logic",
-    activeArea === "logic" ? null : activeArea,
-    [searchParams],
-  );
+  // Usage beacon for the area that actually RENDERS: an invalid or missing
+  // ?area= resolves to Prices without rewriting the URL (Codex #2961 r17).
+  useRenderedTabBeacon("/admin/pricing-logic", activeArea, [searchParams]);
 
   const selectArea = (area) => {
     // Re-clicking the active area renders nothing new — skip the URL
     // churn (and the usage beacon it would re-fire).
     if (area === activeArea) return;
+    // Leaving a price box saves it, also when the tap on a tab does not move the focus.
+    document.activeElement?.blur?.();
     const nextParams = new URLSearchParams(searchParams);
-    if (area === "logic") nextParams.delete("area");
-    else nextParams.set("area", area);
+    nextParams.delete("section");
+    nextParams.set("area", area);
     setSearchParams(nextParams);
   };
 
-  // Sub-tabs/actions registered by the embedded area page (null when the
-  // active area has none).
-  const [secondary, setSecondary] = useState(null);
-  const nav = secondary || {};
+  // Prices stays behind the other tabs once it was opened. Margins waits for the last price
+  // request, so it never shows numbers from before a save.
+  const lastPriceRequest = useRef(Promise.resolve());
+  const [pricesOpened, setPricesOpened] = useState(false);
+  if (activeArea === "prices" && !pricesOpened) setPricesOpened(true);
 
-  // Only Price Notices is migrated, so the comfortable density has to stop at
-  // it — the comfortable rule sets font-size and line-height on the surface
-  // itself, and letting that cascade would push Tier-1 typography through the
-  // unmigrated inline-`D` Logic page. The density flips rather than the element:
-  // swapping the wrapper's type would make React unmount and remount this
-  // whole subtree, AdminCommandHeader included, on every area switch, since a
-  // host element and a component never reconcile. `legacy` is the context
-  // default, so Logic renders identically to standalone.
-  const density = COMFORTABLE_AREAS.has(activeArea) ? "comfortable" : "legacy";
-
+  // Held here so a price can be changed on Prices and checked on the same property.
+  const [sample, setSample] = useState(MARGIN_SAMPLE);
+  const flaggedService = searchParams.get("service");
+  // A below-floor review prompt from the estimate audit is a warning, so amber; alert
+  // red is for request failures.
+  const flagged = activeArea === "prices" && searchParams.get("focus") === "margin" && <div role="status" className="waves-tint-warn mb-5 rounded-md border px-3 py-2 text-14">Review margin rules{flaggedService ? ` for ${flaggedService.replace(/_/g, " ")}` : ""}. The estimate audit flagged this service below the pricing floor.</div>;
+  const pages = {
+    margins: <MarginCalculator sample={sample} onSampleChange={setSample} lastPriceRequest={lastPriceRequest} />,
+    "rate-review": <RateReviewPage embedded />,
+    notices: <AdminPriceChangePage embedded />,
+  };
   return (
-    <UiSurface density={density}>
-      {/* One header card for the whole hub: area tabs on the first row; the
-          active area (Logic & Margins) hands its own section tabs up for the
-          second row instead of stacking a second header. */}
-      {/* Width goes on the header itself (its sticky box must stay a direct
-          child of the element that also contains the area content). */}
+    <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       <AdminCommandHeader variant="workspace"
-          className="max-w-[1300px] mx-auto"
           title="Pricing"
           icon={Calculator}
           sections={visibleAreas}
           activeKey={activeArea}
           onSectionChange={selectArea}
           ariaLabel="Pricing areas"
-          actions={nav.actions}
-          secondarySections={nav.sections || []}
-          secondaryActiveKey={nav.activeKey}
-          onSecondaryChange={nav.onChange}
-          secondaryAriaLabel={nav.ariaLabel}
-          secondaryNavGridClassName={nav.navGridClassName}
       />
-
-      {activeArea === null
-        ? <div role="status" className="text-ui-body text-ink-secondary min-h-[240px] py-10 text-center">Loading pricing…</div>
-        : AREA_PAGES[activeArea](setSecondary)}
+      {flagged}
+      {pricesOpened && <PricingLogicPanel open={activeArea === "prices"} lastRequest={lastPriceRequest} />}
+      {activeArea !== "prices" && (pages[activeArea] || <ActionFeedback className="min-h-20">Loading pricing…</ActionFeedback>)}
     </UiSurface>
   );
 }

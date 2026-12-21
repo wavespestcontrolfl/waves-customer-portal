@@ -1,3 +1,4 @@
+import { within } from '@testing-library/react';
 // @vitest-environment jsdom
 import React from "react";
 import { IDBFactory } from "fake-indexeddb";
@@ -194,7 +195,7 @@ it("resets paging when search or page size changes", async () => {
   expect(screen.getByText("Project 101")).toBeInTheDocument();
 
   fireEvent.change(screen.getByRole("searchbox", { name: "Bid Desk search" }), { target: { value: "Project 101" } });
-  expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
   expect(screen.getByText("Project 101")).toBeInTheDocument();
 
   fireEvent.change(screen.getByRole("searchbox", { name: "Bid Desk search" }), { target: { value: "" } });
@@ -209,7 +210,7 @@ it("resets paging when search or page size changes", async () => {
   expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   fireEvent.change(screen.getByLabelText("Bid Desk rows per page"), { target: { value: "500" } });
-  expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
   expect(screen.getByText("Project 001")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
   expect(screen.getByLabelText("Status")).toHaveValue("open");
@@ -249,7 +250,7 @@ it("keeps a restored page through initial loading, then clamps it after the load
   fireEvent.change(screen.getByLabelText("Mark an email as a bid"), { target: { value: "mail-1" } });
   fireEvent.click(screen.getByRole("button", { name: "Mark as bid" }));
   await waitFor(() => expect(listLoads).toBe(2));
-  expect(await screen.findByText("Page 1 of 1")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Next page" })).toBeNull());
   expect(screen.getAllByText("Project 001").length).toBeGreaterThan(0);
 });
 
@@ -363,7 +364,7 @@ it("saves and applies a named Bid Desk view through the shared control", async (
   expect(screen.getByLabelText("Sort")).toHaveValue("due");
   expect(screen.getByRole("columnheader", { name: "Project" })).toBeInTheDocument();
   expect(screen.queryByRole("columnheader", { name: "Buyer" })).toBeNull();
-  expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Next page" })).toBeNull();
 });
 
 it("warns that the capped response contains only the first 500 loaded bids", async () => {
@@ -597,19 +598,18 @@ it("prompts before switching to another bid row when the open detail has unsaved
     "GET /admin/bid-desk/b1": () => reply({ bid: bid(), emails: [] }),
     "GET /admin/bid-desk/b2": () => reply({ bid: b2, emails: [] }),
   });
-  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+
   renderPage("/?bid=b1");
   const note = await screen.findByLabelText("Note");
   fireEvent.change(note, { target: { value: "Unsaved bid note" } });
 
   fireEvent.click(screen.getByRole("button", { name: "Open RFP: Grounds pest control" }));
-  expect(confirmSpy).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Cancel" }));
   expect(screen.getByLabelText("Note")).toHaveValue("Unsaved bid note");
 
   fireEvent.click(screen.getByRole("button", { name: "Open RFP: Grounds pest control" }));
-  expect(confirmSpy).toHaveBeenCalledTimes(2);
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Discard changes" }));
   await waitFor(() => expect(screen.getByLabelText("Note")).toHaveValue(""));
-  confirmSpy.mockRestore();
 });
 
 it("prompts before closing a bid when submission confirmation has unsaved edits", async () => {
@@ -617,19 +617,18 @@ it("prompts before closing a bid when submission confirmation has unsaved edits"
     "GET /admin/bid-desk/": () => reply({ bids: LIST }),
     "GET /admin/bid-desk/b1": () => reply({ bid: bid(), emails: [], checklist: [], checklist_progress: { checked: 0, required: 0, total: 0 }, checklist_missing: 0, estimate: null, documents: [] }),
   });
-  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+
   renderPage("/?bid=b1");
   const receipt = await screen.findByLabelText("Confirmation number or receipt");
   fireEvent.change(receipt, { target: { value: "CONF-9988" } });
 
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  expect(confirmSpy).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Cancel" }));
   expect(screen.getByLabelText("Confirmation number or receipt")).toHaveValue("CONF-9988");
 
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
-  expect(confirmSpy).toHaveBeenCalledTimes(2);
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Discard changes" }));
   await waitFor(() => expect(screen.queryByLabelText("Confirmation number or receipt")).toBeNull());
-  confirmSpy.mockRestore();
 });
 
 it("renders packet readiness and linked proposal margin from the bid detail response", async () => {
@@ -681,4 +680,43 @@ it("updates packet readiness after a bid save returns refreshed readiness", asyn
   expect(await screen.findByText("Action needed")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Confirm date as read" }));
   expect(await screen.findByText("Ready to submit")).toBeInTheDocument();
+});
+
+it("uses MobileListFilters beside search on phones and preserves query, sort and loaded-bids limit on clear", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  const fiveHundred = Array.from({ length: 500 }, (_, i) =>
+    bid({
+      id: `cap-${i}`,
+      project_title: i === 0 ? "Sample Ridge Residences" : `Loaded Bid ${i}`,
+      status: i === 1 ? "no_bid" : "new",
+      historical: i === 2,
+    }),
+  );
+  route({ "GET /admin/bid-desk/": () => reply({ bids: fiveHundred }) });
+  renderPage();
+
+  const search = await screen.findByRole("searchbox", { name: "Bid Desk search" });
+  const toggle = screen.getByRole("button", { name: "Filters" });
+  expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("Search, filters, sorting, and page counts apply to the loaded bids.")).toBeInTheDocument();
+  expect(screen.getByText("Only the first 500 bids are loaded. Search and filters apply to this set.")).toBeInTheDocument();
+
+  fireEvent.change(search, { target: { value: "Sample" } });
+  fireEvent.click(toggle);
+  expect(screen.getByLabelText("Status")).toHaveValue("open");
+  expect(screen.getByLabelText("Earlier mail")).toHaveValue("show");
+  expect(screen.getByLabelText("Sort")).toHaveValue("workflow");
+
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "all" } });
+  fireEvent.change(screen.getByLabelText("Earlier mail"), { target: { value: "hide" } });
+  fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "project" } });
+  expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("2");
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(search).toHaveValue("Sample");
+  expect(screen.getByLabelText("Status")).toHaveValue("open");
+  expect(screen.getByLabelText("Earlier mail")).toHaveValue("show");
+  expect(screen.getByLabelText("Sort")).toHaveValue("project");
+  expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
 });

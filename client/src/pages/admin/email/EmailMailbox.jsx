@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { AlertTriangle, Archive, ArrowLeft, Ban, Check, Mail, Paperclip, Sparkles, Star, Trash2 } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
-import { Field } from "../../../components/ui/Field";
+import { SearchInput } from "../../../components/ui/SearchInput";
+import useIsMobile from "../../../hooks/useIsMobile";
 import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import { Input } from "../../../components/ui/Input";
 import { Select } from "../../../components/ui/Select";
@@ -167,7 +168,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
     </div>
     <div className="space-y-4 p-4">
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`} className="gap-2"><Archive size={16} aria-hidden />Archive</Button>
+        {!email.is_archived && <Button variant="secondary" onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`} className="gap-2"><Archive size={16} aria-hidden />Archive</Button>}
         <Button variant="secondary" onClick={() => removeEmail(email.id, "trash")} disabled={Boolean(pendingAction)} loading={pendingAction === `trash:${email.id}`} className="gap-2"><Trash2 size={16} aria-hidden />Trash</Button>
         {email.from_address && handleBlockSender && <Button variant="secondary" onClick={() => handleBlockSender(email)} disabled={Boolean(pendingAction)} loading={pendingAction === `block:${email.id}`} className="gap-2"><Ban size={16} aria-hidden />Block sender</Button>}
         <Button variant="secondary" onClick={() => handleReclassify(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`} className="gap-2"><Sparkles size={16} aria-hidden />Reclassify</Button>
@@ -210,18 +211,17 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
       {!threadState.loading && !threadState.error && thread.length === 0 && <p className="m-0 p-4 text-ink-secondary">No messages in this conversation.</p>}
       {thread.map((message) => <article key={message.id} className="rounded-md border-hairline border-zinc-200 bg-white p-4">
         <div className="mb-2 flex flex-wrap justify-between gap-x-4 gap-y-1">
-          <div className="min-w-0 break-words"><span className="font-medium">{message.from_name || message.from_address}</span> <span className="text-ink-secondary">&lt;{message.from_address}&gt;</span></div>
+          <div className="min-w-0 break-words"><span className="font-medium">{message.from_name || message.from_address}</span>{message.from_address && <span className="text-ink-secondary"> &lt;{message.from_address}&gt;</span>}</div>
           <span className="u-nums text-ui-caption text-ink-secondary">{new Date(message.received_at).toLocaleString("en-US", { timeZone: "America/New_York" })}</span>
         </div>
         {message.to_address && <p className="m-0 mb-3 break-words text-ui-caption text-ink-secondary">To: {message.to_address}</p>}
         <EmailBody html={message.body_html} text={message.body_text} />
         {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
-          {message.attachments.map((attachment) => <a key={attachment.id}
-            href={`/api/admin/email/message/${message.id}/attachment/${attachment.gmail_attachment_id}`}
-            onClick={(event) => handleDownloadAttachment(event, message, attachment)}
+          {message.attachments.map((attachment) => <button type="button" key={attachment.id}
+            onClick={() => handleDownloadAttachment(message, attachment)}
             className={buttonStyles({ variant: "secondary", density: "comfortable", className: "max-w-full gap-2 whitespace-normal break-words text-left" })}>
             <Paperclip size={16} className="shrink-0" aria-hidden /><span>{attachment.filename} ({Math.round((attachment.size_bytes || 0) / 1024)} KB)</span>
-          </a>)}
+          </button>)}
         </div>}
       </article>)}
       </div>
@@ -249,9 +249,11 @@ function EmailConversationPane({ active, mailbox, editor, selected, onBack }) {
 }
 
 export function EmailInbox({ active, mailbox, editor }) {
-  const { stats, total, visibleEmails, filter, setFilter, search, setSearch, page, setPage, showArchived, setShowArchived } = mailbox;
+  const { stats, total, filter, setFilter, search, setSearch, setPage, showArchived, setShowArchived } = mailbox;
+  const mobile = useIsMobile();
   const counts = mailbox.statsState.error ? {} : stats || {};
   const lastOpenedRef = useRef(null), searchRef = useRef(null), wasSelectedRef = useRef(false);
+  const searchBox = <SearchInput aria-label="Search emails" ref={searchRef} value={search} onChange={(event) => setSearch(event.target.value)} />;
   const selected = Boolean(mailbox.selectedEmail);
   const conversationOpen = selected && !mailbox.messageState.error;
   const openEmail = (event, email) => {
@@ -280,6 +282,7 @@ export function EmailInbox({ active, mailbox, editor }) {
     { key: "quarantine", label: "Spam Hold", count: counts.quarantined },
   ];
   return <div className="space-y-4">
+    {mobile && !selected && searchBox}
     <div role="group" aria-label="Email filters" className={cn("flex gap-2 overflow-x-auto pb-1", selected && "max-xl:hidden")}>
       {filters.map((item) => <Button key={item.key} variant={filter === item.key ? "secondary" : "ghost"} aria-pressed={filter === item.key} className="shrink-0"
         onClick={() => {
@@ -302,21 +305,28 @@ export function EmailInbox({ active, mailbox, editor }) {
             <h2 className="m-0 text-18 font-medium leading-[1.35]">Inbox</h2>
             <span className="u-nums text-ui-caption text-ink-secondary">{mailbox.inboxState.error || mailbox.inboxState.loading ? "—" : total} matching messages</span>
           </div>
-          <Field label="Search emails"><Input ref={searchRef} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search emails..." /></Field>
+          {!mobile && searchBox}
         </div>
-        <div className="max-h-[680px] overflow-y-auto overscroll-contain">
-          {mailbox.inboxState.loading ? <p className="m-0 min-h-48 p-6 text-ink-secondary" role="status">Loading inbox…</p>
-            : mailbox.inboxState.error ? <ActionFeedback error onRetry={mailbox.loadEmails} className="min-h-48 p-6">The email inbox is unavailable.</ActionFeedback>
-            : visibleEmails.length === 0 ? <p className="m-0 p-8 text-center text-ink-secondary">No emails found</p>
-            : visibleEmails.map((email) => <EmailMessageRow key={email.id} email={email} mailbox={mailbox} editor={editor} onOpen={openEmail} conversationOpen={conversationOpen} />)}
-        </div>
-        {total > 50 && <div className="flex flex-wrap items-center justify-between gap-2 border-t-hairline border-zinc-200 p-3">
-          <span className="u-nums w-full text-center text-ui-caption text-ink-secondary">Page {page} of {Math.ceil(total / 50)}</span>
-          <Button variant="secondary" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page === 1 || mailbox.inboxState.loading || mailbox.inboxState.error}>Previous</Button>
-          <Button variant="secondary" onClick={() => setPage((current) => current + 1)} disabled={page >= Math.ceil(total / 50) || mailbox.inboxState.loading || mailbox.inboxState.error}>Next</Button>
-        </div>}
+        <EmailInboxResults mailbox={mailbox} editor={editor} onOpen={openEmail} conversationOpen={conversationOpen} />
       </section>
       <EmailConversationPane active={active} mailbox={mailbox} editor={editor} selected={selected} onBack={backToInbox} />
     </div>
   </div>;
+}
+
+function EmailInboxResults({ mailbox, editor, onOpen, conversationOpen }) {
+  const { visibleEmails, total, page, setPage } = mailbox;
+  return <>
+    <div className="max-h-[680px] overflow-y-auto overscroll-contain">
+      {mailbox.inboxState.loading ? <p className="m-0 min-h-48 p-6 text-ink-secondary" role="status">Loading inbox…</p>
+        : mailbox.inboxState.error ? <ActionFeedback error onRetry={mailbox.loadEmails} className="min-h-48 p-6">The email inbox is unavailable.</ActionFeedback>
+        : visibleEmails.length === 0 ? <p className="m-0 p-8 text-center text-ink-secondary">No emails found</p>
+        : visibleEmails.map((email) => <EmailMessageRow key={email.id} email={email} mailbox={mailbox} editor={editor} onOpen={onOpen} conversationOpen={conversationOpen} />)}
+    </div>
+    {total > 50 && <div className="flex flex-wrap items-center justify-between gap-2 border-t-hairline border-zinc-200 p-3">
+      <span className="u-nums w-full text-center text-ui-caption text-ink-secondary">Page {page} of {Math.ceil(total / 50)}</span>
+      <Button variant="secondary" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page === 1 || mailbox.inboxState.loading || mailbox.inboxState.error}>Previous</Button>
+      <Button variant="secondary" onClick={() => setPage((current) => current + 1)} disabled={page >= Math.ceil(total / 50) || mailbox.inboxState.loading || mailbox.inboxState.error}>Next</Button>
+    </div>}
+  </>;
 }

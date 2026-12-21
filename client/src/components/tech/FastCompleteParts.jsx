@@ -8,7 +8,7 @@
 // "+ Other product" picker wiring, stale-visit check and footer are shared
 // by every sheet that takes products.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useFieldPortalClass } from './fieldPortal';
+import { useAdminPortalShellClass, useTechSurfacePortal } from './fieldPortal';
 import { createPortal } from 'react-dom';
 import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-tips';
 import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
@@ -23,7 +23,9 @@ import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
+import { Search } from 'lucide-react';
 import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts';
+import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import '../../styles/tech-workflow.css';
 
 // Tips shown before the tech searches or opens the whole list.
@@ -32,8 +34,6 @@ import '../../styles/tech-workflow.css';
 const CUSTOM_TIP_MAX_CHARS = 240;
 // The mic on the light sheet: ink outline at rest, filled ink while it listens
 // (`red` is DictationButton's listening colour; the admin look keeps red for errors).
-const MIC_PALETTE = { accent: '#1c1917', muted: '#d6d3d1', red: '#1c1917', card: '#ffffff' };
-const MIC_PALETTE_DARK = { accent: '#f4f5f6', muted: '#3d4450', red: '#f4f5f6', card: '#181b1f' };
 
 export const unitLabel = (unit) => String(unit || '').replace(/_/g, ' ');
 export const methodLabel = (value) => {
@@ -156,14 +156,14 @@ export function FastCompleteFrame({
   onDiscardAndClose,
   children,
 }) {
-  const fieldPortalClass = useFieldPortalClass();
+  const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
   return createPortal(
     <>
     <UiSurface
       density="touch"
-      data-inspection-mode={darkSurface ? 'true' : undefined}
+      data-inspection-mode={inspectionAttr}
       {...(suspended ? { style: { display: 'none' }, 'aria-hidden': true, inert: '' } : {})}
-      className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', darkSurface && 'tech-visit-surface--dark', fieldPortalClass)}
+      className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', ...portalClasses)}
       onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) onDismiss(); }}
     >
       <section
@@ -181,14 +181,13 @@ export function FastCompleteFrame({
           <div
             role="alertdialog"
             aria-label="Discard unsaved visit changes"
-            className="tech-visit-card"
-            style={{ margin: '8px 12px 0', border: '1px solid #d6d3d1' }}
+            className="tech-visit-card tech-visit-discard-card"
           >
             <p className="tech-visit-section-title" style={{ marginBottom: 4 }}>Discard unsaved changes?</p>
             <p className="tech-visit-muted" style={{ marginBottom: 8 }}>Your entered notes, photos, or product amounts will be lost if you close now.</p>
             <div className="tech-visit-tile-grid tech-visit-tile-grid--2">
               <Button type="button" variant="secondary" className="tech-visit-action" onClick={onKeepEditing}>Keep editing</Button>
-              <Button type="button" variant="primary" className="tech-visit-action" onClick={onDiscardAndClose}>Discard &amp; close</Button>
+              <Button type="button" variant="danger" className="tech-visit-action tech-visit-danger" onClick={onDiscardAndClose}>Discard &amp; close</Button>
             </div>
           </div>
         )}
@@ -329,20 +328,43 @@ export function SheetAccessCodes({ service }) {
   );
 }
 
-export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onViewDetails, onClose, fullFormOffered = true }) {
+// Keep the title and actions pinned. Long contact details and access codes
+// scroll with the visit in Admin V2, including the report step.
+export function VisitBody({ service, ctx, children, contact, showFieldContact = false, ...bodyProps }) {
+  const admin = useAdminPortalShellClass();
+  return (
+    <div className="tech-visit-body" {...bodyProps}>
+      {(admin || showFieldContact) && (
+        <>
+          {contact || <CompleteServiceContactBlock service={service} visit={ctx.visit} contact={ctx.contact} />}
+          <SheetAccessCodes service={service} />
+        </>
+      )}
+      {children}
+    </div>
+  );
+}
+
+export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onViewDetails, onClose, fullFormOffered = true, bodyContact = false }) {
+  const compact = useAdminPortalShellClass() && bodyContact;
   const detailsDisabled = locked || dictationPending;
   const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
   const contactLinks = contactLinksOf(resolveHeaderContact(contact, service));
   return (
-    <header className="tech-visit-header">
+    <header className={cn('tech-visit-header', compact && 'tech-visit-header--compact')}>
       <div className="tech-visit-header-text">
         <h2 id={titleId} className="tech-visit-title">{title}</h2>
-        {/* Name, service, address, phone and email under the title (owner 2026-10-22; clickable 2026-12-18). */}
-        <HeaderMetaLines
-          service={service} visit={visit} contact={contact} customerName={customerNameOf(visit, service)}
-          address={address} contactLinks={contactLinks} done={done} onViewDetails={onViewDetails} detailsDisabled={detailsDisabled}
-        />
-        {!done && <SheetAccessCodes service={service} />}
+        {compact ? (
+          done && <CompleteServiceContactBlock service={service} visit={visit} contact={contact} />
+        ) : (
+          <>
+            <HeaderMetaLines
+              service={service} visit={visit} contact={contact} customerName={customerNameOf(visit, service)}
+              address={address} contactLinks={contactLinks} done={done} onViewDetails={onViewDetails} detailsDisabled={detailsDisabled}
+            />
+            {!done && <SheetAccessCodes service={service} />}
+          </>
+        )}
       </div>
       {/* Details and Full form share one group that wraps (stacks) on a narrow
           phone, so neither is clipped beside the title and the close button. */}
@@ -824,7 +846,7 @@ export function useProductPicker({ products, waiting = null, waitingNote = null,
 // a phone or beside an extra action (`children`, e.g. "Check stock").
 // `reasonInButton` (the lawn sheet): a short reason is the disabled button's
 // own label instead of a line above it. `warnings`: lines that do not hold the button.
-export function CompleteFooter({ submission, missingReason, warn, warnings = [], label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
+export function CompleteFooter({ submission, missingReason, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
   return (
     <footer className="tech-visit-footer tech-visit-footer--stacked" {...coverProps}>
       {submission.error && <ActionFeedback error className="tech-visit-feedback tech-visit-error-banner">{submission.error}</ActionFeedback>}
@@ -833,6 +855,7 @@ export function CompleteFooter({ submission, missingReason, warn, warnings = [],
         <p className={cn('tech-visit-muted', warn && 'tech-visit-status--warn')} role="status">{missingReason}</p>
       )}
       {warnings.map((line) => <p key={line} className="tech-visit-status--warn" role="status">{line}</p>)}
+      {statusStrip}
       <div className="tech-visit-actions">
         {children}
         <Button
@@ -977,6 +1000,7 @@ export function ChoiceSection({ title, action, columns = 2, children }) {
 // past the three lines and its fourth line showed cut in half), up to
 // NOTE_MAX_LINES whole lines; a longer note scrolls inside the box.
 const NOTE_MAX_LINES = 10;
+const ALWAYS_RESEND_WANTED = () => true;
 function noteMaxHeight(el) {
   if (!el || typeof window === 'undefined') return undefined;
   const style = window.getComputedStyle(el);
@@ -988,13 +1012,12 @@ function noteMaxHeight(el) {
 
 export function VisitNote({
   note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, noteClip, children,
-  micInside = false, placeholder = 'What you treated, where, and what you saw', dark = false,
+  micInside = false, placeholder = 'What you treated, where, and what you saw',
 }) {
   const noteId = useId();
   const noteRef = useRef(null);
   const maxHeight = useCallback(() => noteMaxHeight(noteRef.current), []);
   useAutoGrowTextarea(noteRef, note, maxHeight);
-  const micPalette = dark ? MIC_PALETTE_DARK : MIC_PALETTE;
   const text = (
     <Textarea
       ref={noteRef}
@@ -1021,7 +1044,7 @@ export function VisitNote({
               <div className="tech-visit-note-field">
                 {text}
                 <span className="tech-visit-note-mic">
-                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} />
+                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} />
                 </span>
               </div>
             );
@@ -1029,7 +1052,7 @@ export function VisitNote({
           })()
         ) : (
           <>
-            <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={48} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} />
+            <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} size={48} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
             {children ? <div className="tech-visit-note-box">{text}{children}</div> : text}
           </>
         )}
@@ -1129,7 +1152,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
   }, []);
   const ownId = useId();
   const field = (
-    <Input id={ownId} className="tech-visit-control" value={customTip} maxLength={CUSTOM_TIP_MAX_CHARS} onChange={(e) => onCustom(e.target.value)} placeholder="Goes on the report as a note from you" />
+    <Input id={ownId} data-own-mic={mic ? "true" : undefined} className="tech-visit-control" value={customTip} maxLength={CUSTOM_TIP_MAX_CHARS} onChange={(e) => onCustom(e.target.value)} placeholder="Goes on the report as a note from you" />
   );
   return (
     <>
@@ -1138,7 +1161,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
         <div className="ui-field tech-visit-field">
           <label className="ui-label" htmlFor={ownId}>Your own tip (one sentence)</label>
           <div className="tech-visit-note-row tech-visit-tip-own-row">
-            <DictationButton onAppend={appendOwn} onPendingChange={mic.onPendingChange} palette={MIC_PALETTE} size={48} title="Say your own tip" disabled={locked} uploadServiceId={mic.serviceId} clipHandler={mic.onClip} />
+            <DictationButton onAppend={appendOwn} onPendingChange={mic.onPendingChange} size={48} title="Say your own tip" disabled={locked} uploadServiceId={mic.serviceId} clipHandler={mic.onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
             {field}
           </div>
         </div>
@@ -1157,44 +1180,22 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 // line is spoken the way the visit note is (owner 2026-10-09): `serviceId`,
 // `onClip` (our own transcriber, where the sheet's note uses it),
 // `onPendingChange`, `error`.
-const QUICK_PICK_TIP_LIMIT = 4;
-
-function quickPickTipsOf(library, everyTip) {
-  const primary = (library?.groups || []).flatMap((group) => group.tips || []);
-  const source = primary.length ? primary : everyTip;
-  const seen = new Set();
-  const picks = [];
-  for (const tip of source) {
-    if (!tip?.id || seen.has(tip.id)) continue;
-    seen.add(tip.id);
-    picks.push(tip);
-    if (picks.length >= QUICK_PICK_TIP_LIMIT) break;
-  }
-  return picks;
-}
-
-function TipBrowsePanel({ library, quickPicks, query, q, results, quiet, locked, onQuery, onPick, placeholder = 'e.g. ants, porch light' }) {
+// Search-only before typing (owner rulings 2026-10-12 & 2026-12-19): no pre-listed
+// tip chips above the search box; section heading is "Tips".
+function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick }) {
   const input = (
     <Input
-      className="tech-visit-control"
+      className={quiet ? 'tech-visit-control !pl-10' : 'tech-visit-control'}
       type="search"
       aria-label={quiet ? 'Search tips' : undefined}
       value={query}
       disabled={locked}
       onChange={(e) => onQuery(e.target.value)}
-      placeholder={placeholder}
     />
   );
   return (
     <>
-      {quickPicks.length > 0 && !q && (
-        <div className="tech-visit-tile-grid" role="group" aria-label="Quick-pick tips">
-          {quickPicks.map((tip) => (
-            <Chip key={tip.id} disabled={locked} label={tip.label} pressed={false} onClick={() => onPick(tip.id)} />
-          ))}
-        </div>
-      )}
-      {quiet ? <div className="ui-field tech-visit-field">{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
+      {quiet ? <div className="ui-field tech-visit-field relative"><Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
           <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />
@@ -1219,7 +1220,7 @@ function TipFooterControls({ picked, showWriteOwn, writingOwn, customTip, locked
   );
 }
 
-export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = true, quickPick = false, placeholder }) {
+export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = false }) {
   const [query, setQuery] = useState('');
   const [writing, setWriting] = useState(false);
   const q = query.trim().toLowerCase();
@@ -1228,15 +1229,14 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
     [library],
   );
   const picked = tipId ? everyTip.find((tip) => tip.id === tipId) : null;
-  const quickPicks = useMemo(() => (quickPick ? quickPickTipsOf(library, everyTip) : []), [quickPick, library, everyTip]);
   const results = q ? rankTechTips(everyTip, q) : [];
   const hasPick = Boolean(tipId || customTip.trim());
   const writingOwn = Boolean((allowCustom && writing) || customTip);
   const headNote = hasPick ? '1 picked' : (quiet ? '' : 'Pick 1 (optional)');
   return (
-    <section className="tech-visit-choice-section" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
+    <section className="tech-visit-choice-section" aria-label="Tips" {...(quiet ? { 'aria-description': 'Pick 1 (optional)' } : {})}>
       <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">Tip for the customer</h3>
+        <h3 className="tech-visit-section-title">Tips</h3>
         {headNote && <span className="tech-visit-muted">{headNote}</span>}
       </div>
       {picked ? (
@@ -1244,7 +1244,7 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
           <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} fullCopy />
         </div>
       ) : (
-        <TipBrowsePanel library={library} quickPicks={quickPicks} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} placeholder={placeholder} />
+        <TipBrowsePanel library={library} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} />
       )}
       <TipFooterControls
         picked={picked}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,17 +10,9 @@ vi.mock("../../hooks/useIsMobile", () => ({ default: () => viewport.mobile }));
 vi.mock("../../components/tech/CreateProjectModal", () => ({ default: ({ onClose }) => <div role="dialog" aria-label="Create report"><button onClick={onClose}>Cancel creation</button></div> }));
 vi.mock("../../components/tech/WdoIntelligenceBar", () => ({ default: () => <div>WDO intelligence fixture</div> }));
 vi.mock("../../components/tech/WdoSignaturePad", () => ({ default: () => <div>WDO signature fixture</div> }));
-vi.mock("../../components/tech/ProjectFindingFieldInput", () => ({
-  default: ({ field, id, value, onChange }) => <input id={id} aria-label={field.label} value={value} onChange={(event) => onChange(event.target.value)} />,
-  hasCatalogBackedProjectFields: () => false,
-  normalizeApplicationRows: (value) => Array.isArray(value) ? value : [],
-}));
 vi.mock("../ProjectReportViewPage", () => ({ parseSections: () => null, TERMITE_COMPLIANCE_SECTIONS: {} }));
 
 import ProjectsPage, { PhotoThumb, ProjectDetail } from "./ProjectsPage";
-
-configure({ asyncUtilTimeout: 5000 });
-vi.setConfig({ testTimeout: 15000 });
 
 const project = {
   id: "project-1",
@@ -51,7 +43,6 @@ function response(data, status = 200) {
 function fixtureFor(url, options = {}) {
   const path = String(url).replace(/^\/api/, "");
   const body = options.body ? JSON.parse(options.body) : null;
-  if (path.startsWith("/admin/projects?") && path.includes("project_type=wdo_inspection")) return { projects: [] };
   if (path.startsWith("/admin/projects?")) return { projects: [project] };
   if (path === "/admin/projects/types") return { types };
   if (path === "/admin/projects/project-1/activity") return { activity: [{ id: "event-1", action: "project_created", description: "Synthetic report created.", actor_name: "Fixture technician", created_at: "2026-09-10T12:00:00.000Z" }] };
@@ -72,6 +63,11 @@ function mount(entry = "/admin/projects?projectId=project-1", role = "admin") {
   return render(<MemoryRouter initialEntries={[entry]}><ProjectsPage /></MemoryRouter>);
 }
 
+async function openPreview() {
+  fireEvent.click(await screen.findByRole("button", { name: "Preview report" }));
+  return screen.findByText("Customer report preview");
+}
+
 beforeEach(() => {
   projectPhotos = [];
   vi.stubGlobal("React", React);
@@ -82,17 +78,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Reports Tier 2 token pass", () => {
-  it("renders the preserved deep-linked workspace with readable directory tokens and a status dot", async () => {
+  it("renders the preserved deep-linked workspace with a readable list row", async () => {
     mount();
-    expect(await screen.findByRole("heading", { name: "Reports", level: 1 })).toBeInTheDocument();
-    expect(await screen.findByText("Customer report preview")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Forms", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Synthetic customer", level: 2 })).toBeInTheDocument();
     expect(screen.getByText("Synthetic report created.")).toBeInTheDocument();
-    expect(screen.getByText("Pre-send review")).toBeInTheDocument();
     const projectRow = screen.getByRole("button", { name: /Synthetic customer/ });
     const status = within(projectRow).getByText("Draft");
-    expect(status).toHaveClass("text-14", "uppercase", "tracking-label");
-    expect(status.querySelector(".project-status-dot")).toBeInTheDocument();
-    expect(within(projectRow).getByText("Synthetic inspection")).toHaveClass("text-14");
+    expect(status).toHaveClass("text-14");
+    expect(status).not.toHaveClass("uppercase");
+    expect(projectRow).toHaveClass("text-14");
+    expect(projectRow).toHaveAttribute("aria-current", "true");
+    expect(within(projectRow).getByText("Synthetic inspection")).toBeInTheDocument();
   });
 
   it("previews Poison Control and the applicator ID exactly as the sent report prints them", async () => {
@@ -100,6 +97,7 @@ describe("Reports Tier 2 token pass", () => {
     Object.assign(project, { poison_control: true, applicator_name: "Alex", applicator_fdacs_id: "JE000001" });
     try {
       mount();
+      await openPreview();
       const block = await screen.findByTestId("preview-poison-control");
       expect(block.querySelector('a[href="tel:+18002221222"]')).not.toBeNull();
       expect(within(block).getByTestId("preview-applicator-id")).toHaveTextContent("Applicator: Alex · FDACS ID card #JE000001");
@@ -111,17 +109,44 @@ describe("Reports Tier 2 token pass", () => {
 
   it("previews no Poison Control block without the server verdict", async () => {
     mount();
-    await screen.findByText("Customer report preview");
+    await openPreview();
     expect(screen.queryByTestId("preview-poison-control")).toBeNull();
   });
 
-  it("preserves filter queries and the create-report action", async () => {
+  it("previews the words on screen, before they are saved", async () => {
+    mount();
+    fireEvent.change(await screen.findByLabelText("Report title"), { target: { value: "Unsaved synthetic title" } });
+    await openPreview();
+    const preview = screen.getByRole("dialog", { name: "Report preview" });
+    expect(preview).toHaveTextContent("Unsaved synthetic title");
+    fireEvent.click(within(preview).getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("Customer report preview")).toBeNull();
+    expect(screen.getByLabelText("Report title")).toHaveValue("Unsaved synthetic title");
+  });
+
+  it("names what the report still needs, and nothing once it is complete", async () => {
+    mount();
+    const date = await screen.findByLabelText("Inspection / project date");
+    expect(screen.queryByText(/^Missing:/)).toBeNull();
+    fireEvent.change(date, { target: { value: "" } });
+    expect(screen.getByText("Missing: Inspection date")).toBeInTheDocument();
+  });
+
+  it("shows a refused save in the bar that stays in view", async () => {
+    fetch.mockImplementation(async (url, options = {}) => (options.method === "PUT"
+      ? response({ error: "Synthetic refusal" }, 422)
+      : response(fixtureFor(url, options))));
+    mount();
+    fireEvent.change(await screen.findByLabelText("Report title"), { target: { value: "Changed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const message = await screen.findByText("Synthetic refusal");
+    expect(message.closest(".sticky")).toContainElement(screen.getByRole("heading", { name: "Synthetic customer", level: 2 }));
+  });
+
+  it("offers no standalone New report button (reports start from scheduled visits)", async () => {
     mount("/admin/projects");
     await screen.findByText("Synthetic customer");
-    fireEvent.change(screen.getAllByRole("combobox")[1], { target: { value: "pest_inspection" } });
-    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url === "/api/admin/projects?limit=500&project_type=pest_inspection")).toBe(true));
-    fireEvent.click(screen.getByRole("button", { name: /New reports/i }));
-    expect(screen.getByRole("dialog", { name: "Create report" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New report" })).toBeNull();
   });
 
   it("preserves project edit and two-step report-send payloads", async () => {
@@ -147,7 +172,7 @@ describe("Reports Tier 2 token pass", () => {
 
   it("keeps admin-only delivery and close actions hidden from technicians", async () => {
     mount("/admin/projects?projectId=project-1", "technician");
-    await screen.findByText("Customer report preview");
+    await screen.findByRole("button", { name: "Preview report" });
     expect(screen.queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close project" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Portal invite" })).not.toBeInTheDocument();
@@ -391,9 +416,9 @@ describe("Reports deep link outside the loaded lists", () => {
   it("opens a report the lists did not return", async () => {
     listWithout((_path, url, options) => response(fixtureFor(url, options)));
     mount();
-    expect(await screen.findByText("Customer report preview")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Report title")).toHaveValue("Synthetic inspection");
     expect(fetch).toHaveBeenCalledWith("/api/admin/projects/project-1", expect.anything());
-    expect(screen.getByText("No reports match these filters.")).toBeInTheDocument();
+    expect(screen.getByText("No reports yet.")).toBeInTheDocument();
   });
 
   it("says the report is not found instead of showing only the list", async () => {
@@ -412,12 +437,50 @@ describe("Reports deep link outside the loaded lists", () => {
         : response(fixtureFor(url, options))));
       mount("/admin/projects?projectId=missing-1");
       expect(await screen.findByText("Project not found")).toBeInTheDocument();
-      expect(screen.queryByText("No reports match these filters.")).not.toBeVisible();
+      expect(screen.queryByText("No reports yet.")).not.toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
-      expect(await screen.findByText("No reports match these filters.")).toBeVisible();
+      expect(await screen.findByText("No reports yet.")).toBeVisible();
       expect(screen.queryByText("Project not found")).not.toBeInTheDocument();
     } finally {
       viewport.mobile = false;
     }
+  });
+});
+
+describe("Reports list layout", () => {
+  it("wraps long titles without duplicating identical type, and keeps the photo count and WDO reports in one list", async () => {
+    const duplicateTypeProject = {
+      ...project,
+      id: "project-dup",
+      project_type: "pest_inspection",
+      customer_name: "Very Long Customer Name That Should Wrap Cleanly On Phones",
+      title: "Pest Inspection",
+      photo_count: 3,
+    };
+    const wdoProject = {
+      ...project,
+      id: "project-wdo",
+      project_type: "wdo_inspection",
+      customer_name: "WDO Customer",
+      title: "Closing WDO Inspection",
+      photo_count: 1,
+    };
+    vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+      const path = String(url).replace(/^\/api/, "");
+      if (path.startsWith("/admin/projects?")) return response({ projects: [duplicateTypeProject, wdoProject] });
+      return response(fixtureFor(url, options));
+    }));
+
+    mount("/admin/projects");
+    const row = await screen.findByRole("button", { name: /Very Long Customer Name/ });
+    expect(within(row).getAllByText("Pest Inspection")).toHaveLength(1);
+    expect(within(row).getByText("3 photos")).toBeInTheDocument();
+    expect(within(row).getByText("Fixture technician")).toBeInTheDocument();
+    expect(row.querySelector(".w-12.h-12")).toBeNull();
+
+    const wdoRow = screen.getByRole("button", { name: /WDO Customer/ });
+    expect(within(wdoRow).getByText("WDO")).toBeInTheDocument();
+    expect(within(wdoRow).getByText("Closing WDO Inspection")).toBeInTheDocument();
+    expect(within(wdoRow).getByText("1 photo")).toBeInTheDocument();
   });
 });

@@ -3,7 +3,7 @@
 // the count of threads waiting for an answer, from the one-time summary read, in its label.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -53,24 +53,20 @@ function mount(role, entry = "/admin/communications") {
 
 const summaryCalls = () => fetch.mock.calls.filter(([url]) => String(url).includes("/admin/messenger/summary"));
 
-const openMore = () => fireEvent.click(screen.getByRole("button", { name: /^More/ }));
-
 describe("Communications Messenger tab", () => {
-  it("shows inside More with no count when the summary cannot be read", async () => {
+  it("shows no count when the summary cannot be read", async () => {
     messengerSummary = null;
     mount("admin");
     await screen.findByText("Synthetic customer text");
     await waitFor(() => expect(summaryCalls()).toHaveLength(1));
-    openMore();
-    expect(await screen.findByRole("menuitem", { name: "Messenger" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Messenger" })).toBeInTheDocument();
   });
 
-  it("shows inside More with the waiting count in its label, right after Portal", async () => {
+  it("shows the waiting count in its label, right after Portal", async () => {
     mount("admin");
     await screen.findByText("Synthetic customer text");
     await waitFor(() => expect(summaryCalls()).toHaveLength(1));
-    openMore();
-    const item = await screen.findByRole("menuitem", { name: "Messenger (3)" });
+    const item = await screen.findByRole("button", { name: "Messenger (3)" });
     await waitFor(() => expect(item.previousElementSibling).toHaveTextContent("Portal (5)"));
     expect(summaryCalls()).toHaveLength(1);
   });
@@ -79,15 +75,13 @@ describe("Communications Messenger tab", () => {
     messengerSummary = { enabled: true, unanswered: 0 };
     mount("admin");
     await screen.findByText("Synthetic customer text");
-    openMore();
-    expect(await screen.findByRole("menuitem", { name: "Messenger" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Messenger" })).toBeInTheDocument();
   });
 
-  it("shows for a technician too inside More", async () => {
+  it("shows for a technician too", async () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
-    openMore();
-    expect(await screen.findByRole("menuitem", { name: "Messenger (3)" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Messenger (3)" })).toBeInTheDocument();
   });
 
   it("lands on the Messenger tab from a #tab=messenger deep link", async () => {

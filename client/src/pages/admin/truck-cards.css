@@ -1,0 +1,253 @@
+/* Every sheet is drawn twice: on the screen, where it follows the admin theme, and in a copy that
+   only prints. The sizes and inks of the paper card are in the print block. */
+.truck-cards-print-sheet {
+  display: none;
+}
+
+@media not print {
+  .truck-card-sheet {
+    min-width: 0;
+    padding: 16px;
+  }
+
+  .truck-card-sheet + .truck-card-sheet {
+    margin-top: 16px;
+  }
+
+  .truck-card-header {
+    margin-bottom: 12px;
+  }
+
+  .truck-card-header h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .truck-card-stamp {
+    display: none;
+  }
+
+  .truck-card-table,
+  .truck-card-month,
+  .truck-card-kind,
+  .truck-card-note,
+  .truck-card-small {
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .truck-card-kind {
+    text-transform: capitalize;
+  }
+
+  .truck-card-heading {
+    font-size: 16px;
+    line-height: 1.5;
+  }
+
+  .truck-card-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .truck-card-table th {
+    padding: 8px;
+    color: var(--text-secondary);
+    font-weight: 500;
+    text-align: left;
+  }
+
+  .truck-card-table td {
+    padding: 8px;
+    border-top: 1px solid var(--border-default);
+    vertical-align: top;
+  }
+
+  .truck-card-months {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 8px;
+  }
+
+  .truck-card-month {
+    border: 1px solid var(--border-default);
+    border-radius: 10px;
+    padding: 8px 12px;
+  }
+}
+
+/* On a phone each row stacks: three short amounts side by side, everything else full width. */
+@media screen and (max-width: 767px) {
+  .truck-card-table,
+  .truck-card-table tbody {
+    display: block;
+  }
+
+  .truck-card-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .truck-card-table tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 12px;
+    padding: 12px 0;
+    border-top: 1px solid var(--border-default);
+  }
+
+  .truck-card-table td {
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .truck-card-table td[data-label]:not(.truck-card-wide) {
+    grid-column: auto;
+  }
+
+  .truck-card-table td.truck-card-two {
+    grid-column: span 2;
+  }
+
+  .truck-card-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--text-secondary);
+  }
+}
+
+@page truck-cards-landscape {
+  size: letter landscape;
+  margin: 0.3in;
+}
+
+@media print {
+  body:has(> .truck-cards-print-sheet) > :not(.truck-cards-print-sheet) {
+    display: none !important;
+  }
+
+  body > .truck-cards-print-sheet {
+    display: block !important;
+    page: truck-cards-landscape;
+    color: #0e1a24;
+    background: #ffffff;
+  }
+
+  .truck-cards-print-sheet .truck-card-sheet {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    border: 0;
+    padding: 0;
+    margin: 0 !important;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .truck-cards-print-sheet .truck-card-sheet:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .truck-card-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    border-bottom: 2px solid #0b3954;
+    padding-bottom: 6px;
+    margin-bottom: 10px;
+  }
+
+  .truck-card-header h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: #0b3954;
+  }
+
+  .truck-card-stamp,
+  .truck-card-kind,
+  .truck-card-note {
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  .truck-card-small,
+  .truck-card-heading {
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .truck-card-kind,
+  .truck-card-heading {
+    text-transform: uppercase;
+  }
+
+  .truck-card-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .truck-card-table th {
+    background: #0b3954;
+    color: #ffffff;
+    text-align: left;
+    padding: 5px 7px;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .truck-card-table td {
+    padding: 5px 7px;
+    border-bottom: 1px solid #e4e4e7;
+    vertical-align: top;
+  }
+
+  .truck-card-table tbody tr:nth-child(even) td {
+    background: #f8fafc;
+  }
+
+  .truck-card-months {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .truck-card-month {
+    border: 1px solid #d4d4d8;
+    border-top: 4px solid #0b3954;
+    border-radius: 2px;
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  .truck-card-month[data-kind="spreader"] {
+    border-top-color: #2e7d4f;
+  }
+
+  .truck-card-month[data-kind="scout"] {
+    border-top-color: #c77c02;
+  }
+
+  .truck-card-table tr,
+  .truck-card-month {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
