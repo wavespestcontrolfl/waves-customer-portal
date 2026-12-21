@@ -1,4 +1,4 @@
-// Annual-prepay "Service plan" dropdown: plans that differ only by cadence stay
+// Annual-prepay "Service covered" suggestions: plans that differ only by cadence stay
 // separate options, true duplicates still merge (sweep #3960 A3).
 import { describe, expect, it } from 'vitest';
 import { deriveAnnualPrepayServiceOptions, inferAnnualPrepaySuggestedAmount } from './Customer360ProfileV2';
