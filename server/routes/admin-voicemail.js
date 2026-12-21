@@ -1,0 +1,38 @@
+/**
+ * Communications -> Voicemail tab (owner 2026-12-21). Owner-only, like Calls.
+ *
+ * GET    /api/admin/voicemail/summary   -> { count }  open voicemails (services/voicemail-inbox.js)
+ * POST   /api/admin/voicemail/:id/done  -> { id, voicemail_done_at, voicemail_done_by }
+ * DELETE /api/admin/voicemail/:id/done  -> the same, with both cleared (Undo)
+ * Sends nothing to a customer.
+ */
+
+const express = require('express');
+const router = express.Router();
+const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const voicemailInbox = require('../services/voicemail-inbox');
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+router.use(adminAuthenticate, requireAdmin);
+
+router.get('/summary', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await voicemailInbox.summary());
+  } catch (err) { next(err); }
+});
+
+const setDone = (done) => async (req, res, next) => {
+  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'id must be a UUID' });
+  try {
+    const row = await voicemailInbox.setDone(req.params.id, done, { technicianId: req.technicianId });
+    if (!row) return res.status(404).json({ error: 'This voicemail is gone.' });
+    res.json(row);
+  } catch (err) { next(err); }
+};
+
+router.post('/:id/done', setDone(true));
+router.delete('/:id/done', setDone(false));
+
+module.exports = router;

@@ -61,7 +61,9 @@ it("cancels a callback and distinguishes canceled routing feedback from an empty
   expect(JSON.parse(writes()[0][1].body)).toMatchObject({ verdict: "deny", wrongFields: ["routing"] });
 });
 
-it.each([["voicemail", 0], ["history", 1], ["filtered voicemail", 0], ["reassigned secondary number", 1]])("dismisses a %s approval when the two feeds disagree on the contact", async (source, index) => {
+// Voicemail and Calls are two views of one mounted call log: a history sort chosen on Calls stays when the
+// owner opens Voicemail, so "re-sorted voicemail" checks a voicemail approval against the sorted feed.
+it.each([["voicemail", "voicemail"], ["history", "calls"], ["re-sorted voicemail", "voicemail"], ["reassigned secondary number", "calls"]])("dismisses a %s approval when the two feeds disagree on the contact", async (source, view) => {
   const now = new Date().toISOString();
   const call = {
     id: "fixture", direction: "inbound", from_phone: "+15555550101", answered_by: "voicemail",
@@ -75,15 +77,16 @@ it.each([["voicemail", 0], ["history", 1], ["filtered voicemail", 0], ["reassign
   });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
-    await act(async () => { render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>); });
+    let rerender;
+    await act(async () => { ({ rerender } = render(<MemoryRouter><CallLogTabV2 active view="calls" /></MemoryRouter>)); });
     await act(async () => {
       fireEvent.change(screen.getByLabelText("Sort call history"), { target: { value: "source_asc" } });
     });
-    const filtered = source === "filtered voicemail";
-    if (filtered) fireEvent.click(within(screen.getByRole("group", { name: "Filter recent calls" })).getByRole("button", { name: /Answered/ }));
+    if (view === "voicemail") rerender(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    const filtered = source === "re-sorted voicemail";
     const buttons = screen.getAllByRole("button", { name: "Call back" });
-    expect(buttons).toHaveLength(filtered ? 1 : 2);
-    fireEvent.click(buttons[index]);
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
     expect(screen.getByRole("dialog")).toHaveTextContent("5555550101");
     const changed = source === "reassigned secondary number" ? { ...call, customer_id: "different" } : { ...call, from_phone: "+15555550102" };
     if (filtered) history = changed;

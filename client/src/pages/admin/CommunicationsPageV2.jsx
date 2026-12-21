@@ -407,15 +407,23 @@ function useVisitedTabs(initialTab, activeTab) {
   return visited;
 }
 
-function CallsPanelMount({ isAdmin, visited, active, mobileActionTarget }) {
-  if (!isAdmin || !visited) return null;
-  return <div hidden={!active}><CallLogTabV2 active={active} mobileActionTarget={active ? mobileActionTarget : null} /></div>;
+// One call log serves Calls and Voicemail (owner 2026-12-21), so the list loads and auto-processes once.
+function CallsPanelMount({ isAdmin, visitedTabs, activeTab, mobileActionTarget, onVoicemailChange }) {
+  const view = ["calls", "voicemail"].includes(activeTab) ? activeTab : null;
+  if (!isAdmin || !(visitedTabs.has("calls") || visitedTabs.has("voicemail"))) return null;
+  return (
+    <div hidden={!view}>
+      <CallLogTabV2 active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onVoicemailChange={onVoicemailChange} />
+    </div>
+  );
 }
 // One row of direct tabs: where people write to us, then the work lists, then the setup parts.
 // Triage is reached by link only (owner 2026-12-01). A tab with a `summary` shows its count in the label.
 const TABS = [
   { key: "sms", label: "SMS" },
   { key: "calls", label: "Calls" },
+  // Open voicemails callers left (owner 2026-12-21): the count drops as each is marked done.
+  { key: "voicemail", label: "Voicemail", summary: "/admin/voicemail/summary", countField: "count" },
   { key: "email", label: "Email" },
   // What customers asked for inside the customer portal and nobody answered.
   { key: "portal", label: "Portal", Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count" },
@@ -4811,7 +4819,7 @@ export default function CommunicationsPageV2() {
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
-        <CallsPanelMount isAdmin={isAdminRole} visited={visitedTabs.has("calls")} active={activeTab === "calls"} mobileActionTarget={mobileActionSlot} />
+        <CallsPanelMount isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
         {SimpleTab && <SimpleTab />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
