@@ -188,7 +188,7 @@ function buildPestPressureCustomerView({ config, scoreRow, serviceRecord = null,
   // scored visit, not just the plotted (same-scale) ones.
   const cadence = detectCadenceFromHistory(shapeHistory(historyRows, { allScales: true, labels: activeLabels }));
 
-  if (!scoreRow || scoreRow.data_completeness === 'insufficient' || scoreRow.displayed_score === null || scoreRow.displayed_score === undefined) {
+  if (!scoreRow || (!scoreRow.is_overridden && scoreRow.data_completeness === 'insufficient') || scoreRow.displayed_score === null || scoreRow.displayed_score === undefined) {
     return {
       enabled: true,
       showOnCustomerReport: true,

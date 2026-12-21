@@ -37,7 +37,21 @@ const VISIBILITY_AFFECTING_FIELDS = [
   'customerExplanationText',
   // Toggles the per-component breakdown table rendered to customers.
   'showComponentBreakdownToCustomer',
+  // Active label names and score bands used when resolving overridden labels at render time.
+  'labels',
 ];
+
+function canonicalLabels(labels) {
+  if (!Array.isArray(labels) || labels.length === 0) return null;
+  return labels.map((l) => ({
+    key: String(l?.key || ''),
+    name: String(l?.name || ''),
+    min: Number(l?.min),
+    max: Number(l?.max),
+  }));
+}
+
+const DEFAULT_LABELS_JSON = JSON.stringify(canonicalLabels(DEFAULT_CONFIG.labels));
 
 function pestPressureVisibilitySignature(config) {
   // Stable hash: sort the allow list so e.g. ['mosquito','pest'] and
@@ -45,6 +59,8 @@ function pestPressureVisibilitySignature(config) {
   const enabledLines = Array.isArray(config && config.enabledServiceLines)
     ? config.enabledServiceLines.slice().sort()
     : null;
+  const labels = canonicalLabels(config && config.labels);
+  const customLabels = labels && JSON.stringify(labels) !== DEFAULT_LABELS_JSON ? labels : null;
   const payload = JSON.stringify({
     enabled: Boolean(config && config.enabled),
     showOnCustomerReport: Boolean(config && config.showOnCustomerReport),
@@ -55,6 +71,7 @@ function pestPressureVisibilitySignature(config) {
     customerExplanationText: (config && typeof config.customerExplanationText === 'string')
       ? config.customerExplanationText
       : null,
+    ...(customLabels ? { labels: customLabels } : {}),
   });
   return crypto.createHash('sha1').update(payload).digest('hex').slice(0, 12);
 }
@@ -403,6 +420,15 @@ async function applyOverride(knex, { serviceRecordId, displayedScore, reason, ov
  * and re-mirrors that to service_records.pressure_index. Returns null
  * when no row exists or when the row isn't overridden.
  */
+function snapshotLabels(configSnapshot) {
+  if (!configSnapshot) return null;
+  let parsed = configSnapshot;
+  if (typeof configSnapshot === 'string') {
+    try { parsed = JSON.parse(configSnapshot); } catch { return null; }
+  }
+  return Array.isArray(parsed?.labels) && parsed.labels.length > 0 ? parsed.labels : null;
+}
+
 async function removeOverride(knex, { serviceRecordId, labels = null }) {
   if (!serviceRecordId) throw new TypeError('removeOverride: serviceRecordId is required');
   const existing = await loadScoreForServiceRecord(knex, serviceRecordId);
@@ -410,9 +436,9 @@ async function removeOverride(knex, { serviceRecordId, labels = null }) {
   if (!existing.is_overridden) return existing;
 
   const restored = existing.calculated_score;
-  const activeLabels = await resolveActiveLabels(knex, labels);
+  const historicalLabels = snapshotLabels(existing.config_snapshot) || await resolveActiveLabels(knex, labels);
   const restoredLabel = restored !== null && restored !== undefined
-    ? resolveLabel(Number(restored), activeLabels)
+    ? resolveLabel(Number(restored), historicalLabels)
     : null;
   await knex('pest_pressure_scores').where({ id: existing.id }).update({
     is_overridden: false,

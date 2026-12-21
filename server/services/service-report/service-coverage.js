@@ -407,7 +407,7 @@ function statusLegend(items = [], config) {
 // Allowlist projection when the map is hidden (showMap off or mapPrecisionMode
 // 'hidden'): guarantees zero coordinates, markers, or geometry leak in any
 // customer payload item regardless of how coverage was built.
-function stripItemCoordinates(item) {
+function stripItemCoordinates(item, config) {
   return {
     id: item.id,
     serviceReportId: item.serviceReportId,
@@ -415,18 +415,20 @@ function stripItemCoordinates(item) {
     markerLabel: item.markerLabel,
     areaName: item.areaName,
     customerDescription: item.customerDescription,
-    internalDescription: item.internalDescription,
+    internalDescription: null,
     status: item.status,
     customerStatusLabel: item.customerStatusLabel,
     statusLabel: item.statusLabel,
     actionTypes: item.actionTypes,
-    inaccessibleReason: item.inaccessibleReason,
+    inaccessibleReason: config.showInaccessibleReasonsToCustomer === false ? null : item.inaccessibleReason,
     needsFollowUp: item.needsFollowUp,
     followUpReason: item.followUpReason,
     technicianNote: null,
     showTechnicianNoteToCustomer: false,
     geometryId: null,
-    zoneId: null,
+    // Keep coordinate-free zoneId so ServiceCoverageSection can still join
+    // applications for "Products used" when the map is hidden.
+    zoneId: item.zoneId || item.zone_id || null,
     marker: null,
     geometry: null,
     imageGeometry: null,
@@ -440,7 +442,15 @@ function stripItemCoordinates(item) {
 function sanitizeCoverageForCustomer(coverage, config) {
   if (!coverage || coverage.enabled === false) return coverage;
   const mapHidden = config.showMap === false || config.mapPrecisionMode === 'hidden';
-  const cleanItem = (item) => (mapHidden ? stripItemCoordinates(item) : { ...item, technicianNote: null, showTechnicianNoteToCustomer: false });
+  const cleanItem = (item) => (mapHidden
+    ? stripItemCoordinates(item, config)
+    : {
+      ...item,
+      internalDescription: null,
+      inaccessibleReason: config.showInaccessibleReasonsToCustomer === false ? null : item.inaccessibleReason,
+      technicianNote: null,
+      showTechnicianNoteToCustomer: false,
+    });
   const items = Array.isArray(coverage.items) ? coverage.items.map(cleanItem) : [];
   const groups = Array.isArray(coverage.groups)
     ? coverage.groups.map((g) => ({ ...g, items: Array.isArray(g.items) ? g.items.map(cleanItem) : [] }))

@@ -9,15 +9,26 @@
  */
 const crypto = require('crypto');
 const {
+  SERVICE_COVERAGE_CONFIG_KEY,
   DEFAULT_SERVICE_COVERAGE_CONFIG,
   mergeServiceCoverageConfig,
-  loadServiceCoverageConfig,
 } = require('./service-coverage');
 const {
+  VISIT_TIMELINE_CONFIG_KEY,
   DEFAULT_VISIT_TIMELINE_CONFIG,
   mergeVisitTimelineConfig,
-  loadVisitTimelineConfig,
 } = require('./visit-timeline');
+
+function parseSettingJson(raw) {
+  if (!raw) return {};
+  if (typeof raw === 'object') return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 function sortKeysDeep(value) {
   if (Array.isArray(value)) return value.map(sortKeysDeep);
@@ -49,6 +60,7 @@ function coverageVisibilitySnapshot(raw) {
     showInaccessibleReasonsToCustomer: cfg.showInaccessibleReasonsToCustomer !== false,
     mapPrecisionMode: cfg.mapPrecisionMode,
     statusLabels: cfg.statusLabels || {},
+    actionCopyTemplates: cfg.actionCopyTemplates || {},
   };
 }
 
@@ -90,11 +102,21 @@ function reportSectionsVisibilitySignature(coverageConfig, timelineConfig) {
 
 async function loadReportSectionsVisibilitySignature(knex) {
   if (!knex) return '';
-  const [coverageConfig, timelineConfig] = await Promise.all([
-    loadServiceCoverageConfig(knex).catch(() => null),
-    loadVisitTimelineConfig(knex).catch(() => null),
-  ]);
-  return reportSectionsVisibilitySignature(coverageConfig, timelineConfig);
+  try {
+    const [coverageRow, timelineRow] = await Promise.all([
+      knex('system_settings').where({ key: SERVICE_COVERAGE_CONFIG_KEY }).first(),
+      knex('system_settings').where({ key: VISIT_TIMELINE_CONFIG_KEY }).first(),
+    ]);
+    return reportSectionsVisibilitySignature(
+      parseSettingJson(coverageRow?.value),
+      parseSettingJson(timelineRow?.value),
+    );
+  } catch {
+    // Fail closed: a DB read error must never return the permissive default
+    // cache key and authorize serving a cached PDF whose visibility rules may
+    // differ from stored settings.
+    return '-scvterr';
+  }
 }
 
 module.exports = {

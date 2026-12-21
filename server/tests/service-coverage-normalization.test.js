@@ -242,6 +242,8 @@ describe('service coverage normalization', () => {
             name: 'Perimeter',
             status: 'completed',
             technicianNote: secretNote,
+            internalDescription: 'INTERNAL_TECH_ONLY_DESC',
+            inaccessibleReason: 'Locked back gate',
             showTechnicianNoteToCustomer: true,
             marker: { lat: 27.5123, lng: -82.4321 },
             geometry: { type: 'Point', coordinates: [-82.4321, 27.5123] },
@@ -253,22 +255,30 @@ describe('service coverage normalization', () => {
       const built = normalizeServiceCoverage(report, cfg);
       expect(built.map).toEqual({ available: false, center: null, zoom: null, markers: [], polygons: [], lines: [] });
       for (const item of [...built.items, ...built.groups.flatMap((g) => g.items)]) {
+        expect(item.zoneId).toBe('zone-1');
         expect(item.marker).toBeNull();
         expect(item.geometry).toBeNull();
         expect(item.imageGeometry).toBeNull();
         expect(item.polygon).toBeNull();
         expect(item.line).toBeNull();
         expect(item.technicianNote).toBeNull();
+        expect(item.internalDescription).toBeNull();
         expect(item.showTechnicianNoteToCustomer).toBe(false);
       }
       const serialized = JSON.stringify(built);
       expect(serialized).not.toContain('27.5123');
       expect(serialized).not.toContain('-82.4321');
       expect(serialized).not.toContain(secretNote);
+      expect(serialized).not.toContain('INTERNAL_TECH_ONLY_DESC');
+
+      const noReasons = normalizeServiceCoverage(report, { ...cfg, showInaccessibleReasonsToCustomer: false });
+      expect(noReasons.items[0].inaccessibleReason).toBeNull();
+      expect(JSON.stringify(noReasons)).not.toContain('Locked back gate');
 
       // Passthrough pre-built serviceCoverage branch is sanitized the same way.
       const passthrough = normalizeServiceCoverage({ serviceCoverage: normalizeServiceCoverage(report, DEFAULT_SERVICE_COVERAGE_CONFIG) }, cfg);
       expect(passthrough.map).toEqual({ available: false, center: null, zoom: null, markers: [], polygons: [], lines: [] });
+      expect(passthrough.items[0].zoneId).toBe('zone-1');
       expect(JSON.stringify(passthrough)).not.toContain('27.5123');
       expect(JSON.stringify(passthrough)).not.toContain(secretNote);
     });

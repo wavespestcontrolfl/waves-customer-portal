@@ -47,7 +47,16 @@ describe('reportSectionsVisibilitySignature (#9)', () => {
     expect(kHideMap).not.toBe(kDefault);
   });
 
-  test('loadReportSectionsVisibilitySignature loads both configs from system_settings and stays fail-open to defaults', async () => {
+  test('changing actionCopyTemplates changes the PDF visibility signature', () => {
+    const base = reportSectionsVisibilitySignature(DEFAULT_SERVICE_COVERAGE_CONFIG, DEFAULT_VISIT_TIMELINE_CONFIG);
+    const custom = reportSectionsVisibilitySignature({
+      actionCopyTemplates: { ...DEFAULT_SERVICE_COVERAGE_CONFIG.actionCopyTemplates, treated: 'Custom treated copy.' },
+    }, DEFAULT_VISIT_TIMELINE_CONFIG);
+    expect(base).toBe('');
+    expect(custom).toMatch(/^-scvt[0-9a-f]{12}$/);
+  });
+
+  test('loadReportSectionsVisibilitySignature loads both configs from system_settings and fails closed on DB errors', async () => {
     const knex = (table) => ({
       where: ({ key }) => ({
         first: async () => {
@@ -61,6 +70,11 @@ describe('reportSectionsVisibilitySignature (#9)', () => {
     const sig = await loadReportSectionsVisibilitySignature(knex);
     expect(sig).toBe(reportSectionsVisibilitySignature({ showMap: false }, DEFAULT_VISIT_TIMELINE_CONFIG));
     expect(await loadReportSectionsVisibilitySignature(null)).toBe('');
+
+    const failingKnex = () => ({
+      where: () => ({ first: async () => { throw new Error('db down'); } }),
+    });
+    expect(await loadReportSectionsVisibilitySignature(failingKnex)).toBe('-scvterr');
   });
 
   test('pins the default snapshot keys so future default edits intentionally review PDF cache impact', () => {
