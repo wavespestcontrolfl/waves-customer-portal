@@ -322,6 +322,11 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) :
     overscroll-behavior-x: contain;
     scrollbar-width: thin;
   }
+  /* Right-align short rows, but keep the first action reachable when the row overflows. */
+  :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) .u-mobile-slider:is(.justify-end, .md\:justify-end):not(.tech-field *):has(> :nth-child(3)) {
+    justify-content: flex-start;
+    justify-content: safe flex-end;
+  }
   :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) .u-mobile-slider:not(.tech-field *):has(> :nth-child(3)) > * {
     flex: 0 0 auto;
     white-space: nowrap;
