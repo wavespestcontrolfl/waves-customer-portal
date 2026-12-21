@@ -96,7 +96,14 @@ export default function LaneCard({ lane, onOpen }) {
 
   return (
     <Card className={cn("overflow-hidden", attention && "border-l-[3px] border-l-alert-fg")} data-lane={lane.id} data-status={lane.status}>
-      <button type="button" onClick={() => onOpen(lane.id)} className="flex w-full cursor-pointer flex-col gap-3 border-0 bg-transparent p-4 text-left u-focus-ring">
+      <button
+        type="button"
+        // WebKit does not always focus a clicked button; the sheet restores focus to whatever was active when it opened.
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onOpen(lane.id);
+        }}
+        className="flex w-full cursor-pointer flex-col gap-3 border-0 bg-transparent p-4 text-left u-focus-ring">
         <span className="flex w-full items-start justify-between gap-2">
           <span className="min-w-0 break-words text-16 font-semibold text-zinc-900">{lane.name}</span>
           <Badge tone={status.tone} dot className="shrink-0 whitespace-nowrap">

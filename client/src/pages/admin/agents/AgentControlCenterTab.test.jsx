@@ -6,7 +6,7 @@
 // notes, and the alert colour only where the server says attention.
 
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -142,6 +142,9 @@ describe("AgentControlCenterTab", () => {
     expect(within(sheet).getAllByText("not recorded")).toHaveLength(2);
     expect(within(sheet).getByText("No activity in this window")).toBeInTheDocument();
     expect(within(sheet).getByText("Unchecked")).toBeInTheDocument();
+    // the card focused itself before opening, so closing the sheet returns focus to it (WebKit)
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(within(audio).getByRole("button")).toHaveFocus());
   });
 
   it("marks an attention lane with the server's reason and keeps red off the others", async () => {
