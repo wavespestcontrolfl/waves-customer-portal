@@ -209,7 +209,7 @@ describe('Payroll tab wiring', () => {
   it('shows nothing of it when the gate is off', async () => {
     mockAdmin(() => reply({ enabled: false }, false, 404));
     render(<PayrollSettings />);
-    await screen.findByRole('heading', { name: 'Payroll' });
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/payroll/technicians', {}));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/payroll/forms?year=2026&quarter=4', {}));
     await Promise.resolve();
     expect(screen.queryByText('Tax forms')).toBeNull();

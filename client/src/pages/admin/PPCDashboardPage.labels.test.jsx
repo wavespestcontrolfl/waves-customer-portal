@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import PPCDashboardPage from "./PPCDashboardPage";
 
@@ -35,17 +35,16 @@ it("labels ad-platform numbers as reported (Google and Meta) and measures the bu
   expect(screen.getByText("Cost per reported conversion")).toBeInTheDocument();
   expect(screen.queryByText("7-Day Revenue")).not.toBeInTheDocument();
   expect(screen.queryByText("Cost Per Lead")).not.toBeInTheDocument();
-  expect(screen.getByText("Google Ads and Meta Ads — synced daily")).toBeInTheDocument();
+  expect(screen.queryByText("Waves PPC command center")).not.toBeInTheDocument();
+  expect(screen.queryByText("Google Ads and Meta Ads — synced daily")).not.toBeInTheDocument();
   // $5/day base x 7 = $35.00, not 0.05 x 7 = $0.35
   expect(screen.getByText("of $35.00 base budget")).toBeInTheDocument();
-  expect(screen.getByText(/\$0\.30 of \$35\.00 base\s+budget/)).toBeInTheDocument();
-  expect(screen.getByText("1%")).toBeInTheDocument();
-  expect(screen.getByText("1 active campaign")).toBeInTheDocument();
+  expect(screen.getByText("1 active")).toBeInTheDocument();
 });
 
-it("falls back to the current budget when base is unset, and says 'campaigns' for more than one", async () => {
+it("falls back to the current budget when base is unset, and counts active campaigns", async () => {
   mount([campaign({ daily_budget_base: null, daily_budget_current: 2 }), campaign({ id: 2, campaign_name: "Second" })]);
-  expect(await screen.findByText("2 active campaigns")).toBeInTheDocument();
+  expect(await screen.findByText("2 active")).toBeInTheDocument();
   expect(screen.getByText("of $49.00 base budget")).toBeInTheDocument();
 });
 
@@ -71,7 +70,8 @@ it("keeps the combined totals platform-neutral when a Meta campaign is active", 
   expect(await screen.findByText("Reported value (7d)")).toBeInTheDocument();
   expect(screen.getByText("Reported ROAS")).toBeInTheDocument();
   expect(screen.queryByText(/Google-reported/)).not.toBeInTheDocument();
-  expect(screen.getByText(/\$20\.30 of \$105\.00 base\s+budget/)).toBeInTheDocument();
+  expect(screen.getByText("$20.30")).toBeInTheDocument();
+  expect(screen.getByText("of $105.00 base budget")).toBeInTheDocument();
 });
 
 // 10-29 Ads screen audit #2: spend from a campaign paused in Google Ads stays
@@ -85,7 +85,10 @@ it("keeps a paused campaign's 7-day spend in the totals and leaves its budget ou
     }),
   ]);
   // $0.30 active + $20.00 paused spend, against the active campaign's $5 x 7 base budget.
-  expect(await screen.findByText(/\$20\.30 of \$35\.00 base\s+budget/)).toBeInTheDocument();
+  expect(await screen.findByText("$20.30")).toBeInTheDocument();
+  expect(screen.getByText("of $35.00 base budget")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Show 1 paused" })).toBeInTheDocument();
+  expect(screen.queryByText("Paused Search")).not.toBeInTheDocument();
 });
 
 it("suppresses distorted CPL/CPA when an LSA campaign has performance_max_present (P1-4)", async () => {
@@ -104,4 +107,28 @@ it("suppresses distorted CPL/CPA when an LSA campaign has performance_max_presen
   expect(await screen.findByText("unavailable — LSA includes PMax")).toBeInTheDocument();
   expect(screen.queryByText("$20.00")).not.toBeInTheDocument();
   expect(screen.queryByText("$--")).not.toBeInTheDocument();
+});
+
+it("keeps 30-day service and city breakdowns collapsed by default with platform-neutral labels and no table", async () => {
+  mount([
+    campaign({ id: 1, platform: "facebook", service_category: "Pest Control", target_area: "Bradenton", last30d: { spend: 100, conversionValue: 400, conversions: 4 } }),
+    campaign({ id: 2, service_category: "Lawn Care", target_area: "Sarasota", performanceMaxPresent: true, last30d: { spend: 200, conversionValue: 300, conversions: 5 } }),
+  ]);
+  const toggle = await screen.findByRole("button", { name: "Show breakdown" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Bradenton")).not.toBeInTheDocument();
+  expect(screen.queryByText("Pest Control")).not.toBeInTheDocument();
+
+  fireEvent.click(toggle);
+  expect(screen.getByText("By service (30d)")).toBeInTheDocument();
+  expect(screen.getByText("By city (30d)")).toBeInTheDocument();
+  expect(screen.getByText("Pest Control")).toBeInTheDocument();
+  expect(screen.getByText("Lawn Care")).toBeInTheDocument();
+  expect(screen.getByText("Bradenton")).toBeInTheDocument();
+  expect(screen.getByText("Sarasota")).toBeInTheDocument();
+  expect(screen.getAllByText("$25.00")).toHaveLength(2);
+  expect(screen.queryByText("$40.00")).not.toBeInTheDocument();
+  expect(screen.getAllByText("Reported value").length).toBeGreaterThanOrEqual(4);
+  expect(screen.queryByText("Google value")).not.toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });

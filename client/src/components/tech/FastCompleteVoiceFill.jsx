@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/components/tech/FastCompleteVoiceFill.jsx
 //
 // Fast Complete voice fill (GATE_FAST_COMPLETE_VOICE_FILL), the sheet half: the
@@ -510,7 +511,7 @@ export function NoteProductsFill({ voice, note, locked, busy }) {
     <section className="tech-visit-choice-section">
       <Button
         type="button"
-        variant="secondary"
+        variant="primary"
         className="tech-visit-action tech-visit-wide"
         loading={voice.filling}
         disabled={locked || busy || voice.filling || !note.trim()}
@@ -561,7 +562,7 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
       {supported && (
         <Button
           type="button"
-          variant="secondary"
+          variant="primary"
           className="tech-visit-action tech-visit-wide tech-voice-mic"
           onClick={toggle}
           disabled={locked || filling || uploading}
@@ -603,7 +604,7 @@ function ChecksSection({ checks, locked, onDismiss }) {
         {checks.map((check) => (
           <li key={check.id} className="tech-visit-check">
             <span className="tech-visit-check-text">{check.text}</span>
-            <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={() => onDismiss(check.id)}>
+            <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => onDismiss(check.id)}>
               {'✓ Got it'}
             </Button>
           </li>
@@ -629,7 +630,7 @@ function ConfirmSection({ confirms, locked, onConfirm }) {
               {item.text}
               {item.heard && <span className="tech-visit-heard">{`Heard: \u201C${item.heard}\u201D`}</span>}
             </span>
-            <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} aria-label={`Confirm ${item.text}`} onClick={() => onConfirm(item.id)}>
+            <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} aria-label={`Confirm ${item.text}`} onClick={() => onConfirm(item.id)}>
               {'✓ Right'}
             </Button>
           </li>

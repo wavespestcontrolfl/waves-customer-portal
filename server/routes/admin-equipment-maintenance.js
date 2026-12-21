@@ -755,7 +755,7 @@ router.get('/alerts', async (req, res, next) => {
     }
 
     const alerts = await query;
-    res.json({ alerts });
+    res.json({ alerts: techProjection.isTechnicianCaller(req) ? techProjection.mapRows(alerts, techProjection.stripAlert) : alerts });
   } catch (err) {
     next(err);
   }
@@ -857,7 +857,7 @@ router.put('/alerts/:id', async (req, res, next) => {
     if (record === 'closed') return res.status(409).json({ error: 'That alert is already closed (the truck check found the tool, or the office resolved it). Reload the list.' });
     if (record === 'moved') return res.status(409).json({ error: 'Another save moved this item to a different truck. Reload the list.' });
     if (!record) return res.status(404).json({ error: 'Alert not found' });
-    res.json({ alert: record });
+    res.json({ alert: techProjection.isTechnicianCaller(req) ? techProjection.stripAlert(record) : record });
   } catch (err) {
     next(err);
   }

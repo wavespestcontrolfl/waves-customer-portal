@@ -59,7 +59,7 @@ describe('irrigation.weekly_plan template', () => {
     }
   });
   test('the watering-time line renders once in the email, text and HTML, escaped', () => {
-    const LINE = 'On your watering day, use the 12:01 to 4 AM window, not the evening one. A lawn that stays wet all night gets more fungus.';
+    const LINE = 'On your watering day, start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.';
     process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({
       maxDaysPerWeek: 1, expiresOn: '2027-12-31', label: 'test rule & order', hoursNote: 'on your assigned day', coverage: 'all',
       allowedHours: [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }],
@@ -70,7 +70,7 @@ describe('irrigation.weekly_plan template', () => {
     } finally {
       delete process.env.IRRIGATION_RESTRICTION_POLICY;
     }
-    expect(decision.payload.restriction_note).toMatch(/Water on your assigned day only\. On your watering day, use the 12:01 to 4 AM window/);
+    expect(decision.payload.restriction_note).toMatch(/Water on your assigned day only\. On your watering day, start watering between 4 and 6 AM/);
     const { template, version } = seedRows();
     const rendered = EmailTemplates.renderTemplate({ template, version, payload: decision.payload });
     expect(rendered.missingPayload || []).toEqual([]);
@@ -92,7 +92,7 @@ describe('irrigation.weekly_plan template', () => {
     }
     const { template, version } = seedRows();
     const rendered = EmailTemplates.renderTemplate({ template, version, payload: decision.payload });
-    expect(rendered.text).not.toContain('12:01');
-    expect(rendered.html).not.toContain('12:01');
+    expect(rendered.text).not.toContain('between 4 and 6 AM');
+    expect(rendered.html).not.toContain('between 4 and 6 AM');
   });
 });

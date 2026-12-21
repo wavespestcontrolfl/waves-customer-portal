@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect, useId } from "react";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { setDictationPending } from "../../hooks/dictationPending";
@@ -57,18 +58,17 @@ function bubbleText(text, maxChars = BUBBLE_MAX_CHARS) {
   return clean.length > maxChars ? `…${clean.slice(clean.length - maxChars).replace(/^\S*\s/, "")}` : clean;
 }
 
-export function MicLevelBars({ level = 0, dark = false }) {
+export function MicLevelBars({ level = 0 }) {
   const clamped = Math.max(0, Math.min(1, Number(level) || 0));
   const heights = [
     Math.round(4 + clamped * 10),
     Math.round(6 + clamped * 12),
     Math.round(4 + clamped * 9),
   ];
-  const color = dark ? "bg-white" : "bg-zinc-900";
   return (
     <span className="inline-flex items-end gap-0.5 h-4" aria-hidden="true" data-testid="dictation-mic-level">
       {heights.map((h, i) => (
-        <span key={i} className={`w-0.5 rounded-full transition-all duration-75 ${color}`} style={{ height: `${h}px` }} />
+        <span key={i} className="w-0.5 rounded-full bg-current transition-all duration-75" style={{ height: `${h}px` }} />
       ))}
     </span>
   );
@@ -79,11 +79,11 @@ export function StartingStatusPill({ onCancel }) {
     <span
       data-testid="dictation-starting-status"
       data-focused-box-mic="true"
-      className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-white px-2 py-0.5 text-xs text-zinc-700 shadow-sm"
+      className="waves-dictation-pill inline-flex min-h-[36px] items-center gap-2 px-2.5 py-1 text-ui-body"
       onPointerDown={(e) => e.preventDefault()}
       onMouseDown={(e) => e.preventDefault()}
     >
-      <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" aria-hidden="true" />
+      <span className="waves-dictation-dot h-2.5 w-2.5 shrink-0 rounded-full" aria-hidden="true" />
       <span>Starting…</span>
       {typeof onCancel === "function" ? (
         <button
@@ -94,7 +94,7 @@ export function StartingStatusPill({ onCancel }) {
           onClick={onCancel}
           aria-label="Cancel dictation"
           title="Cancel dictation (Esc)"
-          className="inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+          className="waves-dictation-cancel inline-flex min-h-[36px] min-w-[36px] -my-1 -mr-1.5 items-center justify-center text-ui-body font-semibold"
         >
           ×
         </button>
@@ -108,7 +108,7 @@ export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCanc
     <span
       data-testid="dictation-recording-status"
       data-focused-box-mic="true"
-      className="inline-flex items-center gap-1.5 rounded-full border border-zinc-300 bg-white px-2 py-0.5 text-xs font-mono tabular-nums text-zinc-800 shadow-sm"
+      className="waves-dictation-pill waves-dictation-pill--recording u-nums inline-flex min-h-[36px] items-center gap-2 px-2.5 py-1 text-ui-body font-semibold"
       onPointerDown={(e) => e.preventDefault()}
       onMouseDown={(e) => e.preventDefault()}
     >
@@ -123,7 +123,7 @@ export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCanc
           onClick={onCancel}
           aria-label="Cancel dictation"
           title="Cancel dictation (Esc)"
-          className="inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+          className="waves-dictation-cancel inline-flex min-h-[36px] min-w-[36px] -my-1 -mr-1.5 items-center justify-center text-ui-body font-semibold"
         >
           ×
         </button>
@@ -148,8 +148,8 @@ export function LiveWordsBubble({ text, fullWidth = false }) {
         display: "block",
         boxSizing: "border-box",
         width: "100%",
-        padding: "6px 10px",
-        borderRadius: 4,
+        padding: "8px 12px",
+        borderRadius: 12,
         fontSize: 14,
         lineHeight: `${BUBBLE_LINE_PX}px`,
         wordBreak: "break-word",
@@ -159,10 +159,10 @@ export function LiveWordsBubble({ text, fullWidth = false }) {
         flexDirection: "column-reverse",
         overflow: "hidden",
         boxSizing: "border-box",
-        height: BUBBLE_LINE_PX * 2 + 8,
-        maxWidth: "14rem",
-        padding: "4px 8px",
-        borderRadius: 4,
+        height: BUBBLE_LINE_PX * 2 + 12,
+        maxWidth: "15rem",
+        padding: "6px 10px",
+        borderRadius: 12,
         fontSize: 14,
         lineHeight: `${BUBBLE_LINE_PX}px`,
         verticalAlign: "middle",
@@ -171,8 +171,9 @@ export function LiveWordsBubble({ text, fullWidth = false }) {
   return (
     <span
       data-testid="dictation-live-words"
+      data-focused-box-mic="true"
       aria-live="off"
-      className="border border-hairline bg-zinc-100 text-zinc-600"
+      className="waves-dictation-card text-ui-body text-ink-secondary"
       style={box}
     >
       {fullWidth ? (

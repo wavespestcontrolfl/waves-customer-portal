@@ -1217,29 +1217,52 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       })).toMatchObject({ fits: false, reason: 'consecutive_shared_hours_exceeded' });
     });
 
-    it('uses Adam 33m pest / 32m lawn for admin role while keeping hired techs at 25m/20m + ramp', () => {
+    it('uses universal 25m pest / 20m lawn for all roles including admin while keeping property sizing and ramp intact', () => {
       process.env.GATE_SCHEDULING_CAPACITY = 'plan';
       const { plannedWorkMinutes } = require('../services/scheduling/planning-minutes');
-      const { findProjectedLateStops, annotateStopForTechRole } = sharedWindows;
+      const { findProjectedLateStops, verifyPlannedSharedDay } = sharedWindows;
 
       const pest = { service_type: 'Quarterly Pest Control Service', is_recurring: true, estimated_duration_minutes: 60 };
       const lawn = { service_type: 'Recurring Lawn Care Service', is_recurring: true, estimated_duration_minutes: 60 };
       expect(plannedWorkMinutes(pest)).toBe(25);
       expect(plannedWorkMinutes(lawn)).toBe(20);
-      expect(plannedWorkMinutes(annotateStopForTechRole(pest, 'admin'))).toBe(33);
-      expect(plannedWorkMinutes(annotateStopForTechRole(lawn, 'admin'))).toBe(32);
-      expect(plannedWorkMinutes(annotateStopForTechRole(pest, 'technician'))).toBe(25);
-      expect(plannedWorkMinutes(annotateStopForTechRole(lawn, 'technician'))).toBe(20);
+      // Even a legacy stop payload carrying admin_truck_plan must stay at universal 25/20
+      expect(plannedWorkMinutes({ ...pest, admin_truck_plan: true })).toBe(25);
+      expect(plannedWorkMinutes({ ...lawn, admin_truck_plan: true })).toBe(20);
+      // Large-lot property sizing above 33m remains intact
+      const largeLawn = {
+        ...lawn,
+        property_sizing: { turfSqFt: 25000 },
+      };
+      expect(plannedWorkMinutes(largeLawn)).toBeGreaterThan(20);
 
-      // Tight 10-stop stacked day (5 shared hours): hired tech (25m) stays on time, admin (33m) projects late
+      // Tight 10-stop stacked day (5 shared hours): admin and hired tech use identical universal 25m planning clock
       const packedDay = Array.from({ length: 10 }, (_, i) => makeStop(`d${i}`, `${String(8 + Math.floor(i / 2)).padStart(2, '0')}:00`, {
         lat: 27.4989 + i * 0.015, lng: -82.5748 + i * 0.015, est: 60, routeOrder: i + 1,
         serviceType: 'Quarterly Pest Control Service',
       }));
       const adminLate = findProjectedLateStops(packedDay, { origin: HQ, departureMin: 8 * 60, role: 'admin' });
       const techLate = findProjectedLateStops(packedDay, { origin: HQ, departureMin: 8 * 60, role: 'technician' });
-      expect(adminLate.length).toBeGreaterThan(0);
-      expect(techLate.length).toBe(0);
+      expect(adminLate).toEqual(techLate);
+      expect(adminLate).toHaveLength(0);
+
+      // verifyPlannedSharedDay enforces both routeFitsSharedHour and touched consecutive-hour cap
+      const threeConsec = [
+        makeStop('a1', '09:00', { lat: 27.4989, lng: -82.5748, est: 25, routeOrder: 1 }),
+        makeStop('a2', '09:00', { lat: 27.4995, lng: -82.5745, est: 25, routeOrder: 2 }),
+        makeStop('b1', '10:00', { lat: 27.5000, lng: -82.5740, est: 25, routeOrder: 3 }),
+        makeStop('b2', '10:00', { lat: 27.5005, lng: -82.5735, est: 25, routeOrder: 4 }),
+        makeStop('c1', '11:00', { lat: 27.5010, lng: -82.5730, est: 25, routeOrder: 5 }),
+        makeStop('c2', '11:00', { lat: 27.5015, lng: -82.5725, est: 25, routeOrder: 6 }),
+        makeStop('d1', '14:00', { lat: 27.5020, lng: -82.5720, est: 25, routeOrder: 7 }),
+      ];
+      expect(verifyPlannedSharedDay({
+        stops: threeConsec, origin: HQ, departureMin: 8 * 60, touchedHours: [11],
+      })).toMatchObject({ ok: false, reason: 'consecutive_shared_hours_exceeded' });
+      // Pre-existing 3-hour stack is not blocked when only an unrelated solo hour (14:00) was touched
+      expect(verifyPlannedSharedDay({
+        stops: threeConsec, origin: HQ, departureMin: 8 * 60, touchedHours: [14],
+      })).toMatchObject({ ok: true, reason: null });
     });
 
     it('persists routeOrderIds from candidate-slots evaluateSlotOccupancy when a shared-hour move fits', () => {

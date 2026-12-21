@@ -76,6 +76,20 @@ function fixture(api, method, { emptyCampaigns = false, largeRevenue = false, lo
   if (api === '/admin/ads/advisor/history') return { reports: [] };
   if (api === '/admin/ads/advisor/generate' && method === 'POST') return { report: null };
   if (api === '/admin/ads/capacity-heatmap') return { heatmap: {} };
+  if (api === '/admin/ads/route-fill') {
+    return {
+      status: 'watch_only',
+      gates: { routeFillLive: false, budgetLivePush: true, effectiveMode: 'watch_only', lastRunMode: 'watch_only', mismatch: false },
+      health: { lastStatus: 'succeeded', isStale: false, ageMinutes: 12, consecutiveFailures: 0, lastError: null },
+      window: { at: '2026-12-20T18:00:00.000Z', startDate: '2026-12-20', endDate: '2027-01-02' },
+      portfolio: { status: 'ok', monthKey: '2026-12', monthSpend: 1800, capDollars: 4500, warnDollars: 3600, pctOfCap: 40, tripped: false, latched: false, isFloor: false, byPlatform: { google_ads: 900, google_lsa: 900, facebook: 0 }, alertableStaleJobs: [], scopeNote: 'Watch-only mode.' },
+      capacityPool: { sharedPool: true, openStops: 38, staffedCapacity: 102, bookedStops: 64, sundayOpen: 14, stopThreshold: 6, runThreshold: 12 },
+      campaigns: [],
+      watchOnlySummary: { windowDays: 14, totalChecks: 12, wouldChangeCount: 1 },
+      recentBudgetChanges: [],
+    };
+  }
+  if (api === '/admin/ads/gap-rule') return { mode: 'off', campaigns: [] };
   return undefined;
 }
 
@@ -266,7 +280,7 @@ async function main() {
     assert.ok(report.geometry.filter((entry) => entry.name.startsWith('ppc-dashboard-')).every((entry) => entry.revenueMetrics.length > 0));
     assert.ok(report.geometry.find((entry) => entry.name === 'ppc-dashboard-overview-1440').revenueMetrics.every((entry) => entry.text !== '$0.00'));
     const nav = desktop.getByRole('navigation', { name: 'PPC section' });
-    for (const section of ['Overview', 'Bridge', 'Services', 'Advisor', 'Capacity']) {
+    for (const section of ['Overview', 'Bridge', 'Services', 'Advisor', 'Route Fill']) {
       console.log(`Checking workspace: ${section}`);
       const tab = nav.getByRole('button', { name: section, exact: true });
       await tab.evaluate((element) => element.click());
@@ -285,7 +299,7 @@ async function main() {
     await assertPlatformAttribution(mobile);
     await verify(mobile, 'ppc-dashboard-390');
     const mobileNav = mobile.getByRole('navigation', { name: 'PPC section' });
-    for (const section of ['Overview', 'Bridge', 'Services', 'Advisor', 'Capacity']) {
+    for (const section of ['Overview', 'Bridge', 'Services', 'Advisor', 'Route Fill']) {
       console.log(`Checking mobile workspace: ${section}`);
       await mobileNav.getByRole('button', { name: section, exact: true }).evaluate((element) => element.click());
       await mobile.waitForFunction((label) => {

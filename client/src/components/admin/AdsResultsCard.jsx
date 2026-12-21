@@ -5,7 +5,7 @@ import { formatETDateOnly } from "../../lib/timezone";
 
 // Ads -> Dashboard: read-only "Ad results" card (owner 2026-11-23, plan v2). One line per campaign with its days
 // added up, and a per-day view under each. Counts only: no cost per lead, no return ratio. A paid customer is one
-// with a paid invoice on or after the lead day; "Paid 90 d" is what they paid in the 90 days after it.
+// with a paid invoice on or after the lead day. Collections follow the server’s attribution window.
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const PERIODS = ["30d", "90d", "180d"];
@@ -14,6 +14,7 @@ const SUM_KEYS = [
   "spend", "clicks", "leads", "calls", "booked", "paid_customers", "plan_customers", "one_time_customers",
   "paid90", "cancels",
 ];
+const RESPONSE_KEYS = ["within", "later", "noContact", "unknown"];
 const DAY_FORMAT = { month: "short", day: "numeric", year: "numeric" };
 const PLATFORM_NAMES = { google_ads: "Google Ads", google_lsa: "Google LSA", facebook: "Facebook" };
 
@@ -24,20 +25,71 @@ const authHeaders = () => ({
 const money = (n) => `$${Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const count = (n) => Number(n || 0).toLocaleString("en-US");
 
+function validResponse(r) {
+  return Boolean(r && typeof r === "object" && RESPONSE_KEYS.every((k) => Number.isFinite(r[k])));
+}
+
+function addResponse(current, next) {
+  const base = current || { within: 0, later: 0, noContact: 0, unknown: 0, withinMinutes: next.withinMinutes ?? 15 };
+  return {
+    within: base.within + next.within,
+    later: base.later + next.later,
+    noContact: base.noContact + next.noContact,
+    unknown: base.unknown + next.unknown,
+    withinMinutes: base.withinMinutes,
+  };
+}
+
+// Campaign lines, days added up. A customer is counted on one day only (the server credits their first lead), so the
+// day numbers add up without counting anyone twice. Missing response on a lead-bearing day stays unavailable.
 export function rollUp(rows) {
   const groups = new Map();
   for (const row of rows) {
     const key = row.campaign_id || `none:${row.platform || ""}`;
     if (!groups.has(key)) {
-      groups.set(key, { key, campaign_id: row.campaign_id, campaign: row.campaign, platform: row.platform, days: [], total: Object.fromEntries(SUM_KEYS.map((k) => [k, 0])) });
+      groups.set(key, {
+        key, campaign_id: row.campaign_id, campaign: row.campaign, platform: row.platform,
+        days: [], total: { ...Object.fromEntries(SUM_KEYS.map((k) => [k, 0])), response: null },
+        missingResponse: false,
+      });
     }
     const g = groups.get(key);
     g.days.push(row);
     for (const k of SUM_KEYS) g.total[k] += Number(row[k]) || 0;
+    if (validResponse(row.response)) {
+      g.total.response = addResponse(g.total.response, row.response);
+    } else if ((Number(row.leads) || 0) > 0) {
+      g.missingResponse = true;
+    }
   }
-  const out = [...groups.values()];
-  for (const g of out) g.days.sort((a, b) => b.date.localeCompare(a.date));
+  const out = [...groups.values()].map(({ missingResponse, ...g }) => {
+    if (missingResponse) g.total.response = null;
+    g.days.sort((a, b) => b.date.localeCompare(a.date));
+    return g;
+  });
   return out.sort((a, b) => b.total.spend - a.total.spend || a.campaign.localeCompare(b.campaign));
+}
+
+function ResponseSummary({ leads, response }) {
+  const hasValid = validResponse(response);
+  const leadCount = Number(leads) || 0;
+  if (leadCount === 0 && (!hasValid || RESPONSE_KEYS.every((k) => response[k] === 0))) {
+    return <span className="text-ink-secondary whitespace-nowrap">No leads</span>;
+  }
+  if (!hasValid) {
+    return <span className="text-ink-secondary whitespace-nowrap">Timing unavailable</span>;
+  }
+  const mins = Number.isFinite(response.withinMinutes) ? response.withinMinutes : 15;
+  return (
+    <div className="flex flex-wrap gap-x-4 u-nums">
+      <div className="text-ink-primary">
+        Within {mins}m: {count(response.within)} · Later: {count(response.later)}
+      </div>
+      <div className="text-ink-secondary">
+        None verified: {count(response.noContact)} · Unknown: {count(response.unknown)}
+      </div>
+    </div>
+  );
 }
 
 function MetricGrid({ data }) {
@@ -49,7 +101,7 @@ function MetricGrid({ data }) {
     ["Booked", count(data.booked)],
     ["Paid", count(data.paid_customers)],
     ["Plan / one-time", `${count(data.plan_customers)} / ${count(data.one_time_customers)}`],
-    ["Paid 90 d", money(data.paid90)],
+    ["Collected 90 d", money(data.paid90)],
     ["Cancels", count(data.cancels)],
   ];
   return (
@@ -57,9 +109,13 @@ function MetricGrid({ data }) {
       {items.map(([label, val]) => (
         <div key={label} className="min-w-0">
           <div className="text-ink-secondary">{label}</div>
-          <div className="font-medium text-ink-primary">{val}</div>
+          <div className="font-medium text-ink-primary break-words">{val}</div>
         </div>
       ))}
+      <div className="col-span-full flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <span className="font-medium text-ink-primary">First staff contact</span>
+        <ResponseSummary leads={data.leads} response={data.response} />
+      </div>
     </div>
   );
 }
@@ -76,7 +132,7 @@ function CampaignResultRow({ group }) {
         onClick={() => setOpen((v) => !v)}
         className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-ui-body font-medium text-ink-primary u-focus-ring"
       >
-        <span>{name}</span>
+        <span className="min-w-0 break-words">{name}</span>
         <span aria-hidden="true" className="text-ink-secondary shrink-0">{open ? "−" : "+"}</span>
       </button>
       <div className="mt-1">
@@ -138,15 +194,27 @@ export default function AdsResultsCard() {
         <h2 className="m-0 text-18 font-medium text-ink-primary">Ad results</h2>
         <div role="group" aria-label="Period" className="flex flex-wrap gap-2">
           {PERIODS.map((p) => (
-            <Button key={p} aria-pressed={p === period} onClick={() => setPeriod(p)}>
+            <Button key={p} density="comfortable" aria-pressed={p === period} onClick={() => setPeriod(p)} className="px-3">
               {p.replace("d", " days")}
             </Button>
           ))}
         </div>
       </div>
-      <div className="text-ui-body text-ink-secondary">
-        Counts and 90-day paid totals by first lead day. Tracked funnel leads only.
-      </div>
+      <details className="text-ui-body text-ink-secondary space-y-1">
+        <summary className="min-h-11 cursor-pointer py-3 u-focus-ring">How we count results</summary>
+        <p className="m-0">
+          Collected 90 d shows net payments and deposits after refunds, from lead day through day 90.
+          Each customer’s collections go to their first lead in this period. Bookings include repeat bookings.
+        </p>
+        <p className="m-0">
+          First staff contact excludes automation. “None verified” means we found no staff contact.
+          “Unknown” means we can’t judge the timing or the lead falls outside tracking.
+        </p>
+        <p className="m-0">
+          Calls include linked leads only. Call linking began August 9, 2026. Unlinked Local Services calls and messages are excluded.
+          Plan and one-time counts use each customer’s current status.
+        </p>
+      </details>
       {state === "loading" && <div className="text-ui-body text-ink-secondary">Loading.</div>}
       {state === "error" && <div className="text-ui-body text-alert-fg">Ad results could not load: {message}</div>}
       {state === "ready" && groups.length === 0 && (
