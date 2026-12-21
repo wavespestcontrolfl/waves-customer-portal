@@ -102,15 +102,14 @@ const log = require('../services/logger');
     expect(await filterWinCards(conn, id, await cards(), now)).toEqual([]);
   });
 
-  test('reassigned devices only receive generic copy, even after a verified device', async () => {
+  test('reassigned phones receive nothing, even after a verified device', async () => {
     await addSale();
     await sweep();
     expect(banners[0].title).toBe('Estimate accepted');
     const [tech, content, options] = push.sendToAdminUser.mock.calls[0];
     await conn('push_subscriptions').update({ admin_user_id: other });
     await deliver(tech, content, options);
-    expect(banners[1]).toMatchObject({ title: 'New activity', url: '/admin/today' });
-    expect(JSON.stringify(banners[1])).not.toMatch(/estimate|review|commission|paycheck|scoreboard/i);
+    expect(banners).toHaveLength(1);
   });
 
   test('a phone reassigned at the banner claim loses its private title', async () => {
@@ -125,7 +124,24 @@ const log = require('../services/logger');
       FOR EACH ROW EXECUTE FUNCTION pg_temp.swap_win_device();
     `);
     await sweep();
-    expect(banners[0].title).toBe('New activity');
+    expect(banners).toHaveLength(0);
+    expect(await conn('tech_notifications').where({ type: 'scoreboard_win' })).toHaveLength(0);
+  });
+
+  test('revoking a sale at reservation rolls back the banner and its daily slot', async () => {
+    await addSale();
+    await conn.raw(`
+      CREATE FUNCTION pg_temp.reverse_win_sale() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        UPDATE pg_temp.estimates SET status = 'void';
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER reverse_win_sale AFTER UPDATE ON pg_temp.tech_notifications
+      FOR EACH ROW EXECUTE FUNCTION pg_temp.reverse_win_sale();
+    `);
+    await sweep();
+    expect(banners).toHaveLength(0);
+    expect(await conn('tech_notifications').where({ type: 'scoreboard_win' })).toHaveLength(0);
   });
 
   test('two sweeps preparing the same event cannot both claim the first handoff', async () => {

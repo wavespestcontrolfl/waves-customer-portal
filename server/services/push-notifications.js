@@ -103,11 +103,10 @@ function androidChannelDisabled(sub, notification) {
 }
 
 function milestoneDeviceReady(sub, opts) {
-  if (opts.permittedDevices && !opts.permittedDevices.has(String(sub.id))) return false;
-  if (sub.platform === 'ios') return Boolean(sub.device_token && apns.status().configured);
-  // Staff register through APNs or the browser. Native Android channels belong to the customer app.
-  if (sub.platform === 'android') return false;
-  return Boolean(webpush && vapidConfigured && sub.subscription_data);
+  if (sub.customer_id != null || sub.role !== 'technician') return false;
+  if (sub.platform === 'ios') return Boolean(sub.device_token && staffAppRouteArgs(sub).length
+    && opts.permittedDevices?.has(String(sub.id)) && apns.status().configured);
+  return Boolean(!opts.pushOnly && sub.platform !== 'android' && webpush && vapidConfigured && sub.subscription_data);
 }
 
 async function sendSubscription(sub, notification, options) {

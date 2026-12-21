@@ -126,12 +126,12 @@ async function notify(conn, id, push, clock) {
   const beforeHandoff = async (sub) => {
     const allowed = await conn.transaction(async (trx) => {
       await lock(trx, id);
-      if (!(await recent(trx, id, clock())).some((e) => keyFor(id, e) === row.dedupe_key)) return false;
       if (!started && !(await startBanner(trx, id, row, clock))) return false;
+      if (!(await recent(trx, id, clock())).some((e) => keyFor(id, e) === row.dedupe_key)) throw deferred;
       const state = await ready(trx, id, clock(), row);
       if (!canSend(state, row)) throw deferred;
       verified = deviceMap(state.devices || []);
-      if (row.payload.pushOnly && content(id, sub) !== details) throw deferred;
+      if ((row.payload.pushOnly || sub?.platform === 'ios') && content(id, sub) !== details) throw deferred;
       return true;
     }).catch((err) => { if (err !== deferred) throw err; return false; });
     if (allowed) started = true;
@@ -143,8 +143,8 @@ async function notify(conn, id, push, clock) {
     url: techRewardsScoreboardLive() ? '/admin/timetracking?tab=scoreboard' : '/admin/today' };
   const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: '/admin/today' };
   const content = forDevice(details, () => verified, generic);
-  const permittedDevices = row.payload.pushOnly ? await namedDevices(id, conn) : null;
-  await push.sendToAdminUser(id, content, { beforeHandoff, staffMilestone: true, permittedDevices });
+  const permittedDevices = await namedDevices(id, conn);
+  await push.sendToAdminUser(id, content, { beforeHandoff, staffMilestone: true, permittedDevices, pushOnly: row.payload.pushOnly });
 }
 
 async function dispatchTechWins({ conn = db, push = pushService, clock = () => new Date() } = {}) {

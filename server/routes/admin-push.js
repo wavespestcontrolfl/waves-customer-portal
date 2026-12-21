@@ -302,7 +302,7 @@ router.get('/subscription-status', async (req, res, next) => {
 // marks techVisible; the Push Settings page lists nothing else for a technician
 // login (owner 2026-11-04). An admin sees every type, as before.
 // Personal delivery only. Never register these with the shared admin broadcast dispatcher.
-const WIN_PREFERENCE = { key: 'tech_wins', label: 'Sales, reviews and commissions', group: 'Scoreboard', priority: 'low' };
+const WIN_PREFERENCE = { key: 'tech_wins', label: 'Sales, reviews and commissions · Keep Bell on for browser alerts', group: 'Scoreboard', priority: 'low' };
 const techMayMute = (key) => key === WIN_PREFERENCE.key || TRIGGER_REGISTRY?.[key]?.techVisible === true;
 
 function rowUpdatedAtMs(row) {

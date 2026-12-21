@@ -8,7 +8,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const mockApnsSend = jest.fn();
 const mockFcmSend = jest.fn();
-jest.mock('../services/apns', () => ({ send: (...a) => mockApnsSend(...a), status: () => ({ configured: true }) }));
+jest.mock('../services/apns', () => ({ STAFF_APP_BUNDLE_ID: 'test.staff', send: (...a) => mockApnsSend(...a), status: () => ({ configured: true }) }));
 jest.mock('../services/fcm', () => ({ send: (...a) => mockFcmSend(...a), status: () => ({ configured: true }) }));
 jest.mock('../config/feature-gates', () => ({ gateEnvValue: jest.fn(() => false), adminMfaLive: () => false, adminMfaEnforceLive: () => false }));
 
@@ -106,39 +106,50 @@ test('the per-device form gets each device row, so a caller can word a push for 
   expect(mockApnsSend).toHaveBeenCalledWith('t-a', { title: 'x', body: 'detail' });
 });
 
+const staff = (id) => ({ ...IOS(id), role: 'technician', customer_id: null, subscription_data: { topic: 'test.staff' } });
+
+test('a customer, missing staff topic, or recycled registration cannot get a staff milestone', async () => {
+  primeSubs([{ ...staff('a'), role: 'customer' }, { ...staff('b'), customer_id: 'unrelated' },
+    { ...staff('c'), subscription_data: { topic: 'test.customer' } }, { ...staff('d'), subscription_data: {} }]);
+  const beforeHandoff = jest.fn(async () => true);
+  await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff, permittedDevices: new Set(['a', 'b', 'c', 'd']) });
+  expect(mockApnsSend).not.toHaveBeenCalled();
+  expect(beforeHandoff).not.toHaveBeenCalled();
+});
+
 test('configured devices only skips unavailable providers before reserving a push', async () => {
   const apns = jest.spyOn(require('../services/apns'), 'status').mockReturnValue({ configured: false });
   try {
-    primeSubs([IOS('a'), { id: 'w', platform: 'web', subscription_data: '{}' }]);
+    primeSubs([staff('a'), { id: 'w', role: 'technician', platform: 'web', subscription_data: '{}' }]);
     const beforeHandoff = jest.fn(async () => true);
-    await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff });
+    await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff, permittedDevices: new Set(['a', 'one', 'customer-app']) });
     expect(beforeHandoff).not.toHaveBeenCalled();
     expect(mockApnsSend).not.toHaveBeenCalled();
   } finally { apns.mockRestore(); }
 });
 
 test('the last guard receives the actual device for a configured staff push', async () => {
-  primeSubs([IOS('one')]);
+  primeSubs([staff('one')]);
   const beforeHandoff = jest.fn(async () => true);
-  await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff });
-  expect(beforeHandoff).toHaveBeenCalledWith(IOS('one'));
+  await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff, permittedDevices: new Set(['a', 'one', 'customer-app']) });
+  expect(beforeHandoff).toHaveBeenCalledWith(staff('one'));
 });
 
 test('an unverified device cannot suppress a push-only win on a later verified device', async () => {
-  primeSubs([IOS('other'), IOS('verified')]);
+  primeSubs([staff('other'), staff('verified')]);
   const beforeHandoff = jest.fn(async (sub) => sub?.id === 'verified');
   await Push.sendToAdminUser('tech-1', { title: 'Estimate accepted' }, {
     staffMilestone: true, permittedDevices: new Set(['verified']), beforeHandoff,
   });
   expect(beforeHandoff).toHaveBeenCalledTimes(1);
-  expect(beforeHandoff).toHaveBeenCalledWith(IOS('verified'));
+  expect(beforeHandoff).toHaveBeenCalledWith(staff('verified'));
   expect(mockApnsSend).toHaveBeenCalledTimes(1);
 });
 
 test('staff milestones never route through customer Android channels or spend their slot there', async () => {
-  primeSubs([ANDROID('customer-app')]);
+  primeSubs([{ ...ANDROID('customer-app'), role: 'technician' }]);
   const beforeHandoff = jest.fn(async () => true);
-  await Push.sendToAdminUser('tech-1', { title: 'New activity', silent: true }, { staffMilestone: true, beforeHandoff });
+  await Push.sendToAdminUser('tech-1', { title: 'New activity', silent: true }, { staffMilestone: true, beforeHandoff, permittedDevices: new Set(['a', 'one', 'customer-app']) });
   expect(mockFcmSend).not.toHaveBeenCalled();
   expect(beforeHandoff).not.toHaveBeenCalled();
 });
