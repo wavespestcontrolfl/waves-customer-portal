@@ -99,3 +99,26 @@ it("uses the renewed session for the same staff member after explicit approval",
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0][1].headers.Authorization).toBe("Bearer " + token("renewed"));
 });
+
+it("bounds a stalled call, warns before retry and releases other call buttons", async () => {
+  fetch.mockImplementationOnce((_, { signal }) => new Promise((_, reject) => {
+    signal?.addEventListener("abort", () => reject(signal.reason));
+  }));
+  const approve = vi.fn().mockResolvedValue(true);
+  let pending;
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      pending = callViaBridge(phone, "Fixture", null, null, null, approve);
+      await vi.advanceTimersByTimeAsync(30000);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText(/Check your phone before trying again/)).toBeVisible();
+  await act(async () => { fireEvent.click(button("OK")); await pending; });
+  await callViaBridge("+15555550109", "Second", null, null, null, approve);
+  expect(approve).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

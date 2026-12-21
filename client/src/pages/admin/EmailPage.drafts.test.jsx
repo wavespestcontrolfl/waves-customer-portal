@@ -689,3 +689,23 @@ describe("Email draft and navigation preservation", () => {
     expect(screen.getByRole("textbox", { name: "Reply" })).toHaveValue("");
   });
 });
+
+it("keeps a failed reply visible when a different conversation sends successfully", async () => {
+  let finish;
+  sendResponse = () => new Promise((resolve) => { finish = resolve; });
+  mount();
+  fireEvent.change(await open(a), { target: { value: "Original reply" } });
+  fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+  const other = await open(b);
+  await act(async () => finish(response({ error: "First fixture failed", status: "failed" }, 502)));
+  expect(await screen.findByText(/A reply in another conversation needs attention/)).toBeVisible();
+  expect(screen.queryByText(/First fixture failed/)).toBeNull();
+  sendResponse = null;
+  fireEvent.change(other, { target: { value: "Separate reply" } });
+  fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+  expect(await screen.findByText("Reply sent.")).toBeVisible();
+  expect(screen.getByText(/A reply in another conversation needs attention/)).toBeVisible();
+  expect(await open(a)).toHaveValue("Original reply");
+  expect(await screen.findByText("Failed to send reply: First fixture failed")).toBeVisible();
+  expect(screen.queryByText(/A reply in another conversation needs attention/)).toBeNull();
+});

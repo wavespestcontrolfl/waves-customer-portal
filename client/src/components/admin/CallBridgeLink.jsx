@@ -33,12 +33,16 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
   const current = captureDialogSession();
   const who = (customerName || "").trim() || "this number";
   const confirmMsg = `Call ${who} at ${phone}?\n\nWaves will call your phone first — press 1 to connect.`;
+  const controller = new AbortController();
+  let timer;
   calling = true;
   try {
     if (!(await ask(confirmMsg, { confirmLabel: "Call" }))) return;
     if (href !== window.location.href || !current()) return;
+    timer = setTimeout(() => controller.abort(), 30_000);
     const r = await fetch(`${API_BASE}/admin/communications/call`, {
       method: "POST",
+      signal: controller.signal,
       headers: {
         Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
         "Content-Type": "application/json",
@@ -46,12 +50,17 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
       body: buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId),
     });
     const data = await r.json().catch(() => ({}));
+    if (controller.signal.aborted) throw controller.signal.reason;
     if (!r.ok || !data.success) {
       throw new Error(data?.error || `HTTP ${r.status}`);
     }
   } catch (err) {
-    if (current()) await showAdminDialog("Call failed: " + err.message, { confirmLabel: "OK", cancelLabel: null });
+    const message = controller.signal.aborted || err instanceof TypeError
+      ? "We could not confirm the call. Check your phone before trying again."
+      : "Call failed: " + err.message;
+    if (current()) await showAdminDialog(message, { confirmLabel: "OK", cancelLabel: null });
   } finally {
+    clearTimeout(timer);
     calling = false;
   }
 }

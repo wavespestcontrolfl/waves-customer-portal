@@ -21,8 +21,16 @@ const UNCONFIRMED_SEND = {
   compose: "Email send was not confirmed. Your draft is still here.",
 };
 
-function sendError(kind, messageId, message) {
-  return (current) => ({ ...current, [kind]: { messageId, error: true, message } });
+// A later action in a different conversation cannot clear this reply's result.
+function feedbackFor(messageId, message, error = false) {
+  return (current) => {
+    const notice = message ? { messageId, message, error } : null;
+    if (!messageId) return { ...current, compose: notice };
+    const replies = { ...current.replies };
+    if (notice) replies[messageId] = notice;
+    else delete replies[messageId];
+    return { ...current, replies };
+  };
 }
 
 function replySubject(subject) {
@@ -226,8 +234,7 @@ export default function useEmailEditor(userId) {
     if (scheduling || !entry) return;
     // A guard with no key is the operator's call.
     if (!entry.clientKey) { rememberUncertain(slot, null); return; }
-    const kind = replyId ? "reply" : "compose";
-    const say = (message, error = false) => setSendFeedback((current) => ({ ...current, [kind]: { messageId: replyId, error, message } }));
+    const say = (message, error = false) => setSendFeedback(feedbackFor(replyId, message, error));
     let row;
     try {
       const response = await adminFetch("/api/admin/email/schedule/reconcile", { method: "POST", body: JSON.stringify({ clientKey: entry.clientKey }) });
@@ -254,7 +261,7 @@ export default function useEmailEditor(userId) {
     const slot = slotOf(replyId);
     const entry = uncertainSchedule.current[slot];
     if (scheduling || entry?.request !== MAY_HAVE_SENT.request) return;
-    const say = (message, error = false) => setSendFeedback((current) => ({ ...current, [replyId ? "reply" : "compose"]: { messageId: replyId, error, message } }));
+    const say = (message, error = false) => setSendFeedback(feedbackFor(replyId, message, error));
     const result = await postSentCheck(entry, answer);
     if (uncertainSchedule.current[slot]?.rowId !== entry.rowId) return;
     // Settled elsewhere (taken back in another tab): that tab may hold the
@@ -303,9 +310,7 @@ export default function useEmailEditor(userId) {
   const setReplyDraft = (id, text) => {
     // A new or discarded draft in this conversation must not sit under an
     // older "Reply sent." banner that reads as if the new text went out.
-    setSendFeedback((current) =>
-      current.reply?.messageId === id ? { ...current, reply: null } : current,
-    );
+    setSendFeedback(feedbackFor(id));
     // The store's answer: { saved } for this write, or null if it was refused.
     return changeDrafts((current) => ({
       ...current,
@@ -331,11 +336,11 @@ export default function useEmailEditor(userId) {
     const key = kind === "compose" ? "compose" : `reply:${replyId}`;
     if (draftSession.attempts[key]) return;
     if (!setEmailSending(draftSession, kind, true)) return;
-    setSendFeedback((current) => ({ ...current, [kind]: null }));
+    setSendFeedback(feedbackFor(replyId));
     const attempt = { id: crypto.randomUUID(), status: "running", startedAt: new Date().toISOString(), snapshot, replyId };
     if (!updateEmailSendAttempt(draftSession, key, attempt)) {
       setEmailSending(draftSession, kind, false);
-      setSendFeedback(sendError(kind, replyId, "Send was not started because its recovery record could not be saved."));
+      setSendFeedback(feedbackFor(replyId, "Send was not started because its recovery record could not be saved.", true));
       return;
     }
     let accepted = false;
@@ -354,13 +359,13 @@ export default function useEmailEditor(userId) {
       // the guard instead of locking the composer behind reconciliation.
       if (response.status === 401 || response.status === 403) {
         updateEmailSendAttempt(draftSession, key, null, attempt.id);
-        setSendFeedback(sendError(kind, replyId, SEND_ERRORS[kind] + "Your session is not authorized to send email. Sign in again and retry."));
+        setSendFeedback(feedbackFor(replyId, SEND_ERRORS[kind] + "Your session is not authorized to send email. Sign in again and retry.", true));
         return;
       }
       const result = await response.json();
       if (result.status === "failed") {
         updateEmailSendAttempt(draftSession, key, null, attempt.id);
-        setSendFeedback(sendError(kind, replyId, SEND_ERRORS[kind] + (result.error || "The email was not accepted.")));
+        setSendFeedback(feedbackFor(replyId, SEND_ERRORS[kind] + (result.error || "The email was not accepted."), true));
         return;
       }
       if (!response.ok || !result.success || !result.messageId) throw new Error("Email outcome unknown");
@@ -371,14 +376,14 @@ export default function useEmailEditor(userId) {
       // banner must say so instead of labelling that newer text as sent.
       const submittedCurrent = await onSuccess(result.messageId);
       const sent = kind === "reply" ? "Reply sent." : "Email sent.";
-      setSendFeedback((current) => ({ ...current, [kind]: { messageId: replyId, message: submittedCurrent ? sent : `${sent} Your newer edits are still here.` } }));
+      setSendFeedback(feedbackFor(replyId, submittedCurrent ? sent : `${sent} Your newer edits are still here.`));
       if (draftSession.saved) updateEmailSendAttempt(draftSession, key, null, attempt.id);
     } catch {
       if (accepted) {
-        setSendFeedback(sendError(kind, replyId, "Gmail accepted the email. The inbox could not refresh; do not resend it."));
+        setSendFeedback(feedbackFor(replyId, "Gmail accepted the email. The inbox could not refresh; do not resend it.", true));
       } else {
         updateEmailSendAttempt(draftSession, key, { ...attempt, status: "outcome_unknown" }, attempt.id);
-        setSendFeedback(sendError(kind, replyId, UNCONFIRMED_SEND[kind]));
+        setSendFeedback(feedbackFor(replyId, UNCONFIRMED_SEND[kind], true));
       }
     } finally {
       setEmailSending(draftSession, kind, false);
@@ -458,11 +463,11 @@ export default function useEmailEditor(userId) {
     // the same time may go (it reuses that key). A changed one would get a new
     // key and could queue a second copy beside the first.
     if (prior && prior.request !== request) {
-      setSendFeedback((current) => ({ ...current, [kind]: { messageId: replyId, error: true, message: "An earlier schedule request for this email was not confirmed. Look under Scheduled and in the Gmail Sent folder, then tap I checked before you change it." } }));
+      setSendFeedback(feedbackFor(replyId, "An earlier schedule request for this email was not confirmed. Look under Scheduled and in the Gmail Sent folder, then tap I checked before you change it.", true));
       return;
     }
     setScheduling(kind);
-    setSendFeedback((current) => ({ ...current, [kind]: null }));
+    setSendFeedback(feedbackFor(replyId));
     const submit = async (clientKey) => {
       // Saved before the request: a reload while it is in flight still finds
       // the key. Cleared only on a definite answer.
@@ -480,7 +485,7 @@ export default function useEmailEditor(userId) {
       const { response, result } = await submit(prior?.clientKey || crypto.randomUUID());
       if (!response.ok) {
         if (keyLookedUp(result)) rememberUncertain(slot, null);
-        setSendFeedback((current) => ({ ...current, [kind]: { messageId: replyId, error: true, message: result.error || "The email was not scheduled. Your draft is still here." } }));
+        setSendFeedback(feedbackFor(replyId, result.error || "The email was not scheduled. Your draft is still here.", true));
         return;
       }
       const status = result.scheduled?.status;
@@ -490,17 +495,17 @@ export default function useEmailEditor(userId) {
       if (!["outcome_unknown", "cancelled"].includes(status) && !result.scheduled?.mayHaveSent) rememberUncertain(slot, null);
       const settled = SETTLED_MESSAGES[status];
       if (settled) {
-        setSendFeedback((current) => ({ ...current, [kind]: { messageId: replyId, error: true, message: settled } }));
+        setSendFeedback(feedbackFor(replyId, settled, true));
         return;
       }
       const message = queuedMessage(status, sendAt, clearQueued());
-      setSendFeedback((current) => ({ ...current, [kind]: { messageId: replyId, message } }));
+      setSendFeedback(feedbackFor(replyId, message));
     } catch (err) {
       if (err?.notStarted) {
-        setSendFeedback((current) => ({ ...current, [kind]: { messageId: replyId, error: true, message: "Scheduling did not start: this browser could not save its safety key. Your draft is still here." } }));
+        setSendFeedback(feedbackFor(replyId, "Scheduling did not start: this browser could not save its safety key. Your draft is still here.", true));
         return;
       }
-      setSendFeedback((current) => ({ ...current, [kind]: { messageId: replyId, error: true, message: "Scheduling was not confirmed. Look under Scheduled before you schedule or send it again." } }));
+      setSendFeedback(feedbackFor(replyId, "Scheduling was not confirmed. Look under Scheduled before you schedule or send it again.", true));
     } finally {
       setScheduling(null);
       await onScheduled?.();
@@ -571,9 +576,7 @@ export default function useEmailEditor(userId) {
       if (!draftSession.saved) return;
     }
     if (updateEmailSendAttempt(draftSession, key, null, attempt.id)) {
-      const kind = key === "compose" ? "compose" : "reply";
-      setSendFeedback(current => kind === "reply" && current.reply?.messageId !== attempt.replyId
-        ? current : { ...current, [kind]: null });
+      setSendFeedback(feedbackFor(attempt.replyId));
     }
   };
 
@@ -582,7 +585,7 @@ export default function useEmailEditor(userId) {
     const replyRevision = draftSession.replyRevisions[email.id] || 0;
     setDrafting(email.id);
     setDraftResult(null);
-    setSendFeedback((current) => ({ ...current, reply: null }));
+    setSendFeedback(feedbackFor(email.id));
     try {
       const r = await adminFetch(
         `/api/admin/email/message/${email.id}/ai-draft`,
@@ -598,7 +601,7 @@ export default function useEmailEditor(userId) {
         if (isSelected(email.id)) setDraftResult(d);
       }
     } catch {
-      setSendFeedback((current) => ({ ...current, reply: { messageId: email.id, error: true, message: "Could not create an AI draft. Your text is still here." } }));
+      setSendFeedback(feedbackFor(email.id, "Could not create an AI draft. Your text is still here.", true));
     }
     setDrafting(null);
   };

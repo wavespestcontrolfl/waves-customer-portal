@@ -67,6 +67,18 @@ function ScheduledWhileDisconnected({ scheduled, editor, mailbox }) {
   </div>;
 }
 
+function OtherReplyWarning({ replies, visibleId }) {
+  const hiddenError = Object.values(replies || {}).some((reply) => reply.error && reply.messageId !== visibleId);
+  if (!hiddenError) return null;
+  return <ActionFeedback error className="mb-4">A reply in another conversation needs attention. Open the original email to review it.</ActionFeedback>;
+}
+
+function InboxWithFeedback({ active, mailbox, editor }) {
+  const reply = editor.sendFeedback.replies?.[mailbox.selectedEmail?.id];
+  const sendFeedback = { ...editor.sendFeedback, reply };
+  return <EmailInbox active={active} mailbox={mailbox} editor={{ ...editor, sendFeedback }} />;
+}
+
 export default function EmailPage({ navigation, active }) {
   const { user } = useOutletContext();
   const editor = useEmailEditor(user.id);
@@ -100,6 +112,7 @@ export default function EmailPage({ navigation, active }) {
       secondaryActiveKey={tab} onSecondaryChange={setTab}
       secondaryAriaLabel="Email section" secondaryNavGridClassName={NAV_GRID[sections.length]} action={action} />
     {actionFeedback && <ActionFeedback error={actionFeedback.error} className="mb-4">{actionFeedback.message}</ActionFeedback>}
+    <OtherReplyWarning replies={editor.sendFeedback.replies} visibleId={connected && pane === "inbox" ? mailbox.selectedEmail?.id : null} />
     {editor.sendFeedback.compose && !editor.showCompose && <ActionFeedback error={editor.sendFeedback.compose.error} className="mb-4">{editor.sendFeedback.compose.message}</ActionFeedback>}
     {statusState.error ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6">
       <ActionFeedback error onRetry={mailbox.retryStatus}>Email connection status is unavailable.</ActionFeedback>
@@ -116,7 +129,7 @@ export default function EmailPage({ navigation, active }) {
         {{
           blocked: () => <BlockedSenders mailbox={mailbox} />,
           scheduled: () => <ScheduledEmails scheduled={scheduled} editor={editor} mailbox={mailbox} />,
-          inbox: () => <EmailInbox active={active} mailbox={mailbox} editor={mailEditor} />,
+          inbox: () => <InboxWithFeedback active={active} mailbox={mailbox} editor={mailEditor} />,
         }[pane]()}
       </>}
     <EmailComposer active={active && connected} editor={mailEditor} onSent={mailbox.loadStats} />
