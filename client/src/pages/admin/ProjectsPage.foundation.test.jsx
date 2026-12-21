@@ -80,7 +80,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("Reports Tier 2 token pass", () => {
   it("renders the preserved deep-linked workspace with a readable list row", async () => {
     mount();
-    expect(await screen.findByRole("heading", { name: "State Forms", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Forms", level: 1 })).toBeInTheDocument();
     expect(await screen.findByRole("heading", { name: "Synthetic customer", level: 2 })).toBeInTheDocument();
     expect(screen.getByText("Synthetic report created.")).toBeInTheDocument();
     const projectRow = screen.getByRole("button", { name: /Synthetic customer/ });

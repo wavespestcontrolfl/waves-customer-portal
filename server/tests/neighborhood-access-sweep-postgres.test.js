@@ -86,9 +86,19 @@ postgres('neighborhood gate-code filing sweep', () => {
     expect(await accessRows(n)).toEqual([{ access_type: 'keypad', code: '#1111', instructions: null, status: 'active', source: 'profile' }]);
     expect(mockRaise).not.toHaveBeenCalled();
     const ledger = await trx('neighborhood_access_filings').where({ customer_id: customerId }).first();
-    expect(ledger).toMatchObject({ neighborhood_id: n, outcome: 'filed' });
+    // The saved code never reaches the ledger in plain text. A random UUID or the hash can hold "1111"
+    // by chance, so uuid columns must be real UUIDs, value_hash a sha256 hex, and every other column,
+    // today's or a later one, must not hold the code.
+    const { rows: columns } = await trx.raw(`SELECT column_name, data_type FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = 'neighborhood_access_filings'`);
+    const uuidColumns = columns.filter((c) => c.data_type === 'uuid').map((c) => c.column_name);
+    expect(uuidColumns).toEqual(expect.arrayContaining(['customer_id', 'neighborhood_id']));
+    const plain = Object.entries(ledger).filter(([name]) => !uuidColumns.includes(name) && name !== 'value_hash');
+    expect(JSON.stringify(plain)).not.toContain('1111');
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    expect(uuidColumns.map((name) => ledger[name])).toEqual(uuidColumns.map(() => expect.stringMatching(uuid)));
     expect(ledger.value_hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(JSON.stringify(ledger)).not.toContain('1111');
+    expect(ledger).toMatchObject({ neighborhood_id: n, outcome: 'filed' });
     expect((await sweepSavedGateCodes()).customers).toBe(0);
   });
 

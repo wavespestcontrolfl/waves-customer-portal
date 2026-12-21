@@ -8,9 +8,8 @@ import ReportViewPage from './ReportViewPage';
 import { appliedRepeatsResult, withoutRepeatedAppliedCard } from '../components/report/lawnV2/lawnLayoutRules';
 import mixedBase from './__fixtures__/lawn-layout/mixed-base.json';
 
-// GATE_LAWN_REPORT_STAGE1_FIXES, the two web changes on the real page: (4) the "What we applied today" card that repeats
-// Today's result is left out, (5) the hero leaves out the customer's email and phone. The payload is a saved synthetic lawn
-// report (scripts/generate-lawn-report-layout-fixtures.js); the server adds `lawnStage1Fixes` only while the gate is live.
+// GATE_LAWN_REPORT_STAGE1_FIXES: drops the repeated "What we applied today" card on the lawn web report.
+// Owner ruling 2026-12-20: lawn web report headers keep customer email and phone (matching pest/WDO reports).
 
 const clone = (value) => structuredClone(value);
 const RESULT = 'Today we applied LESCO Dimension 0.21% 18-0-10 and Gravex 20 EW.';
@@ -115,15 +114,14 @@ describe('the lawn layout page', () => {
     expect(appliedLabels(container)).toHaveLength(0);
   });
 
-  it('gate on: the hero keeps the name and the service address and leaves out the email and phone', async () => {
+  it('gate on: the hero keeps customer name, email, phone, and service address (owner ruling 2026-12-20)', async () => {
     const { container } = renderReport(withStage1(mixedBase));
     await waitForReport();
     const hero = heroOf(container);
     expect(hero).toHaveTextContent('Test Customer');
     expect(hero).toHaveTextContent('456 Test Ave W, Testville, FL 34000');
-    expect(hero).not.toHaveTextContent(EMAIL);
-    expect(hero).not.toHaveTextContent(PHONE);
-    expect(container.textContent).not.toContain(EMAIL);
+    expect(hero).toHaveTextContent(EMAIL);
+    expect(hero).toHaveTextContent(PHONE);
   });
 
   it('gate on: the applied card that repeats Today\'s result is gone; the hero result and the Visit Summary stay', async () => {
@@ -150,12 +148,12 @@ describe('the standard page (no layout key)', () => {
     expect(appliedLabels(container)).toHaveLength(1);
   });
 
-  it('gate on: the repeated applied card is gone and the contact block drops the email and phone', async () => {
+  it('gate on: the repeated applied card is gone and the contact block keeps email and phone', async () => {
     const { container } = renderReport(withStage1(mixedBase, { layout: false }));
     await waitForReport();
     expect(appliedLabels(container)).toHaveLength(0);
     expect(heroOf(container)).toHaveTextContent('Test Customer');
-    expect(heroOf(container)).not.toHaveTextContent(EMAIL);
-    expect(heroOf(container)).not.toHaveTextContent(PHONE);
+    expect(heroOf(container)).toHaveTextContent(EMAIL);
+    expect(heroOf(container)).toHaveTextContent(PHONE);
   });
 });

@@ -1152,7 +1152,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
   }, []);
   const ownId = useId();
   const field = (
-    <Input id={ownId} className="tech-visit-control" value={customTip} maxLength={CUSTOM_TIP_MAX_CHARS} onChange={(e) => onCustom(e.target.value)} placeholder="Goes on the report as a note from you" />
+    <Input id={ownId} data-own-mic={mic ? "true" : undefined} className="tech-visit-control" value={customTip} maxLength={CUSTOM_TIP_MAX_CHARS} onChange={(e) => onCustom(e.target.value)} placeholder="Goes on the report as a note from you" />
   );
   return (
     <>

@@ -179,8 +179,8 @@ export default function DashboardPageV2() {
       {sectionVisible("growth") && (
         <GrowthSection
           data={data}
-          loadError={errors.data}
           pending={pending}
+          errors={errors}
           onRetry={retryFeed}
           compare={compare}
           salesCapture={salesCapture}
@@ -195,14 +195,8 @@ export default function DashboardPageV2() {
           channelRoi={channelRoi}
           attributionLoading={attributionLoading}
           attributionError={attributionError}
-          leadFunnelLoading={pending.leadFunnel}
-          leadFunnelError={errors.leadFunnel}
-          channelRoiLoading={pending.channelRoi}
-          channelRoiError={errors.channelRoi}
           serviceLines={serviceLines}
-          serviceLinesError={errors.serviceLines}
           onDrillSource={drillToSource}
-          isMobile={isMobile}
           {...kpiStripProps}
         />
       )}

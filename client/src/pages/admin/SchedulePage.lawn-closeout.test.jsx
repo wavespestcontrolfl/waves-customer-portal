@@ -49,7 +49,6 @@ beforeEach(async () => {
   localStorage.setItem('waves_admin_token', 'test-token');
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
   window.history.replaceState({}, '', '/?completionImprovements=1');
-  vi.stubGlobal('alert', vi.fn());
   delayPlan = false;
   mixAmount = 15;
   planResolvers = [];
@@ -280,7 +279,7 @@ it.each([
   mount();
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
   fireEvent.click(await screen.findByRole('button', { name: /complete & send recap/i }));
-  expect(alert).toHaveBeenCalledWith(expect.stringContaining(message));
+  expect(screen.getByRole('dialog', { name: 'Confirmation' }).textContent).toContain(message);
   expect(submit).not.toHaveBeenCalled();
 });
 
@@ -298,7 +297,7 @@ it('does not count retired lawn actions that the submitted report removes', asyn
   fireEvent.click(await screen.findByRole('button', { name: /complete & send recap/i }));
 
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
-  expect(alert.mock.calls.flat().join(' ')).not.toContain('Shorten these before submitting');
+  expect(screen.queryByText(/Shorten these before submitting/)).toBeNull();
   expect(submit.mock.calls[0][1]).toMatchObject({
     protocolActionsCompleted: [], technicianNotes: activeMarker,
   });
@@ -320,7 +319,7 @@ it('does not validate a long retired specialty marker that is excluded from the 
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
 
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
-  expect(alert.mock.calls.flat().join(' ')).not.toContain('Shorten these before submitting');
+  expect(screen.queryByText(/Shorten these before submitting/)).toBeNull();
   expect(submit.mock.calls[0][1]).toMatchObject({
     protocolActionsCompleted: [], technicianNotes: '',
   });
@@ -432,7 +431,8 @@ it.each([false, true])('requires visit facts beyond a typed treatment target: co
   fireEvent.change((await screen.findAllByPlaceholderText('Synthetic target'))[0], { target: { value: 'Ants' } });
   const generate = () => screen.getAllByRole('button', { name: /generate ai/i });
   fireEvent.click(generate()[0]);
-  expect(alert).toHaveBeenCalledOnce();
+  expect(screen.getAllByRole('dialog', { name: 'Confirmation' })).toHaveLength(1);
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'OK' })); });
   expect(fetch.mock.calls.some(([url]) => url.includes('generate-report'))).toBe(false);
   fireEvent.change(screen.getAllByPlaceholderText('Synthetic work')[0], { target: { value: 'Inspected the kitchen.' } });
   fireEvent.click(generate()[0]);
