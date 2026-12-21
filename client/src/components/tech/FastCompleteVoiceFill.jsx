@@ -14,7 +14,8 @@ import { captureTelemetryOption } from '../../hooks/serverDictation';
 import useVoiceFill from '../../hooks/useVoiceFill';
 import { lawnRowWatch, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
 import { Button, Textarea } from '../ui';
-import { MicGlyph, RecordingStatusPill, StartingStatusPill } from './DictationButton';
+import { MicGlyph } from './DictationButton';
+import DictationTalkBar, { talkBarPhase } from './DictationTalkBar';
 import NoteDictationAssist, { joinNoteText } from './NoteDictationAssist';
 import { dropMoneyChange, mergeMoneyWarnings, mergeSuggestions, replaceSuggestionWord } from '../admin/SmsDictationAssist';
 import '../../styles/tech-workflow.css';
@@ -524,16 +525,11 @@ export function NoteProductsFill({ voice, note, locked, busy }) {
   );
 }
 
-function micLabel({ starting, listening, uploading, filling }) {
-  if (filling || uploading) return 'Filling from your words…';
-  if (starting && !listening) return 'Starting microphone…';
-  return listening ? 'Tap when you are done' : 'Tell me what you did';
-}
-
 // The mic always records and sends the clip to our own transcriber (owner ruling
 // 2026-10-03): never the browser's speech recognition. Nothing is kept here.
 function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
-  const { listening, recording, supported, toggle, cancel, abandon, starting, uploading, audioLevel, elapsedSeconds } = useSpeechDictation(null, { clipHandler: onClip });
+  const finishRef = useRef(null);
+  const { listening, recording, supported, toggle, cancel, abandon, starting, uploading, audioLevel, elapsedSeconds } = useSpeechDictation(null, { clipHandler: onClip, micRef: finishRef });
   // A clip still being recorded or sent would miss the save.
   const pending = starting || listening || uploading;
   useEffect(() => {
@@ -541,8 +537,8 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
     return () => onPendingChange?.(false);
   }, [pending, onPendingChange]);
 
-  const canCancel = Boolean(recording && typeof abandon === 'function');
   const isStarting = Boolean(starting && !recording);
+  const canCancel = Boolean((recording || listening) && typeof abandon === 'function');
   useEffect(() => {
     if (!canCancel && !isStarting) return undefined;
     const onKeyDown = (event) => {
@@ -556,35 +552,32 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [canCancel, isStarting, cancel, abandon]);
 
-  const label = micLabel({ starting: isStarting, listening, uploading, filling });
+  const phase = talkBarPhase({ starting: isStarting, recording: listening, uploading, busy: filling });
   return (
     <section className="tech-visit-choice-section">
-      {supported && (
+      {supported && phase ? (
+        <DictationTalkBar
+          phase={phase}
+          size="default"
+          elapsedSeconds={elapsedSeconds}
+          audioLevel={audioLevel}
+          onCancel={isStarting ? cancel : abandon}
+          onFinish={toggle}
+          finishRef={finishRef}
+        />
+      ) : supported ? (
         <Button
           type="button"
           variant="primary"
           className="tech-visit-action tech-visit-wide tech-voice-mic"
           onClick={toggle}
-          disabled={locked || filling || uploading}
-          aria-pressed={listening}
-          aria-busy={isStarting || filling || uploading || undefined}
+          disabled={locked}
+          aria-pressed={false}
         >
           <MicGlyph size={24} />
-          {label}
+          Tell me what you did
         </Button>
-      )}
-      {isStarting && (
-        <div className="mt-2 flex items-center gap-2">
-          <StartingStatusPill onCancel={cancel} />
-          <span className="tech-visit-muted">Starting microphone… tap × or Esc to cancel</span>
-        </div>
-      )}
-      {canCancel && (
-        <div className="mt-2 flex items-center gap-2">
-          <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} />
-          <span className="tech-visit-muted">Recording… tap button when done or × to cancel</span>
-        </div>
-      )}
+      ) : null}
       {error && <p className="tech-visit-muted tech-visit-status--warn" role="status">{error}</p>}
     </section>
   );
