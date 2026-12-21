@@ -24,22 +24,18 @@
  */
 
 const { formatInches, _private: { formatWhen, WEEKDAYS } } = require('./lawn-watering-instruction');
-const { afterVisitMorningWindowKind } = require('../lawn-watering-time-line');
 const { etDateString, etParts, parseETDateTime, addETDays } = require('../../utils/datetime-et');
 const { countSegments } = require('../messaging/segment-counter');
+const { lawnKeepOffLines } = require('../pet-keep-off');
 
 const DRY_LABEL = 'today’s treatment has dried';
 const NONE_TEXT = 'No change. Keep your usual schedule.';
 const ANY_DAY = 'even on an off day';
 const COUNTS = 'Rain and regular watering count.';
-const EARLY_MORNING_PHRASE = 'morning between 12:01 and 4 AM';
-const EARLY_MORNING_START = '00:01';
-const EARLY_MORNING_END = '04:00';
-const SIX_AM_PHRASE = 'morning at 6 AM';
-const SIX_AM_START = '06:00';
-// Four-hour morning run floor (06:00-10:00), symmetric with the 4-hour 00:01-04:00 order window
-// and matching SWFWMD's permanent 10 AM morning cutoff so multi-zone runs finish inside verified hours.
-const MIN_SIX_AM_RUN_MINUTES = 240;
+// Owner 2026-12-20: always recommend starting between 4 and 6 AM regardless of drought rules.
+const MORNING_PHRASE = 'morning between 4 and 6 AM';
+const MORNING_START = '04:00';
+const MORNING_END = '06:00';
 const MAX_WEEKDAY_OFFSET = 6;
 
 const ascii = (text) => text.replace(/’/g, "'").replace(/½/g, '1/2').replace(/¼/g, '1/4').replace(/¾/g, '3/4');
@@ -98,7 +94,7 @@ function laterSentence(instruction) {
  * @param {object} instruction  frozen buildWateringInstruction result
  * @param {object} [opts]
  * @param {string|null} [opts.morningWindow]  phrase from morningWindowPhrase (e.g.
- *   'Sat morning between 12:01 and 4 AM' or 'Sat morning at 6 AM'): replaces
+ *   'Sat morning between 4 and 6 AM'): replaces
  *   "by <deadline>" on the plain run clause. Default null = deadline wording, byte for byte.
  * @returns {string|null}       the steps for the text, or null (send the full lines)
  */
@@ -146,57 +142,45 @@ function prescribedCycleMinutes(instruction) {
   return Math.max(measured, spray + rotor);
 }
 
-function hhmmAfterSixAm(minutes) {
-  const total = 6 * 60 + Math.ceil(minutes);
-  if (!Number.isFinite(total) || total >= 24 * 60) return null;
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-}
-
 /**
- * The morning window the short text may name (owner 2026-12-03, GATE_LAWN_WATERING_TEXT_HOURS):
- * walks up to 5 ET calendar days after the completion day (6+ days out is ambiguous as a bare
- * weekday and keeps the deadline wording) to find the first lawful morning window that starts
- * at or after `max(holdUntil || completedAt, nowMs)`, fits the prescribed cycle duration, and
- * finishes by `waterInBy`.
- *   - Under a policy that allows 06:00 through max(10:00, 06:00 + prescribed cycle) (or explicit
- *     noHourRestriction): `<Day> morning at 6 AM`.
- *   - Under a water-shortage order allowing 12:01-4:00 AM (e.g. SWFWMD Modified Phase III) whose
- *     elapsed span fits the prescribed cycle: `<Day> morning between 12:01 and 4 AM`.
- *   - Never recommends evening (8 PM - midnight) watering; same-day deadlines, zero-day policies,
- *     cycles that overrun the verified window, or unknown/expired policies return null so the text
- *     keeps its "by <deadline>" wording.
- * Pure: `policyAt(instant)` returns the restriction policy in force at the candidate window start.
+ * The morning window the short text may name (owner 2026-12-20, superseding
+ * 2026-12-03 rule-gated hours): walks up to 5 ET calendar days after the
+ * completion day (6+ days out is ambiguous as a bare weekday and keeps the
+ * deadline wording) to find the first 4-6 AM morning start window where:
+ *   - 04:00 starts at or after `max(holdUntil || completedAt, nowMs, minStartMs)`
+ *   - 06:00 finishes by `waterInBy`
+ *   - `04:00 + prescribed cycle` finishes by `waterInBy` (so multi-zone rotor
+ *     cycles starting at 4 AM fit before the product deadline without being
+ *     falsely rejected by the 2-hour start window).
+ * Always recommends `<Day> morning between 4 and 6 AM` regardless of county
+ * drought rules; never recommends evening watering; same-day deadlines with no
+ * qualifying morning return null so the text keeps its "by <deadline>" wording.
  * @returns {string|null}
  */
-function morningWindowPhrase(instruction, policyAt, opts) {
-  if (!instruction || typeof policyAt !== 'function') return null;
+function effectiveWindowFloor(instruction, opts) {
   const baseFloor = Date.parse(instruction.holdUntil || instruction.completedAt);
+  if (!Number.isFinite(baseFloor)) return NaN;
+  let floor = baseFloor;
+  if (opts && Number.isFinite(opts.nowMs)) floor = Math.max(floor, opts.nowMs);
+  if (opts && Number.isFinite(opts.minStartMs)) floor = Math.max(floor, opts.minStartMs);
+  return floor;
+}
+
+function morningWindowPhrase(instruction, opts = {}) {
+  if (!instruction || typeof instruction !== 'object') return null;
+  const floor = effectiveWindowFloor(instruction, opts);
   const completed = Date.parse(instruction.completedAt);
   const deadline = Date.parse(instruction.waterInBy);
-  if (![baseFloor, completed, deadline].every(Number.isFinite)) return null;
-  const nowMs = opts && opts.nowMs;
-  const minStartMs = opts && opts.minStartMs;
-  let floor = Number.isFinite(nowMs) ? Math.max(baseFloor, nowMs) : baseFloor;
-  if (Number.isFinite(minStartMs)) floor = Math.max(floor, minStartMs);
-  if (floor > deadline) return null;
-  const cycleMinutes = prescribedCycleMinutes(instruction);
-  const sixAmMinutes = Math.max(MIN_SIX_AM_RUN_MINUTES, cycleMinutes);
-  const sixAmMinEnd = hhmmAfterSixAm(sixAmMinutes);
+  if (![floor, completed, deadline].every(Number.isFinite) || floor > deadline) return null;
+  const cycleMs = prescribedCycleMinutes(instruction) * 60000;
   const completedDate = new Date(completed);
   for (let offset = 0; offset < MAX_WEEKDAY_OFFSET; offset += 1) {
     const day = etDateString(addETDays(completedDate, offset));
-    const earlyStart = parseETDateTime(`${day}T${EARLY_MORNING_START}`);
-    if (earlyStart.getTime() > deadline) return null;
-    const earlyEnd = parseETDateTime(`${day}T${EARLY_MORNING_END}`);
-    if (earlyStart.getTime() >= floor && earlyEnd.getTime() <= deadline
-      && cycleMinutes * 60000 <= (earlyEnd.getTime() - earlyStart.getTime())
-      && afterVisitMorningWindowKind(policyAt(earlyStart), { minEnd: sixAmMinEnd }) === 'early_morning_order') {
-      return `${WEEKDAYS[etParts(earlyStart).dayOfWeek]} ${EARLY_MORNING_PHRASE}`;
-    }
-    const sixStart = parseETDateTime(`${day}T${SIX_AM_START}`);
-    if (sixAmMinEnd && sixStart.getTime() >= floor && sixStart.getTime() + sixAmMinutes * 60000 <= deadline
-      && afterVisitMorningWindowKind(policyAt(sixStart), { minEnd: sixAmMinEnd }) === 'morning_6am') {
-      return `${WEEKDAYS[etParts(sixStart).dayOfWeek]} ${SIX_AM_PHRASE}`;
+    const start = parseETDateTime(`${day}T${MORNING_START}`);
+    if (start.getTime() > deadline) return null;
+    const windowEnd = parseETDateTime(`${day}T${MORNING_END}`);
+    if (start.getTime() >= floor && windowEnd.getTime() <= deadline && start.getTime() + cycleMs <= deadline) {
+      return `${WEEKDAYS[etParts(start).dayOfWeek]} ${MORNING_PHRASE}`;
     }
   }
   return null;
@@ -237,14 +221,10 @@ function cleanTechFirstName(raw) {
   return GSM7_FIRST_NAME_RE.test(first) ? first : null;
 }
 
-function keepOffLineFor(reentryRule) {
-  return (typeof reentryRule === 'string' && KEEP_OFF_LINES[reentryRule]) || null;
-}
-
 function humanWhenPhrase(morningWindow, byLabel, includeOffDay) {
-  if (morningWindow && morningWindow.endsWith(` ${EARLY_MORNING_PHRASE}`)) {
-    const day = morningWindow.slice(0, -(EARLY_MORNING_PHRASE.length + 1));
-    return includeOffDay ? `${day} morning (12:01-4 AM, ok on an off day)` : `${day} morning (12:01-4 AM)`;
+  if (morningWindow && morningWindow.endsWith(` ${MORNING_PHRASE}`)) {
+    const day = morningWindow.slice(0, -(MORNING_PHRASE.length + 1));
+    return includeOffDay ? `${day} morning (start 4-6 AM, ok on an off day)` : `${day} morning (start 4-6 AM)`;
   }
   if (morningWindow) {
     return includeOffDay ? `${morningWindow} (ok on an off day)` : morningWindow;
@@ -350,32 +330,36 @@ function assembleHumanBody(instruction, opts) {
 }
 
 const TRIM_PASSES = Object.freeze([
-  { shortLead: false, includeOffDay: true, includeRain: true, preferInches: false },
-  { shortLead: false, includeOffDay: false, includeRain: true, preferInches: false },
-  { shortLead: true, includeOffDay: false, includeRain: true, preferInches: false },
-  { shortLead: true, includeOffDay: false, includeRain: false, preferInches: false },
-  { shortLead: true, includeOffDay: false, includeRain: false, preferInches: true },
+  { keepOffTier: 'primary', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false },
+  { keepOffTier: 'countFallback', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false },
+  { keepOffTier: 'countFallback', shortLead: false, includeOffDay: false, includeRain: true, preferInches: false },
+  { keepOffTier: 'countFallback', shortLead: true, includeOffDay: false, includeRain: true, preferInches: false },
+  { keepOffTier: 'generic', shortLead: true, includeOffDay: false, includeRain: false, preferInches: false },
+  { keepOffTier: 'generic', shortLead: true, includeOffDay: false, includeRain: false, preferInches: true },
 ]);
 
 /**
- * Natural, deterministic tech-voice lawn watering text (GATE_LAWN_WATERING_TEXT_VOICE, owner 2026-12-04).
+ * Natural, deterministic tech-voice lawn watering text (GATE_LAWN_WATERING_TEXT_VOICE, owner 2026-12-04;
+ * personalized pets + 4-6 AM morning window, owner 2026-12-20).
  * Pure: no db, no clock, no gate. Always GSM-7 ASCII within `maxSegments` (default 2), using safety-preserving
  * priority trimming (never drops hold or keep-off; returns null for unknown shapes or anything still over budget).
  * @returns {string|null}
  */
-function humanWateringText(instruction, {
-  morningWindow = null,
-  techFirstName = null,
-  reentryRule = null,
-  forecastLine = null,
-  maxSegments = 2,
-} = {}) {
+function humanWateringText(instruction, opts = {}) {
   if (!instruction || typeof instruction !== 'object') return null;
   if (!['none', 'hold', 'water_in', 'hold_then_water_in'].includes(instruction.state)) return null;
-  const tech = cleanTechFirstName(techFirstName);
-  const keepOff = keepOffLineFor(reentryRule);
+  const tech = cleanTechFirstName(opts.techFirstName);
+  const keepOffVariants = lawnKeepOffLines(opts.reentryRule, opts.petProfile);
+  const maxSegments = opts.maxSegments ?? 2;
   for (const pass of TRIM_PASSES) {
-    const body = assembleHumanBody(instruction, { ...pass, morningWindow, forecastLine, tech, keepOff });
+    const keepOff = keepOffVariants ? keepOffVariants[pass.keepOffTier] : null;
+    const body = assembleHumanBody(instruction, {
+      ...pass,
+      morningWindow: opts.morningWindow,
+      forecastLine: opts.forecastLine,
+      tech,
+      keepOff,
+    });
     if (!body) continue;
     const { encoding, segmentCount } = countSegments(body);
     if (encoding === 'GSM_7' && segmentCount <= maxSegments) return body;

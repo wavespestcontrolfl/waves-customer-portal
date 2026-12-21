@@ -22,6 +22,7 @@ const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../../constants/business');
 const { legacyTemplateFallbackAllowed } = require('../email-fallback-gate');
 const { isFirstServiceVisit } = require('../customer-visit-history');
 const { stampedLine2Sql } = require('../stamped-address');
+const { personalizePetAdvisory, loadHomePetProfile } = require('../pet-keep-off');
 
 const SERVICE_REPORT_FROM_EMAIL = 'contact@wavespestcontrol.com';
 const SERVICE_REPORT_FROM_NAME = 'Waves Pest Control';
@@ -77,13 +78,70 @@ function propertyAddressLine(data = {}) {
   return String(data?.serviceAddress || data?.cityState || '').trim();
 }
 
+const TECH_CONFIRMS_TAIL_RE = /\s*(?:—|--|-)\s*your technician confirms timing\.?$/i;
+
+function reentryScope(reentry) {
+  if (reentry?.condition) return 'outside';
+  const keys = new Set((Array.isArray(reentry?.targets) ? reentry.targets : []).map((t) => t && t.key));
+  if (keys.has('interior') && keys.has('exterior')) return 'both';
+  return keys.has('interior') ? 'inside' : 'outside';
+}
+
 // Each re-entry fact appears once. dynamicContext.reentry.customerSummary
-// already states every pending "<Area> ready at <time>" (or "Treated areas
-// are ready for normal use."), so the per-target lines and advisory minutes
-// are only the fallback when there is no summary — listing both printed
-// "Exterior ready at 3:15 PM. Exterior ready at 3:15 PM" (16 of 20 sends).
+// already states every pending "<Area> ready at <time>" (or the lawn condition).
+// On frozen lawn conditions, drop the trailing "— your technician confirms timing."
+// hedge (owner 2026-12-04 & 2026-12-20).
 function reentryCustomerSummary(dynamicContext = {}) {
-  return String(dynamicContext.reentry?.customerSummary || '').trim();
+  const reentry = dynamicContext?.reentry;
+  const summary = String(reentry?.customerSummary || '').trim();
+  if (reentry?.condition && TECH_CONFIRMS_TAIL_RE.test(summary)) {
+    return summary.replace(TECH_CONFIRMS_TAIL_RE, '.');
+  }
+  return summary;
+}
+
+function emailPetAdvisoryLine(dynamicContext = {}, petProfile = null) {
+  const reentry = dynamicContext?.reentry;
+  const rawPets = String(reentry?.petAdvisory || '').trim();
+  if (!rawPets) return '';
+  return personalizePetAdvisory(rawPets, petProfile, { scope: reentryScope(reentry) });
+}
+
+function appendPetAdvisory(parts, petLine) {
+  if (!petLine) return parts;
+  const joined = parts.join(' ').toLowerCase();
+  return joined.includes(petLine.toLowerCase()) ? parts : [...parts, petLine];
+}
+
+function fallbackReentryEntries(exteriorReadyAt, interiorReadyAt, advisory = {}) {
+  const extMin = !exteriorReadyAt ? minutes(advisory.exterior_reentry_min) : null;
+  const intMin = !interiorReadyAt ? minutes(advisory.interior_reentry_min) : null;
+  return [
+    exteriorReadyAt
+      ? { label: 'Exterior ready at', value: exteriorReadyAt, plain: `Exterior ready at ${exteriorReadyAt}` }
+      : (extMin ? { label: 'Exterior re-entry', value: extMin, plain: `Exterior re-entry: ${extMin}` } : null),
+    interiorReadyAt
+      ? { label: 'Interior ready at', value: interiorReadyAt, plain: `Interior ready at ${interiorReadyAt}` }
+      : (intMin ? { label: 'Interior re-entry', value: intMin, plain: `Interior re-entry: ${intMin}` } : null),
+  ].filter(Boolean);
+}
+
+async function loadReportEmailPetProfile(service, data) {
+  if (!data?.dynamicContext?.reentry?.petAdvisory || !service?.customer_id) return null;
+  return loadHomePetProfile(db, {
+    customerId: service.customer_id,
+    scheduledServiceId: service.scheduled_service_id || null,
+    visit: {
+      service_address_line1: service.service_address_line1,
+      service_address_line2: service.service_address_line2,
+      service_address_city: service.service_address_city,
+      service_address_zip: service.service_address_zip,
+      address_line1: service.home_address_line1 ?? service.address_line1,
+      address_line2: service.home_address_line2 ?? service.address_line2,
+      city: service.home_city ?? service.city,
+      zip: service.home_zip ?? service.zip,
+    },
+  });
 }
 
 function hasActionRequiredFinding(findings = []) {
@@ -115,7 +173,7 @@ function visitDoneLine({ technicianName, serviceLabel, serviceDate, visitOutcome
   return `${who} ${verb} ${what}${when}.`;
 }
 
-function serviceReportTemplatePayload({ recipient, data, reportUrl, serviceLabel, pdf, inspectionCreditNote = '', firstReport = false }) {
+function serviceReportTemplatePayload({ recipient, data, reportUrl, serviceLabel, pdf, inspectionCreditNote = '', firstReport = false, petProfile }) {
   const findings = customerActionFindings(Array.isArray(data?.findings) ? data.findings : []);
   const applications = Array.isArray(data?.applications) ? data.applications : [];
   const dynamicContext = data?.dynamicContext || {};
@@ -123,14 +181,11 @@ function serviceReportTemplatePayload({ recipient, data, reportUrl, serviceLabel
   const exteriorReadyAt = readyAt(dynamicContext, 'exterior');
   const interiorReadyAt = readyAt(dynamicContext, 'interior');
   const reentrySummary = reentryCustomerSummary(dynamicContext);
-  const reentryParts = reentrySummary
+  const petLine = emailPetAdvisoryLine(dynamicContext, petProfile);
+  const baseReentryParts = reentrySummary
     ? [reentrySummary]
-    : [
-      exteriorReadyAt ? `Exterior ready at ${exteriorReadyAt}` : null,
-      interiorReadyAt ? `Interior ready at ${interiorReadyAt}` : null,
-      !exteriorReadyAt && minutes(advisory.exterior_reentry_min) ? `Exterior re-entry: ${minutes(advisory.exterior_reentry_min)}` : null,
-      !interiorReadyAt && minutes(advisory.interior_reentry_min) ? `Interior re-entry: ${minutes(advisory.interior_reentry_min)}` : null,
-    ].filter(Boolean);
+    : fallbackReentryEntries(exteriorReadyAt, interiorReadyAt, advisory).map((entry) => entry.plain);
+  const reentryParts = appendPetAdvisory(baseReentryParts, petLine);
   const serviceDate = data?.serviceDate ? formatDate(data.serviceDate) : '';
   const technicianName = data?.technicianName || '';
   const pressureMetric = (data?.metrics || []).find((metric) => /pressure/i.test(metric.label || ''));
@@ -388,7 +443,7 @@ function legacyRecipientData(data, recipient, pdfUrl) {
   return next;
 }
 
-function buildServiceReportV1Email({ data, reportUrl, pdfAttached = false, inspectionCreditNote = '' } = {}) {
+function buildServiceReportV1Email({ data, reportUrl, pdfAttached = false, inspectionCreditNote = '', petProfile } = {}) {
   const serviceLine = serviceDisplayName(data);
   const serviceDate = formatDate(data?.serviceDate);
   const first = reportGreetingFirstToken(data) || 'there';
@@ -411,7 +466,9 @@ function buildServiceReportV1Email({ data, reportUrl, pdfAttached = false, inspe
     ? `<p style="margin:16px 0 6px 0;"><strong>Top findings</strong></p><ul style="margin:0 0 0 18px;padding:0;">${topFindings.map((finding) => `<li>${escapeHtml(finding.title || 'Finding documented')}</li>`).join('')}</ul>`
     : '<p style="margin:16px 0 0 0;">No action-required findings were documented during this visit.</p>';
 
-  const reentrySummary = reentryCustomerSummary(dynamicContext);
+  const rawReentrySummary = reentryCustomerSummary(dynamicContext);
+  const petLine = emailPetAdvisoryLine(dynamicContext, petProfile);
+  const reentrySummary = rawReentrySummary ? appendPetAdvisory([rawReentrySummary], petLine).join(' ') : '';
   const heroSummary = hasActionRequiredFinding(findings)
     ? 'One recommendation needs attention to help reduce recurring activity.'
     : dynamicContext.pressureTrend?.direction === 'down'
@@ -434,12 +491,10 @@ function buildServiceReportV1Email({ data, reportUrl, pdfAttached = false, inspe
   const heroShowsReentry = !hasActionRequiredFinding(findings)
     && dynamicContext.pressureTrend?.direction !== 'down'
     && Boolean(reentrySummary);
+  const fallbackEntries = reentrySummary ? [] : fallbackReentryEntries(exteriorReadyAt, interiorReadyAt, advisory);
   const reentryRows = reentrySummary
     ? (heroShowsReentry ? [] : [['Ready to re-enter', escapeHtml(reentrySummary), true]])
-    : [
-      exteriorReadyAt ? ['Exterior ready at', escapeHtml(exteriorReadyAt), true] : (minutes(advisory.exterior_reentry_min) ? ['Exterior re-entry', escapeHtml(minutes(advisory.exterior_reentry_min)), true] : null),
-      interiorReadyAt ? ['Interior ready at', escapeHtml(interiorReadyAt), true] : (minutes(advisory.interior_reentry_min) ? ['Interior re-entry', escapeHtml(minutes(advisory.interior_reentry_min)), true] : null),
-    ];
+    : [...fallbackEntries.map((e) => [e.label, escapeHtml(e.value), true]), petLine ? ['Pets & people', escapeHtml(petLine), true] : null];
 
   const lines = [
     ['Service', escapeHtml(serviceLine)],
@@ -480,10 +535,7 @@ function buildServiceReportV1Email({ data, reportUrl, pdfAttached = false, inspe
     '',
     ...(reentrySummary
       ? [reentrySummary]
-      : [
-        exteriorReadyAt ? `Exterior ready at: ${exteriorReadyAt}` : (minutes(advisory.exterior_reentry_min) ? `Exterior re-entry: ${minutes(advisory.exterior_reentry_min)}` : null),
-        interiorReadyAt ? `Interior ready at: ${interiorReadyAt}` : (minutes(advisory.interior_reentry_min) ? `Interior re-entry: ${minutes(advisory.interior_reentry_min)}` : null),
-      ]),
+      : [...fallbackEntries.map((entry) => `${entry.label}: ${entry.value}`), petLine || null]),
     dynamicContext.pressureTrend?.customerSummary || null,
     pressureValue ? `Pressure index: ${pressureValue}` : null,
     inspectionCreditNote || null,
@@ -558,6 +610,14 @@ async function loadServiceRecord(recordId) {
       db.raw('COALESCE(ss.service_address_city, customers.city) as city'),
       db.raw('COALESCE(ss.service_address_state, customers.state) as state'),
       db.raw('COALESCE(ss.service_address_zip, customers.zip) as zip'),
+      'ss.service_address_line1',
+      'ss.service_address_line2',
+      'ss.service_address_city',
+      'ss.service_address_zip',
+      'customers.address_line1 as home_address_line1',
+      'customers.address_line2 as home_address_line2',
+      'customers.city as home_city',
+      'customers.zip as home_zip',
       'technicians.name as technician_name',
       // Feeds buildReportV1Data's applicatorFdacsId the same as every other
       // report-data caller (F.S. 482.2265(1)(b)); this email path doesn't
@@ -686,10 +746,8 @@ async function sendServiceReportV1Email(recordId, {
   // render's answer, a correctly-pinned attachment would be deferred as a
   // mismatch. One pin, one answer, both surfaces.
   const data = await buildReportV1Data(service, reportToken, undefined, { pinnedLawnAssessmentId, propertyHistoryEnabled });
-  data.dynamicContext = await buildServiceReportDynamicContext({
-    recordId,
-    mode: 'static',
-  });
+  data.dynamicContext = await buildServiceReportDynamicContext({ recordId, mode: 'static' });
+  const petProfile = await loadReportEmailPetProfile(service, data);
 
   // Credit terms ride the report email (owner ruling 2026-08-12): the
   // report reaches every inspection customer — including comped and
@@ -897,7 +955,7 @@ async function sendServiceReportV1Email(recordId, {
           serviceLabel,
           pdf,
           inspectionCreditNote,
-          firstReport,
+          firstReport, petProfile,
         }),
         bodyAppend: reportRecipientBodyAppend(recipient, { pendingAgreementAppend, offerLine }),
         recipientType: 'customer',
@@ -994,7 +1052,7 @@ async function sendServiceReportV1Email(recordId, {
       data: legacyRecipientData(data, recipient, fullPdfUrl),
       reportUrl: fullReportUrl,
       pdfAttached: !!pdf,
-      inspectionCreditNote,
+      inspectionCreditNote, petProfile,
     });
     return sendLegacyServiceReportEmail({
       recordId,

@@ -620,6 +620,130 @@ describe('service report email recipient delivery', () => {
       expect(selected).toMatch(/address_line1/);
       expect(selected).toMatch(/as zip/);
     });
+
+    test('lawn report email includes personalized people-and-pets keep-off and drops "your technician confirms timing"', async () => {
+      const lawnReentry = {
+        targets: [],
+        condition: {
+          rule: 'dry',
+          text: 'Ready to walk on once the application has dried — your technician confirms timing.',
+          pets: 'Keep people and pets off the lawn until then.',
+          statusLabel: 'Once dry',
+        },
+        petAdvisory: 'Keep people and pets off the lawn until then.',
+        customerSummary: 'Ready to walk on once the application has dried — your technician confirms timing.',
+      };
+      const prevImpl = db.getMockImplementation();
+
+      // 1. Named pets on file (3 named dogs)
+      db.mockImplementation((table) => {
+        if (table === 'property_preferences') {
+          return query({
+            pet_count: 3,
+            pets_structured: [
+              { name: 'Biscuit', type: 'Dog', indoor: 'Both' },
+              { name: 'Mochi', type: 'Dog', indoor: 'Both' },
+              { name: 'Clover', type: 'Dog', indoor: 'Both' },
+            ],
+          });
+        }
+        return prevImpl(table);
+      });
+      const named = await sentPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
+      expect(named.reentry_summary).toBe('Ready to walk on once the application has dried. Keep people, Biscuit, Mochi, and Clover off the lawn until then.');
+      expect(named.reentry_summary).not.toMatch(/technician confirms timing/i);
+
+      // 2. Unnamed 3 dogs -> "your 3 dogs"
+      EmailTemplateLibrary.sendTemplate.mockClear();
+      db.mockImplementation((table) => {
+        if (table === 'property_preferences') {
+          return query({
+            pet_count: 3,
+            pets_structured: [
+              { name: '', type: 'Dog', indoor: 'Both' },
+              { name: '', type: 'Dog', indoor: 'Both' },
+              { name: '', type: 'Dog', indoor: 'Both' },
+            ],
+          });
+        }
+        return prevImpl(table);
+      });
+      const counted = await sentPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
+      expect(counted.reentry_summary).toBe('Ready to walk on once the application has dried. Keep people and your 3 dogs off the lawn until then.');
+
+      // 3. No pets on file -> generic "Keep people and pets off the lawn until then."
+      EmailTemplateLibrary.sendTemplate.mockClear();
+      db.mockImplementation(prevImpl);
+      const generic = await sentPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
+      expect(generic.reentry_summary).toBe('Ready to walk on once the application has dried. Keep people and pets off the lawn until then.');
+    });
+
+    test('stamped visit at a different address never personalizes report email with primary home pets', async () => {
+      const lawnReentry = {
+        targets: [],
+        condition: {
+          rule: 'watered_in_and_dry',
+          text: 'Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again — your technician confirms timing.',
+          pets: 'Keep people and pets off the lawn until then.',
+        },
+        petAdvisory: 'Keep people and pets off the lawn until then.',
+        customerSummary: 'Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again — your technician confirms timing.',
+      };
+      const prevImpl = db.getMockImplementation();
+      db.mockImplementation((table) => {
+        if (table === 'service_records') {
+          return query({
+            id: 'record-1',
+            customer_id: 'customer-1',
+            status: 'completed',
+            service_date: '2030-01-02',
+            service_type: 'Every 6 Weeks Lawn Care Service',
+            report_view_token: 'token-1',
+            first_name: 'Owner',
+            last_name: 'Customer',
+            customer_email: 'owner@example.com',
+            customer_phone: '9415550100',
+            service_address_line1: '99 Rental Rd',
+            service_address_city: 'Sarasota',
+            service_address_zip: '34236',
+            home_address_line1: '1 Home St',
+            home_city: 'Bradenton',
+            home_zip: '34205',
+            city: 'Sarasota',
+            state: 'FL',
+            technician_name: 'Waves Tech',
+          });
+        }
+        if (table === 'property_preferences') {
+          return query({ pet_count: 1, pets_structured: [{ name: 'Biscuit', type: 'Dog', indoor: 'Both' }] });
+        }
+        return prevImpl(table);
+      });
+      const rental = await sentPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
+      expect(rental.reentry_summary).toBe('Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again. Keep people and pets off the lawn until then.');
+      expect(rental.reentry_summary).not.toContain('Biscuit');
+    });
+
+    test('pest report email appends personalized petAdvisory while preserving ready-at times even when customerSummary is blank', async () => {
+      const prevImpl = db.getMockImplementation();
+      db.mockImplementation((table) => {
+        if (table === 'property_preferences') {
+          return query({ pet_count: 1, pets_structured: [{ name: 'Cooper', type: 'Dog', indoor: 'Indoor' }] });
+        }
+        return prevImpl(table);
+      });
+      const withPets = await sentPayload({
+        ...fixture,
+        dynamicContext: {
+          reentry: {
+            ...reentry,
+            customerSummary: '',
+            petAdvisory: 'Keep people and pets off treated areas until sprays have dried.',
+          },
+        },
+      });
+      expect(withPets.reentry_summary).toBe('Exterior ready at 2:27 PM Interior ready at 3:57 PM Keep people and Cooper off treated areas until sprays have dried.');
+    });
   });
 
   test('checks rendered copy, takes the re-entry seal, rechecks the send seal, then dispatches', async () => {
