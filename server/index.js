@@ -1958,8 +1958,7 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
     // other automated jobs (GATE_CRON_JOBS) and wrapped in runExclusive so
     // overlapping deploy instances don't double-run.
     {
-      const { isEnabled } = require('./config/feature-gates');
-      if (config.nodeEnv !== 'test' && isEnabled('cronJobs')) {
+      if (config.nodeEnv !== 'test' && require('./config/feature-gates').isEnabled('cronJobs')) {
         const cron = require('./utils/scheduled-cron');
         const { runExclusive } = require('./utils/cron-lock');
         // Recipient double opt-in recovery sweep (gated inside the service;
@@ -1967,9 +1966,13 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         // pending asks whose fire-and-forget dispatch died before sending.
         cron.schedule('*/15 * * * *', async () => {
           try {
-            await runExclusive('recipient-optin-sweep', () => require('./services/recipient-optin').runRecipientOptinSweeps());
-          } catch (err) { logger.error(`[cron] recipient opt-in sweep failed: ${err.message}`); }
-          await require('./services/tech-walkup-alerts').runScheduledWalkupSweep(runExclusive);
+            await runExclusive('recipient-optin-sweep', async () => {
+              await require('./services/recipient-optin').runRecipientOptinSweeps();
+            });
+          } catch (err) {
+            logger.error(`[cron] recipient opt-in sweep failed: ${err.message}`);
+          }
+          try { await require('./services/tech-walkup-alerts').runScheduledWalkupSweep(runExclusive); } catch (err) { logger.error(`[cron] walkup unsent intake sweep failed: ${err.message}`); }
         }, { timezone: 'America/New_York' });
 
         cron.schedule('0 4 * * 0', async () => {
