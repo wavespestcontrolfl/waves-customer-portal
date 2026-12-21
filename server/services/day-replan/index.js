@@ -87,7 +87,6 @@ const {
   sharedArrivalWindowsMode,
   canShareHour,
   packingPolicyForTech,
-  annotateStopsForTechRole,
 } = require('../scheduling/shared-arrival-windows');
 const {
   loadDayBlocks, blocksForTechDate, toSimBlock, hasBlockCoords, stripLocatedBlockCoords,
@@ -813,14 +812,12 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   const blocks = await loadBlocks(conn, dateStr, techId);
   if (blocksWholeDay(blocks, env.openMin, env.closeMin)) return { skip: { reason: 'DAY_BLOCKED' } };
   const origin = homeFromMap(env.techHomes, techId);
-  const role = runEnv.techRoles ? runEnv.techRoles.get(String(techId)) ?? null : null;
-  const plannedRows = annotateStopsForTechRole(rows, role);
   const techCtx = { ...dayContext, allowSameTechSameCustomer: true, unifiedNightLocks: true };
-  const entries = plannedRows.map((row) => ({ row, why: fixedReason(row, techCtx) || outsideShift(row, env.shift), pref: null, prefSource: null }));
+  const entries = rows.map((row) => ({ row, why: fixedReason(row, techCtx) || outsideShift(row, env.shift), pref: null, prefSource: null }));
   await attachPrefs(conn, entries);
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
   const { planned, effectiveEntries, effectiveBlocks, locatedBlockDowngraded } = planWithFallbacks(env, {
-    rows: plannedRows, entries, blocks, origin, techId, dayContext,
+    rows, entries, blocks, origin, techId, dayContext,
   });
   const plan = {
     entries: effectiveEntries,
@@ -840,7 +837,7 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
       ...(env.maxPerHour > 1 ? { maxPerHour: env.maxPerHour } : {}),
     });
   }
-  return planned.verdict.accepted ? plan : withPackPlan(env, plan, { rows: plannedRows, techId });
+  return planned.verdict.accepted ? plan : withPackPlan(env, plan, { rows, techId });
 }
 
 /**

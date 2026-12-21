@@ -53,7 +53,7 @@ const departureTime = require('../scheduling/departure-time');
 const { techScopedConfirmActive } = require('../scheduling/occupancy');
 const blackoutDates = require('../scheduling/blackout-dates');
 const rainTerm = require('./rain-term');
-const { canShareHour, packingPolicyForTech } = require('../scheduling/shared-arrival-windows');
+const { canShareHour, packingPolicyForTech, verifyPlannedSharedDay } = require('../scheduling/shared-arrival-windows');
 const { normalizeRampMinutes, rampFromMap } = require('../scheduling/tech-ramp');
 const techEligibility = require('../technician-eligibility');
 const { sharesCustomerOrSeries } = require('./full-day-repack-apply');
@@ -447,7 +447,42 @@ function expandFinalRoute(order, slots, groups, candidateRow = null) {
   return { flatRows, finalStarts, simGroups };
 }
 
-function verifyPlannedDestRoute({ order, slots, groups, candidateRow, origin, departureMin, returnByMin, blocks = [] }) {
+function groupSpan(rows) {
+  let start = Infinity;
+  let end = -Infinity;
+  for (const r of rows) {
+    const s = hhmmToMin(r.window_start);
+    if (s == null) continue;
+    const e = s + durationMinutesOf(r);
+    if (s < start) start = s;
+    if (e > end) end = e;
+  }
+  return start < end ? { start, end } : null;
+}
+
+function movedSharedHoursSummary(simGroups, movedIds) {
+  const movedSet = Array.isArray(movedIds) && movedIds.length ? new Set(movedIds.map(String)) : null;
+  const spans = simGroups.map((rows) => ({
+    span: groupSpan(rows),
+    moved: !movedSet || rows.some((r) => movedSet.has(String(r.id))),
+  })).filter((g) => g.span != null);
+  const touched = new Set();
+  let hasSharedClash = false;
+  for (let i = 0; i < spans.length; i += 1) {
+    if (!spans[i].moved) continue;
+    touched.add(Math.floor(spans[i].span.start / 60));
+    for (let j = 0; j < spans.length; j += 1) {
+      if (i !== j && spans[i].span.start < spans[j].span.end && spans[j].span.start < spans[i].span.end) {
+        hasSharedClash = true;
+      }
+    }
+  }
+  return { hasSharedClash, touchedHours: [...touched] };
+}
+
+function verifyPlannedDestRoute({
+  order, slots, groups, candidateRow, origin, departureMin, returnByMin, blocks = [], sharedWindowsLive = false, movedIds = null,
+}) {
   const { flatRows, finalStarts, simGroups } = expandFinalRoute(order, slots, groups, candidateRow);
   const numbered = flatRows.map((r, idx) => ({ ...r, route_order: idx + 1 }));
   if (staleOrderReasons(numbered, numbered, { futureDay: true }).length > 0) {
@@ -466,6 +501,15 @@ function verifyPlannedDestRoute({ order, slots, groups, candidateRow, origin, de
   if (!sim || !sim.current) return { ok: false, reason: 'app_sim_failed' };
   if (returnByMin != null && sim.current.endMin > returnByMin) {
     return { ok: false, reason: 'return_cutoff' };
+  }
+  if (sharedWindowsLive) {
+    const { hasSharedClash, touchedHours } = movedSharedHoursSummary(simGroups, movedIds);
+    if (hasSharedClash || returnByMin != null) {
+      const sharedCheck = verifyPlannedSharedDay({
+        stops: numbered, origin, departureMin, blockedIntervals: blocks, returnByMin, touchedHours,
+      });
+      if (!sharedCheck.ok) return { ok: false, reason: sharedCheck.reason };
+    }
   }
   return {
     ok: true,
@@ -720,6 +764,55 @@ function hasSameTechCoVisitOnOrig(service, origAllRows) {
     && String(r.technician_id || '') === String(service.technician_id || ''));
 }
 
+function buildRepackCandidate({
+  entry, techId, origDate, destDate, origWith, destBase, destWith, originSaving, destAdded, netSaving, minBar, placedMin, placedHHMM, neighborMoves, cert, env,
+}) {
+  const { service } = entry;
+  const width = durationMinutesOf(service);
+  return {
+    entry,
+    techId,
+    origDate,
+    destDate,
+    isSun: moveRules.isSundayDate(destDate),
+    originSaving,
+    destBaseDrive: destBase.driveMin,
+    destWithDrive: destWith.driveMin,
+    destAdded,
+    netSaving,
+    minBar,
+    targetSlot: {
+      date: destDate,
+      start_time: placedHHMM,
+      end_time: minToHHMM(placedMin + width),
+      startMin: placedMin,
+      endMin: placedMin + width,
+      technician_id: techId,
+      detour_minutes: destAdded,
+      total_drive_minutes: destWith.driveMin,
+      route_minutes: cert.sim.endMin - env.departureMin,
+      stops_that_day: destWith.stops.length,
+      capability_level: 'qualified',
+    },
+    neighborMoves,
+    roadLegs: buildRepackRoadLegs(origWith, destWith, service, origDate, destDate, placedMin),
+    plan: {
+      origHash: origWith.hash,
+      destHash: destBase.hash,
+      destBeforeRows: destBase.techRows,
+      destBeforeGroups: coVisitGroups(promisedWindowOrder(destBase.techRows)),
+      destBlocks: destBase.blocks,
+      neighborMoves,
+      destRoute: cert.route,
+      destFreshMeta: {
+        origin: destWith.home,
+        blocks: destBase.blocks,
+        returnByMin: destWith.policy.returnByMin,
+      },
+    },
+  };
+}
+
 async function evaluateDestOption({
   entry, serviceWithRamp, geo, destDate, origDate, origWith, originSaving, minBar, candStop, candPrefSource, env, run, caches,
 }) {
@@ -741,73 +834,31 @@ async function evaluateDestOption({
   if (!Number.isFinite(placedMin)) return null;
   const placedHHMM = minToHHMM(placedMin);
   if (prefs && violatesPreferredTime(placedHHMM, prefs)) return null;
-  const nowDate = ctx.nowDate || run.nowDate || new Date();
-  if (flexTier.destinationFrozen(service, destDate, placedHHMM, nowDate, true)) return null;
+  if (flexTier.destinationFrozen(service, destDate, placedHHMM, ctx.nowDate || run.nowDate || new Date(), true)) return null;
 
   const destAdded = round2(destWith.driveMin - destBase.driveMin);
   const netSaving = round2(originSaving - destAdded);
   if (netSaving < minBar) return null;
 
-  const candRow = makeCandidateSyntheticRow(serviceWithRamp, geo, destDate, placedMin);
+  const neighborMoves = buildNeighborMoves(destWith.groups, destWith.slots);
+  const movedIds = [service.id, ...neighborMoves.map((m) => m.id)];
   const cert = verifyPlannedDestRoute({
     order: destWith.order,
     slots: destWith.slots,
     groups: destWith.groups,
-    candidateRow: candRow,
+    candidateRow: makeCandidateSyntheticRow(serviceWithRamp, geo, destDate, placedMin),
     origin: destWith.home,
     departureMin: env.departureMin,
-    returnByMin: destWith.policy.returnByMin, blocks: destWith.blocks,
+    returnByMin: destWith.policy.returnByMin,
+    blocks: destWith.blocks,
+    sharedWindowsLive: env.sharedWindowsMode === 'true',
+    movedIds,
   });
-  if (!cert.ok) return null;
-
-  const neighborMoves = buildNeighborMoves(destWith.groups, destWith.slots);
-  if (!neighborMovesRespectPackageHalfDay(neighborMoves, destBase.allRows)) return null;
-  if (movedRowsSplitSameHouse(destBase.techRows, cert.flatRows, [service.id, ...neighborMoves.map((m) => m.id)])) return null;
-  const width = durationMinutesOf(service);
-  const targetSlot = {
-    date: destDate,
-    start_time: placedHHMM,
-    end_time: minToHHMM(placedMin + width),
-    startMin: placedMin,
-    endMin: placedMin + width,
-    technician_id: techId,
-    detour_minutes: destAdded,
-    total_drive_minutes: destWith.driveMin,
-    route_minutes: cert.sim.endMin - env.departureMin,
-    stops_that_day: destWith.stops.length,
-    capability_level: 'qualified',
-  };
-
-  return {
-    entry,
-    techId,
-    origDate,
-    destDate,
-    isSun: moveRules.isSundayDate(destDate),
-    originSaving,
-    destBaseDrive: destBase.driveMin,
-    destWithDrive: destWith.driveMin,
-    destAdded,
-    netSaving,
-    minBar,
-    targetSlot,
-    neighborMoves,
-    roadLegs: buildRepackRoadLegs(origWith, destWith, service, origDate, destDate, placedMin),
-    plan: {
-      origHash: origWith.hash,
-      destHash: destBase.hash,
-      destBeforeRows: destBase.techRows,
-      destBeforeGroups: coVisitGroups(promisedWindowOrder(destBase.techRows)),
-      destBlocks: destBase.blocks,
-      neighborMoves,
-      destRoute: cert.route,
-      destFreshMeta: {
-        origin: destWith.home,
-        blocks: destBase.blocks,
-        returnByMin: destWith.policy.returnByMin,
-      },
-    },
-  };
+  if (!cert.ok || !neighborMovesRespectPackageHalfDay(neighborMoves, destBase.allRows)) return null;
+  if (movedRowsSplitSameHouse(destBase.techRows, cert.flatRows, movedIds)) return null;
+  return buildRepackCandidate({
+    entry, techId, origDate, destDate, origWith, destBase, destWith, originSaving, destAdded, netSaving, minBar, placedMin, placedHHMM, neighborMoves, cert, env,
+  });
 }
 
 async function getBaseSolved(techId, dateStr, env, caches) {

@@ -234,7 +234,7 @@ async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNo
     spec.newWindow,
     'auto_dispatch',
     'auto_dispatch',
-    { ...spec.options, placeInRoute: false, trx },
+    { ...spec.options, placeInRoute: false, deferSharedArrivalCheckToCaller: true, trx },
   )) || {};
 
   const movedEntry = {
@@ -251,6 +251,7 @@ async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNo
     route: plan.destRoute,
     fresh: plan.destFreshMeta,
     env,
+    verifyReturnCutoff: true,
   });
 
   await persistDestRouteOrder(trx, deps, { destDate, techId, destRoute: plan.destRoute, runNow });
