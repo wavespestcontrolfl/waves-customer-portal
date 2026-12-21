@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCustomerSms, openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
 import OfflineQuoteNotesBar from "../../components/admin/OfflineQuoteNotesBar";
 // Canonical admin estimate builder. Create and revise share service inputs
@@ -3248,8 +3249,11 @@ function EstimateToolViewV2({
     pendingAutoLookupRef,
     restoreSaved: !seed.form,
   });
-  const startNew = (question, nextSeed) => {
-    if (dirty && !window.confirm(question)) return;
+  const dialogSubject = useMemo(() => ({ form, editEstimateId, exclusionStudio }), [form, editEstimateId, exclusionStudio]);
+  const { ask, dialog, inform } = useAdminDialogs(dialogSubject);
+  const confirmLeave = () => ask("Leave this estimate with unsaved changes?", { confirmLabel: "Leave estimate" });
+  const startNew = async (question, nextSeed) => {
+    if (dirty && !(await ask(question, { confirmLabel: "Discard changes" }))) return;
     clearSavedDraft();
     onStartNew(nextSeed);
   };
@@ -5193,7 +5197,7 @@ function EstimateToolViewV2({
     const wholeHomeBlock = wholeHomeRegenerateBlock(calcForm, exclusionWholeHomeAvailable)
       || roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable);
     if (wholeHomeBlock) {
-      alert(wholeHomeBlock);
+      await inform(wholeHomeBlock);
       return null;
     }
     // Snapshot the invalidation version. Inputs stay editable while the
@@ -5252,13 +5256,13 @@ function EstimateToolViewV2({
       // null for a NONE type — so without this the estimate regenerated at
       // full price with no error and the discount vanished. Fail loudly.
       if (manualDiscountType === "NONE" && manualDiscountValue > 0) {
-        alert(
+        await inform(
           "Pick a discount type (Percent % or Dollar $) — a discount amount with no type is not applied.",
         );
         return null;
       }
       if (manualDiscountType !== "NONE" && (form.manualDiscountPreset || manualDiscountValue > 0) && manualDiscountValue <= 0) {
-        alert("Manual discount amount must be greater than zero.");
+        await inform("Manual discount amount must be greater than zero.");
         return null;
       }
       if (
@@ -5267,7 +5271,7 @@ function EstimateToolViewV2({
         (!selectedManualPreset || isCustomDiscountTemplate(selectedManualPreset)) &&
         !String(form.manualDiscountInternalReason || "").trim()
       ) {
-        alert("Enter an internal reason for custom discounts.");
+        await inform("Enter an internal reason for custom discounts.");
         return null;
       }
       const manualDiscount = buildManualDiscountPayload({
@@ -5277,11 +5281,11 @@ function EstimateToolViewV2({
       });
       const firstVisitDiscountResolved = resolveOperatorFirstVisitDiscount(calcForm, isAdminOperator);
       if (firstVisitDiscountResolved.invalid) {
-        alert("First-visit discount amount must be greater than zero.");
+        await inform("First-visit discount amount must be greater than zero.");
         return null;
       }
       if (firstVisitDiscountResolved.active && !firstVisitDiscountResolved.reason) {
-        alert("Enter an internal reason for the first-visit discount.");
+        await inform("Enter an internal reason for the first-visit discount.");
         return null;
       }
       const operatorFirstVisitDiscount = firstVisitDiscountResolved.active
@@ -5339,7 +5343,7 @@ function EstimateToolViewV2({
       // intent schema.
       if (form.svcTs && String(form.palmCount || "").trim() !== ""
         && !(propertyPalmCount && propertyPalmCount <= 200)) {
-        alert("Palm count must be a whole number between 1 and 200.");
+        await inform("Palm count must be a whole number between 1 and 200.");
         return null;
       }
       // Large palms (canopy wider than ~15 ft) are a subset of the palms
@@ -5347,7 +5351,7 @@ function EstimateToolViewV2({
       const largePalmRaw = String(form.largePalmCount ?? "").trim();
       if (form.svcTs && largePalmRaw !== ""
         && !(/^\d+$/.test(largePalmRaw) && Number(largePalmRaw) <= (propertyPalmCount || 0))) {
-        alert("Large palms must be a whole number no greater than the palm count.");
+        await inform("Large palms must be a whole number no greater than the palm count.");
         return null;
       }
       // Tree count: a typed value must be a whole number (0 allowed — an
@@ -5355,23 +5359,23 @@ function EstimateToolViewV2({
       // with a 400, so surface it here before the request.
       if (form.svcTs && String(form.treeCount || "").trim() !== ""
         && !/^\d+$/.test(String(form.treeCount).trim())) {
-        alert("Tree count must be a whole number (0 or more).");
+        await inform("Tree count must be a whole number (0 or more).");
         return null;
       }
       if (form.svcInjection) {
         if (hasInvalidPositiveInteger(form.palmCount) || hasInvalidPositiveInteger(form.palmTreatmentCount)) {
-          alert("Palm count must be a positive whole number.");
+          await inform("Palm count must be a positive whole number.");
           return null;
         }
         if (!palmTreatmentCount) {
-          alert("Palm count is required for palm injection pricing.");
+          await inform("Palm count is required for palm injection pricing.");
           return null;
         }
       }
       // Plugging is priced only from the area to plug, never the whole lawn
       // (owner 2026-10-31).
       if (form.svcPlugging && !(parseInt(form.plugArea, 10) > 0)) {
-        alert("Enter the area to plug (sq ft).");
+        await inform("Enter the area to plug (sq ft).");
         return null;
       }
 
@@ -5400,7 +5404,7 @@ function EstimateToolViewV2({
       const standaloneRoachFeeOverrideRelevant =
         form.svcRoach && form.roachType === "REGULAR" && !standaloneRoachDuplicate;
       if (roachFeeOverrideRelevant && roachFeeOverrideRaw && !roachFeeOverride) {
-        alert(
+        await inform(
           "Roach one-time fee override must be a positive dollar amount — leave it blank to use the engine price.",
         );
         return null;
@@ -5410,7 +5414,7 @@ function EstimateToolViewV2({
         standaloneRoachFeeOverrideRaw &&
         !standaloneRoachFeeOverride
       ) {
-        alert(
+        await inform(
           "Standalone roach fee override must be a positive dollar amount — leave it blank to use the engine price.",
         );
         return null;
@@ -5420,7 +5424,7 @@ function EstimateToolViewV2({
         overrides.linePriceOverrides ?? form.linePriceOverrides,
       );
       if (linePriceOverridesBuilt.error) {
-        alert(linePriceOverridesBuilt.error);
+        await inform(linePriceOverridesBuilt.error);
         return null;
       }
       const linePriceOverrides = linePriceOverridesBuilt.payload;
@@ -5745,7 +5749,7 @@ function EstimateToolViewV2({
       // Quotes priced without the home/lot footprint need no property data, so an
       // operator can quote them before a property lookup (lib/estimate-footprint.js).
       if (!isFootprintFreeSelection(selectedServices, form.areaAddOns) && profile.homeSqFt <= 0 && profile.lotSqFt <= 0) {
-        alert("Enter home sq ft or lot size.");
+        await inform("Enter home sq ft or lot size.");
         return null;
       }
       const hasPricedTurfService =
@@ -5760,7 +5764,7 @@ function EstimateToolViewV2({
         !profile.estimatedTurfSf &&
         !profile.measuredTurfSf
       ) {
-        alert("Enter lot size or run Property Lookup for lawn pricing.");
+        await inform("Enter lot size or run Property Lookup for lawn pricing.");
         return null;
       }
 
@@ -5776,7 +5780,7 @@ function EstimateToolViewV2({
         isAdminOperator,
       );
       if (setupFeeWaiver.active && !setupFeeWaiver.reason) {
-        alert("Enter an internal reason to waive the $99 WaveGuard setup fee.");
+        await inform("Enter an internal reason to waive the $99 WaveGuard setup fee.");
         return null;
       }
       const operatorSetupFeeWaiver = setupFeeWaiver.active
@@ -5809,7 +5813,7 @@ function EstimateToolViewV2({
       }
       const result = await r.json();
       if (result.error) {
-        alert(result.error);
+        await inform(result.error);
         setLookupStatus((s) => ({ ...s, type: "err", msg: result.error }));
         return null;
       }
@@ -5833,7 +5837,7 @@ function EstimateToolViewV2({
         setTermiteRentalAvailable(false);
         setForm((f) => ({ ...f, termiteOwnership: "own" }));
         setEstimate(null);
-        alert("The server did not price this quote as a station rental (the rental option is off or not priceable for this configuration). The form has been reset to purchased stations — generate again to see the purchase quote.");
+        await inform("The server did not price this quote as a station rental (the rental option is off or not priceable for this configuration). The form has been reset to purchased stations — generate again to see the purchase quote.");
         return null;
       }
 
@@ -5851,7 +5855,7 @@ function EstimateToolViewV2({
           boracareAtticDifficulty: "standard",
         }));
         setEstimate(null);
-        alert("Bora-Care attic v2 pricing is currently off on the server. The form has been reset to standard Bora-Care — generate again to see the standard quote.");
+        await inform("Bora-Care attic v2 pricing is currently off on the server. The form has been reset to standard Bora-Care — generate again to see the standard quote.");
         return null;
       }
       setBoraCareAtticV2Available(serverBoraCareV2Live);
@@ -5886,7 +5890,7 @@ function EstimateToolViewV2({
         // total with an unknown story count (footprintUnknown): what is
         // missing is the story count, which is what unlocks the footprint
         // (buildTurfRequestProfile) — ask for that (codex r2 P2).
-        alert(profile.footprintUnknown === true
+        await inform(profile.footprintUnknown === true
           ? `Enter the number of stories. ${names} ${verb} priced by the home's footprint, and this property's home size is a building total with an unknown story count.`
           : `Enter home sq ft. ${names} ${verb} priced by the home's size, and without it the price is a guess at a 2,000 sq ft house.`);
         return null;
@@ -5920,7 +5924,7 @@ function EstimateToolViewV2({
       setLookupStatus((s) => ({ ...s, type: "ok" }));
       return result;
     } catch (e) {
-      alert("Estimate calculation failed: " + e.message);
+      await inform("Estimate calculation failed: " + e.message);
       return null;
     } finally {
       setGenerating(false);
@@ -5957,7 +5961,7 @@ function EstimateToolViewV2({
     if (!estimateToSave) return null;
     const deliveryError = validateDeliveryOptions(form, estimateToSave, { deferInvoiceTotals });
     if (deliveryError) {
-      alert(deliveryError);
+      await inform(deliveryError);
       return null;
     }
     saveInFlightRef.current = true;
@@ -5987,7 +5991,7 @@ function EstimateToolViewV2({
         isAdminOperator,
       );
       if (saveSetupFeeWaiver.active && !saveSetupFeeWaiver.reason) {
-        alert("Enter an internal reason to waive the $99 WaveGuard setup fee.");
+        await inform("Enter an internal reason to waive the $99 WaveGuard setup fee.");
         return null;
       }
       const estimateDataPayload = {
@@ -6086,9 +6090,10 @@ function EstimateToolViewV2({
         const preflight = await pf.json();
         const preNotice = serverRecomputeNotice(preflight, monthlyTotal, onetimeTotal);
         if (preNotice) {
-          const proceed = window.confirm(
+          const proceed = await ask(
             `The server recomputed the final price: ${describeRecomputeNotice(preNotice)}.\n\n` +
               "Saving publishes this recomputed price to the customer's existing link. Save it?",
+            { confirmLabel: "Save price" },
           );
           if (!proceed) return null;
         }
@@ -6420,9 +6425,10 @@ function EstimateToolViewV2({
   return (
     <FormCtx.Provider value={formCtx}>
       <UiSurface density="comfortable" className="estimate-builder">
+      {dialog}
       <header className="pt-4 pb-3">
-        <Button variant="ghost" className="min-h-11 mb-2" onClick={() => {
-          if (!dirty || window.confirm("Leave this estimate with unsaved changes?")) onBack?.();
+        <Button variant="ghost" className="min-h-11 mb-2" onClick={async () => {
+          if (!dirty || await confirmLeave()) onBack?.();
         }}>← Back to Pipeline</Button>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="ui-record-title">{editMode ? "Edit estimate" : "Create estimate"}</h1>
@@ -6572,8 +6578,8 @@ function EstimateToolViewV2({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => {
-                        if (!dirty || window.confirm("Leave this estimate with unsaved changes?")) navigate(`/admin/estimates?editEstimateId=${g.id}`);
+                      onClick={async () => {
+                        if (!dirty || await confirmLeave()) navigate(`/admin/estimates?editEstimateId=${g.id}`);
                       }}
                     >
                       Edit

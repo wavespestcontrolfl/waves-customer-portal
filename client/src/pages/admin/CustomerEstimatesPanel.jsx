@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 // client/src/pages/admin/CustomerEstimatesPanel.jsx
 // Slide-over panel opened from EstimatesPageV2 when the operator clicks
 // a customer name. Summarizes the customer + their full estimate history
@@ -107,6 +108,7 @@ export default function CustomerEstimatesPanel({
   onEstimateChanged,
 }) {
   const [data, setData] = useState(null);
+  const { ask, dialog, inform } = useAdminDialogs(data);
   const [comms, setComms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -194,6 +196,7 @@ export default function CustomerEstimatesPanel({
       ariaLabel="Customer + estimate history"
       className="sm:max-w-[480px]"
     >
+      {dialog}
       <SheetHeader className="gap-2 px-3 py-2.5">
         {" "}
         <Button
@@ -334,13 +337,12 @@ export default function CustomerEstimatesPanel({
                   disabled={calling}
                   onClick={async () => {
                     if (callingRef.current) return;
-                    if (
-                      !window.confirm(
-                        `Call ${c.first_name || ""} ${c.last_name || ""}`.trim() +
-                          ` at ${c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
-                      )
-                    )
-                      return;
+                    const ok = await ask(
+                      `Call ${c.first_name || ""} ${c.last_name || ""}`.trim() +
+                        ` at ${c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
+                      { confirmLabel: "Call" },
+                    );
+                    if (!ok) return;
                     callingRef.current = true;
                     setCalling(true);
                     try {
@@ -354,11 +356,11 @@ export default function CustomerEstimatesPanel({
                       });
                       const res = await r.json().catch(() => ({}));
                       if (!res?.success)
-                        alert(
+                        await inform(
                           "Call failed: " + (res?.error || "unknown error"),
                         );
                     } catch (e) {
-                      alert("Call failed: " + e.message);
+                      await inform("Call failed: " + e.message);
                     } finally {
                       callingRef.current = false;
                       setCalling(false);
@@ -537,6 +539,7 @@ export default function CustomerEstimatesPanel({
 // Humanize lead_source enum values for display.
 function EstimateHistoryRow({ estimate: e, onDeleted }) {
   const [deleting, setDeleting] = useState(false);
+  const { ask, dialog, inform } = useAdminDialogs(e);
   const deletingRef = useRef(false);
   const tone = STATUS_TONES[e.status] || "neutral";
   const label = STATUS_LABELS[e.status] || e.status;
@@ -545,6 +548,7 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
   const price = estimateRowPrice(e);
   return (
     <div className="border border-hairline border-zinc-200 rounded-sm p-2.5 flex items-start justify-between gap-2 hover:bg-zinc-50">
+      {dialog}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 flex-wrap">
           <Badge tone={tone}>{label}</Badge>
@@ -599,8 +603,9 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
               title="Delete this draft estimate"
               onClick={async () => {
                 if (deletingRef.current) return;
-                const ok = window.confirm(
+                const ok = await ask(
                   "Delete this draft estimate?\n\nThis permanently removes it from the admin portal.",
+                  { confirmLabel: "Delete draft" },
                 );
                 if (!ok) return;
                 deletingRef.current = true;
@@ -615,7 +620,7 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
                   }
                   onDeleted?.();
                 } catch (err) {
-                  window.alert("Delete failed: " + err.message);
+                  await inform("Delete failed: " + err.message);
                 } finally {
                   deletingRef.current = false;
                   setDeleting(false);
