@@ -18,13 +18,21 @@
  *
  *   lawn edits  { hidden_findings: [stored finding name], summary: text }
  *   pest edits  { species_slug: a PEST_LIBRARY slug }
+ *
+ * The summary is the one free-text edit. It goes through the customer-copy
+ * screen (customerCopyViolations, the screen every report free-text path
+ * runs) when it is saved and again when a page is built from it: wording that
+ * fails is refused before it is stored, and a stored summary that fails is
+ * left off the page.
  */
 
 const { buildDiagnosis, safeConditionLabel } = require('./lawn-diagnostic-report');
 const { deriveOverallScore } = require('./lawn-diagnostic-analyze');
 const { PEST_LIBRARY } = require('./pest-identification');
+const { customerCopyViolations } = require('./service-report/technician-report-copy');
 
 const SUMMARY_MAX = 1000;
+const WORDING_REFUSED = 'That wording cannot go to a customer. Reword the summary.';
 const NOTHING_LEFT = 'Hiding every finding leaves nothing to report. Send the estimate on its own instead.';
 
 // pg returns jsonb parsed; a fixture or an older caller may hand over text.
@@ -74,6 +82,9 @@ function lawnContractWith(contract, edits) {
   const diagnosis = contract.diagnosis || {};
   const mainHidden = hidden.has(diagnosis.primary_finding);
   const kept = storedFindings(contract).filter((finding) => !hidden.has(finding.name));
+  // Screened again here, where the page is built: the screen can tighten
+  // after a summary was stored. One that fails reads as if staff wrote none.
+  const staffSummary = edits.summary && !customerCopyViolations(edits.summary).length ? edits.summary : null;
   return {
     ...contract,
     // Hiding the main finding promotes the next one, by the ranking that
@@ -81,7 +92,7 @@ function lawnContractWith(contract, edits) {
     diagnosis: mainHidden ? buildDiagnosis(kept) : { ...diagnosis, findings: kept },
     // The model wrote its summary around the main finding, so that summary
     // goes when the finding is hidden. Staff's own wording always wins.
-    customer_summary: edits.summary || (mainHidden ? null : contract.customer_summary),
+    customer_summary: staffSummary || (mainHidden ? null : contract.customer_summary),
   };
 }
 
@@ -120,6 +131,7 @@ function planLawnDraft(row, body) {
     return { error: 'That finding is no longer on this assessment. Reload and try again.' };
   }
   if (String(draft.summary || '').length > SUMMARY_MAX) return { error: `Keep the summary under ${SUMMARY_MAX} characters.` };
+  if (draft.summary && customerCopyViolations(draft.summary).length) return { error: WORDING_REFUSED };
   return { draft };
 }
 

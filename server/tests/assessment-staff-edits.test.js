@@ -105,6 +105,20 @@ describe('lawn report with released edits', () => {
     expect(report.summary).toBe(GENERIC_LOW_CONFIDENCE_SUMMARY);
   });
 
+  // The customer-copy screen (customerCopyViolations) at the page: a stored
+  // summary that fails it is left off, as if staff had written none.
+  test.each([
+    ['a safety and approval claim', 'Our pesticide is pet-safe and EPA-approved.'],
+    ['a gate code', 'The gate code is 1234.'],
+  ])('a stored summary with %s never reaches the customer page: the model summary stands', (_label, summary) => {
+    const report = buildPublicLawnReport(lawnRow(released({ summary })));
+    expect(report.summary).toBe(buildPublicLawnReport(lawnRow()).summary);
+    expect(report.summary).not.toMatch(/pet-safe|EPA|1234/);
+    // With the main finding hidden the model summary is gone too, so nothing shows.
+    const hidden = buildPublicLawnReport(lawnRow(released({ hidden_findings: [CHINCH], summary })));
+    expect(hidden.summary).toBeNull();
+  });
+
   test('staff wording wins over the dropped model summary when the main finding is hidden', () => {
     const report = buildPublicLawnReport(lawnRow(released({ hidden_findings: [CHINCH], summary: 'Weeds are the main thing we saw.' })));
     expect(report.summary).toBe('Weeds are the main thing we saw.');
@@ -155,6 +169,15 @@ describe('saving lawn edits', () => {
     expect(result).toEqual({ error: 'Hiding every finding leaves nothing to report. Send the estimate on its own instead.' });
     // One finding left is enough.
     expect(planLawn({ hidden_findings: [CHINCH, WEEDS] }).draft).toEqual({ hidden_findings: [CHINCH, WEEDS] });
+  });
+
+  test.each([
+    ['a safety and approval claim', 'Our pesticide is pet-safe and EPA-approved.'],
+    ['a gate code', 'The gate code is 1234.'],
+    ['a guarantee', 'We guarantee the weeds will be gone in two weeks.'],
+  ])('a summary with %s is refused before it is stored', (_label, summary) => {
+    expect(planLawn({ summary })).toEqual({ error: 'That wording cannot go to a customer. Reword the summary.' });
+    expect(planLawn({ hidden_findings: [WEEDS], summary })).toEqual({ error: 'That wording cannot go to a customer. Reword the summary.' });
   });
 
   test('a finding that is not on the assessment is refused', () => {

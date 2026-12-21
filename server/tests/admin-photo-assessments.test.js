@@ -660,6 +660,7 @@ describe('POST /:type/:id/edits (staff edits to the customer report)', () => {
     ['a report the prospect has not unlocked', 'lawn', { claimed_at: null }, { hidden_findings: [WEEDS] }, 409],
     ['a finding that is not on the assessment', 'lawn', {}, { hidden_findings: ['Fairy ring'] }, 400],
     ['hiding every finding', 'lawn', {}, { hidden_findings: [CHINCH, WEEDS] }, 400],
+    ['a summary the customer-copy screen refuses', 'lawn', {}, { summary: 'Our pesticide is pet-safe and EPA-approved.' }, 400],
     ['a pest outside the library', 'pest', {}, { species_slug: 'dragon' }, 400],
   ])('%s is refused and nothing is written', async (_label, type, overrides, body, status) => {
     const row = type === 'pest' ? pestRow(overrides) : lawnRow({ report_contract: contract, ...overrides });
