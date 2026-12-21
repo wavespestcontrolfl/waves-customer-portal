@@ -39,8 +39,8 @@ export function callFailureMessage({ status, message, rejected } = {}) {
 let calling = null;
 const callKey = (phone, name, line, customerId) => JSON.stringify([phone, name, line, customerId]);
 
-export function CallApprovalScope({ phone, name, line, customerId }) {
-  const key = callKey(phone, name, line, customerId);
+export function LogCallApproval({ phone, name, line, message, expanded, canCall }) {
+  const key = expanded && canCall && callKey(phone, name, line, message.linkedCustomerId || message.customerId);
   useLayoutEffect(() => () => {
     if (calling?.key === key) calling.controller.abort();
   }, [key]);
