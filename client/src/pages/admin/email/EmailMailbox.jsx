@@ -169,9 +169,11 @@ function AskFirstEmailActions({ email, mailbox }) {
 
 function EmailConversation({ active, mailbox, editor, onBack }) {
   const { selectedEmail: email, thread, threadState, loadThread, removeEmail, handleReclassify, reclassifyLabels, handleDownloadAttachment, pendingAction } = mailbox;
-  const headingRef = useRef(null), historyRef = useRef(null);
+  const headingRef = useRef(null), historyRef = useRef(null), sectionRef = useRef(null);
   const previousThreadRef = useRef(null), followLatestRef = useRef(true);
-  useEffect(() => { headingRef.current?.focus({ preventScroll: true }); }, [email.id]);
+  // Below xl the email takes the inbox's place in the page scroll, so a row opened far down the
+  // list would land mid-email. Bring its top (Back, subject) into view, clear of the top bar.
+  useEffect(() => { headingRef.current?.focus({ preventScroll: true }); if (sectionRef.current?.getBoundingClientRect().top < 80) sectionRef.current.scrollIntoView?.({ block: "start" }); }, [email.id]);
   useEffect(() => {
     const history = historyRef.current;
     if (!history) return;
@@ -181,7 +183,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
   }, [email.gmail_thread_id, thread]);
   const extractedData = emailDetails(email), category = email.classification, categoryLabel = CATEGORY_LABELS[category];
   const sender = email.from_name || email.from_address;
-  return <section id={`email-conversation-${email.id}`} aria-label="Selected email" className="min-w-0 overflow-hidden rounded-md border-hairline border-zinc-200 bg-white">
+  return <section ref={sectionRef} id={`email-conversation-${email.id}`} aria-label="Selected email" className="min-w-0 scroll-mt-20 overflow-hidden rounded-md border-hairline border-zinc-200 bg-white">
     <div className="space-y-3 border-b-hairline border-zinc-200 p-4">
       <Button variant="ghost" onClick={onBack} className="xl:hidden">Back to inbox</Button>
       <h2 ref={headingRef} tabIndex={-1} className="m-0 u-focus-ring break-words text-18 font-medium leading-[1.35]">{email.subject || "(no subject)"}</h2>
