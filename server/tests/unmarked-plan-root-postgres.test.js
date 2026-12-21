@@ -6,6 +6,15 @@ const postgres = SKIP ? describe.skip : describe;
 
 const { randomUUID } = require('node:crypto');
 
+// Every query runs in one transaction that is rolled back after each test: CI suites share the database.
+jest.mock('../models/db', () => {
+  const db = (...args) => db.connection(...args);
+  db.raw = (...args) => db.connection.raw(...args);
+  db.transaction = (...args) => db.connection.transaction(...args);
+  Object.defineProperty(db, 'schema', { get: () => db.connection.schema });
+  Object.defineProperty(db, 'fn', { get: () => db.connection.fn });
+  return db;
+});
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/twilio', () => ({ sendSMS: jest.fn(async () => ({ success: false, suppressed: true })) }));
 jest.mock('../services/weather-forecast', () => ({ getDailyRainOutlookBounded: jest.fn().mockResolvedValue(null) }));
@@ -40,12 +49,16 @@ postgres('a plan whose first visit carries no plan marks', () => {
   const MARKS = { is_recurring: true, recurring_pattern: 'quarterly' };
   let server;
   let base;
+  let database;
+  let trx;
 
   beforeAll(async () => {
     const url = new URL(process.env.DATABASE_URL);
     if (!['localhost', '127.0.0.1'].includes(url.hostname) && !/^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname)) {
       throw new Error("Use disposable CI or this worktree's private QA database");
     }
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+    db.connection = database;
     const express = require('express');
     const app = express();
     app.use(express.json());
@@ -54,10 +67,15 @@ postgres('a plan whose first visit carries no plan marks', () => {
     await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
     base = `http://127.0.0.1:${server.address().port}/r`;
   });
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    trx = await database.transaction();
+    db.connection = trx;
+  });
+  afterEach(async () => { if (trx) await trx.rollback(); });
   afterAll(async () => {
     if (server) await new Promise((resolve) => { server.close(resolve); });
-    await db.destroy();
+    await database?.destroy();
   });
 
   async function person() {
