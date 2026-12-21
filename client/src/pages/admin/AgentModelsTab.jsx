@@ -34,7 +34,7 @@ const FILTERS = [
 ];
 
 export default function AgentModelsTab() {
-  const { area } = useHubParams();
+  const { area, lane: laneParam, set: setHubParams } = useHubParams();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -190,6 +190,15 @@ export default function AgentModelsTab() {
     });
   };
 
+  // ?lane=<id> (a lane's "Change model" link): show that lane, open its picker once, drop the param.
+  useEffect(() => {
+    if (!laneParam || !data) return;
+    const lane = data.lanes.find((l) => l.id === laneParam);
+    setHubParams({ lane: null });
+    document.getElementById(`lane-model-${laneParam}`)?.scrollIntoView?.({ block: "center" });
+    if (lane && !lane.lock && envForLeg(lane.primary)) openPicker(lane, lane.primary, "primary");
+  }, [laneParam, data]);
+
   const onFound = (envs, model) => {
     if (model.id !== UNPIN) {
       setDiscovered((prev) => ({ ...prev, [model.id]: discoveredEntry(model, prev[model.id] || catalog[model.id], model.cap || find?.accepts?.cap) }));
@@ -247,21 +256,13 @@ export default function AgentModelsTab() {
   );
   if (!data) return errorNotice || null;
 
-  const noBackup = data.lanes.filter((l) => !l.fallback).length;
-  const unchecked = data.lanes.filter((l) => l.continuity === "unchecked").length;
   const toggle = (setter, key) => setter((prev) => ({ ...prev, [key]: !prev[key] }));
   const areas = areaKnown ? data.areas.filter((a) => a.key === area) : data.areas;
 
   return (
     <div className="flex flex-col gap-4 pb-6">
       {errorNotice}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="m-0 text-14 text-ink-secondary">
-          <span className="font-medium text-zinc-900 u-nums">{data.lanes.length}</span> AI lanes ·{" "}
-          <span className="u-nums">{noBackup}</span> with no backup ·{" "}
-          <span className="u-nums">{unchecked}</span> unchecked after a switch. Changes apply after Railway restarts; nothing here
-          sends anything to a customer.
-        </p>
+      <div className="flex justify-end">
         <Button size="sm" onClick={() => { invalidateRead(); setMigrating(true); }} className="gap-2">
           <ArrowRightLeft size={13} strokeWidth={2} aria-hidden />
           Move a model…

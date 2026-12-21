@@ -78,7 +78,7 @@ function customerDetail(id, notificationPrefs = {}) {
   };
 }
 
-const appointmentLabel = /Also send appointment SMS to the account owner/i;
+const appointmentLabel = /Also send appointment texts to the account owner/i;
 const billingReportLabel = /Also email service reports to the billing recipient/i;
 
 describe("Customer360ProfileV2 recipient preference recovery", () => {

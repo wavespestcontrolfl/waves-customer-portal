@@ -103,11 +103,9 @@ function ChoiceRow({ idPrefix, opt, selected, disabled, note, onSelect }) {
   return (
     <label
       htmlFor={`${idPrefix}-${opt.value}`}
-      style={{
-        display: "flex", alignItems: "flex-start", gap: 10, padding: "10px 12px", minHeight: 44,
-        borderRadius: 6, border: selected ? "1.5px solid #18181B" : "1px solid #E4E4E7",
-        background: selected ? "#FFFFFF" : "#FAFAFA", cursor: disabled ? "default" : "pointer",
-      }}
+      className={`flex items-start gap-2.5 rounded-[14px] border border-solid px-3 py-2.5 min-h-12 text-14
+        ${selected ? "border-[var(--waves-ocean)] bg-[var(--waves-ice)]" : "border-[var(--border-default)] bg-[var(--surface-primary)]"}
+        ${disabled ? "cursor-default" : "cursor-pointer"}`}
     >
       <input
         id={`${idPrefix}-${opt.value}`}
@@ -117,27 +115,27 @@ function ChoiceRow({ idPrefix, opt, selected, disabled, note, onSelect }) {
         checked={selected}
         disabled={disabled}
         onChange={onSelect}
-        style={{ width: 18, height: 18, marginTop: 2, accentColor: "#18181B", flexShrink: 0 }}
+        className="mt-0.5 h-[18px] w-[18px] shrink-0 accent-[var(--waves-ocean)]"
       />
-      <span style={{ minWidth: 0 }}>
-        <span style={{ display: "block", fontSize: 14, fontWeight: 500, color: "#18181B" }}>{opt.label}</span>
-        <span style={{ display: "block", fontSize: 13, color: "#71717A", marginTop: 2, lineHeight: 1.35 }}>{note}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        <span className="block font-semibold text-[color:var(--text-primary)]">{opt.label}</span>
+        <span className="block mt-0.5 text-ink-secondary leading-snug">{note}</span>
       </span>
     </label>
   );
 }
 
 function PreviewBox({ idPrefix, loading, body, disabled = false, label = "Outgoing text preview" }) {
-  let content = <div style={{ fontSize: 14, color: "#71717A" }}>Pick a date and time to preview the outgoing text.</div>;
-  if (loading) content = <div style={{ fontSize: 14, color: "#71717A" }}>Loading exact text...</div>;
-  else if (body) content = <div style={{ fontSize: 14, color: "#18181B", whiteSpace: "pre-line", lineHeight: 1.45, overflowWrap: "anywhere" }}>{body}</div>;
-  else if (disabled) content = <div style={{ fontSize: 14, color: "#71717A" }}>No outgoing text will send because this SMS template is disabled.</div>;
+  let content = "Pick a date and time to preview the outgoing text.";
+  if (loading) content = "Loading exact text...";
+  else if (body) content = <span className="whitespace-pre-line text-[color:var(--text-primary)]">{body}</span>;
+  else if (disabled) content = "No outgoing text will send because this SMS template is disabled.";
   return (
     <div
       data-testid={`${idPrefix}-preview`}
-      style={{ marginTop: 10, padding: "10px 12px", borderRadius: 6, border: "1px solid #E4E4E7", background: "#FFFFFF" }}
+      className="mt-3 rounded-[14px] border border-solid border-[var(--border-default)] bg-[var(--surface-primary)] px-3 py-2.5 text-14 leading-normal text-ink-secondary [overflow-wrap:anywhere]"
     >
-      <div style={{ fontSize: 12, fontWeight: 600, color: "#71717A", textTransform: "uppercase", letterSpacing: "0.03em", marginBottom: 4 }}>
+      <div className="mb-1 font-semibold text-[color:var(--waves-ocean)]">
         {label}
       </div>
       {content}
@@ -149,10 +147,7 @@ function SkipTextLockRow({ idPrefix, checked, onChange, disabled }) {
   return (
     <label
       htmlFor={`${idPrefix}-lock`}
-      style={{
-        display: "flex", alignItems: "center", gap: 8, marginTop: 8, padding: "8px 10px",
-        borderRadius: 6, border: "1px solid #E4E4E7", background: "#FFFFFF", cursor: disabled ? "default" : "pointer",
-      }}
+      className={`mt-2 flex min-h-12 items-center gap-2 rounded-[14px] border border-solid border-[var(--border-default)] bg-[var(--surface-primary)] px-3 py-2 text-14 text-[color:var(--text-primary)] ${disabled ? "cursor-default" : "cursor-pointer"}`}
     >
       <input
         id={`${idPrefix}-lock`}
@@ -160,9 +155,9 @@ function SkipTextLockRow({ idPrefix, checked, onChange, disabled }) {
         checked={Boolean(checked)}
         disabled={disabled}
         onChange={(e) => onChange?.(e.target.checked)}
-        style={{ width: 16, height: 16, accentColor: "#18181B", flexShrink: 0 }}
+        className="h-[18px] w-[18px] shrink-0 accent-[var(--waves-ocean)]"
       />
-      <span style={{ fontSize: 13, color: "#18181B" }}>
+      <span>
         Lock this arrival window from auto-dispatch (we agreed on this time)
       </span>
     </label>
@@ -196,9 +191,9 @@ export default function TimePromiseChoice(props) {
   return (
     <fieldset
       data-testid={`${idPrefix}-group`}
-      style={{ border: "1px solid #E4E4E7", borderRadius: 8, padding: 12, margin: "0 0 14px 0", background: "#FAFAFA" }}
+      className="min-w-0 mb-3.5 rounded-[14px] border border-solid border-[var(--border-default)] bg-[var(--surface-page)] p-3"
     >
-      <legend style={{ fontSize: 14, fontWeight: 600, color: "#18181B", padding: "0 4px" }}>{legend}</legend>
+      <legend className="px-1 text-14 font-semibold text-[color:var(--text-primary)]">{legend}</legend>
       <div style={{ display: "grid", gap: 8, marginTop: 6 }}>
         {options.map((opt) => (
           <ChoiceRow
@@ -213,7 +208,7 @@ export default function TimePromiseChoice(props) {
         ))}
       </div>
       {showSkipLock && <SkipTextLockRow idPrefix={idPrefix} checked={props.lockChecked} onChange={props.onLockChange} disabled={props.disabled} />}
-      {showRequired && <div data-testid={`${idPrefix}-required`} style={{ fontSize: 13, color: "#52525B", marginTop: 8 }}>{PICK_PROMPT}</div>}
+      {showRequired && <div data-testid={`${idPrefix}-required`} className="mt-2 text-14 text-ink-secondary">{PICK_PROMPT}</div>}
       {showPreview && <PreviewBox idPrefix={idPrefix} loading={preview.loading} body={preview.body} disabled={preview.disabled} />}
     </fieldset>
   );
@@ -241,7 +236,7 @@ function previewContextForService(service, serviceTypeOverride) {
 
 export function EditMoveNotificationSection({
   service, form, seriesPreview, reminder24hOn, notificationType, setNotificationType,
-  customerAskedTime, setCustomerAskedTime, saving, comboMove, colors, labelStyle, inputStyle,
+  customerAskedTime, setCustomerAskedTime, saving, comboMove, labelStyle, inputStyle,
   picked = true, onPicked = null,
 }) {
   const slot = { date: form.scheduledDate, start: form.windowStart, reminder24hOn, originalDate: service.scheduledDate };
@@ -265,14 +260,14 @@ export function EditMoveNotificationSection({
   }
   return (
     <>
-      <AskedTimeBoxLegacy id="edit-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={saving} colors={colors} style={{ marginBottom: 14 }} slot={slot} />
+      <AskedTimeBoxLegacy id="edit-appt-asked-time" checked={customerAskedTime} onChange={setCustomerAskedTime} disabled={saving} style={{ marginBottom: 14 }} slot={slot} />
       <div style={{ marginBottom: 14 }}>
         <label style={labelStyle}>Client booking notifications</label>
         <select value={notificationType} onChange={(e) => setNotificationType(e.target.value)} className="font-medium" style={inputStyle}>
           <option value="none">Don&rsquo;t send a notification</option>
           <option value="sms">Text message</option>
         </select>
-        <div style={{ fontSize: 12, color: colors.muted, marginTop: 6 }}>
+        <div className="mt-1.5 text-14 text-ink-secondary">
           This save moves the appointment. This controls the immediate reschedule text; automated reminders will follow the new appointment time.
         </div>
       </div>
@@ -368,16 +363,16 @@ function createPreviewContext(customer, services) {
 }
 
 export function CreateTimePromiseSection({
-  checked, onChange, disabled, colors, slot, customer, services, sendSms = true, picked = true, onPicked = null,
+  checked, onChange, disabled, slot, customer, services, sendSms = true, picked = true, onPicked = null,
 }) {
   if (!isCreateGuardEnabled()) {
-    return <AskedTimeBoxLegacy id="new-appt-asked-time" checked={checked} onChange={onChange} disabled={disabled} colors={colors} slot={slot} />;
+    return <AskedTimeBoxLegacy id="new-appt-asked-time" checked={checked} onChange={onChange} disabled={disabled} slot={slot} />;
   }
   if (!sendSms) {
     return (
       <div data-testid="new-appt-time-promise-sms-off" style={{ marginBottom: 14 }}>
         <SkipTextLockRow idPrefix="new-appt-time-promise" checked={checked} onChange={onChange} disabled={disabled} />
-        <div style={{ fontSize: 12, color: "#71717A", marginTop: 4 }}>
+        <div className="mt-1 text-14 text-ink-secondary">
           Confirmation SMS is off — this only controls whether auto-dispatch can move this time.
         </div>
       </div>

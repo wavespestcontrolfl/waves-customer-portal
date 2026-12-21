@@ -449,13 +449,13 @@ const detail = {
           await page.getByText("Historical activity 100", { exact: true }).waitFor();
           await page.getByRole("button", { name: "Load older activity", exact: true }).click();
           await page.getByText("Older side gate note", { exact: true }).waitFor();
-          await page.getByRole("combobox", { name: "Filter activity" }).selectOption("interaction");
+          await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Notes & interactions" }).click();
           await page.getByText("Older side gate note", { exact: true }).waitFor();
           assert.equal(await page.getByText("Historical activity 1", { exact: true }).count(), 0);
           await page.getByRole("searchbox", { name: "Search activity" }).fill("side gate");
           await page.waitForResponse((response) => new URL(response.url()).searchParams.get("search") === "side gate");
           await page.getByText("Older side gate note", { exact: true }).waitFor();
-          await page.getByRole("combobox", { name: "Filter activity" }).scrollIntoViewIfNeeded();
+          await page.getByRole("group", { name: "Show" }).scrollIntoViewIfNeeded();
           await page.screenshot({ path: `${output}/${device}-history-filter.png` });
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
           scenario.history = { pages: 3, events: 105, fullHistoryFilter: true, search: true };
@@ -520,7 +520,7 @@ const detail = {
           .selectOption("__new__");
         await popup.getByLabel("Payer name *").fill("Local draft payer");
         await popup
-          .locator(".c360-recipient-overrides")
+          .getByRole("button", { name: /^(Save recipients|Recipients saved)$/ })
           .scrollIntoViewIfNeeded();
         await page.screenshot({
           path: `${output}/${device}-recipients-review.png`,

@@ -74,7 +74,7 @@ export default function LaneModelCard({ lane, catalog, draft, effectiveLeg, envF
   ].filter((x) => x.leg);
 
   return (
-    <Card className={cn("flex flex-col gap-2 p-4", changed && "bg-zinc-50")}>
+    <Card id={`lane-model-${l.id}`} className={cn("flex flex-col gap-2 p-4", changed && "bg-zinc-50")}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
           <span className="flex flex-wrap items-center gap-1.5 text-14 font-medium text-zinc-900">
