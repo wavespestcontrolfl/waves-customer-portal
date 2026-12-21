@@ -87,6 +87,7 @@ import MistingLayoutCard from '../components/estimate/MistingLayoutCard';
 import RoofPointsCard, { hasRoofPoints } from '../components/estimate/RoofPointsCard';
 import ExclusionWorkDiagram, { hasExclusionStudio } from '../components/estimate/ExclusionWorkDiagram';
 import WalkthroughPhotosStrip, { walkthroughPageState } from '../components/estimate/WalkthroughPhotosStrip';
+import PhotoAssessmentSection from '../components/estimate/PhotoAssessmentSection';
 import FieldFindingPhotoCard, { hasFieldFindingPhoto } from '../components/estimate/FieldFindingPhotoCard';
 import TerminalStateCard from '../components/estimate/TerminalStateCard';
 import ProposalDetailCard from '../components/estimate/ProposalDetailCard';
@@ -10725,6 +10726,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     );
   };
 
+  // PhotoAssessmentSection (/data `photoAssessment`) is mounted below on existing lines, as WalkthroughPhotosStrip is:
+  // above the price while the estimate is on offer, under the booking once it is accepted, so the customer can still
+  // read it. It renders nothing without the key.
   if (!canAccept && !reviewBeforeBooking) {
     // An accepted estimate keeps a read-only recap of the booked services +
     // pricing below the banner (legacy parity) so the customer/bookkeeper can
@@ -10790,7 +10794,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               : (cta?.commercialFirstVisit?.state === 'booked' ? firstVisitLabel(cta.commercialFirstVisit.visit) : null)}
             appointmentServiceType={existingAppointment?.serviceType || null}
           />
-          <AcceptanceRecordCard acceptance={data.acceptance} />
+          <AcceptanceRecordCard acceptance={data.acceptance} /><PhotoAssessmentSection assessment={data.photoAssessment} />
           <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
           {data.referral ? <EstimateReferralCard referral={data.referral} token={token} staffView={readOnlyPreview} /> : null}
           <AppShowcaseCard />
@@ -10819,7 +10823,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             ask-bar condition below. */}
         {data.returnVisit
           ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={showAskBar && !isRegulatedCertificateSurface} />
-          : null}
+          : null}<PhotoAssessmentSection assessment={data.photoAssessment} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
@@ -11003,7 +11007,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {/* aiPanelBlock below renders the Ask bar on this branch (regulated
             certificate surfaces excepted), so the action follows that. */}
-        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}
+        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<PhotoAssessmentSection assessment={data.photoAssessment} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
@@ -11596,7 +11600,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       {(ctaPhase === 'review' || (ctaPhase === 'submitting' && inlineCardIntent)) && reservation ? (
         reviewContent
       ) : (
-        <>
+        <><PhotoAssessmentSection assessment={data.photoAssessment} />
           {/* One-time mode toggle — only rendered when admin opted this
               estimate into the one-time option AND there's a non-zero
               one-time price to offer. Default mode is 'recurring' so

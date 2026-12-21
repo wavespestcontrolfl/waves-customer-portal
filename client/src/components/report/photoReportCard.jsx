@@ -8,8 +8,9 @@ export const BODY = '#3F4A65';
 
 export function SectionCard({ children, style, ...rest }) {
   // data-glass is inert without html[data-glass-theme]; rest props carry role/aria.
+  // A word longer than the card (a pasted link in a staff-written summary) wraps instead of being cut off.
   return (
-    <section {...rest} data-glass="card" style={estimateCard(style)}>
+    <section {...rest} data-glass="card" style={estimateCard({ overflowWrap: 'anywhere', ...style })}>
       {children}
     </section>
   );
