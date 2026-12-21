@@ -269,6 +269,39 @@ postgres('Inventory products (live Postgres)', () => {
       expect(job.cost).toBeCloseTo(40.32, 6);
     });
 
+    test.each([{}, { shippingCost: 0 }])('a sub-cent price stays positive when scaled to 1000 units (%j)', async (fields) => {
+      const product = await addProduct({ unit_size_oz: 1000, inventory_unit: 'fl_oz', inventory_on_hand: 0 });
+      const price = await addOffer(product, { name: 'Synthetic SiteOne Supply' }, { price: 12, quantity: '1 fl oz' });
+      const row = await reprice(product, price.vendor_id, { price: 0.004, ...fields });
+      const catalog = () => trx('products_catalog').where({ id: product.id }).first();
+      const solo = await catalog();
+      const cheaper = await addOffer(product, { name: 'Other Synthetic Supply' }, { price: 3.5, quantity: '1000 fl oz', shipping_cost: 0 });
+      await reprice(product, price.vendor_id, { price: 0.004 });
+      const { planGroups, toPlanProduct } = require('../services/procurement/weekly-buy-list');
+      const planned = toPlanProduct({
+        row: product, pricing: [{ ...row, vendor_name: 'Synthetic SiteOne Supply' }], now: new Date('2026-12-20T12:00:00Z'),
+      });
+      const group = {
+        demand: new Map([[product.id, { qty: 1000, unit: 'fl_oz', reasons: new Set(['lawn_plan']) }]]),
+        firstAt: '2026-12-07', lawnNoPlan: 0, unplanned: 0, unitProblems: new Set(), mixMissing: new Set(), extra: new Set(), lawnMismatch: new Set(),
+      };
+      const lists = planGroups({ groups: new Map([['a', group]]), products: new Map([[product.id, planned]]), techs: new Map() });
+      expect({ cost: Number(solo.best_price), winner: (await catalog()).best_vendor_pricing_id, cents: lists.get('a').estTotalCents })
+        .toEqual({ cost: 4, winner: cheaper.id, cents: 400 });
+    });
+
+    test.each([['off', 'manual'], ['on', 'price_report']])('an unresolved hazmat fee keeps the weekly line unpriced (%s, %s)', (setting, source) => {
+      const { toPlanProduct } = require('../services/procurement/weekly-buy-list');
+      process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS = setting;
+      const planned = toPlanProduct({
+        row: { id: 'p1', name: 'Synthetic liquid', inventory_unit: 'fl_oz', inventory_on_hand: '0' },
+        now: new Date('2026-12-20T12:00:00Z'),
+        pricing: [{ product_id: 'p1', vendor_id: 'v', quantity: '1 gal', is_best_price: true, price: '90', price_amount: '90',
+          source_type: source, landed_cost: '90.00', hazmat_fee_estimate: '5' }],
+      });
+      expect(planned.packCents).toBeNull();
+    });
+
     test('a price-only save uses the saved shipping and tax rate on the new price throughout', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
       const price = await addOffer(product, {}, saved);

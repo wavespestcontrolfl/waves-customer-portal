@@ -246,10 +246,14 @@ function extraDelivery(row) {
   return Number(row.hazmat_fee_estimate) > 0 || (estimate > 0 && !inCost);
 }
 
+function packCents(row, price) {
+  return price > 0 && price < 0.01 && manualCostsEnabled(row.source_type) ? price * 100 : Math.round(price * 100);
+}
+
 // Add shipping to the pack directly, without a trip through the per-ounce price.
 function manualPackWithShipping(row, price, shipping) {
   if (!shipping || !manualCostsEnabled(row.source_type)) return null;
-  return { cents: Math.round(manualTotal(price, shipping.amount, 0) * 100), plusShipping: false };
+  return { cents: packCents(row, manualTotal(price, shipping.amount, 0)), plusShipping: false };
 }
 
 function vendorPackPrice(row) {
@@ -263,13 +267,15 @@ function packCostCents(row) {
   const oz = quantityToOz(row.quantity);
   // A pack sold by item count ("25 ea"): the comparison ranks it per item. The catalog's own container is this pack, so one
   // pack is the row's count of items; the delivered pack cost is the delivered per-item figure times that count.
-  const scored = scoreVendorRows([{ ...row, price_amount: price }], oz > 0 ? {} : { container_size: row.quantity }).ranked[0];
+  // Only the manual zero-tax check needs this field. A pack total alone cannot resolve a fee.
+  const { landed_cost: manual_pack_total, ...offer } = row;
+  const scored = scoreVendorRows([{ ...offer, manual_pack_total, price_amount: price }], oz > 0 ? {} : { container_size: row.quantity }).ranked[0];
   // An exempt price with unknown shipping can still have a vendor shipping
   // rule. Use the same decision as Inventory before accepting the stated total.
   const stated = [row.shipping_cost, row.tax_rate].some((value) => value != null);
   if (stated && !scored.shipping) {
     return {
-      cents: Math.round(vendorTotal(row, price, { ship: row.shipping_cost, tax: row.tax_rate }) * 100),
+      cents: packCents(row, vendorTotal(row, price, { ship: row.shipping_cost, tax: row.tax_rate })),
       plusShipping: extraDelivery(row),
     };
   }
@@ -284,13 +290,14 @@ function packCostCents(row) {
   // is a count unit; equal to the sticker is valid: free delivery). Otherwise the per-item figure is only the sticker.
   const landedPerItem = Number(row.landed_unit_price) > 0 && parsePackCount(`1 ${unit}`) != null;
   const delivered = oz > 0 ? scored.deliveredPerOz * oz : (scored.shipping != null || landedPerItem) && scored.rankPerUnit * (price / scored.perUnit);
-  if (delivered > 0) return { cents: Math.round(delivered * 100), plusShipping: false };
-  return { cents: carriesDelivery ? null : Math.round(price * 100), plusShipping: false };
+  if (delivered > 0) return { cents: packCents(row, delivered), plusShipping: false };
+  return { cents: carriesDelivery ? null : packCents(row, price), plusShipping: false };
 }
 
 function costCents(product, packs) {
   if (!(packs > 0) || product.packCents == null || product.countOrder) return null;
-  return product.packCents * packs;
+  const total = product.packCents * packs;
+  return Number.isInteger(product.packCents) ? total : Math.round(Number(total.toPrecision(15)));
 }
 
 /**

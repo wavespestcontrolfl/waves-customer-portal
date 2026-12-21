@@ -44,6 +44,8 @@ function catalogAmount(best, total) {
 const scaled = (amount) => BigInt(Math.round((Number(amount) || 0) * 10000));
 function manualTotal(price, shipping, taxRate) {
   const total = (scaled(price) + scaled(shipping)) * (10000n + scaled(taxRate));
+  // A sub-cent price is still a cost. Scale it before rounding to cents.
+  if (total > 0n && total < 1000000n) return Number(total) / 100000000;
   return Number((total + 500000n) / 1000000n) / 100;
 }
 

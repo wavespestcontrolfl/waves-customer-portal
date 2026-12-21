@@ -3448,7 +3448,8 @@ function manualZeroTax(row) {
   if (numberOrNull(row.tax_rate) !== 0 || row.shipping_estimate != null || !manualCostsEnabled(row.source_type)) return false;
   const sticker = numberOrNull(row.price_amount) ?? numberOrNull(row.price);
   if (sticker == null) return false;
-  if (row.landed_cost != null && numberOrNull(row.landed_cost) !== manualTotal(sticker, 0, 0)) return false;
+  const stored = row.landed_cost ?? row.manual_pack_total;
+  if (stored != null && numberOrNull(stored) !== Math.round(manualTotal(sticker, 0, 0) * 100) / 100) return false;
   if (row.landed_unit_price == null) return true;
   const oz = quantityToOz(row.quantity);
   return row.unit_normalized === 'oz' && oz > 0
