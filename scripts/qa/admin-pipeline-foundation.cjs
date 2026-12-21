@@ -558,9 +558,24 @@ async function main() {
         [],
         `Actions dialog text below 14px at ${width}`,
       );
-      await actionsDialog
-        .getByRole("button", { name: "Close actions menu" })
-        .click();
+      // Archive asks in the shared confirm, not the browser's own pop-up, and Cancel archives nothing.
+      await actionsDialog.getByRole("button", { name: "Archive", exact: true }).click();
+      const archiveConfirm = page.getByRole("dialog", { name: "Confirmation" });
+      await archiveConfirm.getByRole("button", { name: "Archive", exact: true }).waitFor();
+      assert.deepEqual(
+        await archiveConfirm.evaluate(visibleTypography),
+        [],
+        `Archive confirm text below 14px at ${width}`,
+      );
+      const confirmShot = path.join(output, `archive-confirm-${width}.png`);
+      await page.screenshot({ path: confirmShot });
+      report.screenshots.push(confirmShot);
+      await archiveConfirm.getByRole("button", { name: "Cancel", exact: true }).click();
+      await archiveConfirm.waitFor({ state: "detached" });
+      assert.ok(
+        !report.requests.some((request) => request.key.endsWith("/archive")),
+        `Cancel sent an archive request at ${width}`,
+      );
       if (width >= 768) {
         await page.getByRole("button", { name: "Follow Up", exact: true }).click();
         const followUpDialog = page.getByRole("dialog", {
