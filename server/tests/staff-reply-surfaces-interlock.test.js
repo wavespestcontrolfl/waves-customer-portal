@@ -20,7 +20,6 @@ const OPERATOR_ROUTES = fs.readdirSync(routesDir)
 // the thread (provider-handoff-reservation.js), which the claim respects.
 const NOTIFICATION_SENDS = new Set([
   'admin-billing-health.js:purpose=payment_receipt', // charge-now receipt: no entryPoint, keyed by purpose
-  'admin-customer-intel.js:admin_customer_intel_retention_approve',
   'admin-estimates.js:admin_estimate_send',
   // outbound nudges: the wrapper would park the customer's open question as
   // answered by staff and log a false 'ignored' outcome (pre-push audit, r6)
