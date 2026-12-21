@@ -1,10 +1,7 @@
-import { formatETDateOnly } from "../../../lib/timezone";
+import { formatETDate, formatETDateOnly, formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays } from "../../../lib/staffTimeDate";
 
 export const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// STATUS_COLORS / TYPE_COLORS / DOC_CAT_COLORS pulled out of palette into
-// explicit hex maps so completed/exported, shift/drive, and sop/offer_letter
-// stay visually distinct (would all collapse to zinc-900 under naive fold).
 export const D = {
   bg: "var(--staff-bg, #F4F4F5)",
   card: "var(--staff-card, #FFFFFF)",
@@ -175,25 +172,6 @@ export const dayWords = (value) => formatETDateOnly(ymdOnly(value), { weekday: "
 export const weekWords = (monday) =>
   `${formatETDateOnly(monday, { month: "short", day: "numeric" })} to ${formatETDateOnly(addStaffCalendarDays(monday, 6), { month: "short", day: "numeric", year: "numeric" })}`;
 
-export const STATUS_COLORS = {
-  active: "var(--staff-green, #15803D)", // green-700
-  completed: "var(--staff-zinc-strong, #3F3F46)", // zinc-700 — distinct from exported
-  edited: "var(--staff-amber, #A16207)", // amber-700
-  voided: "var(--staff-red, #991B1B)", // alert-fg red
-  pending: "var(--staff-amber, #A16207)", // amber (mirrors edited = needs attention)
-  approved: "var(--staff-green, #15803D)", // green (mirrors active = good state)
-  disputed: "var(--staff-red, #991B1B)", // red (mirrors voided = bad state)
-  rejected: "var(--staff-red, #991B1B)", // red
-  exported: "var(--staff-zinc-mid, #52525B)", // zinc-600 — distinct from completed
-};
-export const TYPE_COLORS = {
-  shift: "var(--staff-zinc-strong, #3F3F46)", // zinc-700
-  job: "var(--staff-green, #15803D)", // green
-  break: "var(--staff-amber, #A16207)", // amber
-  drive: "var(--staff-accent, #18181B)", // zinc-900 — distinct from shift
-  admin_time: "var(--staff-muted, #71717A)", // zinc-500
-};
-
 export const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 export const thStyle = {
@@ -205,17 +183,6 @@ export const thStyle = {
   borderBottom: `1px solid ${D.border}`,
 };
 export const tdStyle = { padding: "8px 6px", color: D.text, fontSize: 14 };
-// A timesheet day cell's button: fills the cell and looks like the cell text.
-export const dayCellButton = {
-  width: "100%",
-  padding: 0,
-  background: "transparent",
-  border: "none",
-  color: "inherit",
-  font: "inherit",
-  textAlign: "left",
-  cursor: "pointer",
-};
 
 // The signed-in staff profile AdminLayoutV2 stores at login; role decides
 // which roster actions render (the server enforces it regardless).
@@ -269,4 +236,14 @@ export function LoadFailedNotice({ children, onRetry }) {
       </button>
     </div>
   );
+}
+
+// An entry's day in plain words: "Tue, Dec 15".
+export const entryDay = (iso) => formatETDate(iso, { weekday: "short", month: "short", day: "numeric" });
+// An entry's clock times: "7:00 AM to 4:00 PM". A clock-out on another day names that day; an
+// entry still open shows its clock-in only.
+export function timeRange(e) {
+  if (!e.clock_out) return formatETTime(e.clock_in);
+  const outDay = entryDay(e.clock_out) === entryDay(e.clock_in) ? "" : `${entryDay(e.clock_out)}, `;
+  return `${formatETTime(e.clock_in)} to ${outDay}${formatETTime(e.clock_out)}`;
 }

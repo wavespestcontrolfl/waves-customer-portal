@@ -7,7 +7,7 @@ import { staffMondayET as getMonday } from "../../../lib/staffTimeDate";
 import { etDateString, etDatetimeLocalToISO, etDatetimeLocalValue, formatETDateTime } from "../../../lib/timezone";
 import { sentenceCase } from "./staffShared";
 
-const ENTRY_TYPES = ["shift", "job", "break", "drive", "admin_time"];
+export const ENTRY_TYPES = ["shift", "job", "break", "drive", "admin_time"];
 // A clock time in plain words: "Tue, Jul 7, 7:30 AM".
 const whenWords = (iso) =>
   formatETDateTime(iso, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });

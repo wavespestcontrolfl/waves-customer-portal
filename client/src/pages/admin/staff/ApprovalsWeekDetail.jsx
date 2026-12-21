@@ -1,19 +1,12 @@
 // admin-ui-standard: v1
-import { formatETDate, formatETTime } from "../../../lib/timezone";
 import { Badge, Button, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
-import { STATUS_TONE, dayWords, fmt, fmtHrs, sentenceCase, unpaidMinutesOf } from "./staffShared";
+import { STATUS_TONE, dayWords, entryDay, fmt, fmtHrs, sentenceCase, timeRange, unpaidMinutesOf } from "./staffShared";
 
 // One tech's week on the Approvals tab: a card for each day up to 1100px, then
 // the entries the office can act on, each with its own short buttons.
-const entryDay = (iso) => formatETDate(iso, { weekday: "short", month: "short", day: "numeric" });
 const needsReview = (e) => Boolean(e.auto_closed_at && !e.auto_close_reviewed_at);
 
 // "7:30 AM to 5:05 PM", naming the day when the clock-out falls on another one.
-function timeRange(e) {
-  if (!e.clock_out) return formatETTime(e.clock_in);
-  const outDay = entryDay(e.clock_out) === entryDay(e.clock_in) ? "" : `${entryDay(e.clock_out)}, `;
-  return `${formatETTime(e.clock_in)} to ${outDay}${formatETTime(e.clock_out)}`;
-}
 
 function DayTable({ dailies }) {
   // The Lunch column appears only when a day in this week has one.
