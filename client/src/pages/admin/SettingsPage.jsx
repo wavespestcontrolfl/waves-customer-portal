@@ -2196,25 +2196,18 @@ function ServiceCoverageSettingsTab() {
           <Card>
             <CardHeader><CardTitle>Map privacy and notes</CardTitle></CardHeader>
             <CardBody>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Default layout">
-                <Select value={config.defaultLayout || "split"} onChange={(event) => update({ defaultLayout: event.target.value })}>
-                  <option value="split">Map right / list left</option>
-                  <option value="map_top">Map top / list below</option>
-                  <option value="list_only">List only</option>
-                  <option value="map_only">Map only</option>
-                </Select>
-              </Field>
+            <div className="max-w-xs">
               <Field label="Map precision">
-                <Select value={config.mapPrecisionMode || "exact"} onChange={(event) => update({ mapPrecisionMode: event.target.value })}>
+                <Select
+                  value={config.mapPrecisionMode === "hidden" ? "hidden" : "exact"}
+                  onChange={(event) => update({ mapPrecisionMode: event.target.value })}
+                >
                   <option value="exact">Exact pins</option>
-                  <option value="approximate">Approximate zones</option>
                   <option value="hidden">Hide map</option>
                 </Select>
               </Field>
             </div>
             <Toggle checked={config.showInaccessibleReasonsToCustomer !== false} onChange={(value) => update({ showInaccessibleReasonsToCustomer: value })} label="Show inaccessible reasons" />
-            <Toggle checked={!!config.showTechnicianNotesToCustomer} onChange={(value) => update({ showTechnicianNotesToCustomer: value })} label="Show technician notes" description="Default should stay off for internal-only notes." />
             </CardBody>
           </Card>
 
@@ -2240,6 +2233,8 @@ function ServiceCoverageSettingsTab() {
           showMap={config.showMap !== false && config.mapPrecisionMode !== "hidden"}
           showList={config.showList !== false}
           showSummary={config.showSummaryCounts !== false}
+          showAddress={config.showAddress !== false}
+          showServiceDate={config.showServiceDate !== false}
           statusLabels={config.statusLabels || {}}
           serviceLine={serviceLine === "default" ? "pest" : serviceLine}
         />
@@ -2248,7 +2243,7 @@ function ServiceCoverageSettingsTab() {
   );
 }
 
-function ServiceCoverageAdminPreview({ title, intro, disclaimer, showMap, showList, showSummary, statusLabels, serviceLine }) {
+function ServiceCoverageAdminPreview({ title, intro, disclaimer, showMap, showList, showSummary, showAddress = true, showServiceDate = true, statusLabels, serviceLine }) {
   const sampleItems = serviceLine === "lawn"
     ? [
       { label: "A", area: "Front Lawn", description: "Lawn treatment completed.", status: "completed" },
@@ -2271,10 +2266,12 @@ function ServiceCoverageAdminPreview({ title, intro, disclaimer, showMap, showLi
       <div className="rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-hover)] p-4">
         <h4 className="text-22 leading-[1.3] font-medium text-ink-primary">{title || "Service Coverage"}</h4>
         <p className="mt-1 text-ui-body text-ink-secondary">{intro}</p>
-        <div className="mt-3 text-ui-caption text-ink-secondary u-nums">
-          <div>12312 Cedar Pass Trl, Parrish, FL 34219</div>
-          <div>Sunday, May 17, 2026</div>
-        </div>
+        {(showAddress || showServiceDate) && (
+          <div className="mt-3 text-ui-caption text-ink-secondary u-nums">
+            {showAddress && <div>742 Sample Palm Way, Bradenton, FL 34202</div>}
+            {showServiceDate && <div>Sunday, May 17, 2026</div>}
+          </div>
+        )}
         {showSummary && (
           <div className="mt-3 flex flex-wrap gap-2">
             {["Completed: 2", "Inspected: 0", "Inaccessible: 0", "Needs Attention: 0"].map((chip) => (

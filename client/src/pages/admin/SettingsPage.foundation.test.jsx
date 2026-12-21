@@ -934,4 +934,23 @@ describe("Settings hardening (Track 3)", () => {
     await waitFor(() => expect(removeItem).toHaveBeenCalledWith("waves_admin_token"));
     expect(loc.href).toBe(`/admin/login?next=${encodeURIComponent("/admin/settings?tab=gates")}`);
   });
+
+  it("omits dead Reports controls and honors Show address / Show service date in the preview", async () => {
+    mount("service-reports");
+    await screen.findByText("Service coverage", { exact: true });
+    expect(screen.queryByLabelText("Default layout")).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: /Show technician notes/ })).not.toBeInTheDocument();
+    const precision = screen.getByLabelText("Map precision");
+    expect([...precision.options].map((o) => o.value)).toEqual(["exact", "hidden"]);
+
+    expect(screen.getByText("742 Sample Palm Way, Bradenton, FL 34202")).toBeInTheDocument();
+    expect(screen.getByText("Sunday, May 17, 2026")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show address" }));
+    expect(screen.queryByText("742 Sample Palm Way, Bradenton, FL 34202")).not.toBeInTheDocument();
+    expect(screen.getByText("Sunday, May 17, 2026")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show service date" }));
+    expect(screen.queryByText("Sunday, May 17, 2026")).not.toBeInTheDocument();
+  });
 });
