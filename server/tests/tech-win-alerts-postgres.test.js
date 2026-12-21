@@ -112,6 +112,26 @@ const log = require('../services/logger');
     expect(banners).toHaveLength(1);
   });
 
+  test('a session that expires inside the transaction loses its private banner', async () => {
+    await addSale();
+    await sweep();
+    const { rows: [{ expired }] } = await conn.raw('SELECT extract(epoch FROM now())::float8 + 0.001 AS expired');
+    await conn.raw('SELECT pg_sleep(0.004)');
+    const subscription_data = { ...device.subscription_data, session_exp: expired };
+    await conn('push_subscriptions').update({ subscription_data });
+    expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff({ ...device, subscription_data })).toBe(false);
+  });
+
+  test('handoff protects the source from a concurrent reversal until the claim commits', async () => {
+    await addSale();
+    const queries = [];
+    const record = ({ sql }) => queries.push(sql);
+    conn.on('query', record);
+    try { await sweep(); } finally { conn.removeListener('query', record); }
+    expect(banners).toHaveLength(1);
+    expect(queries.filter((q) => q.includes('from "estimates"')).pop()).toMatch(/for share.*nowait/i);
+  });
+
   test('a phone reassigned at the banner claim loses its private title', async () => {
     await addSale();
     await conn.raw(`
@@ -491,6 +511,8 @@ const log = require('../services/logger');
     const tier = LADDER_TIERS[1];
     const plan = { accepted_on: etDateString(now), estimate_id: await addSale(), technician_id: id, customer_id: customer, is_recurring: true, service_category: 'pest', quality_floor_applied: false, locked_rate_bps: tier.rateBps, ladder_tier: tier.key, created_at: now };
     await conn('commission_plan_events').insert(plan);
+    await sweep();
+    expect(banners[0]?.title).toBe('New commission tier');
     expect((await sources()).map((e) => e.kind)).toEqual(['tier', 'estimate']);
     await conn('commission_plan_events').update({ service_category: 'lawn' });
     expect((await sources()).map((e) => e.kind)).toEqual(
@@ -515,6 +537,8 @@ const log = require('../services/logger');
     expect(await sources()).toEqual([]);
     await conn('payroll_checks').update({ pay_date: etDateString(now) });
     expect((await sources()).map((e) => e.kind)).toEqual(['commission']);
+    await sweep();
+    expect(banners[0]?.title).toBe('Commission on your paycheck');
     await conn('payroll_pay_lines').update({ source_type: null });
     expect(await sources()).toEqual([]);
     await conn('payroll_pay_lines').update(line);

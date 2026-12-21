@@ -808,22 +808,22 @@ function WinCard({ n, busy, onDismiss }) {
   const { headline, scoreboard } = n.payload || {};
   return (
     <article aria-label={headline} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
-      padding: 14, borderRadius: 14, background: '#1b2c5b', color: '#fff' }}>
+      padding: 14, borderRadius: 14, background: 'var(--waves-gold-ink, var(--brand))', color: 'white' }}>
       <div style={{ flex: '1 1 270px', minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#ffd700" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="var(--waves-gold, gold)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
             <path d="M6 3h12v5a6 6 0 0 1-12 0zM6 5H2v1a6 6 0 0 0 5 6m11-7h4v1a6 6 0 0 1-5 6M12 14v5m-5 2h10m-8 0 1-2h4l1 2"/>
           </svg>
           <strong style={{ fontSize: 17, lineHeight: 1.25, overflowWrap: 'anywhere' }}>{headline}</strong>
         </div>
-        <p style={{ fontSize: 15, lineHeight: 1.4, margin: '6px 0 0', color: '#f0f6ff' }}>{n.message}</p>
+        <p style={{ fontSize: 15, lineHeight: 1.4, margin: '6px 0 0' }}>{n.message}</p>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap', gap: 10 }}>
-        {scoreboard && !busy && <Link to="/admin/timetracking?tab=scoreboard" style={{ background: '#ffd700', color: '#1b2c5b',
+        {scoreboard && !busy && <Link to="/admin/timetracking?tab=scoreboard" style={{ background: 'var(--waves-gold, gold)', color: 'var(--waves-gold-ink, var(--brand))',
           padding: '0 12px', borderRadius: 9, display: 'flex', alignItems: 'center', minHeight: 46, fontWeight: 700, fontSize: 15 }}>View scoreboard</Link>}
         <button type="button" onClick={onDismiss} style={{ minHeight: 46, padding: '0 14px', fontSize: 15, fontWeight: 700,
-          color: scoreboard ? 'white' : '#1b2c5b', background: scoreboard ? 'transparent' : '#ffd700',
-          border: '1px solid ' + (scoreboard ? '#b4c2d6' : '#ffd700'), borderRadius: 9 }}>Got it</button>
+          color: scoreboard ? 'white' : 'var(--waves-gold-ink, var(--brand))', background: scoreboard ? 'transparent' : 'var(--waves-gold, gold)',
+          border: '1px solid ' + (scoreboard ? 'currentColor' : 'var(--waves-gold, gold)'), borderRadius: 9 }}>Got it</button>
       </div>
     </article>
   );

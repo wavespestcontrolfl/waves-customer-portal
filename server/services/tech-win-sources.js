@@ -5,14 +5,15 @@ const { getPolicyStrict, withMonthRank, isOverMonthlyCap } = require('./review-i
 const { SOURCE_TYPE } = require('./payroll-commission');
 
 // Credit only the seller on record at acceptance, independently of commission.
-function accepted(conn, id) {
+function accepted(conn, id, since, now, protect) {
   return conn('estimates as e')
     .where({ 'e.sold_by_technician_id': id, 'e.status': 'accepted' })
     .whereNull('e.archived_at').whereNotNull('e.customer_id')
-    .whereColumn('e.sold_by_set_at', '<=', 'e.accepted_at');
+    .whereColumn('e.sold_by_set_at', '<=', 'e.accepted_at').whereBetween('e.accepted_at', [since, now])
+    .modify(protect, 'e').select('e.id as sourceId', 'e.accepted_at as at');
 }
 
-async function creditedReviews(conn, id, since, now) {
+async function creditedReviews(conn, id, since, now, protect) {
   // Key by review so a replacement payout cannot trigger a second banner.
   const policy = await getPolicyStrict(conn).catch((err) => {
     if (err.code !== 'review_policy_malformed') throw err;
@@ -30,18 +31,16 @@ async function creditedReviews(conn, id, since, now) {
     .whereBetween('g.star_rating', [policy.minRating, 5]).whereIn('p.status', ['earned', 'paid'])
     .where('p.amount_cents', '>', 0).where('p.earned_at', '<=', now)
     .whereBetween(creditedAt, [since, now])
-    .select('p.status', 'g.id as sourceId', { at: creditedAt });
+    .modify(protect, 'p', 'g').select('p.status', 'g.id as sourceId', { at: creditedAt });
   if (!policy.monthlyCapCount) return payouts;
   const rows = await withMonthRank(conn, payouts, { minRating: policy.minRating });
   return rows.filter((row) => row.month_rank && !isOverMonthlyCap(row, policy.monthlyCapCount))
     .map(({ sourceId, at }) => ({ sourceId, at }));
 }
 
-async function higherTiers(conn, id, since, now) {
-  // First locked rate per tier, using the same sales as verified-commission-plan.
+async function higherTiers(conn, id, since, now, protect) {
   const sales = conn('estimates as e').where('e.sold_by_technician_id', id)
-    // Booking retires a successful wizard draft. Only the first valid
-    // booking below can supply the sale date for that archived draft.
+    // A retired wizard draft uses its first valid booking as its sale date.
     .where((q) => q.whereNull('e.archived_at')
       .orWhere({ 'e.source': 'quote_wizard', 'e.status': 'draft', 'e.accepted_at': null }))
     .whereNotNull('e.customer_id')
@@ -60,13 +59,13 @@ async function higherTiers(conn, id, since, now) {
       .where('prior.is_recurring', true).where('prior.quality_floor_applied', false)
       .whereColumn('prior.locked_rate_bps', '>=', 'p.locked_rate_bps')
       .whereColumn('prior.created_at', '<', 'p.created_at'))
-    .select('p.service_category', 'p.ladder_tier', 'p.locked_rate_bps', 'p.created_at as at');
+    .modify(protect, 'sale', 'p').select('p.service_category', 'p.ladder_tier', 'p.locked_rate_bps', 'p.created_at as at');
   return locks.filter((p) => p.locked_rate_bps <= SERVICE_RATE_CAPS_BPS[p.service_category]
     && LADDER_TIERS.slice(1).some((tier) => tier.key === p.ladder_tier && tier.rateBps === p.locked_rate_bps))
     .map((p) => ({ sourceId: `${p.ladder_tier}-${p.locked_rate_bps}`, at: p.at }));
 }
 
-function finalizedCommissions(conn, id, since, now) {
+function finalizedCommissions(conn, id, since, now, protect) {
   // Mirror Friday pay proof. A finalized future check waits for payday.
   return conn('payroll_checks as c').join('payroll_runs as r', 'r.id', 'c.run_id')
     .where({ 'c.technician_id': id, 'c.status': 'finalized', 'r.status': 'finalized' })
@@ -74,19 +73,20 @@ function finalizedCommissions(conn, id, since, now) {
     .where('r.finalized_at', '<=', now)
     .whereExists(conn('payroll_pay_lines as l').whereColumn('l.check_id', 'c.id')
       .where({ 'l.technician_id': id, 'l.kind': 'commission', 'l.status': 'paid', 'l.source_type': SOURCE_TYPE })
-      .where('l.amount_cents', '>', 0))
+      .where('l.amount_cents', '>', 0).modify(protect, 'l'))
     .whereRaw("greatest(r.finalized_at, c.pay_date::timestamp at time zone 'America/New_York') >= ?", [since])
-    .select('c.id as sourceId', 'r.finalized_at as at');
+    .modify(protect, 'c', 'r').select('c.id as sourceId', 'r.finalized_at as at');
 }
 
-async function readWinSources(conn, id, since, now) {
-  const sources = {
-    commission: await finalizedCommissions(conn, id, since, now),
-    tier: await higherTiers(conn, id, since, now),
-    review: await creditedReviews(conn, id, since, now),
-    estimate: await accepted(conn, id).whereBetween('e.accepted_at', [since, now])
-      .select('e.id as sourceId', 'e.accepted_at as at'),
-  };
-  return Object.entries(sources).flatMap(([kind, rows]) => rows.map((row) => ({ kind, ...row })));
+async function readWinSources(conn, id, since, now, only) {
+  const sources = { commission: finalizedCommissions, tier: higherTiers, review: creditedReviews, estimate: accepted };
+  // At handoff, defer on concurrent edits and hold the credit only through the claim.
+  const protect = (q, ...tables) => { if (only) q.forShare(...tables).noWait(); };
+  const events = [];
+  for (const kind of only ? [only] : Object.keys(sources)) {
+    const rows = await sources[kind](conn, id, since, now, protect);
+    events.push(...rows.map((row) => ({ kind, ...row })));
+  }
+  return events;
 }
 module.exports = { readWinSources };

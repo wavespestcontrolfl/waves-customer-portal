@@ -332,7 +332,7 @@ function fitBody(text) {
 // entry keeps the row's route data, so a device the sender routes by an
 // older read of its row never counts.
 const SIGN_IN_STANDS_SQL = "CASE WHEN jsonb_typeof(ps.subscription_data::jsonb->'session_exp') = 'number' "
-  + "THEN (ps.subscription_data::jsonb->>'session_exp')::numeric > extract(epoch FROM now()) ELSE false END";
+  + "THEN (ps.subscription_data::jsonb->>'session_exp')::numeric > extract(epoch FROM clock_timestamp()) ELSE false END";
 const routeData = (value) => (typeof value === 'string' ? value : JSON.stringify(value ?? null));
 function namedDeviceRows(technicianId, conn) {
   const { STAFF_APP_BUNDLE_ID } = require('./apns');

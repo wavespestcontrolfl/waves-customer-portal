@@ -18,7 +18,7 @@ const COPY = {
 };
 const keyFor = (id, event) => `tech_win:${id}:${event.kind}:${event.sourceId}`;
 // A weekend or day off should defer a win, without replaying months of history.
-const recent = (conn, id, now) => readWinSources(conn, id, new Date(now.getTime() - 96 * 3600000), now);
+const recent = (conn, id, now, only) => readWinSources(conn, id, new Date(now.getTime() - 96 * 3600000), now, only);
 const fieldStaff = (conn) => applyAssignable(conn('technicians').where({ role: 'technician', employment_type: 'w2' }));
 
 async function ready(conn, id, now, delivering = null, sub) {
@@ -30,12 +30,9 @@ async function ready(conn, id, now, delivering = null, sub) {
     .where((q) => q.whereIn('status', ['en_route', 'on_site']).orWhereIn('track_state', ['en_route', 'on_property']))
     .where((q) => q.whereNull('status').orWhereNotIn('status', ['completed', 'cancelled', 'skipped', 'no_show']));
   return fieldStaff(conn).where('technicians.id', id)
-    .whereExists(active().where('entry_type', 'shift'))
-    .whereNotExists(active().whereIn('entry_type', ['break', 'drive', 'job']))
-    .whereNotExists(stop)
-    .modify((q) => {
+    .whereExists(active().where('entry_type', 'shift')).whereNotExists(active().whereIn('entry_type', ['break', 'drive', 'job']))
+    .whereNotExists(stop).modify((q) => {
       if (!delivering) return;
-      // One final snapshot covers the device, preferences, availability and both GPS feeds.
       if (sub && sub.platform !== 'ios') q.whereExists(pushService.staffMfaPushFilter(conn('push_subscriptions as ps')
         .join('technicians as t', 'ps.admin_user_id', 't.id')
         .where({ 'ps.id': sub.id, 'ps.admin_user_id': id, 'ps.active': true, 'ps.role': 'technician', 'ps.platform': sub.platform })
@@ -63,7 +60,6 @@ async function ready(conn, id, now, delivering = null, sub) {
     })
     .first('technicians.id', 'prefs.push_enabled', 'prefs.bell_enabled', 'prefs.sound_enabled');
 }
-
 const lock = (trx, id) => trx.raw("SELECT pg_advisory_xact_lock(hashtext('scoreboard_push:' || ?))", [id.toLowerCase()]);
 
 // Save each card once, even without a device. Reserve at most one banner per batch.
@@ -129,7 +125,7 @@ async function notify(conn, id, push, clock) {
     const allowed = await conn.transaction(async (trx) => {
       await lock(trx, id);
       if (!started && !(await startBanner(trx, id, row, clock))) return false;
-      if (!(await recent(trx, id, clock())).some((e) => keyFor(id, e) === row.dedupe_key)) throw deferred;
+      if (!(await recent(trx, id, clock(), row.payload.kind)).some((e) => keyFor(id, e) === row.dedupe_key)) throw deferred;
       const state = await ready(trx, id, clock(), row, sub);
       if (!canSend(state, row)) throw deferred;
       verified = deviceMap(state.devices || []);

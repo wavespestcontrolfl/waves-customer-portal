@@ -1180,7 +1180,7 @@ describe('bundled pushes for any other mover (owner 2026-10-22)', () => {
       // A token another row holds, in any letter case and any state, is ambiguous.
       ['whereRaw', 'NOT EXISTS (SELECT 1 FROM push_subscriptions o WHERE o.id <> ps.id AND lower(o.device_token) = lower(ps.device_token))'],
       // The sign-in that registered the phone still stands.
-      ['whereRaw', expect.stringContaining("(ps.subscription_data::jsonb->>'session_exp')::numeric > extract(epoch FROM now())")],
+      ['whereRaw', expect.stringContaining("(ps.subscription_data::jsonb->>'session_exp')::numeric > extract(epoch FROM clock_timestamp())")],
     ]));
   });
 
