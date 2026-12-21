@@ -10,6 +10,7 @@ const youtubeApi = require('./youtube-api');
 
 const AD_SYNC_STALE_MS = 36 * 60 * 60 * 1000;
 const GSC_STALE_DAYS = 4;
+const PERPLEXITY_STALE_DAYS = 14;
 const SECRET_RE = /(Bearer\s+\S+|(?:access_token|refresh_token|api_key|token|key|secret)=[^&\s]+)/gi;
 
 const TOKEN_STATUS_MAP = {
@@ -143,6 +144,7 @@ function composeSingle(integration, credByPlatform, present) {
     label: statusLabel(status),
     reason: reasonForSingle({ integration, cred, credentialStatus, envSummary }),
     lastCheckedAt: cred?.last_verified_at || null,
+    expiresAt: cred?.expires_at ? new Date(cred.expires_at).toISOString() : null,
     tokenPlatform: integration.health.key,
     credentialStatus,
     connectedChecks: status === 'connected' ? 1 : 0,
@@ -221,6 +223,7 @@ const AD_SYNC_JOB_NAMES = [
   'google-lsa-sync',
   'meta-ads-campaigns',
   'meta-ads-performance',
+  'bid-desk-sam',
 ];
 const META_ADS_SYNC_JOBS = ['meta-ads-campaigns', 'meta-ads-performance'];
 const GBP_CHILD_LOCATION_ID = { gbp_lwr: 'bradenton', gbp_parrish: 'parrish', gbp_sarasota: 'sarasota', gbp_venice: 'venice' };
@@ -232,7 +235,7 @@ async function readAuxHealthSnapshots() {
       return { __error: safeReason(err.message) || `${label} unavailable`, ...fallback };
     }
   };
-  const [adJobs, plaidStatus, gscSummary, gbpPerf, gmailState] = await Promise.all([
+  const [adJobs, plaidStatus, gscSummary, gbpPerf, gmailState, perplexityRun] = await Promise.all([
     readSafe('job_health', async () => {
       const rows = await db('job_health').whereIn('job_name', AD_SYNC_JOB_NAMES);
       return { byJob: new Map((rows || []).map((r) => [r.job_name, r])) };
@@ -255,8 +258,12 @@ async function readAuxHealthSnapshots() {
         errors: safeReason(row?.errors),
       };
     }, { hasRefreshToken: false, lastSyncAt: null, errors: null }),
+    readSafe('perplexity', async () => {
+      const latest = await db('seo_llm_mentions').where({ llm_platform: 'perplexity' }).max('created_at as max').first();
+      return { lastRunAt: latest?.max ? new Date(latest.max).toISOString() : null };
+    }, { lastRunAt: null }),
   ]);
-  return { adJobs, plaidStatus, gscSummary, gbpPerf, gmailState };
+  return { adJobs, plaidStatus, gscSummary, gbpPerf, gmailState, perplexityRun };
 }
 
 function evaluateAdSyncRow(row, syncOnly) {
@@ -442,6 +449,37 @@ function overlayGbpPerformance(grouped, aux) {
   return { ...grouped, status: 'degraded', label: `${statusLabel('degraded')} · ${connectedChecks}/${grouped.totalChecks}`, reason: 'Connected GBP office has 0 performance rows synced yet.', connectedChecks, children };
 }
 
+function composeJobSync(integration, aux, present) {
+  const envSummary = summarizeEnv(integration, present);
+  if (envSummary.missingRequired.length) {
+    return baseHealth({ status: 'not_configured', label: statusLabel('not_configured'), reason: `Missing required config: ${envSummary.missingRequired.join(', ')}.`, lastCheckedAt: null, env: envSummary.rows, checkMode: 'sync' });
+  }
+  if (aux.adJobs.__error) {
+    return baseHealth({ status: 'error', label: statusLabel('error'), reason: 'Could not read sync history.', lastCheckedAt: null, env: envSummary.rows, checkMode: 'sync' });
+  }
+  const evaluated = evaluateAdSyncRow(aux.adJobs.byJob.get(integration.health.jobName), integration.health.syncOnly);
+  return baseHealth({ ...evaluated, label: statusLabel(evaluated.status), env: envSummary.rows, checkMode: 'sync' });
+}
+
+function composePerplexity(integration, aux, present) {
+  const envSummary = summarizeEnv(integration, present);
+  if (envSummary.missingRequired.length) {
+    return baseHealth({ status: 'not_configured', label: statusLabel('not_configured'), reason: `Missing required config: ${envSummary.missingRequired.join(', ')}.`, lastCheckedAt: null, env: envSummary.rows, checkMode: 'sync' });
+  }
+  if (aux.perplexityRun?.__error) {
+    return baseHealth({ status: 'error', label: statusLabel('error'), reason: 'Could not read Perplexity mention history.', lastCheckedAt: null, env: envSummary.rows, checkMode: 'sync' });
+  }
+  const lastRunAt = aux.perplexityRun?.lastRunAt || null;
+  if (!lastRunAt) {
+    return baseHealth({ status: 'unknown', label: statusLabel('unknown'), reason: 'No Perplexity mention check recorded yet (last run only; no paid ping).', lastCheckedAt: null, env: envSummary.rows, checkMode: 'sync' });
+  }
+  const ageDays = Math.floor((Date.now() - new Date(lastRunAt).getTime()) / 86_400_000);
+  if (ageDays > PERPLEXITY_STALE_DAYS) {
+    return baseHealth({ status: 'degraded', label: statusLabel('degraded'), reason: `Last Perplexity mention check was ${ageDays} days ago.`, lastCheckedAt: lastRunAt, env: envSummary.rows, checkMode: 'sync' });
+  }
+  return baseHealth({ status: 'connected', label: statusLabel('connected'), reason: 'Last mention check recorded (last run only; no paid ping).', lastCheckedAt: lastRunAt, env: envSummary.rows, checkMode: 'sync' });
+}
+
 function composeIntegrationHealth(integration, credByPlatform, present, aux) {
   const type = integration.health?.type;
   if (type === 'grouped') {
@@ -449,6 +487,8 @@ function composeIntegrationHealth(integration, credByPlatform, present, aux) {
     return integration.id === 'google_business_profile' ? overlayGbpPerformance(grouped, aux) : grouped;
   }
   if (type === 'ad-sync') return composeAdSync(integration, aux, present);
+  if (type === 'job-sync') return composeJobSync(integration, aux, present);
+  if (type === 'perplexity') return composePerplexity(integration, aux, present);
   if (type === 'plaid') return composePlaid(integration, aux, present);
   if (type === 'youtube') return composeYouTube(integration, present);
   if (type === 'gsc') return composeGsc(integration, aux, present);
@@ -490,6 +530,7 @@ async function getIntegrationHealth() {
         label: health.label,
         reason: health.reason,
         lastCheckedAt: health.lastCheckedAt,
+        expiresAt: health.expiresAt || null,
         tokenPlatform: health.tokenPlatform,
         credentialStatus: health.credentialStatus,
         connectedChecks: health.connectedChecks,
