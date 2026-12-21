@@ -68,10 +68,10 @@ function ScheduledWhileDisconnected({ scheduled, editor, mailbox }) {
 }
 
 function OtherReplyWarning({ replies, connected, pane, mailbox }) {
-  const visibleId = connected && pane === "inbox" ? mailbox.selectedEmail?.id : null;
+  const visibleId = connected && pane === "inbox" && !mailbox.messageState.error ? mailbox.selectedEmail?.id : null;
   const hiddenError = Object.values(replies || {}).some((reply) => reply.error && reply.messageId !== visibleId);
   if (!hiddenError) return null;
-  return <ActionFeedback error className="mb-4">A reply in another conversation needs attention. Open the original email to review it.</ActionFeedback>;
+  return <ActionFeedback error className="mb-4">{mailbox.messageState.error ? "A reply needs attention. Reopen the original email to review it." : "A reply in another conversation needs attention. Open the original email to review it."}</ActionFeedback>;
 }
 
 function InboxWithFeedback({ active, mailbox, editor }) {

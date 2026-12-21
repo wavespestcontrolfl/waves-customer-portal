@@ -400,8 +400,10 @@ export default function useEmailEditor(userId) {
 
   const handleReply = async (email, onSent) => {
     const text = drafts.replies[email?.id] || "";
-    if (!email || !text.trim() || scheduleUnconfirmed(email.id)) return;
-    const revision = draftSession.replyRevisions[email.id] || 0;
+    if (!email || !text.trim() || draftSession.sending.reply || scheduleUnconfirmed(email.id)) return;
+    // A late AI response must not replace the submitted text or its send outcome.
+    const revision = (draftSession.replyRevisions[email.id] || 0) + 1;
+    draftSession.replyRevisions[email.id] = revision;
     await sendEmail(
       "reply",
       {
@@ -590,7 +592,8 @@ export default function useEmailEditor(userId) {
 
   const handleAiDraft = async (email, isSelected) => {
     if (!email || drafting || draftSession.sending.reply) return;
-    const replyRevision = draftSession.replyRevisions[email.id] || 0;
+    const replyRevision = draftSession.replyRevisions[email.id];
+    const current = () => draftSession.replyRevisions[email.id] === replyRevision;
     setDrafting(email.id);
     setDraftResult(null);
     setSendFeedback(feedbackFor(email.id));
@@ -602,14 +605,12 @@ export default function useEmailEditor(userId) {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
       if (d?.error || typeof d?.reply_draft !== "string" || !d.reply_draft.trim()) throw new Error("Draft unavailable");
-      if (
-        (draftSession.replyRevisions[email.id] || 0) === replyRevision
-      ) {
+      if (current()) {
         setReplyDraft(email.id, d.reply_draft);
         if (isSelected(email.id)) setDraftResult(d);
       }
     } catch {
-      setSendFeedback(feedbackFor(email.id, "Could not create an AI draft. Your text is still here.", true));
+      if (current()) setSendFeedback(feedbackFor(email.id, "Could not create an AI draft. Your text is still here.", true));
     }
     setDrafting(null);
   };

@@ -535,3 +535,21 @@ describe("SMS templates residual C06 guards", () => {
     ).toBe(true));
   });
 });
+
+it("keeps the deletion question actionable when a different template finishes updating", async () => {
+  let finish;
+  const requests = stubFetch(({ path, method }) => {
+    if (method === "PUT") return new Promise((resolve) => { finish = () => resolve(json({})); });
+    if (path === "/api/admin/sms-templates") return json({ templates: [
+      { ...template, can_delete: true },
+      { ...template, id: 8, name: "Second", template_key: "second" },
+    ] });
+    return json({ issues: [] });
+  });
+  render(<SmsTemplatesTabV2 />);
+  fireEvent.click(await screen.findByRole("switch", { name: "Disable Second" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete Synthetic reminder" }));
+  await act(async () => finish());
+  fireEvent.click(screen.getByRole("button", { name: "Delete template" }));
+  await waitFor(() => expect(countCalls(requests, "/api/admin/sms-templates/7", "DELETE")).toBe(1));
+});

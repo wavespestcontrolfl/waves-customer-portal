@@ -727,3 +727,33 @@ it.each([false, true])("clears the resolved reply warning after a Sent check (se
   expect(result.current.scheduleUnconfirmed(a.id)).toBe(false);
   expect(result.current.sendFeedback.replies[a.id]).toBeUndefined();
 });
+
+it.each([true, false])("keeps the failed reply when an earlier AI request finishes (success: %s)", async (success) => {
+  let finish;
+  draftResponse = () => new Promise((resolve) => { finish = resolve; });
+  sendResponse = () => response({ error: "Fixture rejected", status: "failed" }, 502);
+  const { result } = renderHook(() => useEmailEditor("fixture-owner"));
+  act(() => result.current.setReplyDraft(a.id, "Keep this text"));
+  let suggestion;
+  act(() => { suggestion = result.current.handleAiDraft(a, () => true); });
+  await act(async () => result.current.handleReply(a, vi.fn()));
+  await act(async () => {
+    finish(response({ reply_draft: "Late suggestion" }, success ? 200 : 503));
+    await suggestion;
+  });
+  expect(result.current.drafts.replies[a.id]).toBe("Keep this text");
+  expect(result.current.sendFeedback.replies[a.id].message).toMatch(/Fixture rejected/);
+});
+
+it("keeps the failed reply warning when refreshing the selected message fails", async () => {
+  sendResponse = () => response({ error: "Fixture rejected", status: "failed" }, 502);
+  const view = mount();
+  fireEvent.change(await open(a), { target: { value: "Keep this text" } });
+  fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+  expect(await screen.findByText(/Fixture rejected/)).toBeVisible();
+  messageResponse = () => response({}, 503);
+  view.rerender(emailRoute(false));
+  view.rerender(emailRoute(true));
+  expect(await screen.findByText(/The linked email is unavailable/)).toBeVisible();
+  expect(screen.getByText(/reply .*needs attention/i)).toBeVisible();
+});

@@ -5,7 +5,7 @@ import { useConfirmDialog } from "../components/ui/ConfirmDialog";
 // Polling replaces whole lists. Only changes to the action's own record
 // invalidate a pending answer. Retained tabs hide their contents, but the
 // dialog lives in a portal outside that hidden subtree.
-export function useRowDialogs(rows, identity) {
+export function useRowDialogs(rows, identity = (row) => row) {
   const [open, dialog] = useConfirmDialog();
   const owner = useRef(null);
   const pending = useRef(null);

@@ -97,3 +97,21 @@ it("shows a missing account phone without opening a conversation on the estimate
   expect(open).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog", { name: "Confirmation" })).toBeNull();
 });
+
+it("keeps the deletion question actionable when a different notification finishes saving", async () => {
+  let finish;
+  fetch.mockResolvedValueOnce(reply({ events: [{
+    event_key: "__sms_only__", name: "Other texts", sms_templates: [
+      { id: "first", body: "Original", name: "First", can_delete: true },
+      { id: "second", body: "Other", name: "Second", can_delete: false },
+    ],
+  }] })).mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(reply({})); }))
+    .mockResolvedValue(reply({}));
+  render(<NotificationEventsTabV2 isAdminRole />);
+  fireEvent.click(await screen.findByText(/Other texts/));
+  fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]);
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await act(async () => finish());
+  fireEvent.click(question().getByRole("button", { name: "Delete template" }));
+  await waitFor(() => expect(writes().map(([url]) => url.split("/").pop())).toEqual(["second", "first"]));
+});

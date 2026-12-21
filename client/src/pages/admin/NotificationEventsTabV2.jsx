@@ -1,4 +1,4 @@
-import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ExternalLink,
@@ -259,7 +259,6 @@ function SmsOnlyBucket({ event, smsDrafts, pending, onSmsDraft, onSmsSave, onSms
 
 export default function NotificationEventsTabV2({ isAdminRole }) {
   const [events, setEvents] = useState([]);
-  const { ask, dialog } = useAdminDialogs(isAdminRole && events);
   const [loadError, setLoadError] = useState("");
   const [smsDrafts, setSmsDrafts] = useState({});
   const [pending, setPending] = useState({});
@@ -302,6 +301,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
     [events],
   );
   const smsOnlyEvent = events.find((event) => event.event_key === "__sms_only__");
+  const { ask, dialog } = useRowDialogs(isAdminRole ? smsOnlyEvent?.sms_templates || [] : []);
 
   const saveSms = async (template) => {
     const key = `sms:${template.id}`;
@@ -329,7 +329,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   };
 
   const deleteSms = async (template) => {
-    if (!(await ask("Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
+    if (!(await ask(template, "Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
     const key = `delete-sms:${template.id}`;
     markPending(key, true);
     setToast("");
