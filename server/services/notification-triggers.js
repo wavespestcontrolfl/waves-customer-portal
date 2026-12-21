@@ -53,10 +53,16 @@ const URL_ENCODED_PHONE_RE = /%2B(\d{7,15})(?![A-Za-z0-9])/gi;
 // plus Spanish/Florida prefix streets (Avenida, Calle, Camino, Paseo, and capitalized Via).
 const UNIT_TAIL_PART = '(?:,?\\s*(?:Apt|Apartment|Unit|Suite|Ste|Bldg|Building|Space|Spc|Lot|Fl|Floor|#)\\s*\\.?\\s*[A-Za-z0-9-]+)*';
 const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+[A-Za-z0-9 .'-]+?\\s(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr)\\b${UNIT_TAIL_PART}`, 'gi');
-// Prefix streets (Avenida, Calle, Camino, Paseo, Via/VIA) consume only capitalized
-// street-name tokens (and Spanish connectors de/del/la/las/los before a capitalized
-// token) so trailing lowercase instructions ("123 Calle Luna do not spray") survive intact.
-const PREFIX_STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Avenida|AVENIDA|Calle|CALLE|Camino|CAMINO|Paseo|PASEO|Via|VIA)\\s+[A-Z][A-Za-z0-9'-]+(?:\\s+(?:(?:de|del|la|las|los|DE|DEL|LA|LAS|LOS)\\s+)?[A-Z][A-Za-z0-9'-]+){0,3}\\b${UNIT_TAIL_PART}`, 'g');
+// Prefix streets (Avenida, Calle, Camino, Paseo, Via) consume only title-case
+// street tokens (and Spanish connectors de/del/la/las/los) so trailing lowercase
+// or ALL-CAPS instructions ("123 Calle Luna DO NOT SPRAY") survive intact.
+const TITLE_PREFIX_STREET_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Avenida|Calle|Camino|Paseo|Via)\\s+(?:(?:de|del|la|las|los|De|Del|La|Las|Los)\\s+)?[A-Z][a-z0-9'-]+(?:\\s+(?:(?:de|del|la|las|los|De|Del|La|Las|Los)\\s+)?[A-Z][a-z0-9'-]+){0,2}\\b${UNIT_TAIL_PART}`, 'g');
+// ALL-CAPS prefix streets ("123 VIA ROMA, Venice, FL 34285") take one name token
+// (plus optional Spanish connector) and only consume a second token when bounded
+// by a comma, state, ZIP, or unit keyword so "123 VIA ROMA DO NOT SPRAY" survives.
+const CAPS_PREFIX_STREET_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:AVENIDA|CALLE|CAMINO|PASEO|VIA)\\s+(?:(?:DE|DEL|LA|LAS|LOS)\\s+)?[A-Z][A-Z0-9'-]+(?:\\s+[A-Z][A-Z0-9'-]+(?=,|\\s+(?:FL|APT|UNIT|STE|BLDG|LOT|SPACE|SPC|#)\\b|\\s+\\d{5}\\b))?\\b${UNIT_TAIL_PART}`, 'g');
+const UNIT_SHAPED_CITY_RE = /^(?:apt|apartment|unit|suite|ste|bldg|building|space|spc|lot|fl|floor|rm|room)\b/i;
+const EXPLICIT_STATE_RE = /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|Florida)\b/i;
 const SENSITIVE_TEXT_KEY_RE = /(message|body|note|reason|summary|text|description|title)/i;
 
 function maskPhone(value) {
@@ -88,14 +94,26 @@ function redactSensitiveText(value) {
   return String(value)
     .replace(EMAIL_RE, (match) => maskEmail(match))
     .replace(STREET_ADDRESS_RE, '[address]')
-    .replace(PREFIX_STREET_ADDRESS_RE, '[address]')
+    .replace(TITLE_PREFIX_STREET_RE, '[address]')
+    .replace(CAPS_PREFIX_STREET_RE, '[address]')
     .replace(URL_ENCODED_PHONE_RE, (match, digits) => maskPhone(digits))
     .replace(PHONE_CANDIDATE_RE, redactPhoneCandidate);
 }
 
+function cleanRedactedCity(raw) {
+  const city = String(raw || '').trim();
+  if (!city || city.length < 2 || /[#\d]/.test(city) || UNIT_SHAPED_CITY_RE.test(city)) return '';
+  return /^[A-Za-z][A-Za-z .'-]*$/.test(city) ? city : '';
+}
+
+function cleanRedactedZip(raw) {
+  const zip = String(raw || '').trim();
+  return /^\d{5}(?:-\d{4})?$/.test(zip) ? zip : '';
+}
+
 function formatRedactedLocality(parts, fallback) {
-  const city = String(parts?.city || '').trim();
-  const zip = String(parts?.zip || '').trim();
+  const city = cleanRedactedCity(parts?.city);
+  const zip = cleanRedactedZip(parts?.zip);
   if (!city && !zip) return fallback;
   const stateZip = [String(parts?.state || '').trim(), zip].filter(Boolean).join(' ');
   const locality = [city, stateZip].filter(Boolean).join(', ');
@@ -103,13 +121,15 @@ function formatRedactedLocality(parts, fallback) {
 }
 
 // For structured street+locality strings or locality objects (quotes, hot estimate
-// views), build directly from city/state/zip via normalizeLeadAddress so street
-// names and unit/bldg/space segments can never leak.
+// views), build directly from validated city/state/zip via normalizeLeadAddress so
+// street names and unit/bldg/space segments (e.g. "123 Example Loop, #3") never leak.
 function redactStructuredAddress(value, fallback = null) {
   if (value && typeof value === 'object') return formatRedactedLocality(value, fallback ?? '[address]');
   const trimmed = String(value || '').trim();
   if (!trimmed) return fallback;
   const parsed = require('../utils/address-normalizer').normalizeLeadAddress({ address: trimmed });
+  const zip = cleanRedactedZip(parsed?.zip);
+  if (!zip && !EXPLICIT_STATE_RE.test(trimmed)) return '[address]';
   return formatRedactedLocality(parsed, '[address]');
 }
 

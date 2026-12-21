@@ -13,6 +13,7 @@
  */
 
 const defaultDb = require('../models/db');
+const logger = require('./logger');
 const { isInternalTestContact } = require('./internal-test-customers');
 const { isTermiteTreatmentEstimate, isWdoInspectionEstimate } = require('./wdo-positive-finding-alert');
 const { parseEstimateData, serviceKeysFromText } = require('./estimate-service-lines');
@@ -330,29 +331,28 @@ const HOT_VIEW_KEY_PREFIX = 'estimate_hot_view:';
 const ESTIMATE_HOT_ALERT_LOCK_NS = 'estimate-hot-quote-alert';
 
 async function supersedeOpenHotViewAlert(conn, estimateId, now) {
-  try {
-    const q = typeof conn === 'function' ? conn('notifications') : null;
-    if (!q || typeof q.where !== 'function' || typeof q.whereRaw !== 'function') return 0;
-    const dedupeKey = `${HOT_VIEW_KEY_PREFIX}${estimateId}`;
-    const probe = q
-      .where({ recipient_type: 'admin', category: 'estimate_hot_view' })
-      .whereNull('done_at')
-      .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]);
-    const existing = typeof probe.first === 'function'
-      ? await probe.first('id')
-      : (typeof probe.select === 'function' ? (await probe.select('id'))?.[0] : null);
-    if (!existing) return 0;
-    const { doneColumns, openToCloser } = require('./notification-service')._private;
-    const target = conn('notifications')
-      .where({ recipient_type: 'admin', category: 'estimate_hot_view' })
-      .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]);
-    if (typeof target.whereNull !== 'function') return 0;
-    return await openToCloser(target, 'supersede').update(
-      doneColumns({ by: 'supersede', resolution: 'Covered by viewed quote follow-up alert', at: now, keepExisting: true, conn }),
-    );
-  } catch {
-    return 0;
-  }
+  const q = typeof conn === 'function' ? conn('notifications') : null;
+  if (!q || typeof q.where !== 'function' || typeof q.whereRaw !== 'function') return 0;
+  const dedupeKey = `${HOT_VIEW_KEY_PREFIX}${estimateId}`;
+  const { doneColumns, openToCloser } = require('./notification-service')._private;
+  // Probe through openToCloser (includes open, person-done, and quiet-72h rows
+  // so stale Reopen stays disabled) without swallowing SQL errors inside the tx.
+  const probe = openToCloser(
+    q.where({ recipient_type: 'admin', category: 'estimate_hot_view' })
+      .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]),
+    'supersede',
+  );
+  const existing = typeof probe.first === 'function'
+    ? await probe.first('id')
+    : (typeof probe.select === 'function' ? (await probe.select('id'))?.[0] : null);
+  if (!existing) return 0;
+  const target = conn('notifications')
+    .where({ recipient_type: 'admin', category: 'estimate_hot_view' })
+    .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]);
+  if (typeof target.whereNull !== 'function') return 0;
+  return openToCloser(target, 'supersede').update(
+    doneColumns({ by: 'supersede', resolution: 'Covered by viewed quote follow-up alert', at: now, keepExisting: true, conn }),
+  );
 }
 
 async function dispatchRescueAlert({ conn, row, prefix, kind, now, notifyFn }) {
@@ -409,7 +409,11 @@ async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), 
   let raised = 0;
   for (const [list, prefix, kind] of [[staleDrafts, STALE_DRAFT_PREFIX, 'stale_draft'], [unfollowedHot, HOT_UNFOLLOWED_PREFIX, 'viewed_no_followup']]) {
     for (const row of list) {
-      raised += await dispatchRescueAlert({ conn, row, prefix, kind, now, notifyFn });
+      try {
+        raised += await dispatchRescueAlert({ conn, row, prefix, kind, now, notifyFn });
+      } catch (err) {
+        logger.warn(`[termite-quote-rescue] failed to dispatch ${kind} alert for estimate ${row?.id}: ${err.message}`);
+      }
     }
   }
   return { staleDrafts: staleDrafts.length, unfollowedHot: unfollowedHot.length, raised };

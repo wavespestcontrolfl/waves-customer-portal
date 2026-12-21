@@ -33,6 +33,10 @@ describe('Wave 2 admin alert guards', () => {
       expect(redactStructured('450 Sunset Glade, Spc 3, Bradenton, FL 34212')).toBe('[address], Bradenton, FL 34212');
       expect(redactStructured('123 VIA ROMA, Unit 2, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
       expect(redactStructured({ city: 'Parrish', state: 'FL', zip: '34219' })).toBe('[address], Parrish, FL 34219');
+      expect(redactStructured('123 Example Loop, #3')).toBe('[address]');
+      expect(redactStructured('123 Example Loop, Apt 4B')).toBe('[address]');
+      expect(redactStructured('123 Example Loop, Unit B, FL')).toBe('[address]');
+      expect(redactStructured('123 Example Loop, Rear Gate')).toBe('[address]');
       expect(redactStructured('123 Example Path')).toBe('[address]');
     });
 
@@ -40,6 +44,8 @@ describe('Wave 2 admin alert guards', () => {
       expect(redact('Lawn is 1000 sq ft and sent 2 via email')).toBe('Lawn is 1000 sq ft and sent 2 via email');
       expect(redact('Monday at 8:00 AM at 421 Spring Loop')).toBe('Monday at 8:00 AM at [address]');
       expect(redact('123 Calle Luna do not spray')).toBe('[address] do not spray');
+      expect(redact('123 Calle Luna DO NOT SPRAY')).toBe('[address] DO NOT SPRAY');
+      expect(redact('123 VIA ROMA DO NOT SPRAY')).toBe('[address] DO NOT SPRAY');
       expect(redact('123 Calle Luna please cancel tomorrow')).toBe('[address] please cancel tomorrow');
     });
   });
@@ -380,6 +386,83 @@ describe('Wave 2 admin alert guards', () => {
       expect(lockCalls).toHaveLength(1);
       expect(lockCalls[0].bindings).toEqual(['estimate-hot-quote-alert', estId]);
       expect(notify).not.toHaveBeenCalled();
+    });
+
+    test('propagates supersede SQL error to roll back one candidate without aborting later candidates or counting raised', async () => {
+      const { runTermiteQuoteRescueSweep } = require('../services/termite-quote-rescue-alerts');
+      const estFail = '22222222-2222-4222-8222-222222222221';
+      const estOk = '22222222-2222-4222-8222-222222222222';
+      const now = new Date('2026-12-20T15:00:00Z');
+      const makeConn = (failOnUpdate) => Object.assign(
+        jest.fn((table) => {
+          const state = { table, whereRawSql: [] };
+          const q = {
+            leftJoin: jest.fn(() => q),
+            where: jest.fn(() => q),
+            orWhere: jest.fn(() => q),
+            whereIn: jest.fn(() => q),
+            whereNotIn: jest.fn(() => q),
+            whereNull: jest.fn(() => q),
+            whereNotNull: jest.fn(() => q),
+            whereNotExists: jest.fn(() => q),
+            whereExists: jest.fn(() => q),
+            whereRaw: jest.fn((sql, bindings) => { state.whereRawSql.push({ sql, bindings }); return q; }),
+            orWhereRaw: jest.fn(() => q),
+            modify: jest.fn((fn) => { fn(q); return q; }),
+            max: jest.fn(() => q),
+            groupByRaw: jest.fn(() => q),
+            orderBy: jest.fn(() => q),
+            limit: jest.fn(() => q),
+            select: jest.fn(() => q),
+            first: jest.fn(async () => {
+              if (table === 'notifications' && state.whereRawSql.some((w) => (w.bindings || []).some((b) => String(b).startsWith('estimate_hot_view:')))) {
+                return { id: 'hot-row' };
+              }
+              return null;
+            }),
+            pluck: jest.fn(async () => []),
+            update: jest.fn(async () => {
+              if (failOnUpdate) throw new Error('simulated supersede sql failure');
+              return 1;
+            }),
+            then(res, rej) {
+              if (table.startsWith('estimates')) {
+                return Promise.resolve([estFail, estOk].map((id) => ({
+                  id,
+                  customer_id: '33333333-3333-4333-8333-333333333333',
+                  first_name: 'Dan',
+                  last_name: 'Rivera',
+                  phone: '+19415550111',
+                  service_interest: 'Termite Control',
+                  status: 'viewed',
+                  view_count: 4,
+                  sent_at: '2026-12-18T12:00:00Z',
+                  last_viewed_at: '2026-12-20T12:00:00Z',
+                  created_at: '2026-12-18T12:00:00Z',
+                  expires_at: '2026-12-25T12:00:00Z',
+                  onetime_total: 1200,
+                  estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 1200 }] } } },
+                }))).then(res, rej);
+              }
+              return Promise.resolve([]).then(res, rej);
+            },
+          };
+          return q;
+        }),
+        { raw: jest.fn((sql, bindings) => ({ sql, bindings })) },
+      );
+      const mockConn = makeConn(false);
+      let txCount = 0;
+      mockConn.transaction = jest.fn(async (fn) => {
+        txCount += 1;
+        return fn(makeConn(txCount === 1));
+      });
+      const notifyFn = jest.fn(async () => ({ id: 'rescue-row', deduped: false }));
+
+      const summary = await runTermiteQuoteRescueSweep({ conn: mockConn, now, notifyFn });
+      expect(summary.unfollowedHot).toBe(2);
+      expect(summary.raised).toBe(1);
+      expect(mockConn.transaction).toHaveBeenCalledTimes(2);
     });
   });
 });
