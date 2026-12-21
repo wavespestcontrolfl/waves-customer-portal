@@ -59,6 +59,11 @@ async function compose() {
   fireEvent.change(within(dialog).getByLabelText("Message *"), { target: { value: "Unsent compose text" } });
   return dialog;
 }
+// Trash asks first, in the page; Archive acts at once.
+async function pressEmailAction(label) {
+  fireEvent.click(screen.getByRole("button", { name: label, exact: true }));
+  if (label === "Trash") fireEvent.click(within(await screen.findByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Move to Trash" }));
+}
 async function open(message) {
   fireEvent.click(await screen.findByRole("button", { name: (name) => name.startsWith("Open email:") && name.includes(message.subject) }));
   return screen.findByRole("textbox", { name: "Reply" });
@@ -461,7 +466,8 @@ describe("Email draft and navigation preservation", () => {
     const view = mount(); await open(a);
     let finish;
     actionResponse = () => new Promise((resolve) => { finish = resolve; });
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(`${action}$`) }));
+    await pressEmailAction(action);
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
     view.rerender(emailRoute(false));
     act(() => {
       window.history.pushState({}, "", `/admin/communications?id=${id}&tag=new&thread=fixture-customer#tab=sms`);
@@ -479,7 +485,8 @@ describe("Email draft and navigation preservation", () => {
     const view = mount(); await open(a);
     let finish;
     actionResponse = () => new Promise((resolve) => { finish = resolve; });
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(`${action}$`) }));
+    await pressEmailAction(action);
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
     view.unmount();
     window.history.pushState({}, "", "/admin/settings?tab=general");
     await act(async () => finish(response({ success: true })));
