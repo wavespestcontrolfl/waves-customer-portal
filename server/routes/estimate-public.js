@@ -31451,15 +31451,15 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
     // would drop an earlier stamp. Never a price field, never written back;
     // a snapshot frozen before this lane or carrying a stale value is
     // corrected on every read.
-    return stampTreeShrubPalmCount(finalizePricingBundle(withChoiceOneTimePrice(withManualDiscount({
-      ...repairFallbackPerApplicationBundle(snapshotBundle, estimate, estData),
+    return stampTreeShrubPalmCount(finalizePricingBundle(withChoiceOneTimePrice(withManualDiscount(repairFallbackPerApplicationBundle({
+      ...snapshotBundle,
       // A snapshot frozen before the misting install joined the previews carries no mistingInstallFee, yet the acceptance invoice
       // bills the install: attach it from the same frozen lines the fresh path uses. No misting: {} (the snapshot is untouched).
       ...mistingInstallFeeField,
       source: snapshotBundle.source || 'send_snapshot',
       ...palmLabTestFeeField,
       snapshotHit: true,
-    })), estimate, estData), anchoredTreeShrubPalmCount(snapshotBundle, estData), { synthesizePalmsBasis: !estDataBlocksTreeShrubSnapshotBasis(estData) });
+    }, estimate, estData))), estimate, estData), anchoredTreeShrubPalmCount(snapshotBundle, estData), { synthesizePalmsBasis: !estDataBlocksTreeShrubSnapshotBasis(estData) });
   }
 
   // A sent snapshot above is a frozen customer promise. Recomputed engine
