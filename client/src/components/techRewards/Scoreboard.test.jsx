@@ -164,13 +164,13 @@ describe('Personal scoreboard', () => {
   it('uses the effective rate when quality limits an active pilot, even at the top plan tier', async () => {
     await showBoard({ ...BOARD_V2, leanV3: { salesLadder: {
       gateEnabled: true, pilotActive: true, tier: 'top_producer', tierLabel: 'Top Producer',
-      effectivePlans90d: 24, effectiveRateBps: 1000, qualityGateMet: false, qualityGateMinScore: 80,
+      effectivePlans90d: 24, effectiveRateBps: 500, qualityGateMet: false, qualityGateMinScore: 80,
     } } });
     press('Sales');
     expect(screen.getByText('Pilot active')).toBeInTheDocument();
     expect(screen.getByText(/Base rate applies. Prior-month quality needs 80 points/)).toBeInTheDocument();
     expect(screen.getByText('Highest plan tier')).toBeInTheDocument();
-    expect(screen.getAllByText('10%')).toHaveLength(2);
+    expect(screen.getAllByText('5%')).toHaveLength(2);
   });
 
   it('shows no invented score or review step when no measurement or step is available', async () => {
