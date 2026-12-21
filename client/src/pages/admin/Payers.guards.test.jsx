@@ -343,7 +343,7 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
   });
 
   it("disables reminder actions and clears stale status when /followups refresh fails after an active load", async () => {
-    const payer = { id: "p-ref", display_name: "Refresh Fail Payer", active: true, payment_terms: "net30" };
+    const payer = { id: "p-ref", display_name: "Refresh Fail Payer", active: true, payment_terms: "net30", ap_email: "ap@example.invalid" };
     const statement = {
       id: "st-ref",
       number: "ST-2026-009",
@@ -393,7 +393,7 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
 
   it("keeps reminder actions disabled while /followups is loading and cancels deep-link fetch when opening another dialog", async () => {
     const slowFollowups = deferred();
-    const payer = { id: "p-load", display_name: "Alpha Payer", active: true, payment_terms: "net30" };
+    const payer = { id: "p-load", display_name: "Alpha Payer", active: true, payment_terms: "net30", ap_email: "ap@example.invalid" };
     const statement = {
       id: "st-load",
       number: "ST-2026-010",
@@ -461,7 +461,7 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
   });
 
   it("rejects a non-null sequence object with a missing or unrecognized status and keeps reminder actions disabled", async () => {
-    const payer = { id: "p-bad-seq", display_name: "Malformed Seq Payer", active: true, payment_terms: "net30" };
+    const payer = { id: "p-bad-seq", display_name: "Malformed Seq Payer", active: true, payment_terms: "net30", ap_email: "ap@example.invalid" };
     const statement = {
       id: "st-bad-seq",
       number: "ST-2026-011",
