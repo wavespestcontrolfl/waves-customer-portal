@@ -132,7 +132,7 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
       houseMix: true,
       rows: sized,
       dosageHints: { homeSqft: 2500, linearFtPerimeter: 265 },
-    })).toEqual({ text: 'Auto · 6 gal · 2,500 sq ft · 265 ft perimeter', unknown: false });
+    })).toEqual({ text: 'Auto · 6 gal · 2,500 sq ft · 265 ft perimeter', tank: '6 gal', size: '2,500 sq ft, 265 ft perimeter', unknown: false });
   });
 
   it('preserves 0.625 fl_oz/gal pest dilution on 4-gal and unknown-size Crosscheck Plus rows (never falls back to lawn 0.5 rate)', () => {

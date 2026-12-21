@@ -268,7 +268,7 @@ import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
 import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-next-visit-note";
 import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
-import CompleteServiceContactBlock from "../../components/tech/CompleteServiceContactBlock";
+import { AppliedProductName, FullFormContact } from "../../components/tech/FullFormVisitParts";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
 import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
@@ -12444,7 +12444,7 @@ export function CompletionPanel({
   const [profile, setProfile] = useState({});
   const contact = profile.id === cid ? profile.contact : null;
   const customerEmail = contact?.email;
-  const adminContact = isAdminV2 && <CompleteServiceContactBlock service={service} contact={contact} />;
+  const adminContact = isAdminV2 && <FullFormContact service={service} contact={contact} request={adminFetch} />;
   const [customerDefaultPayerId, setCustomerDefaultPayerId] = useState(null);
   useEffect(() => {
     let live = true;
@@ -21389,7 +21389,7 @@ export function CompletionPanel({
             {/* Products applied */}
             <Field label="Products applied">
               {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-              {taurusNoteText ? <p style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{taurusNoteText}</p> : null}
+              {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
               {quickComplete ? (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {(products || []).slice(0, 8).map((p) => {
@@ -21478,18 +21478,7 @@ export function CompletionPanel({
                       }}
                     >
                       {" "}
-                      <span
-                        style={{
-                          fontFamily: font,
-                          fontSize: 15,
-                          fontWeight: 500,
-                          color: M.ink,
-                          flex: 1,
-                          minWidth: 120,
-                        }}
-                      >
-                        {sp.displayName || sp.name}
-                      </span>{" "}
+                      <AppliedProductName service={service} product={sp} style={{ fontFamily: font, fontSize: 15, color: M.ink }} />{" "}
                       <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                         {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                       </span>{" "}
@@ -23821,7 +23810,7 @@ export function CompletionPanel({
           {/* Products Applied */}
           <label style={labelStyle}>Products Applied</label>
           {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-          {taurusNoteText ? <p style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{taurusNoteText}</p> : null}
+          {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
           {quickComplete ? (
             <div
               style={{
@@ -23924,17 +23913,7 @@ export function CompletionPanel({
                   }}
                 >
                   {" "}
-                  <span
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 500,
-                      color: D.text,
-                      flex: 1,
-                      minWidth: 120,
-                    }}
-                  >
-                    {sp.displayName || sp.name}
-                  </span>{" "}
+                  <AppliedProductName service={service} product={sp} style={{ fontSize: 13, color: D.text }} />{" "}
                   <span style={{ fontSize: 12, fontWeight: 500, color: D.muted }}>
                     {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                   </span>{" "}
