@@ -177,7 +177,7 @@ export default function NoTreatmentOption({ service, visit, beforeOpen, onActive
         <DialogBody>
           <div className="relative">
             <Field label="Text to customer">
-              <Textarea rows={4} value={text} disabled={locked} maxLength={MAX_TEXT_CHARS} onChange={(e) => setText(e.target.value)} style={{ paddingRight: 56 }} />
+              <Textarea data-own-mic="true" rows={4} value={text} disabled={locked} maxLength={MAX_TEXT_CHARS} onChange={(e) => setText(e.target.value)} style={{ paddingRight: 56 }} />
             </Field>
             <span className="absolute bottom-3 right-3">
               <DictationButton

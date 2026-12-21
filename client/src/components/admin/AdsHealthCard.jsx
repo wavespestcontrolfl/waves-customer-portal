@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from "react";
-import { Badge, Button, Card, Table, TBody, TD, TH, THead, TR } from "../ui";
+import { Badge, Button, Card } from "../ui";
 import { formatETDateTime } from "../../lib/timezone";
 
 // Ads -> Dashboard: read-only "Ad health" card. Shows whether each Google
@@ -202,15 +203,14 @@ function Uploads({ uploads, check }) {
 function TimelineRow({ row }) {
   const sub = [row.campaign, row.detail].filter(Boolean).join(" · ");
   return (
-    <TR>
-      <TD className="text-ui-body whitespace-nowrap align-top">{whenET(row.at)}</TD>
-      <TD className="text-ui-body align-top">{row.who}</TD>
-      <TD className="text-ui-body align-top">{row.via}</TD>
-      <TD className="text-ui-body align-top">
-        <div>{row.what}</div>
-        {sub && <Muted>{sub}</Muted>}
-      </TD>
-    </TR>
+    <li className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-1 text-ui-body">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-medium text-ink-primary">{row.what}</span>
+        <span className="text-ink-secondary u-nums">{whenET(row.at)}</span>
+      </div>
+      <div className="text-ink-secondary">{[row.who, row.via].filter(Boolean).join(" · ")}</div>
+      {sub && <Muted>{sub}</Muted>}
+    </li>
   );
 }
 
@@ -223,23 +223,13 @@ function Timeline({ rows }) {
         <Muted>No changes in the last 30 days.</Muted>
       ) : (
         <>
-          <Table aria-label="Recent changes">
-            <THead>
-              <TR>
-                <TH className="text-ui-body">When (ET)</TH>
-                <TH className="text-ui-body">Who</TH>
-                <TH className="text-ui-body">Where</TH>
-                <TH className="text-ui-body">What</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {shown.map((row, i) => (
-                <TimelineRow key={`${row.at}-${i}`} row={row} />
-              ))}
-            </TBody>
-          </Table>
+          <ul aria-label="Recent changes" className="list-none m-0 p-0">
+            {shown.map((row, i) => (
+              <TimelineRow key={`${row.at}-${i}`} row={row} />
+            ))}
+          </ul>
           {rows.length > TIMELINE_PREVIEW && !showAll && (
-            <Button variant="ghost" className="[margin-top:8px]" onClick={() => setShowAll(true)}>
+            <Button variant="ghost" className="mt-2" onClick={() => setShowAll(true)}>
               Show all {rows.length}
             </Button>
           )}
@@ -314,26 +304,21 @@ function RepeatIpRow({ row, copyStatus, onCopy }) {
     : `${row.unverifiedClicks} unconfirmed`;
   const buttonLabel = copyStatus === "copied" ? "Copied" : copyStatus === "failed" ? "Copy failed" : "Copy IP";
   return (
-    <TR>
-      <TD className="text-ui-body align-top whitespace-nowrap">
-        <div className="font-mono">{row.ipBucket}</div>
-        <div className="flex flex-wrap [gap:4px] [margin-top:4px]">
-          {row.becameLead && <Badge tone="strong">Became lead</Badge>}
-          {row.isMobileHint && <Badge tone="neutral">Mobile device (may share carrier IP)</Badge>}
-          {row.hasWebdriver && <Badge tone="alert">Automated browser</Badge>}
-        </div>
-      </TD>
-      <TD className="text-ui-body align-top">
-        <div>{row.distinctClicks} paid clicks</div>
-        <Muted>{verifiedNote}</Muted>
-      </TD>
-      <TD className="text-ui-body whitespace-nowrap align-top">{whenET(row.lastSeenAt)}</TD>
-      <TD className="text-ui-body align-top">
+    <li className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-2 text-ui-body">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="font-mono font-medium text-ink-primary">{row.ipBucket}</div>
         <Button className="whitespace-nowrap" onClick={() => onCopy(row.ipBucket)}>
           {buttonLabel}
         </Button>
-      </TD>
-    </TR>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {row.becameLead && <Badge tone="strong">Became lead</Badge>}
+        {row.isMobileHint && <Badge tone="neutral">Mobile device (may share carrier IP)</Badge>}
+        {row.hasWebdriver && <Badge tone="alert">Automated browser</Badge>}
+      </div>
+      <div className="text-ink-primary">{row.distinctClicks} paid clicks · {whenET(row.lastSeenAt)} ET</div>
+      <Muted>{verifiedNote}</Muted>
+    </li>
   );
 }
 
@@ -355,32 +340,22 @@ function RepeatPaidClickIps({ data }) {
   };
   return (
     <Section title={`Repeat paid-click IPs (last ${data.windowDays || 7} days)`} data={data}>
-      <Muted className="[margin-bottom:8px]">
+      <Muted className="mb-2">
         Paid Google Ads clicks logged on wavespestcontrol.com. Never auto-block shared mobile carrier IPs.
       </Muted>
       {repeatIps.length === 0 ? (
         <Muted>No repeat paid-click IPs logged in the last {data.windowDays || 7} days.</Muted>
       ) : (
-        <Table aria-label="Repeat paid-click IPs">
-          <THead>
-            <TR>
-              <TH className="text-ui-body">IP / Network</TH>
-              <TH className="text-ui-body">Clicks</TH>
-              <TH className="text-ui-body">Last seen (ET)</TH>
-              <TH className="text-ui-body">Action</TH>
-            </TR>
-          </THead>
-          <TBody>
-            {repeatIps.map((row) => (
-              <RepeatIpRow
-                key={row.ipBucket}
-                row={row}
-                copyStatus={copyState.ip === row.ipBucket ? copyState.status : null}
-                onCopy={handleCopy}
-              />
-            ))}
-          </TBody>
-        </Table>
+        <ul aria-label="Repeat paid-click IPs" className="list-none m-0 p-0">
+          {repeatIps.map((row) => (
+            <RepeatIpRow
+              key={row.ipBucket}
+              row={row}
+              copyStatus={copyState.ip === row.ipBucket ? copyState.status : null}
+              onCopy={handleCopy}
+            />
+          ))}
+        </ul>
       )}
     </Section>
   );

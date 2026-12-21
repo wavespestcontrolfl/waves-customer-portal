@@ -23,7 +23,7 @@ describe("grouped workspaces (5 flat groups)", () => {
       ['Payers', 'payers'],
       ['Taxes', 'taxes'],
       ['dispatch', 'schedule'],
-      ['State Forms', 'jobs'],
+      ['Forms', 'jobs'],
       ['WDO', 'jobs'],
       ['Reports', 'jobs'],
       ['pipeline', 'pipeline'],

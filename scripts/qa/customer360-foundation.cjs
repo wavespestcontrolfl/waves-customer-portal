@@ -308,12 +308,14 @@ const detail = {
           assert.equal(bounds.height, 44, "New Customer stays on one line");
           await opener.click();
           const form = page.getByRole("dialog", { name: "New customer" });
-          await form.getByLabel("First name", { exact: true }).fill("Avery");
-          await form.getByLabel("Phone number", { exact: true }).fill("9415550100");
-          for (const label of ["First name", "Last name", "Phone number", "Email address", "Address line 1", "Address line 2", "Property label", "City", "State", "ZIP"]) {
-            const control = form.getByLabel(label, { exact: true });
+          // A required field's label ends in " *".
+          const labelText = (label) => new RegExp(`^${label}( \\*)?$`);
+          await form.getByLabel(labelText("First name")).fill("Avery");
+          await form.getByLabel(labelText("Phone number")).fill("9415550100");
+          for (const label of ["First name", "Last name", "Phone number", "Email address", "Address", "Unit, suite or apartment", "Property label", "City", "State", "ZIP"]) {
+            const control = form.getByLabel(labelText(label));
             assert.ok(await control.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 16));
-            assert.ok(await form.locator("label").filter({ hasText: new RegExp(`^${label}$`) }).isVisible(), `${label} keeps its visible label`);
+            assert.ok(await form.locator("label").filter({ hasText: labelText(label) }).isVisible(), `${label} keeps its visible label`);
           }
           const nativeButtons = await form.locator("button").evaluateAll((buttons) => buttons.filter((button) => {
             const style = getComputedStyle(button);
@@ -325,25 +327,15 @@ const detail = {
           await form.waitFor({ state: "hidden" });
         }
         if (historyScenario) {
-          await page.getByRole("searchbox", { name: /^(Search customers|Customers search)$/ }).fill("Sample");
+          await page.getByRole("searchbox", { name: /^(Customers search|Search)$/ }).fill("Sample");
           await page.getByRole("button", { name: "Open Zed Sample customer profile" }).waitFor();
           const ranked = await page.getByRole("button", { name: /^Open .+ customer profile$/ }).allTextContents();
           assert.ok(ranked[0].includes("Zed"), "Directory preserves exact-name ranking before alphabetical broad matches");
           await page.screenshot({ path: `${output}/${device}-name-search.png` });
           scenario.nameSearch = { preservesServerRank: true };
-          await page.getByRole("searchbox", { name: /^(Search customers|Customers search)$/ }).fill("");
+          await page.getByRole("searchbox", { name: /^(Customers search|Search)$/ }).fill("");
           await page.getByRole("button", { name: "Open Avery Sample customer profile" }).waitFor();
         }
-        await page.getByLabel("Actions for Avery Sample").click();
-        await page
-          .getByRole("button", { name: "Edit customer", exact: true })
-          .click();
-        await page
-          .getByRole("textbox", { name: "First name", exact: true })
-          .waitFor();
-        await page
-          .getByRole("textbox", { name: "First name", exact: true })
-          .fill("Draft name");
         await page
           .getByRole("button", { name: "Open Avery Sample customer profile" })
           .click();
@@ -464,39 +456,32 @@ const detail = {
           .getByRole("button", { name: "All customers", exact: true })
           .click();
         await page
-          .getByRole("textbox", { name: "First name", exact: true })
+          .getByRole("button", { name: "Open Avery Sample customer profile" })
           .waitFor();
-        assert.equal(
-          await page
-            .getByRole("textbox", { name: "First name", exact: true })
-            .inputValue(),
-          "Draft name",
-          "Directory draft survives the real route transition",
-        );
-        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        // An old record link opens the one record view in the page.
         await page.goto(base + "?customer360=overlay&customerId=customer-a");
-        // The popup is the same record in a frame: one dialog named after the customer.
-        const popup = page.getByRole("dialog", { name: "Avery Sample", exact: true });
-        await popup.waitFor();
+        const record = page.locator(".c360-embedded");
+        await record.getByRole("tab", { name: "Billing", exact: true }).waitFor();
+        assert.equal(await page.getByRole("dialog").count(), 0, "Old record links open no record");
         await waitForFonts(page);
-        await page.screenshot({ path: `${output}/${device}-overlay.png` });
-        const panel = popup.locator(".c360-panel");
+        await page.screenshot({ path: `${output}/${device}-old-link.png` });
+        const panel = record.locator(".c360-panel");
         const scrolled = await panel.evaluate((node) => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
-        assert.ok(scrolled > 0, "The popup scroll regression exercises a scrolled panel");
-        assert.ok(await popup.getByRole("button", { name: "Back", exact: true }).evaluate((node) => {
+        assert.ok(scrolled > 0, "The record scroll check exercises a scrolled panel");
+        assert.ok(await record.getByRole("button", { name: "All customers", exact: true }).evaluate((node) => {
           const rect = node.getBoundingClientRect();
           return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-        }), "Back remains reachable after scrolling");
-        await page.screenshot({ path: `${output}/${device}-overlay-scrolled.png` });
+        }), "All customers stays reachable after scrolling");
+        await page.screenshot({ path: `${output}/${device}-old-link-scrolled.png` });
         await panel.evaluate((node) => { node.scrollTop = 0; });
-        await popup.getByRole("tab", { name: "Billing", exact: true }).click();
-        await popup
+        await record.getByRole("tab", { name: "Billing", exact: true }).click();
+        await record
           .getByText("Billing paused since", { exact: false })
           .scrollIntoViewIfNeeded();
         await page.screenshot({
           path: `${output}/${device}-billing-review.png`,
         });
-        await popup.getByRole("button", { name: "Message", exact: true }).click();
+        await record.getByRole("button", { name: "Message", exact: true }).click();
         const messages = page.getByRole("dialog", { name: "Conversation with Avery Sample" });
         await messages
           .getByText("Synthetic call summary", { exact: true })
@@ -514,20 +499,20 @@ const detail = {
           scenario.messages = { pages: 3, messages: 105, channelFilter: true };
         }
         await messages.getByRole("button", { name: "Back to customer" }).click();
-        await popup.getByRole("tab", { name: "Contacts", exact: true }).click();
-        await popup
+        await record.getByRole("tab", { name: "Contacts", exact: true }).click();
+        await record
           .getByRole("combobox", { name: "Default bill-to" })
           .selectOption("__new__");
-        await popup.getByLabel("Payer name *").fill("Local draft payer");
-        await popup
+        await record.getByLabel("Payer name *").fill("Local draft payer");
+        await record
           .getByRole("button", { name: /^(Save recipients|Recipients saved)$/ })
           .scrollIntoViewIfNeeded();
         await page.screenshot({
           path: `${output}/${device}-recipients-review.png`,
         });
-        await popup.getByRole("button", { name: "Cancel", exact: true }).click();
-        await page.keyboard.press("Escape");
-        await popup.waitFor({ state: "detached" });
+        await record.getByRole("button", { name: "Cancel", exact: true }).click();
+        await record.getByRole("button", { name: "All customers", exact: true }).click();
+        await record.waitFor({ state: "detached" });
         scenario.overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > innerWidth,
         );

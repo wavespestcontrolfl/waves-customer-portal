@@ -17,7 +17,10 @@ const products = [
   { id: "b", product: "Training B", formulation: "Dust" },
 ];
 const directions = [
-  { useSite: "Turf", targets: "Ants", method: "Backpack", quote: "Reviewed passage", url: "https://example.test/a.pdf#page=2", page: 2 },
+  { useSite: "Turf", targets: "Ants", method: "Backpack", quote: "Reviewed passage", context: [
+    { kind: "heading", quote: "Source column title", page: 1, url: "https://example.test/a.pdf#page=1" },
+    { kind: "restriction", quote: "Source limit", page: 8, url: "https://example.test/a.pdf#page=8" },
+  ], url: "https://example.test/a.pdf#page=2", page: 2 },
   { useSite: "Trees", targets: "Fire ants", method: "Sprinkler", quote: "Other use", url: "https://example.test/a.pdf#page=3", page: 3 },
 ];
 adminFetch.mockImplementation(async url => {
@@ -63,11 +66,14 @@ it("looks up a product without a service and matches site, pest and equipment on
   expect(await screen.findByText("Reviewed passage")).toBeVisible();
   expect(screen.queryByText("Other use")).toBeNull();
   expect(screen.getByRole("link", { name: "Label · Page 2" })).toHaveAttribute("href", "https://example.test/a.pdf#page=2");
+  expect(screen.getByText("Source column title")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Restriction · Page 8" })).toHaveAttribute("href", "https://example.test/a.pdf#page=8");
   for (const q of ["rate for fire ants on turf", "rate with sprinkler on turf", "rate for ants on trees",
     "how much for 5 gallons", "rate for mites", "rate not for ants", "rate for reviewed passage"]) {
     ask(q);
     expect(await screen.findByText(/No reviewed match/)).toBeVisible();
     expect(screen.queryByText("Reviewed passage")).toBeNull();
+    expect(screen.queryByText("Source limit")).toBeNull();
     expect(screen.queryByText("Other use")).toBeNull();
     expect(screen.getByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.test/a.pdf");
   }

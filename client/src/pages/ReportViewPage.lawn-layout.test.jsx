@@ -196,9 +196,25 @@ describe('gate on: the phone order (the story order)', () => {
     cleanup();
     const firstVisit = clone(spotOn);
     firstVisit.reportV2.progression = [];
+    firstVisit.reportV2.beforeAfter = null;
     renderReport(firstVisit);
     await waitForReport();
     expect(screen.queryByRole('slider', { name: /photo comparison divider/i })).toBeNull();
+    expect(screen.getByTestId('lawn-baseline-photo-note')).toHaveTextContent('These photos are your starting point. Your before-and-after starts next visit.');
+  });
+
+  it('segments engagement CTAs across front (review), middle (cross-sell), and last (referral), and tags nested boxes with lawn-glass-inner', async () => {
+    const payload = clone(spotOn);
+    payload.crossSell = { headline: 'Want a quote for pest control?', body: 'Tap below and we will follow up.', cta: 'Request an Estimate', serviceKey: 'general_pest' };
+    payload.referral = { headline: 'Know someone who could use Waves?', offer: 'They get $25. You get $25.', cta: 'Send My Referral Link' };
+    const { container } = renderReport(payload);
+    await waitForReport();
+    const order = [...container.querySelectorAll('.lawn-story-section')].map((el) => el.dataset.storySection);
+    expect(order.indexOf('personal')).toBeLessThan(order.indexOf('crossSell'));
+    expect(order.indexOf('score')).toBeLessThan(order.indexOf('crossSell'));
+    expect(order.indexOf('crossSell')).toBeLessThan(order.indexOf('water'));
+    expect(order.indexOf('blog')).toBeLessThan(order.indexOf('referral'));
+    expect(container.querySelectorAll('.lawn-glass-inner').length).toBeGreaterThan(0);
   });
 
   it('the mowing line comes from the server table row: printed with no gauge, absent with a gauge or an unlisted grass', async () => {

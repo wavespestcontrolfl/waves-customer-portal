@@ -328,7 +328,7 @@ describe("review state under a backdated quiet closeout (Codex P2, PR #2897 fix 
   it("a backdated closeout kept off only by the backdate box reads the preview once more at submit and stops when it now keeps the ask (source contract)", () => {
     const src = readFileSync(new URL("./SchedulePage.jsx", import.meta.url), "utf8");
     expect(src).toMatch(/!willReview && backfillQuietCloseout && lateCloseKeyRef\.current === true\s*\n\s*&& visitOutcome === "completed" && reviewSuppressionReason === "backfill"\) \{\s*\n\s*\/\/ A second tap[^\n]*\n\s*if \(!claimPreviewRecheck\(previewRecheckRef\)\) return;/);
-    expect(src).toMatch(/if \(lateCloseAskKeptFrom\(probe\)\) \{\s*\n\s*setReviewSendPreview\(probe\);\s*\n\s*setReviewLateCloseAskKept\(true\);\s*\n\s*alert\(LATE_CLOSE_NOW_KEPT_MESSAGE\);\s*\n\s*return;/);
+    expect(src).toMatch(/if \(lateCloseAskKeptFrom\(probe\)\) \{\s*\n\s*setReviewSendPreview\(probe\);\s*\n\s*setReviewLateCloseAskKept\(true\);\s*\n\s*await inform\(LATE_CLOSE_NOW_KEPT_MESSAGE\);\s*\n\s*return;/);
   });
 
   it("gate off = today's flow: the late-close waits and re-checks run only once a preview answer carried the lateCloseAskKept key (source contract)", () => {
@@ -343,7 +343,7 @@ describe("review state under a backdated quiet closeout (Codex P2, PR #2897 fix 
     const src = readFileSync(new URL("./SchedulePage.jsx", import.meta.url), "utf8");
     expect(src).toMatch(/setRequestReview\(false\);\s*\n\s*setLateCloseSuppressedByFailure\(true\);/);
     expect(src).toMatch(/reviewFirstAsk && !requestReview && !reviewOptOutReason && !lateCloseSuppressedByFailure\) setRequestReview\(true\);/);
-    expect(src).toMatch(/const handleReviewToggle = \(checked\) => \{\s*\n\s*\/\/[^\n]*\n\s*setLateCloseSuppressedByFailure\(false\);/);
+    expect(src).toMatch(/const handleReviewToggle = async \(checked\) => \{[^}]*if \(reason === undefined \|\| completionPanelClosedRef\.current\) return;\s*\}\s*\/\/[^\n]*\s*setLateCloseSuppressedByFailure\(false\);/);
   });
 
   it("both submit-time preview reads are bounded by a timeout (source contract)", () => {

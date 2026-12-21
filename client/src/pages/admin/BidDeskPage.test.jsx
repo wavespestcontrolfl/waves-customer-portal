@@ -681,3 +681,42 @@ it("updates packet readiness after a bid save returns refreshed readiness", asyn
   fireEvent.click(screen.getByRole("button", { name: "Confirm date as read" }));
   expect(await screen.findByText("Ready to submit")).toBeInTheDocument();
 });
+
+it("uses MobileListFilters beside search on phones and preserves query, sort and loaded-bids limit on clear", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  const fiveHundred = Array.from({ length: 500 }, (_, i) =>
+    bid({
+      id: `cap-${i}`,
+      project_title: i === 0 ? "Sample Ridge Residences" : `Loaded Bid ${i}`,
+      status: i === 1 ? "no_bid" : "new",
+      historical: i === 2,
+    }),
+  );
+  route({ "GET /admin/bid-desk/": () => reply({ bids: fiveHundred }) });
+  renderPage();
+
+  const search = await screen.findByRole("searchbox", { name: "Bid Desk search" });
+  const toggle = screen.getByRole("button", { name: "Filters" });
+  expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByText("Search, filters, sorting, and page counts apply to the loaded bids.")).toBeInTheDocument();
+  expect(screen.getByText("Only the first 500 bids are loaded. Search and filters apply to this set.")).toBeInTheDocument();
+
+  fireEvent.change(search, { target: { value: "Sample" } });
+  fireEvent.click(toggle);
+  expect(screen.getByLabelText("Status")).toHaveValue("open");
+  expect(screen.getByLabelText("Earlier mail")).toHaveValue("show");
+  expect(screen.getByLabelText("Sort")).toHaveValue("workflow");
+
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "all" } });
+  fireEvent.change(screen.getByLabelText("Earlier mail"), { target: { value: "hide" } });
+  fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "project" } });
+  expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("2");
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(search).toHaveValue("Sample");
+  expect(screen.getByLabelText("Status")).toHaveValue("open");
+  expect(screen.getByLabelText("Earlier mail")).toHaveValue("show");
+  expect(screen.getByLabelText("Sort")).toHaveValue("project");
+  expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+});

@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimateToolViewV2, { isWaveGuardSetupFeeCandidate } from "./EstimateToolViewV2";
 import { isEstimatorManualDiscount, isServiceSpecificCredit } from "../../lib/discountCatalog";
@@ -40,8 +40,6 @@ let fetchMock;
 beforeEach(() => {
   localStorage.setItem("waves_admin_token", "test-token");
   localStorage.setItem("waves_admin_user", JSON.stringify({ role: "admin" }));
-  vi.stubGlobal("alert", vi.fn());
-  vi.stubGlobal("confirm", vi.fn(() => true));
   fetchMock = vi.fn((url) => {
     const path = String(url);
     if (path.includes("/admin/discounts")) {
@@ -144,7 +142,9 @@ describe("EstimateToolViewV2 $99 setup-fee waiver and preset list", () => {
 
     // Blank reason blocks Generate cleanly.
     fireEvent.click(screen.getByRole("button", { name: /^Generate Estimate$/i }));
-    expect(window.alert).toHaveBeenCalledWith(expect.stringMatching(/internal reason/i));
+    const feedback = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(feedback).toHaveTextContent(/internal reason/i);
+    await act(async () => { fireEvent.click(within(feedback).getByRole("button", { name: "OK" })); });
 
     // Enter reason, generate, then save.
     const reasonInput = screen.getByPlaceholderText(/Price match/i);
@@ -208,6 +208,7 @@ describe("EstimateToolViewV2 $99 setup-fee waiver and preset list", () => {
         return jsonResponse({ ...SAMPLE_RESULT, oneTime: { ...SAMPLE_RESULT.oneTime, membershipFee: 99, total: 99 }, operatorSetupFeeWaived: false });
       }
       if (path.includes("/api/admin/estimates/est-edit-1") && init?.method === "PUT") {
+        if (JSON.parse(init.body).dryRun) return jsonResponse({ pricingAuthority: "SERVER", monthlyTotal: 51 });
         return jsonResponse({ id: "est-edit-1", token: "tok-1", editVersion: "v2", status: "draft", monthlyTotal: 39, annualTotal: 468, onetimeTotal: 99 });
       }
       return jsonResponse({});
@@ -232,11 +233,18 @@ describe("EstimateToolViewV2 $99 setup-fee waiver and preset list", () => {
       expect(screen.queryByTestId("operator-setup-fee-waived-banner")).toBeNull();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /^Save draft$/i }));
+    const commits = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT" && !JSON.parse(init.body).dryRun);
+    const save = () => fireEvent.click(screen.getByRole("button", { name: /^Save draft$/i }));
+    save();
+    const question = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(question).toHaveTextContent(/server recomputed the final price/i);
+    await act(async () => { fireEvent.click(within(question).getByRole("button", { name: "Cancel" })); });
+    expect(commits()).toHaveLength(0);
+    save();
+    fireEvent.click(await screen.findByRole("button", { name: "Save price" }));
     await waitFor(() => {
-      const putCalls = fetchMock.mock.calls.filter(([url, init]) => String(url).includes("/api/admin/estimates/est-edit-1") && init?.method === "PUT");
-      expect(putCalls.length).toBeGreaterThanOrEqual(2); // dryRun + save
-      const saveBody = JSON.parse(putCalls[putCalls.length - 1][1].body);
+      expect(commits()).toHaveLength(1);
+      const saveBody = JSON.parse(commits()[0][1].body);
       expect(saveBody.estimateData.operatorPriceAdjustment).toBeUndefined();
     });
   });

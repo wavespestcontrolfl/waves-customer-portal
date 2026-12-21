@@ -545,7 +545,7 @@ export default function CashForecastTab() {
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 12 }}>
         <div style={muted}>The next 13 weeks for both checking accounts as one pool. Read {formatETDateTime(forecast.fetched_at)}.</div>
-        <Button type="button" variant="ghost" onClick={load} disabled={loading}>Refresh</Button>
+        <Button type="button" variant="primary" onClick={load} disabled={loading}>Refresh</Button>
       </div>
       {error && <ActionFeedback error onRetry={load} className="mb-4">The forecast could not be read again: {error}. These numbers are from the last read.</ActionFeedback>}
       <div style={{ opacity: loading ? 0.6 : 1 }}>
