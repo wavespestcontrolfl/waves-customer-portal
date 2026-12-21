@@ -876,7 +876,7 @@ function WateringNoteCard({ n, onDismiss }) {
   );
 }
 
-const TRACKING_ACTION_TILE = { flex: '1 1 calc(50% - 4px)', minWidth: 132, minHeight: 44, whiteSpace: 'nowrap' };
+const TRACKING_ACTION_TILE = { minWidth: 0, minHeight: 44, whiteSpace: 'nowrap' };
 function TrackingCardActions({ actions }) {
   if (!actions) return null;
   const buttons = [
@@ -887,7 +887,7 @@ function TrackingCardActions({ actions }) {
   ].filter(Boolean);
   if (!buttons.length) return null;
   return (
-    <div data-testid="tracking-notice-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+    <div data-testid="tracking-notice-actions" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))', gap: 8, marginBottom: 8 }}>
       {buttons.map((b) => <button key={b.label} type="button" onClick={b.onClick} style={{ ...b.style, ...TRACKING_ACTION_TILE }}>{b.label}</button>)}
     </div>
   );
@@ -932,12 +932,13 @@ function cardStyle(accent) {
   };
 }
 
+// Both share flex 1 1 0 so a primary/secondary pair splits its row evenly.
 const btnPrimary = {
-  flex: 1, padding: '10px 12px', borderRadius: 4, border: 'none',
+  flex: '1 1 0', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 4, border: 'none',
   background: COLORS.ink, color: '#fff', fontWeight: 500, fontSize: 14, cursor: 'pointer',
 };
 
 const btnSecondary = {
-  padding: '10px 12px', borderRadius: 4, border: `0.5px solid ${COLORS.borderStrong}`,
+  flex: '1 1 0', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 4, border: `0.5px solid ${COLORS.borderStrong}`,
   background: 'transparent', color: COLORS.text, fontWeight: 500, fontSize: 14, cursor: 'pointer',
 };

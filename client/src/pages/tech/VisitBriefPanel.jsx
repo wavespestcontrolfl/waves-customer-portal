@@ -1240,7 +1240,8 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
   // opens its own sheet or form, as the page routes it.
   const project = isProjectBackedCompletion(service) ? service.linkedProject : null;
   const reportDisabled = !closeoutAvailable && (TERMINAL_STATUSES.has(service.status) || projectReportClosed(service));
-  const btn = { flex: '1 1 auto' };
+  // Equal tool tiles: as many 160px+ columns as fit, every tile the same width.
+  const btn = { minWidth: 0 };
   return (
     <div style={{ marginTop: 8 }}>
       {showType && (
@@ -1254,7 +1255,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
           </span>
         </p>
       )}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 8 }}>
         <button
           className="tf-button"
           disabled={reportDisabled}
