@@ -102,6 +102,7 @@ import ActionSlider from "./ActionSlider";
 import CallBridgeLink, { callViaBridge } from "./CallBridgeLink";
 import CustomerRequestsPanel from "./CustomerRequestsPanel";
 import CustomerMovingCardV2 from "./CustomerMovingCardV2";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "./CustomerGeocodeReviewPanel";
 import CustomerPropertiesPanelV2 from "./CustomerPropertiesPanelV2";
 import CancelPlanDialog from "./CancelPlanDialog";
@@ -9680,29 +9681,29 @@ function useCustomerProfileNavigation({
     draftActiveRef.current = active;
     onDraftActiveChange?.(active);
   }, [onDraftActiveChange]);
-  const guardNavigateAway = useCallback(
-    () => !draftActiveRef.current || confirmDiscardDraft(),
-    [],
-  );
-  // The two controls that unmount this profile from OUTSIDE its own tab
-  // navigation: closing it, and switching to a different customer via the
-  // account-properties / "others at this address" links. Built here, next
-  // to guardNavigateAway, rather than in the (already complexity-capped)
-  // outer component body.
-  const guardedClose = () => { if (guardNavigateAway()) onClose?.(); };
+  const { ask, dialog: discardDialog } = useAdminDialogs(customerId);
+  const guardNavigateAway = async (navigate) => {
+    if (draftActiveRef.current && !(await confirmDiscardDraft(ask))) return;
+    navigate();
+  };
+  const guardedClose = () => guardNavigateAway(() => onClose?.());
   const guardedSelectCustomer = onSelectCustomer
-    ? (id) => { if (guardNavigateAway()) onSelectCustomer(id); }
+    ? (id) => guardNavigateAway(() => onSelectCustomer(id))
     : undefined;
-  const requestTabChange = (next) => {
-    if (next !== activeTab && !guardNavigateAway()) return false;
-    setActiveTab(next);
-    return true;
+  const requestTabChange = (next, afterChange) => {
+    const change = () => {
+      setActiveTab(next);
+      if (afterChange) requestAnimationFrame(afterChange);
+    };
+    if (next === activeTab) change();
+    else void guardNavigateAway(change);
   };
   // Every sub-modal owns Escape while it is open (ui/Dialog and the
   // hand-rolled modals each close themselves through useModalFocus); the
   // profile only closes when nothing sits above it — otherwise one keypress
   // discarded an in-progress edit, refund or prepay form AND the profile.
   const subModalOpen =
+    !!discardDialog ||
     editOpen ||
     annualPrepayOpen ||
     annualPrepayInvoiceOpen ||
@@ -9725,14 +9726,12 @@ function useCustomerProfileNavigation({
     },
   );
   const changeWorkspaceTab = (next, targetSelector) => {
-    if (!requestTabChange(next)) return;
-    requestAnimationFrame(() =>
+    requestTabChange(next, () =>
       scrollWorkspaceTabTarget(panelRef.current, tabsAnchorRef.current, targetSelector),
     );
   };
   const viewServiceRecords = () => {
-    if (!requestTabChange("comms")) return;
-    requestAnimationFrame(() => {
+    requestTabChange("comms", () => {
       const records = panelRef.current?.querySelector(".c360-service-records");
       if (records) {
         records.open = true;
@@ -9784,6 +9783,7 @@ function useCustomerProfileNavigation({
     refundPayment,
     removePaymentMethod,
     handleDraftActiveChange,
+    discardDialog,
     guardedClose,
     guardedSelectCustomer,
   };
@@ -10124,6 +10124,7 @@ export default function Customer360ProfileV2({
     refundPayment,
     removePaymentMethod,
     handleDraftActiveChange,
+    discardDialog,
     guardedClose,
     guardedSelectCustomer,
   } = useCustomerProfileNavigation({
@@ -10463,6 +10464,7 @@ export default function Customer360ProfileV2({
       profileActionErr={profileActionErr}
       dialogs={
         <>
+          {discardDialog}
           {annualPrepayOpen && (
             <AnnualPrepayModal
               customer={c}
