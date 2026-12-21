@@ -7,6 +7,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { transcribeGeminiClip } = require('./llm/gemini-transcribe');
 
 const MAX_APPROVED_SPEND_CAP_USD = 1.50;
 const MICRO = 1_000_000;
@@ -333,33 +334,6 @@ function sanitizeElevenLabsKeyterms(terms = []) {
     if (out.length >= 1000) break;
   }
   return out;
-}
-
-async function transcribeGeminiClip({ buffer, mimeType = 'audio/webm', customVocabulary = [], apiKey, fetchImpl = fetch }) {
-  if (!apiKey) throw new Error('Missing Gemini API key');
-  const vocab = customVocabulary.map((v) => String(v || '').trim()).filter(Boolean).slice(0, 1000);
-  const body = {
-    model: 'gemini-transcribe-1',
-    input: [{ type: 'audio', data: buffer.toString('base64'), mime_type: mimeType }],
-    generation_config: {
-      transcription_config: {
-        language_codes: ['en-US'],
-        ...(vocab.length ? { custom_vocabulary: vocab } : {}),
-      },
-    },
-  };
-  const resp = await fetchImpl('https://generativelanguage.googleapis.com/v1beta/interactions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify(body),
-  });
-  if (!resp.ok) throw new Error(`Gemini transcribe HTTP ${resp.status}`);
-  const data = (await resp.json()) || {};
-  const outputs = Array.isArray(data.outputs) ? data.outputs : [];
-  const text = String(data.output_text || outputs.find((o) => typeof o?.text === 'string')?.text || data.text || '').trim();
-  const words = Array.isArray(data.words) ? data.words : outputs.flatMap((o) => (Array.isArray(o?.words) ? o.words : []));
-  const hasWordConfidence = words.some((w) => Number.isFinite(w?.confidence) || Number.isFinite(w?.logprob));
-  return { text, hasWordConfidence };
 }
 
 async function transcribeElevenLabsClip({ buffer, mimeType = 'audio/webm', filename = 'clip.webm', keyterms = [], apiKey, fetchImpl = fetch }) {
