@@ -153,6 +153,22 @@ describe('the other tiles', () => {
   });
 });
 
+describe('monthly series for the scorecard trend lines', () => {
+  test('one row per stored month, oldest first, each on that month\'s own columns', () => {
+    const rows = run(1, 12, (n) => (n === 12 ? { cash_revenue: 2000, book_gross_profit: 500, owner_paid_profit: 100, recurring_revenue: 900 } : {}));
+    const series = view.monthlySeries(view.splitWindows(rows));
+    expect(series).toHaveLength(12);
+    expect(series[0]).toEqual({ month: '2025-01-01', revenue: 1000, recurringSharePct: 50, grossMarginPct: 40, ownerProfitPct: 20 });
+    expect(series[11]).toEqual({ month: '2025-12-01', revenue: 2000, recurringSharePct: 75, grossMarginPct: 25, ownerProfitPct: 5 });
+  });
+
+  test('a month that did not store a column is blank there, never a zero', () => {
+    const rows = run(1, 12, (n) => (n === 1 ? { book_gross_profit: null, owner_paid_profit: null, eligible_job_revenue: null, cash_revenue: null } : {}));
+    expect(view.monthlySeries(view.splitWindows(rows))[0])
+      .toEqual({ month: '2025-01-01', revenue: null, recurringSharePct: null, grossMarginPct: null, ownerProfitPct: null });
+  });
+});
+
 describe('plan revenue kept windows', () => {
   test('the latest 12 closed months and the 12 before, in Eastern calendar dates', () => {
     expect(view.keptWindows(new Date('2026-11-26T15:00:00Z'))).toEqual({

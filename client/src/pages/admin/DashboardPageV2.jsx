@@ -152,7 +152,7 @@ export default function DashboardPageV2() {
       {sectionVisible("today") && (
         <TodaySection alerts={alerts?.alerts ?? null} alertFailures={alerts?.failures}
           alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
-          buyerView={buyerView} opsScoreboard={opsScoreboard} weeklyBi={weeklyBi}
+          buyerView={buyerView} opsScoreboard={opsScoreboard} weeklyBi={weeklyBi} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics}
           errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
       )}
 

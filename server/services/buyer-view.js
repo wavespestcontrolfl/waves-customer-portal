@@ -178,6 +178,21 @@ function officeCostMetric({ window }, rates = {}) {
   };
 }
 
+/**
+ * One row per stored month of the window, oldest first, for the scorecard trend lines. Each figure is that single month's
+ * own, on the same columns and formula as the 12-month metric above it; a month that did not store a column is null there.
+ */
+function monthlySeries({ window }) {
+  return window.map((r) => ({
+    month: r.month,
+    revenue: r.cash_revenue == null ? null : round2(num(r.cash_revenue)),
+    recurringSharePct: r.recurring_revenue == null || r.eligible_job_revenue == null
+      ? null : pctOf(num(r.recurring_revenue), num(r.eligible_job_revenue)),
+    grossMarginPct: r.book_gross_profit == null ? null : pctOf(num(r.book_gross_profit), num(r.cash_revenue)),
+    ownerProfitPct: r.owner_paid_profit == null ? null : pctOf(num(r.owner_paid_profit), num(r.cash_revenue)),
+  }));
+}
+
 /** Plan-revenue-kept windows from today: the 12 closed months, and the 12 before them, as { start, end } calendar dates. */
 function keptWindows(now) {
   return {
@@ -275,6 +290,7 @@ async function getBuyerView({ db = require('../models/db'), now = new Date(), lo
     grossMargin: grossMarginMetric(windows, rates),
     ownerProfit: ownerProfitMetric(windows, rates),
     officeCost: officeCostMetric(windows, rates),
+    series: monthlySeries(windows),
     ownerRates: rates,
     ownerFieldHoursPerWeek: hours,
     prepaidOwed: latest && latest.prepaid_owed != null
@@ -300,6 +316,7 @@ module.exports = {
   grossMarginMetric,
   ownerProfitMetric,
   officeCostMetric,
+  monthlySeries,
   timeCounted,
   currentRateNote,
   keptWindows,
