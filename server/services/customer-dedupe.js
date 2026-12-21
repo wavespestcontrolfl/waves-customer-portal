@@ -1487,6 +1487,12 @@ const REPOINT_EXCLUDED_TABLES = new Set([
   // as customer_geocode_reviews — keep on retired loser; the filing sweep
   // reconciles winner's current code naturally without colliding or breaking undo.
   'neighborhood_access_filings',
+  // Monthly plan price history (mrr-snapshot.js): each row is what that account
+  // paid in that month. It stays on the retired account like the filings above:
+  // a month both records were saved in would otherwise fold and drop a price no
+  // job can rebuild once the month has closed. A reader maps merges through
+  // customer_merge_journal.
+  'customer_plan_snapshots',
 ]);
 
 // Above this many rows in one table the journal records count-only instead of
@@ -2781,7 +2787,6 @@ const UNIQUE_COLLISION_HANDLERS = {
   // Deliberately NOT customer_turf_profiles — that is operator-authored data
   // and a collision there should abort for a human to reconcile.
   customer_mrr_snapshots: repointRowwiseDropCollisions,
-  customer_plan_snapshots: repointRowwiseDropCollisions,
   customer_ltv: repointRowwiseDropCollisions,
   customer_health_scores: repointRowwiseDropCollisions,
   customer_badges: repointRowwiseDropCollisions,
