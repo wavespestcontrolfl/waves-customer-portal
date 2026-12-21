@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GoogleMap, Marker, useJsApiLoader } from "@react-google-maps/api";

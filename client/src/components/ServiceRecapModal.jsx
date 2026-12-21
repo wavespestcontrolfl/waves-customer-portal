@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/components/ServiceRecapModal.jsx
 //
 // Lightweight "Service Recap" modal for pest_control services — the slim

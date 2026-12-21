@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/pages/admin/NewsletterTabs.jsx
 //
 // Exposes the History and Subscribers views as named exports so

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/pages/admin/EmailAutomationsPanelV2.jsx
 // Automations v2 — in-house SendGrid-backed automation sequences.
 // Endpoints:

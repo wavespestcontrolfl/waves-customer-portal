@@ -509,7 +509,7 @@ function canDismissReview(review, onDismiss) {
 
 // --- Review Card ---
 function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
-  const { ask, dialog } = useAdminDialogs(review.id);
+  const { ask, dialog } = useAdminDialogs(review);
   const [autoBusy, setAutoBusy] = useState(false);
   const autoBusyRef = useRef(false);
   const [dismissBusy, setDismissBusy] = useState(false);
@@ -607,12 +607,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
       }
       if (action === "post-now") setConfirmPostOpen(false);
     } catch (e) {
-      const label =
-        action === "retract"
-          ? "Retract"
-          : action === "post-now"
-            ? "Post now"
-            : "Skip";
+      const label = action === "retract" ? "Retract" : action === "post-now" ? "Post now" : "Skip";
       setCardError(`${label} failed: ${e.message}`);
       if (action === "post-now") setConfirmPostOpen(false);
     } finally {
@@ -673,7 +668,9 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
     setAiLoading(true);
     setCardError(null);
     try {
-      const data = await adminFetch(`/admin/reviews/${review.id}/ai-reply`, { method: "POST" });
+      const data = await adminFetch(`/admin/reviews/${review.id}/ai-reply`, {
+        method: "POST",
+      });
       if (data.reply) {
         dirtyRef.current = true;
         setReplyText(data.reply);
@@ -2187,7 +2184,7 @@ export default function ReviewsPage() {
   if (initialDeepLinkRef.current === null) {
     initialDeepLinkRef.current = readReviewsDeepLink();
   }
-  const [pinnedReviewId, setPinnedReviewId] = useState( () => initialDeepLinkRef.current.review, );
+  const [pinnedReviewId, setPinnedReviewId] = useState(() => initialDeepLinkRef.current.review);
   const [filterResponded, setFilterResponded] = useState(
     () => initialDeepLinkRef.current.responded || "needs-reply",
   );

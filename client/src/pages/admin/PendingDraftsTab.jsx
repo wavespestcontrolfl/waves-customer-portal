@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <PendingDraftsTab> — "Pending Drafts" tab inside /admin/agents.
  *
