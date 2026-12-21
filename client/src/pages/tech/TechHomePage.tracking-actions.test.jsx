@@ -196,7 +196,7 @@ describe('TechHomePage — tracking card actions & deep link', () => {
       { id: 'svc-1', technicianId: 'tech-fixture', customerId: 'cust-1', customerName: 'Jordan Example', customerFirstName: 'Jordan', customerPhone: '+19415550199', address: '100 Example Lane', serviceType: 'Quarterly Pest Control', scheduledDate: today, status: 'confirmed', windowStart: '09:00:00', windowEnd: '11:00:00' },
     ];
     notifications[0].payload = { ...notifications[0].payload, stage: 2, visit_id: 'svc-1', promised_window: { start_at: start9, end_at: end11 } };
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const nativeConfirmSpy = vi.spyOn(window, 'confirm');
 
     mount('/admin/today?visit=row%3Asvc-active&alertVisit=svc-1', 'technician');
     const header = await screen.findByTestId('arrival-alert-sheet-header');
@@ -210,12 +210,14 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     expect(screen.queryByRole('button', { name: /Cancel appointment/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Customer will call - put on hold/i })).toBeInTheDocument();
 
-    // Call uses Waves press-1 bridge after explicit confirm (never personal tel:).
+    // Call uses Waves press-1 bridge after explicit Waves ConfirmDialog (never native window.confirm or personal tel:).
     fireEvent.click(screen.getByTestId('arrival-alert-call-btn'));
-    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('Jordan Example'));
+    expect(await screen.findByText(/Ring your phone, then connect you to Jordan Example/)).toBeInTheDocument();
+    expect(nativeConfirmSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Call now' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/tech/line/call'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ scheduledServiceId: 'svc-1' }) })));
     expect(await screen.findByText(/Ringing your phone — press 1 to connect/i)).toBeInTheDocument();
-    confirmSpy.mockRestore();
+    nativeConfirmSpy.mockRestore();
   });
 
   it('allows admin Cancel only behind the 2nd-tap Manage section (never top row) and hides Call when no Waves line is assigned', async () => {

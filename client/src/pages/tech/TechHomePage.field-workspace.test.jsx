@@ -442,38 +442,51 @@ describe('Tech field workspace uses the existing route workflow', () => {
 
   it('guards dirty report close and backdrop exits, then closes without a prompt after save', async () => {
     rows = [row('one', { linkedProject: { id: 'existing-report', status: 'draft' } })];
-    const confirmClose = vi.fn(() => false);
-    vi.stubGlobal('confirm', confirmClose);
+    const nativeConfirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', nativeConfirm);
     mount('/admin/today/tools');
     fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
     const editor = await screen.findByTestId('project-detail');
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit report' }));
     await waitFor(() => expect(mocks.navigationBusy).toHaveBeenLastCalledWith(true));
+
+    // Backdrop tap opens Waves ConfirmDialog; Keep editing preserves editor.
     fireEvent.click(editor.parentElement.parentElement);
-    fireEvent.click(screen.getByRole('button', { name: 'Close report' }));
-    expect(confirmClose).toHaveBeenCalledTimes(2);
-    expect(confirmClose).toHaveBeenCalledWith('Discard unsaved report edits?');
+    expect(await screen.findByText('Discard unsaved report edits?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    await waitFor(() => expect(screen.queryByText('Discard unsaved report edits?')).not.toBeInTheDocument());
     expect(screen.getByTestId('project-detail')).toBeInTheDocument();
 
-    confirmClose.mockReturnValue(true);
+    // Close button opens Waves ConfirmDialog; Keep editing preserves editor.
     fireEvent.click(screen.getByRole('button', { name: 'Close report' }));
+    expect(await screen.findByText('Discard unsaved report edits?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    await waitFor(() => expect(screen.queryByText('Discard unsaved report edits?')).not.toBeInTheDocument());
+    expect(screen.getByTestId('project-detail')).toBeInTheDocument();
+
+    // Confirming Discard closes the editor cleanly.
+    fireEvent.click(screen.getByRole('button', { name: 'Close report' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(screen.queryByTestId('project-detail')).not.toBeInTheDocument());
 
+    // Reopening a clean report closes immediately with no dialog.
     fireEvent.click(screen.getByRole('button', { name: /Project Report/ }));
     await screen.findByTestId('project-detail');
     fireEvent.click(screen.getByRole('button', { name: 'Close report' }));
-    expect(confirmClose).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText('Discard unsaved report edits?')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId('project-detail')).not.toBeInTheDocument());
 
+    // Saving clears dirty state so closing afterwards shows no dialog.
     fireEvent.click(screen.getByRole('button', { name: /Project Report/ }));
     await screen.findByTestId('project-detail');
     fireEvent.click(screen.getByRole('button', { name: 'Edit report' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save report' }));
     await waitFor(() => expect(mocks.navigationBusy).toHaveBeenLastCalledWith(false));
     fireEvent.click(screen.getByRole('button', { name: 'Close report' }));
-    expect(confirmClose).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText('Discard unsaved report edits?')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId('project-detail')).not.toBeInTheDocument());
+    expect(nativeConfirm).not.toHaveBeenCalled();
   });
 
   it('preserves owner-only estimating and the social feature gate in Tools', async () => {
