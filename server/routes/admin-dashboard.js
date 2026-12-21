@@ -1168,8 +1168,8 @@ async function queryEbitdaOverhead() {
   const c = await db('customers').where({ active: true }).whereNull('deleted_at')
     .modify(whereRealCustomer).count('* as count').first();
   const activeCustomers = parseInt(c?.count || 0, 10);
-  const ovhKeys = ['ovh_office_payroll', 'ovh_rent', 'ovh_insurance', 'ovh_software', 'ovh_vehicle_fixed', 'ovh_other_ga'];
-  const hasEntered = finRow.overhead_entered_at != null && ovhKeys.some((k) => finRow[k] != null);
+  const { hasAllOverheadEntered } = require('../services/ebitda-bridge');
+  const hasEntered = hasAllOverheadEntered(finRow);
   return hasEntered
     ? {
       basis: 'entered',
