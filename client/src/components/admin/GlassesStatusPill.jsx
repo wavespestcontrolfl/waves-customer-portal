@@ -220,7 +220,12 @@ export default function GlassesStatusPill({
 
   useEffect(() => {
     if (!open) return undefined;
-    const onDown = (e) => { if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false); };
+    const onDown = (e) => {
+      // For a mouse or iPhone Mirroring click, iOS WebKit first sends a stray mousedown at
+      // (-1,-1) on <html>. Closing on it let the real click land on the page behind (SOS, Mix).
+      if (e.clientX < 0 || e.clientY < 0) return;
+      if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false);
+    };
     const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
