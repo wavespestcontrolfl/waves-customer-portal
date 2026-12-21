@@ -8093,22 +8093,6 @@
       "status": "unmapped"
     },
     {
-      "id": "2ee263c3b99dfab30be11e5d",
-      "module": "DiscountsTabs.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 280,
-        "handler": "searchCustomers"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "8rW54WZ3JqbwupdCPqsPp3UABFUOnchnDVX5CUrK0AY",
-      "status": "unmapped"
-    },
-    {
       "id": "2eee5a5e753c1f20d875e0cb",
       "module": "EmailTemplatesPanelV2.jsx",
       "ui": {
@@ -43597,22 +43581,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "r2WVvlV0Tg1lP1Fay6kNnpWzHhd4dAji5YJfB7AGGDg",
-      "status": "unmapped"
-    },
-    {
-      "id": "ffc708d97bf55157ebe6bc97",
-      "module": "DiscountsTabs.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 260,
-        "handler": "runPreview"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/discounts/calculate",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "EYkMgmFiSvbPWJT1cNHG1QlHF5nVJFaYvxeN9i2IOiM",
       "status": "unmapped"
     },
     {
