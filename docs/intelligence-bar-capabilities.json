@@ -87,6 +87,25 @@
     {"id":"da0efe02e53be8e27a2d1c98","module":"CustomerDocumentsSection.jsx","ui":{"file":"client/src/components/admin/CustomerDocumentsSection.jsx","line":262,"handler":"useCustomerDocuments"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/documents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"BdCFwqRyC42kEN_didJi2bY56ZiogGWMWAvbzuxzmNA","evidence":["server/tests/customer-documents.test.js","client/src/components/admin/CustomerDocumentsSection.test.jsx"],"exception":{"review":"Customer document upload + dark-gated email UI (owner 2026-12-15 EMAIL TOO): source review plus backend route/service guard tests (PR #9474) and client RTL interaction tests.","reason":"Read-only admin lookup listing a customer’s uploaded documents and GATE_CUSTOMER_DOC_UPLOAD_EMAIL status on the Customer 360 Contracts tab; zero mutations. Intelligence Bar parity remains unsupported and unverified."}},
     {"id":"69e3a30975f495aba37ab885","module":"AdminBellPanel.jsx","ui":{"file":"client/src/components/admin/AdminBellPanel.jsx","line":311,"handler":"AdminBellPanel"},"operation":{"method":"GET","endpoint":"/admin/dispatch","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"HrLQIsrDh9pAgDI9rdS7VbfRAawf8pm10T-3F_x_83w","exception":{"review":"PR #9811. AdminBellPanel opens Schedule follow-ups for admins through the existing bell navigation handler.","reason":"This control navigates within the admin app. The destination uses existing separately tracked read and hold actions. The shortcut performs no API operation."}},
     {
+      "id": "3960612517bcb3c374b81ec7",
+      "module": "DiscountsTabs.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/DiscountsTabs.jsx",
+        "line": 181,
+        "handler": "DiscountStats"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/discounts/stats",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "Brx423juQp8EkI2BRoGTOerL0rNGcBOA9AKtlXZFh-g",
+      "status": "unmapped",
+      "baselineSource": "b3ec520103d986d0a9cb38fbdc68e092703e0721",
+      "relocatedFrom": "a4d1fe70659ee61b6db6d1c3",
+      "relocationReview": "Unchanged statistics GET moved from the Discounts screen into its own Stats section, read each time that section opens. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
+    },
+    {
       "id": "ee542f4900aa942100ee6ed4",
       "module": "HouseholdLinkStrip.jsx",
       "ui": {
@@ -834,25 +853,6 @@
         "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (6097ed7fd2bc7744bb7e4af8) to client/src/pages/admin/staff/ApprovalsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
         "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
       }
-    },
-    {
-      "id": "04e3fbf1feecac57ab496a47",
-      "module": "DiscountsTabs.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 257,
-        "handler": "DiscountsSection"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/discounts/stats",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "Brx423juQp8EkI2BRoGTOerL0rNGcBOA9AKtlXZFh-g",
-      "status": "unmapped",
-      "baselineSource": "b3ec520103d986d0a9cb38fbdc68e092703e0721",
-      "relocatedFrom": "a4d1fe70659ee61b6db6d1c3",
-      "relocationReview": "Unchanged statistics GET moved from loadStats to the tab effect for cancellation and retry. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
     },
     {
       "id": "04e91caf11ca0df501909c4f",
@@ -4990,6 +4990,30 @@
       },
       "baselineFingerprint": "b3aLV5cLZjFjE6sqhjqmpyiaEDKOWzP-NJ93pHJJ6Yg",
       "status": "unmapped"
+    },
+    {
+      "id": "460ffcfd826c3ee288e59f66",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/hooks/usePhotoReport.js",
+        "line": 45,
+        "handler": "usePhotoReport"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "YR8EWKb38ADzoZi9Z4pysXPhXIv-uXKhdUQzdj0rOEQ",
+      "evidence": [
+        "client/src/pages/photoReportPreview.test.jsx",
+        "server/tests/admin-photo-assessments.test.js"
+      ],
+      "exception": {
+        "review": "PR #10046, 2026-12-20. Staff preview of the lawn and pest report pages (?adminPreview=1): traced from usePhotoReport to the existing GET /admin/photo-assessments/:type/:id (adminAuthenticate + requireAdmin).",
+        "reason": "Read-only request. The preview page reads the assessment detail and renders its customer_preview. It never calls the customer's token route and posts nothing. No assistant tool is added."
+      }
     },
     {
       "id": "1d54400ec38eb41add8bf468",

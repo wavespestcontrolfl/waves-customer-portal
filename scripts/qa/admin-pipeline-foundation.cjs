@@ -112,7 +112,8 @@ function bodyFor(url, method) {
       medianResponseTime: 4,
       recentMedianResponseTime: 3,
       cpa: 40,
-      avgSpeedToLead: 4,
+      // A backlog left since summer, as on the live page in December.
+      avgSpeedToLead: 51019,
       openUnansweredCount: 1,
       speedToLeadSince: now,
       roi: 800,
@@ -163,7 +164,8 @@ function bodyFor(url, method) {
       ],
     };
   if (p === "/api/admin/leads/analytics/lost")
-    return { reasons: [{ reason: "No response", count: 2 }] };
+    // The stored code, as the staleness sweep writes it.
+    return { reasons: [{ reason: "no_response", count: 2 }] };
   if (p === "/api/admin/estimates/win-loss-slices")
     return {
       resolved: 0,
@@ -464,6 +466,10 @@ async function main() {
       await analytics.click();
       await page.getByText("Channel comparison").waitFor();
       await page.getByText("Organic", { exact: true }).waitFor();
+      // A long wait reads as days, and a lost reason in words, never as a stored code.
+      await page.getByText("35 d 10 h", { exact: true }).waitFor();
+      await page.getByText("No response", { exact: true }).first().waitFor();
+      assert.equal(await page.getByText("no_response", { exact: true }).count(), 0, `raw lost-reason code at ${width}`);
       async function assertCurrentTab(button, label) {
         assert.equal(await button.getAttribute("aria-current"), "page");
         await page.mouse.move(0, 0);

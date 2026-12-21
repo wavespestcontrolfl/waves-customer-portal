@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Field, Input, Select } from '../ui';
+import { Button, Field, Input, Select, Textarea } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -87,10 +87,10 @@ function PhotoFields({ photoId, draft, setField }) {
         </Field>
       </div>
       <Field label="What we saw (max 400 chars)" id={`wt-finding-${photoId}`}>
-        <textarea id={`wt-finding-${photoId}`} rows={2} maxLength={400} value={draft.finding} onChange={(e) => setField('finding', e.target.value)} placeholder="Plain-English observation from the walk" className="w-full rounded-xs border-hairline border-zinc-300 bg-white px-2.5 py-1.5 text-14 text-zinc-900" />
+        <Textarea id={`wt-finding-${photoId}`} rows={2} maxLength={400} value={draft.finding} onChange={(e) => setField('finding', e.target.value)} placeholder="Plain-English observation from the walk" />
       </Field>
       <Field label="How our protocol handles it (max 400 chars)" id={`wt-protocol-${photoId}`}>
-        <textarea id={`wt-protocol-${photoId}`} rows={2} maxLength={400} value={draft.protocolNote} onChange={(e) => setField('protocolNote', e.target.value)} placeholder="How the selected Waves protocol addresses this" className="w-full rounded-xs border-hairline border-zinc-300 bg-white px-2.5 py-1.5 text-14 text-zinc-900" />
+        <Textarea id={`wt-protocol-${photoId}`} rows={2} maxLength={400} value={draft.protocolNote} onChange={(e) => setField('protocolNote', e.target.value)} placeholder="How the selected Waves protocol addresses this" />
       </Field>
     </>
   );

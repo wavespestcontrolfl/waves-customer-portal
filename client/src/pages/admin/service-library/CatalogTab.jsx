@@ -8,7 +8,7 @@ import { assertWholeCents } from "./servicePrices";
 import { NEW } from "./useOpenService";
 import useRecords from "./useRecords";
 
-function OpenRecord({ onBack, children }) {
+export function OpenRecord({ onBack, children }) {
   const back = useRef(null);
   // The record takes the place of a long list, so it starts at its top.
   useEffect(() => {

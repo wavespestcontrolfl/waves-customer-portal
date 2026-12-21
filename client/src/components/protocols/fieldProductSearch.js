@@ -11,9 +11,14 @@ export function productSearch(products, query) {
   if (!needle) return [];
   const named = products.filter(p => includesName(text, norm(p.product)));
   if (named.length) return named;
-  const prefix = needle.replace(/^(?:for|of) /, "").replace(/^epa /, "").split(/\s+(?:for|on|with|using|in)\s+/)[0];
+  // Replace only the selected name fragment. Keep every use qualifier
+  // for the full-name checks when the user switches from Label to Mix rate.
+  const fragment = needle.replace(/^(?:for|of) /, "").replace(/^epa /, "");
+  const prefix = fragment.split(/\s+(?:for|on|with|using|in)\s+/)[0];
+  const rest = fragment.slice(prefix.length);
   if (!prefix) return [];
-  return products.filter(p => norm(p.product).includes(prefix) || norm(p.searchAlias).includes(prefix) || norm(p.epa) === prefix);
+  return products.filter(p => norm(p.product).includes(prefix) || norm(p.searchAlias).includes(prefix) || norm(p.epa) === prefix)
+    .map(p => ({ ...p, choiceQuestion: p.product + rest }));
 }
 
 export function namedProduct(products, query) {
@@ -30,7 +35,11 @@ function qualifiers(query, product) {
   return withoutIntent(before.replace(/ (?:for|of)$/, "") + " " + after.join(" " + name + " "));
 }
 
-function hasTerm(value, term) {
+function hasTerm(direction, field, term) {
+  const value = direction[field];
+  // A comma in a site or method can join required conditions, e.g.
+  // "Florida, exterior foundation perimeter". A state alone is not a site.
+  if (field !== "targets") return norm(value) === term;
   return String(value || "").split(/[,;\n]/).some(v => norm(v) === term);
 }
 
@@ -41,10 +50,10 @@ function matchesDirection(direction, rest) {
   if (/\d|\b(?:except|not|without|avoid|no|never)\b/.test(rest)) return false;
   const parts = rest.split(/\b(on|in|with|using|for)\b/);
   const fields = { on: "useSite", in: "useSite", with: "method", using: "method", for: "targets" };
-  if (parts[0] && !["targets", "useSite", "method"].some(k => hasTerm(direction[k], parts[0].trim()))) return false;
+  if (parts[0] && !["targets", "useSite", "method"].some(k => hasTerm(direction, k, parts[0].trim()))) return false;
   for (let i = 1; i < parts.length; i += 2) {
     const term = parts[i + 1].trim();
-    if (!term || !hasTerm(direction[fields[parts[i]]], term)) return false;
+    if (!term || !hasTerm(direction, fields[parts[i]], term)) return false;
   }
   return true;
 }
@@ -56,6 +65,6 @@ export function matchingProducts(products, question) {
   return scope.map(p => {
     const rest = qualifiers(question, p.product);
     const directions = (p.directions || []).filter(d => matchesDirection(d, rest));
-    return { ...p, directions, noMatch: Boolean(rest && p.directions?.length && !directions.length) };
+    return { ...p, directions, qualified: Boolean(rest), noMatch: Boolean(rest && p.directions?.length && !directions.length) };
   });
 }

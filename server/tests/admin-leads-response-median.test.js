@@ -27,8 +27,10 @@ function appServer(router = leadsRouter) {
 // Chainable knex mock that distinguishes the three db('leads') chains the
 // overview runs: the month cohort (awaited array), the open-backlog query
 // (has where('status','new'), awaited array), and the rolling-7d responded
-// query (terminated by .pluck).
+// query (terminated by .pluck). `raw` serves the backlog's internal-test-name
+// exclusion (lead-waiting-queue.js).
 function mockLeadsDb({ monthLeads, openLeads, recentMinutes }, captured = {}, dbFn = db) {
+  dbFn.raw = (sql) => ({ sql });
   dbFn.mockImplementation(() => {
     const calls = [];
     const builder = {
@@ -120,6 +122,9 @@ describe('GET /admin/leads/analytics/overview — response-time headline', () =>
       );
       expect(floor).toBeTruthy();
       expect(new Date(floor[3]).toISOString()).toBe(body.speedToLeadSince);
+      // Internal / test leads never count, as on the dashboard's waiting queue.
+      const testNames = captured.openWheres.find((c) => c[0] === 'whereNotIn');
+      expect(testNames?.[1]?.sql).toMatch(/first_name.*last_name/);
     } finally {
       await new Promise((r) => server.close(r));
     }

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -938,18 +939,18 @@ export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey
     />
 
     {runs && runs.length === 0 && <p className="m-0">No pay runs yet.</p>}
-    {runs && runs.length > 0 && <Card>
-      <Table aria-label="Pay runs list">
+    {runs && runs.length > 0 && <Card className="overflow-hidden">
+      <Table aria-label="Pay runs list" layout="records">
         <THead><TR>
           <TH>Week</TH><TH>Pay date</TH><TH>Status</TH><TH align="right">Gross</TH><TH align="right">Net</TH><TH aria-label="Actions" />
         </TR></THead>
         <TBody>
           {runs.map(item => <TR key={item.id}>
-            <TD>{weekLabel(item.weekStart)}</TD>
-            <TD>{dayLabel(item.payDate)}</TD>
-            <TD><StatusChip status={item.status} /></TD>
-            <TD nums align="right">{centsToDollars(item.totals.grossCents)}</TD>
-            <TD nums align="right">{centsToDollars(item.totals.netCents)}</TD>
+            <TD data-label="Week">{weekLabel(item.weekStart)}</TD>
+            <TD data-label="Pay date">{dayLabel(item.payDate)}</TD>
+            <TD data-label="Status"><StatusChip status={item.status} /></TD>
+            <TD nums align="right" data-label="Gross">{centsToDollars(item.totals.grossCents)}</TD>
+            <TD nums align="right" data-label="Net">{centsToDollars(item.totals.netCents)}</TD>
             <TD><Button onClick={() => { setMessage(''); open(item.id); }} aria-label={`Open pay run for ${weekLabel(item.weekStart)}`}>Open</Button></TD>
           </TR>)}
         </TBody>

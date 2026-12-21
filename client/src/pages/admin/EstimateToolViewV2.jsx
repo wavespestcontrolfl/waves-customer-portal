@@ -7307,26 +7307,15 @@ function EstimateToolViewV2({
                   ]}
                 />
               </Field>{" "}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Field label="Commercial" id="estimate-isCommercial" className="mb-4">
-                  <SelectV2
-                    k="isCommercial"
-                    options={[
-                      { value: "NO", label: "No" },
-                      { value: "YES", label: "Yes" },
-                    ]}
-                  />
-                </Field>
-                <Field label="Commercial Pricing" id="estimate-commercialPricingMode" className="mb-4">
-                  <SelectV2
-                    k="commercialPricingMode"
-                    options={[
-                      { value: "manual_quote", label: "Manual quote" },
-                      { value: "small_commercial_pilot", label: "Small-commercial pilot" },
-                    ]}
-                  />
-                </Field>
-              </div>
+              <Field label="Commercial" id="estimate-isCommercial" className="mb-4">
+                <SelectV2
+                  k="isCommercial"
+                  options={[
+                    { value: "NO", label: "No" },
+                    { value: "YES", label: "Yes" },
+                  ]}
+                />
+              </Field>
               {(commercialDetected || form.commercialSubtype) && (
                 <Field label="Commercial Subtype" id="estimate-commercialSubtype" className="mb-4">
                   <InputV2 k="commercialSubtype" placeholder="Optional" />

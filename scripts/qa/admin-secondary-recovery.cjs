@@ -32,11 +32,10 @@ async function main() {
       await page.route('**/*', route => {
         const request = route.request(), url = new URL(request.url());
         if (url.origin !== server.baseUrl) return route.abort();
-        if (url.pathname === '/qa-stats') return route.fulfill({ contentType: 'text/html', body: html('/src/pages/admin/DiscountsTabs.jsx', 'DiscountsSection', {}) });
+        if (url.pathname === '/qa-stats') return route.fulfill({ contentType: 'text/html', body: html('/src/pages/admin/DiscountsTabs.jsx', 'DiscountStats', {}) });
         if (!url.pathname.startsWith('/api/')) return route.continue();
         assert.equal(request.method(), 'GET', 'Recovery must not write business data');
         report.requests.push(url.pathname);
-        if (url.pathname === '/api/admin/discounts') return route.fulfill({ json: [] });
         if (url.pathname === '/api/admin/discounts/stats') return route.fulfill(failStats ? { status: 503, json: {} } : { json: { totalApplied: 0, totalGiven: 0, discounts: [] } });
         throw new Error(`Unexpected API request ${url.pathname}`);
       });
@@ -52,7 +51,6 @@ async function main() {
         report.screenshots.push(file);
       }
       await page.goto(`${server.baseUrl}/qa-stats`);
-      await page.getByRole('tab', { name: 'Stats' }).click();
       await page.getByRole('alert').filter({ hasText: 'Could not load discount statistics.' }).waitFor();
       assert.equal(await page.getByText('Total Applications').count(), 0);
       await capture('stats-error');

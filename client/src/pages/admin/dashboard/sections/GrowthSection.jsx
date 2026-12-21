@@ -21,9 +21,7 @@ import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
 import FunnelBySource from "../FunnelBySource";
-import ChannelROI from "../ChannelROI";
 import ServiceLineTiles from "../ServiceLineTiles";
-import OrganicTrafficCard from "../OrganicTrafficCard";
 import {
   capitalVerdict,
   captureVerdict,
@@ -154,7 +152,6 @@ export default function GrowthSection({
   kpiHistory,
   funnel,
   revenueByCity,
-  organicTraffic,
   capAlloc,
   callsBySource,
   leadsBySource,
@@ -162,7 +159,6 @@ export default function GrowthSection({
   attributionLoading,
   attributionError,
   leadFunnel,
-  channelRoi,
   serviceLines,
   onDrillSource,
   pending = {},
@@ -236,13 +232,6 @@ export default function GrowthSection({
         </DashboardFeed>
       </FoldCard>
 
-      <StaleNote {...stale("channelRoi", channelRoi, "Channel ROI")} />
-      <FoldCard title="Channel ROI" sub={periodTag(channelRoi, kpis)}>
-        <DashboardFeed {...feed("channelRoi", channelRoi, "channel ROI")}>
-          <ChannelROI data={channelRoi} />
-        </DashboardFeed>
-      </FoldCard>
-
       <FoldCard title="Marketing attribution" sub={periodTag(callsBySource, kpis)}>
         <DashboardFeed value={attribution} pending={attributionLoading} label="marketing attribution" onRetry={onRetry}>
           <AttributionScorecard
@@ -258,12 +247,6 @@ export default function GrowthSection({
       <FoldCard title="Lead funnel" sub={periodTag(leadFunnel, kpis)}>
         <DashboardFeed {...feed("leadFunnel", leadFunnel, "lead funnel")}>
           <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
-        </DashboardFeed>
-      </FoldCard>
-
-      <FoldCard title="Organic search & website traffic" sub="last 30 days vs prior 30 days">
-        <DashboardFeed {...feed("organicTraffic", organicTraffic, "organic traffic")}>
-          <OrganicTrafficCard data={organicTraffic} />
         </DashboardFeed>
       </FoldCard>
     </DashboardSection>
