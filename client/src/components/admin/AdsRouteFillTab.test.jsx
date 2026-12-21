@@ -255,4 +255,15 @@ describe("AdsRouteFillTab", () => {
     expect(screen.queryByRole("button", { name: "Save settings" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Keep ads off until this date" })).not.toBeInTheDocument();
   });
+
+  it("distinguishes manual pause from automatic pause in the monthly spend cap alert", async () => {
+    routes["GET /admin/ads/route-fill"] = () =>
+      json(healthyPayload({
+        gates: { routeFillLive: false, budgetLivePush: true, effectiveMode: "shadow", lastRunMode: "shadow", mismatch: false },
+        portfolio: { status: "tripped", monthKey: "2026-12", monthSpend: 4550, capDollars: 4500, warnDollars: 3600, pctOfCap: 101, tripped: true, latched: true, isFloor: false, byPlatform: { google_ads: 4550 }, alertableStaleJobs: [], scopeNote: "Watch-only mode." },
+      }));
+    render(<AdsRouteFillTab />);
+    expect(await screen.findByText(/Watch-only mode does not auto-pause campaigns; review and pause manually/)).toBeInTheDocument();
+    expect(screen.queryByText(/Route Fill campaigns auto-pause/)).not.toBeInTheDocument();
+  });
 });

@@ -55,9 +55,12 @@ function collectHealthAlerts(health, gates) {
   return alerts;
 }
 
-function collectPortfolioAlerts(portfolio) {
+function collectPortfolioAlerts(portfolio, gates) {
   if (portfolio?.tripped) {
-    return [{ id: "cap-tripped", title: portfolio.latched ? "Monthly spend cap locked for this month" : "Monthly spend cap reached", detail: `${fmtDollars(portfolio.monthSpend)} of ${fmtDollars(portfolio.capDollars)} reached. Route Fill campaigns auto-pause; other Search ads, LSA, and Meta can still spend.` }];
+    const pauseNote = gates?.effectiveMode === "live"
+      ? "Route Fill campaigns auto-pause; other Search ads, LSA, and Meta can still spend."
+      : "Watch-only mode does not auto-pause campaigns; review and pause manually. Other Search ads, LSA, and Meta spend separately.";
+    return [{ id: "cap-tripped", title: portfolio.latched ? "Monthly spend cap locked for this month" : "Monthly spend cap reached", detail: `${fmtDollars(portfolio.monthSpend)} of ${fmtDollars(portfolio.capDollars)} reached. ${pauseNote}` }];
   }
   if (portfolio?.status === "sync_stale") {
     return [{ id: "sync-stale", title: "Spend sync stale (raises blocked)", detail: `Monthly spend is at least ${fmtDollars(portfolio.monthSpend)}. Stale sync: ${(portfolio.alertableStaleJobs || []).join(", ")}.` }];
@@ -265,7 +268,7 @@ export default function AdsRouteFillTab() {
   if (loading) return <div className="py-10 text-center text-ui-body text-ink-secondary">Loading Route Fill status...</div>;
   if (error || !data) return <Card className="p-4"><ActionFeedback error onRetry={load}>{error || "Route Fill status could not load."}</ActionFeedback></Card>;
 
-  const alerts = [...collectHealthAlerts(data.health, data.gates), ...collectPortfolioAlerts(data.portfolio), ...collectCampaignAlerts(data.campaigns)];
+  const alerts = [...collectHealthAlerts(data.health, data.gates), ...collectPortfolioAlerts(data.portfolio, data.gates), ...collectCampaignAlerts(data.campaigns)];
   const campaigns = data.campaigns || [];
   const showPerLineCapacity = !data.capacityPool?.sharedPool;
 
