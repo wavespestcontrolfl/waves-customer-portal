@@ -73,8 +73,10 @@ const textedBack = () => db('sms_log as s')
   .modify((q) => excludeUnresolvedSendReservations(q, 's'))
   .modify(withCallerSince, 's');
 
+// Never a call that asked for a callback itself (voicemail_callback_alerted_at: the AI's provider-failure callback).
 const answeredBy = (who, t) => () => db(`call_log as ${t}`)
   .where({ [`${t}.direction`]: 'inbound', [`${t}.status`]: 'completed', [`${t}.answered_by`]: who })
+  .whereNull(`${t}.voicemail_callback_alerted_at`)
   .modify((q) => whereNotSandboxCall(q, `${t}.source`))
   .modify(withCallerSince, t, 'from_phone');
 
