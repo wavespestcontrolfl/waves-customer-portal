@@ -230,6 +230,7 @@ function PhotosAndFindings({ data, slots, nowMs, printing }) {
   return (
     <>
       {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead /> : null}
+      <LawnProgressionSlider frames={v2.progression} note={v2.progressionNote} />
       {v2.photoSet?.length && v2.photoFindings?.length ? <LawnPhotoFindings findings={v2.photoFindings} /> : null}
       {v2.followUp?.scheduled && v2.followUp.reason && !lead.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
       {insights.length ? <LawnInsightCards insights={insights} lead={lead} /> : null}
@@ -266,7 +267,6 @@ function ScoreSection({ data }) {
   return (
     <Collapsible summary={summary} className="lawn-layout-score">
       {lead.why ? <Card><p style={{ margin: 0, fontSize: 16, color: BODY, lineHeight: 1.5 }}>{lead.why}</p></Card> : null}
-      {v2.progression?.length >= 2 ? <LawnProgressionSlider frames={v2.progression} note={v2.progressionNote} /> : null}
       {v2.diagnosis?.length ? <VisualDiagnosisCards categories={v2.diagnosis} lead scoreExplanation={explanation} /> : null}
       {v2.trends ? <LawnTrends trends={v2.trends} baselineScore={snapshot.overallScore} hasNextVisit={hasNext} /> : null}
     </Collapsible>

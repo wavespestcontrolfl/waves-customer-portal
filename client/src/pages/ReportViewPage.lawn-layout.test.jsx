@@ -183,6 +183,24 @@ describe('gate on: the phone order (the story order)', () => {
     expect(screen.getByTestId('lawn-layout-score')).toHaveTextContent('Score details');
   });
 
+  it('shows the before/after progression slider in the photos section outside collapsed Score details when 2+ frames exist', async () => {
+    const { container } = renderReport(clone(spotOn));
+    await waitForReport();
+    const photosSection = container.querySelector('#lawn-section-photos');
+    const scoreDetails = container.querySelector('#lawn-section-score details.lawn-layout-score');
+    const slider = screen.getByRole('slider', { name: /photo comparison divider/i });
+    expect(photosSection).toContainElement(slider);
+    expect(scoreDetails).not.toContainElement(slider);
+    expect(scoreDetails.open).toBe(false);
+
+    cleanup();
+    const firstVisit = clone(spotOn);
+    firstVisit.reportV2.progression = [];
+    renderReport(firstVisit);
+    await waitForReport();
+    expect(screen.queryByRole('slider', { name: /photo comparison divider/i })).toBeNull();
+  });
+
   it('the mowing line comes from the server table row: printed with no gauge, absent with a gauge or an unlisted grass', async () => {
     renderReport(clone(granularOn));
     await waitForReport();
