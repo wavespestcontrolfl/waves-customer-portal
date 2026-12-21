@@ -630,10 +630,9 @@ describe("DashboardPageV2 sections", () => {
       return fetchFixture(path, options);
     });
     renderPage();
-    await screen.findByText("Where leads & revenue come from");
-    await screen.findByText("Failed to load channel ROI for this period");
-    expect(screen.queryByText("Failed to load attribution")).not.toBeInTheDocument();
-    expect(screen.getByText("Where leads & revenue come from")).toBeInTheDocument();
+    expect(await screen.findByText("Fixture source")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load channel ROI.")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load marketing attribution.")).not.toBeInTheDocument();
   });
 
   it("renders KPI history sparklines from the history response and removes them outside MTD", async () => {
