@@ -42,7 +42,6 @@ const staticGets = (user) => ({
   '/api/admin/dashboard/alerts': { alerts: [] },
   '/api/admin/billing-health': { ok: true, issues: [] },
   '/api/admin/command-center/stale-visits': { visits: [] },
-  '/api/admin/customers/pipeline/view': { groups: [] },
   '/api/admin/invoices': { invoices: [], total: 0 },
   '/api/admin/invoices/stats': { open: 0, overdue: 0, paid: 0, totals: {} },
   '/api/admin/inventory': { items: [], total: 0 },

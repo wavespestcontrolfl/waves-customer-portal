@@ -95,9 +95,12 @@ describe('r1-authz-1: SMS template CONFIG writes are owner-only', () => {
     expect(res.status).toBe(403);
   });
 
-  test('technician POST / (create template) is 403 and writes nothing', async () => {
+  // No screen creates a template, so there is no create route. A technician's
+  // create attempt finds no route (404); a create route added later must refuse
+  // it (403). Either way nothing is written.
+  test('technician POST / (create template) is refused and writes nothing', async () => {
     const res = await call('POST', '/api/admin/sms-templates', { template_key: 'tech_made', name: 'x', body: 'hello' });
-    expect(res.status).toBe(403);
+    expect([403, 404]).toContain(res.status);
     expect(db.__state.writes).toEqual([]);
   });
 
