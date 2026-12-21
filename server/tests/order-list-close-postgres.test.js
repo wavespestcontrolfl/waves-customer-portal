@@ -156,6 +156,20 @@ jest.setTimeout(30000);
     expect((await shown(line.id)).cameIn).toMatchObject({ amountText: '1 × 78 fl oz', on: '2026-12-03' });
   });
 
+  test('an invoice that took one line off is used up: the next line waits for its own', async () => {
+    const first = await ask(1);
+    await invoice(1, '2026-12-02');
+    expect(await status(first.id)).toBe('received');
+
+    // Asked again within the hour, on the day printed on that invoice.
+    const again = await ask(1, { created_at: new Date('2026-12-02T15:00:00Z') });
+    expect((await tapBought(again.id)).request).toMatchObject({ status: 'ordered', closed_at: null });
+    await invoice(1, '2026-12-02');
+    expect(await status(again.id)).toBe('received');
+    expect((await row(again.id)).metadata.closedByReceipt).toMatchObject({ quantity: 78, orderNumber: '900000002-001' });
+    expect(await stock()).toBe(156);
+  });
+
   test('amounts are compared in the unit of the ask, with the last decimals forgiven', async () => {
     const gallons = await ask(0, { requested_quantity: 0.6094, unit: 'gal' });
     await invoice(1, '2026-12-02');

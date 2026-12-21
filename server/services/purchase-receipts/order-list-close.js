@@ -8,8 +8,9 @@
  * The rule: what the invoices brought since the ask adds up to what was asked for. An invoice counts by the day
  * printed on it, not by when it reached us (two of three arrive around midnight). A later day than the ask counts.
  * The same day counts once a person tapped Bought, because the product may have been bought before it was asked for.
- * An earlier day, or an invoice with no readable day, never counts. Short of that the line stays on the list and the
- * request says what came in (metadata.cameIn).
+ * An earlier day, or an invoice with no readable day, never counts, nor does stock that was in before an earlier line
+ * for the product was done: that line used it. Short of that the line stays on the list and the request says what came
+ * in (metadata.cameIn).
  *
  * Left to a person: a product with two live requests, and a request with an automatic order behind it (that order's
  * own invoice closes it: siteone-request-close.js).
@@ -38,8 +39,10 @@ async function stockInSinceAsked(conn, request, product) {
   if ((await liveForProduct(conn, request.product_id)).length !== 1) return null;
   if (await conn('vendor_orders').where({ restock_request_id: request.id }).first('id')) return null;
   const askedOn = etDateString(new Date(request.created_at));
+  const lastDone = await requests(conn).where({ product_id: request.product_id, status: 'received' }).max('closed_at as at').first();
+  const usedUpTo = new Date(lastDone.at || 0);
   const invoices = (await inventoryOperations.receiptStockAddedSince(conn, request))
-    .filter((row) => row.purchased_on && row.purchased_on >= askedOn)
+    .filter((row) => row.purchased_on && row.purchased_on >= askedOn && row.created_at > usedUpTo)
     .map((row) => ({ on: row.purchased_on, quantity: convertInventoryQuantity(Number(row.quantity), row.unit, unit) }));
   // An amount that cannot be compared with the ask is a person's call.
   if (!(asked > 0) || !invoices.length || !invoices.every((invoice) => invoice.quantity > 0)) return null;
