@@ -1,12 +1,11 @@
 // admin-ui-standard: v1
 import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { formatETTime, formatETDate, formatETDateTime } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
+import { ApprovalsWeekDetail } from "./ApprovalsWeekDetail";
 import {
   API_BASE, D, MONO,
-  adminFetch, sCard, sBtn, sBadge, fmt, fmtHrs, fmtPct, errMessage, ymdOnly,
-  unpaidMinutesOf, LoadFailedNotice,
+  adminFetch, sCard, sBtn, sBadge, fmt, fmtPct, errMessage, LoadFailedNotice,
 } from "./staffShared";
 
 // ===========================================================================
@@ -416,13 +415,6 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
               60
             : parseFloat(t.total_shift_minutes || 0) / 60;
         const isExpanded = expanded === t.technician_id;
-        // The Lunch column appears only when a day in this week has one.
-        const showLunchCol =
-          isExpanded &&
-          !!detail &&
-          (detail.dailies || []).some(
-            (d) => d.no_lunch || unpaidMinutesOf(d) > 0,
-          );
         return (
           <div key={t.technician_id} style={sCard}>
             <div
@@ -543,269 +535,15 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
                   borderTop: `1px solid ${D.border}`,
                 }}
               >
-                {detailError ? (
-                  <div role="alert" style={{ color: D.red, fontSize: 14, display: "flex", alignItems: "center", gap: 10 }}>
-                    <span>Could not load week detail: {detailError}</span>
-                    <button
-                      type="button"
-                      onClick={() => refreshDetail(t.technician_id)}
-                      style={sBtn(D.card, D.text)}
-                    >
-                      Retry
-                    </button>
-                  </div>
-                ) : detailLoading || !detail ? (
-                  <div style={{ color: D.muted, fontSize: 14 }}>
-                    Loading detail…
-                  </div>
-                ) : null}
-                {!detailError && detail && detail.dailies && (
-                  <>
-                    {" "}
-                    <div
-                      style={{
-                        fontSize: 14,
-                        fontWeight: 500,
-                        color: D.heading,
-                        marginBottom: 8,
-                      }}
-                    >
-                      Daily breakdown
-                    </div>{" "}
-                    <div style={{ overflowX: "auto" }}>
-                      {" "}
-                      <table
-                        style={{
-                          width: "100%",
-                          borderCollapse: "collapse",
-                          fontSize: 14,
-                        }}
-                      >
-                        {" "}
-                        <thead>
-                          {" "}
-                          <tr
-                            style={{ background: D.subtle, textAlign: "left" }}
-                          >
-                            {" "}
-                            <th style={{ padding: 8 }}>Date</th>{" "}
-                            <th style={{ padding: 8 }}>Shift</th>{" "}
-                            {showLunchCol && (
-                              <th style={{ padding: 8 }}>Lunch</th>
-                            )}{" "}
-                            <th style={{ padding: 8 }}>Jobs</th>{" "}
-                            <th style={{ padding: 8 }}>OT</th>{" "}
-                            <th style={{ padding: 8 }}>Revenue</th>{" "}
-                            <th style={{ padding: 8 }}>Status</th>{" "}
-                          </tr>{" "}
-                        </thead>{" "}
-                        <tbody>
-                          {detail.dailies.map((d) => (
-                            <tr
-                              key={d.id}
-                              style={{ borderTop: `1px solid ${D.border}` }}
-                            >
-                              {" "}
-                              <td style={{ padding: 8, fontFamily: MONO }}>
-                                {ymdOnly(d.work_date)}
-                              </td>{" "}
-                              <td style={{ padding: 8 }}>
-                                {fmtHrs(d.total_shift_minutes)}
-                              </td>{" "}
-                              {showLunchCol && (
-                                <td style={{ padding: 8 }}>
-                                  {unpaidMinutesOf(d) > 0
-                                    ? `-${fmtHrs(unpaidMinutesOf(d))}`
-                                    : d.no_lunch
-                                      ? ""
-                                      : "--"}
-                                  {d.no_lunch && (
-                                    <span
-                                      style={{
-                                        ...sBadge(D.subtle, D.text),
-                                        marginLeft: unpaidMinutesOf(d) > 0 ? 6 : 0,
-                                      }}
-                                    >
-                                      No lunch
-                                    </span>
-                                  )}
-                                </td>
-                              )}{" "}
-                              <td style={{ padding: 8 }}>{d.job_count || 0}</td>{" "}
-                              <td
-                                style={{
-                                  padding: 8,
-                                  color:
-                                    parseFloat(d.overtime_minutes) > 0
-                                      ? D.amber
-                                      : D.muted,
-                                }}
-                              >
-                                {fmtHrs(d.overtime_minutes)}
-                              </td>{" "}
-                              <td style={{ padding: 8 }}>
-                                {fmt(d.revenue_generated)}
-                              </td>{" "}
-                              <td style={{ padding: 8 }}>
-                                {" "}
-                                <span style={sBadge(D.subtle, D.text)}>
-                                  {d.status || "pending"}
-                                </span>{" "}
-                              </td>{" "}
-                            </tr>
-                          ))}
-                        </tbody>{" "}
-                      </table>{" "}
-                    </div>
-                    {detail.entries &&
-                      detail.entries.some(
-                        (e) => e.auto_closed_at && !e.auto_close_reviewed_at,
-                      ) && (
-                        <div style={{ marginTop: 16 }}>
-                          <div
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 500,
-                              color: D.amber,
-                              marginBottom: 4,
-                            }}
-                          >
-                            Automatic clock-outs to review
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 14,
-                              color: D.muted,
-                              marginBottom: 8,
-                            }}
-                          >
-                            The technician did not clock out, so the shift was
-                            closed for them. Pay for this week is held until
-                            you edit the clock-out or confirm it as it stands.
-                          </div>
-                          {detail.entries
-                            .filter(
-                              (e) => e.auto_closed_at && !e.auto_close_reviewed_at,
-                            )
-                            .map((e) => (
-                              <div
-                                key={e.id}
-                                style={{
-                                  fontSize: 14,
-                                  padding: 8,
-                                  background: D.amberBg,
-                                  borderRadius: 6,
-                                  marginBottom: 4,
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 8,
-                                  flexWrap: "wrap",
-                                }}
-                              >
-                                <div style={{ flex: 1, minWidth: 200 }}>
-                                  <strong>Shift</strong>·{" "}
-                                  {formatETDateTime(e.clock_in)} to{" "}
-                                  {formatETDateTime(e.clock_out)}
-                                </div>
-                                <button
-                                  onClick={() => confirmAutoClose(e.id)}
-                                  style={{
-                                    ...sBtn(D.card, D.teal),
-                                    fontSize: 14,
-                                    padding: "4px 8px",
-                                  }}
-                                >
-                                  Confirm clock-out
-                                </button>
-                              </div>
-                            ))}
-                        </div>
-                      )}
-                    {detail.entries &&
-                      detail.entries.some(
-                        (e) => e.approval_status === "disputed",
-                      ) && (
-                        <div style={{ marginTop: 16 }}>
-                          {" "}
-                          <div
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 500,
-                              color: D.red,
-                              marginBottom: 8,
-                            }}
-                          >
-                            Disputed entries
-                          </div>
-                          {detail.entries
-                            .filter((e) => e.approval_status === "disputed")
-                            .map((e) => (
-                              <div
-                                key={e.id}
-                                style={{
-                                  fontSize: 14,
-                                  padding: 8,
-                                  background: D.redBg,
-                                  borderRadius: 6,
-                                  marginBottom: 4,
-                                }}
-                              >
-                                {" "}
-                                <div>
-                                  <strong>{e.entry_type}</strong> ·{" "}
-                                  {formatETDateTime(e.clock_in)}
-                                  {e.clock_out ? ` – ${formatETTime(e.clock_out)}` : ""}
-                                </div>
-                                {e.approval_notes && (
-                                  <div style={{ color: D.muted, marginTop: 2 }}>
-                                    {e.approval_notes}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                        </div>
-                      )}
-                    {detail.entries && !approved && (
-                      <div style={{ marginTop: 12 }}>
-                        {" "}
-                        <div
-                          style={{
-                            fontSize: 14,
-                            color: D.muted,
-                            marginBottom: 6,
-                          }}
-                        >
-                          Flag a specific entry:
-                        </div>{" "}
-                        <div
-                          style={{ display: "flex", flexWrap: "wrap", gap: 6 }}
-                        >
-                          {detail.entries
-                            .filter((e) => e.approval_status !== "disputed")
-                            .map((e) => {
-                              const dateLabel = formatETDate(e.clock_in, { month: "short", day: "numeric" });
-                              const timeRange = `${formatETTime(e.clock_in)}${e.clock_out ? `–${formatETTime(e.clock_out)}` : ""}`;
-                              const durLabel = e.duration_minutes ? ` (${fmtHrs(e.duration_minutes)})` : "";
-                              return (
-                                <button
-                                  key={e.id}
-                                  onClick={() => disputeEntry(e.id)}
-                                  style={{
-                                    ...sBtn(D.card, D.red),
-                                    fontSize: 14,
-                                    padding: "4px 8px",
-                                  }}
-                                >
-                                  Dispute {e.entry_type} {dateLabel} {timeRange}
-                                  {durLabel}
-                                </button>
-                              );
-                            })}
-                        </div>{" "}
-                      </div>
-                    )}
-                  </>
-                )}
+                <ApprovalsWeekDetail
+                  detail={detail}
+                  loading={detailLoading}
+                  error={detailError}
+                  approved={approved}
+                  onRetry={() => refreshDetail(t.technician_id)}
+                  onConfirmAutoClose={confirmAutoClose}
+                  onDispute={disputeEntry}
+                />
               </div>
             )}
           </div>

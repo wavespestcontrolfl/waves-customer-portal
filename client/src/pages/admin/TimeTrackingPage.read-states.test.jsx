@@ -215,8 +215,8 @@ describe("approvals week switch", () => {
         entries: [],
       }));
     });
-    expect(screen.queryByText("Daily breakdown")).not.toBeInTheDocument();
-    expect(screen.queryByText("2026-10-19")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Daily breakdown" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Mon, Oct 19")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Details" })).toBeInTheDocument();
   });
 
@@ -249,20 +249,20 @@ describe("approvals week switch", () => {
     await screen.findByText("Tech Alpha");
     const detailButtons = screen.getAllByRole("button", { name: "Details" });
     fireEvent.click(detailButtons[0]);
-    expect(await screen.findByText("2026-10-19")).toBeInTheDocument();
+    expect(await screen.findByText("Mon, Oct 19")).toBeInTheDocument();
 
     // Start approving Tech Alpha, then expand Tech Beta before approval resolves.
     fireEvent.click(screen.getAllByRole("button", { name: "Approve" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
-    expect(await screen.findByText("2026-10-20")).toBeInTheDocument();
+    expect(await screen.findByText("Tue, Oct 20")).toBeInTheDocument();
     expect(detailCalls).toEqual(["tech-a", "tech-b"]);
 
     await act(async () => {
       finishApprove(json({ ok: true }));
     });
     // Tech Beta stays open and Tech Alpha's detail is NOT re-fetched.
-    expect(screen.getByText("2026-10-20")).toBeInTheDocument();
-    expect(screen.queryByText("2026-10-19")).not.toBeInTheDocument();
+    expect(screen.getByText("Tue, Oct 20")).toBeInTheDocument();
+    expect(screen.queryByText("Mon, Oct 19")).not.toBeInTheDocument();
     expect(detailCalls).toEqual(["tech-a", "tech-b"]);
   });
 
