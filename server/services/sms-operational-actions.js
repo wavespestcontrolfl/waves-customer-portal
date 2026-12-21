@@ -24,7 +24,7 @@ const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-
 const { verifyThreadCompletion, BASIS: THREAD_BASIS } = require('./sms-commitment-thread-close');
 const { loadSmsFulfillmentEvidence, verifySmsFulfillment, revalidateSmsFulfillment, admissibleWitness, replyFulfillment, withExtendedEvidence, fulfillmentFingerprint, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow } = require('./sms-commitment-fulfillment');
 const { witnessChangeSignature, recordHardProofShadow } = require('./sms-hard-proof-shadow');
-const { evaluateObsoleteCommitment, buildObsoleteFulfillment } = require('./commitment-obsolete-check');
+const { dismissObsoleteSmsCommitment } = require('./commitment-obsolete-check');
 
 const { hashSensitiveValue } = require('./data-hygiene/sensitive-vault');
 const REPLAY_VERSION = `${VERSION}:replay`;
@@ -1125,63 +1125,18 @@ async function lockLiveCommitment(trx, row, message) {
   return live && smsCommitmentsEnabled() && live.status === 'open' && live.human_state == null ? { source, live, customer } : null;
 }
 
-// Check EVERY open admin alert that foldCustomerAlerts could select (by
-// customerId, dedupeKey, or commitmentId) for another owner's open promise.
-// Caller must hold lockCustomerAlert(trx, customerId) first to match NotificationService lock order.
-async function hasMixedOwnerOpenAlert(trx, commitmentId, customerId) {
-  const key = smsCustomerAlertKey(customerId);
-  const openAlerts = await trx('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
-    .whereRaw(`(metadata->>'customerId' = ? OR metadata->>'dedupeKey' = ? OR ${CUSTOMER_ALERT_LISTS_SQL})`,
-      [customerId, key, [commitmentId], [commitmentId]])
-    .forUpdate().select('id', 'metadata');
-  const listedIds = [...new Set(openAlerts.flatMap((a) => listedOn(alertMeta(a))))];
-  if (!listedIds.length) return false;
-  const openListed = await alertPromises(trx, { ids: listedIds });
-  return openListed.some((item) => item.id !== commitmentId && item.owner_id !== customerId);
-}
-
-async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
-  const precheck = await evaluateObsoleteCommitment(conn, {
-    row, customerId: message.customer_id, direction: message.direction, now,
-  });
-  if (!precheck) return null;
-  let result = null;
-  await conn.transaction(async (trx) => {
-    const locked = await lockLiveCommitment(trx, row, message);
-    if (!locked) return;
-    const confirmed = await evaluateObsoleteCommitment(trx, {
-      row: locked.live, customer: locked.customer, direction: locked.source.direction, now, lockRows: true,
-    });
-    if (!confirmed) return;
-    // Acquire the customer alert advisory lock BEFORE reading/locking notification
-    // rows so lock order matches NotificationService and never deadlocks.
-    await lockCustomerAlert(trx, locked.source.customer_id);
-    // Defer this refresh when any open alert this fold could touch still carries
-    // another customer's open promise (e.g. after a merge undo).
-    if (await hasMixedOwnerOpenAlert(trx, row.id, locked.source.customer_id)) {
-      result = 'deferred';
-      return;
-    }
-    const folded = await foldCustomerAlerts(trx, { customerId: locked.source.customer_id, ids: [row.id] });
-    const proof = buildObsoleteFulfillment(confirmed, now);
-    await trx('call_commitments').where({ id: row.id }).update({
-      status: 'dismissed',
-      fulfilled_at: null,
-      sms_context: { ...locked.live.sms_context, customer_id: locked.source.customer_id },
-      fulfillment: trx.raw("?::jsonb || CASE WHEN fulfillment IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('prior', fulfillment) END", [JSON.stringify(proof)]),
-      updated_at: now,
-    });
-    await closeSmsCommitmentAlerts(trx, { commitmentId: row.id, smsLogId: locked.source.id, now, folded },
-      require('./notification-service')._private.doneColumns({
-        by: 'sms-commitments',
-        resolution: confirmed.resolution,
-        at: now,
-        keepExisting: true,
-        conn: trx,
-      }));
-    result = 'dismissed';
-  });
-  return result;
+function obsoleteSmsDismissHelpers() {
+  return {
+    lockLiveCommitment,
+    lockCustomerAlert,
+    smsCustomerAlertKey,
+    CUSTOMER_ALERT_LISTS_SQL,
+    listedOn,
+    alertMeta,
+    alertPromises,
+    foldCustomerAlerts,
+    closeSmsCommitmentAlerts,
+  };
 }
 
 // The explanation behind the bell, kept in `detail` (the why carries the customer's
@@ -1926,7 +1881,7 @@ async function prepareSmsCommitmentForRefresh(conn, row, now) {
   // The SMS foreign key follows merges and merge undo. Embedded context
   // is only a snapshot; never let its former owner strand the obligation.
   const current = { ...row, sms_context: { ...row.sms_context, customer_id: message.customer_id } };
-  const obsolete = await dismissObsoleteSmsCommitment(conn, { row: current, message, now });
+  const obsolete = await dismissObsoleteSmsCommitment(conn, { row: current, message, now }, obsoleteSmsDismissHelpers());
   if (obsolete === 'dismissed') {
     return { early: { outcome: 'dismissed_obsolete', verdict: { verdict: 'dismissed' }, closed: false, dismissed: true } };
   }
