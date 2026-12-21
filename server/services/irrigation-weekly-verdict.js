@@ -26,6 +26,7 @@ const UNSCHEDULED_TEMPLATES = new Set([
   'irrigation.weekly_setup_system',
 ]);
 const WILT_ESCAPE = 'If blades fold, turn blue-gray, or footprints stay pressed in, water once on your allowed day.';
+const WILT_ESCAPE_UNRESTRICTED = 'If blades fold, turn blue-gray, or footprints stay pressed in, run one normal watering cycle.';
 const RECENT_WATER_IN_VISIT_SQL = `EXISTS (
   SELECT 1 FROM scheduled_services ss
    WHERE ss.customer_id = c.id
@@ -103,6 +104,17 @@ function isWetEnoughToSkip(rain, target, forecast) {
   return rain >= target && (rain >= 0.5 || target <= 0.35 || (rain + forecast) >= target * 1.25);
 }
 
+function formatDryUnscheduledVerdict({ unrestricted, forecast, timeSuffix, grass, target }) {
+  if (forecast >= 0.5) {
+    return unrestricted
+      ? `This week: watch the rain first — about ${fmtIn(forecast)}" is in the forecast. If ½" or more falls before you water, skip your run. Otherwise run one normal watering cycle.${timeSuffix}`
+      : `This week: watch the rain first — about ${fmtIn(forecast)}" is in the forecast. If ½" or more falls before your allowed day, skip your run. Otherwise run one normal watering cycle on your allowed day.${timeSuffix}`;
+  }
+  return unrestricted
+    ? `This week: run one normal watering cycle.${timeSuffix} Rain fell short of your ${grass}'s ${fmtIn(target)}" need this week. Want exact minutes for your yard? Ask your Waves tech on your next visit.`
+    : `This week: run one normal watering cycle on your allowed day.${timeSuffix} Rain fell short of your ${grass}'s ${fmtIn(target)}" need this week. Want exact minutes for your yard? Ask your Waves tech on your next visit.`;
+}
+
 function buildUnscheduledVerdict({ rainInches, forecastRainInches, targetInches, grassLabel, restriction, recentWaterInVisit, hasNewSod }) {
   if (recentWaterInVisit) {
     return 'This week: follow the watering note from your recent Waves lawn visit first before skipping or changing your timer.';
@@ -119,15 +131,13 @@ function buildUnscheduledVerdict({ rainInches, forecastRainInches, targetInches,
   const forecast = Number.isFinite(Number(forecastRainInches)) ? Number(forecastRainInches) : 0;
   if (!Number.isFinite(rain) || !Number.isFinite(target) || target <= 0) return '';
   const grass = grassLabel || 'lawn';
+  const unrestricted = restriction.unrestricted === true;
   if (isWetEnoughToSkip(rain, target, forecast)) {
-    return `This week: skip your turf watering. Last week's rain (${fmtIn(rain)}") already covered what your ${grass} needs this week (${fmtIn(target)}"). ${WILT_ESCAPE}`;
+    return `This week: skip your turf watering. Last week's rain (${fmtIn(rain)}") already covered what your ${grass} needs this week (${fmtIn(target)}"). ${unrestricted ? WILT_ESCAPE_UNRESTRICTED : WILT_ESCAPE}`;
   }
   const timeNote = wateringTimeLine(restriction);
   const timeSuffix = timeNote ? ` ${timeNote}` : '';
-  if (forecast >= 0.5) {
-    return `This week: watch the rain first — about ${fmtIn(forecast)}" is in the forecast. If ½" or more falls before your allowed day, skip your run. Otherwise run one normal watering cycle on your allowed day.${timeSuffix}`;
-  }
-  return `This week: run one normal watering cycle on your allowed day.${timeSuffix} Rain fell short of your ${grass}'s ${fmtIn(target)}" need this week. Want exact minutes for your yard? Ask your Waves tech on your next visit.`;
+  return formatDryUnscheduledVerdict({ unrestricted, forecast, timeSuffix, grass, target });
 }
 
 function applyWeeklyVerdictEnhancements(decision, args = {}) {

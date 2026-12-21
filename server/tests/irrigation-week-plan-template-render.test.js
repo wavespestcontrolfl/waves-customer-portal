@@ -95,4 +95,180 @@ describe('irrigation.weekly_plan template', () => {
     expect(rendered.text).not.toContain('between 4 and 6 AM');
     expect(rendered.html).not.toContain('between 4 and 6 AM');
   });
+
+  test('20261221073000 policy-neutral migration renders complete weekly_plan and sprinkler_timer emails cleanly in both unrestricted and restricted modes', () => {
+    const policyNeutral = require('../models/migrations/20261221073000_irrigation_templates_policy_neutral');
+    const sprinklerSeed = require('../models/migrations/20260905000010_seed_sprinkler_timer_prep_email_template');
+    const { renderWateringBlock } = require('../services/prep-guide-sender');
+    const { UNRESTRICTED_POLICY } = require('../config/irrigation-restrictions');
+
+    expect(policyNeutral.__private.AUDIT_ACTION.length).toBeLessThanOrEqual(96);
+
+    // 1. Complete irrigation.weekly_plan email after policy-neutral migration.
+    const { template: planTemplate, version: rawPlanVersion } = seedRows();
+    const migratedPlanVersion = {
+      ...rawPlanVersion,
+      preview_text: policyNeutral.__private.transformText('irrigation.weekly_plan', rawPlanVersion.preview_text),
+      blocks: policyNeutral.__private.withBlocks('irrigation.weekly_plan', rawPlanVersion.blocks),
+    };
+    // Idempotent on second pass.
+    expect(policyNeutral.__private.transformText('irrigation.weekly_plan', migratedPlanVersion.preview_text)).toBe(migratedPlanVersion.preview_text);
+    expect(policyNeutral.__private.withBlocks('irrigation.weekly_plan', migratedPlanVersion.blocks)).toEqual(migratedPlanVersion.blocks);
+
+    process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+    let freeDecision;
+    try {
+      freeDecision = buildWeeklyEmailDecision({ ...BASE, irrigationInchesPerWeek: null, rainfallInches7d: 0.6, forecastRainInches: 0.3 });
+    } finally {
+      delete process.env.IRRIGATION_RESTRICTION_POLICY;
+    }
+    const freeEmail = EmailTemplates.renderTemplate({ template: planTemplate, version: migratedPlanVersion, payload: freeDecision.payload });
+    expect(freeEmail.missingPayload || []).toEqual([]);
+    const freeCopy = `${migratedPlanVersion.preview_text} ${freeEmail.subject} ${freeEmail.text} ${freeEmail.html}`;
+    expect(freeCopy).toContain('Start watering between 4 and 6 AM, not in the evening.');
+    expect(freeCopy).not.toMatch(/SWFWMD|watering rules|watering restrictions|permitted|assigned day|allowed hours/i);
+
+    process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({
+      maxDaysPerWeek: 1, expiresOn: '2027-12-31', label: 'test rule', hoursNote: 'on your assigned day', coverage: 'all',
+      allowedHours: [{ start: '00:01', end: '04:00' }],
+    });
+    let restrictedDecision;
+    try {
+      restrictedDecision = buildWeeklyEmailDecision({ ...BASE, irrigationInchesPerWeek: null, rainfallInches7d: 0.6, forecastRainInches: 0.3 });
+    } finally {
+      delete process.env.IRRIGATION_RESTRICTION_POLICY;
+    }
+    const restrictedEmail = EmailTemplates.renderTemplate({ template: planTemplate, version: migratedPlanVersion, payload: restrictedDecision.payload });
+    expect(restrictedEmail.text).toContain('test rule: lawn watering is limited to one day a week');
+    expect(restrictedEmail.text).toContain('between 4 and 6 AM');
+
+    // 2. Complete prep.sprinkler_timer email after policy-neutral migration (both prod v3 and seed v1 text).
+    const st = sprinklerSeed.__private.TEMPLATE;
+    const stTemplate = { id: 'tmpl-st', ...sprinklerSeed.__private.templateRow(st) };
+    stTemplate.allowed_variables = JSON.parse(stTemplate.allowed_variables);
+    stTemplate.required_variables = JSON.parse(stTemplate.required_variables);
+    const prodV3Blocks = st.blocks.map((b) => {
+      if (b.type === 'paragraph' && String(b.content).includes('Your county sets the day.')) {
+        return { ...b, content: b.content.replace('Your county sets the day.', 'Your water district and your address set the day.') };
+      }
+      if (b.type === 'paragraph' && String(b.content).includes('One rule that matters:')) {
+        return { ...b, content: b.content.replace('Where the hours are overnight', 'The one exception: when your lawn service report says water in today. Where the hours are overnight') };
+      }
+      return b;
+    });
+    for (const sourceBlocks of [st.blocks, prodV3Blocks]) {
+      const migratedStVersion = {
+        id: 'ver-st',
+        subject: st.subject,
+        preview_text: policyNeutral.__private.transformText('prep.sprinkler_timer', st.preview),
+        blocks: policyNeutral.__private.withBlocks('prep.sprinkler_timer', sourceBlocks),
+        text_body: '',
+      };
+      expect(policyNeutral.__private.withBlocks('prep.sprinkler_timer', migratedStVersion.blocks)).toEqual(migratedStVersion.blocks);
+
+      const freeGuide = EmailTemplates.renderTemplate({
+        template: stTemplate,
+        version: migratedStVersion,
+        payload: {
+          first_name: 'Dana',
+          watering_block: renderWateringBlock({ policy: UNRESTRICTED_POLICY, minutes: 35 }),
+          company_phone: '(941) 297-5749',
+        },
+      });
+      expect(freeGuide.missingPayload || []).toEqual([]);
+      expect(freeGuide.text).toContain('Run each grass zone about 35 minutes.');
+      expect(freeGuide.text).toContain('between 4 and 6 AM');
+      expect(freeGuide.text).not.toMatch(/once a week|water district|assigned day|allowed hours|county/i);
+      expect(freeGuide.html).not.toMatch(/once a week|water district|assigned day|allowed hours|county/i);
+
+      const restrictedGuide = EmailTemplates.renderTemplate({
+        template: stTemplate,
+        version: migratedStVersion,
+        payload: {
+          first_name: 'Dana',
+          watering_block: renderWateringBlock({
+            policy: { maxDaysPerWeek: 1, label: 'test order', hoursNote: 'on your assigned day, during your area\'s allowed hours', expiresOn: '2027-03-31', allowedHours: [{ start: '00:01', end: '04:00' }] },
+            minutes: 35,
+          }),
+          company_phone: '(941) 297-5749',
+        },
+      });
+      expect(restrictedGuide.text).toContain('Right now your area allows one watering day a week');
+      expect(restrictedGuide.text).toContain('between 4 and 6 AM');
+    }
+
+    // 3. Unscheduled weekly templates drop the hardcoded local-restrictions footer sentence.
+    for (const key of ['irrigation.weekly_rain_report', 'irrigation.weekly_setup_schedule', 'irrigation.weekly_setup_system']) {
+      const footer = 'This check-in is based on rainfall and weather measured near your home and University of Florida turf guidance. Local watering restrictions still apply — check your county\'s assigned days. Prefer not to get these weekly check-ins? Just reply to this email and we\'ll take care of it.';
+      const cleaned = policyNeutral.__private.transformText(key, footer);
+      expect(cleaned).toBe('This check-in is based on rainfall and weather measured near your home and University of Florida turf guidance. Prefer not to get these weekly check-ins? Just reply to this email and we\'ll take care of it.');
+      expect(policyNeutral.__private.transformText(key, cleaned)).toBe(cleaned);
+    }
+  });
+
+  test('20261221073000 publishCopy bumps active version, archives prior, audits, and is idempotent on re-run', async () => {
+    const policyNeutral = require('../models/migrations/20261221073000_irrigation_templates_policy_neutral');
+    const auditLog = require('../services/audit-log');
+    const auditSpy = jest.spyOn(auditLog, 'recordAuditEvent').mockResolvedValue({});
+    const templates = [{ id: 'tmpl-1', template_key: 'irrigation.weekly_plan', active_version_id: 'v-6' }];
+    const versions = [{
+      id: 'v-6',
+      template_id: 'tmpl-1',
+      version_number: 6,
+      status: 'active',
+      subject: '{{plan_subject}}',
+      preview_text: 'Your lawn\'s watering plan for this week, based on rain near your home and your area\'s watering rules.',
+      blocks: [{ type: 'small_note', content: 'This plan is based on the irrigation details you shared in your customer portal, rainfall and weather measured near your home, your area\'s current watering restrictions, and University of Florida turf guidance.' }],
+      text_body: null,
+    }];
+    const makeQuery = (table) => {
+      const store = table === 'email_templates' ? templates : versions;
+      let predicate = () => true;
+      let sortDesc = false;
+      const q = {
+        where(cond) {
+          const prev = predicate;
+          predicate = (row) => prev(row) && Object.entries(cond).every(([k, v]) => row[k] === v);
+          return q;
+        },
+        forUpdate() { return q; },
+        orderBy(_col, dir) { sortDesc = dir === 'desc'; return q; },
+        async first() {
+          const hits = store.filter(predicate);
+          if (sortDesc) hits.sort((a, b) => b.version_number - a.version_number);
+          return hits[0] || null;
+        },
+        async update(patch) {
+          for (const row of store.filter(predicate)) Object.assign(row, patch);
+          return 1;
+        },
+        insert(row) {
+          const created = { id: `v-${row.version_number}`, ...row };
+          store.push(created);
+          return { returning: async () => [created] };
+        },
+      };
+      return q;
+    };
+    const fakeKnex = { transaction: async (fn) => fn((table) => makeQuery(table)) };
+
+    try {
+      expect(await policyNeutral.__private.publishCopy(fakeKnex, 'irrigation.weekly_plan')).toBe('published');
+      expect(templates[0].active_version_id).toBe('v-7');
+      expect(versions.find((v) => v.id === 'v-6').status).toBe('archived');
+      const v7 = versions.find((v) => v.id === 'v-7');
+      expect(v7.status).toBe('active');
+      expect(v7.preview_text).toBe('Your lawn\'s watering plan for this week, based on rain near your home and University of Florida turf guidance.');
+      expect(v7.blocks).not.toContain('current watering restrictions');
+      expect(auditSpy).toHaveBeenCalledWith(expect.objectContaining({
+        action: 'email_template.publish',
+        resource_id: 'tmpl-1',
+        critical: true,
+      }));
+      expect(await policyNeutral.__private.publishCopy(fakeKnex, 'irrigation.weekly_plan')).toBe('already');
+      expect(versions).toHaveLength(2);
+    } finally {
+      auditSpy.mockRestore();
+    }
+  });
 });

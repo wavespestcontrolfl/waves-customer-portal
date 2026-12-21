@@ -250,3 +250,32 @@ describe('resolveRestrictionCounty after a KNOWN move (hook P1 on ad0b1ed31)', (
     expect(assessment).not.toMatch(/COUNTY_CONFIRMED_FIELD/);
   });
 });
+
+describe('unrestricted mode (IRRIGATION_RESTRICTION_POLICY=none, owner 2026-12-21)', () => {
+  beforeEach(() => { logger.error.mockClear(); _private._lastLogged.clear(); });
+
+  test('disregards all county/date/expiry restrictions when set to none/off/unrestricted or {"unrestricted":true}', () => {
+    for (const val of ['none', 'NONE', 'off', 'unrestricted', JSON.stringify({ unrestricted: true })]) {
+      const env = { IRRIGATION_RESTRICTION_POLICY: val };
+      for (const county of ['Manatee', 'Sarasota', 'Charlotte', null]) {
+        const p = currentRestrictionPolicy(new Date('2035-06-15T12:00:00Z'), { env, county, horizonEnd: '2035-06-21' });
+        expect(p).toMatchObject({
+          unrestricted: true,
+          maxDaysPerWeek: 7,
+          label: null,
+          hoursNote: null,
+          expiresOn: null,
+          noHourRestriction: true,
+          county: county || null,
+        });
+      }
+    }
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  test('still fails closed on non-unrestricted malformed JSON or arrays', () => {
+    expect(currentRestrictionPolicy(IN_FORCE, { env: { IRRIGATION_RESTRICTION_POLICY: '[]' }, county: 'Manatee' })).toBeNull();
+    expect(currentRestrictionPolicy(IN_FORCE, { env: { IRRIGATION_RESTRICTION_POLICY: 'not-valid' }, county: 'Manatee' })).toBeNull();
+    expect(logger.error).toHaveBeenCalled();
+  });
+});

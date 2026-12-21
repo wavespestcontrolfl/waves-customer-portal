@@ -233,6 +233,13 @@ function renderWateringBlock({ minutes, policy }) {
   if (!policy) {
     return `Before you run, check your county\'s watering rules for your assigned day and hours. Then ${minutesLine}`;
   }
+  if (policy.unrestricted === true) {
+    const lead = minutes
+      ? `Run each grass zone about ${minutes} minutes.`
+      : 'Each Monday\'s email tells you how many minutes to run each zone.';
+    const timeLine = wateringTimeLine(policy);
+    return timeLine ? `${lead} ${timeLine}` : lead;
+  }
   const days = Number(policy.maxDaysPerWeek);
   const through = policy.expiresOn ? `, through ${formatDisplayDate(policy.expiresOn, { fallback: policy.expiresOn })}` : '';
   if (days === 0) {
@@ -1284,6 +1291,6 @@ async function sendPrepToCustomer({ customerId, pestType = 'flea', channel = 'bo
 }
 
 module.exports = {
-  sendPrepToCustomer, isSupportedPestType, isSupportedChannel, nextUpcomingVisit, settleHeldEnrollment, buildWateringBlock, PREP_CONFIG, CHANNELS, SMS_GUIDE_LINK_KEY,
+  sendPrepToCustomer, isSupportedPestType, isSupportedChannel, nextUpcomingVisit, settleHeldEnrollment, buildWateringBlock, renderWateringBlock, PREP_CONFIG, CHANNELS, SMS_GUIDE_LINK_KEY,
   prepConfigMatches, prepFamilyForServiceType, bookedPrepGuide, completedPrepGuide, upcomingPrepGuideFor,
 };

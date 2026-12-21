@@ -1773,6 +1773,12 @@ describe('sprinkler timer guide', () => {
     // No policy at all: the fail-closed copy, no line.
     mockRestrictionPolicy = null;
     expect(await buildWateringBlock(customerRow)).not.toMatch(/between 4 and 6 AM|between 6 and 8/);
+    // Unrestricted mode: drops county watering-rule phrasing completely and keeps minutes + 4-6 AM line.
+    const { MORNING_LINE_UNRESTRICTED } = require('../services/lawn-watering-time-line');
+    mockRestrictionPolicy = { unrestricted: true, maxDaysPerWeek: 7, noHourRestriction: true };
+    const freeBlock = await buildWateringBlock(customerRow);
+    expect(freeBlock).toBe(`Run each grass zone about 35 minutes. ${MORNING_LINE_UNRESTRICTED}`);
+    expect(freeBlock).not.toMatch(/county|allows|through|SWFWMD/i);
   });
 
   test('watering block: no minutes on file → Monday\'s email carries the number', async () => {

@@ -411,4 +411,23 @@ describe('getPublicWateringPlan: restriction policy and weather cache', () => {
     const soon = await getPublicWateringPlan({ location: 'bradenton-fl' }, { now: new Date(NOW.getTime() + 61 * 1000) });
     expect(soon.status).toBe('ok');
   });
+
+  test('IRRIGATION_RESTRICTION_POLICY=none disregards county rules across uncovered counties and straddling ZIPs, nulls restriction/legalMaxEvents, and emits 4-6 AM note', async () => {
+    process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+    for (const query of [{ zip: '34243' }, { location: 'punta-gorda-fl' }, { location: 'tampa-fl' }]) {
+      const r = await getPublicWateringPlan(query, { now: NOW });
+      expect(r.status).toBe('ok');
+      expect(r.body.plan.action).toBe('run');
+      expect(r.body.plan.events).toBeGreaterThanOrEqual(1);
+      expect(r.body.restriction).toBeNull();
+      expect(r.body.plan.legalMaxEvents).toBeNull();
+      expect(r.body.text.notes[0]).toBe('Start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.');
+      const allCopy = [r.body.text.headline, r.body.text.action, ...r.body.text.notes].join(' ');
+      expect(allCopy).not.toMatch(/SWFWMD|limits lawn watering|permitted|county allows|allowed hours/i);
+    }
+    // Restoring a restricted JSON policy still fails closed to need_only for uncovered Charlotte.
+    process.env.IRRIGATION_RESTRICTION_POLICY = POLICY_ENV;
+    const restricted = await getPublicWateringPlan({ location: 'punta-gorda-fl' }, { now: NOW });
+    expect(restricted.body.plan.action).toBe('need_only');
+  });
 });
