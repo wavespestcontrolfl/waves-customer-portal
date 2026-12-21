@@ -31,14 +31,14 @@ function renderTab(entry = "/admin/agents?tab=models") {
 }
 
 describe("AgentModelsTab", () => {
-  it("renders one card per lane grouped by area, with model names only", async () => {
+  it("renders one row per lane grouped by area, with model names only", async () => {
     renderTab();
     expect(await screen.findByText("SMS intent")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "SMS & messaging" })).toBeInTheDocument();
     const card = screen.getByText("SMS intent").closest("[data-lane-model]");
     expect(within(card).getByText("Claude Opus 4.8")).toBeInTheDocument();
     expect(within(card).getByText("GPT-5.6 Luna")).toBeInTheDocument();
-    // No env / file vocabulary on a card.
+    // No env / file vocabulary on a row.
     expect(within(card).queryByText(/MODEL_FLAGSHIP|Model via|Where/)).toBeNull();
     const draftCard = screen.getByText("SMS draft").closest("[data-lane-model]");
     expect(within(draftCard).getByText("No backup")).toBeInTheDocument();
