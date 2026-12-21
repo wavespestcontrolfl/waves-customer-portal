@@ -4,10 +4,11 @@
  * - enablement & config kill-switch (`loneStopClearMaxPerRun: 0`)
  * - full home -> stop -> home source drive & fail-closed Google road confirmation
  * - candidate filtering (no Sunday, bounce guard, keepTech, tight arrival margin, no regression, repeat-move eligible)
- * - broad source verification (rejects any second row: unassigned, held, completed, windowless, route_order drift)
- * - narrow destination verification (requires >= 1 assigned active stop for destination tech; rejects unassigned-only & empty & wet)
- * - single-run swap-loop prevention (dry_run & apply), 1-clear-per-visit-ever cap, and two-stop-clear non-churn
+ * - broad source verification (rejects any second row: unassigned, held, completed, windowless, route_order drift, or located block)
+ * - narrow destination verification (requires >= 1 assigned active stop for destination tech; rejects unassigned-only, empty & wet)
+ * - single-run swap-loop prevention (dry_run & apply), atomic 1-clear-per-visit-ever marker, and two-stop-clear fail-closed non-churn
  * - transactional commit guards (`applyAutoDispatchLoneStopMove`) and audit email formatting
+ * Synthetic fixture IDs only.
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -18,10 +19,12 @@ const twoStopClear = require('../services/auto-dispatch/two-stop-clear');
 const candidateSlots = require('../services/auto-dispatch/candidate-slots');
 const roadCheck = require('../services/auto-dispatch/road-check');
 const rainTerm = require('../services/auto-dispatch/rain-term');
+const dayBlocks = require('../services/scheduling/day-blocks');
 const { HQ } = require('../services/auto-dispatch/geo');
 const { formatMoveDetail } = require('../services/auto-dispatch/nightly-audit-email')._private;
 
 const {
+  LONE_STOP_CLEAR_ACTION,
   isEnabled,
   loneClearFloor,
   runLoneStopClearPass,
@@ -29,6 +32,9 @@ const {
   loneStopSourceDrive,
   filterLoneCandidates,
   liveLoneRowValid,
+  verifyExactOneStopDay,
+  loadPriorLoneStopClearIds,
+  recordLoneStopClearMarkerInTrx,
   groupLoneCandidateBuckets,
   evaluateLoneCandidates,
 } = loneStopClear;
@@ -66,7 +72,7 @@ describe('lone-stop-clear pure rules & guards', () => {
 
   test('loneStopSourceDrive captures full home round-trip and road leg timing', () => {
     const stop = {
-      id: 'jane', scheduled_date: '2027-01-09', geo: NORTH_A,
+      id: 'svc-lone', scheduled_date: '2027-01-09', geo: NORTH_A,
       startMin: 780, window_start: '13:00', estimated_duration_minutes: 60,
     };
     const src = loneStopSourceDrive(stop, HQ, '2027-01-09', 480);
@@ -107,7 +113,7 @@ describe('lone-stop-clear pure rules & guards', () => {
       preload: jest.fn(async () => {}),
       lookup: jest.fn((leg) => {
         asked.push(leg);
-        if (leg.date === '2027-01-09') return { minutes: 14, source: 'google_traffic' }; // 28 min round trip
+        if (leg.date === '2027-01-09') return { minutes: 14, source: 'google_traffic' };
         if (leg.from === NORTH_EXIST && leg.to === NORTH_A) return { minutes: 3, source: 'google_traffic' };
         if (leg.from === NORTH_A && leg.to === HQ) return { minutes: 14, source: 'google_traffic' };
         if (leg.from === NORTH_EXIST && leg.to === HQ) return { minutes: 14, source: 'google_traffic' };
@@ -122,30 +128,27 @@ describe('lone-stop-clear pure rules & guards', () => {
       saving_minutes: 25,
       source: 'google',
     });
-    // Return leg departs after 780 + 60 = 840.
     expect(asked[1].departureMin).toBe(840);
 
-    // Fails closed on estimate-only / unavailable Google travel.
     const unavailable = {
       preload: jest.fn(async () => {}),
       lookup: jest.fn(() => ({ minutes: 10, source: 'estimate' })),
     };
     expect(await confirmLoneStopOnRoads([cand], { sourceLegs, floor: 6, config, travel: unavailable })).toBeNull();
 
-    // Fails closed when real-road saving < floor.
     const tinySaving = {
       preload: jest.fn(async () => {}),
       lookup: jest.fn((leg) => {
-        if (leg.date === '2027-01-09') return { minutes: 5, source: 'google_traffic' }; // 10 min round trip
+        if (leg.date === '2027-01-09') return { minutes: 5, source: 'google_traffic' };
         if (leg.from === NORTH_EXIST && leg.to === NORTH_A) return { minutes: 6, source: 'google_traffic' };
-        return { minutes: 5, source: 'google_traffic' }; // added = 6, saving = 4 < 6
+        return { minutes: 5, source: 'google_traffic' };
       }),
     };
     expect(await confirmLoneStopOnRoads([cand], { sourceLegs, floor: 6, config, travel: tinySaving })).toBeNull();
   });
 
   test('filterLoneCandidates allows already-moved visits and enforces Sunday, keepTech, bounce, margin, clearedSourceDays, and non-regression', () => {
-    const service = { id: 'jane', technician_id: 'tech-1', auto_dispatch_change_count: 1 };
+    const service = { id: 'svc-lone', technician_id: 'tech-1', auto_dispatch_change_count: 1 };
     const prefs = { preferred_day_indexes: [], preferred_time_window: null, effective_time_window: null };
     const current = {
       is_current: true, date: '2027-01-09', start_time: '13:00', technician_id: 'tech-1',
@@ -183,18 +186,51 @@ describe('lone-stop-clear pure rules & guards', () => {
   });
 
   test('liveLoneRowValid rejects any second stop on the source day (unassigned, held, completed, windowless) and route_order drift', () => {
-    const svc = { id: 'jane', customer_id: 'cust-j', technician_id: 'tech-1' };
-    const onlyJane = [{ id: 'jane', technician_id: 'tech-1', customer_id: 'cust-j', route_order: null, status: 'confirmed', visit_id: null, window_start: '13:00:00' }];
-    expect(liveLoneRowValid(onlyJane, svc, 'tech-1')).toEqual({ routeOrder: null });
-    expect(liveLoneRowValid(onlyJane, svc, 'tech-1', null)).toEqual({ routeOrder: null });
-    expect(liveLoneRowValid(onlyJane, svc, 'tech-1', 1)).toBeNull();
-    // Second row (e.g. held, unassigned, completed, or live hold) aborts the clear.
+    const svc = { id: 'svc-lone', customer_id: 'cust-1', technician_id: 'tech-1' };
+    const onlyRow = [{ id: 'svc-lone', technician_id: 'tech-1', customer_id: 'cust-1', route_order: null, status: 'confirmed', visit_id: null, window_start: '13:00:00' }];
+    expect(liveLoneRowValid(onlyRow, svc, 'tech-1')).toEqual({ routeOrder: null });
+    expect(liveLoneRowValid(onlyRow, svc, 'tech-1', null)).toEqual({ routeOrder: null });
+    expect(liveLoneRowValid(onlyRow, svc, 'tech-1', 1)).toBeNull();
     expect(liveLoneRowValid([
-      ...onlyJane,
+      ...onlyRow,
       { id: 'other', technician_id: null, customer_id: 'cust-2', route_order: null, status: 'pending', visit_id: null, window_start: null },
     ], svc, 'tech-1')).toBeNull();
-    // Grouped visit rejected.
-    expect(liveLoneRowValid([{ ...onlyJane[0], visit_id: 'grp-1' }], svc, 'tech-1')).toBeNull();
+    expect(liveLoneRowValid([{ ...onlyRow[0], visit_id: 'grp-1' }], svc, 'tech-1')).toBeNull();
+  });
+
+  test('verifyExactOneStopDay rejects source days that hold a located block or reminder (and allows unlocated blocks)', async () => {
+    const svc = {
+      id: 'svc-lone', customer_id: 'cust-1', technician_id: 'tech-1',
+      scheduled_date: '2027-01-09', window_start: '13:00:00', visit_id: null,
+    };
+    const makeTableConn = (reminders) => (table) => {
+      const c = {};
+      ['where', 'whereIn', 'whereNotIn', 'whereNot', 'whereNotNull', 'whereNull', 'orWhereNull'].forEach((m) => { c[m] = () => c; });
+      c.select = async () => {
+        if (table === 'scheduled_services') {
+          return [{ id: 'svc-lone', technician_id: 'tech-1', customer_id: 'cust-1', route_order: null, status: 'confirmed', visit_id: null, window_start: '13:00:00' }];
+        }
+        if (table === 'calendar_reminders') return reminders;
+        return [];
+      };
+      return c;
+    };
+
+    const locatedConn = makeTableConn([{
+      id: 'rem-1', kind: 'reminder', title: 'Site check', reminder_date: '2027-01-09',
+      reminder_time: '10:00:00', duration_minutes: 30, lat: NORTH_A.lat, lng: NORTH_A.lng,
+      assigned_to_id: 'tech-1', status: 'active',
+    }]);
+    expect(await verifyExactOneStopDay(locatedConn, { service: svc })).toBeNull();
+
+    const unlocatedConn = makeTableConn([{
+      id: 'rem-2', kind: 'reminder', title: 'Phone call', reminder_date: '2027-01-09',
+      reminder_time: '10:00:00', duration_minutes: 30, lat: null, lng: null,
+      assigned_to_id: 'tech-1', status: 'active',
+    }]);
+    expect(await verifyExactOneStopDay(unlocatedConn, { service: svc })).toEqual({
+      techId: 'tech-1', sourceDate: '2027-01-09', routeOrder: null,
+    });
   });
 
   test('hasAssignedTechStop rejects empty and unassigned-only destination days', () => {
@@ -218,7 +254,6 @@ describe('lone-stop-clear pure rules & guards', () => {
     const loneBuckets = groupLoneCandidateBuckets(map, new Set(), new Set(), new Set(['v1']));
     expect(loneBuckets.map(([k]) => k)).toEqual(['tech-1|2027-01-11']);
 
-    // two-stop-clear refuses a 2-stop day when either stop already had a lone-stop clear.
     const pairBucketsWithPrior = twoStopClear._internals.groupCandidateBuckets(map, new Set(), new Set(), new Set(['p1']));
     expect(pairBucketsWithPrior).toEqual([]);
     const pairBucketsClean = twoStopClear._internals.groupCandidateBuckets(map, new Set(), new Set(), new Set(['v1']));
@@ -236,7 +271,7 @@ describe('lone-stop-clear pure rules & guards', () => {
     jest.spyOn(rainTerm, 'isForecastWetDestination').mockImplementation(async (_s, _svc, date) => date === '2027-01-13');
 
     const service = {
-      id: 'jane', customer_id: 'cust-j', technician_id: 'tech-1', scheduled_date: '2027-01-09',
+      id: 'svc-lone', customer_id: 'cust-1', technician_id: 'tech-1', scheduled_date: '2027-01-09',
       window_start: '13:00:00', estimated_duration_minutes: 60, customer_latitude: NORTH_A.lat, customer_longitude: NORTH_A.lng,
     };
     const mkRow = (date, index) => ({
@@ -254,6 +289,39 @@ describe('lone-stop-clear pure rules & guards', () => {
     expect(out.map((c) => c.slot.date)).toEqual(['2027-01-14']);
     jest.restoreAllMocks();
   });
+
+  test('recordLoneStopClearMarkerInTrx writes critical audit_log row inside trx and loadPriorLoneStopClearIds reads it back', async () => {
+    const inserted = [];
+    const fakeTrx = (table) => {
+      const chain = {
+        where: () => chain,
+        whereIn: () => chain,
+        insert: (row) => {
+          inserted.push({ table, row });
+          return { returning: async () => [{ id: 'audit-1' }] };
+        },
+        select: async () => inserted
+          .filter((x) => x.table === 'audit_log' && x.row.action === LONE_STOP_CLEAR_ACTION)
+          .map((x) => ({ resource_id: x.row.resource_id })),
+      };
+      return chain;
+    };
+    await recordLoneStopClearMarkerInTrx(fakeTrx, {
+      serviceId: 'svc-1', runId: 'run-1', sourceDate: '2027-01-09', newDate: '2027-01-13',
+    });
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]).toMatchObject({
+      table: 'audit_log',
+      row: {
+        actor_type: 'system',
+        action: LONE_STOP_CLEAR_ACTION,
+        resource_type: 'scheduled_service',
+        resource_id: 'svc-1',
+      },
+    });
+    const prior = await loadPriorLoneStopClearIds(fakeTrx, ['svc-1', 'svc-2']);
+    expect([...prior]).toEqual(['svc-1']);
+  });
 });
 
 describe('runLoneStopClearPass orchestration, swap-loop safety, and transactional apply', () => {
@@ -265,11 +333,13 @@ describe('runLoneStopClearPass orchestration, swap-loop safety, and transactiona
   });
   afterEach(() => { jest.restoreAllMocks(); });
 
-  function makeChain(rows) {
-    const c = {};
-    ['where', 'whereIn', 'whereNotIn', 'whereNotNull', 'whereNull', 'orWhereNull', 'whereRaw', 'leftJoin'].forEach((m) => { c[m] = () => c; });
-    c.select = async () => rows;
-    return c;
+  function makeTableDb(scheduledRows) {
+    return (table) => {
+      const c = {};
+      ['where', 'whereIn', 'whereNotIn', 'whereNot', 'whereNotNull', 'whereNull', 'orWhereNull', 'whereRaw', 'leftJoin'].forEach((m) => { c[m] = () => c; });
+      c.select = async () => (table === 'scheduled_services' ? scheduledRows : []);
+      return c;
+    };
   }
 
   test('prevents single-run A<->B swap loop in dry_run when two 1-stop days target each other', async () => {
@@ -288,9 +358,10 @@ describe('runLoneStopClearPass orchestration, swap-loop safety, and transactiona
     const entryA = { service: svcA, prefs, ctx, evalResult: { kind: 'no_change', audit: {} }, noChange: { reason_code: 'NO_SCORE_IMPROVEMENT' } };
     const entryB = { service: svcB, prefs, ctx, evalResult: { kind: 'no_change', audit: {} }, noChange: { reason_code: 'NO_SCORE_IMPROVEMENT' } };
 
-    db.mockImplementation(() => makeChain([
+    db.mockImplementation(makeTableDb([
       { id: svcA.id, technician_id: 'tech-1', customer_id: 'cust-a', route_order: null, status: 'confirmed', visit_id: null, window_start: '10:00:00' },
     ]));
+    jest.spyOn(dayBlocks, 'loadDayBlocks').mockResolvedValue([]);
     jest.spyOn(candidateSlots, 'findValidCandidateSlots').mockResolvedValue({
       current: { is_current: true, date: '2027-01-08', start_time: '10:00', technician_id: 'tech-1', detour_minutes: 24, stops_that_day: 1, route_minutes: 90, capability_level: 'qualified' },
       candidates: [{
@@ -334,7 +405,6 @@ describe('runLoneStopClearPass orchestration, swap-loop safety, and transactiona
     };
 
     const cleared = await runLoneStopClearPass(run, helpers);
-    // A moves onto B's day (Jan 9); B's day is now in touchedDestDays so B does NOT swap back to Jan 8!
     expect(cleared).toBe(1);
     expect(logDryRunLoneStop).toHaveBeenCalledTimes(1);
     expect(logDryRunLoneStop.mock.calls[0][0].id).toBe('svc-a');
@@ -342,26 +412,36 @@ describe('runLoneStopClearPass orchestration, swap-loop safety, and transactiona
     expect(run.claimedPairIds.has('svc-b')).toBe(false);
   });
 
-  test('fails closed when priorLoneStopClearFailed is true', async () => {
+  test('fails closed on BOTH lone-stop-clear and two-stop-clear when priorLoneStopClearFailed is true', async () => {
     const run = {
-      config: { mode: 'apply', minDayMoveDriveSavingMinutes: 6, loneStopClearMaxPerRun: 3, roadCheckEnabled: true },
-      pairEligible: new Map([['svc-a', { service: { id: 'svc-a', technician_id: 'tech-1', scheduled_date: '2027-01-09', window_start: '13:00:00' }, evalResult: { kind: 'no_change' } }]]),
+      config: {
+        mode: 'apply', minDayMoveDriveSavingMinutes: 6, minutesRuleSavingMinutes: 10,
+        minutesRuleSecondMoveSavingMinutes: 15, loneStopClearMaxPerRun: 3, roadCheckEnabled: true,
+      },
+      pairEligible: new Map([
+        ['svc-a', { service: { id: 'svc-a', technician_id: 'tech-1', scheduled_date: '2027-01-09', window_start: '13:00:00', visit_id: null }, evalResult: { kind: 'no_change' } }],
+        ['svc-b', { service: { id: 'svc-b', technician_id: 'tech-1', scheduled_date: '2027-01-09', window_start: '15:00:00', visit_id: null }, evalResult: { kind: 'no_change' } }],
+      ]),
+      quarantinedIds: new Set(),
+      claimedPairIds: new Set(),
+      priorLoneStopClearIds: new Set(),
       priorLoneStopClearFailed: true,
       totals: { changed: 0 },
     };
     const helpers = { recheckPairEntry: jest.fn() };
     expect(await runLoneStopClearPass(run, helpers)).toBe(0);
+    expect(await twoStopClear.runTwoStopClearPass(run, helpers)).toBe(0);
     expect(helpers.recheckPairEntry).not.toHaveBeenCalled();
   });
 
-  test('applyAutoDispatchLoneStopMove locks source + destination days, refuses on verifySourceInTrx false, and commits cleanly when valid', async () => {
+  test('applyAutoDispatchLoneStopMove locks days, runs onCommittedInTrx inside trx, and rolls back if marker write throws', async () => {
     const SmartRebooker = require('../services/rebooker');
     const occupancy = require('../services/scheduling/occupancy');
     const techDayLock = require('../services/scheduling/tech-day-lock');
     const { applyAutoDispatchLoneStopMove } = require('../services/auto-dispatch/apply');
 
     const svc = {
-      id: 'jane', customer_id: 'cust-j', technician_id: 'tech-1', scheduled_date: '2027-01-09',
+      id: 'svc-lone', customer_id: 'cust-1', technician_id: 'tech-1', scheduled_date: '2027-01-09',
       window_start: '13:00:00', window_end: '14:00:00', estimated_duration_minutes: 60, status: 'confirmed',
       visit_id: null, auto_dispatch_locked: false, auto_dispatch_excluded: false,
     };
@@ -370,12 +450,15 @@ describe('runLoneStopClearPass orchestration, swap-loop safety, and transactiona
       where: () => ({ first: async () => svc }),
     }));
     const fakeTrx = { isLoneTrx: true };
-    db.transaction = jest.fn(async (cb) => cb(fakeTrx));
+    let rolledBack = false;
+    db.transaction = jest.fn(async (cb) => {
+      try { return await cb(fakeTrx); } catch (err) { rolledBack = true; throw err; }
+    });
     const occSpy = jest.spyOn(occupancy, 'acquireOccupancyLock').mockResolvedValue();
     const tdSpy = jest.spyOn(techDayLock, 'lockTechDays').mockResolvedValue();
-    const rebookSpy = jest.spyOn(SmartRebooker, 'reschedule').mockResolvedValue({ ok: true, landedStatus: 'confirmed' });
+    const postCommit = jest.fn();
+    const rebookSpy = jest.spyOn(SmartRebooker, 'reschedule').mockResolvedValue({ ok: true, landedStatus: 'confirmed', postCommit });
 
-    // Refuses cleanly without calling SmartRebooker when TOCTOU check fails inside trx.
     await expect(applyAutoDispatchLoneStopMove(
       { service: svc, best, config: {} },
       'run-1',
@@ -385,17 +468,34 @@ describe('runLoneStopClearPass orchestration, swap-loop safety, and transactiona
     expect(occSpy.mock.calls.map((c) => c[1])).toEqual(['2027-01-09', '2027-01-13']);
     expect(tdSpy).toHaveBeenCalledTimes(1);
 
-    // Commits with pinned expect fields when verifySourceInTrx passes.
+    // If atomic marker persistence fails inside trx, the whole move transaction rolls back and postCommit does not run.
+    rolledBack = false;
+    await expect(applyAutoDispatchLoneStopMove(
+      { service: svc, best, config: {} },
+      'run-1',
+      {
+        sourceTechId: 'tech-1',
+        sourceDate: '2027-01-09',
+        verifySourceInTrx: async () => true,
+        onCommittedInTrx: async () => { throw new Error('audit_log write failed'); },
+      },
+    )).rejects.toThrow('audit_log write failed');
+    expect(rolledBack).toBe(true);
+    expect(postCommit).not.toHaveBeenCalled();
+
+    // Happy path: commits reschedule + onCommittedInTrx in the same trx, then runs postCommit.
+    const markerSpy = jest.fn(async () => {});
     const res = await applyAutoDispatchLoneStopMove(
       { service: svc, best, config: {} },
       'run-1',
-      { sourceTechId: 'tech-1', sourceDate: '2027-01-09', verifySourceInTrx: async () => true },
+      { sourceTechId: 'tech-1', sourceDate: '2027-01-09', verifySourceInTrx: async () => true, onCommittedInTrx: markerSpy },
     );
     expect(res.ok).toBe(true);
-    expect(rebookSpy).toHaveBeenCalledTimes(1);
-    expect(rebookSpy.mock.calls[0][5].trx).toBe(fakeTrx);
-    expect(rebookSpy.mock.calls[0][5].expect).toMatchObject({
-      customer_id: 'cust-j',
+    expect(markerSpy).toHaveBeenCalledWith(fakeTrx, expect.objectContaining({ ok: true }));
+    expect(postCommit).toHaveBeenCalledTimes(1);
+    expect(rebookSpy.mock.calls[1][5].trx).toBe(fakeTrx);
+    expect(rebookSpy.mock.calls[1][5].expect).toMatchObject({
+      customer_id: 'cust-1',
       estimated_duration_minutes: 60,
     });
   });

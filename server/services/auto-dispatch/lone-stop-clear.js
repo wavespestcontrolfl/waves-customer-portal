@@ -13,6 +13,8 @@ const logger = require('../logger');
 const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
+const { loadDayBlocks, blocksForTechDate, hasBlockCoords } = require('../scheduling/day-blocks');
+const { recordAuditEvent } = require('../audit-log');
 const { SHIFT } = require('../scheduling/policy');
 const { toDateStr } = require('./dates');
 const { resolveGeo } = require('./geo');
@@ -37,6 +39,7 @@ const round2 = (v) => Math.round(v * 100) / 100;
 
 const LONE_TOP_SLOTS = 12;
 const MAX_LONE_BUCKETS_SCANNED = 25;
+const LONE_STOP_CLEAR_ACTION = 'auto_dispatch.lone_stop_clear';
 
 function loneClearFloor(config) {
   const floor = Number(config && config.minDayMoveDriveSavingMinutes) || 0;
@@ -123,6 +126,11 @@ function liveLoneRowValid(rows, service, techId, expectedRouteOrder) {
   return expectedRouteOrder !== undefined && routeOrder !== expectedRouteOrder ? null : { routeOrder };
 }
 
+async function sourceHasLocatedBlock(dbc, techId, sourceDate) {
+  const blocks = await loadDayBlocks(dbc, { date: sourceDate, technicianId: techId });
+  return blocksForTechDate(blocks, techId, sourceDate).some(hasBlockCoords);
+}
+
 async function verifyExactOneStopDay(dbc, entry, { expectedRouteOrder = undefined } = {}) {
   const service = entry && entry.service;
   const techId = service && service.technician_id;
@@ -135,18 +143,23 @@ async function verifyExactOneStopDay(dbc, entry, { expectedRouteOrder = undefine
     .where(bookedVisitOrLiveHold)
     .select('id', 'technician_id', 'customer_id', 'route_order', 'status', 'visit_id', 'window_start');
   const checked = liveLoneRowValid(rows, service, techId, expectedRouteOrder);
-  return checked ? { techId, sourceDate, ...checked } : null;
+  if (!checked || await sourceHasLocatedBlock(dbc, techId, sourceDate)) return null;
+  return { techId, sourceDate, ...checked };
+}
+
+async function recordLoneStopClearMarkerInTrx(trx, { serviceId, runId, sourceDate, newDate }) {
+  await recordAuditEvent({
+    actor_type: 'system', action: LONE_STOP_CLEAR_ACTION, resource_type: 'scheduled_service', resource_id: serviceId,
+    metadata: { auto_dispatch_run_id: runId || null, source_date: sourceDate, new_date: newDate }, critical: true, trx,
+  });
 }
 
 async function loadPriorLoneStopClearIds(dbc, serviceIds) {
   const ids = [...new Set((serviceIds || []).filter(Boolean).map(String))];
   if (!ids.length) return new Set();
-  const rows = await dbc('auto_dispatch_audit_logs')
-    .whereIn('scheduled_service_id', ids)
-    .where('action', 'changed')
-    .whereRaw("(constraints_checked->'lone_stop_clear') IS NOT NULL")
-    .select('scheduled_service_id');
-  return new Set((rows || []).map((r) => String(r.scheduled_service_id)));
+  const rows = await dbc('audit_log').where({ resource_type: 'scheduled_service', action: LONE_STOP_CLEAR_ACTION })
+    .whereIn('resource_id', ids).select('resource_id');
+  return new Set((rows || []).map((r) => String(r.resource_id)));
 }
 
 async function verifyLoneDestInTrx(trx, destExpected, excludeIds) {
@@ -298,7 +311,13 @@ async function defaultCommitLoneStopClear({ entry, evalResult, checked, sourceTe
   let result;
   try {
     const moveCfg = { ...helpers.pairMoveConfig(entry, evalResult, checked, run), rejectGrouped: true };
-    result = await applyAutoDispatchLoneStopMove({ service: entry.service, best: evalResult.best, config: moveCfg }, run.runId, { sourceTechId, sourceDate, verifySourceInTrx });
+    const onCommittedInTrx = (trx) => recordLoneStopClearMarkerInTrx(trx, {
+      serviceId: entry.service.id, runId: run.runId, sourceDate, newDate: evalResult.best.date,
+    });
+    result = await applyAutoDispatchLoneStopMove(
+      { service: entry.service, best: evalResult.best, config: moveCfg }, run.runId,
+      { sourceTechId, sourceDate, verifySourceInTrx, onCommittedInTrx },
+    );
   } catch (applyErr) {
     const attempt = { fresh: evalResult, checked };
     const refusal = helpers.pairMoveRefusal(attempt, applyErr);
@@ -384,8 +403,9 @@ async function runLoneStopClearPass(run, helpers) {
 }
 
 module.exports = {
+  LONE_STOP_CLEAR_ACTION,
   isEnabled, isEligibleEntry, loneClearFloor, loadPriorLoneStopClearIds, runLoneStopClearPass,
   hasAssignedTechStop, loneStopSourceDrive, loneCandidateAdmissible, filterLoneCandidates,
   liveLoneRowValid, verifyExactOneStopDay, verifyLoneDestInTrx, groupLoneCandidateBuckets,
-  evaluateLoneCandidates, loneConstraintNote,
+  evaluateLoneCandidates, loneConstraintNote, sourceHasLocatedBlock, recordLoneStopClearMarkerInTrx,
 };

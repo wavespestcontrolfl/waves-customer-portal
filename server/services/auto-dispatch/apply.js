@@ -1457,7 +1457,7 @@ async function lockSchedulingDays(trx, { sourceTechId, sourceDate, destinations 
  * and destination tech-days, re-verifies source/destination/cap under lock, and runs
  * SmartRebooker's full move/promise/flex guards.
  */
-async function applyAutoDispatchLoneStopMove({ service, best, config }, runId, { sourceTechId, sourceDate, verifySourceInTrx } = {}) {
+async function applyAutoDispatchLoneStopMove({ service, best, config }, runId, { sourceTechId, sourceDate, verifySourceInTrx, onCommittedInTrx } = {}) {
   const live = await revalidatePlacement(service);
   if (!live.ok) throw Object.assign(new Error(live.reason), { code: live.code });
   const spec = buildSingleMoveSpec(service, best, live.fresh, config);
@@ -1468,9 +1468,11 @@ async function applyAutoDispatchLoneStopMove({ service, best, config }, runId, {
     if (typeof verifySourceInTrx === 'function' && !(await verifySourceInTrx(trx))) {
       throw Object.assign(new Error('Source 1-stop day or destination changed before commit'), { statusCode: 409, code: 'ROUTE_ORDER_CHANGED' });
     }
-    return (await SmartRebooker.reschedule(
+    const res = (await SmartRebooker.reschedule(
       service.id, best.date, spec.newWindow, 'auto_dispatch', 'auto_dispatch', { ...spec.options, trx },
     )) || {};
+    if (typeof onCommittedInTrx === 'function') await onCommittedInTrx(trx, res);
+    return res;
   });
   if (typeof moveResult.postCommit === 'function') {
     try { await moveResult.postCommit(); } catch (err) {

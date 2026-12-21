@@ -904,6 +904,7 @@ function groupCandidateBuckets(pairEligible, quarantinedIds, claimedIds = null, 
 
 async function runTwoStopClearPass(run, helpers) {
   if (!isEnabled(run.config) || !run.pairEligible || run.pairEligible.size < 2) return 0;
+  if (run.priorLoneStopClearFailed === true) return 0;
   const buckets = groupCandidateBuckets(
     run.pairEligible, run.quarantinedIds, run.claimedPairIds, run.priorLoneStopClearIds,
   );
