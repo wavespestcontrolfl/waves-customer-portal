@@ -3699,17 +3699,14 @@ const TABS = [
   {
     key: "leads",
     label: "Leads",
-    Icon: Users,
   },
   {
     key: "estimates",
     label: "Estimates",
-    Icon: ClipboardList,
   },
   {
     key: "new",
     label: "Create",
-    Icon: FilePlus2,
   },
 ];
 const PREFILL_PARAM_KEYS = [

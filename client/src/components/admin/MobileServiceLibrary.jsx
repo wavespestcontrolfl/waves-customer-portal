@@ -462,10 +462,12 @@ function useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setEx
   return onAdd;
 }
 
-const STATUS_PARAMS = {
-  active: { is_active: "true" },
-  inactive: { is_active: "false" },
-  archived: { is_archived: "true" },
+// Each status button: what it reads, and which rows fit it. The latest copy of an open service may not.
+const STATUSES = {
+  active: { label: "Active", params: { is_active: "true" }, fits: (s) => s.is_active !== false && !s.is_archived },
+  inactive: { label: "Inactive", params: { is_active: "false" }, fits: (s) => s.is_active === false && !s.is_archived },
+  all: { label: "All", fits: (s) => !s.is_archived },
+  archived: { label: "Archived", params: { is_archived: "true" }, fits: (s) => s.is_archived },
 };
 
 function AllServicesView({ onSecondaryNav }) {
@@ -478,7 +480,8 @@ function AllServicesView({ onSecondaryNav }) {
   const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-service", "Add Service");
   // The list is hidden while it is read, and only the newest read counts, so no editor opens on a
   // copy about to be replaced.
-  const fetchShown = useCallback(() => fetchAllServices(STATUS_PARAMS[status]), [status]);
+  const { params, fits } = STATUSES[status];
+  const fetchShown = useCallback(() => fetchAllServices(params), [params]);
   const { records: services, loading, error: loadError, reload: load, showSaved } = useRecords(fetchShown);
   const loadLatest = () => {
     setSaving(true);
@@ -504,11 +507,12 @@ function AllServicesView({ onSecondaryNav }) {
   };
 
   const cleanedQuery = cleanSearchInput(query);
+  const shown = services.filter(fits);
   const found = cleanedQuery
-    ? filterAndRankServices(services, cleanedQuery, { includeDescription: true })
-    : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    ? filterAndRankServices(shown, cleanedQuery, { includeDescription: true })
+    : shown.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   // A category none of the shown services has is no filter, so the list always matches the dropdown.
-  const shownCategory = services.some((s) => (s.category || "other") === category) ? category : "";
+  const shownCategory = shown.some((s) => (s.category || "other") === category) ? category : "";
   const inCategory = found.filter((s) => !shownCategory || (s.category || "other") === shownCategory);
   const list = withOpenRecord(services, inCategory, expandedId);
 
@@ -540,14 +544,9 @@ function AllServicesView({ onSecondaryNav }) {
         onChange={setQuery}
         label="Search All Services"
       />
-      <CategoryFilter services={services} value={shownCategory} onChange={setCategory} />
+      <CategoryFilter services={shown} value={shownCategory} onChange={setCategory} />
       <div className="mb-3 grid grid-cols-4 gap-2" role="group" aria-label="Service status">
-        {[
-          ["active", "Active"],
-          ["inactive", "Inactive"],
-          ["all", "All"],
-          ["archived", "Archived"],
-        ].map(([key, label]) => (
+        {Object.entries(STATUSES).map(([key, { label }]) => (
           <Button
             key={key}
             variant="secondary"

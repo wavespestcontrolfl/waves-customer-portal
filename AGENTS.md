@@ -4,7 +4,7 @@ Automated diff-review rubric for **waves-customer-portal** (`scripts/hooks/pre-p
 
 **Budget: under 22 KB** (CI fails >26 KB; Codex truncates combined global+repo chain at 32 KiB; Antigravity cuts at 24 KB). Orientation → `CLAUDE.md`, procedures → `.claude/skills/*`, public-route contracts → `docs/public-route-contracts.md` — point, never duplicate.
 
-Coding: read `CLAUDE.md`, load only relevant skills. Audits: read rules as evidence; do not run their workflows.
+Coding: read `CLAUDE.md`, load only relevant skills. For staff admin layout and controls follow [the current phone-first contract](docs/design/admin-ui-consistency-contract.md), including its slider rules. Audits: read rules as evidence; do not run their workflows.
 
 ## Codex local database policy
 

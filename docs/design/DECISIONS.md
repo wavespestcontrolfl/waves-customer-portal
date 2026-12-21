@@ -3666,6 +3666,19 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 **Retained** The Fast Complete sheet and the full form are unchanged. An "Inspection only" outcome picked on the full form still owes its findings form and still follows the existing invoice rules.
 **Revisit if** techs need this on a visit that already has an invoice or prepayment, or the three stacked actions at the bottom of the sheet should become a slider under the phone-first standard.
 
+## 2026-12-20 — Section rows: no icons, size does the work
+
+**Decision** The owner picked "no icon, size does the work" from four mock-ups. `AdminCommandHeader` no longer draws an icon in any section row. On phones the main row is 16px words with the 3px underline (the Schedule row, larger). The second row (`secondarySections`) is plain 14px words with a thin underline and no box, at every width. The desktop main row keeps its tray at 14px.
+**Known cost** Schedule's five admin sections are about 49px wider than a 390px phone at 16px, so that row scrolls sideways; the selected section is kept in view.
+**Also in this change** The unused `Icon:` entries were removed from the section lists. Social media, Newsletter and Reviews use the shared second row instead of their own yellow icon buttons. The money pages (Recovery, Banking, Taxes) follow the same rule. A short main row spreads across the full width; a second row is centred when it fits.
+**Revisit if** staff miss sections that start off screen on Schedule.
+
+## 2026-12-20 — One current staff admin layout reference
+
+The [admin UI contract](admin-ui-consistency-contract.md) governs new work and refreshes. The older monochrome styling and December 1 typography restrictions remain historical. The [slider rules](admin-ui-consistency-contract.md#sliders) incorporate #9969 and #9974. Section navigation and action rows serve different purposes.
+
+The contract also records the single mobile title (#9787), create placement (#9967, #9973), search and retained filters (#9920, #9971) and shared dictation mic (#9968). Keep the existing workflow when applying these rules. A list that already handles every filter through search or sections needs no extra Filters button.
+
 ## 2026-12-20 — Agents: Models back in the section row, "Change model" on each lane card
 
 **Decision** The owner asked for a place to change the model a lane runs on. The Models section already does this (search, provider check, env lines to paste into Railway), but had been direct-link-only since 2026-12-01. It is now the third section in the Agents row (Overview, Runs, Models). Each Overview lane card carries a **Change model** link to `/admin/agents?tab=models&lane=<id>`; the Models section scrolls to that lane, opens its picker once and drops `?lane=`. A locked or fixed-in-code lane opens no picker; its card says why.

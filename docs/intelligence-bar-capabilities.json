@@ -11770,7 +11770,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/dashboard/AiChartsPanel.jsx",
-        "line": 309,
+        "line": 341,
         "handler": "onUnpin"
       },
       "operation": {
@@ -11779,7 +11779,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "KgePQxrmGeS2Ir4XEvqfXKR3Thgfym2VBiU-RdKcFWc",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "64_hzoJwEoKpJaHGzTOFYFyGMVTr8gLihxup-TlXqZk",
+      "exception": {
+        "review": "2026-12-20, Dashboard AI charts card: it calls the shared adminFetch instead of its own copy; same method, path and body.",
+        "reason": "Owner-only chart builder of the Dashboard page. The change is the request helper and its messages, so no Intelligence Bar tool or domain capability is added."
+      }
     },
     {
       "id": "462eaf5b1f424bea6bc5d69f",
@@ -20051,7 +20056,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/dashboard/AiChartsPanel.jsx",
-        "line": 263,
+        "line": 285,
         "handler": "AiChartsPanel"
       },
       "operation": {
@@ -20060,7 +20065,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "2LG9Zp2RInIE6Ev_m0-xQsiW3nshJcHFU8SUOAKBRRk",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "BgZyk1DLIj-YFHVWJprIes3g42c2mU0ePHJ7ariZUTM",
+      "exception": {
+        "review": "2026-12-20, Dashboard AI charts card: it calls the shared adminFetch instead of its own copy; same method, path and body.",
+        "reason": "Owner-only chart builder of the Dashboard page. The change is the request helper and its messages, so no Intelligence Bar tool or domain capability is added."
+      }
     },
     {
       "id": "764f15cb428cf37d217faa3a",
@@ -20237,7 +20247,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/dashboard/AiChartsPanel.jsx",
-        "line": 294,
+        "line": 320,
         "handler": "onPin"
       },
       "operation": {
@@ -20246,7 +20256,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "gGQGk_76TGKnQ_kvWdIqdh4b1G1RmU3LhK_axmPUjMI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "95rgTzywTtTkZW6v83sswcsiFalSLPwM7swPwRKPIx4",
+      "exception": {
+        "review": "2026-12-20, Dashboard AI charts card: it calls the shared adminFetch instead of its own copy; same method, path and body.",
+        "reason": "Owner-only chart builder of the Dashboard page. The change is the request helper and its messages, so no Intelligence Bar tool or domain capability is added."
+      }
     },
     {
       "id": "77651f829e0cde7c579dd050",
@@ -39526,7 +39541,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/dashboard/AiChartsPanel.jsx",
-        "line": 278,
+        "line": 304,
         "handler": "onGenerate"
       },
       "operation": {
@@ -39535,7 +39550,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "x6J5mhgfycqvXYDGlSc47JOJAVkYCiBR3171pEbJMnY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "I0Fxkl9DD4-bn2v3AsBn3ZqLKfnaXbFWsKZGlpi26jg",
+      "exception": {
+        "review": "2026-12-20, Dashboard AI charts card: it calls the shared adminFetch instead of its own copy; same method, path and body.",
+        "reason": "Owner-only chart builder of the Dashboard page. The change is the request helper and its messages, so no Intelligence Bar tool or domain capability is added."
+      }
     },
     {
       "id": "e7d9599b832eaec633169a2e",

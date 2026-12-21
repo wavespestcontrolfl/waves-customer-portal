@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AiChartsPanel from "./AiChartsPanel";
 
@@ -29,7 +29,7 @@ beforeEach(() => {
     const key = `${opts.method || "GET"} ${url}`;
     const next = answers[key]?.shift();
     if (!next) throw new Error(`unexpected request ${key}`);
-    return { ok: next.status < 400, status: next.status, json: async () => next.body };
+    return Response.json(next.body, { status: next.status });
   }));
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -49,6 +49,26 @@ describe("AiChartsPanel while hidden", () => {
 
     rerender(<AiChartsPanel active />);
     expect(screen.getByRole("button", { name: "Dictate" })).toBeInTheDocument();
+  });
+});
+
+describe("AiChartsPanel numbers", () => {
+  const pinned = (chartSpec, rows) => answer("GET /api/admin/dashboard/widgets", 200, {
+    widgets: [{ id: "fixture", title: "Pinned fixture", chartSpec, rows, fields: Object.keys(rows[0]) }],
+  });
+
+  it("shows a dash, not 0%, for a rate without a value", async () => {
+    pinned({ chartType: "kpi", y: ["rate"], yFormat: "percent" }, [{ rate: null }]);
+    render(<AiChartsPanel />);
+    expect(await screen.findByText("—")).toBeInTheDocument();
+    expect(screen.queryByText("0%")).not.toBeInTheDocument();
+  });
+
+  it("formats a database decimal that arrives as text, in a table that has a name", async () => {
+    pinned({ chartType: "table", x: "city", y: ["rate"], yFormat: "percent" }, [{ city: "Parrish", rate: "0.25" }, { city: "34219", rate: null }]);
+    render(<AiChartsPanel />);
+    const table = await screen.findByRole("table", { name: "Pinned fixture" });
+    expect([...table.querySelectorAll("td")].map((cell) => cell.textContent)).toEqual(["Parrish", "25%", "34219", "—"]);
   });
 });
 
@@ -87,6 +107,32 @@ describe("AiChartsPanel pinned-chart failures", () => {
     expect(screen.getByText(WIDGET.title)).toBeInTheDocument();
   });
 
+  it("does not build a second chart while a pin is still saving, because the pin clears the preview", async () => {
+    answer("GET /api/admin/dashboard/widgets", 200, { widgets: [] });
+    answer("POST /api/admin/dashboard/ai-chart/preview", 200, { spec: { title: "Synthetic revenue", chartType: "kpi", y: ["value"] }, rows: [{ value: 1 }], fields: ["value"] });
+    answer("POST /api/admin/dashboard/widgets", 201, { widget: { id: "new" } });
+    answer("GET /api/admin/dashboard/widgets", 200, { widgets: [] });
+    render(<AiChartsPanel />);
+    await screen.findByText("No pinned charts yet — describe one above.");
+    fireEvent.change(screen.getByLabelText("Describe a metric"), { target: { value: "revenue" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pin" }));
+    expect(screen.getByRole("button", { name: "Generate" })).toBeDisabled();
+    fireEvent.keyDown(screen.getByLabelText("Describe a metric"), { key: "Enter" });
+    await screen.findByText("No pinned charts yet — describe one above.");
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith("/ai-chart/preview"))).toHaveLength(1);
+  });
+
+  it("keeps the chart when the unpin question is cancelled", async () => {
+    answer("GET /api/admin/dashboard/widgets", 200, { widgets: [WIDGET] });
+    render(<AiChartsPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Unpin" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Unpin chart" })).not.toBeInTheDocument());
+    expect(screen.getByText(WIDGET.title)).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a chart whose unpin failed and offers a retry", async () => {
     answer("GET /api/admin/dashboard/widgets", 200, { widgets: [WIDGET] });
     answer(`DELETE /api/admin/dashboard/widgets/${WIDGET.id}`, 503, { error: "Synthetic temporary failure" });
@@ -94,6 +140,7 @@ describe("AiChartsPanel pinned-chart failures", () => {
     await screen.findByText(WIDGET.title);
 
     fireEvent.click(screen.getByRole("button", { name: "Unpin" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Unpin chart" }));
     await screen.findByText("Could not unpin this chart — Synthetic temporary failure");
     expect(screen.getByText(WIDGET.title)).toBeInTheDocument();
 

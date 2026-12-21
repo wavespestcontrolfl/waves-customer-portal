@@ -1,7 +1,7 @@
 import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox } from "../../components/ui";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
-import { BarChart3, Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
+import { Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
@@ -60,11 +60,9 @@ function EquipmentCategoryIcon({
 const FLEET_SECTIONS = [{
   key: "fleet",
   label: "Fleet",
-  Icon: Truck
 }, {
   key: "analytics",
   label: "Analytics",
-  Icon: BarChart3
 }];
 function ConditionBar({
   rating

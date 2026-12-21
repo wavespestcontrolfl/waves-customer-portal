@@ -2,7 +2,7 @@ import { Button, Field, Input, Select, Textarea, Badge, Card, UiSurface, ActionF
 import { useState, useEffect, useCallback, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams } from "react-router-dom";
-import { BarChart3, Beaker, Calculator, ClipboardCheck, Plus, Wrench } from "lucide-react";
+import { Plus, Wrench } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
@@ -95,30 +95,24 @@ const CAT_ICONS = {
 const EQUIPMENT_SECTIONS = [{
   key: "assets",
   label: "Assets",
-  Icon: Wrench
 }, {
   key: "maintenance",
   label: "Maintenance",
-  Icon: Wrench
 }, {
   key: "analytics",
   label: "Analytics",
   heading: "Analytics",
-  Icon: BarChart3
 }, {
   key: "tank-mixes",
   label: "Mixes",
   heading: "Tank Mixes",
-  Icon: Beaker
 }, {
   key: "job-costs",
   label: "Jobs",
   heading: "Job Costs",
-  Icon: Calculator
 }, {
   key: "calibrations",
   label: "Calibrations",
-  Icon: ClipboardCheck
 }];
 const EQUIPMENT_TAB_ALIASES = {
   equipment: "assets",

@@ -1,13 +1,9 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  BarChart3,
-  CalendarRange,
-  Layers,
   Megaphone,
-  PhoneCall,
-  Sparkles,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdsGapRulePanel from "../../components/admin/AdsGapRulePanel";
@@ -82,32 +78,26 @@ const TABS = [
   {
     key: "ppc-dashboard",
     label: "Dashboard",
-    Icon: Megaphone,
   },
   {
     key: "overview",
     label: "Overview",
-    Icon: BarChart3,
   },
   {
     key: "call-bridge",
     label: "Bridge",
-    Icon: PhoneCall,
   },
   {
     key: "service-lines",
     label: "Services",
-    Icon: Layers,
   },
   {
     key: "advisor",
     label: "Advisor",
-    Icon: Sparkles,
   },
   {
     key: "capacity",
     label: "Capacity",
-    Icon: CalendarRange,
   },
 ];
 const UI_TABS = TABS.map((item) => ({
@@ -1113,7 +1103,7 @@ async function requestAdvisorApply(rec) {
 }
 // Generate + apply share one report-generation counter: apply state belongs to
 // ONE report, so regenerating must invalidate the old report's in-flight applies.
-function useAdvisorActions(setReport, setLoadError) {
+function useAdvisorActions(setReport, setLoadError, ask) {
   const [generating, setGenerating] = useState(false);
   const [applied, setApplied] = useState({});
   const [generateError, setGenerateError] = useState(null);
@@ -1156,8 +1146,9 @@ function useAdvisorActions(setReport, setLoadError) {
   };
   const handleApply = async (rec, idx) => {
     if (generating) return; // stale report — a new one is being generated
-    if (!window.confirm(applySummary(rec))) return;
     const gen = reportGenRef.current;
+    if (!(await ask(applySummary(rec), { confirmLabel: "Apply change" }))) return;
+    if (gen !== reportGenRef.current) return;
     const setAppliedIfCurrent = (updater) => {
       if (reportGenRef.current === gen) setApplied(updater);
     };
@@ -1615,6 +1606,7 @@ function AdvisorHistory({ history }) {
 
 // Exported for direct tests of the Advisor panel
 export function AdvisorTab() {
+  const { ask, dialog } = useAdminDialogs();
   const {
     report,
     setReport,
@@ -1625,7 +1617,7 @@ export function AdvisorTab() {
     historyError,
   } = useAdvisorLoad();
   const { generating, generateError, applied, handleGenerate, handleApply } =
-    useAdvisorActions(setReport, setLoadError);
+    useAdvisorActions(setReport, setLoadError, ask);
   if (loading)
     return (
       <div className="text-ink-secondary [padding:40px] text-center">
@@ -1635,6 +1627,7 @@ export function AdvisorTab() {
   const data = report?.report_data || {};
   return (
     <div className="flex flex-col [gap:20px]">
+      {dialog}
       <AdvisorHeader
         report={report}
         generating={generating}

@@ -1,13 +1,10 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
-  Bot,
   Search,
-  CalendarDays,
-  FileCheck2,
-  FileText,
   Newspaper,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -499,6 +496,7 @@ function PostList({ status, onSelectPost }) {
 // POST EDITOR / DETAIL VIEW
 // =========================================================================
 function PostEditor({ post, onBack, onUpdate }) {
+  const { ask, dialog, inform } = useAdminDialogs();
   const [editing, setEditing] = useState(post);
   const [astroPublishing, setAstroPublishing] = useState(false);
   const [astroMerging, setAstroMerging] = useState(false);
@@ -579,7 +577,7 @@ function PostEditor({ post, onBack, onUpdate }) {
       setEditing((prev) => ({ ...prev, ...updated.post }));
       return updated;
     } catch (err) {
-      alert(`Save failed: ${err.message}`);
+      inform(`Save failed: ${err.message}`);
       if (notify) return null;
       throw err;
     }
@@ -598,7 +596,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         optimization.suggestedKeyword ||
         prev.keyword,
     }));
-    alert(
+    inform(
       "Applied suggested meta + keyword. Review the SEO improvements and apply them to the content manually.",
     );
   };
@@ -624,7 +622,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         astro_publish_error: null,
       }));
     } catch (err) {
-      alert("Astro publish failed: " + err.message);
+      inform("Astro publish failed: " + err.message);
     } finally {
       setAstroPublishing(false);
     }
@@ -632,14 +630,12 @@ function PostEditor({ post, onBack, onUpdate }) {
 
   const handleMergeAstro = async () => {
     const removing = editing.astro_status === "unpublish_pending";
-    if (
-      !window.confirm(
-        removing
-          ? "Merge the removal PR and take this post off wavespestcontrol.com?"
-          : "Merge this PR and go live on wavespestcontrol.com?",
-      )
-    )
-      return;
+    if (!(await ask(
+      removing
+        ? "Merge the removal PR and take this post off wavespestcontrol.com?"
+        : "Merge this PR and go live on wavespestcontrol.com?",
+      { confirmLabel: removing ? "Remove post" : "Publish post" },
+    ))) return;
     setAstroMerging(true);
     try {
       const result = await adminPost(
@@ -647,7 +643,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         {},
       );
       if (result.error) {
-        alert(`Merge failed: ${result.error}`);
+        inform(`Merge failed: ${result.error}`);
       } else {
         // The server returns the row after the merge: a removal is back to
         // draft with its PR and live links cleared, a publish is merged.
@@ -672,7 +668,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         }));
       }
     } catch (err) {
-      alert("Merge failed: " + err.message);
+      inform("Merge failed: " + err.message);
     }
     setAstroMerging(false);
   };
@@ -694,12 +690,10 @@ function PostEditor({ post, onBack, onUpdate }) {
   };
 
   const handleUnpublishAstro = async () => {
-    if (
-      !window.confirm(
-        "Open a revert PR to take this post offline? After the PR merges, the post returns to draft and disappears from the live site.",
-      )
-    )
-      return;
+    if (!(await ask(
+      "Open a revert PR to take this post offline? After the PR merges, the post returns to draft and disappears from the live site.",
+      { confirmLabel: "Open removal PR" },
+    ))) return;
     setAstroUnpublishing(true);
     try {
       const result = await adminPost(
@@ -707,7 +701,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         {},
       );
       if (result.error) {
-        alert(`Unpublish failed: ${result.error}`);
+        inform(`Unpublish failed: ${result.error}`);
       } else {
         setEditing((prev) => ({
           ...prev,
@@ -718,7 +712,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         }));
       }
     } catch (err) {
-      alert("Unpublish failed: " + err.message);
+      inform("Unpublish failed: " + err.message);
     }
     setAstroUnpublishing(false);
   };
@@ -740,7 +734,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         .filter((p) => p.error)
         .map((p) => `${p.platform}: ${p.error}`)
         .join("\n");
-      alert(
+      inform(
         `Shared to: ${successes || "none"}${failures ? "\n\nFailed:\n" + failures : ""}`,
       );
     } catch (err) {
@@ -748,22 +742,19 @@ function PostEditor({ post, onBack, onUpdate }) {
       // already-shared post 409s; confirm before deliberately re-posting.
       if (!force && /already went out|alreadyShared/i.test(err.message || "")) {
         setSharing(false);
-        if (
-          window.confirm(
-            "This post was already shared to social. Share it again anyway?",
-          )
-        ) {
+        if (await ask("This post was already shared to social. Share it again anyway?", { confirmLabel: "Share again" })) {
           await handleShareSocial(true);
         }
         return;
       }
-      alert("Social share failed: " + err.message);
+      inform("Social share failed: " + err.message);
     }
     setSharing(false);
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {dialog}
       {" "}
       <button
         onClick={onBack}
@@ -2326,10 +2317,10 @@ function AuditTab() {
 // =========================================================================
 const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const TABS = [
-  { key: "posts", label: "Posts", Icon: FileText },
-  { key: "calendar", label: "Calendar", Icon: CalendarDays, hiddenFromNav: true },
-  { key: "audit", label: "Audit", Icon: FileCheck2, hiddenFromNav: true },
-  { key: "autopilot", label: "Autopilot", Icon: Bot },
+  { key: "posts", label: "Posts" },
+  { key: "calendar", label: "Calendar", hiddenFromNav: true },
+  { key: "audit", label: "Audit", hiddenFromNav: true },
+  { key: "autopilot", label: "Autopilot" },
 ];
 const VISIBLE_TABS = TABS.filter((t) => !t.hiddenFromNav);
 
