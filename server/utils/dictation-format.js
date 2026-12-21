@@ -292,6 +292,9 @@ function correctionValueKind(tokens, idx, dir) {
   return unitTok && UNIT_KIND[unitTok] ? UNIT_KIND[unitTok] : 'num';
 }
 
+const TENS_WORD_SET = new Set(['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']);
+const ONES_WORD_SET = new Set(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']);
+
 function findSelfCorrectionSpans(tokens, sentenceBreakBefore) {
   const spans = [];
   const crossesSentence = (from, to) => {
@@ -306,7 +309,9 @@ function findSelfCorrectionSpans(tokens, sentenceBreakBefore) {
     const prevKind = correctionValueKind(tokens, i - 1, -1);
     if (!prevKind || correctionValueKind(tokens, markerEnd, 1) !== prevKind) continue;
     const hasPairUnit = i >= 2 && Boolean(UNIT_KIND[tokens[i - 1]]) && NUMERIC_TOKEN_RE.test(tokens[i - 2]);
-    spans.push({ start: hasPairUnit ? i - 2 : i - 1, end: markerEnd, markerStart: i });
+    const hasCompoundTens = hasPairUnit && i >= 3 && TENS_WORD_SET.has(tokens[i - 3]) && ONES_WORD_SET.has(tokens[i - 2]);
+    const start = hasCompoundTens ? i - 3 : (hasPairUnit ? i - 2 : i - 1);
+    spans.push({ start, end: markerEnd, markerStart: i });
   }
   return spans;
 }
@@ -336,11 +341,13 @@ function isVerifiedNameReplacement(lowerTokens, idx, afterTok, nameSet) {
  * with close spelling distance), explicit filler words, and explicit typed
  * self-corrections. Any reordered or substituted content word is rejected.
  */
-const IDENTIFIER_LEAD_TOKEN_RE = /^(?:unit|apt|suite|ste|station|step|reply|lot|gate|pin|code|card|no|route|zone|building|bldg|room|visit|box|lockbox)$/i;
+const IDENTIFIER_LEAD_TOKEN_RE = /^(?:unit|apt|suite|ste|station|step|reply|lot|gate|pin|code|card|no|route|zone|building|bldg|room|visit|box|lockbox|january|february|march|april|may|june|july|august|september|october|november|december)$/i;
 
 function isPhraseCountToken(tokens, idx, meta) {
   if (meta.hyphenPart.has(idx) || meta.commaAfter.has(idx) || meta.sentenceBreakBefore.has(idx + 1)) return false;
   if (idx > 0 && IDENTIFIER_LEAD_TOKEN_RE.test(tokens[idx - 1])) return false;
+  if (idx > 0 && TENS_WORD_SET.has(tokens[idx - 1]) && ONES_WORD_SET.has(tokens[idx])) return false;
+  if (TENS_WORD_SET.has(tokens[idx]) && ONES_WORD_SET.has(tokens[idx + 1])) return false;
   return COUNT_UNIT_WORD_SET.has(tokens[idx + 1]);
 }
 

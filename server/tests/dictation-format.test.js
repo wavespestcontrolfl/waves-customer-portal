@@ -126,6 +126,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Check Unit 4 tomorrow.', 'Check Unit four tomorrow.')).toBe(false);
     expect(validateProtectedFacts('Unit 4. Treatment complete.', 'Unit four. Treatment complete.')).toBe(false);
     expect(validateProtectedFacts('Um, a two day wait before mowing.', 'A two-day wait before mowing.')).toBe(true);
+    expect(validateProtectedFacts('Twenty-one days, no wait three days before we return.', 'Twenty-three days before we return.')).toBe(false);
+    expect(validateProtectedFacts('Twenty-one days, no wait three days before we return.', 'Three days before we return.')).toBe(true);
+    expect(validateProtectedFacts('Booked your June 4 visit.', 'Booked your June four visit.')).toBe(false);
     expect(validateProtectedFacts('Suspected drywood termites in attic.', 'Drywood termites in attic.')).toBe(false);
     expect(validateProtectedFacts('Possibly ghost ants near kitchen.', 'Ghost ants near kitchen.')).toBe(false);
     expect(validateProtectedFacts('Appears to be chinch bug damage.', 'Chinch bug damage.')).toBe(false);
@@ -159,6 +162,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
       ['Treated 12500 square feet of turf.', 'Treated 12,500 square feet of turf.'],
       ['Booked for December fourth.', 'Booked for December 4.'],
       ['Booked for December 4th.', 'Booked for December 4.'],
+      ['Booked your June 4th visit.', 'Booked your June 4 visit.'],
+      ['Gate code is 4 new line Treatment complete.', 'Gate code is 4\nTreatment complete.'],
       ['2 visits are left on your plan.', 'Two visits are left on your plan.'],
       ['12 stations were checked today.', 'Twelve stations were checked today.'],
       ['Used two and a half gallons around the home.', 'Used 2.5 gallons around the home.'],
@@ -213,6 +218,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
       'Booked for December 12 PM window.',
       'Two to three thousand square feet of turf.',
       'Treated two point five thousand square feet.',
+      'One point five thousand square feet of lawn.',
+      'Applied Tempo 1% dust in wall voids.',
       'Your address is 5 Station Road.',
       'Service at 1234 Ft. Myers Road.',
     ];
