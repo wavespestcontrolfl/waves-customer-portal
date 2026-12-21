@@ -40,7 +40,7 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
     if (!(await ask(confirmMsg, { confirmLabel: "Call" }))) return;
     if (href !== window.location.href || !current()) return;
     timer = setTimeout(() => controller.abort(), 30_000);
-    const r = await fetch(`${API_BASE}/admin/communications/call`, {
+    const failure = await fetch(`${API_BASE}/admin/communications/call`, {
       method: "POST",
       signal: controller.signal,
       headers: {
@@ -48,17 +48,12 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
         "Content-Type": "application/json",
       },
       body: buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId),
-    });
-    const data = await r.json().catch(() => ({}));
-    if (controller.signal.aborted) throw controller.signal.reason;
-    if (!r.ok || !data.success) {
-      throw new Error(data?.error || `HTTP ${r.status}`);
-    }
-  } catch (err) {
-    const message = controller.signal.aborted || err instanceof TypeError
-      ? "We could not confirm the call. Check your phone before trying again."
-      : "Call failed: " + err.message;
-    if (current()) await showAdminDialog(message, { confirmLabel: "OK", cancelLabel: null });
+    }).then(async (response) => {
+      const data = await response.json();
+      if (response.ok && data.success) return null;
+      return "Call failed: " + (data.error || `HTTP ${response.status}`);
+    }).catch(() => "We could not confirm the call. Check your phone before trying again.");
+    if (failure && current()) await showAdminDialog(failure, { confirmLabel: "OK", cancelLabel: null });
   } finally {
     clearTimeout(timer);
     calling = false;

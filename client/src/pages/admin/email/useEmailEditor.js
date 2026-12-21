@@ -33,6 +33,10 @@ function feedbackFor(messageId, message, error = false) {
   };
 }
 
+function rejectedEmail(replyId, reason, fallback, prefix = "") {
+  return feedbackFor(replyId, prefix + (reason || fallback), true);
+}
+
 function replySubject(subject) {
   const raw = String(subject || "").trim();
   return /^re:/i.test(raw) ? raw : `Re: ${raw}`;
@@ -365,7 +369,7 @@ export default function useEmailEditor(userId) {
       const result = await response.json();
       if (result.status === "failed") {
         updateEmailSendAttempt(draftSession, key, null, attempt.id);
-        setSendFeedback(feedbackFor(replyId, SEND_ERRORS[kind] + (result.error || "The email was not accepted."), true));
+        setSendFeedback(rejectedEmail(replyId, result.error, "The email was not accepted.", SEND_ERRORS[kind]));
         return;
       }
       if (!response.ok || !result.success || !result.messageId) throw new Error("Email outcome unknown");
@@ -485,7 +489,7 @@ export default function useEmailEditor(userId) {
       const { response, result } = await submit(prior?.clientKey || crypto.randomUUID());
       if (!response.ok) {
         if (keyLookedUp(result)) rememberUncertain(slot, null);
-        setSendFeedback(feedbackFor(replyId, result.error || "The email was not scheduled. Your draft is still here.", true));
+        setSendFeedback(rejectedEmail(replyId, result.error, "The email was not scheduled. Your draft is still here."));
         return;
       }
       const status = result.scheduled?.status;
