@@ -51,7 +51,8 @@ it('keeps the field panel editable after a pending save and accepts a later lega
   const analyze = await screen.findByRole('button', { name: /Analyze 1 Photo/ });
   fireEvent.click(analyze);
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm Scores' }));
-  await waitFor(() => expect(alert).toHaveBeenCalledWith(message));
+  await screen.findByText(message);
+  fireEvent.click(screen.getByRole('button', { name: 'OK' }));
   expect(screen.queryByText('0%')).toBeNull();
   // color_health is the one AI-blank metric: its AI tile reads "—"; its TECH
   // tile is a fill-in input, not a second "—".
@@ -64,7 +65,7 @@ it('keeps the field panel editable after a pending save and accepts a later lega
   confirmation = { success: true, assessment: { ...assessment, confirmed_by_tech: true } };
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Scores' }));
   await screen.findByRole('button', { name: 'Done' });
-  expect(alert).toHaveBeenLastCalledWith('Assessment confirmed.');
+  expect(screen.getByText('Assessment confirmed.')).toBeTruthy();
 });
 
 it('allows explicit technician scores when analysis returned no scores', async () => {
@@ -79,7 +80,8 @@ it('allows explicit technician scores when analysis returned no scores', async (
   fireEvent.change(await screen.findByLabelText('Enter Turf Density'), { target: { value: '5' } });
   fireEvent.change(screen.getByLabelText('Enter Fungus Control'), { target: { value: '0' } });
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Scores' }));
-  await waitFor(() => expect(alert).toHaveBeenCalledWith(message));
+  await screen.findByText(message);
+  fireEvent.click(screen.getByRole('button', { name: 'OK' }));
   const sent = JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('lawn-assessment/confirm'))[1].body);
   expect(sent.adjustedScores).toEqual({ turf_density: 5, fungus_control: 0 });
   // Untouched unavailable metrics remain unknown, never invented defaults —
@@ -332,7 +334,8 @@ it('sends visit review state from the field panel and adopts saved decisions ret
   });
   fireEvent.click(await screen.findByRole('button', { name: /Analyze 1 Photo/ }));
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm Scores' }));
-  await waitFor(() => expect(alert).toHaveBeenCalledWith(message));
+  await screen.findByText(message);
+  fireEvent.click(screen.getByRole('button', { name: 'OK' }));
   const first = JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('lawn-assessment/confirm'))[1].body);
   expect(first.reviewedFindings[0]).toMatchObject({ keep: false, name: 'thinning turf' });
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Scores' }));

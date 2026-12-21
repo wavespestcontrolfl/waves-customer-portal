@@ -4769,7 +4769,7 @@ export function SmsTab({
                           {!t.waitLabel && <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
                         </div>
                         <InboxRowActions thread={t} displayName={displayName} booking={booking}>
-                          <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} />
+                          <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} onLiked={handleLiked} onLikeError={setListReadError} />
                         </InboxRowActions>
                       </div>
                       <div className="w-2 flex-shrink-0 flex justify-center">

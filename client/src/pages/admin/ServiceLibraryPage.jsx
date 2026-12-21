@@ -8,7 +8,7 @@ import {
 } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams } from "react-router-dom";
-import { Library, Percent, Plus, Sprout } from "lucide-react";
+import { Library, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import MobileServiceLibrary from "../../components/admin/MobileServiceLibrary";
 import {
@@ -129,6 +129,7 @@ const CLOSEOUT_REQUIREMENT_FIELDS = [
 
 const CHANGED_ELSEWHERE =
   "This service changed since you opened it. Check the latest values, then make your change again.";
+const LATEST_FAILED = "The latest values did not load. Try again.";
 
 function serviceSaveLabel(saving, isNew) {
   if (saving) return "Saving...";
@@ -277,7 +278,9 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
   const outdated = refused || (unsaved && !saving && !isNew && svc.updated_at > version.current);
   const [closeoutTouched, setCloseoutTouched] = useState(false);
   const [error, setError] = useState("");
-  const message = outdated ? CHANGED_ELSEWHERE : error;
+  // The draft stays when the latest copy cannot be shown.
+  const [latestFailed, setLatestFailed] = useState(false);
+  const message = latestFailed ? LATEST_FAILED : outdated ? CHANGED_ELSEWHERE : error;
   const set = (key, value) =>
     setForm((current) => ({ ...current, [key]: value }));
   // The form follows the newest copy. Edits move onto it only when this pane's own write made it;
@@ -317,10 +320,9 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
       setSaving(false);
     }
   };
-  const loadLatest = async () => {
+  const loadLatest = () => {
     setSaving(true);
-    await onLoadLatest();
-    setSaving(false);
+    return onLoadLatest().catch(() => setLatestFailed(true)).finally(() => setSaving(false));
   };
 
   const input = (key, type = "text", extra = {}) => (
@@ -377,7 +379,7 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
   );
 
   return (
-    <fieldset disabled={saving} className="m-0 min-w-0 space-y-5 border-0 p-0">
+    <div className="space-y-5">
       <FormSection title="Definition">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Name" required>
@@ -386,9 +388,7 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
           <Field label="Service Key">
             {input("service_key", "text", {
               disabled: !isNew,
-              title: isNew
-                ? undefined
-                : "Service keys are locked after creation",
+              title: "Service keys are locked after creation",
             })}
           </Field>
           <Field label="Short Name">{input("short_name")}</Field>
@@ -577,7 +577,7 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
         disabled={!isNew && !unsaved}
         onCancel={onCancel}
       />
-    </fieldset>
+    </div>
   );
 }
 
@@ -740,6 +740,8 @@ function useServiceWrites(id, onWritten) {
 
 function DetailPane({
   svc,
+  saving,
+  setSaving,
   creating,
   onSaveNew,
   onCancelNew,
@@ -749,9 +751,6 @@ function DetailPane({
   onDeleted,
 }) {
   const { version, write, archive } = useServiceWrites(svc?.id, onWritten);
-  // The whole pane is locked while a write runs, so there is never a second one beside it, and
-  // nothing is typed that its answer does not know of.
-  const [saving, setSaving] = useState(false);
   const [formKey, setFormKey] = useState(0);
   if (creating) {
     return (
@@ -924,9 +923,7 @@ function DetailPane({
   };
 
   // Once the latest copy is here, the form starts again from it.
-  const loadLatest = async () => {
-    if (await onLoadLatest()) setFormKey((key) => key + 1);
-  };
+  const loadLatest = () => onLoadLatest().then(() => setFormKey((key) => key + 1));
   const sendFromPane = async (send, done, failed) => {
     setSaving(true);
     try {
@@ -963,7 +960,6 @@ function DetailPane({
             <Button
               variant="secondary"
               onClick={handleToggleActive}
-              disabled={saving}
               title="Toggle active status"
             >
               {svc.is_active ? "● Active" : "○ Inactive"}
@@ -992,11 +988,11 @@ function DetailPane({
         />
         <div className="mt-5 border-t border-hairline border-zinc-200 pt-4">
           {svc.is_archived ? (
-            <Button variant="secondary" onClick={handleRestore} disabled={saving}>
+            <Button variant="secondary" onClick={handleRestore}>
               Restore service
             </Button>
           ) : (
-            <Button variant="danger" onClick={handleDelete} disabled={saving}>
+            <Button variant="danger" onClick={handleDelete}>
               Archive service
             </Button>
           )}
@@ -1065,6 +1061,9 @@ export default function ServiceLibraryPage() {
   const [secondary, setSecondary] = useState(null);
   const [search, setSearch] = useState("");
   const [showNew, setShowNew] = useState(false);
+  // While a service saves, is made or is archived, nothing else in the catalog can be tapped, so its
+  // answer always finds the same service and form.
+  const [saving, setSaving] = useState(false);
   const [catalogReset, setCatalogReset] = useState(0);
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
@@ -1174,10 +1173,11 @@ export default function ServiceLibraryPage() {
     loadServices();
     showToast(message);
   };
+  // Only the open service is put back, and only when the answer has it: else its form keeps the draft.
   const handleLoadLatest = async () => {
-    const loaded = await loadServices();
-    if (loaded) showToast("Latest values loaded");
-    return loaded;
+    const rows = await fetchCatalog();
+    showSavedService(rows.find((service) => service.id === selectedId));
+    showToast("Latest values loaded");
   };
   const handleDeleted = () => {
     setSelectedId(null);
@@ -1186,28 +1186,24 @@ export default function ServiceLibraryPage() {
   };
 
   const tabs = [
-    { key: "catalog", label: "Catalog", Icon: Library },
-    { key: "protocols", label: "Treatments", Icon: Sprout },
-    { key: "discounts", label: "Discounts", Icon: Percent },
+    { key: "catalog", label: "Catalog" },
+    { key: "protocols", label: "Treatments" },
+    { key: "discounts", label: "Discounts" },
   ];
 
   const selectView = (value) => {
     setSelectedView(value);
     setSelectedId(null);
   };
-  const headerAction = ownValue(
-    {
-      catalog: {
-        label: "Add Service",
-        icon: Plus,
-        onClick: () => {
-          setShowNew(true);
-          setSelectedId(null);
-        },
-      },
+  const headerAction = isDesktopCatalog && {
+    label: "Add Service",
+    icon: Plus,
+    disabled: saving,
+    onClick: () => {
+      setShowNew(true);
+      setSelectedId(null);
     },
-    isDesktopCatalog ? "catalog" : null,
-  );
+  };
 
   return (
     <UiSurface
@@ -1255,8 +1251,9 @@ export default function ServiceLibraryPage() {
         onBackToCatalog={() => setTab("catalog")} onSecondaryNav={setSecondary}
       />
 
-      {isDesktopCatalog &&
-        (isTablet ? (
+      {isDesktopCatalog && (
+        <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
+        {isTablet ? (
           <div className="space-y-3">
             <CompactCategoryChips
               counts={counts}
@@ -1275,7 +1272,7 @@ export default function ServiceLibraryPage() {
             {showNew && (
               <Card>
                 <DetailPane
-                  creating
+                  creating saving={saving} setSaving={setSaving}
                   onSaveNew={handleCreate}
                   onCancelNew={() => setShowNew(false)}
                 />
@@ -1296,7 +1293,7 @@ export default function ServiceLibraryPage() {
                   selectedId === service.id ? (
                     <div className="border-b border-hairline border-zinc-200 bg-zinc-50">
                       <DetailPane
-                        svc={service}
+                        svc={service} saving={saving} setSaving={setSaving}
                         onWritten={showSavedService}
                         onUpdated={handleUpdated}
                         onLoadLatest={handleLoadLatest}
@@ -1410,7 +1407,7 @@ export default function ServiceLibraryPage() {
               aria-label="Service details"
             >
               <DetailPane
-                key={selectedId}
+                key={selectedId} saving={saving} setSaving={setSaving}
                 svc={showNew ? null : selectedSvc}
                 creating={showNew}
                 onSaveNew={handleCreate}
@@ -1422,7 +1419,9 @@ export default function ServiceLibraryPage() {
               />
             </section>
           </Card>
-        ))}
+        )}
+        </fieldset>
+      )}
 
       {tab === "protocols" && (
         <Suspense

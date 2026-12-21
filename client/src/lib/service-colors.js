@@ -1,24 +1,18 @@
 /**
- * Service-line color map for calendar blocks.
- *
- * Client-side category detection mirrors server/utils/service-normalizer.js
- * detectServiceCategory(). Colors are restrained solid fills chosen to stay
- * within the admin monochrome feel while differentiating job types at a
- * glance in the mobile Square-style week view.
- *
- * Red (#C0392B) is reserved for alert states (overdue, unassigned, skipped) —
- * never used here as a service-line color.
+ * Service accents for active visits on the phone dispatch list.
+ * Keep categories distinct and reserve red for visits that need attention.
+ * Client-side category detection mirrors server/utils/service-normalizer.js.
  */
 
 export const CATEGORY_COLORS = {
-  pest:      { bg: '#1E40AF', fg: '#FFFFFF' }, // blue
-  lawn:      { bg: '#166534', fg: '#FFFFFF' }, // green
+  pest:      { bg: '#065A8C', fg: '#FFFFFF' }, // ocean
+  lawn:      { bg: '#065F46', fg: '#FFFFFF' }, // green
   mosquito:  { bg: '#7C3AED', fg: '#FFFFFF' }, // purple
   termite:   { bg: '#92400E', fg: '#FFFFFF' }, // amber/brown
   rodent:    { bg: '#334155', fg: '#FFFFFF' }, // slate
   tree:      { bg: '#0E7490', fg: '#FFFFFF' }, // teal
-  inspection:{ bg: '#52525B', fg: '#FFFFFF' }, // zinc
-  default:   { bg: '#27272A', fg: '#FFFFFF' }, // near-black
+  inspection:{ bg: '#475569', fg: '#FFFFFF' }, // slate gray
+  default:   { bg: '#1B2C5B', fg: '#FFFFFF' }, // navy
 };
 
 import { classifyTermiteScope } from '@estimate-termite-scope';

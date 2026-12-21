@@ -1,12 +1,13 @@
+// admin-ui-standard: v1
 // Mobile-only detail sheet shown when a user taps an appointment row in the
-// MobileDispatchList. Matches the Jobber-style reference shared by the owner:
+// MobileDispatchList.
 //   X · Edit header · Review & checkout CTA · Customer (chevron to Customer 360)
 //   · Services and items · Date and time · Location (map deep-link) ·
 //   Appointment note (editable) · Booked on <date> footer ·
 //   Cancel appointment / No treatment needed / Quick Move Appointment /
 //   Book next appointment.
 //
-// Review & checkout  → opens MobileCheckoutSheet (Square-style pricing review
+// Review & checkout  → opens MobileCheckoutSheet (pricing review
 //                      → MobilePaymentSheet → Tap to Pay / Cash / etc.).
 // Edit (top-right)   → opens EditServiceModal (existing V1).
 // Cancel             → PUT /admin/dispatch/:id/status with status="cancelled"
@@ -20,6 +21,7 @@
 //                      pre-filled (defaultCustomer prop).
 // Note save          → PATCH /admin/dispatch/:id/note (new endpoint).
 
+import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -154,7 +156,7 @@ function CustomerMessageAction({ service, onMessage, adminActions, savingNote, o
 function VisitSheetHeader({ adminActions, onEdit, onClose, savingNote, openAfterSave }) {
   return (
     <div
-      className="sticky top-0 z-[1] bg-white flex items-center justify-between gap-2 px-3 border-b border-hairline border-zinc-200"
+      className="sticky top-0 z-[1] bg-[var(--surface-primary,white)] flex items-center justify-between gap-2 px-3 border-b border-hairline border-[var(--border-default,#d7e4ef)]"
       style={{ height: 'calc(64px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
     >
       <button
@@ -201,7 +203,7 @@ function attachEditableNote(service, note, notesEditable) {
 
 function AppointmentNoteSection({ service, notesEditable, note, noteDirty, noteSavedAt, savingNote, onChange, onSaveAndClose }) {
   return (
-    <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4">
+    <section className="mt-4 rounded-[14px] border border-[var(--border-default,#d7e4ef)] bg-[var(--surface-primary,white)] p-4">
       <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
         Appointment note
       </div>
@@ -213,7 +215,7 @@ function AppointmentNoteSection({ service, notesEditable, note, noteDirty, noteS
             service={service}
             onChange={onChange}
             rows={4}
-            className="w-full bg-white border-hairline border-zinc-300 rounded-sm px-3 py-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900 disabled:opacity-60"
+            className="w-full bg-[var(--surface-primary,white)] border-hairline border-[var(--border-strong,#bfd2e2)] rounded-[10px] px-3 py-3 text-ink-primary u-focus-ring disabled:opacity-60"
             style={{ fontSize: 16, resize: 'vertical', minHeight: 96, fontFamily: 'inherit' }}
             hintStyle={{ fontSize: 14 }}
           />
@@ -348,28 +350,26 @@ export default function MobileAppointmentDetailSheet({
 
   // Nested overlays own their Escape key. Otherwise the shared modal hook
   // reaches the same save-aware close path as both visible close controls.
-  const nestedOverlayOpen = [showCustomer, showRainOut, showOutcome, showPrepaySwitch].some(Boolean);
-  const dialogRef = useModalFocus(
-    true,
-    nestedOverlayOpen ? null : () => { void saveAndClose(); },
-    !nestedOverlayOpen,
-  );
+  const serviceId = service?.id;
+  const { ask, dialog, inform } = useAdminDialogs(serviceId);
+  const nestedOverlayOpen = [dialog, showCustomer, showRainOut, showOutcome, showPrepaySwitch].some(Boolean);
+  const dialogRef = useModalFocus(true, nestedOverlayOpen ? null : () => { void saveAndClose(); }, !nestedOverlayOpen);
   const density = useUiDensity();
   useLockBodyScroll(true);
 
   useEffect(() => {
     setCardRequestInfo(null);
     setCardLinkNotice(null);
-    if (!service?.id) return undefined;
+    if (!serviceId) return undefined;
     let cancelled = false;
     adminFetch(`/admin/schedule/${service.id}/card-request`)
       .then(data => { if (!cancelled) setCardRequestInfo(data); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [service?.id]);
+  }, [serviceId]);
 
   const sendCardRequestLink = async () => {
-    if (!window.confirm(`Text ${service.customerName || 'this customer'} a secure card / Auto Pay setup link?`)) return;
+    if (!(await ask(`Text ${service.customerName || 'this customer'} a secure card / Auto Pay setup link?`, { confirmLabel: 'Send link' }))) return;
     setCardLinkSending(true);
     try {
       const result = await adminFetch(`/admin/schedule/${service.id}/card-request`, { method: 'POST' });
@@ -407,7 +407,7 @@ export default function MobileAppointmentDetailSheet({
     setShowOutcome(false);
     setActionBusy('');
     rainOutCommitted.current = false;
-  }, [service?.id]);
+  }, [serviceId]);
 
   const { canCancelSeries, canCancelVisit } = cancelPermissionsFor(service, adminActions);
   // Runs after the reset above, so the stop menu's panel survives it. The panel's controls stay off for a moment,
@@ -430,7 +430,7 @@ export default function MobileAppointmentDetailSheet({
   useEffect(() => {
     setNote(service?.notes || '');
     setNoteSavedAt(null);
-  }, [service?.id, service?.notes]);
+  }, [serviceId, service?.notes]);
 
   useEffect(() => {
     setEstimateSource(null);
@@ -440,7 +440,7 @@ export default function MobileAppointmentDetailSheet({
       .then(data => { if (!cancelled && data?.linked) setEstimateSource(data); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [service?.id, service?.sourceEstimateId]);
+  }, [serviceId, service?.sourceEstimateId]);
 
   if (!service) return null;
 
@@ -665,7 +665,7 @@ export default function MobileAppointmentDetailSheet({
       service.notes = note;
       return true;
     } catch (err) {
-      alert('Failed to save note: ' + err.message);
+      await inform('Failed to save note: ' + err.message);
       return false;
     } finally {
       setSavingNote(false);
@@ -704,13 +704,13 @@ export default function MobileAppointmentDetailSheet({
         }),
       });
       if (cancelNotificationType === 'text' && result?.notificationSent === false) {
-        alert(`Appointment cancelled, but the text failed: ${result.notificationError || 'customer was not notified'}`);
+        await inform(`Appointment cancelled, but the text failed: ${result.notificationError || 'customer was not notified'}`);
       }
       setConfirmingCancel(false);
       onCancelled?.(service);
       onClose?.();
     } catch (err) {
-      alert('Failed to cancel: ' + err.message);
+      await inform('Failed to cancel: ' + err.message);
     } finally { setActionBusy(''); }
   };
 
@@ -758,7 +758,7 @@ export default function MobileAppointmentDetailSheet({
   return createPortal(
     <div
       ref={dialogRef}
-      className="ui-dialog visit-sheet fixed inset-0 z-[100] bg-surface-page overflow-y-auto [&_button]:appearance-none"
+      className="ui-dialog visit-sheet fixed inset-0 z-[100] bg-[var(--surface-page,#f3f7fa)] overflow-y-auto [&_button]:appearance-none"
       role="dialog"
       aria-modal="true"
       aria-label="Appointment details"
@@ -769,6 +769,7 @@ export default function MobileAppointmentDetailSheet({
       // system: 400 body / 500 font-medium).
       style={{ fontFamily: 'Roboto, system-ui, sans-serif' }}
     >
+      {dialog}
       <VisitSheetHeader
         adminActions={adminActions} onEdit={onEdit} onClose={saveAndClose} savingNote={savingNote}
         openAfterSave={(action) => withSavedNote(() => action?.(serviceWithNote()))}
@@ -819,12 +820,12 @@ export default function MobileAppointmentDetailSheet({
             invoice for THIS visit (the kind/verdict stays covered) — it
             just tells staff where to collect instead. */}
         {!coveredByMembership && !isPrepaid && siblingCoverage && siblingCoverage.collectible && (
-          <div className="text-center mt-2" style={{ fontSize: 14, color: '#92400E' }}>
+          <div className="text-center mt-2" style={{ fontSize: 14, color: 'var(--waves-tint-warn-ink, var(--tech-warn-text, #92400e))' }}>
             {siblingCoverage.detail}
             {siblingCoverage.invoiceHref && (
               <>
                 {' '}
-                <a href={siblingCoverage.invoiceHref} style={{ color: '#92400E', textDecoration: 'underline' }}>
+                <a href={siblingCoverage.invoiceHref} style={{ color: 'var(--waves-tint-warn-ink, var(--tech-warn-text, #92400e))', textDecoration: 'underline' }}>
                   View invoice
                 </a>
               </>
@@ -832,7 +833,7 @@ export default function MobileAppointmentDetailSheet({
           </div>
         )}
         {!coveredByMembership && !isPrepaid && siblingNeedsReview && (
-          <div className="text-center mt-2" style={{ fontSize: 14, color: '#92400E' }}>
+          <div className="text-center mt-2" style={{ fontSize: 14, color: 'var(--waves-tint-warn-ink, var(--tech-warn-text, #92400e))' }}>
             Combined-trip invoice needs review — resolve on Customer 360 before charging
           </div>
         )}
@@ -844,7 +845,7 @@ export default function MobileAppointmentDetailSheet({
               </div>
               <span
                 className="inline-flex items-center rounded-xs font-bold"
-                style={{ minHeight: 24, padding: '2px 10px', background: '#DCFCE7', color: '#166534', fontSize: 14 }}
+                style={{ minHeight: 24, padding: '2px 10px', background: 'var(--waves-tint-success-bg, var(--status-green-bg, #ecfdf5))', color: 'var(--waves-tint-success-ink, var(--status-green, #065f46))', fontSize: 14 }}
               >
                 Paid
               </span>
@@ -894,7 +895,7 @@ export default function MobileAppointmentDetailSheet({
 
         {/* Customer */}
         {service.customerId && (
-          <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4">
+          <section className="mt-4 rounded-[14px] border border-[var(--border-default,#d7e4ef)] bg-[var(--surface-primary,white)] p-4">
             <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
               Customer
             </div>
@@ -962,7 +963,7 @@ export default function MobileAppointmentDetailSheet({
         )}
 
         {/* Services and items */}
-        <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4">
+        <section className="mt-4 rounded-[14px] border border-[var(--border-default,#d7e4ef)] bg-[var(--surface-primary,white)] p-4">
           <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
             Services and items
           </div>
@@ -1016,13 +1017,13 @@ export default function MobileAppointmentDetailSheet({
               {!prepaidCovered && siblingCoverage && (
                 <span
                   className={siblingCoverage.collectible ? 'block' : 'text-ink-secondary block'}
-                  style={{ fontSize: 14, color: siblingCoverage.collectible ? '#92400E' : undefined }}
+                  style={{ fontSize: 14, color: siblingCoverage.collectible ? 'var(--waves-tint-warn-ink, var(--tech-warn-text, #92400e))' : undefined }}
                 >
                   {siblingCoverage.short}
                 </span>
               )}
               {!prepaidCovered && siblingNeedsReview && (
-                <span className="block" style={{ fontSize: 14, color: '#92400E' }}>
+                <span className="block" style={{ fontSize: 14, color: 'var(--waves-tint-warn-ink, var(--tech-warn-text, #92400e))' }}>
                   Needs review on Customer 360
                 </span>
               )}
@@ -1129,7 +1130,7 @@ export default function MobileAppointmentDetailSheet({
         )}
 
         {/* Date and time */}
-        <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4">
+        <section className="mt-4 rounded-[14px] border border-[var(--border-default,#d7e4ef)] bg-[var(--surface-primary,white)] p-4">
           <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
             Date and time
           </div>
@@ -1152,7 +1153,7 @@ export default function MobileAppointmentDetailSheet({
 
         {/* Location */}
         {service.address && (
-          <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4">
+          <section className="mt-4 rounded-[14px] border border-[var(--border-default,#d7e4ef)] bg-[var(--surface-primary,white)] p-4">
             <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
               Location
             </div>
@@ -1242,7 +1243,7 @@ export default function MobileAppointmentDetailSheet({
                               checked={cancelScope === value}
                               disabled={!!actionBusy}
                               onChange={() => setCancelScope(value)}
-                              className="h-4 w-4 accent-zinc-900"
+                              className="h-5 w-5 accent-[var(--waves-ocean,var(--status-blue,#065a8c))]"
                             />
                             <span>{label}</span>
                           </label>
@@ -1266,7 +1267,7 @@ export default function MobileAppointmentDetailSheet({
                             checked={cancelNotificationType === value}
                             disabled={!!actionBusy}
                             onChange={() => setCancelNotificationType(value)}
-                            className="h-4 w-4 accent-zinc-900"
+                            className="h-5 w-5 accent-[var(--waves-ocean,var(--status-blue,#065a8c))]"
                           />
                           <span>{label}</span>
                         </label>
@@ -1428,7 +1429,7 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
   };
 
   return (
-    <section className="mt-4 rounded-[14px] border border-zinc-200 bg-white p-4" aria-label="Link customer">
+    <section className="mt-4 rounded-[14px] border border-[var(--border-default,#d7e4ef)] bg-[var(--surface-primary,white)] p-4" aria-label="Link customer">
       <div className="text-zinc-900 font-medium" style={{ fontSize: 20, marginBottom: 10 }}>
         Customer
       </div>
@@ -1465,7 +1466,7 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
                     type="button"
                     aria-pressed={picked?.id === customer.id}
                     onClick={() => setPicked(customer)}
-                    className={`w-full text-left border border-hairline border-solid rounded-sm px-3 ${picked?.id === customer.id ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-200 bg-white'}`}
+                    className={`w-full text-left border border-hairline border-solid rounded-sm px-3 ${picked?.id === customer.id ? 'border-[var(--waves-ocean)] bg-[var(--waves-ice)]' : 'border-[var(--border-default)] bg-[var(--surface-primary)]'}`}
                     style={{ fontSize: 14, minHeight: 44 }}
                   >
                     {nameOf(customer)}{customer.phone ? ` · ${customer.phone}` : ''}{customer.address ? ` · ${customer.address}` : ''}

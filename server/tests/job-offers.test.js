@@ -413,3 +413,67 @@ describe('markOfferLoginActivated', () => {
     expect(updates).toHaveLength(1);
   });
 });
+
+describe('vehicle agreement preview and onboarding checklist snapshot', () => {
+  const offerRow = {
+    id: 'o1', job_title: 'Pest Control Technician', start_date: '2027-01-04',
+    hourly_rate: '23.00', step_rate: null, step_effective_on: null,
+    hours_line: '40 paid hours each full week, four 10-hour days, Monday to Thursday',
+    updated_at: '2026-12-20T14:00:00.000Z', text_consent_at: null, signed_name: null, signed_at: null,
+  };
+  const application = { contact_snapshot: { name: 'Jordan Rivera', phone: '(941) 555-0100', email: 'jordan@example.test' } };
+  const owner = { name: 'Test Owner', reportTo: 'Test Owner, owner' };
+  const terms = { templateId: 't1', versionId: 'v1', contentHash: 'a'.repeat(64), title: 'Technician Terms', markdown: '## Duties\nDo the work.' };
+  const vehicle = { templateId: 'vt1', versionId: 'vv1', contentHash: 'b'.repeat(64), title: 'Vehicle Use & Commuting Agreement', markdown: '## Care\nDrive safely.' };
+
+  test('buildSnapshot freezes vehicleAgreement when supplied and opts new offers into onboardingChecklist', () => {
+    const withVehicle = J.buildSnapshot({
+      offer: offerRow, application, owner, terms, vehicleAgreement: vehicle,
+      payDayLine: 'Paid weekly. Fridays.', expiresAt: new Date('2026-12-27T04:59:59.000Z'), sentAt: new Date('2026-12-20T14:00:00.000Z'),
+    });
+    expect(withVehicle.vehicleAgreement).toEqual(vehicle);
+    expect(withVehicle.onboardingChecklist).toBe(true);
+
+    const withoutVehicle = J.buildSnapshot({
+      offer: offerRow, application, owner, terms, vehicleAgreement: null,
+      payDayLine: 'Paid weekly. Fridays.', expiresAt: new Date('2026-12-27T04:59:59.000Z'), sentAt: new Date('2026-12-20T14:00:00.000Z'),
+    });
+    expect(withoutVehicle.vehicleAgreement).toBeUndefined();
+    expect(withoutVehicle.onboardingChecklist).toBe(true);
+  });
+
+  test('draftHashOf changes when the issued vehicle agreement changes', () => {
+    const base = J.draftHashOf(offerRow, { terms, vehicleAgreement: null, payDayLine: 'Paid weekly.', ownerName: 'Test Owner', now: NOW });
+    const v1 = J.draftHashOf(offerRow, { terms, vehicleAgreement: vehicle, payDayLine: 'Paid weekly.', ownerName: 'Test Owner', now: NOW });
+    const v2 = J.draftHashOf(offerRow, { terms, vehicleAgreement: { ...vehicle, versionId: 'vv2', contentHash: 'c'.repeat(64) }, payDayLine: 'Paid weekly.', ownerName: 'Test Owner', now: NOW });
+    expect(v1).not.toBe(base);
+    expect(v2).not.toBe(v1);
+  });
+
+  test('openPayload reads vehicleAgreement and onboardingChecklist from the frozen snapshot only and gates checklist to open/signed', () => {
+    const snap = J.buildSnapshot({
+      offer: offerRow, application, owner, terms, vehicleAgreement: vehicle,
+      payDayLine: 'Paid weekly. Fridays.', expiresAt: new Date('2026-12-27T04:59:59.000Z'), sentAt: new Date('2026-12-20T14:00:00.000Z'),
+    });
+    expect(J.openPayload({ ...offerRow, snapshot: snap }, 'open')).toMatchObject({
+      vehicleAgreement: { title: vehicle.title, markdown: vehicle.markdown },
+      onboardingChecklist: true,
+    });
+    expect(J.openPayload({ ...offerRow, snapshot: snap, signed_name: 'Jordan Rivera', signed_at: '2026-12-21T14:00:00.000Z' }, 'signed')).toMatchObject({
+      vehicleAgreement: { title: vehicle.title, markdown: vehicle.markdown },
+      onboardingChecklist: true,
+    });
+    expect(J.openPayload({ ...offerRow, snapshot: snap }, 'declined').onboardingChecklist).toBe(false);
+    expect(J.openPayload({ ...offerRow, snapshot: snap }, 'date_requested').onboardingChecklist).toBe(false);
+
+    // Legacy snapshot without vehicleAgreement or onboardingChecklist stays unchanged.
+    const { vehicleAgreement: _v, onboardingChecklist: _c, ...legacySnap } = snap;
+    expect(J.openPayload({ ...offerRow, snapshot: legacySnap }, 'signed')).toMatchObject({
+      vehicleAgreement: null,
+      onboardingChecklist: false,
+    });
+
+    // Blank markdown is never returned as a vehicleAgreement object.
+    expect(J.openPayload({ ...offerRow, snapshot: { ...snap, vehicleAgreement: { title: 'Vehicle', markdown: '   ' } } }, 'open').vehicleAgreement).toBeNull();
+  });
+});

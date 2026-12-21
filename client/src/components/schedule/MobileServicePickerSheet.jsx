@@ -1,14 +1,12 @@
 // Full-screen picker shown from MobileCheckoutSheet's "Add Service" button.
-// Mirrors the Jobber-style "Add Service" reference: X-close header, search
-// bar, scrollable list of services with thumbnail + duration + price.
 //
 // onSelect(service) is called with the chosen service object. The caller is
 // responsible for prompting for a price when pricing_type is variable/quoted.
 
+import VisitSheet from './VisitSheet';
 import { buttonStyles } from '../ui/Button';
 import { SearchInput } from '../ui/SearchInput';
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
 import { cleanSearchInput } from '@search-query';
 import { filterAndRankServices } from '@service-search';
 import { ServicePickerSubtitle, TermiteInspectionHint } from './ServiceSearchResults';
@@ -77,25 +75,8 @@ export default function MobileServicePickerSheet({
     : [...services].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 
   return (
-    <div className={`ui-dialog visit-sheet fixed inset-0 z-[110] bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
-      <div
-        className="sticky top-0 z-[1] bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
-        style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900"
-        >
-          <X size={22} strokeWidth={1.75} />
-        </button>
-        <div className="flex-1 text-center font-medium text-zinc-900" style={{ fontSize: 16 }}>
-          Add Service
-        </div>
-        <div className="w-11" />
-      </div>
-
+    <VisitSheet title="Add Service" onClose={onClose}
+      className={`z-[110] overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       <div className="px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 640 }}>
         <SearchInput
           className="mb-3"
@@ -106,7 +87,7 @@ export default function MobileServicePickerSheet({
         />
 
         {loading ? (
-          <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 14 }}>Loading…</div>
+          <div className="p-10 text-center visit-sheet-muted" style={{ fontSize: 14 }}>Loading…</div>
         ) : loadError ? (
           <div className="p-8 text-center" role="alert">
             <div className="text-alert-fg" style={{ fontSize: 14, marginBottom: 12 }}>{loadError}</div>
@@ -120,9 +101,9 @@ export default function MobileServicePickerSheet({
             </button>
           </div>
         ) : list.length === 0 ? (
-          <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 14 }}>No services</div>
+          <div className="p-10 text-center visit-sheet-muted" style={{ fontSize: 14 }}>No services</div>
         ) : (
-          <div className="flex flex-col">
+          <div className="visit-sheet-panel">
             {list.map((s) => {
               const duration = formatDuration(s.default_duration_minutes);
               const price = formatPrice(s);
@@ -131,23 +112,23 @@ export default function MobileServicePickerSheet({
                   key={s.id}
                   type="button"
                   onClick={() => onSelect?.(s)}
-                  className="flex items-center gap-3 py-3 border-b border-hairline border-zinc-200 cursor-pointer hover:bg-zinc-50 text-left u-focus-ring"
+                  className="visit-sheet-option u-focus-ring"
                 >
                   <div
-                    className="flex items-center justify-center rounded-sm shrink-0"
-                    style={{ width: 56, height: 56, background: s.color || '#BFDBFE' }}
+                    className="visit-sheet-icon"
+                    style={{ background: s.color || undefined }}
                     aria-hidden
                   >
-                    <img src="/waves-logo.png" alt="" className="w-10 h-10 object-contain" />
+                    <img src="/waves-logo.png" alt="" className="w-8 h-8 object-contain" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="font-medium text-ink-primary truncate" style={{ fontSize: 15 }}>{s.name}</div>
-                    <ServicePickerSubtitle service={s} className="text-ink-secondary" style={{ marginTop: 2 }} />
+                    <div className="font-medium text-inherit break-words" style={{ fontSize: 15 }}>{s.name}</div>
+                    <ServicePickerSubtitle service={s} className="visit-sheet-muted" style={{ marginTop: 2 }} />
                     {duration && (
-                      <div className="text-ink-tertiary truncate" style={{ fontSize: 14, marginTop: 2 }}>{duration}</div>
+                      <div className="visit-sheet-muted truncate" style={{ fontSize: 14, marginTop: 2 }}>{duration}</div>
                     )}
                   </div>
-                  <div className="u-nums font-medium text-ink-primary shrink-0" style={{ fontSize: 14 }}>{price}</div>
+                  <div className="u-nums font-medium text-inherit shrink-0" style={{ fontSize: 14 }}>{price}</div>
                 </button>
               );
             })}
@@ -157,9 +138,9 @@ export default function MobileServicePickerSheet({
           query={cleanedQuery}
           loading={loading}
           error={loadError}
-          className="mt-3 rounded-sm text-ink-secondary"
+          className="mt-3 rounded-sm visit-sheet-muted"
         />
       </div>
-    </div>
+    </VisitSheet>
   );
 }

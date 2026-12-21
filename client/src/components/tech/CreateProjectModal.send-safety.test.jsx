@@ -4,7 +4,7 @@
  * could send a second copy, and a saved report keeps its customer, its type and its later edits.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('./WdoIntelligenceBar', () => ({ default: () => null }));
 vi.mock('./DictationButton', () => ({ default: () => null }));
@@ -62,7 +62,6 @@ beforeEach(() => {
     'POST /admin/invoices/inv-1/charge-card': () => reply({ ok: true }),
     [CLOSE]: () => server.close(),
   });
-  vi.stubGlobal('confirm', vi.fn(() => true));
   vi.stubGlobal('fetch', vi.fn((url, opts = {}) => (answer(opts)[request(url, opts)] || (() => reply({})))()));
 });
 
@@ -96,6 +95,15 @@ async function openForm(props = {}) {
   await waitFor(() => expect(fee()).toBeTruthy());
 }
 
+// Answers the question in its own popup: the button that names the action, or Cancel.
+const popup = () => screen.findByRole('dialog', { name: 'Confirmation' });
+const tapInPopup = async (name) => fireEvent.click(within(await popup()).getByRole('button', { name }));
+
+async function tapSend(way) {
+  fireEvent.click(await screen.findByRole('button', { name: way }));
+  if (WAYS[way].agree) await tapInPopup(WAYS[way].agree);
+}
+
 async function saveAndSign(props) {
   await openForm(props);
   fireEvent.click(screen.getByRole('button', { name: 'Save Report' }));
@@ -114,10 +122,11 @@ async function saveWithAPhotoThatFails(props) {
 
 const prepaid = () => { server.load = () => reply({ project: {}, closeoutPreview: { billing: { reason: 'prepaid_covered' } } }); };
 const savedCard = () => { server.cards = [{ id: 'pm-card', method_type: 'card', brand: 'visa', last_four: '4242' }]; };
+const holdOffered = () => { server.load = () => reply({ project: { report_payment_hold_available: true }, closeoutPreview: { billing: { reason: 'invoice_required' } } }); };
 const WAYS = {
   'Send report & finish service': { setup: prepaid, at: SEND, leg: 'report' },
-  'Send invoice & report': { setup: () => {}, at: SEND_WITH_INVOICE, leg: 'invoice' },
-  'Charge Visa •••• 4242 & finish service': { setup: savedCard, at: SEND, leg: 'report' },
+  'Send invoice & report': { setup: () => {}, at: SEND_WITH_INVOICE, leg: 'invoice', agree: 'Send invoice' },
+  'Charge Visa •••• 4242 & finish service': { setup: savedCard, at: SEND, leg: 'report', agree: 'Charge $250.00' },
 };
 const UNCLEAR = {
   'the connection drops': () => Promise.reject(new TypeError('Failed to fetch')),
@@ -134,7 +143,7 @@ describe('a send without a clean answer', () => {
     setup();
     server[leg] = UNCLEAR[outcome];
     await saveAndSign();
-    fireEvent.click(await screen.findByRole('button', { name: way }));
+    await tapSend(way);
 
     expect((await screen.findByRole('alert')).textContent).toMatch(/verify status before retrying|email outcome is unknown/);
     // Editing would come back to a fresh step with its send buttons, so it goes too.
@@ -143,7 +152,7 @@ describe('a send without a clean answer', () => {
     expect(realSends(at)).toHaveLength(1);
     expect(hits(CLOSE)).toHaveLength(0);
     if (way.startsWith('Charge')) {
-      expect(screen.getByText(/^Card payment received\. Check on the Reports page/)).toBeTruthy();
+      expect(screen.getByText(/^Card payment received\. Check on the State Forms page/)).toBeTruthy();
       expect(hits('POST /admin/invoices/inv-1/charge-card')).toHaveLength(1);
     }
   });
@@ -158,12 +167,28 @@ describe('a send without a clean answer', () => {
     setup();
     server[leg] = answer;
     await saveAndSign();
-    fireEvent.click(await screen.findByRole('button', { name: way }));
+    await tapSend(way);
     await screen.findByRole('alert');
     server[leg] = () => reply({ sent: true });
-    fireEvent.click(screen.getByRole('button', { name: way }));
+    await tapSend(way);
     await waitFor(() => expect(hits(CLOSE)).toHaveLength(1));
     expect(realSends(at)).toHaveLength(2);
+  });
+
+  it.each([
+    ['Send invoice & report', WAYS['Send invoice & report'].setup],
+    ['Charge Visa •••• 4242 & finish service', savedCard],
+    ['Invoice now, report after payment', holdOffered],
+  ])('"%s" moves no money and sends nothing on Cancel', async (way, setup) => {
+    setup();
+    await saveAndSign();
+    fireEvent.click(await screen.findByRole('button', { name: way }));
+    await tapInPopup('Cancel');
+    await waitFor(() => expect(screen.getByRole('button', { name: way }).disabled).toBe(false));
+    expect(hits('POST /admin/invoices/inv-1/charge-card')).toHaveLength(0);
+    expect(realSends(SEND)).toHaveLength(0);
+    expect(realSends(SEND_WITH_INVOICE)).toHaveLength(0);
+    expect(hits(CLOSE)).toHaveLength(0);
   });
 
   it('says so when the report already went out, and sends nothing new', async () => {
@@ -179,11 +204,12 @@ describe('a send without a clean answer', () => {
 
 describe('what the sign step says and offers', () => {
   it('a held report is never called delivered when only the close fails', async () => {
-    server.load = () => reply({ project: { report_payment_hold_available: true }, closeoutPreview: { billing: { reason: 'invoice_required' } } });
+    holdOffered();
     server.invoice = () => reply({ sent: true, report_held: true, channels: { email: { ok: true } }, invoice: { id: 'inv-1', invoice_number: 'INV-1001' } });
     server.close = failure('Temporary closeout failure');
     await saveAndSign();
     fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
+    await tapInPopup('Send invoice');
     expect(await screen.findByText(/^Invoice INV-1001 was sent\. The report is held until the invoice is paid\./)).toBeTruthy();
 
     server.close = () => reply({ project: { id: 'p-1', status: 'closed' } });
@@ -220,8 +246,7 @@ describe('what the sign step says and offers', () => {
     server.routing = { payer_billed: true, report_only: true, recipient: 'buyer@example.com', payer: 'ap@example.com' };
     await saveAndSign();
     fireEvent.click(await screen.findByRole('button', { name: 'Send invoice & report' }));
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
-    const question = confirm.mock.calls[0][0];
+    const question = (await popup()).textContent;
     expect(question).toContain('The invoice goes to ap@example.com, who pays for this service. The customer gets only the WDO report.');
     expect(question).not.toContain('The customer receives the invoice');
   });
@@ -234,28 +259,35 @@ describe('a report that is already saved', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit findings' }));
     expect(fee()).toBeTruthy();
     fireEvent.change(fee(), { target: { value: '200' } });
-    confirm.mockReturnValue(false);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(confirm).toHaveBeenCalledWith('Discard unsaved report edits?');
+    expect((await popup()).textContent).toContain('Discard unsaved report edits?');
+    await tapInPopup('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull());
     expect(onClose).not.toHaveBeenCalled();
 
     fireEvent.change(fee(), { target: { value: '175' } });
-    confirm.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('a new report with one type on offer opens on that type', async () => {
+    render(<CreateProjectModal defaultCustomerId="9" allowedProjectTypes={['pest_inspection']} onClose={() => {}} />);
+    expect(await screen.findByText(PROJECT_TYPES.pest_inspection.findingsFields[0].label)).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: /Project type/ })).toBeNull();
   });
 
   it('keeps its customer and its type', async () => {
     const props = { presentation: 'modal', allowedProjectTypes: ['wdo_inspection', 'pest_inspection'] };
     await openForm(props);
-    const other = () => screen.getByRole('button', { name: PROJECT_TYPES.pest_inspection.short || PROJECT_TYPES.pest_inspection.label });
-    expect(other().disabled).toBe(false);
+    const type = () => screen.getByRole('combobox', { name: /Project type/ });
+    expect(type().disabled).toBe(false);
+    expect([...type().options].map((option) => option.textContent)).toContain(PROJECT_TYPES.pest_inspection.label);
     expect(screen.getByRole('button', { name: 'Change' })).toBeTruthy();
     cleanup();
 
     await saveWithAPhotoThatFails(props);
-    expect(other().disabled).toBe(true);
+    expect(type().disabled).toBe(true);
     expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
   });
 });

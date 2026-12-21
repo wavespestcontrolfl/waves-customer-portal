@@ -15,7 +15,7 @@
  */
 import React, { useState, useCallback, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Activity, Bot, Cpu, LayoutGrid, MessageSquareDashed, MailCheck } from "lucide-react";
+import { Bot } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AgentOpsPage from "./AgentOpsPage";
 import AgentShadowDraftsPage from "./AgentShadowDraftsPage";
@@ -39,16 +39,16 @@ const TABS = {
   MODELS: "models",
 };
 const TAB_LIST = [
-  { key: TABS.OVERVIEW, label: "Overview", Icon: LayoutGrid },
+  { key: TABS.OVERVIEW, label: "Overview" },
   // Runs (URL key stays "activity" so links and the beacon suite keep
   // working) — GATE_AGENT_ACTIVITY; the tab renders a "not enabled" note
   // while the gate is off (the endpoint answers { available: false }).
-  { key: TABS.ACTIVITY, label: "Runs", Icon: Activity },
-  { key: TABS.DRAFTS, label: "Drafts", Icon: MailCheck },
-  { key: TABS.SHADOW, label: "Shadow", Icon: MessageSquareDashed },
+  { key: TABS.ACTIVITY, label: "Runs" },
+  { key: TABS.DRAFTS, label: "Drafts" },
+  { key: TABS.SHADOW, label: "Shadow" },
   // Models — which model every AI lane runs on today, and the Railway env
   // change that moves it (server/services/model-switchboard.js).
-  { key: TABS.MODELS, label: "Models", Icon: Cpu },
+  { key: TABS.MODELS, label: "Models" },
 ];
 // Visible everyday tabs on Agents: Overview and Runs (owner 2026-12-01), plus
 // Models (owner 2026-12-20). Drafts (inline in Messages; non-SMS alerts keep

@@ -182,6 +182,20 @@ async function taxSection(group, leaf) {
     );
 }
 describe("Finance workflow preservation", () => {
+  it("flags failed, canceled and reversed payouts but not paid or pending ones", async () => {
+    const statuses = ["failed", "canceled", "reversed", "paid", "pending", "in_transit"];
+    overrides.set("GET /api/admin/banking/payouts", () =>
+      response({ payouts: statuses.map((status) => ({ id: status, amount: 25, status })) }),
+    );
+    open(BankingPage);
+    const table = within(await screen.findByRole("table", { name: "Stripe payouts" }));
+    for (const status of ["failed", "canceled", "reversed"]) {
+      expect(await table.findByText(status)).toHaveClass("text-alert-fg");
+    }
+    for (const status of ["paid", "pending", "in transit"]) {
+      expect(table.getByText(status)).not.toHaveClass("text-alert-fg");
+    }
+  });
   it("keeps a single Standard Payout opener and returns focus to it when clicking does not focus it", async () => {
     open(BankingPage);
     const openers = await screen.findAllByRole("button", {
@@ -344,14 +358,18 @@ describe("Finance workflow preservation", () => {
     const control = await screen.findByRole("button", {
       name: /Example pest control/,
     });
-    confirm.mockReturnValueOnce(false);
     fireEvent.click(control);
-    expect(requests.filter((r) => r.key.startsWith("PUT"))).toHaveLength(0);
+    const question = await screen.findByRole("dialog");
+    expect(question).toHaveTextContent(/Example pest control.*EXEMPT/);
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(control).toBeEnabled());
+    expect(requests.filter((r) => r.key.startsWith("PUT"))).toHaveLength(0);
     const key = "PUT /api/admin/tax/service-taxability/service-example";
     overrides.set(key, () => response({ error: "Update unavailable" }, 503));
     fireEvent.click(control);
+    fireEvent.click(await screen.findByRole("button", { name: "Change tax status" }));
     await screen.findByRole("alert");
+    await waitFor(() => expect(control).toBeEnabled());
     expect(control).toHaveTextContent("Taxable");
     expect(requests.find((r) => r.key === key).body).toEqual({
       isTaxable: false,

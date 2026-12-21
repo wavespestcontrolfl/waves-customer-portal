@@ -40,15 +40,19 @@ const PROJECT_CREATION_KEPT_TYPES = new Set([]);
 // retired project form as a second, conflicting completion lane
 // (codex P1 r1 on the bed-bug untype).
 const UNTYPED_RETIRED_PROJECT_TYPES = new Set(['bed_bug']);
-// Compliance project types create ONLY from their scheduled visit (owner
-// ruling 2026-07-13: "we don't ever do a WDO or pre-treat without something
-// scheduled"). Creation-side only — completion stays on the project flow
-// (V1_EXCLUDED_PROJECT_TYPES / the special_project profiles are untouched).
-// POST /admin/projects enforces it with the same linked-profile bypass the
-// appointment-managed gate uses (the linked service's own project-backed
-// profile must point at this exact type); pickers hide these from ad-hoc
-// creation via the linkedCreationOnly flag on GET /admin/projects/types.
-const PROJECT_CREATION_LINKED_ONLY_TYPES = new Set(['wdo_inspection', 'pre_treatment_termite_certificate']);
+// Compliance project types — plus retired standalone one_time_pest_treatment
+// (owner ruling 2026-12-20: remove standalone "New report" on /admin/projects;
+// all reports start from a booked appointment) — create ONLY from their
+// scheduled visit. Owner ruling 2026-07-13 locked WDO + pre-treat first;
+// one_time_pest_treatment stayed unblocked only because two legacy placeholder
+// keys (general_appointment, waveguard_initial_setup) still resolve
+// project_required. Creation-side only — completion stays on the project flow,
+// and existing rows remain readable/editable/sendable.
+const PROJECT_CREATION_LINKED_ONLY_TYPES = new Set([
+  'wdo_inspection',
+  'pre_treatment_termite_certificate',
+  'one_time_pest_treatment',
+]);
 
 const DEFAULT_SERVICE_REPORT_PROFILE = {
   serviceKey: null,

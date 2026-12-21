@@ -727,8 +727,18 @@ async function createService(data, { audit } = {}) {
 // Writes a prepared update with its audit event. The UPDATE checks that the row is still the copy
 // this update was prepared from, for a write that landed in between: a row lock taken first can
 // deadlock with a capacity certification (see deactivateService).
-async function writeServiceUpdate(before, update, { references, audit }) {
+async function writeServiceUpdate(before, update, { audit }) {
   return db.transaction(async (trx) => {
+    let references = null;
+    if (update.is_archived === true && before.is_archived !== true) {
+      // The same locks in the same order as deactivateService, then what still uses the service.
+      await require('./scheduling/catalog-lock').lockCatalogForWrite(trx);
+      await trx('services').where({ id: before.id }).forUpdate().first();
+      references = await getServiceReferences(before, trx);
+      if (references?.blocking_total > 0) {
+        throw conflictError('Service is still referenced and cannot be archived', { references });
+      }
+    }
     const [row] = await trx('services').where({ id: before.id })
       .whereRaw("date_trunc('milliseconds', updated_at) = ?::timestamptz", [before.updated_at])
       .update(update).returning('*');
@@ -852,17 +862,9 @@ async function updateService(id, data, { audit } = {}) {
     && JSON.stringify(update[key] ?? null) !== JSON.stringify(before[key] ?? null));
   if (operationalChanged) assertOperationalConsistency({ ...before, ...update });
 
-  let archiveReferences = null;
-  if (update.is_archived === true && before.is_archived !== true) {
-    archiveReferences = await getServiceReferences(before);
-    if (archiveReferences?.blocking_total > 0) {
-      throw conflictError('Service is still referenced and cannot be archived', { references: archiveReferences });
-    }
-    update.is_active = false;
-  }
+  if (update.is_archived === true && before.is_archived !== true) update.is_active = false;
 
-  return writeServiceUpdate(before, update, { references: archiveReferences, audit })
-    .then(refreshAfterCatalogWrite);
+  return writeServiceUpdate(before, update, { audit }).then(refreshAfterCatalogWrite);
 }
 
 // A renamed/created catalog service should display under its new name

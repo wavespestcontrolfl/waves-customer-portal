@@ -112,6 +112,28 @@ describe('IssueWarrantyDialog', () => {
     expect(apiCalls()[0][1].body.values.warranty).not.toHaveProperty('consumer_notice_date');
   });
 
+  it('opens the scan in a tab made inside the tap, and closes that tab when the scan cannot be read', async () => {
+    const tab = { location: {}, opener: 'page', close: vi.fn() };
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab);
+    let finish;
+    adminFetch.mockImplementation(async (path) => {
+      if (isNoticeList(path)) return { ok: true, json: async () => ({ notices: [PAPER_NOTICE] }) };
+      return new Promise((resolve) => { finish = resolve; });
+    });
+    render(<IssueWarrantyDialog open onClose={() => {}} project={project} findings={findings} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'View' }));
+    expect(open).toHaveBeenCalledWith('', '_blank');
+    finish({ ok: true, json: async () => ({ url: 'https://files.example.invalid/scan.pdf' }) });
+    await waitFor(() => expect(tab.location.href).toBe('https://files.example.invalid/scan.pdf'));
+    expect(tab.opener).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'View' }));
+    finish({ ok: false, json: async () => ({ error: 'The scan is gone.' }) });
+    expect(await screen.findByText('The scan is gone.')).toBeInTheDocument();
+    expect(tab.close).toHaveBeenCalledTimes(1);
+    open.mockRestore();
+  });
+
   it('none on file: says the warranty needs one, keeps Preview off, uploads a scan and reloads the list', async () => {
     let notices = [];
     adminFetch.mockImplementation(async (path, init) => {
@@ -210,7 +232,7 @@ describe('IssueWarrantyAction', () => {
     pretreat_sent_snapshot: { findings: sentFindings, project_date: '2026-10-01' },
   });
   const certificate = sentAs(findings);
-  const action = (props) => <IssueWarrantyAction findings={findings} allowed blocked={false} buttonStyle={{}} {...props} />;
+  const action = (props) => <IssueWarrantyAction findings={findings} allowed blocked={false} {...props} />;
 
   it('shows for a sent certificate with a warranty plan (Bora-Care included), not for an addition, a bait job or without a customer', () => {
     const { rerender } = render(action({ project: certificate }));

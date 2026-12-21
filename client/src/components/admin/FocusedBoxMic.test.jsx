@@ -118,7 +118,12 @@ describe("FocusedBoxMic", () => {
     await mount(<><textarea aria-label="notes" /><button type="button">Other</button></>);
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
     await focusBox();
-    expect(await screen.findByRole("button", { name: MIC })).toBeInTheDocument();
+    const mic = await screen.findByRole("button", { name: MIC });
+    expect(mic).toBeInTheDocument();
+    expect(mic).toHaveClass("ui-mic");
+    expect(mic.style.getPropertyValue("--mic-size")).toBe("40px");
+    expect(mic).toHaveAttribute("aria-pressed", "false");
+    expect(mic.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
     await act(async () => { screen.getByLabelText("notes").blur(); });
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
   });

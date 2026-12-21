@@ -14,6 +14,8 @@ vi.mock("../../components/tech/WdoIntelligenceBar", () => ({ default: () => null
 vi.mock("../../components/tech/WdoSignaturePad", () => ({ default: () => null }));
 vi.mock("../../components/tech/ProjectFindingFieldInput", () => ({
   default: () => null,
+  ProjectFindingRow: () => null,
+  editedFindings: (_fields, f, key, val) => ({ ...f, [key]: val }),
   hasCatalogBackedProjectFields: () => false,
   normalizeApplicationRows: (v) => (Array.isArray(v) ? v : []),
 }));

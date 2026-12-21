@@ -358,19 +358,46 @@ describe("ServiceLibraryPage status sync", () => {
     expect(requests).toHaveLength(1);
     expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add Service" })).toBeDisabled();
+    expect(within(screen.getByRole("region", { name: "Services" })).getAllByRole("button")[0]).toBeDisabled();
   });
 
-  it("keeps the refusal when the latest copy could not be read", async () => {
+  it("locks the whole catalog while a service saves, so no other service can be picked", async () => {
+    stubCatalog(base);
+    await openService();
+    const requests = holdRequests();
+    const controls = () => [
+      screen.getByRole("searchbox"),
+      screen.getByRole("button", { name: /^All Services/ }),
+      within(screen.getByRole("region", { name: "Services" })).getAllByRole("button")[0],
+      screen.getByRole("button", { name: "Add Service" }),
+    ];
+    controls().forEach((control) => expect(control).toBeEnabled());
+    await typeNameAndSave("Renamed Service");
+    expect(requests).toHaveLength(1);
+    controls().forEach((control) => expect(control).toBeDisabled());
+
+    await requests[0].release();
+    await waitFor(() => expect(requests).toHaveLength(2));
+    await requests[1].release();
+    controls().forEach((control) => expect(control).toBeEnabled());
+    expect(rows[0].name).toBe("Renamed Service");
+  });
+
+  it.each([
+    ["could not be read", { ok: false, status: 503, json: async () => ({ error: "Down" }) }],
+    ["has lost the service", { ok: true, json: async () => ({ services: [], total: 0 }) }],
+  ])("keeps the refusal and the draft when the latest list %s", async (_case, answer) => {
     stubCatalog({ ...base, base_price: "45.00" });
     await openService();
     writeRow({ base_price: "55.00" });
     await typeNameAndSave("Renamed Service");
     const load = await screen.findByRole("button", { name: "Load the latest" });
     const catalogFetch = fetch;
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503, json: async () => ({ error: "Down" }) })));
+    vi.stubGlobal("fetch", vi.fn(async () => answer));
     fireEvent.click(load);
 
-    expect(await screen.findByText(/Service catalog unavailable: Down/)).toBeInTheDocument();
+    expect(await screen.findByText("The latest values did not load. Try again.")).toBeInTheDocument();
     expect(screen.queryByText("Latest values loaded")).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Renamed Service");
     expect(screen.queryByRole("button", { name: "Save Changes" })).not.toBeInTheDocument();

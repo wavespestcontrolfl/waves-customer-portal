@@ -1,0 +1,59 @@
+/* Body portals on the field screen can sit outside the office theme. */
+.ui-dialog.visit-sheet-page {
+  --sheet-border: var(--border-default, #d7e4ef);
+  --sheet-card: var(--surface-primary, white);
+  --sheet-accent: var(--waves-ocean, var(--status-blue, #065a8c));
+  --sheet-selected: var(--waves-ice, var(--status-blue-bg, #e3f5fd));
+  background: var(--surface-page, #f3f7fa);
+  color: var(--text-primary, #1b2c5b);
+  overscroll-behavior: contain;
+}
+.visit-sheet-page .visit-sheet-header {
+  min-height: calc(60px + env(safe-area-inset-top, 0px));
+  padding: calc(6px + env(safe-area-inset-top, 0px)) 12px 6px;
+  border-color: var(--sheet-border);
+  background: var(--sheet-card);
+  box-shadow: var(--waves-shadow-bar);
+}
+.visit-sheet-header > button[aria-label="Close"] { width: 48px; padding: 0; color: var(--sheet-accent); }
+.visit-sheet-muted { color: var(--text-secondary, #475569); }
+.visit-sheet-link { color: var(--sheet-accent); }
+.visit-sheet-panel {
+  background: var(--sheet-card);
+  border: 1px solid var(--sheet-border);
+  border-radius: 14px;
+  box-shadow: var(--waves-shadow-panel);
+}
+.visit-sheet-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  min-height: 48px;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: transparent;
+  color: inherit;
+  border: 0;
+}
+.visit-sheet-option + .visit-sheet-option { border-top: 1px solid var(--sheet-border); }
+.visit-sheet-option:first-child { border-radius: 13px 13px 0 0; }
+.visit-sheet-option:last-child { border-radius: 0 0 13px 13px; }
+.visit-sheet-option:only-child { border-radius: 13px; }
+.visit-sheet-option:hover:not(:disabled) { background: var(--surface-hover, #edf5fb); }
+.visit-sheet-option:is([aria-pressed="true"], [aria-checked="true"], :active:not(:disabled)) {
+  background: var(--sheet-selected);
+  box-shadow: inset 3px 0 var(--sheet-accent);
+}
+.visit-sheet-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  color: var(--sheet-accent);
+  background: var(--sheet-selected);
+}

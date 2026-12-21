@@ -245,7 +245,7 @@ const FIXTURES = {
     ebitda: 173,
     ebitdaMarginPct: 34.8,
     monthFraction: 0.033,
-    period: { from: "2026-07-01", to: "2026-07-01", label: "Month to date", elapsedDays: 1, daysInMonth: 31 },
+    period: { from: "2026-07-01", to: "2026-07-01", label: "This month", elapsedDays: 1, daysInMonth: 31 },
     uncostedRevenue: 0,
   },
   "/admin/dashboard/office-cost-per-stop": {

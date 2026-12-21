@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -346,6 +348,7 @@ function FeedWindowNote({ data, activeAgent, visibleCount }) {
 
 export default function AgentOpsPage({ embedded = false } = {}) {
   const [data, setData] = useState(null);
+  const { ask, dialog } = useAdminDialogs(data);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -381,7 +384,7 @@ export default function AgentOpsPage({ embedded = false } = {}) {
     };
   }, [load]);
 
-  useVisiblePageRefresh(() => load({ background: true }), { intervalMs: 30_000, enabled: !loading && !pendingAction });
+  useVisiblePageRefresh(() => load({ background: true }), { intervalMs: 30_000, enabled: ![loading, pendingAction, dialog].some(Boolean) });
 
   const tasks = useMemo(() => {
     const all = data?.tasks || [];
@@ -396,7 +399,7 @@ export default function AgentOpsPage({ embedded = false } = {}) {
     if (!action?.endpoint) return;
     const body = { ...(action.body || {}) };
     if (body.status === "dismissed") {
-      const note = window.prompt("Dismiss note (optional)", "");
+      const note = await ask("Dismiss this task?", { confirmLabel: "Dismiss", input: "Note (optional)", optional: true });
       if (note === null) return;
       if (note.trim()) body.note = note.trim();
     }
@@ -421,12 +424,13 @@ export default function AgentOpsPage({ embedded = false } = {}) {
     } finally {
       setPendingAction("");
     }
-  }, [load]);
+  }, [ask, load]);
 
   const error = actionError || readError;
 
   return (
     <div style={{ minHeight: "100%", background: D.bg, color: D.text }}>
+      {dialog}
       <style>{`
         .agent-ops-wrap { padding: 0 24px 32px; display: grid; gap: 16px; }
         .agent-ops-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
@@ -445,10 +449,7 @@ export default function AgentOpsPage({ embedded = false } = {}) {
       `}</style>
 
       {!embedded && (
-        <AdminCommandHeader
-          title="Agent ops"
-          icon={Bot}
-        />
+        <AdminCommandHeader title="Agent ops" icon={Bot} />
       )}
 
       <div className="agent-ops-wrap">

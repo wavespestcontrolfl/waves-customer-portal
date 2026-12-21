@@ -1,18 +1,22 @@
+// admin-ui-standard: v1
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { BookOpen, Calendar, ClipboardList, Mail, Plus } from "lucide-react";
+import { Calendar, ClipboardList, Pencil, Trash2 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { ActionFeedback, Badge, Button, SearchInput, useConfirmDialog } from "../../components/ui";
+import {
+  ActionFeedback, Badge, Button, Card, Checkbox, Dialog, DialogBody, DialogFooter, Field, Input, SearchInput, Textarea, UiSurface,
+  buttonStyles, cn, useConfirmDialog,
+} from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import {
   clearCachedProjectsList, getAdminReadCacheContext, readCachedProjectsList,
   readCachedProjectTypes, writeCachedProjectsList, writeCachedProjectTypes,
 } from "../../lib/projectsReadCache";
 import { isOverdueWdoDraft, reportDay, reportMatches, reportSearchTokens, wdoDraftOverdueAt } from "../../lib/reportSearch";
-import CreateProjectModal from "../../components/tech/CreateProjectModal";
 import { IssueWarrantyAction } from "../../components/admin/IssueWarrantyDialog";
 import WdoIntelligenceBar from "../../components/tech/WdoIntelligenceBar";
 import WdoSignaturePad from "../../components/tech/WdoSignaturePad";
+import { useAdminPortalShellClass } from "../../components/tech/fieldPortal";
 import SentAnotherWayAction from "../../components/admin/SentAnotherWayAction";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
@@ -34,7 +38,8 @@ import {
   resolveFeeValuesForScrub,
   wdoSectionTwoIssueClient,
 } from "../../lib/wdoReportFields";
-import ProjectFindingFieldInput, {
+import {
+  ProjectFindingRow,
   editedFindings,
   hasCatalogBackedProjectFields,
   normalizeApplicationRows,
@@ -64,18 +69,6 @@ const {
  */
 
 
-const MONO = "'JetBrains Mono', monospace";
-
-// C1/C2 restyle: the detail pane's chrome constants now carry the V2 zinc
-// ramp (whites/greys/black — owner direction). Names kept so the ~200
-// consumer sites need no churn; the embedded CustomerProjectReportPreview
-// deliberately does NOT read these — it mimics the customer-facing report.
-const ESTIMATE_BG = "var(--surface-primary, #FFFFFF)";
-const ESTIMATE_BORDER = "var(--border-default, #E4E4E7)";
-const ESTIMATE_INPUT_BORDER = "var(--border-strong, #D4D4D8)";
-const ESTIMATE_INPUT_BG = "var(--surface-page, #FFFFFF)";
-const ESTIMATE_TEXT = "var(--text-primary, #18181B)";
-const ESTIMATE_MUTED = "var(--text-secondary, #71717A)";
 
 // Status pills ride the shared Badge on the zinc ramp — sent is the "done"
 // state (strong), draft/closed stay neutral; alert-fg is reserved for
@@ -108,7 +101,6 @@ const CERTIFICATE_TYPE = "pre_treatment_termite_certificate";
 const OFFICIAL_TERMITE_DOCUMENT_TYPES = new Set([WDO_TYPE, CERTIFICATE_TYPE]);
 const UNSAVED_CAPTION_MESSAGE =
   "Save or cancel the photo caption you are editing first. The report and its PDF use saved captions only.";
-const ROBOTO_FONT = "'Roboto', Arial, sans-serif";
 const PROJECT_TYPES_WITH_PREP_GUIDES = new Set([
   "termite_inspection",
   "termite_treatment",
@@ -954,7 +946,6 @@ function CustomerProjectReportPreview({
   recommendations,
   upcomingAppointment,
   photos,
-  sentLink,
 }) {
   const typeLabel = typeCfg?.label || TYPE_LABELS[project.project_type] || "Inspection";
   const previewApplicatorLine = applicatorIdLine(project.applicator_name || project.tech_name, project.applicator_fdacs_id);
@@ -1089,24 +1080,6 @@ function CustomerProjectReportPreview({
       </div>
 
       <div style={{ padding: 14 }}>
-        {sentLink && (
-          <a
-            href={sentLink}
-            target="_blank"
-            rel="noreferrer"
-            style={{
-              display: "inline-flex",
-              marginBottom: 12,
-              color: "#065A8C",
-              fontSize: 12,
-              fontWeight: 700,
-              textDecoration: "none",
-            }}
-          >
-            Open live customer report
-          </a>
-        )}
-
         {stickerCertificate && (
           <StickerCertificatePreview project={project} findings={findings} projectDate={projectDate} />
         )}
@@ -1306,17 +1279,18 @@ const DISCARD_REPORT = "Discard unsaved report edits?";
 
 export default function ProjectsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialProjectId = searchParams.get("projectId");
+  // The open report lives only in the address. A deep link opens its report even when the list does not
+  // hold it (ProjectDetail loads it and shows its own error), and a list reload cannot reopen an earlier
+  // report while an address update is still on its way.
+  const selectedId = searchParams.get("projectId");
   // null until the first answer.
   const [projects, setProjects] = useState(readCachedProjectsList);
   const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState(null);
   // ProjectDetail's onDirtyChange: the open report holds unsaved field or
   // photo caption edits.
   const [editorDirty, setEditorDirty] = useState(false);
   const [typesRegistry, setTypesRegistry] = useState(() => readCachedProjectTypes());
   const [typesFailed, setTypesFailed] = useState(false);
-  const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [confirmAsk, confirmDialog] = useConfirmDialog();
   const loadSeqRef = useRef(0);
@@ -1348,19 +1322,6 @@ export default function ProjectsPage() {
     loadProjects();
   }, [loadProjects]);
 
-  // A deep link opens its report by id even when the list does not hold it: ProjectDetail loads the report
-  // itself and shows its own error when the id is missing or not reachable.
-  useEffect(() => {
-    if (!initialProjectId) {
-      setSelectedId(null);
-      return;
-    }
-    const match = (projects || []).find(
-      (project) => String(project.id) === String(initialProjectId),
-    );
-    setSelectedId(match?.id ?? initialProjectId);
-  }, [initialProjectId, projects]);
-
   const mayLeaveReport = useCallback(
     async () => !editorDirty || confirmAsk(DISCARD_REPORT, { confirmLabel: "Discard edits" }),
     [confirmAsk, editorDirty],
@@ -1373,7 +1334,6 @@ export default function ProjectsPage() {
       const next = new URLSearchParams(searchParams);
       next.set("projectId", String(projectId));
       setSearchParams(next);
-      setSelectedId(projectId);
     },
     [mayLeaveReport, searchParams, selectedId, setSearchParams],
   );
@@ -1383,7 +1343,6 @@ export default function ProjectsPage() {
     const next = new URLSearchParams(searchParams);
     next.delete("projectId");
     setSearchParams(next, { replace: true });
-    setSelectedId(null);
   }, [mayLeaveReport, searchParams, setSearchParams]);
 
   // While the open report holds unsaved edits, every way off it asks first. A link or history entry
@@ -1408,24 +1367,13 @@ export default function ProjectsPage() {
     loadTypes();
   }, [loadTypes]);
 
-  // WDO and pre-treat certificates start from their scheduled visit, never here (owner ruling
-  // 2026-07-13), so nothing is offered until the registry says which types those are.
-  const startableTypes = Object.keys(TYPE_LABELS).filter(
-    (key) => typesRegistry?.[key] && !typesRegistry[key].appointmentManaged && !typesRegistry[key].linkedCreationOnly,
-  );
   const showDirectory = !(isMobile && selectedId);
 
   return (
-    <div className="max-w-[1300px] mx-auto text-ink-primary">
+    <div className="max-w-[1300px] mx-auto text-ink-primary [--report-bar-top:-24px] max-md:[--report-bar-top:-16px]">
       {showDirectory && <AdminCommandHeader
-        title="Reports"
+        title="State Forms"
         icon={ClipboardList}
-        action={isAdmin ? {
-          label: "New report",
-          icon: Plus,
-          className: "!text-14",
-          onClick: () => setCreating(true),
-        } : undefined}
       />}
       {showDirectory && <SearchInput density="touch" className="mb-3" value={query} onChange={(e) => setQuery(e.target.value)} />}
       {typesFailed && !typesRegistry && (
@@ -1473,20 +1421,6 @@ export default function ProjectsPage() {
           />
         )}
       </div>
-      {creating && (
-        <CreateProjectModal
-          theme="light"
-          allowAiDraft
-          defaultProjectType={startableTypes.length === 1 ? startableTypes[0] : ""}
-          allowedProjectTypes={startableTypes}
-          onClose={() => setCreating(false)}
-          onCreated={(p) => {
-            setCreating(false);
-            loadProjects();
-            if (p?.id) selectProject(p.id);
-          }}
-        />
-      )}
       {confirmDialog}
     </div>
   );
@@ -1593,20 +1527,9 @@ function ProjectRow({ project, display, active, onSelect }) {
 // in an overlay so project-backed visits (WDO, pre-treat cert) open their
 // report in place from the schedule — the pest-completion interaction
 // (owner ask 2026-07-13). Self-contained: fetches its own project by id.
-const DETAIL_CLOSE_STYLE = {
-  background: "transparent",
-  border: "none",
-  color: "#71717A",
-  fontSize: 22,
-  cursor: "pointer",
-  width: 44,
-  height: 44,
-  padding: 0,
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-  flexShrink: 0,
-};
+// The technician's overlay sits outside the admin shell, where these colours are unset in the light theme.
+const LINE = "border-solid border-[var(--border-default,theme(colors.zinc.200))]";
+const TINT = "bg-[var(--surface-hover,theme(colors.surface.hover))]";
 
 export function ProjectDetail({
   projectId,
@@ -1618,6 +1541,9 @@ export function ProjectDetail({
   onDirtyChange,
 }) {
   const [confirmAsk, confirmDialog] = useConfirmDialog();
+  const shellClass = useAdminPortalShellClass();
+  const [previewing, setPreviewing] = useState(false);
+  const photoInputRef = useRef(null);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1745,14 +1671,6 @@ export function ProjectDetail({
   const typeCfg =
     project && typesRegistry ? typesRegistry[project.project_type] : null;
   const closeoutPreview = data?.closeoutPreview || null;
-  const billingBlocksClose =
-    closeoutPreview?.billing?.required && !closeoutPreview?.billing?.resolved;
-  const followupBlocksClose = !!closeoutPreview?.followup?.unsupported;
-  const previewBlocksClose = closeoutPreview?.canClose === false;
-  const closeoutBlocksClose = billingBlocksClose || followupBlocksClose || previewBlocksClose;
-  const hasPrepGuide = project
-    ? PROJECT_TYPES_WITH_PREP_GUIDES.has(project.project_type)
-    : false;
   // WDO reports can't be sent until the licensee signature is captured.
   const wdoNeedsSignature =
     project?.project_type === WDO_TYPE && !project?.wdo_signature?.signed;
@@ -2322,38 +2240,33 @@ export function ProjectDetail({
 
   if (loading || !project) {
     return (
-      <div
-        style={{
-          background: ESTIMATE_BG,
-          border: `1px solid ${ESTIMATE_BORDER}`,
-          borderRadius: 6,
-          padding: 24,
-          color: ESTIMATE_MUTED,
-          display: "flex",
-          alignItems: "flex-start",
-          justifyContent: "space-between",
-          gap: 12,
-        }}
-      >
-        <span>{loading ? "Loading project…" : error || "Project unavailable."}</span>
-        {/* A deep link to a missing report hides the list on a phone, so
-            this state keeps the header's way back to the list. */}
-        <button type="button" onClick={onClose} style={DETAIL_CLOSE_STYLE} aria-label="Close">
-          ×
-        </button>
-      </div>
+      <UiSurface className={shellClass}>
+        <Card className="flex items-center justify-between gap-3 p-4 text-14 text-ink-secondary">
+          <span>{loading ? "Loading report…" : error || "Report unavailable."}</span>
+          {/* A deep link to a missing report hides the list on a phone, so
+              this state keeps the header's way back to the list. */}
+          <Button variant="ghost" onClick={onClose}>Close</Button>
+        </Card>
+      </UiSurface>
     );
   }
 
-  const status = STATUS_STYLES[project.status] || STATUS_STYLES.draft;
+  const status = reportStatus(project);
+  const facts = [
+    typeCfg?.label || project.project_type, fmtDate(project.project_date || project.created_at), project.tech_name,
+    project.sent_at && `Sent ${fmtDate(project.sent_at)}`,
+  ].filter(Boolean);
   const idPrefix = `project-${projectId}`;
   const isOfficialTermiteDocument = OFFICIAL_TERMITE_DOCUMENT_TYPES.has(project.project_type);
   // No AI text on the two state documents (AGENTS.md).
   const aiWriteOffered = canAdminActions && !isOfficialTermiteDocument;
-  const sendOffered = canAdminActions && (project.status !== "closed" || project.report_hold_status === "held");
+  const sends = canAdminActions ? sendActions(project) : [];
+  const sendHandlers = { hold: () => handleSendWithInvoice({ holdReport: true }), invoice: () => handleSendWithInvoice(), report: handleSend };
   const blockedReason = dictationPending
     ? "Finish dictating first. The words are still being typed in."
-    : sendOffered && wdoSendBlocked ? wdoSendBlockedReason : "";
+    : sends.length > 0 && wdoSendBlocked ? wdoSendBlockedReason : "";
+  const closeOffered = canAdminActions && project.status !== "closed";
+  const closeBlocked = closeOffered ? closeBlockedReason(data.closeoutPreview) : "";
   const fieldInputId = (key) => `${idPrefix}-finding-${key}`;
   const readiness = evaluateProjectReadiness({
     project: { ...project, title: editTitle },
@@ -2364,253 +2277,53 @@ export function ProjectDetail({
   });
 
   return (
-    <div
-      data-official-document-editor={isOfficialTermiteDocument ? project.project_type : undefined}
-      style={{
-        background: ESTIMATE_BG,
-        border: `1px solid ${ESTIMATE_BORDER}`,
-        borderRadius: 6,
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        boxShadow: "0 10px 30px rgba(27, 44, 91, 0.08)",
-        fontFamily: isOfficialTermiteDocument ? ROBOTO_FONT : undefined,
-      }}
-    >
-      {isOfficialTermiteDocument && (
-        <style>{`[data-official-document-editor] *, [data-official-document-editor] input, [data-official-document-editor] select, [data-official-document-editor] textarea, [data-official-document-editor] button { font-family: ${ROBOTO_FONT} !important; }`}</style>
-      )}
-      {/* Header */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "flex-start",
-          justifyContent: "space-between",
-          padding: "20px 24px",
-          borderBottom: `1px solid ${ESTIMATE_BORDER}`,
-          background: ESTIMATE_BG,
-        }}
-      >
-        {" "}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          {" "}
-          <div
-            style={{
-              fontSize: 12,
-              color: ESTIMATE_MUTED,
-              textTransform: "uppercase",
-              letterSpacing: "0.12em",
-              fontWeight: 500,
-            }}
-          >
-            {typeCfg?.label || project.project_type} · {project.customer_name}
-          </div>{" "}
-          <div
-            style={{
-              fontSize: 24,
-              fontWeight: 500,
-              letterSpacing: "-0.01em",
-              color: ESTIMATE_TEXT,
-              marginTop: 4,
-              lineHeight: 1.15,
-              overflowWrap: "anywhere",
-            }}
-          >
-            {project.title || typeCfg?.label || "Project"}
-          </div>{" "}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              marginTop: 6,
-              flexWrap: "wrap",
-            }}
-          >
-            {" "}
-            <Badge tone={status.tone}>{status.label}</Badge>{" "}
-            <span style={{ fontSize: 11, color: "#71717A" }}>
-              Inspection {fmtDate(project.project_date || project.created_at)}{" "}
-              by {project.tech_name || "—"}
-            </span>
-            {project.sent_at && (
-              <span style={{ fontSize: 11, color: "#71717A" }}>
-                · Sent {fmtDate(project.sent_at)}
-              </span>
-            )}
-          </div>{" "}
-        </div>{" "}
-        <button
-          type="button"
-          onClick={onClose}
-          style={DETAIL_CLOSE_STYLE}
-          aria-label="Close"
-        >
-          ×
-        </button>{" "}
+    // Today's overlay already clears the phone's status bar, so the bar below starts at its edge there.
+    <UiSurface density={canAdminActions ? "comfortable" : "touch"} className={shellClass || "[--report-bar-top:0px]"}>
+      <Card className="text-14 text-ink-primary">
+      {/* Stays in view on a long report, so an answer shows wherever the person is working. */}
+      <div className={cn("sticky top-[var(--report-bar-top,env(safe-area-inset-top,0px))] z-10 rounded-t-[14px] border-0 border-b bg-[var(--surface-primary,theme(colors.surface.card))] px-4 py-2", LINE)}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="m-0 min-w-0 text-18 font-semibold [overflow-wrap:anywhere]">{project.customer_name || "Customer"}</h2>
+          <div className="flex shrink-0 gap-2">
+            <Button onClick={saveEdits} disabled={actionsBlocked || !dirty} aria-label={saving ? "Saving…" : "Save changes"}>{saving ? "Saving…" : "Save"}</Button>
+            <Button variant="ghost" onClick={onClose}>Close</Button>
+          </div>
+        </div>
+        <div className="max-h-[40vh] overflow-y-auto">
+          {error && <ActionFeedback error className="pb-2">{error}</ActionFeedback>}
+          {notice && <ActionFeedback className="pb-2">{notice}</ActionFeedback>}
+        </div>
       </div>
-      {/* Body */}
-      <div
-        style={{
-          padding: 24,
-          display: "flex",
-          flexDirection: "column",
-          gap: 18,
-        }}
-      >
-        {error && <Alert tone="error">{error}</Alert>}
-        {notice && <Alert tone="success">{notice}</Alert>}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 p-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-secondary">
+          <Badge tone={status.tone}>{status.label}</Badge>
+          {facts.map((fact) => <span key={fact}>{fact}</span>)}
+        </div>
         <ReportHoldBanner project={project} />
         {delivery && (
           <DeliveryPanel channels={delivery} status={project.delivery_status} />
         )}
-        {sentLink && (
-          <div
-            style={{
-              padding: "10px 12px",
-              background: "var(--surface-hover)",
-              border: "1px solid var(--border-default)",
-              borderRadius: 6,
-              fontSize: 12,
-              color: "var(--text-primary)",
-            }}
-          >
-            {" "}
-            <div style={{ fontWeight: 500, marginBottom: 4 }}>
-              Customer-facing report
-            </div>{" "}
-            <div
-              style={{ fontFamily: MONO, fontSize: 11, wordBreak: "break-all" }}
-            >
-              {" "}
-              <a
-                href={sentLink}
-                target="_blank"
-                rel="noreferrer"
-                style={{ color: "var(--text-primary)" }}
-              >
-                {sentLink}
-              </a>{" "}
-            </div>{" "}
-          </div>
-        )}
-        <CustomerProjectReportPreview
-          project={project}
-          projectId={projectId}
-          typeCfg={typeCfg}
-          title={editTitle}
-          projectDate={editProjectDate}
-          findings={editFindings}
-          recommendations={editRecs}
-          upcomingAppointment={data.upcomingAppointment || null}
-          photos={data.photos || []}
-          sentLink={sentLink}
-        />
-        {project.project_type === WDO_TYPE && (
-          <div
-            style={{
-              padding: "10px 12px",
-              background: "var(--surface-hover)",
-              border: "1px solid var(--border-default)",
-              borderRadius: 8,
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              gap: 12,
-            }}
-          >
-            {" "}
-            <div>
-              <div style={{ fontSize: 12, fontWeight: 500, color: "var(--text-primary)" }}>
-                FDACS-13645 WDO form
-              </div>
-              <div style={{ fontSize: 11, color: "var(--text-secondary)", marginTop: 2 }}>
-                Preview the filled report exactly as it will be filed.
-              </div>
-              <a
-                href="/forms/fdacs-13645-wdo-inspection-report.pdf"
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  fontSize: 11,
-                  color: "var(--text-secondary)",
-                  textDecoration: "underline",
-                  marginTop: 4,
-                  display: "inline-block",
-                }}
-              >
-                Open blank template
-              </a>
-            </div>{" "}
-            {/* GET /:id/fdacs-pdf is tech-or-admin scoped via requireProjectAccess,
-                so field inspectors and office admins can both preview the exact
-                filled FDACS-13645 PDF before signing or sending. */}
-            <button
-              type="button"
-              onClick={viewFilledFdacsPdf}
-              style={{
-                flexShrink: 0,
-                padding: "7px 10px",
-                borderRadius: 6,
-                fontSize: 11,
-                fontWeight: 500,
-                color: "var(--text-primary)",
-                cursor: "pointer",
-                background: "var(--surface-primary)",
-                border: "1px solid var(--border-strong)",
-              }}
-            >
-              View filled form
-            </button>{" "}
-          </div>
-        )}
         <ReadinessPanel readiness={readiness} />
-        {/* Title */}
-        <div>
-          {" "}
-          <Label htmlFor={`${idPrefix}-title`}>Report title</Label>{" "}
-          <input
-            id={`${idPrefix}-title`}
+        <Field id={`${idPrefix}-title`} label="Report title">
+          <Input
+            density="touch"
             name="title"
-            type="text"
             value={editTitle}
-            onChange={(e) => {
-              setEditTitle(e.target.value);
-              markDirty();
-            }}
+            onChange={(e) => { setEditTitle(e.target.value); markDirty(); }}
             placeholder={typeCfg?.label || "Project"}
-            style={inputStyle}
-          />{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Label htmlFor={`${idPrefix}-project-date`}>
-            {project.project_type === CERTIFICATE_TYPE
-              ? "Date of treatment"
-              : "Inspection / project date"}
-          </Label>{" "}
-          <input
-            id={`${idPrefix}-project-date`}
+          />
+        </Field>
+        <Field id={`${idPrefix}-project-date`} label={project.project_type === CERTIFICATE_TYPE ? "Date of treatment" : "Inspection / project date"}>
+          <Input
+            density="touch"
             name="project_date"
             type="date"
+            // Without the native look an iPhone date box keeps the width of the other fields.
+            className="max-w-full appearance-none"
             value={editProjectDate}
-            onChange={(e) => {
-              setEditProjectDate(e.target.value);
-              markDirty();
-            }}
-            // iOS WebKit gives date inputs an intrinsic shadow-DOM width that
-            // can exceed width:100% — clamp it and drop the native appearance
-            // so the field tracks the container like the sibling text inputs
-            // (same fix as CreateProjectModal, #2806).
-            style={{
-              ...inputStyle,
-              WebkitAppearance: "none",
-              appearance: "none",
-              minWidth: 0,
-              maxWidth: "100%",
-            }}
-          />{" "}
-        </div>
+            onChange={(e) => { setEditProjectDate(e.target.value); markDirty(); }}
+          />
+        </Field>
         {project.project_type === WDO_TYPE && (
           <WdoIntelligenceBar
             projectId={projectId}
@@ -2626,275 +2339,74 @@ export function ProjectDetail({
             initialHistory={project.wdo_history || null}
             onEvidencePhotoSelected={handleEvidencePhotoSelected}
             disabled={saving || aiWriting}
-            palette={{
-              card: "#FFFFFF",
-              bg: "#F4F4F5",
-              border: "#E4E4E7",
-              heading: "#09090B",
-              text: "#27272A",
-              muted: "#71717A",
-              accent: "#18181B",
-              accentText: "#fff",
-              red: "#991B1B",
-            }}
           />
         )}
         {/* Type-specific findings */}
         {(typeCfg?.findingsFields || [])
           .filter((field) => isWdoFieldVisible(project.project_type, field.key, editFindings))
           .map((field, fieldIndex, visibleFields) => (
-          <div key={field.key}>
-            {/* Sectioned schemas (WDO, pre-treat cert): header above the
-                first field of each section — same scan-in-groups pattern as
-                the typed CompletionPanel and CreateProjectModal. */}
-            {field.section &&
-              field.section !== visibleFields[fieldIndex - 1]?.section && (
-                <div
-                  style={{
-                    fontSize: 12,
-                    fontWeight: 500,
-                    letterSpacing: "0.06em",
-                    textTransform: "uppercase",
-                    color: ESTIMATE_TEXT,
-                    margin: "20px 0 10px",
-                    paddingBottom: 6,
-                    borderBottom: `1px solid ${ESTIMATE_BORDER}`,
-                  }}
-                >
-                  {field.section}
-                </div>
-              )}
-            {" "}
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 8,
-                marginBottom: 6,
-              }}
-            >
-              {field.label !== field.section && (
-                <Label
-                  htmlFor={fieldInputId(field.key)}
-                  style={{ marginBottom: 0 }}
-                >
-                  {field.label}
-                </Label>
-              )}
-              {project.project_type === WDO_TYPE &&
-                field.key === "property_address" &&
-                formatProjectCustomerAddress(project) && (
-                  <button
-                    type="button"
-                    onClick={fillWdoAddressFromCustomer}
-                    style={{
-                      background: "transparent",
-                      border: "none",
-                      color: ESTIMATE_TEXT,
-                      fontSize: 11,
-                      fontWeight: 500,
-                      cursor: "pointer",
-                      padding: 0,
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    Fill from customer
-                  </button>
-                )}
-            </div>
-            <ProjectFindingFieldInput
-              dictationContext={{ customerId: project.customer_id }}
+            <ProjectFindingRow
+              key={field.key}
               field={field}
+              previous={visibleFields[fieldIndex - 1]}
               id={fieldInputId(field.key)}
-              name={`findings.${field.key}`}
+              action={project.project_type === WDO_TYPE && field.key === "property_address" && formatProjectCustomerAddress(project) && (
+                <Button className="shrink-0" onClick={fillWdoAddressFromCustomer}>Fill from customer</Button>
+              )}
+              dictationContext={{ customerId: project.customer_id }}
               value={editFindings[field.key] || ""}
               onChange={(value) => {
                 setEditFindings((f) => editedFindings(typeCfg.findingsFields, f, field.key, value));
                 markDirty();
               }}
-              inputStyle={inputStyle}
               products={productCatalog}
               onProductSelect={handleProductSelect}
             />
-          </div>
-        ))}
-        {/* Recommendations */}
-        <div>
-          {" "}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 6,
-            }}
-          >
-            {" "}
-            <Label
-              htmlFor={`${idPrefix}-recommendations`}
-              style={{ margin: 0 }}
-            >
-              Recommendations / notes
-            </Label>
+          ))}
+        <div className="grid gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="ui-label" htmlFor={`${idPrefix}-recommendations`}>Recommendations / notes</label>
             {aiWriteOffered && (
-              <button
-                type="button"
-                onClick={handleAiWrite}
-                disabled={actionsBlocked}
-                style={{
-                  padding: "4px 10px",
-                  minHeight: 44,
-                  borderRadius: 6,
-                  fontSize: 11,
-                  fontWeight: 500,
-                  background: aiWriting ? "#71717A" : "#FFFFFF",
-                  color: "#09090B",
-                  border: `1px solid #D4D4D8`,
-                  cursor: actionsBlocked ? "default" : "pointer",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                {" "}
-                <span aria-hidden="true"></span>
-                {aiWriting ? "Drafting…" : "Write with AI"}
-              </button>
+              <Button className="shrink-0" onClick={handleAiWrite} disabled={actionsBlocked}>{aiWriting ? "Drafting…" : "Write with AI"}</Button>
             )}
           </div>
           {aiWriteOffered && (
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 10,
-                margin: "0 0 8px",
-                fontSize: 11,
-                color: "#71717A",
-              }}
-            >
-              {" "}
-              <label
-                style={{ display: "inline-flex", alignItems: "center", gap: 5, minHeight: 44 }}
-              >
-                {" "}
-                <input
-                  id={`${idPrefix}-ai-comms`}
-                  name="ai_include_communications"
-                  type="checkbox"
-                  checked={aiUseComms}
-                  onChange={(e) => setAiUseComms(e.target.checked)}
-                />
-                Include recent calls/texts/emails
-              </label>{" "}
-              <label
-                style={{ display: "inline-flex", alignItems: "center", gap: 5, minHeight: 44 }}
-              >
-                {" "}
-                <input
-                  id={`${idPrefix}-ai-photos`}
-                  name="ai_include_photos"
-                  type="checkbox"
-                  checked={aiUsePhotos}
-                  onChange={(e) => setAiUsePhotos(e.target.checked)}
-                />
-                Include photos
-              </label>{" "}
+            <div className="flex flex-wrap gap-x-4">
+              <Checkbox id={`${idPrefix}-ai-comms`} label="Include recent calls/texts/emails" checked={aiUseComms} onChange={(e) => setAiUseComms(e.target.checked)} />
+              <Checkbox id={`${idPrefix}-ai-photos`} label="Include photos" checked={aiUsePhotos} onChange={(e) => setAiUsePhotos(e.target.checked)} />
             </div>
           )}
-          <textarea
+          <Textarea
             id={`${idPrefix}-recommendations`}
             name="recommendations"
-            value={editRecs}
-            onChange={(e) => {
-              setEditRecs(e.target.value);
-              markDirty();
-            }}
             rows={8}
-            style={{
-              ...inputStyle,
-              resize: "vertical",
-              minHeight: 160,
-              fontFamily: "'Roboto', Arial, sans-serif",
-            }}
-          />{" "}
-          <div
-            style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}
-          >
+            value={editRecs}
+            onChange={(e) => { setEditRecs(e.target.value); markDirty(); }}
+          />
+          <ActionRow>
             {TECHNICAL_SNIPPETS.map((snippet) => (
-              <button
-                key={snippet.label}
-                type="button"
-                onClick={() => appendTechnicalSnippet(snippet.text)}
-                style={{
-                  padding: "5px 8px",
-                  minHeight: 44,
-                  borderRadius: 6,
-                  border: "1px solid var(--border-strong)",
-                  background: "var(--surface-primary)",
-                  color: "var(--text-primary)",
-                  fontSize: 11,
-                  fontWeight: 500,
-                  cursor: "pointer",
-                }}
-              >
-                {snippet.label}
-              </button>
+              <Button key={snippet.label} onClick={() => appendTechnicalSnippet(snippet.text)}>{snippet.label}</Button>
             ))}
-          </div>{" "}
+          </ActionRow>
         </div>
-        {/* Photos */}
-        <div>
-          {" "}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 8,
-            }}
-          >
-            {" "}
-            <Label style={{ margin: 0 }}>
-              Photos (optional) ({data.photos?.length || 0})
-            </Label>{" "}
-            <label
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                padding: "6px 12px",
-                borderRadius: 6,
-                fontSize: 12,
-                fontWeight: 500,
-                background: "#18181B",
-                color: "#fff",
-                cursor: actionsBlocked ? "default" : "pointer",
-                opacity: actionsBlocked ? 0.5 : 1,
-              }}
-            >
-              + Upload
-              <input
-                id={`${idPrefix}-photos`}
-                name="project_photos"
-                type="file"
-                accept="image/*"
-                multiple
-                disabled={actionsBlocked}
-                onChange={handlePhotoUpload}
-                style={{ display: "none" }}
-              />{" "}
-            </label>{" "}
+        <div className="grid gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="m-0 text-16 font-semibold">Photos ({data.photos?.length || 0})</h3>
+            <Button onClick={() => photoInputRef.current?.click()} disabled={actionsBlocked}>+ Upload</Button>
+            <input
+              ref={photoInputRef}
+              id={`${idPrefix}-photos`}
+              name="project_photos"
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+              disabled={actionsBlocked}
+              onChange={handlePhotoUpload}
+            />
           </div>
           {data.photos?.length > 0 ? (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(120px, 1fr))",
-                gap: 8,
-              }}
-            >
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               {data.photos.map((ph) => (
                 <PhotoThumb
                   key={ph.id}
@@ -2907,119 +2419,22 @@ export function ProjectDetail({
               ))}
             </div>
           ) : (
-            <div
-              style={{
-                padding: "20px 0",
-                fontSize: 12,
-                color: "#71717A",
-                textAlign: "center",
-              }}
-            >
-              No photos yet.
-            </div>
+            <p className="m-0 text-ink-secondary">No photos yet.</p>
           )}
-        </div>{" "}
-        {canAdminActions && closeoutPreview && project.status !== "closed" && (
-          <div
-            style={{
-              border: `1px solid ${closeoutBlocksClose ? "#FCA5A5" : "#E4E4E7"}`,
-              background: closeoutBlocksClose ? "#FEF2F2" : "#FAFAFA",
-              borderRadius: 8,
-              padding: 12,
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                color: "#09090B",
-                fontSize: 13,
-                fontWeight: 700,
-                marginBottom: 8,
-              }}
-            >
-              <ClipboardList size={15} />
-              Closeout
-            </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-                gap: 8,
-                fontSize: 12,
-              }}
-            >
-              <div>
-                <div style={{ color: "#71717A", fontSize: 11, fontWeight: 500 }}>
-                  Service
-                </div>
-                <div style={{ color: "#09090B", fontWeight: 500 }}>
-                  {closeoutPreview.serviceCompletion?.willCompleteService
-                    ? `Complete ${closeoutPreview.serviceCompletion.serviceType || "linked service"}`
-                    : closeoutPreview.serviceCompletion?.linked
-                      ? "No service completion"
-                      : "Project only"}
-                </div>
-              </div>
-              <div>
-                <div style={{ color: "#71717A", fontSize: 11, fontWeight: 500 }}>
-                  Billing
-                </div>
-                <div
-                  style={{
-                    color: billingBlocksClose ? "#991B1B" : "#09090B",
-                    fontWeight: 500,
-                  }}
-                >
-                  {closeoutBillingLabel(closeoutPreview.billing)}
-                </div>
-              </div>
-              <div>
-                <div style={{ color: "#71717A", fontSize: 11, fontWeight: 500 }}>
-                  Follow-up
-                </div>
-                <div style={{ color: followupBlocksClose ? "#991B1B" : "#09090B", fontWeight: 500 }}>
-                  {closeoutFollowupLabel(closeoutPreview.followup)}
-                </div>
-              </div>
-              <div>
-                <div style={{ color: "#71717A", fontSize: 11, fontWeight: 500 }}>
-                  Report
-                </div>
-                <div style={{ color: "#09090B", fontWeight: 500 }}>
-                  {closeoutPreview.portal?.attached ? "Portal attached" : "Token-only"}
-                </div>
-              </div>
-            </div>
-            {billingBlocksClose && (
-              <div style={{ marginTop: 8, color: "#991B1B", fontSize: 12, fontWeight: 700 }}>
-                Use the completion action to charge an authorized card on file, or send the invoice together with the customer&apos;s {project.project_type === CERTIFICATE_TYPE ? "certificate" : "report"}.
-              </div>
-            )}
-            {followupBlocksClose && (
-              <div style={{ marginTop: 8, color: "#991B1B", fontSize: 12, fontWeight: 700 }}>
-                Auto-schedule follow-up is not wired yet. Use alert follow-up or schedule the return manually before closing.
-              </div>
-            )}
-            {previewBlocksClose && !billingBlocksClose && !followupBlocksClose && (
-              <div style={{ marginTop: 8, color: "#991B1B", fontSize: 12, fontWeight: 700 }}>
-                This project cannot close from the linked service’s current state.
-              </div>
-            )}
-          </div>
-        )}
-        <ProjectHistoryPanel
-          activity={data.activity}
-          onRetry={() => load({ preserveEdits: true, background: true })}
-        />{" "}
-      </div>
-      {/* Signature capture is a FIELD action — the licensee signs at the
-          inspection, and POST /:id/wdo-signature is requireTechOrAdmin — so
-          it is deliberately NOT behind canAdminActions (Codex P2 on the
-          tech in-place embed). Send/PDF/close stay admin-gated. */}
-      {project.project_type === WDO_TYPE && project.status !== "closed" && (
-        <div style={{ padding: "0 16px" }}>
+        </div>
+        <ActionRow>
+          {/* GET /:id/fdacs-pdf is tech-or-admin scoped via requireProjectAccess, so field
+              inspectors and the office both check the exact filled FDACS-13645 before it is signed or sent. */}
+          {project.project_type === WDO_TYPE && (
+            <Button onClick={viewFilledFdacsPdf} disabled={actionsBlocked}>View filled form</Button>
+          )}
+          <Button onClick={() => setPreviewing(true)}>Preview report</Button>
+          {sentLink && (
+            <a href={sentLink} target="_blank" rel="noreferrer" className={buttonStyles({ density: "comfortable" })}>Open customer report</a>
+          )}
+        </ActionRow>
+        {/* The licensee signs at the inspection, so a technician signs here too (the server checks tech or admin). */}
+        {project.project_type === WDO_TYPE && project.status !== "closed" && (
           <WdoSignaturePad
             projectId={project.id}
             signature={project.wdo_signature}
@@ -3028,134 +2443,57 @@ export function ProjectDetail({
             waitReason={dirty || dirtyPhotoIds.size > 0 ? "Save your changes first. The signature covers the saved report." : ""}
             onChanged={() => load({ preserveEdits: true, background: true })}
           />
-        </div>
-      )}
-      {/* Footer actions */}
-      <div
-        style={{
-          padding: "12px 16px",
-          borderTop: `1px solid #E4E4E7`,
-          display: "flex",
-          gap: 10,
-          flexWrap: "wrap",
-          justifyContent: "flex-end",
-          alignItems: "center",
-        }}
-      >
-        {blockedReason && (
-          <p className="m-0 w-full text-14 text-alert-fg">{blockedReason}</p>
         )}
-        {canAdminActions && !isOfficialTermiteDocument && (
-          <button
-            type="button"
-            onClick={handleSendPortalInvite}
-            disabled={actionsBlocked}
-            style={{
-              ...btnSecondary,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              opacity: actionsBlocked ? 0.5 : 1,
-            }}
-          >
-            <Mail size={16} />
-            Portal invite
-          </button>
+        {blockedReason && <p className="m-0 text-alert-fg">{blockedReason}</p>}
+        {sends.length > 0 && (
+          <div className="grid grid-cols-2 gap-2 [&>:first-child:nth-last-child(odd)]:col-span-2">
+            {sends.map(([kind, label]) => (
+              <Button key={kind} className="!px-2" onClick={sendHandlers[kind]} disabled={actionsBlocked || wdoSendBlocked}>{label}</Button>
+            ))}
+          </div>
         )}
-        {canAdminActions && !isOfficialTermiteDocument && hasPrepGuide && (
-          <button
-            type="button"
-            onClick={handleSendPrepGuide}
-            disabled={actionsBlocked}
-            style={{
-              ...btnSecondary,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              opacity: actionsBlocked ? 0.5 : 1,
-            }}
-          >
-            <BookOpen size={16} />
-            Prep guide
-          </button>
+        {canAdminActions && <HoldUnavailableNote project={project} />}
+        {closeBlocked && <p className="m-0 text-alert-fg">{closeBlocked}</p>}
+        {canAdminActions && (
+          <ActionRow>
+            {closeOffered && <Button onClick={handleClose} disabled={actionsBlocked || Boolean(closeBlocked)}>Close project</Button>}
+            {project.project_type === WDO_TYPE && (
+              <SentAnotherWayAction key={project.id} project={project} onMarked={() => load({ preserveEdits: true, background: true })} />
+            )}
+            <IssueWarrantyAction project={project} findings={editFindings} allowed blocked={actionsBlocked} />
+            {!isOfficialTermiteDocument && <Button onClick={handleSendPortalInvite} disabled={actionsBlocked}>Portal invite</Button>}
+            {!isOfficialTermiteDocument && PROJECT_TYPES_WITH_PREP_GUIDES.has(project.project_type) && (
+              <Button onClick={handleSendPrepGuide} disabled={actionsBlocked}>Prep guide</Button>
+            )}
+          </ActionRow>
         )}
-        {canAdminActions && project.status !== "closed" && (
-          <button
-            type="button"
-            onClick={handleClose}
-            disabled={actionsBlocked || closeoutBlocksClose}
-            style={{ ...btnSecondary, opacity: actionsBlocked || closeoutBlocksClose ? 0.5 : 1 }}
-          >
-            {billingBlocksClose
-              ? "Send invoice first"
-              : followupBlocksClose
-                ? "Resolve follow-up first"
-                : previewBlocksClose
-                  ? "Cannot close"
-                : "Close project"}
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={saveEdits}
-          disabled={actionsBlocked || !dirty}
-          style={{ ...btnSecondary, opacity: actionsBlocked || !dirty ? 0.4 : 1 }}
-        >
-          {saving ? "Saving…" : "Save changes"}
-        </button>
-        {canAdminActions && project.status !== "closed" && (
-          <button
-            type="button"
-            onClick={handleSend}
-            disabled={actionsBlocked || wdoSendBlocked}
-            style={{ ...(project.status !== "sent" && project.report_payment_hold_available ? btnSecondary : btnPrimary), opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
-          >
-            {project.status === "sent" ? "Resend report" : "Send report"}
-          </button>
-        )}
-        <HeldReleaseButton canAdminActions={canAdminActions} project={project} actionsBlocked={actionsBlocked} wdoSendBlocked={wdoSendBlocked} onClick={handleSend} />
-        {canAdminActions &&
-          (project.project_type === WDO_TYPE ||
-            project.project_type === CERTIFICATE_TYPE ||
-            project.service_record_id) &&
-          project.status !== "closed" &&
-          // A held report goes out through Send report only (the server refuses a plain report + invoice send).
-          !["held", "releasing"].includes(project.report_hold_status) && (
-            <button
-              type="button"
-              onClick={() => handleSendWithInvoice()}
-              disabled={actionsBlocked || wdoSendBlocked}
-              style={{ ...(project.report_payment_hold_available ? btnSecondary : btnPrimary), opacity: actionsBlocked || wdoSendBlocked ? 0.5 : 1 }}
-            >
-              Send report + invoice
-            </button>
-          )}
-        <HoldInvoiceButton
-          canAdminActions={canAdminActions}
-          project={project}
-          actionsBlocked={actionsBlocked}
-          wdoSendBlocked={wdoSendBlocked}
-          onClick={() => handleSendWithInvoice({ holdReport: true })}
-        />
-        <HoldUnavailableNote canAdminActions={canAdminActions} project={project} />
-        {canAdminActions && project.project_type === WDO_TYPE && (
-          <SentAnotherWayAction
-            key={project.id}
+        <ProjectHistoryPanel activity={data.activity} onRetry={() => load({ preserveEdits: true, background: true })} />
+      </div>
+      </Card>
+      <Dialog open={previewing} size="lg" onClose={() => setPreviewing(false)} aria-label="Report preview">
+        <DialogBody className="!p-2">
+          <CustomerProjectReportPreview
             project={project}
-            onMarked={() => load({ preserveEdits: true, background: true })}
+            projectId={projectId}
+            typeCfg={typeCfg}
+            title={editTitle}
+            projectDate={editProjectDate}
+            findings={editFindings}
+            recommendations={editRecs}
+            upcomingAppointment={data.upcomingAppointment || null}
+            photos={data.photos || []}
           />
-        )}
-        <IssueWarrantyAction
-          project={project}
-          findings={editFindings}
-          allowed={canAdminActions}
-          blocked={actionsBlocked}
-          buttonStyle={btnSecondary}
-        />
-      </div>{" "}
+        </DialogBody>
+        <DialogFooter><Button variant="ghost" onClick={() => setPreviewing(false)}>Close</Button></DialogFooter>
+      </Dialog>
       {confirmDialog}
-    </div>
+    </UiSurface>
   );
+}
+
+// One action fills the row, two share it, more swipe sideways.
+function ActionRow({ children }) {
+  return <div className="u-scroll-strip flex gap-2 empty:hidden [&>*]:min-w-max [&>*]:flex-[1_0_0]">{children}</div>;
 }
 
 const PROJECT_ACTIVITY_LABELS = {
@@ -3207,81 +2545,23 @@ function fmtDateTime(value) {
 // activity is null when the history could not be read: that is not "no activity".
 function ProjectHistoryPanel({ activity, onRetry }) {
   return (
-    <div>
-      {" "}
-      <div
-        style={{
-          fontSize: 14,
-          fontWeight: 500,
-          color: ESTIMATE_TEXT,
-          marginBottom: 8,
-        }}
-      >
-        History
-      </div>
+    <div className="grid gap-2">
+      <h3 className="m-0 text-16 font-semibold">History</h3>
       {!activity && <ActionFeedback error onRetry={onRetry}>Could not load the history.</ActionFeedback>}
-      {activity?.length > 0 ? (
+      {activity?.length === 0 && <p className="m-0 text-ink-secondary">No activity recorded yet.</p>}
+      {activity?.map((item, idx) => (
         <div
-          style={{
-            border: `1px solid ${ESTIMATE_BORDER}`,
-            borderRadius: 8,
-            overflow: "hidden",
-          }}
+          key={item.id || `${item.action}-${item.created_at}-${idx}`}
+          className={cn("grid gap-1 border-0 border-t pt-2 text-ink-secondary", LINE)}
         >
-          {activity.map((item, idx) => (
-            <div
-              key={item.id || `${item.action}-${item.created_at}-${idx}`}
-              style={{
-                padding: "10px 12px",
-                borderTop: idx === 0 ? "none" : `1px solid ${ESTIMATE_BORDER}`,
-                background: ESTIMATE_BG,
-              }}
-            >
-              {" "}
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  alignItems: "flex-start",
-                }}
-              >
-                {" "}
-                <div style={{ minWidth: 0 }}>
-                  {" "}
-                  <div
-                    style={{ fontSize: 14, fontWeight: 500, color: ESTIMATE_TEXT }}
-                  >
-                    {PROJECT_ACTIVITY_LABELS[item.action] || item.action}
-                  </div>{" "}
-                  <div style={{ fontSize: 14, color: ESTIMATE_MUTED, marginTop: 2 }}>
-                    {item.description || "Project activity recorded."}
-                  </div>
-                  {item.actor_name && (
-                    <div style={{ fontSize: 14, color: ESTIMATE_MUTED, marginTop: 4 }}>
-                      By {item.actor_name}
-                    </div>
-                  )}
-                </div>{" "}
-                <div
-                  style={{
-                    flexShrink: 0,
-                    fontSize: 14,
-                    color: ESTIMATE_MUTED,
-                    textAlign: "right",
-                  }}
-                >
-                  {fmtDateTime(item.created_at)}
-                </div>{" "}
-              </div>{" "}
-            </div>
-          ))}
+          <div className="flex justify-between gap-3">
+            <span className="font-medium text-ink-primary">{PROJECT_ACTIVITY_LABELS[item.action] || item.action}</span>
+            <span className="shrink-0">{fmtDateTime(item.created_at)}</span>
+          </div>
+          {item.description && <span>{item.description}</span>}
+          {item.actor_name && <span>By {item.actor_name}</span>}
         </div>
-      ) : activity && (
-        <div style={{ padding: "12px 0", fontSize: 14, color: "#71717A" }}>
-          No activity recorded yet.
-        </div>
-      )}
+      ))}
     </div>
   );
 }
@@ -3348,251 +2628,66 @@ export function PhotoThumb({ photo, projectId, onDelete, onCaptionSaved, onDirty
     };
   }, [projectId, photo.id]);
 
+  const caption = photo.caption || (photo.category || "").replace(/_/g, " ");
   return (
-    <div
-      style={{
-        position: "relative",
-        background: "var(--surface-hover)",
-        borderRadius: 8,
-        border: "1px solid var(--border-default)",
-        overflow: "hidden",
-        aspectRatio: "1/1",
-      }}
-    >
-      {url ? (
-        <a
-          href={url}
-          target="_blank"
-          rel="noreferrer"
-          style={{ display: "block", width: "100%", height: "100%" }}
-        >
-          {" "}
-          <img
-            src={url}
-            alt={photo.caption || photo.category || "Photo"}
-            style={{ width: "100%", height: "100%", objectFit: "cover" }}
-          />{" "}
-        </a>
-      ) : (
-        <div
-          style={{
-            width: "100%",
-            height: "100%",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontSize: 11,
-            color: "#71717A",
-          }}
-        >
-          {loadFailed ? "Photo unavailable" : "Loading…"}
-        </div>
-      )}
-      <div
-        style={{
-          position: "absolute",
-          left: 0,
-          right: 0,
-          bottom: 0,
-          padding: "4px 6px",
-          background: "rgba(0,0,0,0.55)",
-          color: "#fff",
-          fontSize: 10,
-          fontWeight: 500,
-          display: "flex",
-          flexWrap: editingCaption ? "wrap" : "nowrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
-      >
-        {" "}
-        {editingCaption && captionError && (
-          <span role="alert" style={{ flexBasis: "100%" }}>{captionError}</span>
-        )}
+    <div className={cn("min-w-0 overflow-hidden rounded-[14px] border", LINE, editingCaption && "col-span-full")}>
+      <div className={cn("flex aspect-square items-center justify-center text-ink-secondary", TINT)}>
+        {url ? (
+          <a href={url} target="_blank" rel="noreferrer" className="h-full w-full">
+            <img src={url} alt={caption || "Photo"} className="h-full w-full object-cover" />
+          </a>
+        ) : loadFailed ? "Photo unavailable" : "Loading…"}
+      </div>
+      <div className="grid gap-2 p-2">
         {editingCaption ? (
           <>
-            <input
-              type="text"
+            {captionError && <ActionFeedback error>{captionError}</ActionFeedback>}
+            <Input
               value={captionDraft}
               maxLength={200}
               autoFocus
+              aria-label="Photo caption"
+              placeholder="Photo caption"
               onChange={(e) => setCaptionDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") saveCaption();
                 if (e.key === "Escape") setEditingCaption(false);
               }}
-              placeholder="Photo caption"
-              style={{
-                flex: 1,
-                minWidth: 0,
-                fontSize: 10,
-                padding: "2px 4px",
-                borderRadius: 4,
-                border: "none",
-              }}
             />
-            <button
-              type="button"
-              onClick={saveCaption}
-              disabled={captionSaving}
-              style={{ background: "transparent", border: "none", color: "#fff", cursor: "pointer", fontSize: 12, padding: "0 2px", lineHeight: 1 }}
-              aria-label="Save caption"
-            >
-              ✓
-            </button>
-            <button
-              type="button"
-              onClick={() => setEditingCaption(false)}
-              disabled={captionSaving}
-              style={{ background: "transparent", border: "none", color: "#fff", cursor: "pointer", fontSize: 12, padding: "0 2px", lineHeight: 1 }}
-              aria-label="Cancel caption edit"
-            >
-              ✕
-            </button>
+            <ActionRow>
+              <Button variant="ghost" onClick={() => setEditingCaption(false)} disabled={captionSaving} aria-label="Cancel caption edit">Cancel</Button>
+              <Button onClick={saveCaption} disabled={captionSaving}>Save caption</Button>
+            </ActionRow>
           </>
         ) : (
           <>
-            <span title={photo.caption || undefined} className="truncate">
-              {photo.caption || (photo.category || "").replace(/_/g, " ")}
-            </span>{" "}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                setCaptionDraft(photo.caption || "");
-                setEditingCaption(true);
-              }}
-              style={{
-                background: "transparent",
-                border: "none",
-                color: "#fff",
-                cursor: "pointer",
-                fontSize: 11,
-                padding: "0 4px 0 0",
-                lineHeight: 1,
-              }}
-              aria-label="Edit caption"
-            >
-              ✎
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                onDelete();
-              }}
-              style={{
-                background: "transparent",
-                border: "none",
-                color: "#fff",
-                cursor: "pointer",
-                fontSize: 13,
-                padding: 0,
-                lineHeight: 1,
-              }}
-              aria-label="Remove photo"
-            >
-              ×
-            </button>
+            {caption && <span title={caption} className="truncate">{caption}</span>}
+            <ActionRow>
+              <Button
+                className="!px-0"
+                aria-label="Edit caption"
+                onClick={() => { setCaptionDraft(photo.caption || ""); setCaptionError(""); setEditingCaption(true); }}
+              >
+                <Pencil size={18} aria-hidden="true" />
+              </Button>
+              <Button variant="ghost" className="!px-0" aria-label="Remove photo" onClick={onDelete}><Trash2 size={18} aria-hidden="true" /></Button>
+            </ActionRow>
           </>
-        )}{" "}
-      </div>{" "}
+        )}
+      </div>
     </div>
   );
 }
 
+// Only what still needs attention: a complete report shows nothing here.
 function ReadinessPanel({ readiness }) {
-  const complete = readiness.missing.length === 0;
-  const hasQualityNotes = readiness.quality.length > 0;
+  const { missing, quality } = readiness;
+  if (!missing.length && !quality.length) return null;
   return (
-    <div
-      style={{
-        // V2 monochrome: complete = neutral zinc; blockers gate the send,
-        // so the incomplete state carries the genuine-alert tint.
-        padding: "10px 12px",
-        background: complete && !hasQualityNotes ? "#FAFAFA" : "#FEF2F2",
-        border: `1px solid ${complete && !hasQualityNotes ? "#E4E4E7" : "#FECACA"}`,
-        borderRadius: 6,
-      }}
-    >
-      {" "}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 10,
-        }}
-      >
-        {" "}
-        <div>
-          {" "}
-          <div style={{ fontSize: 12, fontWeight: 500, color: "#09090B" }}>
-            Pre-send review
-          </div>{" "}
-          <div style={{ fontSize: 11, color: "#71717A", marginTop: 2 }}>
-            {complete
-              ? "Required report details are present."
-              : `${readiness.missing.length} required item${readiness.missing.length === 1 ? "" : "s"} still need attention.`}
-          </div>{" "}
-        </div>{" "}
-        <span
-          style={{
-            flexShrink: 0,
-            fontSize: 10,
-            fontWeight: 500,
-            color: complete && !hasQualityNotes ? "#3F3F46" : "#991B1B",
-            textTransform: "uppercase",
-            letterSpacing: 0.5,
-          }}
-        >
-          {complete && !hasQualityNotes ? "Ready" : "Review"}
-        </span>{" "}
-      </div>{" "}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-          gap: 6,
-          marginTop: 10,
-        }}
-      >
-        {readiness.required.map((item) => (
-          <div
-            key={item.label}
-            style={{
-              fontSize: 11,
-              color: item.ok ? "#3F3F46" : "#991B1B",
-              background: item.ok ? "#FAFAFA" : "#FEF2F2",
-              border: `1px solid ${item.ok ? "#E4E4E7" : "#FECACA"}`,
-              borderRadius: 6,
-              padding: "5px 7px",
-            }}
-          >
-            {item.ok ? "Done" : "Missing"}: {item.label}
-          </div>
-        ))}
-      </div>
-      {hasQualityNotes && (
-        <div
-          style={{
-            marginTop: 10,
-            display: "flex",
-            flexDirection: "column",
-            gap: 5,
-          }}
-        >
-          {readiness.quality.map((note) => (
-            <div
-              key={note}
-              style={{ fontSize: 11, color: "#71717A", lineHeight: 1.4 }}
-            >
-              Review: {note}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    <Alert tone="error">
+      {missing.length > 0 && <p className="m-0 font-medium">Missing: {missing.map((item) => item.label).join(", ")}</p>}
+      {quality.map((note) => <p key={note} className="m-0 text-ink-primary">Review: {note}</p>)}
+    </Alert>
   );
 }
 
@@ -3613,55 +2708,29 @@ function ReportHoldBanner({ project }) {
   );
 }
 
-// A held report keeps its manual release after the project closes (the closed status stays). Only this button
-// shows on a closed project.
-function HeldReleaseButton({ canAdminActions, project, actionsBlocked, wdoSendBlocked, onClick }) {
-  const blocked = actionsBlocked || wdoSendBlocked;
-  if (!canAdminActions || project.status !== "closed" || project.report_hold_status !== "held") return null;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={blocked}
-      style={{ ...btnPrimary, opacity: blocked ? 0.5 : 1 }}
-    >
-      Send report now
-    </button>
-  );
+// What can go out now, the safest for the money first. The server checks each of these again.
+function sendActions(project) {
+  const hold = project.report_hold_status;
+  // A held report keeps its manual release after the project closes.
+  if (project.status === "closed") return hold === "held" ? [["report", "Send report now"]] : [];
+  const billable = OFFICIAL_TERMITE_DOCUMENT_TYPES.has(project.project_type) || project.service_record_id;
+  return [
+    project.report_payment_hold_available && ["hold", "Invoice now, report after payment"],
+    // A held report goes out through Send report only (the server refuses a plain report + invoice send).
+    billable && !["held", "releasing"].includes(hold) && ["invoice", "Send report + invoice"],
+    ["report", project.status === "sent" ? "Resend report" : "Send report"],
+  ].filter(Boolean);
 }
 
-// "Invoice now, report after payment": shown only while the server offers the hold.
-// Styled as the primary action on an unclosed eligible WDO so rushed clicks do not
-// send the report unpaid.
-function HoldInvoiceButton({ canAdminActions, project, actionsBlocked, wdoSendBlocked, onClick }) {
-  const blocked = actionsBlocked || wdoSendBlocked;
-  if (!canAdminActions || project.status === "closed" || !project.report_payment_hold_available) return null;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={blocked}
-      style={{ ...btnPrimary, opacity: blocked ? 0.5 : 1 }}
-    >
-      Invoice now, report after payment
-    </button>
-  );
-}
-
-function HoldUnavailableNote({ canAdminActions, project }) {
-  const reason = project?.report_payment_hold_unavailable_reason;
-  if (!canAdminActions
-    || !reason
+function HoldUnavailableNote({ project }) {
+  const reason = project.report_payment_hold_unavailable_reason;
+  if (!reason
     || project.status === "closed"
     || project.report_payment_hold_available !== false
     || ["held", "releasing"].includes(project.report_hold_status)) {
     return null;
   }
-  return (
-    <span style={{ fontSize: 12, color: "#71717A", lineHeight: 1.4, alignSelf: "center" }}>
-      {reason}
-    </span>
-  );
+  return <p className="m-0 text-ink-secondary">{reason}</p>;
 }
 
 function holdBody(holdReport, billingFingerprint) {
@@ -3741,20 +2810,10 @@ function sendWithInvoiceNotice(d) {
 }
 
 function Alert({ tone = "success", children }) {
-  const isError = tone === "error";
   return (
-    <div
-      style={{
-        // V2 monochrome: confirmations are neutral zinc; alert red is
-        // reserved for genuine errors.
-        padding: "9px 12px",
-        background: isError ? "#FEF2F2" : "#FAFAFA",
-        border: `1px solid ${isError ? "#FECACA" : "#E4E4E7"}`,
-        borderRadius: 6,
-        color: isError ? "#991B1B" : "#3F3F46",
-        fontSize: 12,
-        lineHeight: 1.45,
-      }}
+    <div className={cn("grid gap-1 rounded-[14px] border p-3 text-14", tone === "error"
+      ? "border-solid border-[var(--waves-tint-alert-border,theme(colors.alert.fg))] bg-alert-bg text-alert-fg"
+      : [LINE, TINT, "text-ink-primary"])}
     >
       {children}
     </div>
@@ -3765,57 +2824,15 @@ function DeliveryPanel({ channels, status }) {
   const results = deliveryResults(channels);
   if (!results.length) return null;
   return (
-    <div
-      style={{
-        padding: "10px 12px",
-        background: "var(--surface-hover)",
-        border: "1px solid var(--border-default)",
-        borderRadius: 8,
-      }}
-    >
-      {" "}
-      <div
-        style={{
-          fontSize: 12,
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          marginBottom: 8,
-        }}
-      >
-        Delivery status{status ? `: ${String(status).replace(/_/g, " ")}` : ""}
-      </div>{" "}
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        {results.map(({ key, label, ok, outcome }) => (
-          <div
-            key={key}
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 10,
-              fontSize: 12,
-            }}
-          >
-            {" "}
-            <span
-              style={{
-                color: "var(--text-primary)",
-                fontWeight: 500,
-              }}
-            >
-              {label}
-            </span>{" "}
-            <span
-              className={ok ? "text-green-700" : "text-red-800"}
-              style={{
-                textAlign: "right",
-              }}
-            >
-              {ok ? "Sent" : outcome}
-            </span>{" "}
-          </div>
-        ))}
-      </div>{" "}
-    </div>
+    <Alert>
+      <p className="m-0 font-medium">Delivery status{status ? `: ${String(status).replace(/_/g, " ")}` : ""}</p>
+      {results.map(({ key, label, ok, outcome }) => (
+        <p key={key} className="m-0 flex justify-between gap-3">
+          <span>{label}</span>
+          <span className={ok ? "text-[var(--waves-tint-success-ink,theme(colors.ink.primary))]" : "text-right text-alert-fg"}>{ok ? "Sent" : outcome}</span>
+        </p>
+      ))}
+    </Alert>
   );
 }
 
@@ -3823,59 +2840,3 @@ function closeHeldProjectAfterSend(projectId) {
   return adminFetch(`/admin/projects/${projectId}/close`, { method: "POST" });
 }
 
-function Label({ children, style, htmlFor }) {
-  return (
-    <label
-      htmlFor={htmlFor}
-      style={{
-        fontSize: 12,
-        fontWeight: 500,
-        color: ESTIMATE_MUTED,
-        textTransform: "uppercase",
-        letterSpacing: "0.12em",
-        marginBottom: 8,
-        display: "block",
-        ...(style || {}),
-      }}
-    >
-      {children}
-    </label>
-  );
-}
-
-const inputStyle = {
-  width: "100%",
-  minHeight: 44,
-  background: ESTIMATE_INPUT_BG,
-  color: ESTIMATE_TEXT,
-  border: `1px solid ${ESTIMATE_INPUT_BORDER}`,
-  borderRadius: 4,
-  padding: "10px 12px",
-  fontSize: 14,
-  fontWeight: 400,
-  boxSizing: "border-box",
-  outline: "none",
-};
-
-const btnPrimary = {
-  minHeight: 44,
-  padding: "0 18px",
-  borderRadius: 4,
-  fontSize: 14,
-  fontWeight: 500,
-  background: "var(--text-primary, #18181B)",
-  color: "var(--surface-page, #fff)",
-  border: "none",
-  cursor: "pointer",
-};
-const btnSecondary = {
-  minHeight: 44,
-  padding: "0 16px",
-  borderRadius: 4,
-  fontSize: 14,
-  fontWeight: 500,
-  background: ESTIMATE_BG,
-  color: ESTIMATE_TEXT,
-  border: `1px solid ${ESTIMATE_INPUT_BORDER}`,
-  cursor: "pointer",
-};
