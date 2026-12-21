@@ -95,12 +95,21 @@ function normalizeWalkupTechId(value) {
   return WALKUP_TECH_UUID_RE.test(trimmed) ? trimmed.toLowerCase() : null;
 }
 
+// Isolate best-effort lookups inside a savepoint when running on a caller's
+// transaction so a query error never aborts the outer Postgres transaction.
+async function runOptionalLookup(database, queryFn) {
+  if (database !== db && typeof database.transaction === 'function') {
+    return database.transaction((sp) => queryFn(sp));
+  }
+  return queryFn(database);
+}
+
 async function resolveWalkupTech(techId, { database = db } = {}) {
   if (!techId) return null;
   try {
-    const row = await database('technicians')
+    const row = await runOptionalLookup(database, (conn) => conn('technicians')
       .where({ id: techId, active: true })
-      .first('id', 'name');
+      .first('id', 'name'));
     return row ? { id: row.id, name: row.name } : null;
   } catch (err) {
     logger.warn(`[lead-webhook] walkup tech lookup failed: ${err.message}`);
@@ -114,9 +123,9 @@ async function resolveWalkupLeadSourceId({ walkupTech, utmSource, leadSource, fa
   const preserveExisting = WALKUP_PRESERVE_NON_PRINT_SOURCES.has(sourceKey) || Boolean(printSourceByKey(sourceKey));
   if (!isWalkup || preserveExisting) return fallbackId;
   try {
-    const row = await database('lead_sources')
+    const row = await runOptionalLookup(database, (conn) => conn('lead_sources')
       .where({ channel: 'field_observation', is_active: true })
-      .first('id');
+      .first('id'));
     return row?.id || fallbackId;
   } catch (err) {
     logger.warn(`[lead-webhook] walkup lead source lookup failed: ${err.message}`);

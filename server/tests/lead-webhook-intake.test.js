@@ -136,9 +136,13 @@ describe('lead-webhook-intake shared service', () => {
     expect(fromZip.location).toBeTruthy();
   });
 
-  test('resolveWalkupLeadSourceId uses supplied database handle for field_observation lookup', async () => {
+  test('resolveWalkupLeadSourceId and resolveWalkupTech wrap injected trx lookups in a savepoint', async () => {
     mockState.leadSources = { id: 'ls-field-obs' };
+    mockState.technicians = { id: '11111111-2222-3333-4444-555555555555', name: 'Matt' };
     const trx = makeFakeDb();
+    trx.transaction = jest.fn((cb) => cb(trx));
+    await expect(intake.resolveWalkupTech('11111111-2222-3333-4444-555555555555', { database: trx }))
+      .resolves.toEqual({ id: '11111111-2222-3333-4444-555555555555', name: 'Matt' });
     await expect(intake.resolveWalkupLeadSourceId({
       walkupTech: { id: '11111111-2222-3333-4444-555555555555', name: 'Matt' },
       utmSource: 'tech_walkup',
@@ -146,6 +150,7 @@ describe('lead-webhook-intake shared service', () => {
       fallbackId: null,
       database: trx,
     })).resolves.toBe('ls-field-obs');
+    expect(trx.transaction).toHaveBeenCalledTimes(2);
     expect(trx).toHaveBeenCalledWith('lead_sources');
   });
 });
