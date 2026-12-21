@@ -50,7 +50,6 @@ describe('Lean Scoreboard v3 daily rings & price-privacy pace', () => {
       eligible: 4,
       completed: 1,
       cancelledExempt: 1,
-      activeEnRoute: false,
     });
 
     // Same-driveway grouping (routeStops.js parity): independent pest + lawn rows at same customer+property within 2h = 1 stop; distinct property = separate stop
@@ -59,7 +58,7 @@ describe('Lean Scoreboard v3 daily rings & price-privacy pace', () => {
       { id: 'd2', visit_id: null, customer_id: 'c1', property_id: 'p1', window_start: '10:30:00', status: 'completed' },
       { id: 'd3', visit_id: null, customer_id: 'c1', property_id: 'p2', window_start: '09:30:00', status: 'confirmed' },
     ]);
-    expect(driveway).toEqual({ eligible: 2, completed: 1, cancelledExempt: 0, activeEnRoute: false });
+    expect(driveway).toEqual({ eligible: 2, completed: 1, cancelledExempt: 0 });
   });
 
   test('resolves clock-out pause timestamp (29 CFR 785.11-.13) and leaves unmeasured arrival as unmeasured (never fake 100%)', () => {
@@ -167,9 +166,11 @@ describe('Lean Scoreboard v3 parked-push guard & Thu/Fri recaps', () => {
       if (table === 'scheduled_services') {
         return {
           where: (cond) => {
-            // Driving guard must NOT restrict to today's scheduled_date (prior-date active en_route trips count as driving too)
+            // Driving guard must NOT restrict to today's scheduled_date (prior-date active en_route trips count as driving too).
+            // The four-hour limit runs on real PostgreSQL in tech-scorecard-v2-scoreboard-postgres.test.js.
             expect(cond).toEqual({ technician_id: TECH_ID, status: 'en_route' });
-            return { first: async () => (driving ? { id: 'stop-1' } : null) };
+            const trip = { modify: () => trip, first: async () => (driving ? { id: 'stop-1' } : null) };
+            return trip;
           },
         };
       }

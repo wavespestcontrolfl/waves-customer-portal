@@ -249,7 +249,7 @@ function RewardDetails({ board, section, notice, privateDetails }) {
 export default function PersonalScorecard({ board, onMonthChange, onRefresh, parts, notice, history, privateDetails }) {
   const [section, setSection] = useState('Overview');
   const { monthly, streak, leanV3 } = board;
-  if (leanV3?.fieldPaused !== false || leanV3.dailyRings?.drivingNow) {
+  if (leanV3?.fieldPaused !== false) {
     return <section aria-label={`Scoreboard for ${board.technician.name}`}>
       <Card className="p-4" role="status">Scoreboard paused. Check back when parked and between visits or after your shift.</Card>
       <Button type="button" onClick={onRefresh} className="mt-3 w-full">Check again</Button>
