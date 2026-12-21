@@ -2,7 +2,7 @@
  * Communications -> Voicemail tab (owner 2026-12-21). Owner-only, like Calls.
  *
  * GET    /api/admin/voicemail/summary   -> { count }  open voicemails (services/voicemail-inbox.js)
- * GET    /api/admin/voicemail/returned?ids=…  -> which ones a call back / text back answered
+ * GET    /api/admin/voicemail/returned?ids=…  -> which ones a call back, text back or answered call returned
  * POST   /api/admin/voicemail/:id/done  -> { id, voicemail_done_at, voicemail_done_by }
  * DELETE /api/admin/voicemail/:id/done  -> the same, with both cleared (Undo / Reopen)
  * Sends nothing to a customer.
@@ -24,8 +24,8 @@ router.get('/summary', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/voicemail/returned?ids=a,b -> { returned: [{ id, via: 'call'|'text', at }] }
-// Which of these open voicemails a call back or text back already answered (they count as done).
+// GET /api/admin/voicemail/returned?ids=a,b -> { returned: [{ id, via: 'call'|'text'|'answered', at }] }
+// Which of these open voicemails a call back, text back or answered call already returned (they count as done).
 router.get('/returned', async (req, res, next) => {
   const ids = String(req.query.ids || '').split(',').filter(Boolean);
   if (ids.length > voicemailInbox.RETURNED_IDS_MAX || ids.some((id) => !UUID_RE.test(id))) {

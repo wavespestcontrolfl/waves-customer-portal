@@ -1,7 +1,8 @@
 // Communications -> Voicemail tab (owner 2026-12-21): every voicemail, Open or
 // Done. Mark done stamps call_log.voicemail_done_at (POST/DELETE
 // /admin/voicemail/:id/done) and sends nothing to a customer. A call back that
-// reached the caller or a delivered text back also counts as done
+// reached the caller, a delivered text back, or their later call a person
+// answered also counts as done
 // (/admin/voicemail/returned, from any screen). The tab's count is the server's
 // open count (/admin/voicemail/summary); onChanged re-reads it.
 import React, { useEffect, useState } from "react";
@@ -10,7 +11,7 @@ import { adminFetch } from "../../../utils/admin-fetch";
 
 const PAGE = 25;
 const RETURNED_MAX = 200;
-const RETURN_LABEL = { call: "Called back", text: "Texted back" };
+const RETURN_LABEL = { call: "Called back", text: "Texted back", answered: "Answered their call" };
 
 // Open inbound voicemails a call back or text back answered: id -> { via, at }.
 // Re-read whenever the call list reloads (refreshKey), which it does on a poll.

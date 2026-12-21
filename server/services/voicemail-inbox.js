@@ -11,9 +11,11 @@
  *
  * Done is either the 1-tap stamp (call_log.voicemail_done_at) or a return the
  * caller got after the voicemail (owner 2026-12-21: "if you call someone back
- * or text back, this should be marked done"): a staff call back that reached
- * the person or a staff text that was delivered, by the same staff-contact.js
- * rules the voicemail callback reminder uses. A return is read, never stamped,
+ * or text back, this should be marked done", and "what if they call us back and
+ * we answer"): a staff call back that reached the person, a staff text that was
+ * delivered, or a later call from the caller that a person answered, by the
+ * rules the voicemail callback reminder uses (staff-contact.js and
+ * admin-alert-contact-witnesses.js: inbound, completed, answered_by 'human'). A return is read, never stamped,
  * so a call or text from any screen counts. Reopen clears the stamp and sets
  * voicemail_reopened_at: only a return after it counts again.
  *
@@ -23,6 +25,7 @@
 const db = require('../models/db');
 const { personCallBackSql, operatorReplySql, smsDeliveredSql } = require('./staff-contact');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const WINDOW_DAYS = 30;
 const RETURNED_IDS_MAX = 200;
@@ -46,26 +49,33 @@ function whereNotDeadAir(qb) {
       .whereRaw(`created_at < now() - interval '${DEAD_AIR_GRACE_MINUTES} minutes'`))));
 }
 
-// Outreach row `t` went to the caller of the outer call_log voicemail, after
-// it was left (or reopened): the same customer, or the same 10-digit phone.
+// Row `t` is with the caller of the outer call_log voicemail (its `peer` phone),
+// after the voicemail was left (or reopened): the same customer, or the same 10-digit phone.
 const digits = (col) => `RIGHT(regexp_replace(COALESCE(${col}, ''), '[^0-9]', '', 'g'), 10)`;
-function toCallerSince(q, t) {
+function withCallerSince(q, t, peer = 'to_phone') {
   q.whereRaw(`${t}.created_at > COALESCE(call_log.voicemail_reopened_at, call_log.created_at)`)
     .whereRaw(`(${t}.customer_id = call_log.customer_id
-      OR (length(${digits('call_log.from_phone')}) = 10 AND ${digits(`${t}.to_phone`)} = ${digits('call_log.from_phone')}))`);
+      OR (length(${digits('call_log.from_phone')}) = 10 AND ${digits(`${t}.${peer}`)} = ${digits('call_log.from_phone')}))`);
 }
 
 const calledBack = () => db('call_log as r')
   .where('r.direction', 'outbound')
   .whereRaw(personCallBackSql('r'))
-  .modify(toCallerSince, 'r');
+  .modify(withCallerSince, 'r');
 
 const textedBack = () => db('sms_log as s')
   .where('s.direction', 'outbound')
   .whereRaw(operatorReplySql('s'))
   .whereRaw(smsDeliveredSql('s'))
   .modify((q) => excludeUnresolvedSendReservations(q, 's'))
-  .modify(toCallerSince, 's');
+  .modify(withCallerSince, 's');
+
+const answeredCall = () => db('call_log as a')
+  .where({ 'a.direction': 'inbound', 'a.status': 'completed', 'a.answered_by': 'human' })
+  .modify((q) => whereNotSandboxCall(q, 'a.source'))
+  .modify(withCallerSince, 'a', 'from_phone');
+
+const RETURNS = [['call', calledBack, 'r'], ['text', textedBack, 's'], ['answered', answeredCall, 'a']];
 
 async function summary() {
   const row = await db('call_log')
@@ -74,30 +84,28 @@ async function summary() {
     .whereNull('voicemail_done_at')
     .whereRaw(`created_at > now() - interval '${WINDOW_DAYS} days'`)
     .modify(whereNotDeadAir)
-    .whereNotExists(calledBack().select(db.raw('1')))
-    .whereNotExists(textedBack().select(db.raw('1')))
+    .modify((q) => RETURNS.forEach(([, query]) => q.whereNotExists(query().select(db.raw('1')))))
     .count('* as count')
     .first();
   return { count: Number(row?.count) || 0 };
 }
 
 // The returns of the given open inbound voicemails: [{ id, via, at }], via
-// 'call' or 'text', at the first return after the voicemail (or its reopen).
+// 'call', 'text' or 'answered', at the first return after the voicemail (or its reopen).
 async function returned(ids) {
   const wanted = [...new Set(ids)].slice(0, RETURNED_IDS_MAX);
   if (!wanted.length) return [];
   const rows = await db('call_log')
-    .select('id',
-      calledBack().min('r.created_at').as('called_at'),
-      textedBack().min('s.created_at').as('texted_at'))
+    .select('id', ...RETURNS.map(([via, query, t]) => query().min(`${t}.created_at`).as(via)))
     .whereIn('id', wanted)
     .where('direction', 'inbound')
     .modify(whereVoicemail)
     .whereNull('voicemail_done_at');
-  return rows.filter((r) => r.called_at || r.texted_at).map((r) => {
-    const via = !r.texted_at || (r.called_at && r.called_at <= r.texted_at) ? 'call' : 'text';
-    return { id: r.id, via, at: via === 'call' ? r.called_at : r.texted_at };
-  });
+  return rows.map((r) => {
+    const [first] = RETURNS.map(([via]) => ({ id: r.id, via, at: r[via] }))
+      .filter((x) => x.at).sort((x, y) => new Date(x.at) - new Date(y.at));
+    return first;
+  }).filter(Boolean);
 }
 
 // done=true stamps the voicemail Done; done=false reopens it, so an earlier

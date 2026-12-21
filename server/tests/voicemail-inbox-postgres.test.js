@@ -153,6 +153,22 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     expect(await count()).toBe(before + 3);
   });
 
+  test('their later call that a person answered counts as done; an unanswered or AI-answered one does not', async () => {
+    const before = await count();
+    const [answeredPhone, aiPhone, missedPhone] = [phone(), phone(), phone()];
+    const answered = await call({ from_phone: answeredPhone, created_at: ago(60 * 60 * 1000) });
+    const ai = await call({ from_phone: aiPhone, created_at: ago(60 * 60 * 1000) });
+    const missed = await call({ from_phone: missedPhone, created_at: ago(60 * 60 * 1000) });
+    const callIn = (from, fields = {}) => call({ from_phone: from, to_phone: '+19412975749', status: 'completed', answered_by: 'human',
+      transcription: null, recording_url: null, ...fields });
+    await callIn(answeredPhone);
+    await callIn(aiPhone, { answered_by: 'ai_agent' });
+    await callIn(missedPhone, { status: 'no-answer', answered_by: 'missed' });
+
+    expect(await count()).toBe(before + 2);
+    expect((await returnedFor([answered, ai, missed])).map(({ id, via }) => ({ id, via }))).toEqual([{ id: answered, via: 'answered' }]);
+  });
+
   test('refuses a call that is not a voicemail, an unknown id and a bad id', async () => {
     const answered = await call({ answered_by: 'human' });
     expect((await fetch(`${base}/${answered}/done`, { method: 'POST' })).status).toBe(404);
