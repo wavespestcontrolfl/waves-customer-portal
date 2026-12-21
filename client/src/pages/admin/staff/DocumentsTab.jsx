@@ -11,23 +11,15 @@ import useIsMobile from "../../../hooks/useIsMobile";
 import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import { etDateString } from "../../../lib/timezone";
 import {
-  API_BASE, D, MONO, tint,
-  adminFetch, sCard, sBtn, sBadge, sInput, errMessage, LoadFailedNotice,
+  D, MONO, tint,
+  adminFetch, sCard, sBtn, sBadge, errMessage, LoadFailedNotice,
 } from "./staffShared";
+import { DOC_CATEGORIES, EditDocumentDialog, UploadDocumentDialog, fmtSize } from "./DocumentForms";
 
 // =============================================================================
 // DOCUMENTS TAB — internal company documents (admin only)
 // =============================================================================
-const DOC_CATEGORIES = [
-  { value: "all", label: "All Documents" },
-  { value: "sop", label: "SOPs" },
-  { value: "onboarding", label: "New Hire Onboarding" },
-  { value: "offer_letter", label: "Offer Letters" },
-  { value: "policy", label: "Policies" },
-  { value: "training", label: "Training" },
-  { value: "safety", label: "Safety" },
-  { value: "general", label: "General" },
-];
+const CATEGORY_FILTERS = [{ value: "all", label: "All documents" }, ...DOC_CATEGORIES];
 
 const DOC_CAT_COLORS = {
   sop: "var(--staff-zinc-strong, #3F3F46)", // zinc-700
@@ -59,14 +51,6 @@ function renderFileTypeIcon(fileType) {
   return <IconComp size={22} strokeWidth={1.75} color={D.docIconFg} aria-hidden="true" />;
 }
 
-function useScrollToUpload(ready, revealCount, ref) {
-  useEffect(() => {
-    if (ready && revealCount > 0) {
-      ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
-    }
-  }, [ready, revealCount, ref]);
-}
-
 function DocumentsHeader({ docsArchived, showArchived, onToggleArchived, onUpload, mobileActionTarget }) {
   return (
     <div
@@ -92,8 +76,8 @@ function DocumentsHeader({ docsArchived, showArchived, onToggleArchived, onUploa
           {showArchived ? "Show active" : "Show archived"}
         </button>
         {!showArchived && (
-          <AdminMobileAction target={mobileActionTarget} label="Upload Document" onClick={() => onUpload(true)}>
-            <button onClick={() => onUpload(false)} style={sBtn(D.teal, D.white)}>
+          <AdminMobileAction target={mobileActionTarget} label="Upload Document" onClick={onUpload}>
+            <button onClick={onUpload} style={sBtn(D.teal, D.white)}>
               + Upload Document
             </button>
           </AdminMobileAction>
@@ -136,26 +120,7 @@ function DocumentsTab({
   const [showArchived, setShowArchived] = useState(false);
   const [docsArchived, setDocsArchived] = useState(false);
   const [showUpload, setShowUpload] = useState(initialShowUpload);
-  const [revealCount, setRevealCount] = useState(initialShowUpload ? 1 : 0);
-  const uploadFormRef = useRef(null);
-  useScrollToUpload(!loading && showUpload, revealCount, uploadFormRef);
-  const [uploadForm, setUploadForm] = useState({
-    title: "",
-    category: "general",
-    description: "",
-    technicianId: "",
-    expirationDate: "",
-  });
-  const [file, setFile] = useState(null);
-  const [uploading, setUploading] = useState(false);
-  const [editingId, setEditingId] = useState(null);
-  const [editForm, setEditForm] = useState({
-    title: "",
-    category: "",
-    description: "",
-    technicianId: "",
-    expirationDate: "",
-  });
+  const [editingDoc, setEditingDoc] = useState(null);
 
   // Pull techs once for the filter chips and the upload/edit "assign
   // to" dropdowns. Reusing /admin/timetracking/technicians keeps the
@@ -207,54 +172,6 @@ function DocumentsTab({
     load();
   }, [load, reloadKey]);
 
-  const handleUpload = async () => {
-    if (!file) {
-      showToast("Select a file");
-      return;
-    }
-    setUploading(true);
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("title", uploadForm.title || file.name);
-      fd.append("category", uploadForm.category);
-      fd.append("description", uploadForm.description);
-      if (uploadForm.technicianId)
-        fd.append("technicianId", uploadForm.technicianId);
-      if (uploadForm.expirationDate)
-        fd.append("expirationDate", uploadForm.expirationDate);
-
-      const token = localStorage.getItem("waves_admin_token");
-      const r = await fetch(`${API_BASE}/admin/timetracking/documents/upload`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: fd,
-      });
-      if (!r.ok) {
-        let detail = `HTTP ${r.status}`;
-        try {
-          const body = await r.json();
-          if (body?.error) detail = body.error;
-        } catch { /* non-JSON error */ }
-        throw new Error(detail);
-      }
-      showToast("Document uploaded");
-      setShowUpload(false);
-      setUploadForm({
-        title: "",
-        category: "general",
-        description: "",
-        technicianId: "",
-        expirationDate: "",
-      });
-      setFile(null);
-      reload();
-    } catch (e) {
-      showToast("Upload failed: " + errMessage(e));
-    }
-    setUploading(false);
-  };
-
   const handleDownload = async (doc) => {
     try {
       const res = await adminFetch(
@@ -294,27 +211,6 @@ function DocumentsTab({
     }
   };
 
-  const handleEditSave = async () => {
-    try {
-      await adminFetch(`/admin/timetracking/documents/${editingId}`, {
-        method: "PUT",
-        body: JSON.stringify(editForm),
-      });
-      showToast("Document updated");
-      setEditingId(null);
-      reload();
-    } catch (e) {
-      showToast("Failed: " + errMessage(e));
-    }
-  };
-
-  const fmtSize = (bytes) => {
-    if (!bytes) return "";
-    if (bytes < 1024) return bytes + " B";
-    if (bytes < 1048576) return (bytes / 1024).toFixed(0) + " KB";
-    return (bytes / 1048576).toFixed(1) + " MB";
-  };
-
   const fmtDate = (d) =>
     d
       ? new Date(d).toLocaleDateString("en-US", {
@@ -351,9 +247,8 @@ function DocumentsTab({
         docsArchived={docsArchived}
         showArchived={showArchived}
         onToggleArchived={() => setShowArchived((value) => !value)}
-        onUpload={(reveal) => {
+        onUpload={() => {
           setShowUpload(true);
-          if (reveal) setRevealCount((count) => count + 1);
           onRevealUpload?.();
         }}
         mobileActionTarget={mobileActionTarget}
@@ -428,7 +323,7 @@ function DocumentsTab({
         >
           Category
         </span>
-        {DOC_CATEGORIES.map((c) => (
+        {CATEGORY_FILTERS.map((c) => (
           <button
             key={c.value}
             onClick={() => setCatFilter(c.value)}
@@ -447,175 +342,11 @@ function DocumentsTab({
           </button>
         ))}
       </div>
-      {/* Upload form */}
       {showUpload && (
-        <div ref={uploadFormRef} style={{ ...sCard, borderColor: tint(D.teal, 28) }}>
-          {" "}
-          <div
-            style={{
-              fontSize: 14,
-              fontWeight: 500,
-              color: D.heading,
-              marginBottom: 12,
-            }}
-          >
-            Upload Document
-          </div>{" "}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-              gap: 12,
-              marginBottom: 12,
-            }}
-          >
-            {" "}
-            <div>
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted, marginBottom: 4 }}>
-                Title
-              </div>{" "}
-              <input
-                value={uploadForm.title}
-                onChange={(e) =>
-                  setUploadForm((f) => ({ ...f, title: e.target.value }))
-                }
-                placeholder="Document title"
-                style={sInput}
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted, marginBottom: 4 }}>
-                Category
-              </div>{" "}
-              <select
-                value={uploadForm.category}
-                onChange={(e) =>
-                  setUploadForm((f) => ({ ...f, category: e.target.value }))
-                }
-                style={sInput}
-              >
-                {DOC_CATEGORIES.filter((c) => c.value !== "all").map((c) => (
-                  <option key={c.value} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>{" "}
-            </div>{" "}
-          </div>{" "}
-          <div style={{ marginBottom: 12 }}>
-            {" "}
-            <div style={{ fontSize: 14, color: D.muted, marginBottom: 4 }}>
-              Description (optional)
-            </div>{" "}
-            <input
-              value={uploadForm.description}
-              onChange={(e) =>
-                setUploadForm((f) => ({ ...f, description: e.target.value }))
-              }
-              placeholder="Brief description..."
-              style={sInput}
-            />{" "}
-          </div>{" "}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-              gap: 12,
-              marginBottom: 12,
-            }}
-          >
-            {" "}
-            <div>
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted, marginBottom: 4 }}>
-                Assigned to (optional)
-              </div>{" "}
-              <select
-                value={uploadForm.technicianId}
-                onChange={(e) =>
-                  setUploadForm((f) => ({ ...f, technicianId: e.target.value }))
-                }
-                style={sInput}
-              >
-                {" "}
-                <option value="">Company-wide</option>
-                {techs.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted, marginBottom: 4 }}>
-                Expiration (optional)
-              </div>{" "}
-              <input
-                type="date"
-                value={uploadForm.expirationDate}
-                onChange={(e) =>
-                  setUploadForm((f) => ({
-                    ...f,
-                    expirationDate: e.target.value,
-                  }))
-                }
-                style={sInput}
-              />{" "}
-            </div>{" "}
-          </div>{" "}
-          <div style={{ marginBottom: 12 }}>
-            {" "}
-            <div style={{ fontSize: 14, color: D.muted, marginBottom: 4 }}>
-              File
-            </div>{" "}
-            <input
-              type="file"
-              onChange={(e) => {
-                const f = e.target.files[0];
-                if (f) {
-                  setFile(f);
-                  if (!uploadForm.title)
-                    setUploadForm((prev) => ({
-                      ...prev,
-                      title: f.name.replace(/\.[^.]+$/, ""),
-                    }));
-                }
-              }}
-              style={{ fontSize: 14, color: D.text }}
-              accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.png,.jpg,.jpeg"
-            />
-            {file && (
-              <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-                {file.name} ({fmtSize(file.size)})
-              </div>
-            )}
-          </div>{" "}
-          <div style={{ display: "flex", gap: 8 }}>
-            {" "}
-            <button
-              onClick={handleUpload}
-              disabled={uploading || !file}
-              style={{
-                ...sBtn(D.green, D.white),
-                opacity: uploading || !file ? 0.5 : 1,
-              }}
-            >
-              {uploading ? "Uploading..." : "Upload"}
-            </button>{" "}
-            <button
-              onClick={() => {
-                setShowUpload(false);
-                setFile(null);
-              }}
-              style={sBtn("transparent", D.muted)}
-            >
-              Cancel
-            </button>{" "}
-          </div>{" "}
-        </div>
+        <UploadDocumentDialog techs={techs} onClose={() => setShowUpload(false)} onUploaded={reload} showToast={showToast} />
+      )}
+      {editingDoc && (
+        <EditDocumentDialog doc={editingDoc} techs={techs} onClose={() => setEditingDoc(null)} onSaved={reload} showToast={showToast} />
       )}
       {/* Documents grid */}
       <div
@@ -629,154 +360,6 @@ function DocumentsTab({
       >
         {docs.map((doc) => {
           const catColor = DOC_CAT_COLORS[doc.category] || D.muted;
-          const isEditing = editingId === doc.id;
-
-          if (isEditing) {
-            return (
-              <div
-                key={doc.id}
-                style={{ ...sCard, borderColor: tint(D.teal, 28) }}
-              >
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 10,
-                  }}
-                >
-                  Edit Document
-                </div>{" "}
-                <div style={{ marginBottom: 8 }}>
-                  {" "}
-                  <div
-                    style={{ fontSize: 14, color: D.muted, marginBottom: 3 }}
-                  >
-                    Title
-                  </div>{" "}
-                  <input
-                    value={editForm.title}
-                    onChange={(e) =>
-                      setEditForm((f) => ({ ...f, title: e.target.value }))
-                    }
-                    style={sInput}
-                  />{" "}
-                </div>{" "}
-                <div style={{ marginBottom: 8 }}>
-                  {" "}
-                  <div
-                    style={{ fontSize: 14, color: D.muted, marginBottom: 3 }}
-                  >
-                    Category
-                  </div>{" "}
-                  <select
-                    value={editForm.category}
-                    onChange={(e) =>
-                      setEditForm((f) => ({ ...f, category: e.target.value }))
-                    }
-                    style={sInput}
-                  >
-                    {DOC_CATEGORIES.filter((c) => c.value !== "all").map(
-                      (c) => (
-                        <option key={c.value} value={c.value}>
-                          {c.label}
-                        </option>
-                      ),
-                    )}
-                  </select>{" "}
-                </div>{" "}
-                <div style={{ marginBottom: 10 }}>
-                  {" "}
-                  <div
-                    style={{ fontSize: 14, color: D.muted, marginBottom: 3 }}
-                  >
-                    Description
-                  </div>{" "}
-                  <input
-                    value={editForm.description}
-                    onChange={(e) =>
-                      setEditForm((f) => ({
-                        ...f,
-                        description: e.target.value,
-                      }))
-                    }
-                    style={sInput}
-                  />{" "}
-                </div>{" "}
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
-                    gap: 8,
-                    marginBottom: 10,
-                  }}
-                >
-                  {" "}
-                  <div>
-                    {" "}
-                    <div
-                      style={{ fontSize: 14, color: D.muted, marginBottom: 3 }}
-                    >
-                      Assigned to
-                    </div>{" "}
-                    <select
-                      value={editForm.technicianId}
-                      onChange={(e) =>
-                        setEditForm((f) => ({
-                          ...f,
-                          technicianId: e.target.value,
-                        }))
-                      }
-                      style={sInput}
-                    >
-                      {" "}
-                      <option value="">Company-wide</option>
-                      {techs.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>{" "}
-                  </div>{" "}
-                  <div>
-                    {" "}
-                    <div
-                      style={{ fontSize: 14, color: D.muted, marginBottom: 3 }}
-                    >
-                      Expiration
-                    </div>{" "}
-                    <input
-                      type="date"
-                      value={editForm.expirationDate}
-                      onChange={(e) =>
-                        setEditForm((f) => ({
-                          ...f,
-                          expirationDate: e.target.value,
-                        }))
-                      }
-                      style={sInput}
-                    />{" "}
-                  </div>{" "}
-                </div>{" "}
-                <div style={{ display: "flex", gap: 6 }}>
-                  {" "}
-                  <button
-                    onClick={handleEditSave}
-                    style={sBtn(D.green, D.white)}
-                  >
-                    Save
-                  </button>{" "}
-                  <button
-                    onClick={() => setEditingId(null)}
-                    style={sBtn("transparent", D.muted)}
-                  >
-                    Cancel
-                  </button>{" "}
-                </div>{" "}
-              </div>
-            );
-          }
 
           return (
             <div key={doc.id} style={sCard}>
@@ -931,18 +514,7 @@ function DocumentsTab({
                 ) : (
                   <>
                     <button
-                      onClick={() => {
-                        setEditingId(doc.id);
-                        setEditForm({
-                          title: doc.title,
-                          category: doc.category,
-                          description: doc.description || "",
-                          technicianId: doc.technician_id || "",
-                          expirationDate: doc.expiration_date
-                            ? String(doc.expiration_date).split("T")[0]
-                            : "",
-                        });
-                      }}
+                      onClick={() => setEditingDoc(doc)}
                       style={sBtn(D.teal, D.white)}
                     >
                       Edit

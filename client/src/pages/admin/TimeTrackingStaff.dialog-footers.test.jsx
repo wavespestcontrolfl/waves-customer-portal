@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AddShiftDialog, EditEntryDialog } from './staff/EntryDialogs';
 import { TechnicianFormDialog } from './staff/TeamForm';
 import { CapabilitiesDialog, HireStaffDialog } from './staff/TeamDialogs';
+import { EditDocumentDialog, UploadDocumentDialog } from './staff/DocumentForms';
 
 // Capabilities reads its rows when it opens; the read stays pending, so its footer renders without a network.
 vi.mock('./staff/staffShared', async (importOriginal) => ({ ...(await importOriginal()), adminFetch: vi.fn(() => new Promise(() => {})) }));
@@ -45,5 +46,15 @@ describe('Staff dialogs on a phone', () => {
     const gates = { workDaysEnabled: true, shiftHoursEnabled: true, googleSigninEnabled: true };
     render(<TechnicianFormDialog tech={null} techs={[]} gates={gates} isAdmin onClose={vi.fn()} onSaved={vi.fn()} showToast={vi.fn()} />);
     expect(footerOf('Add')).toHaveClass(PHONE_FOOTER);
+  });
+
+  it('Upload document keeps its buttons clear of the bottom 140 px', () => {
+    render(<UploadDocumentDialog techs={[]} onClose={vi.fn()} onUploaded={vi.fn()} showToast={vi.fn()} />);
+    expect(footerOf('Upload')).toHaveClass(PHONE_FOOTER);
+  });
+
+  it('Edit document keeps its buttons clear of the bottom 140 px', () => {
+    render(<EditDocumentDialog doc={{ id: 'd1', title: 'Vehicle policy', category: 'policy' }} techs={[]} onClose={vi.fn()} onSaved={vi.fn()} showToast={vi.fn()} />);
+    expect(footerOf('Save')).toHaveClass(PHONE_FOOTER);
   });
 });

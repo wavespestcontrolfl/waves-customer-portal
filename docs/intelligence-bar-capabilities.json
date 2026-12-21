@@ -35113,26 +35113,7 @@
       "baselineFingerprint": "StTf3GCswrGGKsAvmgo5R8YhjbqIjTmcdHf9g30bkxw",
       "status": "unmapped"
     },
-    {
-      "id": "d0fa1a020ce3ec126a5932e5",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/DocumentsTab.jsx",
-        "line": 219,
-        "handler": "handleEditSave"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/timetracking/documents/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "xlGG2hfaECbhnVaZTF_I1wOYjDo-_8svYPVxBduWSUc",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (87ea252222b3e2890f88486b) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
+    {"id":"829b384ce2084dbeaa383fa8","module":"staff","ui":{"file":"client/src/pages/admin/staff/DocumentForms.jsx","line":134,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/documents/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"qPOLx4Aui7FmLrPl3ZIPxklKpn2i57EQrFw3IaiFtaU","exception":{"review":"Moved from client/src/pages/admin/staff/DocumentsTab.jsx (d0fa1a020ce3ec126a5932e5) to client/src/pages/admin/staff/DocumentForms.jsx when the upload and edit forms became dialogs (2026-12-21); same request and body.  Earlier review: Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (87ea252222b3e2890f88486b) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.","reason":"Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."}},
     {
       "id": "d114c5d42ca76fafa5763827",
       "module": "CashForecastTab.jsx",
@@ -38849,26 +38830,7 @@
         "reason": "A read-only refresh of stock figures inside the completion sheet. Not an operator action for the Intelligence Bar to map."
       }
     },
-    {
-      "id": "e62cab1fd668d151c3dec4de",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/DocumentsTab.jsx",
-        "line": 149,
-        "handler": "handleUpload"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/timetracking/documents/upload",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "P1sfBCIyA0BvL9rbF7vD5gAtMr1965ciBy2CYKb_ihk",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (ca59ec47d32016f6375ad5d7) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
+    {"id":"f7f1eee42e313a2859d17393","module":"staff","ui":{"file":"client/src/pages/admin/staff/DocumentForms.jsx","line":77,"handler":"upload"},"operation":{"method":"POST","endpoint":"/admin/timetracking/documents/upload","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"P1sfBCIyA0BvL9rbF7vD5gAtMr1965ciBy2CYKb_ihk","exception":{"review":"Moved from client/src/pages/admin/staff/DocumentsTab.jsx (e62cab1fd668d151c3dec4de) to client/src/pages/admin/staff/DocumentForms.jsx when the upload and edit forms became dialogs (2026-12-21); same request and body.  Earlier review: Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (ca59ec47d32016f6375ad5d7) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.","reason":"Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."}},
     {
       "id": "e659fa65b3e0377af204e4b3",
       "module": "ProjectsPage.jsx",
