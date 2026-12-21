@@ -84,7 +84,7 @@ describe('TechIntelligenceBar dictation', () => {
     expect(isEligibleBox(box)).toBe(false);
 
     const mainMic = micRegistry.byTitle.get('Dictate question');
-    expect(mainMic.size).toBe(32);
+    expect(mainMic.size).toBe(48);
     expect(mainMic.resendWanted()).toBe(true);
 
     const followUp = await landAnswer(box);
@@ -93,7 +93,7 @@ describe('TechIntelligenceBar dictation', () => {
     expect(isEligibleBox(followUp)).toBe(false);
 
     const followUpMic = micRegistry.byTitle.get('Dictate follow-up');
-    expect(followUpMic.size).toBe(32);
+    expect(followUpMic.size).toBe(48);
     expect(followUpMic.resendWanted()).toBe(true);
 
     unmount();
