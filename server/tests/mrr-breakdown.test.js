@@ -197,33 +197,6 @@ describe('AT_RISK_PREDICATE definition', () => {
   });
 });
 
-describe('whereRecurringPlanCustomer', () => {
-  // Records every where() call so the monthly-price filter's presence shows.
-  function recorder() {
-    const calls = [];
-    const qb = {
-      where: (...args) => { calls.push(args); return qb; },
-      whereNull: () => qb,
-      whereRaw: () => qb,
-      whereNotIn: () => qb,
-    };
-    return { qb, calls };
-  }
-  const db = { raw: (sql) => ({ sql }) };
-
-  test('keeps priced members only, unless the plan price snapshot asks for every member', () => {
-    const { whereRecurringPlanCustomer } = require('../services/mrr-breakdown');
-    const priced = recorder();
-    whereRecurringPlanCustomer(priced.qb, db, 'c');
-    expect(priced.calls).toContainEqual(['c.monthly_rate', '>', 0]);
-
-    const everyMember = recorder();
-    whereRecurringPlanCustomer(everyMember.qb, db, 'c', { includeUnpriced: true });
-    expect(everyMember.calls).toContainEqual(['c.active', true]);
-    expect(everyMember.calls).not.toContainEqual(['c.monthly_rate', '>', 0]);
-  });
-});
-
 describe('computeRecurringPlans', () => {
   test('counts every WaveGuard plan member across billing lanes — membership audience, not the monthly-dues lane', async () => {
     const { MEMBERSHIP_TIER_SQL } = require('../services/billing-lane');

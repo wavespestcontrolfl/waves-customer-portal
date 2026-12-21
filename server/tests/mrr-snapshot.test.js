@@ -4,8 +4,8 @@ jest.mock('../services/mrr-breakdown', () => ({
   // contract is that its tier / per-customer rows come from the same
   // population as the breakdown, so the tests assert against the real chain.
   mrrPopulationQuery: jest.requireActual('../services/mrr-breakdown').mrrPopulationQuery,
-  // Real as well: plan price rows must come from computeRecurringPlans' population.
-  whereRecurringPlanCustomer: jest.requireActual('../services/mrr-breakdown').whereRecurringPlanCustomer,
+  // Real as well: plan price rows leave out the same internal/test accounts.
+  excludeInternalTestCustomers: jest.requireActual('../services/mrr-breakdown').excludeInternalTestCustomers,
 }));
 jest.mock('../services/annual-prepay-renewals', () => ({
   getPaymentPendingCustomerIds: jest.fn(async () => new Set()),
@@ -41,6 +41,7 @@ function makeFakeDb({ tierRows = [], customerRows = [], capture = {}, custFail =
       },
       whereNull: () => b,
       whereRaw: (sql) => { capture.whereRaw = sql; return b; },
+      orWhereRaw: (sql) => { capture.orWhereRaw = sql; return b; },
       whereNotIn: (col, list) => { capture.tierExcluded = list; return b; },
       orWhereIn: (col, ids) => { capture.pendingUnion = [col, ids]; return b; },
       modify: (fn) => { fn(b); return b; },
@@ -60,7 +61,7 @@ function makeFakeDb({ tierRows = [], customerRows = [], capture = {}, custFail =
     onConflict: (cols) => { capture.custConflict = cols; return custSnapshots; },
     merge: () => {
       capture.custMerged = true;
-      return custFail ? Promise.reject(new Error('boom')) : Promise.resolve();
+      return custFail ? Promise.reject(custFail instanceof Error ? custFail : new Error('boom')) : Promise.resolve();
     },
     // prune chain: .where({period_month}).whereNotIn('customer_id', keepIds).del()
     where: (cond) => {
@@ -78,7 +79,7 @@ function makeFakeDb({ tierRows = [], customerRows = [], capture = {}, custFail =
   const planSnapshots = {
     insert: (rows) => { capture.planRows = rows; return planSnapshots; },
     onConflict: (cols) => { capture.planConflict = cols; return planSnapshots; },
-    merge: () => (planFail ? Promise.reject(new Error('plan boom')) : Promise.resolve()),
+    merge: () => (planFail ? Promise.reject(planFail instanceof Error ? planFail : new Error('plan boom')) : Promise.resolve()),
     where: (cond) => {
       capture.planPruneWhere = cond;
       return {
@@ -236,7 +237,7 @@ describe('recordCustomerMrrSnapshots', () => {
 describe('recordCustomerPlanSnapshots', () => {
   const month = etMonthStart();
 
-  test('saves every plan member whatever its billing lane, with the two columns the monthly-dues rule reads', async () => {
+  test('saves every plan member, plan level or monthly dues, with the two columns the monthly-dues rule reads', async () => {
     const { INTERNAL_TEST_CUSTOMERS } = require('../services/internal-test-customers');
     const capture = {};
     const out = await recordCustomerPlanSnapshots(month, makeFakeDb({
@@ -244,14 +245,16 @@ describe('recordCustomerPlanSnapshots', () => {
         { customer_id: 'c1', monthly_rate: '55.50', waveguard_tier: 'Gold', billing_mode: 'per_application' },
         { customer_id: 'c2', monthly_rate: '40', waveguard_tier: 'Silver', billing_mode: null },
         { customer_id: 'c3', monthly_rate: null, waveguard_tier: 'Gold', billing_mode: 'per_visit' },
+        { customer_id: 'c4', monthly_rate: '35', waveguard_tier: null, billing_mode: 'monthly_membership' },
       ],
       capture,
     }));
 
-    expect(out).toEqual({ period_month: month, count: 3, removed: 0 });
-    // The recurring-plan audience (computeRecurringPlans' filter), not the monthly-dues lane,
-    // and members with no monthly price on file stay in at 0.
+    expect(out).toEqual({ period_month: month, count: 4, removed: 0 });
+    // Either audience: a plan level (computeRecurringPlans' rule) or the monthly-dues lane, so a
+    // monthly member with no level stays in, and members with no monthly price on file stay in at 0.
     expect(capture.whereRaw).toBe(MEMBERSHIP_TIER_SQL);
+    expect(capture.orWhereRaw).toBe(MONTHLY_LANE_SQL);
     expect(capture.wheres).toContainEqual(['c.active', true]);
     expect(capture.wheres).not.toContainEqual(['c.monthly_rate', '>', 0]);
     expect(capture.tierExcluded).toEqual(INTERNAL_TEST_CUSTOMERS);
@@ -260,6 +263,7 @@ describe('recordCustomerPlanSnapshots', () => {
       expect.objectContaining({ period_month: month, customer_id: 'c1', monthly_rate: 55.5, waveguard_tier: 'Gold', billing_mode: 'per_application' }),
       expect.objectContaining({ period_month: month, customer_id: 'c2', monthly_rate: 40, waveguard_tier: 'Silver', billing_mode: null }),
       expect.objectContaining({ period_month: month, customer_id: 'c3', monthly_rate: 0, waveguard_tier: 'Gold', billing_mode: 'per_visit' }),
+      expect.objectContaining({ period_month: month, customer_id: 'c4', monthly_rate: 35, waveguard_tier: null, billing_mode: 'monthly_membership' }),
     ]);
   });
 
@@ -402,6 +406,29 @@ describe('recordMrrSnapshot', () => {
     expect(capture.merged).toBe(true);
     expect(capture.custMerged).toBe(true);
     expect(out).toMatchObject({ total: 1000, customerSnapshot: { count: 1 }, planSnapshot: null });
+  });
+
+  test.each([
+    ['plan price', 'planFail', 'plan price snapshot failed'],
+    ['per-customer', 'custFail', 'per-customer snapshot failed'],
+  ])('a failed %s write logs the database reason, never the statement with its prices', async (_label, failKey, logText) => {
+    const logger = require('../services/logger');
+    const spy = jest.spyOn(logger, 'error').mockImplementation(() => {});
+    // Knex puts the whole statement, values included, before " - " and Postgres's reason.
+    const err = Object.assign(new Error(
+      'insert into "snapshots" ("customer_id", "monthly_rate") values (\'cust-77aa\', 987.65) - value too long for type character varying(8)',
+    ), { code: '22001' });
+    try {
+      await recordMrrSnapshot(etMonthStart(), makeFakeDb({
+        customerRows: [{ customer_id: 'cust-77aa', monthly_rate: '987.65', waveguard_tier: 'Gold', billing_mode: null }],
+        [failKey]: err,
+      }));
+      const line = spy.mock.calls.map((call) => String(call[0])).find((text) => text.includes(logText));
+      expect(line).toMatch(/: 22001 value too long for type character varying\(8\)$/);
+      expect(line).not.toMatch(/insert into|987\.65|cust-77aa/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('a failed pending-prepay lookup still saves plan prices, which never read it', async () => {

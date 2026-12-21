@@ -117,19 +117,14 @@ function excludeInternalTestCustomers(conn) {
  * autopay_coverage_low alert so all three count the exact same recurring base
  * and exclude one-time customers.
  */
-//
-// `includeUnpriced` also keeps members with no monthly price on file (most
-// per-visit plans, some annual prepay). Only the plan price snapshot asks for
-// it, so a member whose price is filled in or cleared later never reads there
-// as a new or cancelled plan.
-function whereRecurringPlanCustomer(qb, conn, alias = 'c', { includeUnpriced = false } = {}) {
+function whereRecurringPlanCustomer(qb, conn, alias = 'c') {
   const col = (name) => (alias ? `${alias}.${name}` : name);
   const tierSql = alias === 'c' ? MEMBERSHIP_TIER_SQL : MEMBERSHIP_TIER_SQL.replace(/\bc\./g, alias ? `${alias}.` : '');
   const filtered = qb
     .where(col('active'), true)
-    .whereNull(col('deleted_at'));
-  if (!includeUnpriced) filtered.where(col('monthly_rate'), '>', 0);
-  filtered.whereRaw(tierSql);
+    .whereNull(col('deleted_at'))
+    .where(col('monthly_rate'), '>', 0)
+    .whereRaw(tierSql);
   if (INTERNAL_TEST_CUSTOMERS.length) {
     filtered.whereNotIn(
       conn.raw(`LOWER(COALESCE(${col('first_name')}, '') || ' ' || COALESCE(${col('last_name')}, ''))`),

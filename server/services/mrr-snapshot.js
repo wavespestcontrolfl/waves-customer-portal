@@ -1,6 +1,11 @@
-const { computeMrrBreakdown, mrrPopulationQuery, whereRecurringPlanCustomer } = require('./mrr-breakdown');
+const { computeMrrBreakdown, mrrPopulationQuery, excludeInternalTestCustomers } = require('./mrr-breakdown');
+const { MEMBERSHIP_TIER_SQL, MONTHLY_LANE_SQL } = require('./billing-lane');
 const { etMonthStart, etDateString } = require('../utils/datetime-et');
 const logger = require('./logger');
+
+// Knex writes the whole statement, bound values included, into err.message, so
+// a failed batch upsert would log every customer's price: log Postgres's reason.
+const dbReason = (err) => `${err?.code ? `${err.code} ` : ''}${String(err?.message || err).split(' - ').pop()}`;
 
 // The payment-pending annual-prepay ids computeMrrBreakdown unions into its
 // population (those rows sit on billing_mode 'per_application' until the
@@ -150,10 +155,12 @@ async function replaceMonthRows(conn, table, periodMonth, records) {
  * Upsert the CURRENT price of every recurring plan member, whatever its billing
  * lane, into customer_plan_snapshots for `periodMonth`, so revenue kept from
  * existing customers can be measured later. customer_mrr_snapshots keeps only
- * the monthly-dues lane (#3669). Members with no monthly price on file are kept
- * at 0, so the rows with a price are exactly the computeRecurringPlans
- * population. Prices are read live, so only the current ET month is ever
- * written: a past month keeps the rows it closed with.
+ * the monthly-dues lane (#3669). A member is either audience: a plan level
+ * (MEMBERSHIP_TIER_SQL, computeRecurringPlans) or the monthly-dues lane
+ * (MONTHLY_LANE_SQL), with no price filter. Members with no monthly price on
+ * file are kept at 0, so each canonical population is these rows with a price.
+ * Prices are read live, so only the current ET month is ever written: a past
+ * month keeps the rows it closed with.
  *
  * @param {string} periodMonth  YYYY-MM-01
  * @param {import('knex')} [conn]
@@ -163,7 +170,11 @@ async function recordCustomerPlanSnapshots(periodMonth, conn) {
   if (String(periodMonth) !== etMonthStart()) {
     return { period_month: periodMonth, count: 0, removed: 0, skipped: 'not_current_month' };
   }
-  const rows = await whereRecurringPlanCustomer(conn('customers as c'), conn, 'c', { includeUnpriced: true })
+  const rows = await conn('customers as c')
+    .where('c.active', true)
+    .whereNull('c.deleted_at')
+    .where(function planOrDuesMember() { this.whereRaw(MEMBERSHIP_TIER_SQL).orWhereRaw(MONTHLY_LANE_SQL); })
+    .modify(excludeInternalTestCustomers(conn))
     .select('c.id as customer_id', 'c.monthly_rate as monthly_rate', 'c.waveguard_tier as waveguard_tier', 'c.billing_mode as billing_mode');
   const capturedAt = new Date();
   return replaceMonthRows(conn, 'customer_plan_snapshots', periodMonth, rows.map((r) => ({
@@ -194,7 +205,7 @@ async function recordMrrSnapshot(periodMonth = etMonthStart(), conn) {
     planSnapshot = await recordCustomerPlanSnapshots(periodMonth, conn);
     logger.info(`[mrr-snapshot] ${periodMonth}: plan price rows=${planSnapshot.count}`);
   } catch (err) {
-    logger.error(`[mrr-snapshot] plan price snapshot failed for ${periodMonth}: ${err.message}`);
+    logger.error(`[mrr-snapshot] plan price snapshot failed for ${periodMonth}: ${dbReason(err)}`);
   }
   // Never rewrite a PRE-BOUNDARY month at all (Codex #3669 r6 + r14): the
   // month-end capture calls this on the CLOSING month, so a deploy landing
@@ -247,7 +258,7 @@ async function recordMrrSnapshot(periodMonth = etMonthStart(), conn) {
     customerSnapshot = await recordCustomerMrrSnapshots(periodMonth, conn);
     logger.info(`[mrr-snapshot] ${periodMonth}: per-customer rows=${customerSnapshot.count}`);
   } catch (err) {
-    logger.error(`[mrr-snapshot] per-customer snapshot failed for ${periodMonth}: ${err.message}`);
+    logger.error(`[mrr-snapshot] per-customer snapshot failed for ${periodMonth}: ${dbReason(err)}`);
   }
 
   return { period_month: periodMonth, ...breakdown, by_tier, customerSnapshot, planSnapshot };
