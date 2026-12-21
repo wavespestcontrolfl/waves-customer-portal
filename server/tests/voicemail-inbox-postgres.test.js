@@ -169,20 +169,23 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     expect(await count()).toBe(before + 3);
   });
 
-  test('their later call that a person or the AI answered counts as done; a missed one does not', async () => {
+  test('their later call that a person or the AI answered counts as done; a missed one, or one that asked for a callback itself, does not', async () => {
     const before = await count();
-    const [answeredPhone, aiPhone, missedPhone] = [phone(), phone(), phone()];
+    const [answeredPhone, aiPhone, missedPhone, failedPhone] = [phone(), phone(), phone(), phone()];
     const answered = await call({ from_phone: answeredPhone, created_at: ago(60 * 60 * 1000) });
     const ai = await call({ from_phone: aiPhone, created_at: ago(60 * 60 * 1000) });
     const missed = await call({ from_phone: missedPhone, created_at: ago(60 * 60 * 1000) });
+    const failed = await call({ from_phone: failedPhone, created_at: ago(60 * 60 * 1000) });
     const callIn = (from, fields = {}) => call({ from_phone: from, to_phone: '+19412975749', status: 'completed', answered_by: 'human',
       transcription: null, recording_url: null, ...fields });
     await callIn(answeredPhone);
     await callIn(aiPhone, { answered_by: 'ai_agent' });
     await callIn(missedPhone, { status: 'no-answer', answered_by: 'missed' });
+    // The AI could not finish and filed the office a callback for that call (relay-conversation.js _fileFailureCallback).
+    await callIn(failedPhone, { answered_by: 'ai_agent', voicemail_callback_alerted_at: new Date() });
 
-    expect(await count()).toBe(before + 1);
-    expect((await returnedFor([answered, ai, missed])).map(({ id, via }) => ({ id, via })).sort((x, y) => x.via.localeCompare(y.via)))
+    expect(await count()).toBe(before + 2);
+    expect((await returnedFor([answered, ai, missed, failed])).map(({ id, via }) => ({ id, via })).sort((x, y) => x.via.localeCompare(y.via)))
       .toEqual([{ id: ai, via: 'ai_answered' }, { id: answered, via: 'answered' }]);
   });
 
