@@ -78,13 +78,13 @@ describe("PricingLogicPanel foundation", () => {
     }));
 
     renderPanel("?service=global");
-    fireEvent.click(await screen.findByRole("button", { name: "Raw JSON" }));
-    const editor = screen.getByLabelText("Configuration JSON");
+    fireEvent.click(await screen.findByRole("button", { name: "Edit as text" }));
+    const editor = screen.getByLabelText("Setting as text");
     fireEvent.change(editor, { target: { value: '{"value":41,"enabled":true}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Save failed: Global adjustments. Synthetic save failure")).toBeInTheDocument();
-    expect(screen.getByLabelText("Configuration JSON")).toHaveValue('{"value":41,"enabled":true}');
+    expect(screen.getByLabelText("Setting as text")).toHaveValue('{"value":41,"enabled":true}');
   });
 
   it("opens a second cell only after an earlier array save finishes, so its draft is never lost", async () => {

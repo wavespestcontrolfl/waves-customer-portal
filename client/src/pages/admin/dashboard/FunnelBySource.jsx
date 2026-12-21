@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Badge, cn, Select, UiSurface } from "../../../components/ui";
 import { EmptyState, fmtInt, fmtMoneyCompact } from "../../../components/dashboard/charts";
 import Verdict from "./Verdict";
@@ -69,8 +68,7 @@ function StageBars({ s, stages }) {
   );
 }
 
-export default function FunnelBySource({ data, loading, error }) {
-  const [view, setView] = useState("source");
+export default function FunnelBySource({ data, loading, error, view, onView }) {
   if (loading && !data) return <EmptyState>Loading…</EmptyState>;
   if (error && !data) return <EmptyState>Failed to load the lead funnel for this period</EmptyState>;
   if (!data?.sources?.length) return <EmptyState>No attributed leads this period</EmptyState>;
@@ -97,7 +95,7 @@ export default function FunnelBySource({ data, loading, error }) {
       </div>
       <label className="flex items-center gap-2 mb-3 text-ui-caption text-ink-secondary">
         View by
-        <Select size="sm" className="!w-auto" value={view} onChange={(e) => setView(e.target.value)}>
+        <Select size="sm" className="!w-auto" value={view} onChange={(e) => onView(e.target.value)}>
           {VIEWS.map((v) => (
             <option key={v.key} value={v.key}>{v.label}</option>
           ))}
