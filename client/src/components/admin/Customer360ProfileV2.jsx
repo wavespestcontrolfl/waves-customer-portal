@@ -9682,22 +9682,18 @@ function useCustomerProfileNavigation({
     onDraftActiveChange?.(active);
   }, [onDraftActiveChange]);
   const { ask, dialog: discardDialog } = useAdminDialogs(customerId);
-  const guardNavigateAway = async (navigate) => {
-    if (draftActiveRef.current && !(await confirmDiscardDraft(ask))) return;
+  const guardNavigateAway = async (navigate, leaving = true) => {
+    if (leaving && draftActiveRef.current && !(await confirmDiscardDraft(ask))) return;
     navigate();
   };
   const guardedClose = () => guardNavigateAway(() => onClose?.());
   const guardedSelectCustomer = onSelectCustomer
     ? (id) => guardNavigateAway(() => onSelectCustomer(id))
     : undefined;
-  const requestTabChange = (next, afterChange) => {
-    const change = () => {
-      setActiveTab(next);
-      if (afterChange) requestAnimationFrame(afterChange);
-    };
-    if (next === activeTab) change();
-    else void guardNavigateAway(change);
-  };
+  const requestTabChange = (next, afterChange) => guardNavigateAway(() => {
+    setActiveTab(next);
+    if (afterChange) requestAnimationFrame(afterChange);
+  }, next !== activeTab);
   // Every sub-modal owns Escape while it is open (ui/Dialog and the
   // hand-rolled modals each close themselves through useModalFocus); the
   // profile only closes when nothing sits above it — otherwise one keypress
@@ -9782,10 +9778,7 @@ function useCustomerProfileNavigation({
     cancelPlanOpen,
     refundPayment,
     removePaymentMethod,
-    handleDraftActiveChange,
-    discardDialog,
-    guardedClose,
-    guardedSelectCustomer,
+    handleDraftActiveChange, discardDialog, guardedClose, guardedSelectCustomer,
   };
 }
 
@@ -10123,10 +10116,7 @@ export default function Customer360ProfileV2({
     cancelPlanOpen,
     refundPayment,
     removePaymentMethod,
-    handleDraftActiveChange,
-    discardDialog,
-    guardedClose,
-    guardedSelectCustomer,
+    handleDraftActiveChange, discardDialog, guardedClose, guardedSelectCustomer,
   } = useCustomerProfileNavigation({
     profileReloadKey,
     initialTab,
