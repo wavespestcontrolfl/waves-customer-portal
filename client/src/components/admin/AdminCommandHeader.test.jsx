@@ -30,6 +30,22 @@ describe("AdminCommandHeader heading hierarchy", () => {
     expect(screen.queryByText("Every report in one place.")).toBeNull();
   });
 
+  it("reveals a partly visible action when the keyboard reaches either edge", () => {
+    const actions = ["Edit", "View details", "Download history"].map(label => ({ label }));
+    render(<AdminCommandHeader title="Office" actions={actions} />);
+    const first = screen.getByRole("button", { name: "Edit" });
+    const last = screen.getByRole("button", { name: "Download history" });
+    const row = first.parentElement;
+    Object.defineProperties(row, { clientWidth: { value: 320 }, scrollWidth: { value: 360 } });
+    row.getBoundingClientRect = () => ({ left: 16, right: 336 });
+    last.getBoundingClientRect = () => ({ left: 220, right: 376 });
+    last.focus();
+    expect(row.scrollLeft).toBe(40);
+    first.getBoundingClientRect = () => ({ left: -24, right: 72 });
+    first.focus();
+    expect(row.scrollLeft).toBe(0);
+  });
+
   it("shows every action as a yellow button except a quiet way out", () => {
     render(<AdminCommandHeader title="Invoices" actions={[
       { label: "Invoice list", variant: "ghost" },

@@ -310,8 +310,6 @@ it("opens ?filter=drafts directly on Drafts with a summary banner and 1-tap Send
     }
     return response({ resolved: 0, drafted: 0, sources: [] });
   });
-  vi.spyOn(window, "confirm").mockReturnValue(true);
-
   renderPage("/admin/pipeline?tab=estimates&filter=drafts", 1440);
   await screen.findByText("Draft One");
   expect(screen.queryByText("Already Sent Row")).not.toBeInTheDocument();
@@ -325,6 +323,7 @@ it("opens ?filter=drafts directly on Drafts with a summary banner and 1-tap Send
   expect(deleteButtons).toHaveLength(2);
 
   fireEvent.click(deleteButtons[0]);
+  fireEvent.click(await screen.findByRole("button", { name: "Delete draft" }));
   await waitFor(() =>
     expect(fetch).toHaveBeenCalledWith(
       "/api/admin/estimates/draft-1",
