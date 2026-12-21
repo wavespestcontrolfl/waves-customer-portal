@@ -9,11 +9,6 @@ vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
 vi.mock("../../components/tech/CreateProjectModal", () => ({ default: () => null }));
 vi.mock("../../components/tech/WdoIntelligenceBar", () => ({ default: () => null }));
 vi.mock("../../components/tech/WdoSignaturePad", () => ({ default: () => null }));
-vi.mock("../../components/tech/ProjectFindingFieldInput", () => ({
-  default: ({ field, id, value, onChange }) => <input id={id} aria-label={field.label} value={value} onChange={(event) => onChange(event.target.value)} />,
-  hasCatalogBackedProjectFields: () => false,
-  normalizeApplicationRows: (value) => Array.isArray(value) ? value : [],
-}));
 vi.mock("../ProjectReportViewPage", () => ({ parseSections: () => null, TERMITE_COMPLIANCE_SECTIONS: {} }));
 
 import ProjectsPage from "./ProjectsPage";

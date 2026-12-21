@@ -625,6 +625,67 @@ describe('admin projects routes', () => {
     }
   });
 
+  test('unlinked one_time_pest_treatment create is rejected even while project_required keys keep it backed (owner ruling 2026-12-20)', async () => {
+    db.schema = { hasTable: jest.fn().mockResolvedValue(true) };
+    db.mockImplementation((table) => {
+      if (table === 'service_completion_profiles') return modeAwareProfilesChain({
+        flipped: [],
+        backed: [{ project_type: 'one_time_pest_treatment' }],
+      });
+      throw new Error(`Unexpected table query: ${table}`);
+    });
+
+    try {
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/projects`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ customer_id: 'customer-1', project_type: 'one_time_pest_treatment' }),
+        });
+        const body = await res.json();
+        expect(res.status).toBe(422);
+        expect(body.code).toBe('project_type_linked_only');
+      });
+    } finally {
+      delete db.schema;
+    }
+  });
+
+  test('one_time_pest_treatment cannot bypass linked-only guard by linking a pre-treat visit', async () => {
+    db.schema = { hasTable: jest.fn().mockResolvedValue(true) };
+    db.mockImplementation((table) => {
+      if (table === 'scheduled_services') return chain({
+        first: jest.fn().mockResolvedValue({ id: 'svc-pretreat', service_id: null, service_type: 'Slab Pre-Treat Termite Service', customer_id: 'customer-1' }),
+      });
+      if (table === 'services') return chain({ first: jest.fn().mockResolvedValue(null) });
+      if (table === 'service_completion_profiles') return modeAwareProfilesChain({
+        flipped: [],
+        backed: [{ project_type: 'one_time_pest_treatment' }],
+        first: null,
+      });
+      throw new Error(`Unexpected table query: ${table}`);
+    });
+
+    try {
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/projects`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customer_id: 'customer-1',
+            project_type: 'one_time_pest_treatment',
+            scheduled_service_id: 'svc-pretreat',
+          }),
+        });
+        const body = await res.json();
+        expect(res.status).toBe(422);
+        expect(body.code).toBe('project_type_link_mismatch');
+      });
+    } finally {
+      delete db.schema;
+    }
+  });
+
   test('linked-only WDO create passes with its scheduled-visit link', async () => {
     // The linked service's own special_project profile pointing at
     // wdo_inspection is the one door in — same bypass as the managed gate.

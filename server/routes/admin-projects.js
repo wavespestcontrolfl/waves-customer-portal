@@ -50,6 +50,24 @@ const {
   woodBasePlatePct,
 } = require('../services/project-types');
 const { appointmentManagedProjectTypes, resolveCompletionProfileForServiceId, PROJECT_CREATION_LINKED_ONLY_TYPES } = require('../services/service-completion-profiles');
+
+const WDO_PRETREAT_LINKED_ONLY_MSG = 'WDO and pre-treat certificate reports are created from their scheduled visit — open the appointment in Dispatch or the tech portal and create the report there.';
+const WDO_PRETREAT_MISMATCH_MSG = 'The linked appointment is not a WDO / pre-treat visit — open the report from the compliance visit it documents.';
+const LINKED_ONLY_CREATE_MESSAGES = {
+  wdo_inspection: WDO_PRETREAT_LINKED_ONLY_MSG,
+  pre_treatment_termite_certificate: WDO_PRETREAT_LINKED_ONLY_MSG,
+  one_time_pest_treatment: 'Standalone project reports are retired — open the scheduled appointment in Schedule and complete it there.',
+};
+const LINKED_ONLY_MISMATCH_MESSAGES = {
+  wdo_inspection: WDO_PRETREAT_MISMATCH_MSG,
+  pre_treatment_termite_certificate: WDO_PRETREAT_MISMATCH_MSG,
+  one_time_pest_treatment: 'The linked appointment does not use this project report — open the visit in Schedule to complete it.',
+};
+const LEGACY_COMPLIANCE_LABEL_RE = {
+  wdo_inspection: /\bwdo\b|wood[\s-]?destroying/i,
+  pre_treatment_termite_certificate: /pre[\s-]?treat|slab/i,
+  one_time_pest_treatment: /(?!)/,
+};
 const { lookupPropertyFromAITrio } = require('../services/property-lookup/ai-property-lookup');
 const { lookupWdoHistory } = require('../services/property-lookup/wdo-history-lookup');
 const serviceLibrary = require('../services/service-library');
@@ -2081,7 +2099,7 @@ router.post('/', async (req, res, next) => {
     if (PROJECT_CREATION_LINKED_ONLY_TYPES.has(project_type)) {
       if (!linkedScheduledServiceId) {
         return res.status(422).json({
-          error: 'WDO and pre-treat certificate reports are created from their scheduled visit — open the appointment in Dispatch or the tech portal and create the report there.',
+          error: LINKED_ONLY_CREATE_MESSAGES[project_type],
           code: 'project_type_linked_only',
         });
       }
@@ -2089,13 +2107,9 @@ router.post('/', async (req, res, next) => {
         const linkedVisit = await db('scheduled_services')
           .where({ id: linkedScheduledServiceId })
           .first('service_type');
-        const label = String(linkedVisit?.service_type || '');
-        const legacyLabelMatches = project_type === 'wdo_inspection'
-          ? /\bwdo\b|wood[\s-]?destroying/i.test(label)
-          : /pre[\s-]?treat|slab/i.test(label);
-        if (!legacyLabelMatches) {
+        if (!LEGACY_COMPLIANCE_LABEL_RE[project_type].test(String(linkedVisit?.service_type || ''))) {
           return res.status(422).json({
-            error: 'The linked appointment is not a WDO / pre-treat visit — open the report from the compliance visit it documents.',
+            error: LINKED_ONLY_MISMATCH_MESSAGES[project_type],
             code: 'project_type_link_mismatch',
           });
         }
