@@ -182,6 +182,20 @@ async function taxSection(group, leaf) {
     );
 }
 describe("Finance workflow preservation", () => {
+  it("flags failed, canceled and reversed payouts but not paid or pending ones", async () => {
+    const statuses = ["failed", "canceled", "reversed", "paid", "pending", "in_transit"];
+    overrides.set("GET /api/admin/banking/payouts", () =>
+      response({ payouts: statuses.map((status) => ({ id: status, amount: 25, status })) }),
+    );
+    open(BankingPage);
+    const table = within(await screen.findByRole("table", { name: "Stripe payouts" }));
+    for (const status of ["failed", "canceled", "reversed"]) {
+      expect(await table.findByText(status)).toHaveClass("text-alert-fg");
+    }
+    for (const status of ["paid", "pending", "in transit"]) {
+      expect(table.getByText(status)).not.toHaveClass("text-alert-fg");
+    }
+  });
   it("keeps a single Standard Payout opener and returns focus to it when clicking does not focus it", async () => {
     open(BankingPage);
     const openers = await screen.findAllByRole("button", {

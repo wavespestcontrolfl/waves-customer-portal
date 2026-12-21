@@ -100,16 +100,8 @@ const fmtD = (d) => (d ? formatETDate(d) : "--");
 // Calendar-day values (Stripe arrival_date is midnight UTC "the day it
 // arrives") keep their day via the noon-UTC anchor.
 const fmtDay = (d) => (d ? formatETDateOnly(d) : "--");
-const STATUS_COLORS = {
-  paid: "#18181B",
-  pending: "#52525B",
-  in_transit: "#52525B",
-  failed: "#C8312F",
-  // Money clawed back or a payout that never happened is a genuine alert —
-  // these previously fell through to a calm neutral gray.
-  canceled: "#C8312F",
-  reversed: "#C8312F",
-};
+// Money clawed back or a payout that never happened needs an alert badge.
+const PAYOUT_ALERTS = new Set(["failed", "canceled", "reversed"]);
 const INSTANT_PAYOUT_FEE_RATE = 0.015;
 function newPayoutIdempotencyKey(method = "standard") {
   const prefix = method === "instant" ? "ipo" : "spo";
@@ -280,7 +272,7 @@ function PayoutsTab() {
                 <TD
                   data-label="Date"
                   nums
-                  className="banking-payout-date whitespace-nowrap font-medium text-zinc-900"
+                  className="banking-payout-date whitespace-nowrap font-medium text-ink-primary"
                 >
                   <Button
                     variant="ghost"
@@ -308,17 +300,13 @@ function PayoutsTab() {
                   data-label="Amount"
                   align="right"
                   nums
-                  className="banking-payout-amount whitespace-nowrap font-medium text-zinc-900"
+                  className="banking-payout-amount whitespace-nowrap font-medium text-ink-primary"
                 >
                   {fmtM(p.amount)}
                 </TD>
                 <TD data-label="Status" className="banking-payout-status">
                   <Badge
-                    tone={
-                      STATUS_COLORS[p.status] === "#C8312F"
-                        ? "alert"
-                        : "neutral"
-                    }
+                    tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}
                   >
                     {p.status?.replaceAll("_", " ")}
                   </Badge>
@@ -538,21 +526,8 @@ function CashFlowTab() {
     summary.net ?? summary.operating_cash_flow ?? summary.net_cash_flow ?? 0;
   return (
     <div>
-      <div
-        style={{
-          display: "flex",
-          gap: 10,
-          marginBottom: 16,
-          flexWrap: "wrap",
-          alignItems: "center",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            gap: 4,
-          }}
-        >
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <div className="flex gap-1">
           {["weekly", "monthly"].map((p) => (
             <Button
               key={p}
@@ -564,40 +539,30 @@ function CashFlowTab() {
               {p}
             </Button>
           ))}
-        </div>{" "}
-        <Field label="Start date" className="min-w-0">
-          <Input
-            type="date"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            style={{
-              width: 140,
-            }}
-          />
-        </Field>{" "}
-        <span
-          style={{
-            color: "#71717A",
-            fontSize: 14,
-          }}
-        >
-          to
-        </span>{" "}
-        <Field label="End date" className="min-w-0">
-          <Input
-            type="date"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            style={{
-              width: 140,
-            }}
-          />
-        </Field>{" "}
+        </div>
+        <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-auto">
+          <Field label="Start date" className="min-w-0">
+            <Input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-full min-w-0"
+            />
+          </Field>
+          <Field label="End date" className="min-w-0">
+            <Input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-full min-w-0"
+            />
+          </Field>
+        </div>
       </div>
       {loading && (
         <div
           style={{
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
             padding: 16,
             textAlign: "center",
@@ -623,44 +588,44 @@ function CashFlowTab() {
                 bottom: 0,
               }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke={"#E4E4E7"} />{" "}
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-default)" />{" "}
               <XAxis
                 dataKey="label"
                 tick={{
-                  fill: "#71717A",
+                  fill: "var(--text-secondary)",
                   fontSize: 14,
                 }}
                 axisLine={{
-                  stroke: "#E4E4E7",
+                  stroke: "var(--border-strong)",
                 }}
               />{" "}
               <YAxis className="u-nums"
                 tick={{
-                  fill: "#71717A",
+                  fill: "var(--text-secondary)",
                   fontSize: 14,
                 }}
                 axisLine={{
-                  stroke: "#E4E4E7",
+                  stroke: "var(--border-strong)",
                 }}
                 tickFormatter={(v) => "$" + (v / 1000).toFixed(0) + "k"}
               />{" "}
-              <Tooltip content={<CashFlowTooltip />} />{" "}
+              <Tooltip cursor={{ fill: "var(--surface-hover)" }} content={<CashFlowTooltip />} />{" "}
               <Legend
                 wrapperStyle={{
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                 }}
               />{" "}
               <Bar
                 dataKey="money_in"
                 name="Money In"
-                fill={"#18181B"}
+                fill="var(--waves-ocean)"
                 radius={[4, 4, 0, 0]}
               />{" "}
               <Bar
                 dataKey="money_out"
                 name="Money Out"
-                fill={"#A1A1AA"}
+                fill="var(--waves-ring-reports)"
                 radius={[4, 4, 0, 0]}
               />{" "}
             </BarChart>{" "}
@@ -668,21 +633,7 @@ function CashFlowTab() {
         </Card>
       )}
       {!loading && loadError && (
-        <div
-          style={{
-            background: "#C8312F11",
-            border: "1px solid #C8312F",
-            borderRadius: 8,
-            padding: "14px 16px",
-            color: "#C8312F",
-            fontSize: 14,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
+        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
           <span>
             Couldn't load cash flow ({loadError}). Figures are unavailable — not
             zero.
@@ -732,7 +683,7 @@ function CashFlowTooltip({ active, payload, label }) {
     >
       <div
         style={{
-          color: "#71717A",
+          color: "var(--text-secondary)",
           marginBottom: 4,
         }}
       >
@@ -821,7 +772,7 @@ function ReconciliationTab() {
       {loading && (
         <div
           style={{
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
             padding: 16,
             textAlign: "center",
@@ -832,21 +783,7 @@ function ReconciliationTab() {
       )}
 
       {!loading && loadError && (
-        <div
-          style={{
-            background: "#C8312F11",
-            border: "1px solid #C8312F",
-            borderRadius: 8,
-            padding: "14px 16px",
-            color: "#C8312F",
-            fontSize: 14,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 12,
-            flexWrap: "wrap",
-          }}
-        >
+        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
           <span>
             Couldn't load reconciliation ({loadError}) — outstanding payouts may
             be hidden.
@@ -865,7 +802,7 @@ function ReconciliationTab() {
       {!loading && !loadError && items.length === 0 && (
         <div
           style={{
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
             padding: 20,
             textAlign: "center",
@@ -1006,7 +943,7 @@ function ReconciliationTab() {
                       style={{
                         fontSize: 14,
                         color:
-                          parseFloat(discrepancy) > 0 ? "#18181B" : "#C8312F",
+                          parseFloat(discrepancy) > 0 ? "var(--text-primary)" : "var(--waves-ring-alert)",
                         alignSelf: "flex-end",
                         padding: "8px 0",
                       }}
@@ -1270,7 +1207,7 @@ function ExportsTab() {
           <div
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
               marginBottom: 6,
             }}
           >
@@ -1380,11 +1317,7 @@ function ExportsTab() {
                     </TD>
                     <TD>
                       <Badge
-                        tone={
-                          (STATUS_COLORS[p.status] || "#71717A") === "#C8312F"
-                            ? "alert"
-                            : "neutral"
-                        }
+                        tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}
                       >
                         {p.status}
                       </Badge>
@@ -1506,7 +1439,7 @@ function PayoutModal({
         <div
           style={{
             fontSize: 14,
-            color: "#71717A",
+            color: "var(--text-secondary)",
             marginBottom: 20,
           }}
         >
@@ -1606,7 +1539,7 @@ function PayoutModal({
           <div
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
               marginTop: 4,
             }}
           >
