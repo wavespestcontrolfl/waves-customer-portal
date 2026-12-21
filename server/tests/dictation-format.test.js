@@ -132,6 +132,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('One hundred and twenty-one days, no wait three days before we return.', 'Three days before we return.')).toBe(true);
     expect(validateProtectedFacts('Booked for June 4 and 5, no wait 6.', 'Booked for June 6.')).toBe(false);
     expect(validateProtectedFacts('Booked for June 4 and 5, no wait 6.', 'Booked for June 4 and 6.')).toBe(true);
+    expect(validateProtectedFacts('Use point twenty-five percent, no wait one percent around the garage.', 'Use point one percent around the garage.')).toBe(false);
+    expect(validateProtectedFacts('Use point twenty-five percent, no wait one percent around the garage.', 'Use one percent around the garage.')).toBe(true);
     expect(validateProtectedFacts('Booked your June 4 visit.', 'Booked your June four visit.')).toBe(false);
     expect(validateProtectedFacts('Booked your Dec 4 visit.', 'Booked your Dec four visit.')).toBe(false);
     expect(validateProtectedFacts('Suspected drywood termites in attic.', 'Drywood termites in attic.')).toBe(false);
@@ -233,6 +235,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
       'Point five thousand square feet of sod.',
       'One hundred and twenty-five thousand square feet.',
       'Gate code is 12-34 treatment complete.',
+      'Gate code is now 12-34 treatment complete.',
+      'Book for June second week if possible.',
+      'June first thing in the morning works.',
       'Pin: 12-34 visits logged.',
       'Booked for Dec 12 PM window.',
       'Booked for Dec. 12 PM window.',

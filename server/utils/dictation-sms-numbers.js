@@ -34,7 +34,7 @@ const NUM_TOK_PAT = `(?:\\d{1,2}|${NUM_WORD_PAT})`;
 const LARGE_PREFIX_RE = /\b(?:hundred|thousand|million|billion)(?:[ \t]+and)?(?:[ \t]+(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ \t-](?:one|two|three|four|five|six|seven|eight|nine))?|[ \t]+(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen))?(?:[ \t]+point(?:[ \t]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3})?[ \t-]*$/i;
 const TENS_LEAD_RE = /\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ \t-]*$/i;
 const RANGE_LEAD_RE = new RegExp(`(?:\\b${NUM_TOK_PAT})[ \\t]+(?:to|or)[ \\t]+$`, 'i');
-const MONEY_OR_CODE_LEAD_RE = /(?:\$|#|no\.|i-|ph|\b(?:apt\.?|unit|suite|ste\.?|lot|box|station|step|reply|card|code|pin|lockbox|keypad|gate|door)(?:[ \t]*(?::|#|\b(?:is|was|are|number|num|no\.?)\b))*)[ \t]*$/i;
+const MONEY_OR_CODE_LEAD_RE = /(?:\$|#|no\.|i-|ph|\b(?:apt\.?|unit|suite|ste\.?|lot|box|station|step|reply|card|code|pin|lockbox|keypad|gate|door)(?:[ \t]*(?::|#|\b(?:is|was|are|now|currently|still|just|set|changed|updated|to|number|num|no\.?)\b))*)[ \t]*$/i;
 const NON_SENTENCE_ABBREV_RE = /\b(?:approx|a\.m|p\.m|no|sq|ft|st|ave|dr|rd|blvd|ln|ct|mr|mrs|ms|vs|etc)\.[ \t]*$/i;
 const SPOKEN_HOUR_LEAD_RE = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[ \t]*$/i;
 const MONTH_LEAD_RE = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan\.?|Feb\.?|Mar\.?|Apr\.?|Jun\.?|Jul\.?|Aug\.?|Sept?\.?|Oct\.?|Nov\.?|Dec\.?)[ \t]*$/i;
@@ -57,9 +57,10 @@ const NOON_RE = /(?<!\d[:.])\b(?:12(?::00)?|twelve)[ \t]*(?:p\.m\.|pm\b)/gi;
 const MIDNIGHT_RE = /(?<!\d[:.])\b(?:12(?::00)?|twelve)[ \t]*(?:a\.m\.|am\b)/gi;
 const UNAMBIGUOUS_MONTH_PAT = 'January|February|March|April|June|July|August|September|October|November|December';
 const ORDINAL_PAT = Object.keys(ORDINAL_WORDS).sort((a, b) => b.length - a.length).join('|');
-const DATE_ORDINAL_WORD_RE = new RegExp(`\\b(${UNAMBIGUOUS_MONTH_PAT})[ \\t]+(${ORDINAL_PAT})\\b`, 'gi');
-const DATE_ORDINAL_NUM_RE = new RegExp(`\\b(${UNAMBIGUOUS_MONTH_PAT}|May)[ \\t]+(\\d{1,2})(?:st|nd|rd|th)\\b`, 'gi');
-const MAY_ORDINAL_WORD_RE = new RegExp(`\\b(May)[ \\t]+(${ORDINAL_PAT})\\b(?![ \\t]+(?:want|need|have|be|like|try|get|go|see|call|send|treat|spray|check|return|come|stop|take)\\b)`, 'g');
+const NON_CALENDAR_ORDINAL_AFTER = '(?![ \\t]+(?:week|weeks|day|days|month|months|quarter|quarters|half|part|time|thing|attempt|attempts|round|rounds|floor|place|step|option|choice|try|one|two|three)\\b)';
+const DATE_ORDINAL_WORD_RE = new RegExp(`\\b(${UNAMBIGUOUS_MONTH_PAT})[ \\t]+(${ORDINAL_PAT})\\b${NON_CALENDAR_ORDINAL_AFTER}`, 'gi');
+const DATE_ORDINAL_NUM_RE = new RegExp(`\\b(${UNAMBIGUOUS_MONTH_PAT}|May)[ \\t]+(\\d{1,2})(?:st|nd|rd|th)\\b${NON_CALENDAR_ORDINAL_AFTER}`, 'gi');
+const MAY_ORDINAL_WORD_RE = new RegExp(`\\b(May)[ \\t]+(${ORDINAL_PAT})\\b(?![ \\t]+(?:want|need|have|be|like|try|get|go|see|call|send|treat|spray|check|return|come|stop|take)\\b)${NON_CALENDAR_ORDINAL_AFTER}`, 'g');
 const SENTENCE_START_COUNT_RE = new RegExp(`(^|[.!?][ \\t]+|\\n+)(\\d{1,2})[ \\t]+(${COUNT_TIME_UNITS})\\b`, 'gi');
 
 function parseNum0to99(raw) {

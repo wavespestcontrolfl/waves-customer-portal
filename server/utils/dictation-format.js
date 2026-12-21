@@ -295,7 +295,6 @@ function correctionValueKind(tokens, idx, dir) {
 const TENS_WORD_SET = new Set(['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']);
 const ONES_WORD_SET = new Set(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']);
 const MAGNITUDE_WORD_SET = new Set(['hundred', 'thousand', 'million', 'billion']);
-const DIGIT_WORD_RE = /^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)$/;
 const SMALL_NUM_WORD_RE = /^(?:\d{1,3}|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)$/;
 const CORRECTION_NUM_WORD_RE = /^(?:-?\$?-?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[.:/]\d+)*%?|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|quarter)$/;
 
@@ -310,7 +309,7 @@ function rewindNumberStart(tokens, endIdx, sentenceBreakBefore, commaAfter) {
     const curr = tokens[start];
     if ((TENS_WORD_SET.has(prev) && ONES_WORD_SET.has(curr)) || isMagnitudePair(prev, curr)) { start -= 1; continue; }
     if (prev === 'and' && canStep(start - 1) && MAGNITUDE_WORD_SET.has(tokens[start - 2]) && SMALL_NUM_WORD_RE.test(curr)) { start -= 2; continue; }
-    if (prev === 'point' && DIGIT_WORD_RE.test(curr)) { start -= (canStep(start - 1) && SMALL_NUM_WORD_RE.test(tokens[start - 2])) ? 2 : 1; continue; }
+    if (prev === 'point' && SMALL_NUM_WORD_RE.test(curr)) { start -= (canStep(start - 1) && SMALL_NUM_WORD_RE.test(tokens[start - 2])) ? 2 : 1; continue; }
     break;
   }
   return start;
