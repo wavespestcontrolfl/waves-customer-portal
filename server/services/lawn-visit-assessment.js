@@ -117,45 +117,71 @@ async function prepareVisitImagesForLlm(photos, zones, validPrior) {
   return Promise.all(rawImages.map(downscaleImageForLlm));
 }
 
+function buildVisitDispatchPayload({ prompt, photoCount, context, shotList, zones, validPrior, images, thinkingLevel, timeoutMs }) {
+  return {
+    system: prompt.system,
+    text: buildUserText(photoCount, context, { shotList, zones, priorPhotos: validPrior }),
+    images,
+    jsonMode: true,
+    jsonSchema: prompt.schema,
+    maxTokens: MAX_OUTPUT_TOKENS,
+    ...(thinkingLevel ? { thinkingLevel } : {}),
+    ...(timeoutMs != null ? { timeoutMs: Math.max(1000, timeoutMs) } : {}),
+    reasoningEffort: 'medium',
+    laneId: 'lawn_visit_assessment',
+    promptVersion: prompt.version,
+  };
+}
+
+function completeVisitResult({ base, outcome, assessed, referee, photos, zones, context, shotList, lighting, scale2, refereeOn, started }) {
+  return {
+    ...base,
+    status: 'complete',
+    reason: null,
+    provider: outcome.provider,
+    model: outcome.model,
+    fallbackUsed: !!outcome.fallbackUsed,
+    usage: outcome.usage || null,
+    raw: outcome.json,
+    ...withoutNoteInfluencedProse(normalizeAssessment(assessed, photos.length, zones, { shotList, lighting, scale2 }), context.technicianNotes),
+    ...(refereeOn ? { referee, latencyMs: Date.now() - started } : {}),
+  };
+}
+
 async function analyzeVisit({ photos = [], priorPhotos = [], visionContext = {}, thinkingLevel, shotList = false, lighting = gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'), scale2 = lawnScoreScaleV2Live(), timeoutMs, skipReferee = false } = {}) {
   const { error, zones } = validateVisitPhotos(photos, { shotList });
   if (error) throw Object.assign(new Error(error), { code: 'INVALID_VISIT_PHOTOS', statusCode: 400 });
   const validPrior = priorComparisonImages(priorPhotos);
   const context = withPriorContext(visionContext, validPrior);
-  const images = await prepareVisitImagesForLlm(photos, zones, validPrior);
   const prompt = promptFor({ shotList, lighting, scale2 });
   const started = Date.now();
-  const policy = MODELS.TEXT_POLICIES.lawnVisitAssessment;
-  const payload = {
-    system: prompt.system, text: buildUserText(photos.length, context, { shotList, zones, priorPhotos: validPrior }), images,
-    jsonMode: true, jsonSchema: prompt.schema, maxTokens: MAX_OUTPUT_TOKENS,
-    ...(thinkingLevel ? { thinkingLevel } : {}),
-    ...(timeoutMs != null ? { timeoutMs: Math.max(1000, timeoutMs) } : {}),
-    reasoningEffort: 'medium', laneId: 'lawn_visit_assessment', promptVersion: prompt.version,
-  };
-  const outcome = await dispatchWithFallback(policy, payload, {
-    validate: (result) => validateAssessmentJson(result, photos.length, { lighting, scale2 }),
-    reserveFallbackBudget: true,
-    ...fastFlashRetryOptions(policy),
-  });
   const refereeOn = !skipReferee && lawnAssessmentRefereeLive();
-  const base = {
+  const makeBase = (failures) => ({
     promptVersion: prompt.version,
     contextHash: contextHash({ photos, photoZones: zones, priorPhotos: validPrior, visionContext: context, shotList, lighting, scale2 }),
     visionContext: contextSnapshot(context),
     technicianNotesPresent: !!context.technicianNotes,
     latencyMs: Date.now() - started,
-    failures: Array.isArray(outcome.failures) ? outcome.failures : [],
-  };
-  if (!outcome.ok) return unavailableAnalysis(base, outcome, { photoCount: photos.length, scale2, refereeOn });
-  const { assessed, referee } = await resolveVisitReferee({ refereeOn, outcome, policy, payload, photos, images, context, lighting, scale2, timeoutMs, started });
-  return {
-    ...base, status: 'complete', reason: null,
-    provider: outcome.provider, model: outcome.model, fallbackUsed: !!outcome.fallbackUsed,
-    usage: outcome.usage || null, raw: outcome.json,
-    ...withoutNoteInfluencedProse(normalizeAssessment(assessed, photos.length, zones, { shotList, lighting, scale2 }), context.technicianNotes),
-    ...(refereeOn ? { referee, latencyMs: Date.now() - started } : {}),
-  };
+    failures: Array.isArray(failures) ? failures : [],
+  });
+  try {
+    const images = await prepareVisitImagesForLlm(photos, zones, validPrior);
+    const policy = MODELS.TEXT_POLICIES.lawnVisitAssessment;
+    const payload = buildVisitDispatchPayload({ prompt, photoCount: photos.length, context, shotList, zones, validPrior, images, thinkingLevel, timeoutMs });
+    const outcome = await dispatchWithFallback(policy, payload, {
+      validate: (result) => validateAssessmentJson(result, photos.length, { lighting, scale2 }),
+      reserveFallbackBudget: true,
+      ...fastFlashRetryOptions(policy),
+    });
+    const base = makeBase(outcome.failures);
+    if (!outcome.ok) return unavailableAnalysis(base, outcome, { photoCount: photos.length, scale2, refereeOn });
+    const { assessed, referee } = await resolveVisitReferee({ refereeOn, outcome, policy, payload, photos, images, context, lighting, scale2, timeoutMs, started });
+    return completeVisitResult({ base, outcome, assessed, referee, photos, zones, context, shotList, lighting, scale2, refereeOn, started });
+  } catch (err) {
+    const msg = String(err?.message || err);
+    logger.warn(`[lawn-visit-assessment] unexpected AI error, preserving photos: ${msg}`);
+    return unavailableAnalysis(makeBase([{ error: msg }]), { reason: 'error' }, { photoCount: photos.length, scale2, refereeOn });
+  }
 }
 
 function contextSnapshot(context) {
