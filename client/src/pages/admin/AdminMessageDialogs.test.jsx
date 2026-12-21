@@ -61,7 +61,7 @@ it("cancels a callback and distinguishes canceled routing feedback from an empty
   expect(JSON.parse(writes()[0][1].body)).toMatchObject({ verdict: "deny", wrongFields: ["routing"] });
 });
 
-it.each([["voicemail", 0], ["history", 1], ["filtered voicemail", 0]])("dismisses a %s approval when the two feeds disagree on the number", async (source, index) => {
+it.each([["voicemail", 0], ["history", 1], ["filtered voicemail", 0], ["reassigned secondary number", 1]])("dismisses a %s approval when the two feeds disagree on the contact", async (source, index) => {
   const now = new Date().toISOString();
   const call = {
     id: "fixture", direction: "inbound", from_phone: "+15555550101", answered_by: "voicemail",
@@ -85,7 +85,7 @@ it.each([["voicemail", 0], ["history", 1], ["filtered voicemail", 0]])("dismisse
     expect(buttons).toHaveLength(filtered ? 1 : 2);
     fireEvent.click(buttons[index]);
     expect(screen.getByRole("dialog")).toHaveTextContent("5555550101");
-    const changed = { ...call, from_phone: "+15555550102" };
+    const changed = source === "reassigned secondary number" ? { ...call, customer_id: "different" } : { ...call, from_phone: "+15555550102" };
     if (filtered) history = changed;
     else recent = changed;
     await act(async () => { await vi.advanceTimersByTimeAsync(SUMMARY_POLL_MS); });

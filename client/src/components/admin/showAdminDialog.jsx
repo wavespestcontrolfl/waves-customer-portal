@@ -1,8 +1,18 @@
 // admin-ui-standard: v1
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { getAdminAuthToken, getAdminUser, isSameStaffSessionRenewal, subscribeAdminTokenRefresh } from "../../lib/adminAuth";
+
+// Only one bridge call can be pending. Its key is cleared on approval.
+export const bridgeCall = { current: null };
+export function useProfileCallApproval(data, customerId, isAdmin, loading) {
+  const { id, phone, firstName, lastName } = data?.customer || {};
+  useLayoutEffect(() => () => {
+    const call = bridgeCall.current;
+    if (call?.key && call.phone === phone && call.customerIdHint === id) call.controller.abort();
+  }, [id, phone, firstName, lastName, customerId, isAdmin, loading]);
+}
 
 // A menu can disappear while its question is open. Its original staff shell
 // and account must still own the question, even after a silent token refresh.

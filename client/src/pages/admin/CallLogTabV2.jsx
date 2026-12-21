@@ -624,7 +624,7 @@ function useRetainedCallsRefresh(active, loadCalls) {
 function callDialogIdentity(call, action) {
   if (action === "feedback") return JSON.stringify([call.id, call.routeDecision?.id, call.routeDecision?.revision]);
   const to = getCallBackTarget(call);
-  return JSON.stringify([call.id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
+  return JSON.stringify([call.id, call.customer_id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
 }
 
 function useCallDialogs(active, { filteredCalls, historyRows, recentVoicemails, calls }) {

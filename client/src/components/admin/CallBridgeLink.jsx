@@ -6,7 +6,7 @@
 // caller can pass className / style to match the surrounding text.
 
 import { useLayoutEffect, useMemo } from "react";
-import { captureDialogSession, showAdminDialog } from "./showAdminDialog";
+import { bridgeCall, captureDialogSession, showAdminDialog } from "./showAdminDialog";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 
@@ -34,21 +34,18 @@ export function callFailureMessage({ status, message, rejected } = {}) {
   return "We could not confirm the call. Check your phone before trying again.";
 }
 
-// Only one bridge call can be pending. A log row can disappear or be
-// reassigned while its standalone question is still on screen.
-let calling = null;
 const callKey = (phone, name, line, customerId) => JSON.stringify([phone, name, line, customerId]);
 
 export function LogCallApproval({ phone, name, line, message, expanded, canCall }) {
   const key = expanded && canCall && callKey(phone, name, line, message.linkedCustomerId || message.customerId);
   useLayoutEffect(() => () => {
-    if (calling?.key === key) calling.controller.abort();
+    if (bridgeCall.current?.key === key) bridgeCall.current.controller.abort();
   }, [key]);
   return null;
 }
 
 export async function callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask = showAdminDialog) {
-  if (!phone || calling) return;
+  if (!phone || bridgeCall.current) return;
   const href = window.location.href;
   const current = captureDialogSession();
   const who = (customerName || "").trim() || "this number";
@@ -56,10 +53,10 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
   const controller = new AbortController();
   let timer;
   const key = ask === showAdminDialog ? callKey(phone, customerName, fromNumber, customerIdHint) : null;
-  calling = { key, controller };
+  bridgeCall.current = { key, controller, phone, customerIdHint };
   try {
     if (!(await ask(confirmMsg, { confirmLabel: "Call" }, controller.signal))) return;
-    calling.key = null; // Leaving the row cannot cancel an already approved request.
+    bridgeCall.current.key = null; // Leaving the row cannot cancel an already approved request.
     if (controller.signal.aborted) return;
     if (href !== window.location.href || !current()) return;
     timer = setTimeout(() => controller.abort(), 30_000);
@@ -81,7 +78,7 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
     if (failure && current()) await showAdminDialog(failure, { confirmLabel: "OK", cancelLabel: null });
   } finally {
     clearTimeout(timer);
-    calling = null;
+    bridgeCall.current = null;
   }
 }
 

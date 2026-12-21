@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import CallBridgeLink, { callViaBridge } from "./CallBridgeLink";
 
 vi.mock("../../hooks/useStaffCallAccess", () => ({ useCanAccessCalls: () => true }));
@@ -18,6 +19,45 @@ afterEach(() => {
   localStorage.removeItem("waves_admin_token");
   vi.unstubAllGlobals();
 });
+
+it("closes a standalone customer header callback when the profile changes", async () => {
+  const { default: Profile } = await import("./Customer360ProfileV2");
+  const { IntelligenceBarPageDataProvider, useIntelligenceBarActions } = await import("../../hooks/useIntelligenceBarPageData");
+  let refresh, livePhone = phone;
+  function Trigger() {
+    const { notifyMutation } = useIntelligenceBarActions();
+    refresh = () => notifyMutation({ id: "sample-save", customer_id: "fixture-a" });
+    return null;
+  }
+  localStorage.setItem("waves_admin_user", JSON.stringify({ role: "admin" }));
+  localStorage.setItem("waves_admin_token", "fixture");
+  fetch.mockImplementation(async (url) => {
+    const id = String(url).match(/customers\/(fixture-[ab])$/)?.[1];
+    const body = id ? {
+      customer: { id, firstName: "Sam", lastName: "Sample", phone: livePhone, active: true, address: {} },
+      notificationPrefs: {}, preferences: {}, healthScore: {}, services: [], invoices: [], scheduled: [],
+      accountProperties: [], cards: [], paymentMethodConsents: [], payments: [], customerDiscounts: [],
+      contracts: [], photos: [], complianceRecords: [], annualPrepayTerms: [], upcomingScheduled: [],
+    } : { comms: [], composerComms: [], hasMore: false };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+
+  try {
+    render(<MemoryRouter><IntelligenceBarPageDataProvider>
+      <Trigger /><Profile customerId="fixture-a" onClose={() => {}} />
+    </IntelligenceBarPageDataProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Call" }));
+    const approval = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(approval).toHaveTextContent(phone);
+    livePhone = "+15555550102";
+    await act(async () => { refresh(); });
+    await waitFor(() => expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/customers/fixture-a")).length).toBeGreaterThan(1));
+    await waitFor(() => expect(approval).not.toBeInTheDocument());
+    expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/communications/call"))).toBe(false);
+  } finally {
+    localStorage.removeItem("waves_admin_user");
+  }
+}, 20000);
 
 it("requires the current contact's approval and cancels when the button leaves", async () => {
   const view = render(<CallBridgeLink phone={phone} />);
