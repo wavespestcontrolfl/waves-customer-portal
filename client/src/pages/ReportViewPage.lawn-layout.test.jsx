@@ -503,7 +503,9 @@ describe('gate on: nothing the standard page shows is lost', () => {
     expect(text(container)).not.toContain(`Your next step: ${line}`);
     jumpPastExpiry();
     await waitFor(() => expect(container.querySelector('.lawn-layout-banner')).toBeNull());
-    expect(screen.getByTestId('lawn-watering-banner-ended')).toBeInTheDocument();
+    // Expired visit-day watering notes hide on screen (no stale box); a still-active mow hold stays visible.
+    expect(screen.queryByTestId('lawn-watering-banner-ended')).toBeNull();
+    expect(text(container)).not.toContain('This watering note was for the day of your visit.');
     expect(text(container)).toContain(`Your next step: ${line}`);
   });
 
@@ -609,14 +611,14 @@ describe('gate on: the call block, the recorded findings and the review card tel
 });
 
 describe('the story order', () => {
-  it('puts the review and technician note before Your part, explains the products before the photos, and the plan after the water card', async () => {
+  it('puts the review and technician note before Your part, photos and findings before treatment details, and the plan after weekly care', async () => {
     const payload = clone(spotOn);
     payload.techNote = { technicianFirstName: 'Alex', tips: [{ id: 'watering', source: 'library', copy: 'Check sprinkler coverage in the flagged area.' }] };
     const { container } = renderReport(payload);
     await waitForReport();
     const markers = [
-      "Today's result", 'How did Alex do today', 'A note from Alex', 'Your part', 'Your treatment, explained', 'Lawn photos', 'Priority findings',
-      'Score details', 'What to expect', 'Water This Week', 'Ideal range', 'Ask Waves', 'Your plan', 'When to call us',
+      "Today's result", 'How did Alex do today', 'A note from Alex', 'Your part', 'Lawn photos', 'Priority findings', 'Your treatment, explained',
+      'Score details', 'What to expect', 'Lawn care this week', 'Water This Week', 'Ideal range', 'Ask Waves', 'Your plan', 'When to call us',
     ];
     const at = positions(container, markers);
     at.forEach((index, i) => expect(index, markers[i]).toBeGreaterThan(-1));
@@ -625,6 +627,55 @@ describe('the story order', () => {
     // Ask Waves prints once, in its own section, not floating above the report.
     expect(container.querySelectorAll('.waves-ask-card')).toHaveLength(1);
     expect(container.querySelector('[data-story-section="ask"] .waves-ask-card')).not.toBeNull();
+  });
+
+  it('uses compact neutral/navy toolbar, unified hero+score, yellow active Your part, tap-open treatment details, and one stacked weekly care card', async () => {
+    const payload = clone(spotOn);
+    const { container } = renderReport(payload, '', 'tok-hybrid');
+    await waitForReport();
+    const bar = container.querySelector('.report-action-bar.report-action-bar-compact');
+    expect(bar).not.toBeNull();
+    expect(bar.querySelectorAll('[data-glass-accent]')).toHaveLength(0);
+    expect(bar.querySelector('.report-tool-primary')).toHaveTextContent('Download PDF');
+    expect(bar.querySelectorAll('.report-tool-secondary').length).toBeGreaterThanOrEqual(3);
+
+    // Unified hero: score lives inside .service-status-card (not a second top-level card).
+    const statusCard = container.querySelector('.service-status-card');
+    expect(statusCard).toContainElement(container.querySelector('.lawn-story-condition'));
+
+    // Active Your part card gets solid Waves Yellow; empty clean visit stays quiet.
+    expect(container.querySelector('.lawn-your-part-action')).not.toBeNull();
+
+    // Treatment card keeps product name + Poison Control visible and folds long prose inside tap-open details that expand on Print.
+    const products = container.querySelector('#products-applied');
+    const firstDetail = products.querySelector('details.solution-detail');
+    expect(firstDetail.open).toBe(false);
+    expect(firstDetail.querySelector('summary')).toHaveTextContent('Full product & label details');
+    expect(firstDetail).toHaveTextContent('Why we used it');
+    expect(products.querySelector('.poison-control-note').closest('details')).toBeNull();
+    act(() => { window.dispatchEvent(new Event('beforeprint')); });
+    await waitFor(() => expect(firstDetail.open).toBe(true));
+
+    // Water + Rain + Mowing stack inside ONE Lawn care this week card (no tabs).
+    const weeklyCare = screen.getByTestId('lawn-weekly-care');
+    expect(weeklyCare).toHaveTextContent('Lawn care this week');
+    expect(weeklyCare).toHaveTextContent('Water This Week');
+    expect(weeklyCare).toHaveTextContent('Ideal range');
+    expect(weeklyCare.querySelectorAll('[role="tablist"]')).toHaveLength(0);
+
+    cleanup();
+    renderReport(clone(cleanOn), '', 'tok-quiet-yourpart');
+    await waitForReport();
+    expect(document.querySelector('.lawn-your-part-action')).toBeNull();
+    expect(document.querySelector('.lawn-your-part-quiet')).not.toBeNull();
+  });
+
+  it('drops an empty or duplicate Full visit summary dropdown when it repeats Todays result', async () => {
+    const payload = clone(cleanOn);
+    payload.summary = payload.reportV2.todaysResult;
+    const { container } = renderReport(payload, '', 'tok-dup-summary');
+    await waitForReport();
+    expect(container.querySelector('#visit-summary')).toBeNull();
   });
 
   it('the applied sentence opens the products section; the products and the Poison Control note stay visible; the summary and score are collapsed', async () => {
@@ -743,12 +794,11 @@ describe('the banner dedupe follows what the banner prints, on screen and in pri
     expect(container.querySelector('.lawn-layout-banner')).not.toBeNull();
     jumpPastExpiry();
     await waitFor(() => expect(container.querySelector('.lawn-layout-banner')).toBeNull());
-    expect(screen.getByTestId('lawn-watering-banner-ended')).toBeInTheDocument();
+    expect(screen.queryByTestId('lawn-watering-banner-ended')).toBeNull();
     expect(text(container)).toContain(`Your next step: ${line}`);
     // the browser's print pass: the banner prints its lines (not the ended note) ...
     act(() => { window.dispatchEvent(new Event('beforeprint')); });
-    await waitFor(() => expect(screen.queryByTestId('lawn-watering-banner-ended')).toBeNull());
-    expect(screen.getByTestId('lawn-watering-banner-heading')).toHaveTextContent(line);
+    await waitFor(() => expect(screen.getByTestId('lawn-watering-banner-heading')).toHaveTextContent(line));
     // ... and the layout drops the same instruction from the finding, so it prints once
     expect(container.querySelector('.lawn-layout-banner')).not.toBeNull();
     expect(text(container)).not.toContain(`Your next step: ${line}`);
