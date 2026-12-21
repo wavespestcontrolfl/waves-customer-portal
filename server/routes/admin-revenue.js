@@ -4,6 +4,7 @@ const db = require('../models/db');
 const { computeMrrBreakdown } = require('../services/mrr-breakdown');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etParts, parseETDateTime } = require('../utils/datetime-et');
+const { recordAuditEvent } = require('../services/audit-log');
 const { VEHICLE_METHODS } = require('../services/pnl-report');
 
 // 2026-08-25 role lockdown: revenue is owner-only, every read and write.
@@ -311,6 +312,19 @@ router.put('/settings', async (req, res, next) => {
       await db('company_financials').insert(row);
     }
     const settings = await db('company_financials').orderBy('effective_date', 'desc').first();
+    await recordAuditEvent({
+      actor_type: 'technician',
+      actor_id: req.technicianId || null,
+      action: 'finance.operating_costs.update',
+      resource_type: 'company_financials',
+      resource_id: settings?.id || latest?.id || null,
+      metadata: {
+        effectiveDate: row.effective_date,
+        updatedFields: Object.keys(req.body || {}).sort(),
+      },
+      ip_address: req.ip,
+      user_agent: req.get?.('user-agent') || null,
+    });
     res.json({ success: true, settings });
   } catch (err) { next(err); }
 });

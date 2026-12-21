@@ -241,6 +241,7 @@ const PEST_PRESSURE_ERROR_MESSAGES = {
   invalid_config: "Settings could not be saved because one or more values are invalid.",
   reason_required: "A reason is required.",
   override_disabled: "Manual score overrides are disabled in General settings.",
+  overrides_disabled: "Manual score overrides are disabled in General settings.",
   score_out_of_range: "Score must be between 0 and 5.",
 };
 

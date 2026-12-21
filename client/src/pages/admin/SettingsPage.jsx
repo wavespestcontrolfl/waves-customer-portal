@@ -658,15 +658,88 @@ function GateFlipDialog({ request, onClose, onDone }) {
   );
 }
 
+function filterFeatureGates(gates, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return gates;
+  return gates.filter((g) =>
+    `${g.name || ""} ${g.description || ""}`.toLowerCase().includes(q),
+  );
+}
+
+function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
+  return (
+    <div className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
+      <div className="min-w-0 flex-1">
+        <div className="break-all font-medium text-ink-primary u-nums">{g.name}</div>
+        {g.description && <div className="mt-1 text-ui-caption text-ink-secondary">{g.description}</div>}
+        {!g.readByCode && <div className="mt-1 text-ui-caption text-ink-secondary">Set in Railway, but no code reads it.</div>}
+        {g.value !== null && g.value !== g.value.trim() && (
+          <div className="mt-1 text-ui-caption text-ink-secondary">The value has extra spaces. Some readers ignore them and some do not; remove them.</div>
+        )}
+        {g.name in written && (
+          <div className="mt-1 text-ui-caption text-ink-secondary">Set to {written[g.name]}. It takes effect when Railway finishes restarting the portal.</div>
+        )}
+        {flipAvailable && !g.flippable && g.notFlippableReason && (
+          <div className="mt-1 text-ui-caption text-ink-secondary">{g.notFlippableReason}</div>
+        )}
+      </div>
+      <div className="flex items-center gap-3">
+        <GateSettingBadge gate={g} />
+        {flipAvailable && g.flippable && (
+          <Switch
+            checked={gateReadsOn(g, written)}
+            onChange={(next) => setFlipRequest({ name: g.name, value: next ? "true" : "false" })}
+            aria-label={`${gateReadsOn(g, written) ? "Turn off" : "Turn on"} ${g.name}`}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FeatureGatesList({ gates, query, setQuery, flipAvailable, written, setFlipRequest }) {
+  const visibleGates = filterFeatureGates(gates, query);
+  const hasQuery = query.trim().length > 0;
+  return (
+    <>
+      <SearchInput
+        className="mb-3"
+        aria-label="Search feature gates"
+        placeholder="Search by gate name or description"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {hasQuery && (
+        <p className="mb-2 text-ui-caption text-ink-secondary u-nums">
+          Showing {visibleGates.length} of {gates.length} gates.
+        </p>
+      )}
+      {visibleGates.length === 0 ? (
+        <ActionFeedback className="min-h-16">No feature gates match “{query.trim()}”.</ActionFeedback>
+      ) : (
+        <div className="divide-y divide-zinc-200">
+          {visibleGates.map((g) => (
+            <FeatureGateRow
+              key={g.name}
+              gate={g}
+              flipAvailable={flipAvailable}
+              written={written}
+              setFlipRequest={setFlipRequest}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 function FeatureGatesTab() {
   const { gates, flipAvailable, error, retry } = useGateList();
   const [flipRequest, setFlipRequest] = useState(null);
-  // Values written this visit, shown until a reload reports them as live.
+  const [query, setQuery] = useState("");
   const [written, setWritten] = useState({});
   const reloadTimerRef = useRef(null);
-  useEffect(() => () => {
-    if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
-  }, []);
+  useEffect(() => () => { if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current); }, []);
   useEffect(() => {
     if (!gates) return;
     setWritten((prev) => {
@@ -691,36 +764,14 @@ function FeatureGatesTab() {
         {error && <GateListError error={error} onRetry={retry} />}
         {!gates && !error && <ActionFeedback>Loading gates...</ActionFeedback>}
         {gates && (
-          <div className="divide-y divide-zinc-200">
-            {gates.map((g) => (
-              <div key={g.name} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
-                <div className="min-w-0 flex-1">
-                  <div className="break-all font-medium text-ink-primary u-nums">{g.name}</div>
-                  {g.description && <div className="mt-1 text-ui-caption text-ink-secondary">{g.description}</div>}
-                  {!g.readByCode && <div className="mt-1 text-ui-caption text-ink-secondary">Set in Railway, but no code reads it.</div>}
-                  {g.value !== null && g.value !== g.value.trim() && (
-                    <div className="mt-1 text-ui-caption text-ink-secondary">The value has extra spaces. Some readers ignore them and some do not; remove them.</div>
-                  )}
-                  {g.name in written && (
-                    <div className="mt-1 text-ui-caption text-ink-secondary">Set to {written[g.name]}. It takes effect when Railway finishes restarting the portal.</div>
-                  )}
-                  {flipAvailable && !g.flippable && g.notFlippableReason && (
-                    <div className="mt-1 text-ui-caption text-ink-secondary">{g.notFlippableReason}</div>
-                  )}
-                </div>
-                <div className="flex items-center gap-3">
-                  <GateSettingBadge gate={g} />
-                  {flipAvailable && g.flippable && (
-                    <Switch
-                      checked={gateReadsOn(g, written)}
-                      onChange={(next) => setFlipRequest({ name: g.name, value: next ? "true" : "false" })}
-                      aria-label={`${gateReadsOn(g, written) ? "Turn off" : "Turn on"} ${g.name}`}
-                    />
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+          <FeatureGatesList
+            gates={gates}
+            query={query}
+            setQuery={setQuery}
+            flipAvailable={flipAvailable}
+            written={written}
+            setFlipRequest={setFlipRequest}
+          />
         )}
         <p className="mt-4 rounded-md bg-[var(--surface-hover)] p-3 text-ui-body text-ink-secondary">
           This shows each setting, not whether its feature runs: many features also need
@@ -736,7 +787,6 @@ function FeatureGatesTab() {
           onClose={() => setFlipRequest(null)}
           onDone={(name, value) => {
             setWritten((prev) => ({ ...prev, [name]: value }));
-            // Reload once the redeploy is likely live; the written value shows meanwhile.
             if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
             reloadTimerRef.current = setTimeout(retry, 90 * 1000);
           }}
@@ -841,16 +891,15 @@ function deepMergeConfig(base = {}, override = {}) {
   return merged;
 }
 
+const RESTORE_DEFAULTS_OPTS = { title: "Restore defaults", confirmLabel: "Restore defaults" };
+
 function VisitTimelineSettingsCard() {
+  const { ask, dialog } = useAdminDialogs();
   const [config, setConfig] = useState(null);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
-  // A failed read, kept apart from save results so a retry that works leaves
-  // no stale error under the card. "Try again" bumps loadAttempt.
   const [loadError, setLoadError] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
-  // { text, error }: an explicit flag, so a server refusal ("Admin access
-  // required", "Request failed (422)") never renders as a success.
   const [message, setMessage] = useState(null);
 
   useEffect(() => {
@@ -859,7 +908,6 @@ function VisitTimelineSettingsCard() {
     adminFetch("/admin/settings/visit-timeline")
       .then((data) => {
         if (cancelled) return;
-        // A reply with no settings is a failed read, not an endless "Loading".
         if (!data?.config && !data?.defaults) throw new Error("The reply had no settings.");
         const loaded = data.config || data.defaults;
         setConfig(loaded);
@@ -870,7 +918,6 @@ function VisitTimelineSettingsCard() {
   }, [loadAttempt]);
 
   useSnapshotLeaveGuard(config, savedSnapshot);
-
   const update = (patch) => setConfig((current) => ({ ...(current || {}), ...patch }));
 
   const save = async () => {
@@ -888,29 +935,24 @@ function VisitTimelineSettingsCard() {
       setMessage({ text: "Visit Timeline settings saved.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save Visit Timeline settings.", error: true });
-    } finally {
-      setSaving(false);
-    }
+    } finally { setSaving(false); }
   };
 
   const reset = async () => {
+    if (!(await ask("Restore Visit Timeline settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
     setSaving(true);
     setMessage(null);
     try {
       const data = await adminFetch("/admin/settings/visit-timeline/reset", { method: "POST" });
-      // A reply with no settings is an error; it must not blank the card into "Loading".
       if (!data?.config) throw new Error("The reply had no settings.");
       setConfig(data.config);
       setSavedSnapshot(JSON.stringify(data.config));
       setMessage({ text: "Visit Timeline settings restored to defaults.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not restore Visit Timeline settings.", error: true });
-    } finally {
-      setSaving(false);
-    }
+    } finally { setSaving(false); }
   };
 
-  // A failed load says so, with a retry; never an endless "Loading".
   if (!config) {
     return loadError
       ? <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-20">Could not load Visit Timeline settings. {loadError}</ActionFeedback>
@@ -967,6 +1009,7 @@ function VisitTimelineSettingsCard() {
         </fieldset>
         {message && <ActionFeedback error={message.error} className="mt-3">{message.text}</ActionFeedback>}
       </CardBody>
+      {dialog}
     </Card>
   );
 }
@@ -1905,26 +1948,61 @@ const DEPARTURE_TIME_OPTIONS = Array.from({ length: 9 }, (_, i) => {
   return { value: `${String(hour).padStart(2, "0")}:${minute}`, label: `${hour}:${minute} AM` };
 });
 
+function DayStartBody({ loaded, value, inUse, saving, saved, error, onValueChange, onSave }) {
+  return (
+    <>
+      <div className="grid items-end gap-3 md:grid-cols-[minmax(180px,240px)_auto] md:justify-start">
+        <Field label="Van leaves at">
+          <Select value={value} onChange={(e) => onValueChange(e.target.value)} disabled={saving || loaded === null}>
+            {DEPARTURE_TIME_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </Select>
+        </Field>
+        <Button onClick={onSave} loading={saving} disabled={saving || loaded === null || value === loaded}>
+          {saving ? "Saving…" : "Save"}
+        </Button>
+      </div>
+      {loaded !== null && (
+        <p className="mt-3 text-ui-body text-ink-secondary">
+          {inUse
+            ? "In use by the nightly auto-dispatch, the 4:20 AM route check and the day reports."
+            : "Not in use yet: it takes effect when the new night rules turn on."}
+        </p>
+      )}
+      {saved && <ActionFeedback className="mt-3">Saved.</ActionFeedback>}
+      {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
+    </>
+  );
+}
+
 function DayStartTab() {
   const [loaded, setLoaded] = useState(null); // time the server holds
   const [value, setValue] = useState("");
   const [inUse, setInUse] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setLoadError(null);
     adminFetch("/admin/schedule/departure-time")
       .then((d) => {
-        if (d?.error) throw new Error(d.error);
+        if (cancelled) return;
+        if (d?.error || !d?.departureTime) throw new Error(d?.error || "The reply had no day start time.");
         setLoaded(d.departureTime);
         setValue(d.departureTime);
         setInUse(d.inUse === true);
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, []);
+      .catch((e) => { if (!cancelled) setLoadError(e.message || "Request failed."); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [loadAttempt]);
+
+  useSnapshotLeaveGuard(value, loaded !== null ? JSON.stringify(loaded) : null);
 
   const save = async () => {
     if (saving || !value) return;
@@ -1932,8 +2010,6 @@ function DayStartTab() {
     setError(null);
     setSaved(false);
     try {
-      // adminFetch resolves parsed JSON even on HTTP errors: read the body
-      // before treating the save as done (see BlackoutDaysTab remove).
       const d = await adminFetch("/admin/schedule/departure-time", {
         method: "PUT",
         body: JSON.stringify({ departureTime: value }),
@@ -1963,49 +2039,36 @@ function DayStartTab() {
       <CardBody>
         {loading ? (
           <ActionFeedback className="min-h-16">Loading…</ActionFeedback>
+        ) : loadError && loaded === null ? (
+          <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-16">
+            Could not load Day start settings. {loadError}
+          </ActionFeedback>
         ) : (
-          <>
-            <div className="grid items-end gap-3 md:grid-cols-[minmax(180px,240px)_auto] md:justify-start">
-              <Field label="Van leaves at">
-                <Select
-                  value={value}
-                  onChange={(e) => { setValue(e.target.value); setSaved(false); }}
-                  disabled={saving || loaded === null}
-                >
-                  {DEPARTURE_TIME_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </Select>
-              </Field>
-              <Button onClick={save} loading={saving} disabled={saving || loaded === null || value === loaded}>
-                {saving ? "Saving…" : "Save"}
-              </Button>
-            </div>
-            {loaded !== null && (
-              <p className="mt-3 text-ui-body text-ink-secondary">
-                {inUse
-                  ? "In use by the nightly auto-dispatch, the 4:20 AM route check and the day reports."
-                  : "Not in use yet: it takes effect when the new night rules turn on."}
-              </p>
-            )}
-            {saved && <ActionFeedback className="mt-3">Saved.</ActionFeedback>}
-          </>
+          <DayStartBody
+            loaded={loaded}
+            value={value}
+            inUse={inUse}
+            saving={saving}
+            saved={saved}
+            error={error}
+            onValueChange={(next) => { setValue(next); setSaved(false); }}
+            onSave={save}
+          />
         )}
-        {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
       </CardBody>
     </Card>
   );
 }
 
 function ServiceCoverageSettingsTab() {
+  const { ask, dialog } = useAdminDialogs();
   const [config, setConfig] = useState(null);
   const [savedSnapshot, setSavedSnapshot] = useState(null);
   const [defaults, setDefaults] = useState(null);
-  // As in VisitTimelineSettingsCard: a failed read stays apart from save results.
   const [loadError, setLoadError] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [serviceLine, setServiceLine] = useState("pest");
   const [saving, setSaving] = useState(false);
-  // { text, error }, like VisitTimelineSettingsCard: never infer a failure
-  // from the wording of the message.
   const [message, setMessage] = useState(null);
 
   useEffect(() => {
@@ -2047,12 +2110,11 @@ function ServiceCoverageSettingsTab() {
       setMessage({ text: "Service Coverage settings saved.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save Service Coverage settings.", error: true });
-    } finally {
-      setSaving(false);
-    }
+    } finally { setSaving(false); }
   };
 
   const reset = async () => {
+    if (!(await ask("Restore Service Coverage settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
     setSaving(true);
     setMessage(null);
     try {
@@ -2063,9 +2125,7 @@ function ServiceCoverageSettingsTab() {
       setMessage({ text: "Service Coverage settings restored to defaults.", error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not restore Service Coverage settings.", error: true });
-    } finally {
-      setSaving(false);
-    }
+    } finally { setSaving(false); }
   };
 
   // A failed load says so, with a retry; never an endless "Loading". Visit
@@ -2210,6 +2270,7 @@ function ServiceCoverageSettingsTab() {
           serviceLine={serviceLine === "default" ? "pest" : serviceLine}
         />
       </div>
+      {dialog}
     </div>
   );
 }

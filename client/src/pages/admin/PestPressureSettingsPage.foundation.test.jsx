@@ -242,6 +242,17 @@ describe("Pest Pressure score actions and refreshes", () => {
     expect(alert).toHaveTextContent("weights: Must total 100");
     expect(alert.textContent).not.toContain("[{");
     expect(alert.textContent).not.toContain("invalid_input");
+
+    // overrides_disabled maps cleanly to a human-readable message instead of raw code.
+    fetch.mockImplementation(async (url, options = {}) => (
+      String(url) === "/api/admin/pest-pressure/config" && options?.method === "PUT"
+        ? response({ error: "overrides_disabled" }, 403)
+        : base(url, options)
+    ));
+    fireEvent.click(saveBtn);
+    const disabledAlert = await screen.findByRole("alert");
+    expect(disabledAlert).toHaveTextContent("Manual score overrides are disabled in General settings.");
+    expect(disabledAlert.textContent).not.toContain("overrides_disabled");
   });
 
   it("clears token and redirects with ?next= on 401", async () => {
