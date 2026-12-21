@@ -364,17 +364,12 @@ export default function IntegrationsHubTab({
         onOpen={openDetail}
       />
       <IntegrationDetailSheet
-        item={selectedItem}
-        onClose={() => setSelectedId(null)}
-        checking={actions.checking}
-        onCheckAll={actions.runCheckAll}
-        busyGbpId={actions.busyGbpId}
-        busyLinkedin={actions.busyLinkedin}
-        connectError={actions.connectError}
-        onConnectGbp={actions.connectGbp}
-        onConnectLinkedin={actions.connectLinkedin}
-        onRetryGbp={data.loadGbp}
-        onRetryLinkedin={data.loadLinkedin}
+        item={selectedItem} onClose={() => setSelectedId(null)}
+        checking={actions.checking} checkError={actions.checkError}
+        healthLoadError={data.loadError} onRetryHealth={data.retryHealth} onCheckAll={actions.runCheckAll}
+        busyGbpId={actions.busyGbpId} busyLinkedin={actions.busyLinkedin} connectError={actions.connectError}
+        onConnectGbp={actions.connectGbp} onConnectLinkedin={actions.connectLinkedin}
+        onRetryGbp={data.loadGbp} onRetryLinkedin={data.loadLinkedin}
       />
     </div>
   );

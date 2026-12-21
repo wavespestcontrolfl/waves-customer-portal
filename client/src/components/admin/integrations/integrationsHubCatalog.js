@@ -205,6 +205,9 @@ export function normalizeStatus(rawStatus) {
   if (rawStatus === "expired" || rawStatus === "error" || rawStatus === "degraded" || rawStatus === "missing") {
     return { state: "needs_attention", tone: "alert", label: "Needs attention" };
   }
+  if (rawStatus === "unknown") {
+    return { state: "not_set_up", tone: "neutral", label: "Not checked" };
+  }
   return { state: "not_set_up", tone: "neutral", label: "Not set up" };
 }
 
@@ -298,36 +301,46 @@ function buildMetaGroupItem(metaEntries) {
   };
 }
 
-function buildGbpParts(integration, gbpLocations) {
-  if (Array.isArray(gbpLocations) && gbpLocations.length > 0) {
-    return gbpLocations.map((loc) => {
-      const state = loc.authError ? "needs_attention" : loc.hasCredentials ? "connected" : "not_set_up";
-      const norm = normalizeStatus(state === "needs_attention" ? "error" : state === "connected" ? "connected" : "not_configured");
-      return {
-        id: loc.id,
-        label: loc.name,
-        state: norm.state,
-        tone: norm.tone,
-        statusLabel: loc.authError ? "Needs attention" : loc.hasCredentials ? "Connected" : "Not set up",
-        detail: loc.authError || "",
-        canConnect: true,
-        connected: Boolean(loc.hasCredentials),
-      };
-    });
+const GBP_LOCATION_TO_CHILD = {
+  bradenton: "gbp_lwr",
+  lwr: "gbp_lwr",
+  parrish: "gbp_parrish",
+  sarasota: "gbp_sarasota",
+  venice: "gbp_venice",
+};
+
+function mergeGbpLocationWithChild(loc, childById) {
+  const childKey = GBP_LOCATION_TO_CHILD[String(loc.id || "").toLowerCase()] || `gbp_${loc.id}`;
+  const child = childById.get(childKey);
+  const childNorm = child ? normalizeStatus(child.status) : null;
+  const childFailed = childNorm && (childNorm.state === "needs_attention" || childNorm.state === "expiring");
+
+  if (loc.authError) {
+    return { id: loc.id, label: loc.name, state: "needs_attention", tone: "alert", statusLabel: "Needs attention", detail: loc.authError, canConnect: true, connected: Boolean(loc.hasCredentials) };
   }
-  return (integration.health?.children || []).map((child) => {
-    const norm = normalizeStatus(child.status);
-    return {
-      id: child.id,
-      label: child.label,
-      state: norm.state,
-      tone: norm.tone,
-      statusLabel: norm.label,
-      detail: child.reason || "",
-      canConnect: false,
-      connected: norm.state === "connected",
-    };
-  });
+  if (childFailed) {
+    return { id: loc.id, label: loc.name, state: childNorm.state, tone: childNorm.tone, statusLabel: childNorm.label, detail: child.reason || "", canConnect: true, connected: Boolean(loc.hasCredentials) };
+  }
+  const connected = Boolean(loc.hasCredentials);
+  return {
+    id: loc.id,
+    label: loc.name,
+    state: connected ? "connected" : "not_set_up",
+    tone: connected ? "accent" : "neutral",
+    statusLabel: connected ? "Connected" : "Not set up",
+    detail: "",
+    canConnect: true,
+    connected,
+  };
+}
+
+function buildGbpParts(integration, gbpLocations) {
+  const healthChildren = integration.health?.children || [];
+  if (Array.isArray(gbpLocations) && gbpLocations.length > 0) {
+    const childById = new Map(healthChildren.map((c) => [c.id, c]));
+    return gbpLocations.map((loc) => mergeGbpLocationWithChild(loc, childById));
+  }
+  return healthChildren.map(mapHealthChild);
 }
 
 function resolveGbpStatus(item, parts) {
@@ -365,6 +378,7 @@ function applyGbpOverrides(item, integration, gbpLocations, gbpError) {
 function resolveLinkedinState(item, linkedinStatus, expiryLabel) {
   const connected = Boolean(linkedinStatus.connected);
   const orgMismatch = connected && linkedinStatus.orgVerified === false;
+  const missingRequiredEnv = (item.env || []).filter((e) => e.required && !e.present).map((e) => e.key);
   const healthFailed = item.state === "needs_attention" || item.state === "expiring";
 
   if (orgMismatch) {
@@ -380,6 +394,10 @@ function resolveLinkedinState(item, linkedinStatus, expiryLabel) {
       detail: item.problemMessage || item.badgeLabel,
       footerText: item.footerText,
     };
+  }
+  if (missingRequiredEnv.length > 0) {
+    const msg = item.healthReason || `Missing required config: ${missingRequiredEnv.join(", ")}.`;
+    return { state: "needs_attention", badgeTone: "alert", badgeLabel: "Needs attention", problemMessage: msg, detail: msg, footerText: item.footerText };
   }
   if (!connected) {
     return { state: "not_set_up", badgeTone: "neutral", badgeLabel: "Not set up", problemMessage: "", detail: "", footerText: item.footerText };
@@ -505,6 +523,7 @@ function buildSingleItem(integration, overrides) {
     state: norm.state,
     badgeTone: norm.tone,
     badgeLabel: norm.label,
+    healthReason: integration.health?.reason || "",
     problemMessage: problemTextFor(norm.state, integration.health?.reason),
     lastCheckedAt,
     footerText: formatRelativeCheck(lastCheckedAt),

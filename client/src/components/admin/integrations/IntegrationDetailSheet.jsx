@@ -138,32 +138,40 @@ function TechnicalDetails({ item }) {
   );
 }
 
+function HealthCheckSection({ item, checking, checkError, healthLoadError, onRetryHealth, onCheckAll }) {
+  return (
+    <section className="space-y-3 border-t border-hairline border-zinc-200 pt-4">
+      {checkError && <ActionFeedback error>Failed to refresh checks: {checkError}</ActionFeedback>}
+      {healthLoadError && (
+        <ActionFeedback error onRetry={onRetryHealth}>
+          Failed to reload integrations: {healthLoadError}
+        </ActionFeedback>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="font-medium text-ink-primary u-nums">
+            {item.lastCheckedAt ? formatRelativeCheck(item.lastCheckedAt) : "No check yet"}
+          </div>
+          <p className="text-ui-caption text-ink-tertiary">
+            Checks also run on their own during the day.
+          </p>
+        </div>
+        <Button variant="primary" loading={checking} onClick={onCheckAll}>
+          {checking ? "Checking..." : "Check now"}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export default function IntegrationDetailSheet({
-  item,
-  onClose,
-  checking,
-  onCheckAll,
-  busyGbpId,
-  busyLinkedin,
-  connectError,
-  onConnectGbp,
-  onConnectLinkedin,
-  onRetryGbp,
-  onRetryLinkedin,
+  item, onClose, checking, checkError, healthLoadError, onRetryHealth, onCheckAll,
+  busyGbpId, busyLinkedin, connectError, onConnectGbp, onConnectLinkedin, onRetryGbp, onRetryLinkedin,
 }) {
-  const retryHandler = item?.signin === "gbp"
-    ? onRetryGbp
-    : item?.signin === "linkedin"
-      ? onRetryLinkedin
-      : null;
+  const retryHandler = item?.signin === "gbp" ? onRetryGbp : item?.signin === "linkedin" ? onRetryLinkedin : null;
 
   return (
-    <Sheet
-      open={Boolean(item)}
-      onClose={onClose}
-      width="sm"
-      ariaLabel={item ? `${item.name} details` : "Integration details"}
-    >
+    <Sheet open={Boolean(item)} onClose={onClose} width="sm" ariaLabel={item ? `${item.name} details` : "Integration details"}>
       {item && (
         <>
           <SheetHeader className="gap-3">
@@ -180,14 +188,10 @@ export default function IntegrationDetailSheet({
           <SheetBody className="space-y-5">
             <div className="space-y-2">
               <Badge tone={item.badgeTone} dot>{item.badgeLabel}</Badge>
-              {item.description && (
-                <p className="text-ui-body text-ink-secondary">{item.description}</p>
-              )}
+              {item.description && <p className="text-ui-body text-ink-secondary">{item.description}</p>}
               {item.problemMessage && <ActionFeedback error>{item.problemMessage}</ActionFeedback>}
               {connectError && <ActionFeedback error>{connectError}</ActionFeedback>}
-              {item.loadError && (
-                <ActionFeedback error onRetry={retryHandler}>{item.loadError}</ActionFeedback>
-              )}
+              {item.loadError && <ActionFeedback error onRetry={retryHandler}>{item.loadError}</ActionFeedback>}
             </div>
 
             <ConnectionSection
@@ -198,21 +202,14 @@ export default function IntegrationDetailSheet({
               onConnectLinkedin={onConnectLinkedin}
             />
             <UsedByAndFeatures item={item} />
-
-            <section className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline border-zinc-200 pt-4">
-              <div className="min-w-0 flex-1">
-                <div className="font-medium text-ink-primary u-nums">
-                  {item.lastCheckedAt ? formatRelativeCheck(item.lastCheckedAt) : "No check yet"}
-                </div>
-                <p className="text-ui-caption text-ink-tertiary">
-                  Checks also run on their own during the day.
-                </p>
-              </div>
-              <Button variant="primary" loading={checking} onClick={onCheckAll}>
-                {checking ? "Checking..." : "Check now"}
-              </Button>
-            </section>
-
+            <HealthCheckSection
+              item={item}
+              checking={checking}
+              checkError={checkError}
+              healthLoadError={healthLoadError}
+              onRetryHealth={onRetryHealth}
+              onCheckAll={onCheckAll}
+            />
             <TechnicalDetails item={item} />
           </SheetBody>
         </>

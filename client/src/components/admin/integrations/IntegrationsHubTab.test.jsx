@@ -260,6 +260,56 @@ describe("IntegrationsHubTab", () => {
     expect(within(dialog).getByRole("button", { name: "Reconnect" })).toBeInTheDocument();
   });
 
+  it("preserves GBP per-office child check failures, LinkedIn missing company ID, and surfaces Check now errors inside the open sheet", async () => {
+    overrides["/admin/gbp/locations"] = () => jsonResp({
+      locations: [
+        { id: "bradenton", name: "Lakewood Ranch", hasCredentials: true },
+        { id: "parrish", name: "Parrish", hasCredentials: true },
+      ],
+    });
+    overrides["/admin/integrations/health"] = () => jsonResp({
+      integrations: SAMPLE_INTEGRATIONS.map((entry) => {
+        if (entry.id === "google_business_profile") {
+          return {
+            ...entry,
+            health: {
+              ...entry.health,
+              status: "degraded",
+              reason: "1 of 2 checks passed.",
+              children: [
+                { id: "gbp_lwr", label: "LWR", status: "expired", reason: "Refresh token revoked for LWR." },
+                { id: "gbp_parrish", label: "Parrish", status: "connected", reason: null },
+              ],
+            },
+          };
+        }
+        if (entry.id === "linkedin") {
+          return {
+            ...entry,
+            health: { ...entry.health, status: "not_configured", reason: "Missing required config: LINKEDIN_COMPANY_ID." },
+            env: [
+              { key: "LINKEDIN_CLIENT_ID", present: true, required: true },
+              { key: "LINKEDIN_COMPANY_ID", present: false, required: true },
+            ],
+          };
+        }
+        return entry;
+      }),
+    });
+    overrides["/admin/token-health/check"] = () => jsonResp({ error: "Probe timeout" }, 503);
+
+    mountHub();
+    expect(await screen.findByText("Refresh token revoked for LWR.")).toBeInTheDocument();
+    expect(screen.getByText("Missing required config: LINKEDIN_COMPANY_ID.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Google Business Profile"));
+    const dialog = screen.getByRole("dialog", { name: "Google Business Profile details" });
+    expect(within(dialog).getAllByText("Refresh token revoked for LWR.").length).toBeGreaterThan(0);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Check now" }));
+    expect(await within(dialog).findByText("Failed to refresh checks: Probe timeout")).toBeInTheDocument();
+  });
+
   it("redirects to /admin/login preserving ?next= on 401", async () => {
     const removeItem = vi.fn();
     vi.stubGlobal("localStorage", { getItem: () => "expired-jwt", removeItem, length: 0, key: () => null });
