@@ -3006,20 +3006,28 @@
       "status": "unmapped"
     },
     {
-      "id": "121c1f4627fc9d32c66820f8",
-      "module": "ServiceLibraryPage.jsx",
+      "id": "1c7acf88356074b40541b57a",
+      "module": "service-library",
       "ui": {
-        "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 38,
-        "handler": "aFetch"
+        "file": "client/src/pages/admin/service-library/request.js",
+        "line": 5,
+        "handler": "request"
       },
       "operation": {
         "method": "GET",
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "hC3I1Gbyq8hVovWPqguxOj0uEFv01n66R62C9XAhPdI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "_e2jEX1-60NKE1i-ty1UVlDL9EzG11f4XJTRtgv6_DA",
+      "evidence": [
+        "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
+        "client/src/pages/admin/service-library/CatalogTab.test.jsx"
+      ],
+      "exception": {
+        "review": "Services request helper: the shared adminFetch call under the catalog read, Add Service, save and archive, each of which has its own row. It takes the place of the page's own copy; a refusal still carries the server's reason and code.",
+        "reason": "A transport helper that sends what its callers pass, not an action. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "121f27609a94ddffdc6d7114",
@@ -6162,7 +6170,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 740,
+        "line": 502,
         "handler": "write"
       },
       "operation": {
@@ -6171,14 +6179,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "huXLYgNSoT9c50cfUhZEyACmUvTdwAEK8yTTeMk23wM",
+      "reviewedFingerprint": "0v77XH0byAlC1KV6Ptjn1bvpWmiqOdySBEF-F30YEeQ",
       "evidence": [
         "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
         "server/tests/service-library-guardrails.test.js",
         "server/tests/service-library-stale-save-postgres.test.js"
       ],
       "exception": {
-        "review": "Services -> Catalog: the form save, the Active switch and Restore share one admin-only PUT (three rows before), sent one at a time. The body carries only the edited fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
+        "review": "Services -> Catalog: the form save, the Active switch and Restore share one admin-only PUT, sent one at a time. The phone edits with this same form (its short editor and that row are gone). The body carries only the edited fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since. Sent through service-library/request.js; the request is unchanged.",
         "reason": "Admin-only catalog edit that can change prices and booking rules. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -8896,7 +8904,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 748,
+        "line": 510,
         "handler": "archive"
       },
       "operation": {
@@ -8905,14 +8913,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "8GW0cBRgPHsoPuoVlcG-tRt5x-TqgYmDMG1h7Vr5Qrc",
+      "reviewedFingerprint": "beAjbFXScJX7K0Rn2FKCXGhZ6rPlap49TT2ozEouNvw",
       "evidence": [
         "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
         "server/tests/service-library-guardrails.test.js",
         "server/tests/service-library-stale-save-postgres.test.js"
       ],
       "exception": {
-        "review": "Services -> Catalog -> Archive service: one admin-only DELETE after a confirm, sent in turn with the saves of the same service. The body carries expected_updated_at, and the server answers 409 record_changed when the service changed since it was opened, or 409 with references while it is still in use.",
+        "review": "Services -> Catalog -> Archive service: one admin-only DELETE after a confirm, sent in turn with the saves of the same service. The phone shows the same record, so it has the same button (it had none). The body carries expected_updated_at, and the server answers 409 record_changed when the service changed since it was opened, or 409 with references while it is still in use. Sent through service-library/request.js; the request is unchanged.",
         "reason": "Admin-only archive of a catalog service. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -12257,7 +12265,7 @@
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 517,
+        "line": 305,
         "handler": "submit"
       },
       "operation": {
@@ -12358,7 +12366,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1098,
+        "line": 785,
         "handler": "ServiceLibraryPage"
       },
       "operation": {
@@ -12756,31 +12764,6 @@
       },
       "baselineFingerprint": "lzYW8f2-hJ49T3fMiq21mjjxUjDjuBjkXXTo8pc_8iM",
       "status": "unmapped"
-    },
-    {
-      "id": "d1a91d2cf8f19a58f6d1713b",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 887,
-        "handler": "send"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "PT2mOZTswAFw9c6lmd3Xsdre3hurIgRXuSkxfVgOmW4",
-      "evidence": [
-        "client/src/components/admin/MobileServiceLibrary.test.jsx",
-        "client/src/lib/serviceLibraryPayload.test.js",
-        "server/tests/service-library-guardrails.test.js"
-      ],
-      "exception": {
-        "review": "Phone service editor: create, quick edit and Restore share one admin-only POST or PUT (two rows before). An edit carries only the changed fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
-        "reason": "Admin-only catalog edit that can change prices. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
     },
     {
       "id": "4d11791564b9f7935bf670c7",
@@ -16406,7 +16389,7 @@
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 328,
+        "line": 124,
         "handler": "fetchDiscounts"
       },
       "operation": {
@@ -18169,22 +18152,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "GvMp9Xg_S9X3VFU0YGYeruKD9BgKFm32DTXKK28yZYU",
-      "status": "unmapped"
-    },
-    {
-      "id": "6b25489fc7c2b49e55abffa7",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 42,
-        "handler": "fetchAllServices"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/services",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "_UB1cLUr-lhXVQrgKgPfj2ctrKjWtUiWDbxMs9eI8Ds",
       "status": "unmapped"
     },
     {
@@ -32659,7 +32626,7 @@
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 20,
+        "line": 30,
         "handler": "aFetch"
       },
       "operation": {
@@ -35978,20 +35945,28 @@
       "status": "unmapped"
     },
     {
-      "id": "d5b2d06277ee398c7e677bc7",
-      "module": "ServiceLibraryPage.jsx",
+      "id": "1af4119e931dd538b998d9d9",
+      "module": "service-library",
       "ui": {
-        "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1664,
-        "handler": "handleCreate"
+        "file": "client/src/pages/admin/service-library/CatalogTab.jsx",
+        "line": 53,
+        "handler": "create"
       },
       "operation": {
         "method": "POST",
         "endpoint": "/admin/services",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "0EXAL5GWcju6DGXJsFOOVltXh1zAK00GT974zrRq2Is",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "w9atSPZU-XjXhX5hpaa6CVJSi6Bto6zIZWO3wmzIdLU",
+      "evidence": [
+        "client/src/pages/admin/service-library/CatalogTab.test.jsx",
+        "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx"
+      ],
+      "exception": {
+        "review": "Services -> Catalog -> Add Service: the same admin-only POST with the same body, moved from the page into the catalog tab beside its form. The phone creates with this form too (its short editor is gone). The new service opens after the list is read again.",
+        "reason": "Admin-only catalog edit that can set prices and booking rules. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "d5b8101f451c5ab7b9890f70",
@@ -37935,20 +37910,28 @@
       "status": "unmapped"
     },
     {
-      "id": "df1db69183d893ba48f14bb0",
-      "module": "ServiceLibraryPage.jsx",
+      "id": "8bd3a3517e0c71acf41c01fd",
+      "module": "service-library",
       "ui": {
-        "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 58,
-        "handler": "fetchAllServices"
+        "file": "client/src/pages/admin/service-library/request.js",
+        "line": 15,
+        "handler": "fetchCatalog"
       },
       "operation": {
         "method": "GET",
         "endpoint": "/admin/services",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "WXnPQ6wKy8c6kY_OfnaTCP__R7BnM0sW16dAH524dAg",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "ynD7oByd1iS9T6OxW2Elx0Mm9c-y8tHLIk2PVCgpuio",
+      "evidence": [
+        "client/src/pages/admin/service-library/CatalogTab.test.jsx",
+        "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx"
+      ],
+      "exception": {
+        "review": "Services -> Catalog: the one read of the whole catalog, archived services included, 500 at a time. It takes the place of the desktop page's read and of the phone list's read per status (two rows before).",
+        "reason": "Read-only admin list. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "df3860a2e2a0fcb42f7f08a8",
