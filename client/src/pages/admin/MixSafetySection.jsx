@@ -1,7 +1,8 @@
 // Services -> Mix safety (owner 2026-11-27): which products can share a tank. One rule names two products,
 // or a product and a product group. Every answer is a warning only: nothing here blocks a visit or a product.
 // Server: server/routes/admin-product-mix-rules.js + server/services/product-mix-rules.js.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
@@ -13,15 +14,21 @@ import {
   Checkbox,
   Field,
   Input,
+  SearchInput,
   Select,
-  Table,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
 } from "../../components/ui";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../lib/adminFetch";
+import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
+import { changedFields } from "../../lib/formChanges";
+import { OpenRecord } from "./service-library/CatalogTab";
+import SaveActions from "./service-library/SaveActions";
+import { NEW } from "./service-library/useOpenService";
 
 const REASON_MAX = 200;
 const TANK_MAX = 5;
@@ -77,6 +84,31 @@ function VerdictBadge({ verdict }) {
   return <Badge tone={shown.tone}>{shown.label}</Badge>;
 }
 
+// Both sides of a rule in words: "Celsius WG + Group: Fertilizer".
+const pairName = (rule) =>
+  `${rule.productAName || "Unknown product"} + ${rule.productBId ? rule.productBName || "Unknown product" : `Group: ${rule.groupLabel || rule.groupB}`}`;
+
+// Search covers what a row shows: both sides, the verdict, Jar test first, the reason and the source word.
+const ruleWords = (rule) =>
+  tokenizeCatalogText(
+    [pairName(rule), VERDICT_TEXT[rule.verdict]?.label, rule.jarTestRequired && "Jar test first", rule.reason, sourceLabel(rule.source)]
+      .filter(Boolean)
+      .join(" "),
+  );
+
+const formOf = (rule) => ({
+  id: rule.id,
+  productAId: rule.productAId,
+  mode: rule.productBId ? "product" : "group",
+  productBId: rule.productBId || "",
+  groupB: rule.groupB || "",
+  verdict: rule.verdict,
+  reason: rule.reason,
+  source: rule.source || "",
+  jarTestRequired: rule.jarTestRequired,
+  version: rule.version,
+});
+
 // A name filter over the catalog, then a list to pick from.
 function ProductPicker({ label, value, onChange, products }) {
   const [filter, setFilter] = useState("");
@@ -105,10 +137,10 @@ function ProductPicker({ label, value, onChange, products }) {
   );
 }
 
-function RuleForm({ form, setForm, products, groups, saving, onSave, onCancel }) {
+function RuleForm({ form, setForm, products, groups, children }) {
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
   return (
-    <Card>
+    <>
       <CardHeader><CardTitle>{form.id ? "Edit rule" : "Add a rule"}</CardTitle></CardHeader>
       <CardBody className="grid gap-3">
         <div className="grid gap-3 md:grid-cols-2">
@@ -135,7 +167,7 @@ function RuleForm({ form, setForm, products, groups, saving, onSave, onCancel })
           </div>
         </div>
         <div className="grid gap-3 md:grid-cols-[160px_1fr]">
-          <Field label="Can mix?">
+          <Field label="Can mix?" help="A warning only. It never blocks a product.">
             <Select value={form.verdict} onChange={(event) => set({ verdict: event.target.value })}>
               <option value="ok">Yes</option>
               <option value="caution">Caution</option>
@@ -155,12 +187,9 @@ function RuleForm({ form, setForm, products, groups, saving, onSave, onCancel })
           checked={form.jarTestRequired}
           onChange={(event) => set({ jarTestRequired: event.target.checked })}
         />
-        <div className="flex gap-2">
-          <Button onClick={onSave} loading={saving} disabled={saving}>Save rule</Button>
-          <Button variant="secondary" onClick={onCancel} disabled={saving}>Cancel</Button>
-        </div>
+        {children}
       </CardBody>
-    </Card>
+    </>
   );
 }
 
@@ -206,7 +235,6 @@ function TankCheck({ products }) {
 
   return (
     <Card>
-      <CardHeader><CardTitle>Check a tank</CardTitle></CardHeader>
       <CardBody className="grid gap-3">
         <p className="text-14 text-ink-secondary">Pick 2 to {TANK_MAX} products. You see the answer for each pair. It is a warning only.</p>
         <div className="grid gap-3 md:grid-cols-2">
@@ -253,34 +281,134 @@ function TankCheck({ products }) {
   );
 }
 
-export default function MixSafetySection() {
+function RuleRow({ rule, onOpen }) {
+  return (
+    <button
+      type="button"
+      id={`rule-${rule.id}`}
+      onClick={() => onOpen(rule.id)}
+      className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left hover:bg-[var(--surface-hover)] u-focus-ring"
+    >
+      <span className="grid min-w-0 flex-1 gap-1">
+        <span className="text-16 font-medium text-ink-primary">{pairName(rule)}</span>
+        <span className="flex flex-wrap items-center gap-1">
+          <VerdictBadge verdict={rule.verdict} />
+          {rule.jarTestRequired && <Badge tone="warn">Jar test first</Badge>}
+        </span>
+        <span className="text-14 text-ink-secondary">{rule.reason}</span>
+        <span className="text-14 text-ink-secondary" title={rule.source || undefined}>{sourceLabel(rule.source)}</span>
+      </span>
+      <ChevronRight size={20} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-ink-secondary" />
+    </button>
+  );
+}
+
+// One list of rules at every width. A row opens its rule.
+function RuleList({ rules, loading, error, onRetry, query, onQuery, onOpen, returnTo }) {
+  const words = tokenizeCatalogText(query);
+  const found = rules.filter((rule) => matchesAllCatalogTokens(ruleWords(rule), words));
+  // Back from a rule: the list shows the same row again, not its top.
+  useEffect(() => {
+    const row = document.getElementById(`rule-${returnTo}`);
+    row?.scrollIntoView?.({ block: "center", behavior: "instant" });
+    row?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <section aria-label="Mix safety rules" className="grid gap-4">
+      <SearchInput value={query} onChange={(event) => onQuery(event.target.value)} aria-label="Search mix rules" />
+      {error && <ActionFeedback error onRetry={onRetry}>{error}</ActionFeedback>}
+      {!error && !found.length && (
+        <p className="m-0 py-8 text-center text-14 text-ink-secondary" role="status">
+          {loading ? "Loading mix rules…" : rules.length ? "No rules found" : "No rules yet."}
+        </p>
+      )}
+      {found.length > 0 && (
+        <Card className="divide-y divide-hairline divide-zinc-200 overflow-hidden">
+          {found.map((rule) => (
+            <RuleRow key={rule.id} rule={rule} onOpen={onOpen} />
+          ))}
+        </Card>
+      )}
+    </section>
+  );
+}
+
+// A move within this tab keeps the open form (useOpenService asks). Old links read ?tab=protocols&protocolTab=mix-safety.
+export const staysOnMixSafety = ({ searchParams: p }) =>
+  (p.get("tab") === "protocols" ? p.get("protocolTab") : p.get("tab")) === "mix-safety";
+
+// The rules and the tank check, or the open rule in their place. While a rule saves, the page's lock holds all of it.
+export default function MixSafetySection({ opened, saving, setSaving, onNotice }) {
+  const { openId, open, replace, close } = opened;
+  const [view, setView] = useState("rules");
   const [rules, setRules] = useState([]);
   const [products, setProducts] = useState([]);
   const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [query, setQuery] = useState("");
+  // The rule as it was read when its form opened; null for a new one.
+  const [editing, setEditing] = useState(null);
+  const [saved, setSaved] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(EMPTY_FORM);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [form, setForm] = useState(null);
-  const [saving, setSaving] = useState(false);
+  const [outdated, setOutdated] = useState(false);
+  const [pending, setPending] = useState(false);
   // Add rule on a pair that already has an active rule: the server answers 409 with that rule; offer to edit it.
   const [existing, setExisting] = useState(null);
+  // The form opens on what the link names. An open form keeps its rule and typing when a newer list lacks it.
+  const named = [...rules, editing].find((rule) => rule?.id === openId);
+  const formOpen = openId === NEW || Boolean(named);
+  // The copy on screen. Remove asks about it: an answer after it was replaced or left does nothing.
+  const shown = formOpen ? editing : null;
+  const { ask, dialog } = useAdminDialogs(shown);
+  const unsaved = formOpen && Object.keys(changedFields(saved, form)).length > 0;
+  useUnsavedLeaveGuard(unsaved, undefined, { samePageKeepsWork: staysOnMixSafety });
 
   async function loadRules() {
     setLoading(true);
-    setError("");
+    setLoadError("");
     try {
       const data = await readJson(await adminFetch("/admin/product-mix-rules"));
       setRules(data.rules || []);
       setProducts(data.products || []);
       setGroups(data.groups || []);
+      return data.rules || [];
     } catch (err) {
-      setError(err.message || "Could not load the mix rules");
+      setLoadError(err.message || "Could not load the mix rules");
+      return null;
     } finally {
       setLoading(false);
     }
   }
 
   useEffect(() => { loadRules(); }, []);
+  // A link to a rule the list does not have opens the list. A list that did not load keeps the link.
+  useEffect(() => {
+    if (openId && !formOpen && !loading && !loadError) close();
+  }, [openId, formOpen, loading, loadError]);
+
+  function openForm(rule) {
+    const values = rule ? formOf(rule) : EMPTY_FORM;
+    setEditing(rule);
+    setSaved(values);
+    setForm(values);
+    setError("");
+    setOutdated(false);
+    setExisting(null);
+  }
+
+  useLayoutEffect(() => {
+    if (formOpen) openForm(named ?? null);
+  }, [openId, formOpen]);
+
+  // A finished save or removal goes back to the list, so leaving asks nothing.
+  async function finish(message) {
+    onNotice(message);
+    await loadRules();
+    setSaved(form);
+    close();
+  }
 
   async function saveRule() {
     setSaving(true);
@@ -302,141 +430,108 @@ export default function MixSafetySection() {
       await readJson(await (form.id
         ? adminFetch(`/admin/product-mix-rules/${form.id}`, { method: "PUT", body })
         : adminFetch("/admin/product-mix-rules", { method: "POST", body })));
-      setForm(null);
-      setNotice("Rule saved");
-      await loadRules();
+      await finish("Rule saved");
     } catch (err) {
       setError(err.message || "Could not save the rule");
-      if (!form.id && err.status === 409 && err.data?.rule) setExisting(err.data.rule);
+      setOutdated(err.data?.code === "record_changed");
+      // Edit that rule opens the server's copy of that pair's rule. The list reads it again for its product names.
+      const current = !form.id && err.status === 409 ? err.data?.rule : null;
+      if (current) {
+        setExisting(current);
+        setRules((list) => [...list.filter((rule) => rule.id !== current.id), current]);
+        loadRules();
+      }
     } finally {
       setSaving(false);
     }
   }
 
   async function removeRule(rule) {
+    if (!(await ask(`Remove the rule for ${pairName(rule)}?`, { confirmLabel: "Remove" }))) return;
+    setSaving(true);
     setError("");
     try {
       await readJson(await adminFetch(`/admin/product-mix-rules/${rule.id}?version=${rule.version}`, { method: "DELETE" }));
-      setNotice("Rule removed");
-      await loadRules();
+      await finish("Rule removed");
     } catch (err) {
       setError(err.message || "Could not remove the rule");
+      setOutdated(err.data?.code === "record_changed");
+    } finally {
+      setSaving(false);
     }
   }
 
-  const editRule = (rule) => { setExisting(null); setError(""); setForm({
-    id: rule.id,
-    productAId: rule.productAId,
-    mode: rule.productBId ? "product" : "group",
-    productBId: rule.productBId || "",
-    groupB: rule.groupB || "",
-    verdict: rule.verdict,
-    reason: rule.reason,
-    source: rule.source || "",
-    jarTestRequired: rule.jarTestRequired,
-    version: rule.version,
-  }); };
+  const openCopy = useRef(null);
+  openCopy.current = shown;
+  async function loadLatest() {
+    setPending(true);
+    const rows = await loadRules();
+    setPending(false);
+    // The form may have been closed while the list was read.
+    if (openCopy.current !== editing) return;
+    const latest = rows?.find((rule) => rule.id === editing.id);
+    if (!latest) return setError(rows ? "This rule was removed. Add it again to bring it back." : "The latest values did not load. Try again.");
+    openForm(latest);
+    onNotice("Latest values loaded");
+  }
 
+  // On a phone the last row and the last button scroll clear of the lowest 140 px (tab bar, Safari).
   return (
-    <div className="grid gap-4">
-      <Card>
-        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Mix safety</CardTitle>
-          {!form && <Button onClick={() => { setNotice(""); setForm({ ...EMPTY_FORM }); }}>Add rule</Button>}
-        </CardHeader>
-        <CardBody className="grid gap-3">
-          <p className="text-14 text-ink-secondary">
-            Can these products go in the same tank? Each answer is a warning for the tech. It never blocks a product.
-          </p>
-          {error && <ActionFeedback error>{error}</ActionFeedback>}
-          {existing && (
-            <div className="flex flex-wrap items-center gap-2 text-14">
-              <span>Current rule: {VERDICT_TEXT[existing.verdict]?.label || existing.verdict}. {existing.reason}</span>
-              <Button variant="secondary" onClick={() => editRule(existing)}>Edit that rule</Button>
-            </div>
-          )}
-          {notice && <ActionFeedback>{notice}</ActionFeedback>}
-          {loading ? (
-            <ActionFeedback>Loading mix rules…</ActionFeedback>
-          ) : rules.length === 0 ? (
-            <ActionFeedback>No rules yet.</ActionFeedback>
-          ) : (
-            <>
-              <div className="hidden md:block">
-                <Table aria-label="Mix safety rules">
-                  <THead>
-                    <TR>
-                      <TH>Product</TH>
-                      <TH>Mixed with</TH>
-                      <TH>Can mix?</TH>
-                      <TH>Reason</TH>
-                      <TH>Source</TH>
-                      <TH><span className="sr-only">Actions</span></TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {rules.map((rule) => (
-                      <TR key={rule.id}>
-                        <TD>{rule.productAName || "Unknown product"}</TD>
-                        <TD>{rule.productBId ? (rule.productBName || "Unknown product") : `Group: ${rule.groupLabel || rule.groupB}`}</TD>
-                        <TD>
-                          <div className="flex flex-wrap gap-1">
-                            <VerdictBadge verdict={rule.verdict} />
-                            {rule.jarTestRequired && <Badge tone="warn">Jar test first</Badge>}
-                          </div>
-                        </TD>
-                        <TD>{rule.reason}</TD>
-                        <TD className="text-ink-secondary" title={rule.source || undefined}>{sourceLabel(rule.source)}</TD>
-                        <TD>
-                          <div className="flex gap-1">
-                            <Button size="sm" variant="secondary" onClick={() => { setNotice(""); editRule(rule); }}>Edit</Button>
-                            <Button size="sm" variant="ghost" onClick={() => removeRule(rule)}>Remove</Button>
-                          </div>
-                        </TD>
-                      </TR>
-                    ))}
-                  </TBody>
-                </Table>
-              </div>
-              <div className="grid gap-2 md:hidden" aria-label="Mix safety rules mobile">
-                {rules.map((rule) => (
-                  <div key={rule.id} className="rounded-sm border-hairline border-zinc-200 p-3 grid gap-2">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="text-14 font-medium text-ink-primary">
-                        {rule.productAName || "Unknown product"} + {rule.productBId ? (rule.productBName || "Unknown product") : `Group: ${rule.groupLabel || rule.groupB}`}
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        <VerdictBadge verdict={rule.verdict} />
-                        {rule.jarTestRequired && <Badge tone="warn">Jar test first</Badge>}
-                      </div>
-                    </div>
-                    <div className="text-13 text-ink-secondary">{rule.reason}</div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-hairline border-zinc-100">
-                      <span className="text-12 text-ink-tertiary" title={rule.source || undefined}>{sourceLabel(rule.source)}</span>
-                      <div className="flex gap-2">
-                        <Button size="sm" variant="secondary" onClick={() => { setNotice(""); editRule(rule); }}>Edit</Button>
-                        <Button size="sm" variant="ghost" onClick={() => removeRule(rule)}>Remove</Button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </CardBody>
-      </Card>
-      {form && (
-        <RuleForm
-          form={form}
-          setForm={setForm}
-          products={products}
-          groups={groups}
-          saving={saving}
-          onSave={saveRule}
-          onCancel={() => { setForm(null); setExisting(null); }}
-        />
-      )}
-      {!loading && <TankCheck products={products} />}
-    </div>
+    <fieldset disabled={saving} className="m-0 grid min-w-0 gap-4 border-0 p-0 pb-36 md:pb-0">
+      <Tabs variant="section" value={formOpen ? "form" : view} onValueChange={setView}>
+        {!formOpen && (
+          <TabList scrollable aria-label="Mix safety tools">
+            <Tab value="rules">Rules</Tab>
+            <Tab value="tank">Tank check</Tab>
+          </TabList>
+        )}
+        <TabPanel value="rules">
+          <RuleList
+            rules={rules}
+            loading={loading}
+            error={loadError}
+            onRetry={loadRules}
+            query={query}
+            onQuery={setQuery}
+            onOpen={open}
+            returnTo={editing?.id}
+          />
+        </TabPanel>
+        <TabPanel value="tank" keepMounted>
+          <TankCheck products={products} />
+        </TabPanel>
+        {formOpen && (
+          <OpenRecord key={openId} onBack={close}>
+            <RuleForm form={form} setForm={setForm} products={products} groups={groups}>
+              {error && <ActionFeedback error>{error}</ActionFeedback>}
+              {existing && (
+                <div className="flex flex-wrap items-center gap-2 text-14">
+                  <span>Current rule: {VERDICT_TEXT[existing.verdict]?.label || existing.verdict}. {existing.reason}</span>
+                  <Button variant="ghost" onClick={() => replace(existing.id)}>Edit that rule</Button>
+                </div>
+              )}
+              <SaveActions
+                outdated={outdated}
+                onLoadLatest={loadLatest}
+                label="Save rule"
+                onSave={saveRule}
+                saving={saving || pending}
+                disabled={!unsaved}
+                onCancel={close}
+              />
+              {editing && !outdated && (
+                <div className="mt-2 border-t border-hairline border-zinc-200 pt-4">
+                  {/* A phone does not always focus a tapped button; the question gives focus back to this one. */}
+                  <Button variant="ghost" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); removeRule(editing); }}>
+                    Remove rule
+                  </Button>
+                </div>
+              )}
+            </RuleForm>
+          </OpenRecord>
+        )}
+      </Tabs>
+      {dialog}
+    </fieldset>
   );
 }
