@@ -572,7 +572,7 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
             <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close" className="shrink-0">Close</Button>
           </div>
           {assessment ? (
-            <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Assessment actions">
+            <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider u-action-row" role="group" aria-label="Assessment actions">
               {canRelease ? <Button onClick={() => setShowSend(true)}>Send report</Button> : null}
               {assessment.report_url
                 ? <Button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</Button>
