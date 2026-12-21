@@ -98,7 +98,10 @@ describe("switch on (can_text_report true)", () => {
     await submit(dialog);
     expect(sentBody()).toEqual({ method: "both", phone: "(941) 555-0142", email: "dana@example.invalid" });
     expect(dialog.getByText("Report emailed to dana@example.invalid.")).toBeInTheDocument();
-    expect(dialog.getByText("Text did not go out (This number has opted out of texts.) — the link below still works, copy and share it manually.")).toBeInTheDocument();
+    // A refusal names its reason and never invites staff to send the link by hand.
+    expect(dialog.getByText("Text did not go out. This number has opted out of texts.")).toBeInTheDocument();
+    expect(dialog.queryByText(/copy and share it manually/)).not.toBeInTheDocument();
+    expect(dialog.getByDisplayValue(REPORT_URL)).toBeInTheDocument();
   });
 
   it("a text that may have gone out is never worded as a failure", async () => {

@@ -82,7 +82,8 @@ const ownContact = (data, field) => data?.assessment?.contact?.[field] || data?.
 
 // One line per channel the send tried, then the link. A text the provider
 // may have taken is never worded as a failure: the server's own sentence
-// says to check the conversation first.
+// says to check the conversation first. A refused one (an opt-out, a template
+// turned off) gives its reason and never asks staff to share the link by hand.
 function SendReportResult({ result, to }) {
   return (
     <div className="space-y-2">
@@ -92,7 +93,9 @@ function SendReportResult({ result, to }) {
           ? `Report ${verb} to ${to[field].trim()}.`
           : outcome.uncertain
             ? outcome.error
-            : `${noun} did not go out (${outcome.error || "send failed"}) — the link below still works, copy and share it manually.`;
+            : outcome.blocked
+              ? `${noun} did not go out. ${outcome.error}`
+              : `${noun} did not go out (${outcome.error || "send failed"}) — the link below still works, copy and share it manually.`;
         return <div key={channel} className="text-[14px] text-zinc-900">{line}</div>;
       })}
       <div className="flex gap-2 items-center">
