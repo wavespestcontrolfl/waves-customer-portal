@@ -56,7 +56,7 @@ async function get(path) {
 
 test('KPI tiles get no value for a read that failed', async () => {
   // The two visit totals are the reads the response cannot do without; every other read fails.
-  mockIsDown = (table, kind) => !(kind === 'one' && ['scheduled_services', 'service_records'].includes(table));
+  mockIsDown = (table, kind) => !(kind === 'one' && ['scheduled_services', 'scheduled_services as ss', 'service_records'].includes(table));
   const kpis = await dashboard.computeCoreKpis('mtd');
   expect(kpis.ar).toEqual({ days: null, open: null, overdueCount: null });
   expect(kpis.billing).toMatchObject({
