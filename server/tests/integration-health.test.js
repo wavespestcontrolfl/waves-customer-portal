@@ -11,6 +11,7 @@ const mockDbState = {
   gscLastDate: null,
   gbpPerfRows: DEFAULT_GBP_PERF_ROWS,
   gmailRow: null,
+  perplexityLastRunAt: null,
 };
 
 const mockPlaidStatus = {
@@ -41,6 +42,15 @@ jest.mock('../models/db', () => jest.fn((table) => {
   if (table === 'email_sync_state') {
     return { first: jest.fn(async () => mockDbState.gmailRow) };
   }
+  if (table === 'seo_llm_mentions') {
+    return {
+      where: jest.fn(() => ({
+        max: jest.fn(() => ({
+          first: jest.fn(async () => ({ max: mockDbState.perplexityLastRunAt })),
+        })),
+      })),
+    };
+  }
   return { first: jest.fn(async () => null) };
 }));
 
@@ -69,6 +79,7 @@ describe('integration health', () => {
     mockDbState.gscLastDate = null;
     mockDbState.gbpPerfRows = DEFAULT_GBP_PERF_ROWS;
     mockDbState.gmailRow = null;
+    mockDbState.perplexityLastRunAt = null;
     mockPlaidStatus.configured = false;
     mockPlaidStatus.tokenKey = false;
     mockPlaidStatus.items = [];
@@ -294,5 +305,35 @@ describe('integration health', () => {
       status: 'degraded',
       reason: 'No GBP performance rows synced yet.',
     });
+  });
+
+  test('Step 2B active services compose Railway, Apple Wallet expiry, SAM.gov job sync, and Perplexity mention history', async () => {
+    process.env.RAILWAY_TOKEN = 'proj-tok';
+    process.env.PASS_SIGNER_CERT_B64 = 'cert';
+    process.env.PASS_SIGNER_KEY_B64 = 'key';
+    process.env.PASS_WWDR_CERT_B64 = 'wwdr';
+    process.env.SAM_GOV_API_KEY = 'sam-key';
+    process.env.PERPLEXITY_API_KEY = 'pplx-key';
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
+    const certExpiry = '2027-01-05T05:00:00.000Z';
+    mockDbState.jobRows = [
+      { job_name: 'bid-desk-sam', last_status: 'success', last_success_at: twoHoursAgo, consecutive_failures: 0, last_error: null },
+    ];
+    mockDbState.perplexityLastRunAt = twoHoursAgo;
+    tokenHealth.getAll.mockResolvedValue([
+      { platform: 'railway', status: 'healthy', last_verified_at: twoHoursAgo },
+      { platform: 'apple_wallet', status: 'expiring-soon', last_verified_at: twoHoursAgo, expires_at: certExpiry, last_error: 'Apple Wallet Pass certificate expires in 15 days.' },
+    ]);
+
+    const result = await getIntegrationHealth();
+    const byId = Object.fromEntries(result.integrations.map((i) => [i.id, i]));
+
+    expect(byId.railway.health.status).toBe('connected');
+    expect(byId.apple_wallet.health.status).toBe('expiring_soon');
+    expect(byId.apple_wallet.health.expiresAt).toBe(certExpiry);
+    expect(byId.sam_gov.health.status).toBe('connected');
+    expect(byId.sam_gov.health.checkMode).toBe('sync');
+    expect(byId.perplexity.health.status).toBe('connected');
+    expect(byId.perplexity.health.checkMode).toBe('sync');
   });
 });

@@ -1,0 +1,255 @@
+const crypto = require('crypto');
+
+const mockS3Send = jest.fn();
+const mockS3Destroy = jest.fn();
+jest.mock('@aws-sdk/client-s3', () => ({
+  S3Client: jest.fn(() => ({ send: mockS3Send, destroy: mockS3Destroy })),
+  HeadBucketCommand: jest.fn((input) => ({ input })),
+}));
+
+const mockGetAccessToken = jest.fn();
+jest.mock('googleapis', () => ({
+  google: {
+    auth: {
+      GoogleAuth: jest.fn(() => ({
+        getClient: jest.fn(async () => ({ getAccessToken: mockGetAccessToken })),
+      })),
+    },
+  },
+}));
+
+const mockSmtpVerify = jest.fn();
+const mockSmtpClose = jest.fn();
+jest.mock('nodemailer', () => ({
+  createTransport: jest.fn(() => ({ verify: mockSmtpVerify, close: mockSmtpClose })),
+}));
+
+const { OPS_PLATFORMS, checkOpsPlatform, checkAllOps } = require('../services/token-health-ops');
+
+function okJson(body, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+  };
+}
+
+const OPS_ENV_KEYS = [
+  'RAILWAY_TOKEN', 'RAILWAY_API_TOKEN', 'RAILWAY_GRAPHQL_URL',
+  'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'S3_BUCKET', 'AWS_REGION',
+  'SENTRY_API_TOKEN', 'SENTRY_ORG', 'SENTRY_API_BASE',
+  'GROWTHBOOK_API_KEY', 'GROWTHBOOK_API_BASE',
+  'VITE_POSTHOG_KEY',
+  'TURNSTILE_SECRET_KEY',
+  'CF_ACCOUNT_ID', 'CF_BROWSER_RENDERING_TOKEN',
+  'APNS_KEY', 'APNS_KEY_ID', 'APNS_TEAM_ID',
+  'PASS_SIGNER_CERT_B64', 'PASS_SIGNER_KEY_B64', 'PASS_WWDR_CERT_B64',
+  'FCM_SERVICE_ACCOUNT',
+  'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY',
+  'ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_PRIVATE_KEY', 'ASC_APP_ID', 'ASC_API_BASE',
+  'PLAY_SERVICE_ACCOUNT_JSON',
+  'GOOGLE_STAFF_SIGNIN_CLIENT_ID',
+  'POSTMASTER_REFRESH_TOKEN', 'GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET',
+  'GOOGLE_SMTP_PASSWORD',
+  'OPEN_METEO_API_KEY',
+  'INDEXNOW_KEY', 'INDEXNOW_HOST',
+];
+
+describe('token-health-ops ($0 active integration checks)', () => {
+  const originalEnv = process.env;
+  const originalFetch = global.fetch;
+  const upsert = jest.fn(async () => {});
+  let ecPrivateKeyPem;
+
+  beforeAll(() => {
+    const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    ecPrivateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    process.env = { ...originalEnv };
+    for (const key of OPS_ENV_KEYS) delete process.env[key];
+    global.fetch = jest.fn();
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+    global.fetch = originalFetch;
+  });
+
+  test('exports all 18 active ops platforms and returns not_configured when unset', async () => {
+    expect(OPS_PLATFORMS).toHaveLength(18);
+    const results = await checkAllOps(upsert);
+    expect(results).toHaveLength(18);
+    expect(results.every((r) => r.status === 'not_configured')).toBe(true);
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(upsert).toHaveBeenCalledTimes(18);
+  });
+
+  test('Railway supports Project-Access-Token and Bearer token and flags GraphQL auth errors as expired', async () => {
+    process.env.RAILWAY_TOKEN = 'proj-tok';
+    global.fetch.mockResolvedValueOnce(okJson({ data: { projectToken: { projectId: 'p1', environmentId: 'e1' } } }));
+    const res1 = await checkOpsPlatform('railway', upsert);
+    expect(res1.status).toBe('healthy');
+    expect(global.fetch.mock.calls[0][1].headers['Project-Access-Token']).toBe('proj-tok');
+
+    delete process.env.RAILWAY_TOKEN;
+    process.env.RAILWAY_API_TOKEN = 'user-tok';
+    global.fetch.mockResolvedValueOnce(okJson({ errors: [{ message: 'Not Authorized' }] }));
+    const res2 = await checkOpsPlatform('railway', upsert);
+    expect(res2.status).toBe('expired');
+    expect(global.fetch.mock.calls[1][1].headers.Authorization).toBe('Bearer user-tok');
+    expect(upsert).toHaveBeenLastCalledWith(expect.objectContaining({ envVarName: 'RAILWAY_API_TOKEN', status: 'expired' }));
+  });
+
+  test('AWS S3 runs HeadBucketCommand, destroys client, and maps 403 to expired', async () => {
+    process.env.AWS_ACCESS_KEY_ID = 'AKIA_TEST';
+    process.env.AWS_SECRET_ACCESS_KEY = 'secret-val';
+    process.env.S3_BUCKET = 'waves-bucket';
+
+    mockS3Send.mockResolvedValueOnce({});
+    const ok = await checkOpsPlatform('aws_s3', upsert);
+    expect(ok.status).toBe('healthy');
+    expect(mockS3Destroy).toHaveBeenCalledTimes(1);
+
+    mockS3Send.mockRejectedValueOnce(Object.assign(new Error('Forbidden'), { $metadata: { httpStatusCode: 403 } }));
+    const denied = await checkOpsPlatform('aws_s3', upsert);
+    expect(denied.status).toBe('expired');
+    expect(mockS3Destroy).toHaveBeenCalledTimes(2);
+  });
+
+  test('Sentry, GrowthBook, PostHog, and Cloudflare Browser verify read-only HTTP responses', async () => {
+    process.env.SENTRY_API_TOKEN = 'sntry-tok';
+    process.env.GROWTHBOOK_API_KEY = 'gb-key';
+    process.env.VITE_POSTHOG_KEY = 'phc_key';
+    process.env.CF_ACCOUNT_ID = 'acct-1';
+    process.env.CF_BROWSER_RENDERING_TOKEN = 'cf-tok';
+
+    global.fetch
+      .mockResolvedValueOnce(okJson({ slug: 'waves' }))
+      .mockResolvedValueOnce(okJson({ features: [] }))
+      .mockResolvedValueOnce(okJson({ featureFlags: {} }))
+      .mockResolvedValueOnce(okJson({ success: true, result: { status: 'active' } }));
+
+    expect((await checkOpsPlatform('sentry', upsert)).status).toBe('healthy');
+    expect((await checkOpsPlatform('growthbook', upsert)).status).toBe('healthy');
+    expect((await checkOpsPlatform('posthog', upsert)).status).toBe('healthy');
+    expect((await checkOpsPlatform('cloudflare_browser', upsert)).status).toBe('healthy');
+
+    global.fetch.mockResolvedValueOnce(okJson({ detail: 'Invalid token' }, 401));
+    expect((await checkOpsPlatform('sentry', upsert)).status).toBe('expired');
+  });
+
+  test('Cloudflare Turnstile parses JSON array secrets and distinguishes bad secret from dummy token failure', async () => {
+    process.env.TURNSTILE_SECRET_KEY = JSON.stringify([{ hostname: 'wavespestcontrol.com', secret: 'ts-secret-1' }]);
+    global.fetch.mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-response'] }));
+    expect((await checkOpsPlatform('cloudflare_turnstile', upsert)).status).toBe('healthy');
+
+    global.fetch.mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-secret'] }));
+    expect((await checkOpsPlatform('cloudflare_turnstile', upsert)).status).toBe('expired');
+  });
+
+  test('APNS and Web Push validate keys locally with zero network calls', async () => {
+    process.env.APNS_KEY = ecPrivateKeyPem;
+    process.env.APNS_KEY_ID = 'KEY123';
+    process.env.APNS_TEAM_ID = 'TEAM123';
+    expect((await checkOpsPlatform('apns', upsert)).status).toBe('healthy');
+
+    process.env.APNS_KEY = 'not-a-pem-key';
+    expect((await checkOpsPlatform('apns', upsert)).status).toBe('error');
+
+    process.env.VAPID_PUBLIC_KEY = Buffer.alloc(65, 1).toString('base64url');
+    process.env.VAPID_PRIVATE_KEY = Buffer.alloc(32, 2).toString('base64url');
+    expect((await checkOpsPlatform('web_push', upsert)).status).toBe('healthy');
+
+    process.env.VAPID_PUBLIC_KEY = 'short';
+    expect((await checkOpsPlatform('web_push', upsert)).status).toBe('error');
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('Apple Wallet inspects cert expiry: healthy, expiring-soon within 30d, and expired', async () => {
+    process.env.PASS_SIGNER_CERT_B64 = Buffer.from('cert').toString('base64');
+    process.env.PASS_WWDR_CERT_B64 = Buffer.from('wwdr').toString('base64');
+    process.env.PASS_SIGNER_KEY_B64 = Buffer.from(ecPrivateKeyPem).toString('base64');
+
+    let validTo = new Date(Date.now() + 90 * 86_400_000).toUTCString();
+    const x509Spy = jest.spyOn(crypto, 'X509Certificate').mockImplementation(() => ({ validTo }));
+    try {
+      const ok = await checkOpsPlatform('apple_wallet', upsert);
+      expect(ok.status).toBe('healthy');
+      expect(ok.expiresAt).toBeInstanceOf(Date);
+
+      validTo = new Date(Date.now() + 12 * 86_400_000).toUTCString();
+      const warn = await checkOpsPlatform('apple_wallet', upsert);
+      expect(warn.status).toBe('expiring-soon');
+      expect(warn.lastError).toMatch(/expires in 1[12] days/);
+
+      validTo = new Date(Date.now() - 2 * 86_400_000).toUTCString();
+      const exp = await checkOpsPlatform('apple_wallet', upsert);
+      expect(exp.status).toBe('expired');
+    } finally {
+      x509Spy.mockRestore();
+    }
+  });
+
+  test('FCM and Google Play exchange OAuth tokens without sending pushes or publishing releases', async () => {
+    const sa = JSON.stringify({ client_email: 'svc@waves.iam.gserviceaccount.com', private_key: ecPrivateKeyPem });
+    process.env.FCM_SERVICE_ACCOUNT = sa;
+    process.env.PLAY_SERVICE_ACCOUNT_JSON = sa;
+
+    mockGetAccessToken.mockResolvedValueOnce({ token: 'ya29.fcm' });
+    expect((await checkOpsPlatform('fcm', upsert)).status).toBe('healthy');
+
+    mockGetAccessToken.mockRejectedValueOnce(new Error('invalid_grant: key revoked'));
+    expect((await checkOpsPlatform('google_play', upsert)).status).toBe('expired');
+  });
+
+  test('App Store Connect signs ES256 JWT and checks app endpoint', async () => {
+    process.env.ASC_KEY_ID = 'ASCKEY';
+    process.env.ASC_ISSUER_ID = '00000000-0000-0000-0000-000000000000';
+    process.env.ASC_PRIVATE_KEY = ecPrivateKeyPem;
+
+    global.fetch.mockResolvedValueOnce(okJson({ data: { id: '6782775654' } }));
+    const ok = await checkOpsPlatform('app_store_connect', upsert);
+    expect(ok.status).toBe('healthy');
+    expect(global.fetch.mock.calls[0][1].headers.Authorization).toMatch(/^Bearer /);
+  });
+
+  test('Google Staff Sign-In, Google Postmaster, Google SMTP, Open-Meteo, and IndexNow validate cleanly and redact secrets', async () => {
+    process.env.GOOGLE_STAFF_SIGNIN_CLIENT_ID = '12345.apps.googleusercontent.com';
+    global.fetch.mockResolvedValueOnce(okJson({ issuer: 'https://accounts.google.com' }));
+    expect((await checkOpsPlatform('google_staff_signin', upsert)).status).toBe('healthy');
+
+    process.env.POSTMASTER_REFRESH_TOKEN = 'pm-ref';
+    process.env.GMAIL_CLIENT_ID = 'gid';
+    process.env.GMAIL_CLIENT_SECRET = 'gsec';
+    global.fetch.mockResolvedValueOnce(okJson({ access_token: 'ya29.pm' }));
+    expect((await checkOpsPlatform('google_postmaster', upsert)).status).toBe('healthy');
+
+    process.env.GOOGLE_SMTP_PASSWORD = 'app-password';
+    mockSmtpVerify.mockResolvedValueOnce(true);
+    expect((await checkOpsPlatform('google_smtp', upsert)).status).toBe('healthy');
+    expect(mockSmtpClose).toHaveBeenCalledTimes(1);
+
+    mockSmtpVerify.mockRejectedValueOnce(Object.assign(new Error('535 Invalid login password=secret123'), { responseCode: 535 }));
+    const smtpBad = await checkOpsPlatform('google_smtp', upsert);
+    expect(smtpBad.status).toBe('expired');
+    expect(smtpBad.lastError).not.toContain('secret123');
+
+    process.env.OPEN_METEO_API_KEY = 'om-key';
+    global.fetch.mockRejectedValueOnce(new Error('Request failed apikey=om-key'));
+    const omErr = await checkOpsPlatform('open_meteo', upsert);
+    expect(omErr.status).toBe('error');
+    expect(omErr.lastError).not.toContain('om-key');
+
+    process.env.INDEXNOW_KEY = 'abc123key';
+    process.env.INDEXNOW_HOST = 'www.wavespestcontrol.com';
+    global.fetch.mockResolvedValueOnce(okJson('abc123key'));
+    expect((await checkOpsPlatform('indexnow', upsert)).status).toBe('healthy');
+
+    global.fetch.mockResolvedValueOnce(okJson('wrong-body'));
+    expect((await checkOpsPlatform('indexnow', upsert)).status).toBe('error');
+  });
+});
