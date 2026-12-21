@@ -3672,3 +3672,10 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 **Supersedes** The 2026-12-01 ruling only where it hid Models from the row. Drafts, Shadow and Dispatch stay direct-link-only.
 **Retained** The Models section never writes: a switch is still a Railway variable change plus restart. Data, endpoints and the picker's provider rules are unchanged.
 **Revisit if** switching from the screen without Railway (a saved setting read at call time) is approved; that is scoped separately.
+
+## 2026-12-21 — Agents Overview: compact lane cards, details in a sheet
+
+**Decision** The owner found the Overview lane cards too wordy on a phone. Each lane is now a compact card (name, status, attention reason, three numbers: Calls, Speed, Errors, and the model name) under the phone-first standard. Tapping a card opens `LaneDetailSheet` with the description, the full metrics, the trend, the model and backup, and two yellow actions: Runs and Change model. Status chips and the time window are 44px Waves-blue selections; the window is three buttons instead of a phone dropdown.
+**Removed** The "Corrections" and "Verified" cells (always a dash, "arrives with verification"), the Cost cell while cost tracking is off, the "N lanes · window" summary line, and the separate "Needs attention" list on the attention filter (each card already shows its reason).
+**Retained** The `/admin/agents/control/lanes` read, URL filters, server counts on chips, dash-with-reason for a metric that has nothing behind it (now in the sheet), and red only for attention.
+**Revisit if** the owner wants cost or verification on the card once those phases send data.
