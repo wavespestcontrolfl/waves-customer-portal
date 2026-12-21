@@ -4468,64 +4468,15 @@ function quickQuote(input) {
   };
 }
 
-// Canonical top-level `input.services` keys read by generateEstimate() (and
-// mapped by translateV2CallToV1Input). Excludes server-owned history fields
-// like areaAddOnHistory and all discount/override/margin carriers.
-const ENGINE_SERVICE_INPUT_KEYS = Object.freeze([
-  'areaAddOnVisit',
-  'areaAddOns',
-  'bedBug',
-  'boraCare',
-  'bora_care',
-  'commercialLawn',
-  'commercialPest',
-  'deadAnimalRemoval',
-  'dethatching',
-  'exclusion',
-  'exclusionV2',
-  'fireAnt',
-  'flea',
-  'foam',
-  'foamRecurring',
-  'germanRoach',
-  'germanRoachInitial',
-  'lawn',
-  'lawnPestControl',
-  'mosquito',
-  'mosquitoMisting',
-  'oneTimeLawn',
-  'oneTimeMosquito',
-  'oneTimePest',
-  'palm',
-  'palmInjection',
-  'pest',
-  'pestInitialRoach',
-  'plugging',
-  'preSlab',
-  'preSlabTermidor',
-  'preSlabTermiticide',
-  'pre_slab_termidor',
-  'pre_slab_termiticide',
-  'rodentBait',
-  'rodentBirdBoxes',
-  'rodentGuarantee',
-  'rodentGuaranteeCombo',
-  'rodentInspection',
-  'rodentPlugging',
-  'rodentTrapping',
-  'rodentTrappingFollowups',
-  'rodentWireMesh',
-  'sanitation',
-  'stinging',
-  'stingingV2',
-  'termite',
-  'termiteFoam',
-  'tickControl',
-  'topDressing',
-  'trapOnlyRetainer',
-  'treeShrub',
-  'trenching',
-  'wdo',
-]);
+const {
+  ENGINE_PRICE_ADJUSTMENT_KEYS,
+  assertNoOperatorPriceAdjustments,
+} = require('./operator-price-adjustments');
 
-module.exports = { generateEstimate, quickQuote, ENGINE_SERVICE_INPUT_KEYS, _test: { serviceCreditTargetsLine } };
+module.exports = {
+  generateEstimate,
+  quickQuote,
+  ENGINE_PRICE_ADJUSTMENT_KEYS,
+  assertNoOperatorPriceAdjustments,
+  _test: { serviceCreditTargetsLine },
+};

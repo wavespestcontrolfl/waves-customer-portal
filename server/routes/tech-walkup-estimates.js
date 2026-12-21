@@ -1,15 +1,19 @@
 /**
  * Scoped tech walk-up intake + full estimator router (`/api/tech/walkup-estimates`).
- * Leaves `routes/admin-estimates.js` (`requireAdmin`) untouched.
+ * Leaves `routes/admin-estimates.js` (`requireAdmin`) untouched while reusing the
+ * exact office preview, persistence, edit-source, and send handlers.
  */
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const featureGates = require('../config/feature-gates');
-const { getCachedLookup } = require('../services/property-lookup/lookup-cache');
+const { assertNoOperatorPriceAdjustments } = require('../services/pricing-engine/operator-price-adjustments');
 const walkup = require('../services/tech-walkup-estimates');
-const { buildWalkupCalculateBody } = require('../services/tech-walkup-allowlist');
+
+function isPlainObject(val) {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
 
 function invokeEstimatorHandler(routePath, req, res, next) {
   const estimatorRouter = require('./property-lookup-v2');
@@ -65,7 +69,7 @@ router.get('/setup', (req, res) => {
     enabled: true,
     consentVersion: walkup.WALKUP_CONSENT_VERSION,
     consentText: walkup.WALKUP_CONSENT_TEXT,
-    canRaiseEstimatePrices: req.techRole === 'admin' || req.walkupTech?.can_raise_estimate_prices === true,
+    canRaiseEstimatePrices: req.techRole === 'admin',
     dailyLookupCap: walkup.dailyLookupCap(),
     maxSendsPerIntake: walkup.WALKUP_MAX_SENDS,
   });
@@ -91,9 +95,7 @@ router.get('/intakes/:intakeId', (req, res, next) => answer(req, res, next, 'rea
     technicianId: req.walkupTech.id,
     isAdmin: req.techRole === 'admin',
   });
-  return walkup.presentScopedIntake(intake, {
-    canRaiseEstimatePrices: req.techRole === 'admin' || req.walkupTech.can_raise_estimate_prices === true,
-  });
+  return walkup.presentScopedIntake(intake, { canRaiseEstimatePrices: req.techRole === 'admin' });
 }));
 
 router.post('/intakes/:intakeId/property-lookup', async (req, res, next) => {
@@ -104,10 +106,8 @@ router.post('/intakes/:intakeId/property-lookup', async (req, res, next) => {
       isAdmin: req.techRole === 'admin',
     });
     const address = intake.submitted_address;
-    const forceRefresh = req.body?.refresh === true;
-    const cached = forceRefresh ? null : await getCachedLookup(address).catch(() => null);
-    if (!cached && req.techRole !== 'admin') {
-      await walkup.consumeDailyPropertyLookupSlot({ technicianId: req.walkupTech.id });
+    if (req.techRole !== 'admin') {
+      req._onBeforeLiveLookup = () => walkup.consumeDailyPropertyLookupSlot({ technicianId: req.walkupTech.id });
     }
     req.body = { ...req.body, address };
     return invokeEstimatorHandler('/property-lookup', req, res, next);
@@ -135,20 +135,26 @@ router.post('/intakes/:intakeId/turf-preview', async (req, res, next) => {
   }
 });
 
-function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false } = {}) {
-  if (!isAdmin) {
-    return buildWalkupCalculateBody(intake, rawBody);
-  }
+function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false, effectiveCustomerId = undefined } = {}) {
+  const raw = isPlainObject(rawBody) ? rawBody : {};
+  if (!isAdmin) assertNoOperatorPriceAdjustments(raw);
+  const rawOptions = isPlainObject(raw.options) ? raw.options : {};
+  const customerIdForEngine = effectiveCustomerId !== undefined ? effectiveCustomerId : (intake.customer_id || undefined);
   return {
-    ...(rawBody || {}),
+    ...raw,
     options: {
-      ...(rawBody?.options || {}),
+      ...rawOptions,
       address: intake.submitted_address,
-      existingCustomerId: intake.customer_id || undefined,
+      existingCustomerId: customerIdForEngine || undefined,
+      propertyId: null,
       moveId: undefined,
       moveEstimateId: undefined,
+      groupWithEstimateId: undefined,
+      estimateGroupId: undefined,
+      reviseEstimateId: undefined,
     },
     lead: undefined,
+    ...(isAdmin ? {} : { operatorSetupFeeWaiver: undefined, operatorFirstVisitDiscount: undefined }),
   };
 }
 
@@ -159,18 +165,23 @@ router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
       technicianId: req.walkupTech.id,
       isAdmin: req.techRole === 'admin',
     });
-    req.body = scopeCalculateEstimateBody(intake, req.body, { isAdmin: req.techRole === 'admin' });
+    const resolvedIdentity = await walkup.resolveIntakeCustomerBinding(intake);
+    req.body = scopeCalculateEstimateBody(intake, req.body, {
+      isAdmin: req.techRole === 'admin',
+      effectiveCustomerId: resolvedIdentity.effectiveCustomerId,
+    });
     if (req.techRole !== 'admin') {
       const origJson = res.json.bind(res);
       res.json = (payload) => {
         const { stripInternalMarginFieldsDeep } = require('./estimate-public');
-        return origJson(typeof stripInternalMarginFieldsDeep === 'function' ? stripInternalMarginFieldsDeep(payload) : payload);
+        return origJson(stripInternalMarginFieldsDeep(payload));
       };
     }
     return invokeEstimatorHandler('/calculate-estimate', req, res, next);
   } catch (err) {
-    if (err instanceof walkup.WalkupError) {
-      return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    if (err instanceof walkup.WalkupError || (err?.statusCode >= 400 && err?.statusCode < 500)) {
+      const status = err.status || err.statusCode;
+      return res.status(status).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.extra || {}) });
     }
     return next(safeError(err, req, 'calculate-estimate'));
   }
@@ -209,7 +220,8 @@ router.post('/intakes/:intakeId/send', (req, res, next) => answer(req, res, next
     intakeId: req.params.intakeId,
     technician: req.walkupTech,
     isAdmin: req.techRole === 'admin',
-    channel: String(req.body?.channel || 'sms').toLowerCase(),
+    channel: String(req.body?.channel || req.body?.sendMethod || 'sms').toLowerCase(),
+    body: req.body || {},
   })
 )));
 

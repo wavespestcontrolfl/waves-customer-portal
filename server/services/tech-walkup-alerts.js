@@ -27,17 +27,21 @@ function intakeRecordLink(intake) {
   return `/admin/customers?customerId=${encodeURIComponent(intake.customer_id)}`;
 }
 
-async function ringExistingMatchAlert({ intake, technicianName, hasExistingCustomer, hasOpenLead }) {
+async function ringExistingMatchAlert({ intake, technicianName, hasExistingCustomer, hasOpenLead, hasUnknownAddressMatch = false }) {
   try {
     const who = prospectName(intake);
-    const kind = hasExistingCustomer ? 'existing customer' : (hasOpenLead ? 'open lead' : 'existing record');
+    const kind = hasUnknownAddressMatch
+      ? 'unverified address match'
+      : (hasExistingCustomer ? 'existing customer' : (hasOpenLead ? 'open lead' : 'existing record'));
     await raiseAdminAlert('lead', {
       area: 'Leads',
       action: fitAction('Leads', who, [
         (n) => `review walk-up credit for ${n}`,
         (n) => `check walk-up match ${n}`,
       ]),
-      why: `${techFirst(technicianName)} logged a walk-up matching an ${kind}; Sold by stayed blank for office review.`,
+      why: hasUnknownAddressMatch
+        ? `${techFirst(technicianName)} logged a walk-up while address lookup was unavailable; Sold by stayed blank for office review.`
+        : `${techFirst(technicianName)} logged a walk-up matching an ${kind}; Sold by stayed blank for office review.`,
       severity: 'needs-you',
       link: intakeRecordLink(intake),
       subject: intake.lead_id
@@ -96,7 +100,7 @@ async function ringSendFailedAlert({ intake, estimate, technicianName, reason, f
 
 async function ringUnsentIntakeAlert({ intake, technicianName }) {
   const who = prospectName(intake);
-  await raiseAdminAlert('lead', {
+  const receipt = await raiseAdminAlert('lead', {
     area: 'Leads',
     action: fitAction('Leads', who, [
       (n) => `send walk-up quote to ${n}`,
@@ -121,6 +125,10 @@ async function ringUnsentIntakeAlert({ intake, technicianName }) {
       technicianId: intake.technician_id,
     },
   });
+  if (!receipt || (!receipt.id && !receipt.deduped && !receipt.suppressed)) {
+    throw new Error('Admin alert returned no delivery receipt');
+  }
+  return receipt;
 }
 
 const DELIVERED_ESTIMATE_STATUSES = new Set(['sent', 'viewed', 'accepted', 'declined']);

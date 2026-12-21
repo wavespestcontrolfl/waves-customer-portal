@@ -449,12 +449,15 @@ function followupFinalVerdict(est, { stage = null, quotedExpiresAt = null, nowMs
 // `nowMs` (tests) pins the clock; otherwise it is read at each use, and once
 // more after the reads, so a deadline that passed while the pool or the reads
 // waited is seen.
-async function followupMayStillSend(estimateId, { stage = null, quotedExpiresAt = null, nowMs = null } = {}) {
+async function followupMayStillSend(estimateId, { stage = null, quotedExpiresAt = null, nowMs = null, channel = null } = {}) {
   const { FINAL_CHECK_SNAPSHOT } = require("./estimate-consultation-offer");
   const clock = () => nowMs ?? Date.now();
   return db.transaction(async (trx) => {
     const est = await trx("estimates").where({ id: estimateId }).first();
     if (!est) return { ok: false, final: true, reason: "estimate-missing" };
+    if (channel === "sms" && typedPhoneBlocksPreAcceptSms(est)) {
+      return { ok: false, final: true, reason: "typed-phone-pre-accept" };
+    }
     const reason = followupFinalVerdict(est, { stage, quotedExpiresAt, nowMs: clock() });
     if (reason) return { ok: false, final: true, reason };
     if (await estimateMidCheckout(est.id, { conn: trx, groupId: est.estimate_group_id, throwOnError: true })) {
@@ -477,7 +480,7 @@ async function followupMayStillSend(estimateId, { stage = null, quotedExpiresAt 
 async function followupTextProviderCheck(estimateId, { stage = null, quotedExpiresAt = null } = {}) {
   let verdict;
   try {
-    verdict = await followupMayStillSend(estimateId, { stage, quotedExpiresAt });
+    verdict = await followupMayStillSend(estimateId, { stage, quotedExpiresAt, channel: "sms" });
   } catch (err) {
     return { ok: false, code: "ESTIMATE_CHECK_FAILED", reason: `estimate ${estimateId} send check unavailable: ${err.message}`, retryable: true };
   }

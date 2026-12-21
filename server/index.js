@@ -1967,12 +1967,8 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         // pending asks whose fire-and-forget dispatch died before sending.
         cron.schedule('*/15 * * * *', async () => {
           try {
-            await runExclusive('recipient-optin-sweep', async () => {
-              await require('./services/recipient-optin').runRecipientOptinSweeps();
-            });
-          } catch (err) {
-            logger.error(`[cron] recipient opt-in sweep failed: ${err.message}`);
-          }
+            await runExclusive('recipient-optin-sweep', () => require('./services/recipient-optin').runRecipientOptinSweeps());
+          } catch (err) { logger.error(`[cron] recipient opt-in sweep failed: ${err.message}`); }
           await require('./services/tech-walkup-alerts').runScheduledWalkupSweep(runExclusive);
         }, { timezone: 'America/New_York' });
 

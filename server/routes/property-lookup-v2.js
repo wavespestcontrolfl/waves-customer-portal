@@ -378,13 +378,13 @@ async function performPropertyLookup(address, options = {}) {
     try {
       return await performPropertyLookupCore(address, options, attemptId);
     } catch (err) {
-      if (options.persist !== false) {
+      if (options.persist !== false && !err?.skipAttemptStamp) {
         await stampLookupAttempt(address, 'error', String(err?.message || err).slice(0, 200), attemptId);
       }
       throw err;
     }
   })();
-  if (key) {
+  if (key && typeof options.onBeforeLiveLookup !== 'function') {
     inFlightLookups.set(key, run);
     // Clear the slot on settle; the guard .catch keeps THIS chain from
     // surfacing an unhandled rejection (callers still see the original).
@@ -475,6 +475,18 @@ function cachedUnitFolioStale(record, address, now = Date.now()) {
   if (stamp.status !== 'county_unavailable') return false;
   const checkedAt = Date.parse(stamp.checkedAt);
   return !Number.isFinite(checkedAt) || now - checkedAt >= UNIT_FOLIO_UNAVAILABLE_RETRY_MS;
+}
+
+async function runBeforeLiveLookupHook(options, address) {
+  if (typeof options?.onBeforeLiveLookup === 'function') await options.onBeforeLiveLookup(address);
+}
+
+function answerPropertyLookupError(res, err) {
+  if (err?.status >= 400 && err?.status < 500 && err?.code) {
+    return res.status(err.status).json({ error: err.message, code: err.code, ...(err.extra || {}) });
+  }
+  logger.error(`[property-lookup] ${err.message}`);
+  return res.status(500).json({ error: err.message });
 }
 
 async function performPropertyLookupCore(address, options = {}, attemptId) {
@@ -693,12 +705,9 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   // live pipeline is not a lookup attempt, and stamping it 'pending' would
   // leave a permanently pending row.
   if (cacheOnly) return null;
-
-  // Attempt stamp BEFORE geocoding (owner ruling 2026-08-11): a lookup that
-  // dies before saveLookup must still leave a countable row. Fail-open
-  // inside markLookupAttempt; skipped in write-nothing mode.
+  await runBeforeLiveLookupHook(options, address);
+  // Attempt stamp BEFORE geocoding (owner ruling 2026-08-11); skipped in write-nothing mode.
   if (persist) await stampLookupAttempt(address, 'pending', null, attemptId);
-
   const result = {
     address: String(address).trim(),
     propertyRecord: null,
@@ -1475,6 +1484,7 @@ router.post('/property-lookup', async (req, res) => {
     const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
     const callerOptions = lookupOptionsFor('admin_estimate_tool', { refresh: refresh === true, prioritizeAccuracy: true, ...occupancyOption(req.body?.occupancy) });
     if (wholeProperty === true) callerOptions.commercialSuiteSizing = false;
+    if (typeof req._onBeforeLiveLookup === 'function') callerOptions.onBeforeLiveLookup = req._onBeforeLiveLookup;
     const result = await performPropertyLookup(address, callerOptions);
     result.meta.providerStatus ||= buildProviderStatus();
     const addressStatus = await addressStatusPromise;
@@ -1500,8 +1510,7 @@ router.post('/property-lookup', async (req, res) => {
     }
     res.json(result);
   } catch (err) {
-    logger.error(`[property-lookup] ${err.message}`);
-    res.status(500).json({ error: err.message });
+    return answerPropertyLookupError(res, err);
   }
 });
 
@@ -7152,28 +7161,7 @@ Return ONLY valid JSON with these fields:
 }`;
 }
 
-const TERMITE_SERVICE_OPTION_KEYS = Object.freeze([
-  'termiteBaitComplexity',
-  'termiteBaitSystem',
-  'termiteBondTerm',
-  'termiteMonitoringTier',
-  'termiteOwnership',
-  'termitePlan',
-  'termiteScope',
-]);
-
-const PRE_TRANSLATOR_OPTION_KEYS = Object.freeze([
-  'areaAddOnVisit',
-  'areaAddOns',
-  'exclBarrelEaveFt',
-  'exclRoofStyle',
-  'exclSealScope',
-  'mosquitoMisting',
-]);
-
 module.exports = router;
-module.exports.TERMITE_SERVICE_OPTION_KEYS = TERMITE_SERVICE_OPTION_KEYS;
-module.exports.PRE_TRANSLATOR_OPTION_KEYS = PRE_TRANSLATOR_OPTION_KEYS;
 module.exports.performPropertyLookup = performPropertyLookup;
 module.exports.buildEnrichedProfile = buildEnrichedProfile;
 module.exports.VACANT_SQFT_FLAG_COPY = VACANT_SQFT_FLAG_COPY;
