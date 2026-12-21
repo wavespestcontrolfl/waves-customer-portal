@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdsRouteFillTab from "./AdsRouteFillTab";
 
@@ -265,5 +265,40 @@ describe("AdsRouteFillTab", () => {
     render(<AdsRouteFillTab />);
     expect(await screen.findByText(/Watch-only mode does not auto-pause campaigns; review and pause manually/)).toBeInTheDocument();
     expect(screen.queryByText(/Route Fill campaigns auto-pause/)).not.toBeInTheDocument();
+  });
+
+  it("reloads Route Fill status after releasing an active manual hold", async () => {
+    let held = true;
+    routes["GET /admin/ads/route-fill"] = () =>
+      json(healthyPayload({
+        campaigns: [{
+          ...healthyPayload().campaigns[0],
+          ownerHold: held ? { active: true, mode: "stop", until: "2026-12-28" } : { active: false },
+        }],
+      }));
+    routes["GET /admin/ads/gap-rule"] = () =>
+      json({
+        mode: "off",
+        campaigns: held ? [{ id: "c-pest", campaign_name: "Waves Pest Search - Route Fill", budget_mode: "stop", daily_budget_current: 0.05, daily_budget_base: 5, hold: { mode: "stop", until: "2026-12-28" } }] : [],
+      });
+    routes["DELETE /admin/ads/campaigns/c-pest/hold"] = () => { held = false; return json({ ok: true }); };
+    render(<AdsRouteFillTab />);
+    expect(await screen.findByText(/Held off until Dec 28/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Back to automatic" }));
+    await waitFor(() => expect(screen.queryByText(/Held off until Dec 28/)).not.toBeInTheDocument());
+  });
+
+  it("shows skipped recovery explicitly when manual Google budget edit blocked restore", async () => {
+    routes["GET /admin/ads/route-fill"] = () =>
+      json(healthyPayload({
+        campaigns: [{
+          ...healthyPayload().campaigns[0],
+          pausedInGoogle: false,
+          decision: { action: "base", reason: "38 open stops — restoring base", push: { skipped: "manual_budget_edit" }, pushSkipped: "manual_budget_edit" },
+        }],
+      }));
+    render(<AdsRouteFillTab />);
+    expect(await screen.findByText(/Recovery skipped — manual Google budget edit detected; keeping current budget/)).toBeInTheDocument();
+    expect(screen.queryByText(/restoring base/)).not.toBeInTheDocument();
   });
 });

@@ -180,9 +180,16 @@ function recoveryRowText(hold) {
   return { text: `Until ${fmtWhen(hold.earliestRestoreAt)} ET${ceil}`, tone: "warn" };
 }
 
+function skippedPushMessage(c) {
+  const skipped = c.decision?.push?.skipped || c.decision?.pushSkipped;
+  if (!skipped) return null;
+  if (skipped === "manual_budget_edit") return "Recovery skipped — manual Google budget edit detected; keeping current budget.";
+  return `Budget update skipped (${String(skipped).replace(/_/g, " ")}); no change sent.`;
+}
+
 function campaignSummaryLine(c) {
   const baseText = c.dailyBudgetBase != null ? `${fmtDollars(c.dailyBudgetBase)}/day` : "base budget";
-  if (!c.pausedInGoogle) return c.decision?.reason || `Normal budget ${baseText}.`;
+  if (!c.pausedInGoogle) return skippedPushMessage(c) || c.decision?.reason || `Normal budget ${baseText}.`;
   const capNote = c.decision?.action === "base" ? `Capacity supports normal budget (${baseText}).` : c.decision?.reason || "Waiting for next capacity check.";
   return `${capNote} Campaign stays paused in Google; no change sent.`;
 }
@@ -297,7 +304,7 @@ export default function AdsRouteFillTab() {
         </div>
       )}
       <RecentChangesCard changes={data.recentBudgetChanges || []} />
-      <AdsGapRulePanel releaseOnly />
+      <AdsGapRulePanel releaseOnly onHoldChanged={load} />
     </div>
   );
 }

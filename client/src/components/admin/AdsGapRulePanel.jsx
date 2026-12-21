@@ -185,9 +185,10 @@ function hasGapRulePayload(body) {
   return Boolean(body && ((body.settings && body.window) || (Array.isArray(body.campaigns) && body.campaigns.some((c) => c.hold))));
 }
 
-function ReleaseOnlyHoldsCard({ campaigns, isOff, onChanged }) {
+function ReleaseOnlyHoldsCard({ campaigns, isOff, onChanged, onHoldChanged }) {
   const held = (campaigns || []).filter((c) => c.hold);
   if (held.length === 0) return null;
+  const handleChanged = async () => { await onChanged(); if (onHoldChanged) await onHoldChanged(); };
   return (
     <Card className="p-6" aria-label="Active budget holds">
       <div className="flex flex-col [gap:12px]">
@@ -196,13 +197,13 @@ function ReleaseOnlyHoldsCard({ campaigns, isOff, onChanged }) {
           <Badge tone="neutral">{isOff ? "Gap-fill rule off" : "Legacy manual hold"}</Badge>
         </div>
         <div className="text-ui-body text-ink-secondary">These manual holds are still honored by automatic budget checks until cleared or expired.</div>
-        <div className="flex flex-col">{held.map((c) => <CampaignHold key={c.id} campaign={c} onChanged={onChanged} releaseOnly />)}</div>
+        <div className="flex flex-col">{held.map((c) => <CampaignHold key={c.id} campaign={c} onChanged={handleChanged} releaseOnly />)}</div>
       </div>
     </Card>
   );
 }
 
-export default function AdsGapRulePanel({ releaseOnly }) {
+export default function AdsGapRulePanel({ releaseOnly, onHoldChanged }) {
   const [data, setData] = useState(null);
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
@@ -248,7 +249,7 @@ export default function AdsGapRulePanel({ releaseOnly }) {
   if (!data) return null;
 
   if (releaseOnly || data.mode === "off") {
-    return <ReleaseOnlyHoldsCard campaigns={data.campaigns} isOff={data.mode === "off"} onChanged={load} />;
+    return <ReleaseOnlyHoldsCard campaigns={data.campaigns} isOff={data.mode === "off"} onChanged={load} onHoldChanged={onHoldChanged} />;
   }
 
   const shadow = data.mode !== "live";
