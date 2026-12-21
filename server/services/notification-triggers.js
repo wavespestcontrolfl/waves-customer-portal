@@ -54,14 +54,17 @@ const URL_ENCODED_PHONE_RE = /%2B(\d{7,15})(?![A-Za-z0-9])/gi;
 // Unit tails require a real boundary, optional "#" after unit designators
 // ("Apt #4B", "Unit 2", "#12"), plus a numeric or single-letter unit token
 // (omitting "Fl" so "FL 34240", "fleas", and "flooding" are never stripped).
-const UNIT_TAIL_PART = '(?:(?:,\\s*|\\s+)(?:(?:(?:Apt|APT|apt|Apartment|APARTMENT|apartment|Unit|UNIT|unit|Suite|SUITE|suite|Ste|STE|ste|Bldg|BLDG|bldg|Building|BUILDING|building|Space|SPACE|space|Spc|SPC|spc|Lot|LOT|lot|Floor|FLOOR|floor)(?:\\.|\\s+)(?:#\\s*)?|#\\s*)(?:[A-Za-z]?\\d+[A-Za-z0-9-]*|[A-Za-z]\\b)))*';
+const UNIT_TAIL_PART = '(?:(?:\\.?,\\s*|\\.\\s+|\\s+)(?:(?:(?:Apt|APT|apt|Apartment|APARTMENT|apartment|Unit|UNIT|unit|Suite|SUITE|suite|Ste|STE|ste|Bldg|BLDG|bldg|Building|BUILDING|building|Space|SPACE|space|Spc|SPC|spc|Lot|LOT|lot|Floor|FLOOR|floor)(?:\\.\\s*|\\s+)(?:#\\s*)?|#\\s*)(?:[A-Za-z]?\\d+[A-Za-z0-9-]*|[A-Za-z]\\b)))*';
 // Street names are bounded to 1-5 non-comma tokens (greedy within that bound)
 // so compound street names ("123 Oak Ridge West Blvd Unit 4B") match completely
 // while prose before an address ("2 dogs please do not spray at 123 Example Loop")
 // cannot bridge into the street match.
 const STREET_SUFFIXES = 'Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr';
 const DIR_TOKEN = '(?:North|South|East|West|N|S|E|W|NE|NW|SE|SW)';
-const HOUSE_NUM_BOUNDARY = '\\b(?<![*\\d])(?<!\\d[:.-])(?<!\\b\\d{3}\\s\\d{3}\\s)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))';
+// Supports single or hyphenated house numbers ("123 Main St", "123-125 Main St")
+// while refusing clock times ("8:00 AM"), phone tails ("(941) 555 0199 Via Text",
+// "941 555-0199 Via Text", "(941) 555-0199 Via Text"), and already-masked tokens.
+const HOUSE_NUM_BOUNDARY = '\\b(?<![*\\d])(?<!\\d[:.-])(?<!(?:\\(\\d{3}\\)|\\b\\d{3})[\\s.-]+\\d{3}[\\s.-]+)(?!(?<=\\(\\d{3}\\)\\s*)\\d{3}-\\d{4}\\b)(?!(?<=\\b\\d{3}[\\s.-]+)\\d{3}-\\d{4}\\b)\\d{1,6}(?:-\\d{1,6})?(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))';
 const COMPOUND_EXT_TOKEN = `(?:${DIR_TOKEN}|(?!(?:Do|Not|No|Please|Cancel|Call|Text|Email|Leave|Keep|Use|Stop|Skip)\\b)[A-Z][A-Za-z'.-]+)`;
 // Subsequent street tokens allow highway/route numbers ("123 Old 41 Rd",
 // "123 Old 41 South Blvd") while refusing preposition+house-number bridges
@@ -71,10 +74,10 @@ const STREET_NEXT_TOKEN = `(?!(?:at|near|by|on|in|for|to|from)\\s+\\d)(?!\\d{1,6
 // lazy case-insensitive fallback) captures multi-suffix names like
 // "123 Oak Ridge Village Blvd Unit 2" while rejecting lowercase or prohibition
 // instructions ("123 Main St do not place bait", "123 Main St Do Not Place Bait").
-const COMPOUND_STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+${STREET_NEXT_TOKEN}){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${COMPOUND_EXT_TOKEN}){0,2}\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'g');
+const COMPOUND_STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+${STREET_NEXT_TOKEN}){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${COMPOUND_EXT_TOKEN}){0,2}\\s+(?:${STREET_SUFFIXES})\\b(?:\\.?\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'g');
 // Lazy fallback catches ordinary and lowercase street addresses while keeping
 // prose ("2 dogs outside at 123 Example Loop") from bridging into a later address.
-const STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+${STREET_NEXT_TOKEN}){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
+const STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+${STREET_NEXT_TOKEN}){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\.?\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
 // Prefix streets take one name token (plus optional Spanish connector) and run
 // BEFORE generic suffix matching so "123 Via Roma do not place bait" and
 // "123 Via Roma Cancel Visit, thanks" preserve every trailing instruction.

@@ -34,6 +34,11 @@ describe('Wave 2 admin alert guards', () => {
       expect(redact('123 NW 42 Street, Sarasota, FL 34234')).toBe('[address], Sarasota, FL 34234');
       expect(redact('Please quote 123 Old 41 Rd, Sarasota, FL')).toBe('Please quote [address], Sarasota, FL');
       expect(redact('123 Old 41 South Blvd, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
+      expect(redact('123-125 Main Street, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
+      expect(redact('123 Main St. Apt 4B, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
+      expect(redact('123 Main St Apt. 4B, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
+      expect(redact('123 Main St., Apt. #4B, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
+      expect(redact('Visit 123 Main St. Call me later.')).toBe('Visit [address]. Call me later.');
       expect(redact('620 Mock Trace #12, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
     });
 
@@ -57,7 +62,12 @@ describe('Wave 2 admin alert guards', () => {
     test('leaves ordinary prose, area measurements, clock times, lowercase via phrases, and post-street instructions untouched', () => {
       expect(redact('Lawn is 1000 sq ft and sent 2 via email')).toBe('Lawn is 1000 sq ft and sent 2 via email');
       expect(redact('Call 941-555-0199 Via Text')).toBe('Call ***0199 Via Text');
+      expect(redact('Call (941) 555 0199 Via Text')).toBe('Call (***0199 Via Text');
+      expect(redact('Call (941) 555-0199 Via Text')).toBe('Call (***0199 Via Text');
+      expect(redact('Call 941 555-0199 Via Text')).toBe('Call ***0199 Via Text');
+      expect(redact('Call +1 (941) 555 0199 Via Text')).toBe('Call ***0199 Via Text');
       expect(redact('Call 941-555-0199. 1234 Example St')).toBe('Call ***0199. [address]');
+      expect(redact('Call 941-555-0199. 123-125 Main St. Apt. 4B')).toBe('Call ***0199. [address]');
       expect(redact('Call 941-555-0199 at 123 Example Loop')).toBe('Call ***0199 at [address]');
       expect(redact('Monday at 8:00 AM at 421 Spring Loop')).toBe('Monday at 8:00 AM at [address]');
       expect(redact('2 dogs outside at 123 Example Loop')).toBe('2 dogs outside at [address]');
