@@ -774,19 +774,98 @@ describe('PostVisitFollowUp stale-client tolerance', () => {
     });
     expect(legacyEnroll).toMatchObject({ started: false, reason: 'email_review_requests_disabled' });
 
-    // Gate-off immediate completion SMS must also exclude email_disabled from bundling.
-    const spyCreateInline = jest.fn(async () => ({ url: 'https://portal.test/l/x', requestId: 'rr-x' }));
-    expect(await PostVisitFollowUp.mintBundledReviewIfAllowed({
-      clickedSinceVisit: false, plan, ReviewService: { createInline: spyCreateInline }, customerId: 'c-stale', serviceRecordId: 'rec-1',
-    })).toBeNull();
-    expect(spyCreateInline).not.toHaveBeenCalled();
-    expect(await PostVisitFollowUp.mintBundledReviewIfAllowed({
-      clickedSinceVisit: false, plan: { reviewChannel: 'sms' }, ReviewService: { createInline: spyCreateInline }, customerId: 'c-stale', serviceRecordId: 'rec-1',
-    })).toMatchObject({ requestId: 'rr-x' });
-    expect(spyCreateInline).toHaveBeenCalledWith({ customerId: 'c-stale', serviceRecordId: 'rec-1' });
+    // Gate-off immediate completion SMS must also exclude email_disabled from bundling/enrollment.
+    expect(PostVisitFollowUp.completionReviewSuppressed(null, plan)).toBe(true);
+    expect(PostVisitFollowUp.completionReviewSuppressed(null, { reviewChannel: 'sms' })).toBe(false);
+    expect(PostVisitFollowUp.completionReviewSuppressed('invoice_created', { reviewChannel: 'sms' })).toBe(false);
+    expect(PostVisitFollowUp.completionReviewSuppressed('recent_ask', { reviewChannel: 'sms' })).toBe(true);
+
+    // Even when AI rewrite + composer gates are OFF, stale reviewChannel='email' stays suppressed.
+    process.env.GATE_VISIT_FOLLOWUP_AI_REWRITE = 'false';
+    const aiOffPlan = PostVisitFollowUp.validateVisitComposerPayload({
+      actor: { techRole: 'admin' },
+      requestReview: true,
+      serviceDate: '2026-12-21',
+      firstName: 'Pat',
+      techName: 'Adam',
+      body: { reviewChannel: 'email' },
+    });
+    expect(aiOffPlan).toMatchObject({ reviewChannel: 'email_disabled' });
+
+    process.env.GATE_VISIT_FOLLOWUP_COMPOSER = 'false';
+    const gateOffPlan = await PostVisitFollowUp.prepareForCompletion({
+      body: { reviewChannel: 'email' },
+      actor: { techRole: 'admin' },
+      requestReview: true,
+    });
+    expect(gateOffPlan).toMatchObject({ reviewChannel: 'email_disabled', noteReviewChannel: 'email_disabled' });
+    expect(PostVisitFollowUp.completionReviewSuppressed(null, gateOffPlan)).toBe(true);
 
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(mockSendgridSendOne).not.toHaveBeenCalled();
+  });
+
+  test('stale overdue legacy email step stops as stale instead of reviving a later SMS step', async () => {
+    const mock = wireDb({
+      customers: [{ id: 'c-stale-seq', first_name: 'Pat', last_name: 'Q', phone: '+19415550114', email: 'pat@example.test' }],
+      notification_prefs: [{ customer_id: 'c-stale-seq', review_request: true, sms_enabled: true, email_enabled: true }],
+      review_sequences: [{
+        id: 'seq-stale-email',
+        customer_id: 'c-stale-seq',
+        status: 'active',
+        started_by: 'admin',
+        current_step: 0,
+        touches_sent: 0,
+        plan: JSON.stringify([
+          { day: 0, channel: 'email', templateKey: 'final_nudge' },
+          { day: 1, channel: 'sms', templateKey: 'soft_reminder' },
+        ]),
+        started_at: new Date(Date.now() - 12 * 86400000),
+        next_run_at: new Date(Date.now() - 10 * 86400000),
+      }],
+      review_requests: [],
+    });
+
+    const out = await ReviewService.processReviewSequences();
+    expect(out.sent).toBe(0);
+    expect(mock.__tables.review_sequences[0]).toMatchObject({
+      status: 'stopped',
+      stop_reason: 'stale',
+    });
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(mockSendgridSendOne).not.toHaveBeenCalled();
+  });
+
+  test('skipping a fresh Day-0 legacy email step schedules Day-1 SMS without an artificial 72h floor', async () => {
+    const startedAt = new Date();
+    const mock = wireDb({
+      customers: [{ id: 'c-day1-seq', first_name: 'Pat', last_name: 'W', phone: '+19415550115', email: 'pat@example.test' }],
+      notification_prefs: [{ customer_id: 'c-day1-seq', review_request: true, sms_enabled: true, email_enabled: true }],
+      review_sequences: [{
+        id: 'seq-day1-email',
+        customer_id: 'c-day1-seq',
+        status: 'active',
+        started_by: 'admin',
+        current_step: 0,
+        touches_sent: 0,
+        plan: JSON.stringify([
+          { day: 0, channel: 'email', templateKey: 'final_nudge' },
+          { day: 1, channel: 'sms', templateKey: 'soft_reminder' },
+        ]),
+        started_at: startedAt,
+        next_run_at: new Date(startedAt.getTime() - 60000),
+      }],
+      review_requests: [],
+    });
+
+    const out = await ReviewService.processReviewSequences();
+    expect(out.sent).toBe(0);
+    const seq = mock.__tables.review_sequences[0];
+    expect(seq.status).toBe('active');
+    expect(seq.current_step).toBe(1);
+    const deltaHours = (new Date(seq.next_run_at).getTime() - startedAt.getTime()) / 3600000;
+    expect(deltaHours).toBeGreaterThan(12);
+    expect(deltaHours).toBeLessThan(48);
   });
 
   test('previewComposerContext returns composerHasEmail=false even when the customer has an email on file', async () => {

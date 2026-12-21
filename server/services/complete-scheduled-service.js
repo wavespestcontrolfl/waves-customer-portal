@@ -15124,7 +15124,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // An unpaid invoice does not hold the ask (owner 2026-11-01); it goes after the report text
     // (enrollPostService below). The link still never rides inside the pay-link text:
     // shouldBundleReview keeps refusing an unpaid invoice.
-    const clientSuppressionBlocksReview = reviewSuppression && reviewSuppression !== 'invoice_created';
+    const clientSuppressionBlocksReview = require('./post-visit-followup').completionReviewSuppressed(reviewSuppression, visitComposerPlan);
     const standardRequestReview = !packetEffects && !!requestReview && !clientSuppressionBlocksReview
       && !suppressTypedCustomerComms
       // The fixed re-service text is the ONE text: no review ask rides it or
@@ -15279,8 +15279,9 @@ async function completeScheduledService(completionInput, packetContext = null) {
         // completion message itself still goes out below without a review URL.
         const clickedSinceVisit = await require('../services/review-click-guard')
           .touchSuppressedByClick(svc.customer_id, { serviceRecordId: record.id, scheduledServiceId: svc.id });
-        const inlineReview = await require('./post-visit-followup').mintBundledReviewIfAllowed({
-          clickedSinceVisit, plan: visitComposerPlan, ReviewService, customerId: svc.customer_id, serviceRecordId: record.id,
+        const inlineReview = clickedSinceVisit ? null : await ReviewService.createInline({
+          customerId: svc.customer_id,
+          serviceRecordId: record.id,
         });
         if (typeof inlineReview === 'string') {
           bundledReviewUrl = inlineReview;

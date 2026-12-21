@@ -7326,7 +7326,7 @@ const ReviewService = {
         if (moved && onAdvanced) await onAdvanced();
         return { ran: true, sent: false, stepSkipped: true, completed: true, reason, step };
       }
-      const next_run_at = nextTouchRunAt({ startedAt: seq.started_at, step: plan[nextStep], previousStep: plan[step] || null });
+      const next_run_at = nextTouchRunAt({ startedAt: seq.started_at, step: plan[nextStep], previousStep: plan[step] || null, applySpacingFloor: reason !== "email_disabled" });
       const moved = await database("review_sequences").where({ id: seq.id, status: "active" }).update({
         current_step: nextStep,
         next_run_at,
@@ -7405,7 +7405,6 @@ const ReviewService = {
     }
     if (seq.current_step >= plan.length) return stop("completed");
     if (hasDisabledEmailAskContext(seq.ask_context)) return stop("email_disabled");
-    if (OUTREACH.isEmailAskStep(plan[seq.current_step])) return skipStep("email_disabled");
     // The send-time guard also runs BEFORE the spacing / cap holds for an ask
     // step, so a click ends (or skips) it now instead of leaving it deferred for
     // days; sendOutreachTouch re-checks at the provider boundary.
@@ -7484,6 +7483,7 @@ const ReviewService = {
     if (dueAtMs != null && Number.isFinite(dueAtMs) && Date.now() - dueAtMs > 7 * 86400000) {
       return stop("stale");
     }
+    if (OUTREACH.isEmailAskStep(plan[seq.current_step])) return skipStep("email_disabled");
     let recentAskRows = [];
     let lastAskAt = null;
     let askLookupFailed = false;

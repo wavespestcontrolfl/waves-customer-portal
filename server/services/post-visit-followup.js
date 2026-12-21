@@ -299,15 +299,16 @@ function parseReviewDelayDays(raw) {
   return parsed;
 }
 
+const isEmailReviewChannel = (raw) => ['email', 'email_disabled'].includes(String(raw || '').trim().toLowerCase());
+
 function parseReviewChannel(raw) {
   if (raw === undefined || raw === null || raw === '') return null;
-  if (!isAiRewriteOn()) return null;
-  const v = String(raw).trim().toLowerCase();
-  if (v === 'sms') return 'sms';
   // Email review requests are disabled (owner 2026-12-21): stale clients
   // completing a visit with reviewChannel='email' drop the review ask rather
-  // than failing visit completion or silently texting.
-  if (v === 'email' || v === 'email_disabled') return 'email_disabled';
+  // than failing visit completion or silently texting, even if AI rewrite is off.
+  if (isEmailReviewChannel(raw)) return 'email_disabled';
+  if (!isAiRewriteOn()) return null;
+  if (String(raw).trim().toLowerCase() === 'sms') return 'sms';
   throw operationalError('Review channel must be SMS (email review requests are turned off).');
 }
 
@@ -683,15 +684,18 @@ function attachCompletionPlanMeta(plan, ctx) {
   };
 }
 
-async function prepareForCompletion(opts = {}) {
-  if (!isGateOn()) return { ...EMPTY_PLAN };
+async function prepareForCompletion({ body: rawBody = {}, database = db, ...opts } = {}) {
   const { ignoreReviewFields, allowFollowups, reqReview } = completionComposerFlags(opts);
-  const rawBody = opts.body || {};
   const body = ignoreReviewFields ? { ...rawBody, reviewCustomNote: undefined, reviewDelayDays: undefined, reviewChannel: undefined, reviewFollowupCount: undefined } : rawBody;
+  if (!isGateOn()) {
+    return isEmailReviewChannel(body.reviewChannel)
+      ? { ...EMPTY_PLAN, reviewChannel: 'email_disabled', noteReviewChannel: 'email_disabled' }
+      : { ...EMPTY_PLAN };
+  }
   if (!hasComposerInputs(body)) return { ...EMPTY_PLAN, active: true };
-  const ctx = await loadCompletionComposerContext(opts.serviceId, opts.database || db);
+  const ctx = await loadCompletionComposerContext(opts.serviceId, database);
   const closing = require('./review-ask-drafter').__private.pickDay0Closing({ customerId: ctx.customerId });
-  const attachedVisits = await resolveAttachedVisits(opts.database, { items: body.visitFollowups, customerId: ctx.customerId, allowed: allowFollowups });
+  const attachedVisits = await resolveAttachedVisits(database, { items: body.visitFollowups, customerId: ctx.customerId, allowed: allowFollowups });
   const plan = validateVisitComposerPayload({
     body, actor: opts.actor, requestReview: reqReview, allowFollowups, attachedVisits,
     serviceDate: ctx.serviceDate, firstName: ctx.recipient.name, hasEmail: Boolean(ctx.customerEmail),
@@ -840,13 +844,8 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
   };
 }
 
-function reviewBundleSuppressed(plan, cadenceEnabled = isReviewSequencesOn()) {
-  return Boolean(cadenceEnabled) || plan?.reviewChannel === 'email' || plan?.reviewChannel === 'email_disabled';
-}
-
-async function mintBundledReviewIfAllowed({ clickedSinceVisit, plan, ReviewService, customerId, serviceRecordId }) {
-  if (clickedSinceVisit || reviewBundleSuppressed(plan, false)) return null;
-  return ReviewService.createInline({ customerId, serviceRecordId });
+function completionReviewSuppressed(reviewSuppression, plan) {
+  return Boolean((reviewSuppression && reviewSuppression !== 'invoice_created') || isEmailReviewChannel(plan?.reviewChannel));
 }
 
 module.exports = {
@@ -857,6 +856,6 @@ module.exports = {
   composerCopyViolations, nextValidSendDayET, computeDelayedSendAtET, validateVisitComposerPayload,
   listPendingFollowupsForCustomer, enqueueVisitFollowups, cancelPendingFollowupsForVisit,
   recheckPostVisitFollowup, resolveCustomReviewBodyAtSend, resolveCustomReviewBodyForSend,
-  prepareForCompletion, attachedVisitLine, structuredNotesFields, reviewEnrollOverrides, reviewBundleSuppressed, mintBundledReviewIfAllowed, packetComposerNotes, askContextInsertColumn,
+  prepareForCompletion, attachedVisitLine, structuredNotesFields, reviewEnrollOverrides, completionReviewSuppressed, packetComposerNotes, askContextInsertColumn,
   clearPlanReviewFields, enqueueForCompletedVisit, enqueueForCompletedVisitOrRelease, previewComposerContext,
 };
