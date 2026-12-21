@@ -294,18 +294,23 @@ function correctionValueKind(tokens, idx, dir) {
 
 const TENS_WORD_SET = new Set(['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']);
 const ONES_WORD_SET = new Set(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']);
+const MAGNITUDE_WORD_SET = new Set(['hundred', 'thousand', 'million', 'billion']);
+const DIGIT_WORD_RE = /^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)$/;
+const SMALL_NUM_WORD_RE = /^(?:\d{1,3}|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)$/;
 const CORRECTION_NUM_WORD_RE = /^(?:-?\$?-?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[.:/]\d+)*%?|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|quarter)$/;
-const NUM_BRIDGE_SET = new Set(['and', 'point']);
+
+const isMagnitudePair = (prev, curr) => (MAGNITUDE_WORD_SET.has(curr) && (SMALL_NUM_WORD_RE.test(prev) || MAGNITUDE_WORD_SET.has(prev)))
+  || (MAGNITUDE_WORD_SET.has(prev) && SMALL_NUM_WORD_RE.test(curr));
 
 function rewindNumberStart(tokens, endIdx, sentenceBreakBefore, commaAfter) {
+  const canStep = (idx) => idx > 0 && !sentenceBreakBefore.has(idx) && !commaAfter.has(idx - 1);
   let start = endIdx;
-  while (start > 0 && !sentenceBreakBefore.has(start) && !commaAfter.has(start - 1)) {
+  while (canStep(start)) {
     const prev = tokens[start - 1];
-    if (CORRECTION_NUM_WORD_RE.test(prev) || prev === 'point') { start -= 1; continue; }
-    if (NUM_BRIDGE_SET.has(prev) && start >= 2 && !sentenceBreakBefore.has(start - 1) && !commaAfter.has(start - 2) && CORRECTION_NUM_WORD_RE.test(tokens[start - 2])) {
-      start -= 2;
-      continue;
-    }
+    const curr = tokens[start];
+    if ((TENS_WORD_SET.has(prev) && ONES_WORD_SET.has(curr)) || isMagnitudePair(prev, curr)) { start -= 1; continue; }
+    if (prev === 'and' && canStep(start - 1) && MAGNITUDE_WORD_SET.has(tokens[start - 2]) && SMALL_NUM_WORD_RE.test(curr)) { start -= 2; continue; }
+    if (prev === 'point' && DIGIT_WORD_RE.test(curr)) { start -= (canStep(start - 1) && SMALL_NUM_WORD_RE.test(tokens[start - 2])) ? 2 : 1; continue; }
     break;
   }
   return start;

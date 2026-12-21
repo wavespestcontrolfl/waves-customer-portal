@@ -34,13 +34,14 @@ const NUM_TOK_PAT = `(?:\\d{1,2}|${NUM_WORD_PAT})`;
 const LARGE_PREFIX_RE = /\b(?:hundred|thousand|million|billion)(?:[ \t]+and)?(?:[ \t]+(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ \t-](?:one|two|three|four|five|six|seven|eight|nine))?|[ \t]+(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen))?(?:[ \t]+point(?:[ \t]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3})?[ \t-]*$/i;
 const TENS_LEAD_RE = /\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ \t-]*$/i;
 const RANGE_LEAD_RE = new RegExp(`(?:\\b${NUM_TOK_PAT})[ \\t]+(?:to|or)[ \\t]+$`, 'i');
-const MONEY_OR_CODE_LEAD_RE = /(?:\$|#|no\.|apt\.?|unit|station|step|reply|card|code|pin|lockbox|gate|door|i-|ph)[ \t]*$/i;
+const MONEY_OR_CODE_LEAD_RE = /(?:\$|#|no\.|i-|ph|\b(?:apt\.?|unit|suite|ste\.?|lot|box|station|step|reply|card|code|pin|lockbox|keypad|gate|door)(?:[ \t]*(?::|#|\b(?:is|was|are|number|num|no\.?)\b))*)[ \t]*$/i;
 const NON_SENTENCE_ABBREV_RE = /\b(?:approx|a\.m|p\.m|no|sq|ft|st|ave|dr|rd|blvd|ln|ct|mr|mrs|ms|vs|etc)\.[ \t]*$/i;
 const SPOKEN_HOUR_LEAD_RE = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[ \t]*$/i;
 const MONTH_LEAD_RE = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan\.?|Feb\.?|Mar\.?|Apr\.?|Jun\.?|Jul\.?|Aug\.?|Sept?\.?|Oct\.?|Nov\.?|Dec\.?)[ \t]*$/i;
 const PCT_POINT_LEAD_RE = /\bpoint(?:[ \t]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3}[ \t]*$/i;
 const DECIMAL_POINT_BEFORE_RE = /(?:^|[.!?,\n][ \t]*|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|\d+|a|an|apply|applied|use|used|using|mix|mixed|add|added|put|spray|sprayed|treat|treated|measure|measured|at|of|to|with|about|around|roughly|approximately|just|only|under|over|is|was|are|were|be|per|and|or|plus|minus|down|rate|solution|concentrate)[ \t]+)point(?:[ \t]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3}[ \t]*$/i;
 const AT_ONE_POINT_RE = /\bat[ \t]+one[ \t]+point[ \t]*$/i;
+const RATE_AT_ONE_POINT_RE = /\b(?:estimat(?:e|ed|ing)|measur(?:e|ed|ing)|spray(?:ed|ing)?|mix(?:ed|ing)?|appl(?:y|ied|ying)|treat(?:ed|ing)?|dilut(?:e|ed|ing)|us(?:e|ed|ing)|quot(?:e|ed|ing)|rat(?:e|ed|ing))[ \t]+at[ \t]+one[ \t]+point[ \t]*$/i;
 const STREET_AFTER_RE = /^\.?[ \t]+(?:[A-Za-z.]+[ \t]+){0,2}(?:Road|Rd|Street|St|Avenue|Ave|Drive|Dr|Lane|Ln|Court|Ct|Boulevard|Blvd|Way|Place|Pl|Circle|Cir|Trail|Trl|Parkway|Pkwy|Terrace|Ter|Loop|Highway|Hwy)\.?\b/i;
 const FORT_AFTER_RE = /^\.?[ \t]+[A-Z][a-z]+/;
 const RANGE_RE = new RegExp(`(?<!\\$)(?<![\\d./-])\\b(${NUM_TOK_PAT})[ \\t]*(?:[ \\t]+(to|or)[ \\t]+|(-))[ \\t]*(${NUM_TOK_PAT})[ \\t]+(${ALL_UNIT_NOUNS})\\b(?![ \\t]+(?:hundred|thousand|million|billion)\\b)`, 'gi');
@@ -52,8 +53,8 @@ const SPOKEN_PCT_RE = new RegExp(`(?<!\\$)\\b(${NUM_WORD_PAT})[ \\t]+percent\\b`
 const SIGN_PCT_SMS_RE = /(?<![A-Za-z0-9-])(\d+(?:\.\d+)?)%(?![A-Za-z0-9/_-])/g;
 const PRODUCT_PCT_AFTER_RE = /^[ \t]+(?:Dust|SC|EC|WSG|WG|WP|WDG|SG|DF|EW|CS|ME|SL|Granular|Bait|Gel|Spray|Concentrate|Liquid|Active|AI|a\.i\.|w\/w|w\/v|v\/v)\b/i;
 const ELEMENT_PCT_AFTER_RE = /^[ \t]+(?:Fe|Cu|Mn|Zn|Mg|Ca|Mo|Cl|B|S|N|P|K)\b/;
-const NOON_RE = /(?<!\d:)(?<!\d[ \t])\b(?:12(?::00)?|twelve)[ \t]*p\.?m\.?\b/gi;
-const MIDNIGHT_RE = /(?<!\d:)(?<!\d[ \t])\b(?:12(?::00)?|twelve)[ \t]*a\.?m\.?\b/gi;
+const NOON_RE = /(?<!\d[:.])\b(?:12(?::00)?|twelve)[ \t]*(?:p\.m\.|pm\b)/gi;
+const MIDNIGHT_RE = /(?<!\d[:.])\b(?:12(?::00)?|twelve)[ \t]*(?:a\.m\.|am\b)/gi;
 const UNAMBIGUOUS_MONTH_PAT = 'January|February|March|April|June|July|August|September|October|November|December';
 const ORDINAL_PAT = Object.keys(ORDINAL_WORDS).sort((a, b) => b.length - a.length).join('|');
 const DATE_ORDINAL_WORD_RE = new RegExp(`\\b(${UNAMBIGUOUS_MONTH_PAT})[ \\t]+(${ORDINAL_PAT})\\b`, 'gi');
@@ -82,7 +83,7 @@ function numberToWord0to99(n) {
 
 const capitalize = (str) => (str ? str[0].toUpperCase() + str.slice(1) : str);
 const addCommas = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-const isDecimalPointLead = (before) => DECIMAL_POINT_BEFORE_RE.test(before) && !AT_ONE_POINT_RE.test(before);
+const isDecimalPointLead = (before) => DECIMAL_POINT_BEFORE_RE.test(before) && !(AT_ONE_POINT_RE.test(before) && !RATE_AT_ONE_POINT_RE.test(before));
 const isAddressOrFort = (unit, after) => STREET_AFTER_RE.test(after) || (/^Ft\.?$/.test(unit) && FORT_AFTER_RE.test(after));
 
 function isRangeBlocked(before, after, unit) {
@@ -140,7 +141,7 @@ function formatUnitQuantities(text, { sms = false } = {}) {
 }
 
 function isLargeMeasBlocked(before, after, unit) {
-  return LARGE_PREFIX_RE.test(before) || TENS_LEAD_RE.test(before) || isDecimalPointLead(before)
+  return LARGE_PREFIX_RE.test(before) || TENS_LEAD_RE.test(before) || PCT_POINT_LEAD_RE.test(before)
     || RANGE_LEAD_RE.test(before) || MONTH_LEAD_RE.test(before) || /[-/][ \t]*$/.test(before) || isAddressOrFort(unit, after);
 }
 
@@ -167,21 +168,21 @@ function formatSpokenLargeMeasurements(text, { sms = false } = {}) {
   return out;
 }
 
-const isClockNoonBlocked = (before) => SPOKEN_HOUR_LEAD_RE.test(before) || MONTH_LEAD_RE.test(before) || /[-–—/][ \t]*$/.test(before);
+const isClockNoonBlocked = (before) => SPOKEN_HOUR_LEAD_RE.test(before) || MONTH_LEAD_RE.test(before) || /(?:\d[.:]|[:\-–—/])[ \t]*$|\d[ \t]+$/.test(before);
+
+function renderNoonOrMidnight(word, match, offset, full) {
+  const before = full.slice(0, offset);
+  if (isClockNoonBlocked(before)) return match;
+  const prev = before.trimEnd();
+  const cased = (!prev || /[.!?\n]$/.test(prev)) ? capitalize(word) : word;
+  if (!match.endsWith('.')) return cased;
+  const after = full.slice(offset + match.length);
+  return (!after.trim() || /^[ \t]*\n/.test(after) || /^[ \t]+[A-Z]/.test(after)) ? `${cased}.` : cased;
+}
 
 function formatSmsDatesAndTimes(text) {
-  let out = text.replace(NOON_RE, (m, offset, full) => {
-    const before = full.slice(0, offset);
-    if (isClockNoonBlocked(before)) return m;
-    const prev = before.trimEnd();
-    return (!prev || /[.!?\n]$/.test(prev)) ? 'Noon' : 'noon';
-  });
-  out = out.replace(MIDNIGHT_RE, (m, offset, full) => {
-    const before = full.slice(0, offset);
-    if (isClockNoonBlocked(before)) return m;
-    const prev = before.trimEnd();
-    return (!prev || /[.!?\n]$/.test(prev)) ? 'Midnight' : 'midnight';
-  });
+  let out = text.replace(NOON_RE, (m, offset, full) => renderNoonOrMidnight('noon', m, offset, full));
+  out = out.replace(MIDNIGHT_RE, (m, offset, full) => renderNoonOrMidnight('midnight', m, offset, full));
   out = out.replace(DATE_ORDINAL_WORD_RE, (_, month, ord) => `${month} ${ORDINAL_WORDS[ord.toLowerCase().replace(/\s+/g, ' ')]}`);
   out = out.replace(MAY_ORDINAL_WORD_RE, (_, month, ord) => `${month} ${ORDINAL_WORDS[ord.toLowerCase().replace(/\s+/g, ' ')]}`);
   return out.replace(DATE_ORDINAL_NUM_RE, (match, month, day) => (Number(day) >= 1 && Number(day) <= 31 ? `${month} ${Number(day)}` : match));

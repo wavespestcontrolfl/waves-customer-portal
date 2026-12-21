@@ -130,6 +130,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Twenty-one days, no wait three days before we return.', 'Three days before we return.')).toBe(true);
     expect(validateProtectedFacts('One hundred twenty-one days, no wait three days before we return.', 'One hundred three days before we return.')).toBe(false);
     expect(validateProtectedFacts('One hundred and twenty-one days, no wait three days before we return.', 'Three days before we return.')).toBe(true);
+    expect(validateProtectedFacts('Booked for June 4 and 5, no wait 6.', 'Booked for June 6.')).toBe(false);
+    expect(validateProtectedFacts('Booked for June 4 and 5, no wait 6.', 'Booked for June 4 and 6.')).toBe(true);
     expect(validateProtectedFacts('Booked your June 4 visit.', 'Booked your June four visit.')).toBe(false);
     expect(validateProtectedFacts('Booked your Dec 4 visit.', 'Booked your Dec four visit.')).toBe(false);
     expect(validateProtectedFacts('Suspected drywood termites in attic.', 'Drywood termites in attic.')).toBe(false);
@@ -175,6 +177,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
       ['Mix one to two ounces per gallon.', 'Mix 1 to 2 ounces per gallon.'],
       ['Keep pets back 3 feet from the edge.', 'Keep pets back 3 feet from the edge.'],
       ['We can arrive at twelve PM.', 'We can arrive at noon.'],
+      ['We can arrive at 12 p.m. tomorrow.', 'We can arrive at noon tomorrow.'],
+      ['We can arrive at 12 p.m.', 'We can arrive at noon.'],
       ['12:00 PM works great.', 'Noon works great.'],
       ['9:30 AM works, 12 stations checked in 15 minutes.', '9:30 AM works, 12 stations checked in 15 minutes.'],
       ['Gate code is 1234 and two technicians came.', 'Gate code is 1234 and two technicians came.'],
@@ -224,11 +228,16 @@ describe('dictation-format (deterministic $0 layer)', () => {
       'Two to three thousand square feet of turf.',
       'Treated two point five thousand square feet.',
       'One point five thousand square feet of lawn.',
+      'Estimated at one point five thousand square feet.',
       'Treated point five acres along the fence.',
       'Point five thousand square feet of sod.',
       'One hundred and twenty-five thousand square feet.',
+      'Gate code is 12-34 treatment complete.',
+      'Pin: 12-34 visits logged.',
       'Booked for Dec 12 PM window.',
       'Booked for Dec. 12 PM window.',
+      'Arrival around 9: 12 PM.',
+      'Arrival around 9.12 PM.',
       'Applied Tempo 1% dust in wall voids.',
       'Applied LESCO 24-0-11 0.05%Cu 1%Fe to front turf.',
       'Applied LESCO 24-0-11 0.05% Cu 1% Fe to front turf.',
