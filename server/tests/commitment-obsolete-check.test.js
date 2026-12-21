@@ -18,12 +18,14 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
   const makeConn = ({
     upcomingVisits = false,
     openScheduleRequest = false,
+    unresolvedConfirmedMiss = false,
     customer = { id: 'c-1', active: false, churned_at: '2026-11-17' },
   } = {}) => {
     const calls = [];
     const chain = (table) => {
       const state = { table, orWhereArgs: [] };
       const q = {
+        leftJoin: jest.fn(() => q),
         where: jest.fn((arg) => {
           if (typeof arg === 'function') arg.call(q, q);
           return q;
@@ -34,6 +36,7 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
           return q;
         }),
         whereNull: jest.fn(() => q),
+        whereNotNull: jest.fn(() => q),
         whereNotIn: jest.fn(() => q),
         orWhereNotIn: jest.fn(() => q),
         first: jest.fn(async () => {
@@ -41,6 +44,7 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
           if (table === 'customers') return customer;
           if (table === 'scheduled_services') return upcomingVisits ? { id: 'ss-1' } : null;
           if (table === 'service_requests') return openScheduleRequest ? { id: 'sr-1' } : null;
+          if (table.startsWith('reschedule_log')) return unresolvedConfirmedMiss ? { id: 'rl-1' } : null;
           return null;
         }),
       };
@@ -98,6 +102,13 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
 
     // Open portal schedule_change request blocks dismissal even if original visit date passed.
     expect(await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false, openScheduleRequest: true }), {
+      row: { status: 'open', party: 'waves', human_state: null, kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } },
+      customer: { id: 'c-1', active: false, churned_at: '2026-11-17' },
+      direction: 'inbound',
+    })).toBeNull();
+
+    // Unresolved confirmed miss in reschedule_log blocks dismissal because it still awaits rebooking.
+    expect(await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false, unresolvedConfirmedMiss: true }), {
       row: { status: 'open', party: 'waves', human_state: null, kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } },
       customer: { id: 'c-1', active: false, churned_at: '2026-11-17' },
       direction: 'inbound',

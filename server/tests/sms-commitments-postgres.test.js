@@ -5085,6 +5085,72 @@ postgres('SMS commitments on PostgreSQL', () => {
       }
       expect(verifySpy).not.toHaveBeenCalled();
     });
+
+    test('keeps pre-churn scheduling request open for unresolved confirmed misses and defers without deadlock when a visit is locked', async () => {
+      const churnedAt = etDateString(new Date(message.created_at.getTime() + 3 * 86400000));
+      const now = new Date(message.created_at.getTime() + 5 * 86400000);
+      await mockPg('customers').where({ id: message.customer_id }).update({ active: false, churned_at: churnedAt });
+
+      const visitId = randomUUID();
+      await mockPg('scheduled_services').insert({
+        id: visitId,
+        customer_id: message.customer_id,
+        property_id: context.properties[0].id,
+        service_type: 'General Pest',
+        scheduled_date: etDateString(new Date(message.created_at.getTime() - 2 * 86400000)),
+        window_start: '09:00:00',
+        status: 'no_show',
+      });
+      const missLogId = randomUUID();
+      await mockPg('reschedule_log').insert({
+        id: missLogId,
+        scheduled_service_id: visitId,
+        customer_id: message.customer_id,
+        reason_code: 'customer_noshow',
+        miss_confirmed_at: new Date(message.created_at.getTime() + 86400000),
+        resolved_at: null,
+      });
+
+      const commitmentId = randomUUID();
+      await mockPg('call_commitments').insert({
+        id: commitmentId,
+        sms_log_id: message.id,
+        party: 'waves',
+        kind: 'schedule_visit',
+        status: 'open',
+        commitment_key: `obsolete-miss-${commitmentId}`,
+        description: 'Rebook my missed visit',
+        evidence: JSON.stringify([{ quote: 'Rebook my missed visit', sms_log_id: message.id }]),
+        sms_context: JSON.stringify({ basis: 'request', customer_id: message.customer_id, source_at: message.created_at.toISOString() }),
+        due_at: new Date(message.created_at.getTime() + 3600000),
+      });
+
+      const verifyKeep = jest.fn(async () => ({ verdict: 'open', reason: 'still open', evidence_hash: 'h1', retry_after: null }));
+      const outConfirmedMiss = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyKeep });
+      expect(outConfirmedMiss.dismissed || 0).toBe(0);
+      expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('open');
+      expect(verifyKeep).toHaveBeenCalledTimes(1);
+
+      // Once the confirmed miss is resolved, a concurrent visit lock must defer
+      // cleanly via NOWAIT (zero deadlock/error) without verifying or dismissing.
+      await mockPg('reschedule_log').where({ id: missLogId }).update({ resolved_at: now, resolution: 'handled' });
+      const verifyContended = jest.fn(async () => ({ verdict: 'open', reason: 'should not run', evidence_hash: 'h2', retry_after: null }));
+      const lockTrx = await mockPg.transaction();
+      try {
+        await lockTrx('scheduled_services').where({ id: visitId }).forUpdate().first('id');
+        const outContended = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyContended });
+        expect(outContended.dismissed || 0).toBe(0);
+        expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('open');
+        expect(verifyContended).not.toHaveBeenCalled();
+      } finally {
+        await lockTrx.rollback();
+      }
+
+      // After the visit lock clears, the next tick dismisses cleanly.
+      const outCleared = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyContended });
+      expect(outCleared.dismissed).toBe(1);
+      expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('dismissed');
+    });
   });
 
 });

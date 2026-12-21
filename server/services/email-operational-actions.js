@@ -634,8 +634,8 @@ async function dismissObsoleteEmailCommitment(conn, { row, email, customer, cust
   const precheck = await evaluateObsoleteCommitment(conn, {
     row, customer, customerId, direction: emailDirection(email, row), now,
   });
-  if (!precheck) return false;
-  let dismissed = false;
+  if (!precheck) return null;
+  let outcome = null;
   await conn.transaction(async (trx) => {
     const lockedPair = await lockLiveEmailCommitment(trx, row, customerId);
     if (!lockedPair) return;
@@ -643,6 +643,10 @@ async function dismissObsoleteEmailCommitment(conn, { row, email, customer, cust
       row: lockedPair.live, customer: lockedPair.customer, direction: emailDirection(lockedPair.source, lockedPair.live), now, lockRows: true,
     });
     if (!confirmed) return;
+    if (confirmed.deferred) {
+      outcome = { outcome: 'deferred' };
+      return;
+    }
     const proof = buildObsoleteFulfillment(confirmed, now);
     await trx('call_commitments').where({ id: row.id }).update({
       status: 'dismissed',
@@ -659,9 +663,9 @@ async function dismissObsoleteEmailCommitment(conn, { row, email, customer, cust
         keepExisting: true,
         conn: trx,
       }));
-    dismissed = true;
+    outcome = { outcome: 'dismissed_obsolete', verdict: { verdict: 'dismissed' }, closed: false, dismissed: true };
   });
-  return dismissed;
+  return outcome;
 }
 
 // One open row: verify (deadline passed, or an admissible witness already
@@ -679,9 +683,8 @@ async function refreshEmailCommitment(conn, row, now, verify) {
   if (!customerId) return { outcome: 'ineligible' };
   const customer = await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'phone', 'active', 'churned_at');
   if (!customer) return { outcome: 'ineligible' };
-  if (await dismissObsoleteEmailCommitment(conn, { row, email, customer, customerId, now })) {
-    return { outcome: 'dismissed_obsolete', verdict: { verdict: 'dismissed' }, closed: false, dismissed: true };
-  }
+  const obsoleteOutcome = await dismissObsoleteEmailCommitment(conn, { row, email, customer, customerId, now });
+  if (obsoleteOutcome) return obsoleteOutcome;
   // Stamp the resolved id back into sms_context (the same shape the SMS
   // loop's `current` patch takes) so a merge that moved the customer is
   // reflected the next time this row is read, not just used in-memory here.
