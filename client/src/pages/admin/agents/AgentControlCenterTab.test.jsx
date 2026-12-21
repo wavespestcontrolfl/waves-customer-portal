@@ -129,6 +129,7 @@ describe("AgentControlCenterTab", () => {
     expect(within(card).getAllByText("arrives with verification")).toHaveLength(2);
     expect(within(card).getByText(/Runs on/)).toHaveTextContent("Runs on claude-sonnet-5 · Backup gpt-5.6-terra · Judged");
     expect(within(card).getByRole("link", { name: /Runs/ })).toHaveAttribute("href", "/admin/agents?tab=activity");
+    expect(within(card).getByRole("link", { name: /Change model/ })).toHaveAttribute("href", `/admin/agents?tab=models&lane=${card.dataset.lane}`);
     expect(within(card).queryByRole("list", { name: "Attention reasons" })).toBeNull();
     // scoped to one area: the calls-area lane is not grouped in
     expect(screen.queryByText("Call transcription")).toBeNull();

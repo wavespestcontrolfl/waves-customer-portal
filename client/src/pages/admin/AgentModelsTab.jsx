@@ -34,7 +34,7 @@ const FILTERS = [
 ];
 
 export default function AgentModelsTab() {
-  const { area } = useHubParams();
+  const { area, lane: laneParam, set: setHubParams } = useHubParams();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -189,6 +189,19 @@ export default function AgentModelsTab() {
           : null,
     });
   };
+
+  // "Change model" on an Overview lane card lands here as ?lane=<id>: show
+  // that lane and open its picker once, then drop the param so a refresh or
+  // a closed dialog does not reopen it. A locked / fixed-in-code lane has no
+  // picker; its card says why.
+  useEffect(() => {
+    if (!laneParam || !data) return;
+    setHubParams({ lane: null });
+    const lane = data.lanes.find((l) => l.id === laneParam);
+    if (!lane) return;
+    document.getElementById(`lane-model-${lane.id}`)?.scrollIntoView?.({ block: "center" });
+    if (!lane.lock && envForLeg(lane.primary)) openPicker(lane, lane.primary, "primary");
+  }, [laneParam, data]);
 
   const onFound = (envs, model) => {
     if (model.id !== UNPIN) {

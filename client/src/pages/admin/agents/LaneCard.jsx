@@ -133,11 +133,16 @@ export default function LaneCard({ lane, basis, runsHref }) {
           <div className="text-12 text-ink-tertiary whitespace-nowrap">{lane.lastActiveAt ? `Last active ${shortWhen(lane.lastActiveAt)}` : "No activity in this window"}</div>
         </div>
       </div>
-      <div className="border-t border-hairline border-zinc-200 px-4 py-2 text-12 text-ink-secondary truncate">
-        Runs on <span className="text-zinc-900">{lane.modelNow || "—"}</span>
-        {" · "}Backup <span className="text-zinc-900">{lane.backup || "none"}</span>
-        {" · "}
-        <span title={cont.help}>{cont.label}</span>
+      <div className="flex items-center justify-between gap-3 border-t border-hairline border-zinc-200 px-4 py-2 text-12 text-ink-secondary">
+        <span className="min-w-0 truncate">
+          Runs on <span className="text-zinc-900">{lane.modelNow || "—"}</span>
+          {" · "}Backup <span className="text-zinc-900">{lane.backup || "none"}</span>
+          {" · "}
+          <span title={cont.help}>{cont.label}</span>
+        </span>
+        <Link to={`/admin/agents?tab=models&lane=${encodeURIComponent(lane.id)}`} className="inline-flex shrink-0 items-center gap-1 text-13 text-ink-secondary no-underline hover:text-zinc-900 u-focus-ring rounded-sm">
+          Change model <ArrowRight size={13} strokeWidth={2} aria-hidden />
+        </Link>
       </div>
     </Card>
   );
