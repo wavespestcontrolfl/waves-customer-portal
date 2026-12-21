@@ -1440,17 +1440,53 @@ async function attemptApplyAutoDispatchMove(service, best, fresh, runId, config)
   return finalizeCommittedSingleMove({ service, best, fresh, runId, config, techChanged, moveResult });
 }
 
-async function lockPairSchedulingDays(trx, { sourceTechId, sourceDate, bestA, bestB }) {
+async function lockSchedulingDays(trx, { sourceTechId, sourceDate, destinations }) {
   const { acquireOccupancyLock } = require('../scheduling/occupancy');
   const { lockTechDays } = require('../scheduling/tech-day-lock');
-  const dates = [...new Set([sourceDate, bestA.date, bestB.date].filter(Boolean))].sort();
+  const dates = [...new Set([sourceDate, ...destinations.map((b) => b.date)].filter(Boolean))].sort();
   for (const date of dates) await acquireOccupancyLock(trx, date);
   const techDays = [
     { techId: sourceTechId, date: sourceDate }, { techId: null, date: sourceDate },
-    { techId: bestA.technician_id || sourceTechId, date: bestA.date }, { techId: null, date: bestA.date },
-    { techId: bestB.technician_id || sourceTechId, date: bestB.date }, { techId: null, date: bestB.date },
+    ...destinations.flatMap((b) => [{ techId: b.technician_id || sourceTechId, date: b.date }, { techId: null, date: b.date }]),
   ];
   await lockTechDays(trx, techDays);
+}
+
+/**
+ * Commit a 1-stop light-day clearing move inside ONE transaction that locks source
+ * and destination tech-days, re-verifies source/destination/cap under lock, and runs
+ * SmartRebooker's full move/promise/flex guards.
+ */
+async function applyAutoDispatchLoneStopMove({ service, best, config }, runId, { sourceTechId, sourceDate, verifySourceInTrx } = {}) {
+  const live = await revalidatePlacement(service);
+  if (!live.ok) throw Object.assign(new Error(live.reason), { code: live.code });
+  const spec = buildSingleMoveSpec(service, best, live.fresh, config);
+  if (service.customer_id != null) spec.options.expect.customer_id = service.customer_id;
+  spec.options.expect.estimated_duration_minutes = service.estimated_duration_minutes ?? null;
+  const moveResult = await db.transaction(async (trx) => {
+    await lockSchedulingDays(trx, { sourceTechId, sourceDate, destinations: [best] });
+    if (typeof verifySourceInTrx === 'function' && !(await verifySourceInTrx(trx))) {
+      throw Object.assign(new Error('Source 1-stop day or destination changed before commit'), { statusCode: 409, code: 'ROUTE_ORDER_CHANGED' });
+    }
+    return (await SmartRebooker.reschedule(
+      service.id, best.date, spec.newWindow, 'auto_dispatch', 'auto_dispatch', { ...spec.options, trx },
+    )) || {};
+  });
+  if (typeof moveResult.postCommit === 'function') {
+    try { await moveResult.postCommit(); } catch (err) {
+      logger.warn(`[auto-dispatch] lone-stop post-commit cleanup failed for ${service.id}: ${err.message}`);
+    }
+  }
+  try {
+    return await finalizeCommittedSingleMove({ service, best, fresh: live.fresh, runId, config, techChanged: spec.techChanged, moveResult });
+  } catch (err) {
+    logger.error(`[auto-dispatch] lone-stop post-commit finalization failed for ${service.id}: ${err.message}`);
+    return { ok: true, pre_status: live.fresh.status, post_status: moveResult.landedStatus || live.fresh.status, technician_changed: spec.techChanged, notification: null, movedCount: 1, applied: best, postCommitError: err.message };
+  }
+}
+
+async function lockPairSchedulingDays(trx, { sourceTechId, sourceDate, bestA, bestB }) {
+  return lockSchedulingDays(trx, { sourceTechId, sourceDate, destinations: [bestA, bestB] });
 }
 
 async function reschedulePairLeg(pair, spec, trx, extraOptions = {}) {
@@ -1760,7 +1796,7 @@ async function previewGroupMove(service, best, config, conn = db) {
 }
 
 module.exports = {
-  applyAutoDispatchMove, applyAutoDispatchPairMove, emitAutoDispatchChanged, revalidatePlacement, unitMoveSize, makeMemberGuard, makeMoveGuard, previewGroupMove,
+  applyAutoDispatchMove, applyAutoDispatchPairMove, applyAutoDispatchLoneStopMove, emitAutoDispatchChanged, revalidatePlacement, unitMoveSize, makeMemberGuard, makeMoveGuard, previewGroupMove,
   // Exported for direct unit tests of the flex-tier apply-time guards (Codex
   // pre-push P1) — otherwise only reachable through the full member/move
   // guard closures.
