@@ -7223,7 +7223,7 @@ const fmtAmount = formatMeasuredAmount;
 
 // serviceId: the visit this job card is for. The server accepts a technician's
 // restock request only from one of their own current visits.
-export function JobCardOrderButton({ productId, name, order, serviceId, D, compact = false }) {
+export function JobCardOrderButton({ productId, name, order, serviceId, D }) {
   const [state, setState] = useState("idle");
   const [msg, setMsg] = useState("");
   const submit = async () => {
@@ -7235,7 +7235,7 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D, compa
           body: JSON.stringify({ requestedQuantity: order?.quantity || 1, unit: order?.unit || undefined, priority: "high", reason: `Job card: ${name}`, scheduledServiceId: serviceId || undefined }),
         });
         setState("done");
-        setMsg(data?.existing ? "Already on the order list" : "Added to the order list");
+        setMsg(data?.existing ? "It was already there" : "");
       } catch (err) {
         setState("idle");
         setMsg(err?.message || "Could not add");
@@ -7255,13 +7255,13 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D, compa
         onClick={submit}
         disabled={!ready || state === "sending" || state === "done"}
         style={{
-          minHeight: compact ? 36 : 44,
+          minHeight: 44,
           padding: "0 12px",
           borderRadius: 2,
           border: `1px solid ${D.heading}`,
           background: state === "confirm" ? D.heading : D.card,
           color: state === "confirm" ? D.white : D.heading,
-          fontSize: 12,
+          fontSize: 14,
           fontWeight: 500,
           textTransform: "uppercase",
           letterSpacing: "0.06em",
@@ -7269,10 +7269,10 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D, compa
           opacity: state === "done" ? 0.6 : 1,
         }}
       >
-        {state === "confirm" ? "Tap again to order" : state === "sending" ? "Adding…" : state === "done" ? "Ordered" : "Order more"}
+        {state === "confirm" ? "Tap again to add" : state === "sending" ? "Adding…" : state === "done" ? "On the order list" : "Add to order list"}
       </button>
-      {detail && <span style={{ fontSize: 12, color: D.muted }}>{detail}</span>}
-      {msg && <span style={{ fontSize: 12, color: D.muted }}>{msg}</span>}
+      {detail && <span style={{ fontSize: 14, color: D.muted }}>{detail}</span>}
+      {msg && <span style={{ fontSize: 14, color: D.muted }}>{msg}</span>}
     </div>
   );
 }
@@ -7435,7 +7435,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
         )}
         {/* While a tick is re-read the order is sized for the old selection, so there is no order button; it comes
             back idle (any open confirmation gone) with the new quantity. */}
-        {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} compact />}
+        {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} />}
       </div>
     </JobCardCollapsible>
   );
@@ -7625,7 +7625,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
                 Label rate {mix.ratePerGallon ? `${formatLabelRate(mix.ratePerGallon.lo, mix.ratePerGallon.hi, mix.ratePerGallon.unit)} per gallon` : `${fmtAmount(mix.ratePer1000, mix.unit)} per 1,000 sq ft`}{mix.rateVerified ? "" : " (not yet verified)"}
               </div>
             )}
-            <JobCardOrderButton key={picked.id} productId={picked.id} name={picked.name} order={mix?.order} serviceId={serviceId} D={D} compact />
+            <JobCardOrderButton key={picked.id} productId={picked.id} name={picked.name} order={mix?.order} serviceId={serviceId} D={D} />
           </div>
         )}
       </div>

@@ -16,11 +16,11 @@ const {
 const root = path.resolve(__dirname, "../..");
 const sections = [
   ["Products", "products"],
+  ["Order", "restock"],
   ["Prices", "price-sync"],
   ["Approvals", "approvals"],
   ["Vendors", "vendors"],
   ["Forecast", "forecast"],
-  ["Order", "restock"],
   ["Product usage", "protocols"],
 ];
 const bookmarks = [
@@ -136,7 +136,7 @@ function responseFor(url) {
   if (pathname === "/api/admin/inventory/unit-review")
     return { products: [{ ...product, inventoryUnit: "unknown", suggestedUnit: "fl_oz", reasons: [{ code: "unsupported", message: "Choose a supported unit" }] }], forecastRows: [], counts: {} };
   if (pathname === "/api/admin/inventory/restock-requests")
-    return { requests: [], lowStock: [] };
+    return { requests: [], usual: [] };
   if (pathname === "/api/admin/inventory/order-catalog")
     return { products: [] };
   if (pathname === "/api/admin/inventory/auto-order-policy")
@@ -486,7 +486,7 @@ async function main() {
         Approvals: "Synthetic review",
         Vendors: vendor.name,
         Forecast: "No forecasted WaveGuard product demand in this window.",
-        Restock: "No restock requests in this view.",
+        Order: "Nothing to buy.",
         "Product usage": "New service type",
         Limits: "No products with use to suggest limits for.",
         Facts: "No products match this status.",

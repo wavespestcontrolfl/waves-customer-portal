@@ -1,6 +1,6 @@
-// PR 1: Inventory "Order" screen — Low now, technician asks without a visit,
-// strict role isolation (zero prices/vendor leakage, tech cannot read/act on
-// others' requests), duplicate-ask guard, and one in-app admin bell notice.
+// The Inventory "Order" screen's server half: the size a product is bought in, the usual products, technician asks
+// with and without a visit, strict role isolation (no price or vendor for a technician, who cannot read or act on
+// others' requests), the duplicate-ask guard, and one in-app admin bell per ask.
 const mockRaiseAdminAlert = jest.fn();
 const mockCloseAdminAlertKeys = jest.fn();
 const mockAssertNoLiveAutoOrder = jest.fn();
@@ -44,6 +44,11 @@ jest.mock('../models/db', () => {
   return db;
 });
 
+jest.mock('../services/technician-visit-scope', () => ({
+  ...jest.requireActual('../services/technician-visit-scope'),
+  technicianCurrentVisitFilter: () => ({ first: async () => ({ id: 'own-visit' }) }),
+}));
+jest.mock('../services/job-card', () => ({ standardOrderFor: async () => ({ name: 'Taurus SC', unit: 'fl_oz', quantity: 78 }) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => {
@@ -84,7 +89,7 @@ const express = require('express');
 const db = require('../models/db');
 const router = require('../routes/admin-inventory');
 const { technicianMayReach } = require('../middleware/technician-scope');
-const { buildSizeOptions, resolveOrderSelection } = require('../services/inventory-order-sizes');
+const { buildOrderSize, orderAmountText, resolveOrderSelection } = require('../services/inventory-order-sizes');
 const inventoryOperations = require('../services/inventory-operations');
 
 async function callRoute(method, path, body = undefined) {
@@ -132,160 +137,113 @@ describe('technician scope & route lockdown', () => {
     expect(res.body.error).toMatch(/Admin access required/i);
   });
 
-  test('old visit-scoped route still returns 403 for a technician without a visit', async () => {
-    const res = await callRoute('POST', `/waveguard-forecast/${PROD_TAURUS_ID}/restock-request`, {
-      requestedQuantity: 78,
-      unit: 'fl_oz',
-    });
+  test('the visit card\'s route still refuses a technician who names no visit', async () => {
+    const res = await callRoute('POST', `/waveguard-forecast/${PROD_TAURUS_ID}/restock-request`, { requestedQuantity: 78, unit: 'fl_oz' });
     expect(res.status).toBe(403);
     expect(res.body.error).toMatch(/own visits/i);
   });
 });
 
-describe('server-owned size options & validation', () => {
-  const taurus = {
-    id: PROD_TAURUS_ID,
-    name: 'Taurus SC',
-    inventory_unit: 'fl_oz',
-    container_size: '78 fl oz bottle',
-  };
+describe('the size a product is bought in', () => {
+  const taurus = { id: PROD_TAURUS_ID, name: 'Taurus SC', inventory_unit: 'fl_oz', container_size: '78 fl oz bottle' };
 
-  test('builds deterministic pack + same-dimension unit options without vendor text', () => {
-    const options = buildSizeOptions(taurus, null);
-    expect(options[0]).toEqual({
-      key: 'pack:78:fl_oz',
-      label: 'bottle, 78 fl oz',
-      unit: 'fl_oz',
-      amountPerUnit: 78,
-      isPack: true,
-    });
-    expect(options.map((o) => o.unit)).toEqual(['fl_oz', 'fl_oz', 'pt', 'qt', 'gal']);
+  test.each([
+    ['its container', taurus, { key: 'pack:78:fl_oz', label: '78 fl oz', unit: 'fl_oz', amountPerUnit: 78, isPack: true }],
+    ['a container in another unit of the same kind', { inventory_unit: 'gal', container_size: '1 qt' }, { key: 'pack:0.25:gal', label: '1 qt', unit: 'gal', amountPerUnit: 0.25, isPack: true }],
+    ['a pack counted in pieces', { inventory_unit: 'each', container_size: '25 sachets' }, { key: 'pack:25:each', label: 'pack of 25', unit: 'each', amountPerUnit: 25, isPack: true }],
+    ['grams written "gm"', { inventory_unit: 'g', container_size: '25 gm' }, { key: 'pack:25:g', label: '25 g', unit: 'g', amountPerUnit: 25, isPack: true }],
+    ['one piece, or its stock unit when no container is on file', { inventory_unit: 'each', container_size: '1 station' }, { key: 'unit:each', label: 'each', unit: 'each', amountPerUnit: 1, isPack: false }],
+  ])('is %s', (_name, product, size) => {
+    expect(buildOrderSize(product)).toEqual(size);
   });
 
-  test('returns 409 size_options_changed with fresh options when pack size changed', () => {
-    let caught;
-    try {
-      resolveOrderSelection(taurus, null, { count: 1, sizeKey: 'pack:20:fl_oz', isAdmin: false });
-    } catch (err) {
-      caught = err;
-    }
-    expect(caught.statusCode).toBe(409);
-    expect(caught.code).toBe('size_options_changed');
-    expect(caught.details.sizeOptions[0].key).toBe('pack:78:fl_oz');
+  // Codex #10227 r1: a guessed "each" would save a count that later measured use cannot be compared with.
+  test.each([null, '', '  ', 'barrel'])('is unknown without a usable stock unit (%p), and the ask is refused', (unit) => {
+    const product = { ...taurus, inventory_unit: unit };
+    expect(buildOrderSize(product)).toBeNull();
+    expect(() => resolveOrderSelection(product, null, { count: 1, sizeKey: 'unit:each' })).toThrow(expect.objectContaining({ statusCode: 409, code: 'order_unit_unsupported' }));
   });
 
-  test('rejects invalid counts, fractional packs, and technician over-limit orders', () => {
-    expect(() => resolveOrderSelection(taurus, null, { count: 0, sizeKey: 'pack:78:fl_oz', isAdmin: false })).toThrow(/positive/);
-    expect(() => resolveOrderSelection(taurus, null, { count: 1.5, sizeKey: 'pack:78:fl_oz', isAdmin: false })).toThrow(/whole number/);
-    expect(() => resolveOrderSelection(taurus, null, { count: 21, sizeKey: 'pack:78:fl_oz', isAdmin: false })).toThrow(/20 packs/);
-    expect(() => resolveOrderSelection(taurus, null, { count: 2000, sizeKey: 'unit:fl_oz', isAdmin: false })).toThrow(/20 packs/);
-    const ok = resolveOrderSelection(taurus, null, { count: 2, sizeKey: 'pack:78:fl_oz', isAdmin: false });
-    expect(ok.requestedQuantity).toBe(156);
-    expect(ok.unit).toBe('fl_oz');
+  test('a size that changed since the phone loaded is refused with the current one', () => {
+    expect(() => resolveOrderSelection(taurus, '20 fl oz', { count: 1, sizeKey: 'pack:78:fl_oz' })).toThrow(expect.objectContaining({
+      statusCode: 409, code: 'order_size_changed', details: { orderSize: expect.objectContaining({ key: 'pack:20:fl_oz', label: '20 fl oz' }) },
+    }));
+  });
+
+  test('whole containers only, at most 20 for a technician', () => {
+    const pick = (count, isAdmin = false) => resolveOrderSelection(taurus, null, { count, sizeKey: 'pack:78:fl_oz', isAdmin });
+    expect(pick(2)).toEqual({ requestedQuantity: 156, unit: 'fl_oz' });
+    expect(pick(21, true).requestedQuantity).toBe(1638);
+    for (const count of [0, -1, 1.5, 21, '2', null]) expect(() => pick(count)).toThrow(/from 1 to 20/);
+  });
+
+  test('an amount reads in containers when it is whole ones, else as it is', () => {
+    expect(orderAmountText(156, 'fl_oz', taurus)).toBe('2 \u00d7 78 fl oz');
+    expect(orderAmountText('1', 'gal', { inventory_unit: 'fl_oz', container_size: '1 gal' })).toBe('1 \u00d7 1 gal');
+    expect(orderAmountText(12, 'fl_oz', taurus)).toBe('12 fl oz');
+    expect(orderAmountText(4, 'each', { inventory_unit: 'each', container_size: '1 station' })).toBe('4 each');
+    expect(orderAmountText(null, 'fl_oz', taurus)).toBeNull();
   });
 });
 
 describe('GET /restock-requests & GET /order-catalog role isolation', () => {
-  test('technician GET /restock-requests filters to own created_by even with requestId and returns zero prices', async () => {
+  const row = (rest) => ({ id: PROD_TAURUS_ID, name: 'Taurus SC', inventory_on_hand: 54.8, low_stock_threshold: 82, inventory_unit: 'fl_oz',
+    container_size: '78 fl oz bottle', best_price: 99.99, best_vendor: 'Secret Vendor', ...rest });
+
+  test('a technician reads only their own requests, and the usual products carry no price, vendor or other person', async () => {
     db.state.answer = (sql) => {
-      if (sql.includes('from "product_restock_requests" as "prr"') && sql.includes('left join "products_catalog"')) {
-        return [];
-      }
-      if (sql.includes('from "products_catalog"') && sql.includes('inventory_on_hand <= low_stock_threshold')) {
-        return [{
-          id: PROD_TAURUS_ID,
-          name: 'Taurus SC',
-          category: 'Insecticide',
-          inventory_on_hand: 54.8,
-          low_stock_threshold: 82,
-          inventory_unit: 'fl_oz',
-          container_size: '78 fl oz bottle',
-          best_price: 99.99,
-          best_vendor: 'Secret Vendor',
-        }, {
-          id: PROD_CYPER_ID,
-          name: 'Cyper TC',
-          category: 'Insecticide',
-          inventory_on_hand: 0,
-          low_stock_threshold: 21.5,
-          inventory_unit: 'fl_oz',
-          container_size: '1 gal',
-          best_price: 55.0,
-          best_vendor: 'Secret Vendor',
-        }];
-      }
-      if (sql.includes('from "product_inventory_movements"')) {
-        return [{ product_id: PROD_TAURUS_ID, last_counted_at: '2026-12-18T15:00:00.000Z' }];
-      }
-      if (sql.includes('from "product_restock_requests" as "prr"') && sql.includes('left join "technicians"')) {
-        return [{
-          id: REQ_ADAM_ID,
-          product_id: PROD_CYPER_ID,
-          status: 'ordered',
-          source: 'admin_order_screen',
-          created_by: ADMIN_ADAM_ID,
-          created_by_name: 'Adam Benetti',
-          creator_role: 'admin',
-        }];
-      }
+      if (sql.includes('"recent"')) return [row(), row({ id: PROD_CYPER_ID, name: 'Cyper TC long catalog name', display_name: 'Cyper TC', inventory_on_hand: 90 })];
+      if (sql.startsWith('select "product_id", "status"')) return [{ product_id: PROD_CYPER_ID, status: 'open', source: 'admin_order_screen', created_by: ADMIN_ADAM_ID, created_by_name: 'Adam Office' }];
       return [];
     };
-
-    const res = await callRoute('GET', `/restock-requests?status=all&includeLow=1&requestId=${REQ_ADAM_ID}`);
+    const res = await callRoute('GET', `/restock-requests?status=all&includeUsual=1&requestId=${REQ_ADAM_ID}`);
     expect(res.status).toBe(200);
-    // Queue query strictly scoped to Matt's created_by.
-    const queueQuery = db.state.queries.find((q) => q.sql.includes('from "product_restock_requests" as "prr"') && q.sql.includes('left join "products_catalog"'));
+    const queueQuery = db.state.queries.find((q) => q.sql.includes('from "product_restock_requests" as "prr"'));
     expect(queueQuery.sql).toContain('"prr"."created_by" = ?');
     expect(queueQuery.bindings).toContain(TECH_MATT_ID);
-
-    // Low stock query strictly filtered to tech_selectable = true.
-    const lowQuery = db.state.queries.find((q) => q.sql.includes('inventory_on_hand <= low_stock_threshold'));
-    expect(lowQuery.sql).toContain('"tech_selectable" = ?');
-
-    // Active request (Cyper TC) sank to bottom with "On the list" and NO request id or creator name.
-    expect(res.body.lowStock.map((p) => p.name)).toEqual(['Taurus SC', 'Cyper TC']);
-    expect(res.body.lowStock[1].activeRequest).toEqual({
-      id: null,
-      status: 'ordered',
-      label: 'On the list',
-      isOwn: false,
-    });
-    // Zero prices or vendor fields anywhere in the response.
-    const serialized = JSON.stringify(res.body);
-    expect(serialized).not.toContain('99.99');
-    expect(serialized).not.toContain('Secret Vendor');
+    const usualQuery = db.state.queries.find((q) => q.sql.includes('"recent"'));
+    expect(usualQuery.sql).toContain('"pc"."tech_selectable" = ?');
+    // Buying history leads; a low count alone brings in only what a visit used lately.
+    expect(usualQuery.sql).toContain('(recent.buys >= 2 or (recent.uses > 0 and pc.inventory_on_hand <= pc.low_stock_threshold))');
+    expect(usualQuery.sql).toMatch(/order by "recent"\."buys" desc, "recent"\."uses" desc/);
+    expect(res.body.usual).toEqual([
+      { id: PROD_TAURUS_ID, name: 'Taurus SC', inventoryOnHand: 54.8, inventoryUnit: 'fl_oz', low: true, orderSize: expect.objectContaining({ key: 'pack:78:fl_oz' }), onList: null },
+      { id: PROD_CYPER_ID, name: 'Cyper TC', inventoryOnHand: 90, inventoryUnit: 'fl_oz', low: false, orderSize: expect.objectContaining({ key: 'pack:78:fl_oz' }), onList: 'On the list' },
+    ]);
+    expect(JSON.stringify(res.body)).not.toMatch(/99\.99|Secret Vendor|Adam/);
   });
 
-  test('GET /order-catalog caps limit <= 15, enforces tech_selectable, and strips pricing/vendors', async () => {
+  test.each([
+    ['technician', 'open', TECH_MATT_ID, 'Asked'],
+    ['technician', 'ordered', ADMIN_ADAM_ID, 'Bought'],
+    ['admin', 'open', TECH_MATT_ID, 'Asked by Matt'],
+    ['admin', 'ordered', TECH_MATT_ID, 'Bought'],
+  ])('search for a %s: a product with a request that is %s says why it cannot be added', async (role, status, createdBy, onList) => {
+    mockAuthUser = { technicianId: role === 'admin' ? ADMIN_ADAM_ID : TECH_MATT_ID, techRole: role, name: 'Someone' };
     db.state.answer = (sql) => {
-      if (sql.includes('from "products_catalog"')) {
-        return [{
-          id: PROD_TAURUS_ID,
-          name: 'Taurus SC',
-          category: 'Insecticide',
-          inventory_on_hand: 54.8,
-          low_stock_threshold: 82,
-          inventory_unit: 'fl_oz',
-          container_size: '78 fl oz bottle',
-          best_price: 88.5,
-          best_vendor: 'SiteOne',
-        }];
-      }
+      if (sql.includes('from "products_catalog" as "pc"')) return [row()];
+      if (sql.startsWith('select "product_id", "status"')) return [{ product_id: PROD_TAURUS_ID, status, source: 'tech_order_ask', created_by: createdBy, created_by_name: 'Matt Smith' }];
       return [];
     };
-
-    const res = await callRoute('GET', '/order-catalog?search=taurus&limit=99999');
+    const res = await callRoute('GET', '/order-catalog?search=taurus%20sc');
     expect(res.status).toBe(200);
-    const catalogQuery = db.state.queries.find((q) => q.sql.includes('from "products_catalog"'));
-    expect(catalogQuery.sql).toContain('"tech_selectable" = ?');
-    expect(catalogQuery.bindings).toContain(15);
-    expect(res.body.products).toHaveLength(1);
-    expect(Object.keys(res.body.products[0]).sort()).toEqual([
-      'activeRequest', 'category', 'id', 'inventoryOnHand', 'inventoryUnit',
-      'lastCountedAt', 'lowStockThreshold', 'name', 'sizeOptions',
-    ]);
-    expect(JSON.stringify(res.body)).not.toContain('SiteOne');
-    expect(JSON.stringify(res.body)).not.toContain('88.5');
+    const query = db.state.queries.find((q) => q.sql.includes('from "products_catalog" as "pc"'));
+    expect(query.sql.includes('"pc"."tech_selectable" = ?')).toBe(role === 'technician');
+    expect(query.bindings.filter((b) => b === '%taurus%')).toHaveLength(5);
+    expect(query.bindings.filter((b) => b === '%sc%')).toHaveLength(5);
+    expect(Object.keys(res.body.products[0]).sort()).toEqual(['id', 'inventoryOnHand', 'inventoryUnit', 'low', 'name', 'onList', 'orderSize']);
+    expect(res.body.products[0].onList).toBe(onList);
+  });
+
+  test('the office list says how much in containers and when it was bought', async () => {
+    mockAuthUser = { technicianId: ADMIN_ADAM_ID, techRole: 'admin', name: 'Adam' };
+    db.state.answer = (sql) => (sql.includes('from "product_restock_requests" as "prr"') ? [{
+      id: REQ_MATT_ID, product_id: PROD_TAURUS_ID, product_name: 'Taurus SC', display_name: null, container_size: '78 fl oz bottle', inventory_unit: 'fl_oz',
+      status: 'ordered', requested_quantity: '156.0000', unit: 'fl_oz', metadata: { lastManualAction: { action: 'mark_ordered', recordedAt: '2026-12-21T18:00:00.000Z' } },
+    }] : []);
+    const res = await callRoute('GET', '/restock-requests?status=active');
+    expect(res.body.requests[0]).toMatchObject({ shortName: 'Taurus SC', amountText: '2 \u00d7 78 fl oz', boughtAt: '2026-12-21T18:00:00.000Z' });
+    expect(res.body.usual).toBeUndefined();
   });
 });
 
@@ -370,6 +328,26 @@ describe('POST /restock-requests create, duplicate guard, and single admin bell'
     expect(second.body.alreadyOnList).toBe(false);
     expect(second.body.restockRequest.id).toBe(REQ_MATT_ID);
     expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test('an ask from a visit joins the same list with one office bell, and the reply holds no office detail', async () => {
+    const saved = { id: REQ_MATT_ID, product_id: PROD_TAURUS_ID, status: 'open', priority: 'high', requested_quantity: 78, unit: 'fl_oz',
+      vendor: 'SiteOne Secret Account', source: 'tech_order_ask', created_by: TECH_MATT_ID, created_by_name: 'Matt Smith' };
+    db.state.answer = (sql) => {
+      if (sql.includes('from "products_catalog"')) return [taurusRow];
+      if (sql.startsWith('insert into "product_restock_requests"') || sql.includes('needed_by::text')) return [saved];
+      return [];
+    };
+    const res = await callRoute('POST', `/waveguard-forecast/${PROD_TAURUS_ID}/restock-request`, {
+      scheduledServiceId: REQ_ADAM_ID, requestedQuantity: 78, unit: 'fl_oz',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ success: true, existing: false, restockRequest: { id: REQ_MATT_ID, productName: 'Taurus SC' } });
+    expect(JSON.stringify(res.body)).not.toContain('SiteOne');
+    const insert = db.state.queries.find((q) => q.sql.startsWith('insert into "product_restock_requests"'));
+    expect(insert.bindings).toContain('tech_order_ask');
+    expect(mockRaiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(mockRaiseAdminAlert.mock.calls[0][1]).toMatchObject({ action: 'Matt asked for Taurus SC', why: 'Matt asked for 1 \u00d7 78 fl oz of Taurus SC.' });
   });
 
   test('when admin already added a product, technician duplicate-ask returns alreadyOnList with zero row leakage and no bell', async () => {

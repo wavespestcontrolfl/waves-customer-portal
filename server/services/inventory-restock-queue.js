@@ -26,7 +26,8 @@ function whereActiveRestock(query, hasOrders) {
     .orWhereRaw(`(prr.status = 'cancelled' AND NULLIF(vo.evidence->>'revokedAt', '') IS NULL AND ${maybePlacedSql('vo')})`));
 }
 
-const { buildSizeOptions, loadVerifiedPackSizes } = require('./inventory-order-sizes');
+const { buildOrderSize, loadVerifiedPackSizes, orderAmountText } = require('./inventory-order-sizes');
+const { LIVE_RESTOCK_STATUSES } = require('./procurement/live-restock-request');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 
@@ -76,6 +77,8 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
       .select(
         'prr.*',
         'pc.name as product_name',
+        'pc.display_name',
+        'pc.container_size',
         'pc.category as product_category',
         'pc.inventory_on_hand',
         'pc.inventory_unit',
@@ -103,11 +106,14 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
         id: row.id,
         productId: row.product_id,
         productName: row.product_name,
+        shortName: row.display_name || row.product_name,
         productCategory: row.product_category,
         status: row.status,
         priority: row.priority,
         requestedQuantity: row.requested_quantity != null ? Number(row.requested_quantity) : null,
         unit: row.unit,
+        amountText: orderAmountText(row.requested_quantity, row.unit, row),
+        boughtAt: boughtAt(row),
         currentStock: row.current_stock != null ? Number(row.current_stock) : null,
         liveStock: row.inventory_on_hand != null ? Number(row.inventory_on_hand) : null,
         inventoryUnit: row.inventory_unit,
@@ -134,6 +140,12 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
         createdAt: row.created_at,
       })),
     };
+}
+
+// When a person marked the request bought (the Order screen's "Bought" button).
+function boughtAt(row) {
+  const last = restockMeta(row.metadata).lastManualAction;
+  return row.status === 'ordered' && last?.action === 'mark_ordered' ? last.recordedAt : null;
 }
 
 function restockOrderView(row, showSpend, officeDetail = true) {
@@ -167,136 +179,68 @@ function restockOrderView(row, showSpend, officeDetail = true) {
   };
 }
 
-function firstNameOnly(name) {
-  const first = String(name || '').trim().split(/\s+/).filter(Boolean)[0];
-  return first || null;
+// Active products for the Order screen, with no price, vendor or SKU. A technician sees only what technicians may pick.
+function orderProducts(isAdmin) {
+  const query = db('products_catalog as pc')
+    .where(function activeProducts() { this.where('pc.active', true).orWhereNull('pc.active'); })
+    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.inventory_on_hand', 'pc.low_stock_threshold', 'pc.inventory_unit', 'pc.container_size');
+  return isAdmin ? query : query.where('pc.tech_selectable', true);
 }
 
-function pickLiveRequest(rows, actorId) {
-  if (!rows || !rows.length) return null;
-  if (actorId) {
-    const own = rows.find((r) => r.created_by === actorId);
-    if (own) return own;
-  }
-  return rows[0];
+// Why a product has no Add button: it is on the list already. A technician never learns who else asked.
+function onListLabel(requests, { isAdmin, actorId }) {
+  const request = requests.find((row) => row.created_by === actorId) || requests[0];
+  if (!request) return null;
+  if (request.status === 'ordered') return 'Bought';
+  if (!isAdmin) return request.created_by === actorId ? 'Asked' : 'On the list';
+  if (request.source !== 'tech_order_ask') return 'On the list';
+  return `Asked by ${String(request.created_by_name || '').trim().split(/\s+/)[0] || 'a tech'}`;
 }
 
-function summarizeActiveRequest(row, { isAdmin, actorId }) {
-  if (!row) return null;
-  const isOwn = Boolean(actorId) && row.created_by === actorId;
-  if (!isAdmin) {
-    return {
-      id: isOwn ? row.id : null,
-      status: row.status,
-      label: isOwn ? 'Asked by you' : 'On the list',
-      isOwn,
-    };
-  }
-  const isTechAsk = row.source === 'tech_order_ask' || row.creator_role === 'technician';
-  const firstName = firstNameOnly(row.created_by_name);
-  const label = isTechAsk ? (firstName ? `Asked by ${firstName}` : 'Asked by tech') : 'On the list';
-  return { id: row.id, status: row.status, label, isOwn };
-}
-
-function lowStockRatio(onHand, threshold) {
-  if (threshold > 0) return onHand / threshold;
-  return onHand <= 0 ? -1e9 + onHand : 0;
-}
-
-async function loadOrderProductMetadata(productIds) {
-  if (!productIds.length) return { packSizes: {}, lastCountedMap: {}, liveRequestsByProduct: {} };
-  const [packSizes, countRows, liveRows] = await Promise.all([
-    loadVerifiedPackSizes(db, productIds),
-    db.schema.hasTable('product_inventory_movements').then((ok) => (ok
-      ? db('product_inventory_movements')
-        .whereIn('product_id', productIds)
-        .where({ movement_type: 'correction' })
-        .groupBy('product_id')
-        .select('product_id', db.raw('MAX(created_at) as last_counted_at'))
-      : [])),
-    db.schema.hasTable('product_restock_requests').then((ok) => (ok
-      ? db('product_restock_requests as prr')
-        .leftJoin('technicians as t', 't.id', 'prr.created_by')
-        .whereIn('prr.product_id', productIds)
-        .whereIn('prr.status', ['open', 'ordered'])
-        .orderBy('prr.created_at', 'asc')
-        .select('prr.id', 'prr.product_id', 'prr.status', 'prr.source', 'prr.created_by', 'prr.created_by_name', 't.role as creator_role')
-      : [])),
-  ]);
-  const lastCountedMap = Object.fromEntries((countRows || []).map((r) => [r.product_id, r.last_counted_at]));
-  const liveRequestsByProduct = {};
-  for (const r of liveRows || []) {
-    if (!liveRequestsByProduct[r.product_id]) liveRequestsByProduct[r.product_id] = [];
-    liveRequestsByProduct[r.product_id].push(r);
-  }
-  return { packSizes, lastCountedMap, liveRequestsByProduct };
-}
-
-async function decorateOrderProducts(products, { isAdmin, actorId }) {
+async function decorateOrderProducts(products, viewer) {
   if (!products.length) return [];
-  const { packSizes, lastCountedMap, liveRequestsByProduct } = await loadOrderProductMetadata(products.map((p) => p.id));
+  const ids = products.map((product) => product.id);
+  const [packSizes, live] = await Promise.all([
+    loadVerifiedPackSizes(db, ids),
+    db('product_restock_requests').whereIn('product_id', ids).whereIn('status', LIVE_RESTOCK_STATUSES).orderBy('created_at', 'asc')
+      .select('product_id', 'status', 'source', 'created_by', 'created_by_name'),
+  ]);
   return products.map((product) => {
-    const liveRow = pickLiveRequest(liveRequestsByProduct[product.id], actorId);
+    const onHand = product.inventory_on_hand != null ? Number(product.inventory_on_hand) : null;
     return {
       id: product.id,
-      name: product.name,
-      category: product.category || null,
-      inventoryOnHand: product.inventory_on_hand != null ? Number(product.inventory_on_hand) : null,
-      lowStockThreshold: product.low_stock_threshold != null ? Number(product.low_stock_threshold) : null,
+      name: product.display_name || product.name,
+      inventoryOnHand: onHand,
       inventoryUnit: product.inventory_unit || null,
-      lastCountedAt: lastCountedMap[product.id] || null,
-      sizeOptions: buildSizeOptions(product, packSizes[product.id] || null),
-      activeRequest: summarizeActiveRequest(liveRow, { isAdmin, actorId }),
+      low: onHand != null && product.low_stock_threshold != null && onHand <= Number(product.low_stock_threshold),
+      orderSize: buildOrderSize(product, packSizes[product.id] || null),
+      onList: onListLabel(live.filter((row) => row.product_id === product.id), viewer),
     };
   });
 }
 
-// Active products with a low limit and on-hand at or under it, for the Order screen's "Low now" card.
-// Products that already have an open/ordered request sink to the bottom; others sort by stock ratio ascending.
-// Zero prices, vendor names, SKUs, or cost fields.
-async function listLowStockForOrder({ isAdmin = true, actorId = null } = {}) {
-  let query = db('products_catalog')
-    .where(function activeProducts() { this.where({ active: true }).orWhereNull('active'); })
-    .whereNotNull('low_stock_threshold')
-    .whereNotNull('inventory_on_hand')
-    .whereRaw('inventory_on_hand <= low_stock_threshold')
-    .select('id', 'name', 'category', 'inventory_on_hand', 'low_stock_threshold', 'inventory_unit', 'container_size')
-    .orderBy('name', 'asc')
-    .limit(100);
-  if (!isAdmin) query = query.where('tech_selectable', true);
-  const items = await decorateOrderProducts(await query, { isAdmin, actorId });
-  items.sort((a, b) => {
-    const aListed = a.activeRequest ? 1 : 0;
-    const bListed = b.activeRequest ? 1 : 0;
-    if (aListed !== bListed) return aListed - bListed;
-    const aRatio = lowStockRatio(a.inventoryOnHand ?? 0, a.lowStockThreshold ?? 0);
-    const bRatio = lowStockRatio(b.inventoryOnHand ?? 0, b.lowStockThreshold ?? 0);
-    if (aRatio !== bRatio) return aRatio - bRatio;
-    return String(a.name || '').localeCompare(String(b.name || ''));
-  });
-  return items;
+// The products people usually need, most bought first: bought at least twice in 120 days, or low and used on a visit
+// in the last 60. Buying history leads because the stock count can be wrong; a low product nobody uses stays out.
+async function listUsualForOrder({ isAdmin = false, actorId = null } = {}) {
+  const recent = db('product_inventory_movements').whereRaw("created_at > now() - interval '120 days'").groupBy('product_id')
+    .select('product_id', db.raw("count(*) filter (where movement_type = 'restock') as buys"),
+      db.raw("count(*) filter (where movement_type = 'usage' and created_at > now() - interval '60 days') as uses"))
+    .as('recent');
+  const products = await orderProducts(isAdmin).join(recent, 'recent.product_id', 'pc.id')
+    .whereRaw('(recent.buys >= 2 or (recent.uses > 0 and pc.inventory_on_hand <= pc.low_stock_threshold))')
+    .orderBy('recent.buys', 'desc').orderBy('recent.uses', 'desc').orderBy('pc.name').limit(12);
+  return decorateOrderProducts(products, { isAdmin, actorId });
 }
 
-// Strictly allow-listed catalog search for the Order screen's "Ask for another product" box.
-// Filters active + (for technicians) tech_selectable, caps limit <= 15, and strips all pricing/vendor fields.
-async function searchProductsForOrder({ search = '', limit = 12, isAdmin = false, actorId = null } = {}) {
+// The Order screen's search box: every word must match the product's name, category or active ingredient.
+async function searchProductsForOrder({ search = '', isAdmin = false, actorId = null } = {}) {
   const words = String(search || '').trim().split(/\s+/).filter(Boolean).slice(0, 6);
   if (!words.length) return { products: [] };
-  const safeLimit = Math.max(1, Math.min(15, parseInt(limit, 10) || 12));
-  let query = db('products_catalog')
-    .where(function activeProducts() { this.where({ active: true }).orWhereNull('active'); })
-    .select('id', 'name', 'category', 'inventory_on_hand', 'low_stock_threshold', 'inventory_unit', 'container_size')
-    .orderByRaw('CASE WHEN name ILIKE ? THEN 0 ELSE 1 END', [`%${words.join(' ')}%`])
-    .orderBy('name', 'asc')
-    .limit(safeLimit);
-  if (!isAdmin) query = query.where('tech_selectable', true);
+  const query = orderProducts(isAdmin)
+    .orderByRaw('CASE WHEN pc.name ILIKE ? THEN 0 ELSE 1 END', [`%${words.join(' ')}%`]).orderBy('pc.name').limit(12);
   for (const word of words) {
-    const like = `%${word}%`;
-    query = query.where(function matchWord() {
-      this.whereILike('name', like)
-        .orWhereILike('common_name', like)
-        .orWhereILike('category', like)
-        .orWhereILike('active_ingredient', like);
+    query.where(function matchWord() {
+      for (const column of ['pc.name', 'pc.display_name', 'pc.common_name', 'pc.category', 'pc.active_ingredient']) this.orWhereILike(column, `%${word}%`);
     });
   }
   return { products: await decorateOrderProducts(await query, { isAdmin, actorId }) };
@@ -305,7 +249,7 @@ async function searchProductsForOrder({ search = '', limit = 12, isAdmin = false
 module.exports = {
   countActiveRestockRequests,
   listRestockRequests,
-  listLowStockForOrder,
+  listUsualForOrder,
   searchProductsForOrder,
   restockMeta,
 };

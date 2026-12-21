@@ -40,15 +40,6 @@
 .inv-compact .inv-stock-qty { font-weight: 600; }
 .inv-compact .inv-stock-low { font-size: 14px; font-weight: 600; }
 
-/* Order screen: Low now & Ask for another product rows (semantic theme tokens only). */
-.inv-compact .inv-low-list { display: flex; flex-direction: column; }
-.inv-compact .inv-low-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--border-subtle); }
-.inv-compact .inv-low-row:first-child { border-top: 0; padding-top: 0; }
-.inv-compact .inv-low-row:last-child { padding-bottom: 0; }
-.inv-compact .inv-low-meter { height: 6px; border-radius: 3px; margin-top: 8px; overflow: hidden; background: var(--border-default); }
-.inv-compact .inv-low-meter-fill { height: 100%; border-radius: 3px; background: var(--waves-ocean); }
-.inv-compact .inv-low-composer { grid-column: 1 / -1; margin-top: 12px; display: flex; flex-direction: column; gap: 12px; }
-
 @media (max-width: 767px) {
   .inv-compact .inv-header-top { margin-bottom: 0; }
   .inv-compact .inv-header-top:has(.inv-add-btn) { margin-bottom: 10px; }

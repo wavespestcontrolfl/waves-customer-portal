@@ -46,7 +46,7 @@ test('a verified inventory result refreshes the queue and an older response cann
   mount(`tab=restock&requestId=${requestId}`);
   await waitFor(() => expect(queueCalls).toBe(1));
   fireEvent.click(screen.getByText('Receive verified result'));
-  await screen.findByText(/live stock 12 lb/);
+  await screen.findByText(/12 lb on hand/);
   await act(async () => old.resolve(reply({ requests: [{ id: requestId, productName: 'Stale stock row', status: 'open' }] })));
   expect(screen.queryByText('Stale stock row')).toBeNull();
   fireEvent.click(screen.getByText('Show all requests'));

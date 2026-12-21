@@ -64,13 +64,10 @@ async function notifyTechRestockAsk(trx, request, product, { actorName } = {}) {
   const dedupeKey = techRestockAskKey(request.id);
   const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS, MAX_WHY_CHARS } = require('./admin-alert-compose');
   const who = firstNameOf(actorName || request.created_by_name);
-  const prodName = cleanAlertWord(product.name, 'a product');
-  const qty = numberOrNull(request.requested_quantity);
-  const qtyText = qty != null ? String(Math.round(qty * 100) / 100) : '1';
-  const unitText = cleanAlertWord(request.unit || product.inventory_unit || '');
-  const amountPhrase = unitText ? `${qtyText} ${unitText}` : qtyText;
+  const prodName = cleanAlertWord(product.display_name || product.name, 'a product');
+  const amount = cleanAlertWord(require('./inventory-order-sizes').orderAmountText(request.requested_quantity, request.unit, product), 'more');
   const action = cutAtWord(`${who} asked for ${prodName}`, MAX_HEADLINE_CHARS - 'Inventory — '.length);
-  const why = cutAtWord(`${who} asked for ${amountPhrase} of ${prodName}.`, MAX_WHY_CHARS);
+  const why = cutAtWord(`${who} asked for ${amount} of ${prodName}.`, MAX_WHY_CHARS);
   try {
     return await trx.transaction((sp) => raiseAdminAlert('alert', {
       area: 'Inventory',

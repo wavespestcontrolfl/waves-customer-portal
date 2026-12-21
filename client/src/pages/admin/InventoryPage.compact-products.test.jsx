@@ -234,10 +234,11 @@ describe('Inventory compact layout and products controls', () => {
       expect(addProductBtn.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Vendors' })).toBeInTheDocument();
 
-      // ArrowRight moves focus across the horizontal section strip.
+      // ArrowRight moves focus across the horizontal section strip. The Order list sits right after Products, so a
+      // phone shows it without a swipe (owner 2026-12-21).
       productsBtn.focus();
       fireEvent.keyDown(productsBtn, { key: 'ArrowRight' });
-      expect(pricesBtn).toHaveFocus();
+      expect(within(nav).getByRole('button', { name: /^Order/ })).toHaveFocus();
 
       // Selecting Prices moves aria-current and hides Add Product on non-Products tabs.
       scrollSpy.mockClear();

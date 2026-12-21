@@ -1,67 +1,33 @@
 /**
- * Server-owned size options and quantity resolution for the Inventory "Order" screen.
- * Computes container/pack options strictly from catalog + verified distributor pack sizes
- * (never exposing vendor names or SKUs) and validates user-selected count + sizeKey.
+ * The Inventory "Order" screen's sizes and its one write: what a product is bought in (from the catalog and the
+ * verified distributor pack size, never a vendor name or SKU), an amount in plain words, and the request itself.
  */
 const { parsePackSize } = require('./product-costing');
 const { convertInventoryQuantity, normalizeInventoryUnit, unitDefinition } = require('./inventory-units');
 
 const TECH_RESTOCK_MAX_PACKS = 20;
-const ADMIN_RESTOCK_MAX_UNITS = 10000;
+const ADMIN_ORDER_MAX_COUNT = 500;
 
-const DIMENSION_UNITS = {
-  volume: ['fl_oz', 'pt', 'qt', 'gal'],
-  weight: ['g', 'oz', 'lb'],
-  count: ['each'],
-};
-
-const UNIT_LABELS = {
-  fl_oz: 'fl oz',
-  gal: 'gal',
-  qt: 'qt',
-  pt: 'pt',
-  ml: 'ml',
-  l: 'L',
-  oz: 'oz',
-  lb: 'lb',
-  g: 'g',
-  kg: 'kg',
-  each: 'each',
-};
+const UNIT_LABELS = { fl_oz: 'fl oz', l: 'L' };
 
 const round4 = (value) => Number(Number(value).toFixed(4));
 const fmtNum = (value) => String(Math.round(Number(value) * 100) / 100);
 
 function unitLabel(unit) {
-  const norm = normalizeInventoryUnit(unit);
-  return UNIT_LABELS[norm] || String(unit || '').replace(/_/g, ' ').trim();
+  return UNIT_LABELS[normalizeInventoryUnit(unit)] || String(unit || '').replace(/_/g, ' ').trim();
 }
 
+// "78 fl oz", "25 gm" or "25 sachets" from the catalog, as an amount in the product's stock unit; null when it
+// cannot be read. A pack counted in pieces ("25 sachets") reads only for a product stocked by the piece.
 function parsePackIntoUnit(rawSize, targetUnit) {
-  const text = String(rawSize || '').trim();
-  if (!text || !targetUnit) return null;
-  const parsed = parsePackSize(text.replace(/_/g, ' '));
+  const text = String(rawSize || '').replace(/_/g, ' ').replace(/\bgms?\b/i, 'g').trim();
+  const parsed = parsePackSize(text);
   if (parsed) {
     const converted = convertInventoryQuantity(parsed.amount, parsed.unit, targetUnit);
-    return converted > 0 ? { amount: round4(converted), parsedAmount: parsed.amount, parsedUnit: parsed.unit } : null;
+    return converted > 0 ? { amount: round4(converted), label: `${fmtNum(parsed.amount)} ${unitLabel(parsed.unit)}` } : null;
   }
-  const count = /^\s*(\d+(?:\.\d+)?)\s*(?:each|ea|ct|count)\b/i.exec(text);
-  const n = count ? Number(count[1]) : NaN;
-  if (normalizeInventoryUnit(targetUnit) === 'each' && Number.isFinite(n) && n > 0) {
-    return { amount: round4(n), parsedAmount: n, parsedUnit: 'each' };
-  }
-  return null;
-}
-
-function packLabelFor(rawSize, parsed, targetUnit) {
-  const cleanRaw = String(rawSize || '').toLowerCase();
-  const containerMatch = /\b(bottle|jug|bag|pail|tub|bucket|case|box|can|tube|packet|jar|drum|pouch)\b/.exec(cleanRaw);
-  const amountText = `${fmtNum(parsed.parsedAmount)} ${unitLabel(parsed.parsedUnit || targetUnit)}`;
-  if (containerMatch) return `${containerMatch[1]}, ${amountText}`;
-  const dim = unitDefinition(targetUnit)?.dimension;
-  if (dim === 'volume') return `bottle, ${amountText}`;
-  if (dim === 'weight') return `bag, ${amountText}`;
-  return amountText;
+  const pieces = targetUnit === 'each' ? Number(/^(\d+)\s*[a-z]/i.exec(text)?.[1]) : NaN;
+  return pieces > 1 ? { amount: pieces, label: `pack of ${pieces}` } : null;
 }
 
 async function loadVerifiedPackSizes(dbh, productIds) {
@@ -80,102 +46,51 @@ async function loadVerifiedPackSizes(dbh, productIds) {
   }, {});
 }
 
-function buildPackOption(packSource, baseUnit) {
-  const parsed = parsePackIntoUnit(packSource, baseUnit);
-  if (!parsed) return null;
-  if (parsed.amount === 1 && normalizeInventoryUnit(parsed.parsedUnit) === baseUnit) return null;
-  return {
-    key: `pack:${parsed.amount}:${baseUnit}`,
-    label: packLabelFor(packSource, parsed, baseUnit),
-    unit: baseUnit,
-    amountPerUnit: parsed.amount,
-    isPack: true,
-  };
+// The one size a product is bought in: its container, else (size not on file) its own stock unit. null when the
+// product has no usable stock unit: a guessed unit would make later measured use impossible to compare, so the
+// screen says "Tell the office" and the write refuses.
+function buildOrderSize(product, verifiedPackSize = null) {
+  if (!unitDefinition(product?.inventory_unit)) return null;
+  const unit = normalizeInventoryUnit(product.inventory_unit);
+  const pack = parsePackIntoUnit(verifiedPackSize || product.container_size, unit);
+  if (!pack) return { key: `unit:${unit}`, label: unitLabel(unit), unit, amountPerUnit: 1, isPack: false };
+  return { key: `pack:${pack.amount}:${unit}`, label: pack.label, unit, amountPerUnit: pack.amount, isPack: true };
 }
 
-function buildSizeOptions(product, verifiedPackSize = null) {
-  const rawUnit = product?.inventory_unit ? String(product.inventory_unit).trim() : '';
-  const unitDef = unitDefinition(rawUnit || 'each');
-  if (!unitDef) return [];
-  const baseUnit = normalizeInventoryUnit(rawUnit || 'each');
-  const packOpt = buildPackOption(verifiedPackSize || product?.container_size || null, baseUnit);
-  const sameDim = DIMENSION_UNITS[unitDef.dimension] || [baseUnit];
-  const uniqueUnits = [baseUnit, ...sameDim.filter((u) => u !== baseUnit)];
-  const unitOpts = uniqueUnits.map((unit) => ({
-    key: `unit:${unit}`,
-    label: unitLabel(unit),
-    unit,
-    amountPerUnit: 1,
-    isPack: false,
-  }));
-  return packOpt ? [packOpt, ...unitOpts] : unitOpts;
+// "2 \u00d7 78 fl oz" when the amount is whole containers, else the amount itself ("12 fl oz").
+function orderAmountText(quantity, unit, product) {
+  const amount = Number(quantity);
+  if (!(amount > 0)) return null;
+  const size = buildOrderSize(product);
+  const inStockUnit = size?.isPack ? convertInventoryQuantity(amount, unit || size.unit, size.unit) : null;
+  const count = inStockUnit ? inStockUnit / size.amountPerUnit : 0;
+  if (count >= 1 && Math.abs(count - Math.round(count)) < 0.001) return `${Math.round(count)} \u00d7 ${size.label}`;
+  return `${fmtNum(amount)} ${unitLabel(unit)}`.trim();
 }
 
 function orderValidationError(message, statusCode = 400, code = 'invalid_input', details = null) {
   return Object.assign(new Error(message), { statusCode, code, isOperational: true, ...(details ? { details } : {}) });
 }
 
-function parseOrderCount(count) {
-  const raw = typeof count === 'string' ? count.trim() : count;
-  if (raw === '' || raw == null || typeof raw === 'boolean') throw orderValidationError('Enter how many you need.');
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) throw orderValidationError('Enter a positive number.');
-  return n;
-}
-
-function pickSizeOption(sizeOptions, sizeKey) {
-  const key = typeof sizeKey === 'string' ? sizeKey.trim() : '';
-  const option = key ? sizeOptions.find((o) => o.key === key) : sizeOptions[0];
-  if (option) return option;
-  if (key.startsWith('pack:')) {
-    throw orderValidationError(
-      'This product size changed since the screen loaded. Pick a size and try again.',
-      409,
-      'size_options_changed',
-      { sizeOptions },
-    );
-  }
-  throw orderValidationError('Choose a valid size for this product.');
-}
-
-function assertQuantityWithinBounds(convertedToBase, sizeOptions, isAdmin) {
-  const packOption = sizeOptions.find((o) => o.isPack);
-  const onePackBase = packOption ? packOption.amountPerUnit : 1;
-  if (!isAdmin) {
-    if (convertedToBase > round4(onePackBase * TECH_RESTOCK_MAX_PACKS)) {
-      throw orderValidationError(
-        `Technicians can ask for at most ${TECH_RESTOCK_MAX_PACKS} packs at once. Ask the office for larger orders.`,
-        400,
-        'tech_quantity_limit',
-      );
-    }
-    return;
-  }
-  if (convertedToBase > Math.max(ADMIN_RESTOCK_MAX_UNITS, onePackBase * 500)) {
-    throw orderValidationError('That amount looks too large. Double-check the number and size.');
-  }
-}
-
 function resolveOrderSelection(product, verifiedPackSize, { count, sizeKey, isAdmin = false } = {}) {
-  const sizeOptions = buildSizeOptions(product, verifiedPackSize);
-  if (!sizeOptions.length) {
+  const size = buildOrderSize(product, verifiedPackSize);
+  if (!size) {
     throw orderValidationError('This product needs an inventory unit before it can be ordered. Tell the office.', 409, 'order_unit_unsupported');
   }
-  const numericCount = parseOrderCount(count);
-  const option = pickSizeOption(sizeOptions, sizeKey);
-  if (option.isPack && !Number.isInteger(numericCount)) {
-    throw orderValidationError('Enter a whole number for packs or containers.');
+  // The size on the phone is not the size on file any more: refuse, and send the current one.
+  if (sizeKey !== size.key) {
+    throw orderValidationError('The size of this product changed. Check it and try again.', 409, 'order_size_changed', { orderSize: size });
   }
-  const requestedQuantity = round4(numericCount * option.amountPerUnit);
-  if (!(requestedQuantity > 0)) throw orderValidationError('Requested amount is too small.');
-  const convertedToBase = convertInventoryQuantity(requestedQuantity, option.unit, sizeOptions[0].unit);
-  if (!(convertedToBase > 0)) throw orderValidationError('Choose a compatible size for this product.');
-  assertQuantityWithinBounds(convertedToBase, sizeOptions, isAdmin);
-  return { requestedQuantity, unit: option.unit, count: numericCount, option, sizeOptions };
+  const max = isAdmin ? ADMIN_ORDER_MAX_COUNT : TECH_RESTOCK_MAX_PACKS;
+  if (!Number.isInteger(count) || count < 1 || count > max) {
+    throw orderValidationError(`Pick a number from 1 to ${max}.`);
+  }
+  return { requestedQuantity: round4(count * size.amountPerUnit), unit: size.unit };
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// What the phone gets back. A technician sees their own request only, without the vendor or anyone else's row.
 function formatOrderRequestResponse(result, { isAdmin, actorId, productName }) {
   const row = result.restockRequest || null;
   const isOwn = Boolean(actorId) && row?.created_by === actorId;
@@ -226,7 +141,6 @@ async function createOrderScreenRequest({ db, inventoryOperations, withoutOrderD
     unit: selection.unit,
     priority: 'normal',
     allowDuplicate: false,
-    reason: isAdmin ? 'Added on Order screen' : 'Requested on Order screen',
   }, {
     actorId: actorId || null,
     actorName: actorName || null,
@@ -239,9 +153,9 @@ async function createOrderScreenRequest({ db, inventoryOperations, withoutOrderD
 module.exports = {
   TECH_RESTOCK_MAX_PACKS,
   loadVerifiedPackSizes,
-  buildSizeOptions,
+  buildOrderSize,
+  orderAmountText,
   resolveOrderSelection,
   formatOrderRequestResponse,
   createOrderScreenRequest,
-  unitLabel,
 };

@@ -3062,13 +3062,14 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
       }
       const asked = Number(body.requestedQuantity);
       const quantity = sentUnit && Number.isFinite(asked) && asked > 0 ? Math.min(asked, standard.quantity * TECH_RESTOCK_MAX_PACKS) : standard.quantity;
+      // The same ask as the Order screen's: one list, one office notice, one reply without office details.
       const result = await inventoryOperations.createRestockRequest(req.params.productId, {
         requestedQuantity: quantity, ...(standard.unit ? { unit: standard.unit } : {}),
         priority: 'high', allowDuplicate: false,
         reason: `Job card: ${standard.name} (visit ${visitId.slice(0, 8)})`,
-      }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'waveguard_inventory_forecast' })
+      }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'tech_order_ask', notifyAdminOnTechAsk: true })
         .catch(withoutOrderDetails);
-      return res.json({ success: true, existing: result.existing, restockRequest: result.restockRequest });
+      return res.json(require('../services/inventory-order-sizes').formatOrderRequestResponse(result, { isAdmin: false, actorId: req.technicianId, productName: standard.name }));
     }
     const result = await inventoryOperations.createRestockRequest(req.params.productId, {
       requestedQuantity: body.requestedQuantity, unit: body.unit, reason: body.reason,
@@ -3184,12 +3185,11 @@ router.get('/restock-requests/:id/order-evidence', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /order-catalog — strictly allow-listed product search for the Order screen's
-// "Ask for another product" box (zero prices, vendor names, or SKUs).
+// GET /order-catalog — the Order screen's product search (no prices, vendor names or SKUs, for either role).
 router.get('/order-catalog', async (req, res, next) => {
   try {
     res.json(await require('../services/inventory-restock-queue').searchProductsForOrder({
-      search: req.query.search, limit: req.query.limit,
+      search: req.query.search,
       isAdmin: req.techRole === 'admin', actorId: req.technicianId || null,
     }));
   } catch (err) { next(err); }
@@ -3204,15 +3204,12 @@ router.get('/restock-requests', async (req, res, next) => {
       showSpend: isAdmin, officeDetail: isAdmin, requestId: req.query.requestId,
       ...(isAdmin ? {} : { createdBy: req.technicianId || null }),
     });
-    if (req.query.includeLow === '1') {
-      data.lowStock = await queue.listLowStockForOrder({ isAdmin, actorId: req.technicianId || null });
-    }
+    if (req.query.includeUsual === '1') data.usual = await queue.listUsualForOrder({ isAdmin, actorId: req.technicianId || null });
     res.json(data);
   } catch (err) { next(err); }
 });
 
-// POST /restock-requests — Order screen request creation (technician "Ask for this" /
-// "Ask for another product" without a visit, and admin "Add to order").
+// POST /restock-requests — the Order screen's Add (admin) and Ask (technician, no visit needed).
 router.post('/restock-requests', async (req, res, next) => {
   try {
     const { createOrderScreenRequest } = require('../services/inventory-order-sizes');
