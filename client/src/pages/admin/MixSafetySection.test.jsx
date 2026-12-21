@@ -346,15 +346,37 @@ describe("MixSafetySection", () => {
     await act(async () => release());
   });
 
+  it("a rule whose product left the catalog shows it by name, and the search keeps it in view", async () => {
+    const gone = { ...LIST.rules[1], id: "r3", productBId: "p-old", productBName: "Old Sticker", version: 2 };
+    stubServer({ list: { ...LIST, rules: [...LIST.rules, gone] } });
+    renderScreen("/admin/service-library?tab=mix-safety&rule=r3");
+    const second = await screen.findByLabelText("Second product");
+    expect(second).toHaveDisplayValue("Old Sticker");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search Second product" }), { target: { value: "cert" } });
+    expect(within(second).getAllByRole("option").map((option) => option.textContent)).toEqual(["Pick a product", "Old Sticker", "Certainty Turf Herbicide"]);
+    expect(screen.getByRole("button", { name: "Save rule" })).toBeDisabled();
+  });
+
   describe("tank check", () => {
+    // A product picked from Tank products goes into the tank at once.
+    const addToTank = (product) => fireEvent.change(screen.getByLabelText("Tank products"), { target: { value: product.id } });
+    const inTank = () => within(screen.getByRole("list", { name: "In the tank" })).getAllByRole("listitem").map((item) => item.textContent);
+    const choices = () => within(screen.getByLabelText("Tank products")).getAllByRole("option").map((option) => option.textContent);
+    const THIRD = { id: "33333333-3333-4333-8333-333333333333", name: "Tetrino Insecticide" };
+
     it("checks a tank of the picked products and shows each pair's answer", async () => {
       stubServer();
       renderScreen();
       await openTank();
       const check = screen.getByRole("button", { name: "Check" });
       expect(check).toBeDisabled();
-      fireEvent.change(screen.getByLabelText("Tank product 1"), { target: { value: CELSIUS.id } });
-      fireEvent.change(screen.getByLabelText("Tank product 2"), { target: { value: CERTAINTY.id } });
+      addToTank(CELSIUS);
+      expect(check).toBeDisabled();
+      addToTank(CERTAINTY);
+      expect(inTank()).toEqual(["Celsius WG", "Certainty Turf Herbicide"]);
+      // The list is ready for the next pick, and offers only what is not in the tank.
+      expect(screen.getByLabelText("Tank products")).toHaveValue("");
+      expect(choices()).toEqual(["Pick a product"]);
       fireEvent.click(check);
       const result = await screen.findByRole("list", { name: "Tank check result" });
       expect(within(result).getByText("Celsius WG + Certainty Turf Herbicide")).toBeInTheDocument();
@@ -365,44 +387,62 @@ describe("MixSafetySection", () => {
       );
     });
 
+    it("finds a product by name, with one search", async () => {
+      stubServer({ list: { ...LIST, products: [CELSIUS, CERTAINTY, THIRD] } });
+      renderScreen();
+      await openTank();
+      expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+      fireEvent.change(screen.getByRole("searchbox", { name: "Search Tank products" }), { target: { value: "tetr" } });
+      expect(choices()).toEqual(["Pick a product", "Tetrino Insecticide"]);
+    });
+
     it("keeps the picked tank and its answer while the rules show", async () => {
       stubServer();
       renderScreen();
       await openTank();
-      fireEvent.change(screen.getByLabelText("Tank product 1"), { target: { value: CELSIUS.id } });
-      fireEvent.change(screen.getByLabelText("Tank product 2"), { target: { value: CERTAINTY.id } });
+      addToTank(CELSIUS);
+      addToTank(CERTAINTY);
       fireEvent.click(screen.getByRole("button", { name: "Check" }));
       await screen.findByRole("list", { name: "Tank check result" });
       fireEvent.click(screen.getByRole("tab", { name: "Rules" }));
       expect(screen.queryByRole("list", { name: "Tank check result" })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("tab", { name: "Tank check" }));
-      expect(screen.getByLabelText("Tank product 2")).toHaveValue(CERTAINTY.id);
+      expect(inTank()).toEqual(["Celsius WG", "Certainty Turf Herbicide"]);
       expect(screen.getByRole("list", { name: "Tank check result" })).toBeInTheDocument();
     });
 
-    it("clears the answer when the picked products change, and a late answer for the old pick never shows", async () => {
-      const THIRD = { id: "33333333-3333-4333-8333-333333333333", name: "Tetrino Insecticide" };
+    it("clears the answer when the tank changes, and a late answer or failure for an older tank never shows", async () => {
       let release;
       vi.stubGlobal("fetch", vi.fn(async (url) => {
         if (!String(url).includes("/check?")) return respond({ ...LIST, products: [CELSIUS, CERTAINTY, THIRD] });
         if (String(url).includes(THIRD.id)) return respond(CHECK);
-        return new Promise((resolve) => { release = () => resolve(respond(CHECK)); });
+        return new Promise((resolve) => { release = resolve; });
       }));
+      const settle = () => act(() => new Promise((resolve) => { setTimeout(resolve, 20); }));
       renderScreen();
       await openTank();
-      fireEvent.change(screen.getByLabelText("Tank product 1"), { target: { value: CELSIUS.id } });
-      fireEvent.change(screen.getByLabelText("Tank product 2"), { target: { value: CERTAINTY.id } });
+      addToTank(CELSIUS);
+      addToTank(CERTAINTY);
       fireEvent.click(screen.getByRole("button", { name: "Check" }));
       await waitFor(() => expect(release).toBeTypeOf("function"));
-      fireEvent.change(screen.getByLabelText("Tank product 2"), { target: { value: THIRD.id } });
-      release();
-      await new Promise((resolve) => { setTimeout(resolve, 20); });
+      addToTank(THIRD);
+      release(respond(CHECK));
+      await settle();
       expect(screen.queryByRole("list", { name: "Tank check result" })).not.toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: "Check" }));
       expect(await screen.findByRole("list", { name: "Tank check result" })).toBeInTheDocument();
-      fireEvent.change(screen.getByLabelText("Tank product 1"), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "Take Tetrino Insecticide out of the tank" }));
       expect(screen.queryByRole("list", { name: "Tank check result" })).not.toBeInTheDocument();
+
+      release = undefined;
+      fireEvent.click(screen.getByRole("button", { name: "Check" }));
+      await waitFor(() => expect(release).toBeTypeOf("function"));
+      fireEvent.click(screen.getByRole("button", { name: "Take Celsius WG out of the tank" }));
+      release(respond({ error: "Server error" }, false, 500));
+      await settle();
+      expect(screen.queryByText("Check failed. Try again.")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Check" })).toBeDisabled();
     });
 
     it("an older catalog note under a pair rule shows without a verdict word", async () => {
@@ -410,8 +450,8 @@ describe("MixSafetySection", () => {
       stubServer({ check });
       renderScreen();
       await openTank();
-      fireEvent.change(screen.getByLabelText("Tank product 1"), { target: { value: CELSIUS.id } });
-      fireEvent.change(screen.getByLabelText("Tank product 2"), { target: { value: CERTAINTY.id } });
+      addToTank(CELSIUS);
+      addToTank(CERTAINTY);
       fireEvent.click(screen.getByRole("button", { name: "Check" }));
       const result = await screen.findByRole("list", { name: "Tank check result" });
       expect(within(result).getByText("Catalog note (older): Celsius WG label note: Requires NIS surfactant.")).toBeInTheDocument();
@@ -425,8 +465,8 @@ describe("MixSafetySection", () => {
       }));
       renderScreen();
       await openTank();
-      fireEvent.change(screen.getByLabelText("Tank product 1"), { target: { value: CELSIUS.id } });
-      fireEvent.change(screen.getByLabelText("Tank product 2"), { target: { value: CERTAINTY.id } });
+      addToTank(CELSIUS);
+      addToTank(CERTAINTY);
       fireEvent.click(screen.getByRole("button", { name: "Check" }));
       await screen.findByRole("list", { name: "Tank check result" });
       fail = true;
@@ -435,14 +475,17 @@ describe("MixSafetySection", () => {
       expect(screen.queryByRole("list", { name: "Tank check result" })).not.toBeInTheDocument();
     });
 
-    it("allows up to 5 tank products", async () => {
-      stubServer();
+    it("takes up to 5 products, and a product's X takes it out", async () => {
+      const extra = [3, 4, 5, 6].map((n) => ({ id: `p${n}`, name: `Sample Product ${n}` }));
+      stubServer({ list: { ...LIST, products: [CELSIUS, CERTAINTY, ...extra] } });
       renderScreen();
       await openTank();
-      const add = screen.getByRole("button", { name: "Add product" });
-      for (let i = 0; i < 3; i += 1) fireEvent.click(add);
-      expect(screen.getByLabelText("Tank product 5")).toBeInTheDocument();
-      expect(add).toBeDisabled();
+      [CELSIUS, CERTAINTY, ...extra.slice(0, 3)].forEach((product) => addToTank(product));
+      expect(inTank()).toHaveLength(5);
+      expect(screen.getByLabelText("Tank products")).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Take Celsius WG out of the tank" }));
+      expect(inTank()).toEqual(["Certainty Turf Herbicide", "Sample Product 3", "Sample Product 4", "Sample Product 5"]);
+      expect(screen.getByLabelText("Tank products")).toBeEnabled();
     });
   });
 });
