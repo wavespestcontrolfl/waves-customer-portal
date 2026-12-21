@@ -128,10 +128,13 @@ async function checkActionRows(page, width) {
 async function checkPhoneRows(page) {
   for (const title of ['Contracts', 'Payers', 'Long workspace heading for mobile']) {
     const group = page.locator(`[data-case="${title}"] .ui-command-actions`);
-    const sizes = await group.evaluate(el => [...el.children].map(button =>
-      button.offsetWidth / el.closest('.ui-workspace-command').clientWidth));
-    assert.equal(sizes.length, title === 'Contracts' ? 1 : 2);
-    assert.ok(sizes.every(size => Math.abs(size - 1 / sizes.length) < 0.03), JSON.stringify(sizes));
+    const { widths, available } = await group.evaluate(el => ({
+      widths: [...el.children].map(button => button.getBoundingClientRect().width),
+      available: el.closest('.ui-workspace-command').getBoundingClientRect().width,
+    }));
+    assert.equal(widths.length, title === 'Contracts' ? 1 : 2);
+    const expected = widths.length === 1 ? available : (available - 8) / 2;
+    assert.ok(widths.every(w => Math.abs(w - expected) < 0.5), `${title}: expected ${expected}px, got ${widths}`);
   }
   const long = page.locator('[data-slider="long"]');
   const strips = long.locator('.ui-command-actions, nav');
