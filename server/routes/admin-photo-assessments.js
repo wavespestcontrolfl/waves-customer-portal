@@ -585,8 +585,8 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
     if (refusal) return res.status(409).json({ error: refusal });
 
     const body = req.body || {};
-    // Email is the default only when no method is posted at all.
-    const method = body.method === undefined ? 'email' : String(body.method);
+    // Email is the default only when no method is posted; any other non-string is refused.
+    const method = body.method === undefined ? 'email' : body.method;
     const legs = ['email', 'sms'].filter((leg) => method === leg || method === 'both');
     if (!legs.length) return res.status(400).json({ error: 'Send method must be email, sms, or both' });
     if (legs.includes('sms') && !featureGates.assessmentEstimatePageLive()) {

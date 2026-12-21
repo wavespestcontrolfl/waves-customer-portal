@@ -168,7 +168,7 @@ function SendReportDialog({ open, onClose, type, id, data, onSent }) {
               return (
                 <div key={channel}>
                   <label htmlFor={`${fieldId}-${field}`} className="block text-[14px] font-medium text-zinc-500 mb-1">{label}</label>
-                  <Input id={`${fieldId}-${field}`} type={inputType} value={to[field]} onChange={(e) => setTo({ ...to, [field]: e.target.value })} placeholder={placeholder} />
+                  <Input id={`${fieldId}-${field}`} type={inputType} value={to[field]} disabled={busy} onChange={(e) => setTo({ ...to, [field]: e.target.value })} placeholder={placeholder} />
                 </div>
               );
             })}

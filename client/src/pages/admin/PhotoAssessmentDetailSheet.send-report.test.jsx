@@ -134,6 +134,19 @@ describe("switch on (can_text_report true)", () => {
     expect(sentBody()).toEqual({ method: "both", phone: "941-555-0199", email: "dana@example.invalid" });
   });
 
+  it("the recipient fields are locked while the send is in flight, so the result names the number that was sent", async () => {
+    let finish;
+    const dialog = await openSendDialog({ canText: true, sendResult: new Promise((resolve) => { finish = resolve; }) });
+    fireEvent.click(dialog.getByRole("radio", { name: "Text message and email" }));
+    await submit(dialog);
+    expect(dialog.getByLabelText("Mobile number")).toBeDisabled();
+    expect(dialog.getByLabelText("Recipient email")).toBeDisabled();
+
+    await act(async () => finish(ok({ success: true, sent: true, channels: { email: outcome(), sms: outcome() }, reportUrl: REPORT_URL })));
+    expect(dialog.getByText("Report texted to (941) 555-0142.")).toBeInTheDocument();
+    expect(dialog.getByText("Report emailed to dana@example.invalid.")).toBeInTheDocument();
+  });
+
   it("a refusal from the server is shown and nothing reads as sent", async () => {
     const dialog = await openSendDialog({
       canText: true,

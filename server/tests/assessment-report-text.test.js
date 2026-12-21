@@ -42,18 +42,44 @@ function resetFixtures() {
   mockFixtures.customer = { id: CUSTOMER_ID, first_name: 'Dana', phone: PHONE, email: 'dana@example.test' };
   mockFixtures.suppression = null;
   // The one-minute send claim (sms_send_claims): held by another send, the
-  // keys this run asked for, and the keys it gave back.
+  // keys this run asked for and the token each was taken under, and the
+  // keys (and tokens) it gave back.
   mockFixtures.claimHeld = false;
   mockFixtures.claimKeys = [];
+  mockFixtures.claimTokens = [];
   mockFixtures.released = [];
+  mockFixtures.releasedTokens = [];
+  // The customers who hold the number in any stored format, and the digit
+  // forms each such lookup asked for.
+  mockFixtures.holders = [];
+  mockFixtures.holderLookups = [];
 }
 
-function mockChain(resolveFirst) {
+function mockChain(resolveFirst, resolveList = () => []) {
   const b = {};
   for (const m of ['where', 'whereIn', 'whereNot', 'whereNull', 'whereNotNull', 'whereRaw', 'orWhere', 'orWhereRaw',
     'andWhere', 'select', 'orderBy', 'limit', 'join', 'leftJoin', 'forUpdate']) b[m] = jest.fn(() => b);
   b.first = jest.fn(async () => resolveFirst());
-  b.then = (resolve, reject) => Promise.resolve([]).then(resolve, reject);
+  b.then = (resolve, reject) => Promise.resolve(resolveList()).then(resolve, reject);
+  return b;
+}
+// customers: the shared sender reads one row (.first); the holder lookup lists
+// the ids that hold the number's digits.
+function mockCustomers() {
+  const b = mockChain(() => mockRead(mockFixtures.customer), () => mockFixtures.holders);
+  b.whereIn = jest.fn((_column, digits) => { mockFixtures.holderLookups.push(digits); return b; });
+  return b;
+}
+// notification_prefs: the shared sender reads the row; the holder lookup asks
+// only for a row with texts off.
+function mockPrefs() {
+  const b = mockChain(() => mockRead(mockFixtures.prefs));
+  b.where = jest.fn((cond) => {
+    if (cond && cond.sms_enabled === false) {
+      b.first = jest.fn(async () => { const prefs = mockRead(mockFixtures.prefs); return prefs && prefs.sms_enabled === false ? prefs : undefined; });
+    }
+    return b;
+  });
   return b;
 }
 const mockRead = (value) => (typeof value === 'function' ? value() : value);
@@ -61,11 +87,11 @@ const mockRead = (value) => (typeof value === 'function' ? value() : value);
 jest.mock('../models/db', () => {
   const db = jest.fn((table) => {
     if (table === 'sms_templates') return mockChain(() => mockRead(mockFixtures.template));
-    if (table === 'notification_prefs') return mockChain(() => mockRead(mockFixtures.prefs));
-    if (table === 'customers') return mockChain(() => mockRead(mockFixtures.customer));
+    if (table === 'notification_prefs') return mockPrefs();
+    if (table === 'customers') return mockCustomers();
     if (table === 'messaging_suppression') return mockChain(() => mockRead(mockFixtures.suppression));
     if (table === 'sms_send_claims') {
-      return { where: (cond) => ({ del: async () => { mockFixtures.released.push(cond.claim_key); return 1; } }) };
+      return { where: (cond) => ({ del: async () => { mockFixtures.released.push(cond.claim_key); mockFixtures.releasedTokens.push(cond.outcome); return 1; } }) };
     }
     return mockChain(() => undefined);
   });
@@ -73,6 +99,7 @@ jest.mock('../models/db', () => {
   db.raw = jest.fn(async (sql, bindings) => {
     if (!/INSERT INTO sms_send_claims/.test(String(sql))) return { rows: [] };
     mockFixtures.claimKeys.push(bindings[0]);
+    mockFixtures.claimTokens.push(bindings[1]);
     return { rows: mockFixtures.claimHeld ? [] : [{ id: 1 }] };
   });
   db.fn = { now: () => new Date('2026-12-20T17:00:00.000Z') };
@@ -191,6 +218,19 @@ describe('one assessment is texted to one number at most once a minute', () => {
     expect(mockFixtures.released).toEqual([CLAIM_KEY]);
   });
 
+  // A send that failed slowly must not free the claim a later send took: the
+  // claim is given back by its own token, and each send takes a new one.
+  test('a claim is given back only under the token it was taken with', async () => {
+    mockFixtures.prefs = { customer_id: CUSTOMER_ID, sms_enabled: false };
+    await toCustomer();
+    await toCustomer();
+    const [first, second] = mockFixtures.claimTokens;
+    expect(first).toMatch(/^[a-f0-9]{16}$/);
+    expect(second).toMatch(/^[a-f0-9]{16}$/);
+    expect(second).not.toBe(first);
+    expect(mockFixtures.releasedTokens).toEqual([first, second]);
+  });
+
   test('the claim is per assessment and per number, and a paused template takes none', async () => {
     await toCustomer({ type: 'pest', to: '+19415550199' });
     expect(mockFixtures.claimKeys).toEqual([`assessment_report_text:pest:${ASSESSMENT_ID}:+19415550199`]);
@@ -228,6 +268,34 @@ describe('a recipient who must not be texted never reaches the provider, and the
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
   });
 
+  // The shared sender matches a customer by the exact stored phone. A customer
+  // row that holds the number in an older format ("(941) 555-0142") is missed
+  // there, so a send with no customer link looks the number up in every format.
+  test.each([
+    ['a lead\'s number', { recipientType: 'lead', recipientId: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff' }],
+    ['a number with no link', { recipientType: null, recipientId: null }],
+  ])('%s that a customer with texts off holds in another format is refused before the claim and the provider', async (_label, recipient) => {
+    mockFixtures.holders = [{ id: CUSTOMER_ID }];
+    mockFixtures.prefs = { customer_id: CUSTOMER_ID, sms_enabled: false };
+    mockFixtures.customer = null; // the shared sender's exact match does not find the row
+    expect(await toCustomer(recipient)).toEqual({ ok: false, blocked: true, code: 'SMS_OPTED_OUT', error: 'This number has opted out of texts.' });
+    expect(mockFixtures.holderLookups).toEqual([['19415550142', '9415550142']]);
+    expect(mockFixtures.claimKeys).toEqual([]);
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
+  test('a holder with texts on does not stop the text', async () => {
+    mockFixtures.holders = [{ id: CUSTOMER_ID }];
+    mockFixtures.customer = null;
+    expect(await toCustomer({ recipientType: null, recipientId: null })).toEqual({ ok: true });
+  });
+
+  test('a customer-linked text answers through that customer alone: no other holder is looked up', async () => {
+    mockFixtures.holders = [{ id: 'dddddddd-eeee-4fff-8000-111111111111' }];
+    expect(await toCustomer()).toEqual({ ok: true });
+    expect(mockFixtures.holderLookups).toEqual([]);
+  });
+
   test('a prospect on the stop list', async () => {
     mockFixtures.suppression = { phone: PHONE, reason: 'opt_out_keyword', active: true, created_at: '2026-01-01T00:00:00Z' };
     expect(await toProspect()).toMatchObject({ ok: false, blocked: true });
@@ -259,6 +327,16 @@ describe('the template row is the kill switch', () => {
     expect(await toCustomer()).toEqual({
       ok: false, blocked: true, code: 'TEMPLATE_OFF', error: 'The assessment report text is turned off or its template is missing.',
     });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
+  // A keep-list text (docs/sms-stop-line-policy.md): the recipient is often a prospect.
+  test('a template edited to drop "Reply STOP to opt out." sends nothing and takes no claim', async () => {
+    mockFixtures.template = { ...mockFixtures.template, body: "Hi {first_name}, it's Waves. Your {assessment_label} is ready: {report_url}" };
+    expect(await toCustomer()).toEqual({
+      ok: false, blocked: true, code: 'TEMPLATE_OFF', error: 'The assessment report text must keep "Reply STOP to opt out." Add the line back to its template.',
+    });
+    expect(mockFixtures.claimKeys).toEqual([]);
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
   });
 

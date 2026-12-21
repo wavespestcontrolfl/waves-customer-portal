@@ -19,11 +19,12 @@
  * retried request reach the provider once.
  */
 
+const crypto = require('crypto');
 const db = require('../models/db');
 const smsTemplates = require('../routes/admin-sms-templates');
 const { sendCustomerMessage, classifyDeliveryCertainty } = require('./messaging/send-customer-message');
-const { releaseSendClaim } = require('./sms-send-claims');
 const { safePublicFirstName } = require('../utils/public-report-egress');
+const { phoneMatchDigits } = require('../utils/phone');
 const logger = require('./logger');
 
 const TEMPLATE_KEY = 'assessment_report_link';
@@ -53,17 +54,29 @@ function textOutcome(result) {
   return { ok: false, blocked: result.blocked === true, code, error: REFUSALS[code] || result.reason || 'The text was not sent.' };
 }
 
-// This call's claim on one assessment and number: true when it holds the
-// claim, false when another send took it inside the last minute.
+// This call's claim on one assessment and number: its own token when it holds
+// the claim, null when another send took it inside the last minute.
 async function claimSend(claimKey) {
+  const token = crypto.randomBytes(8).toString('hex');
   const claim = await db.raw(
-    `INSERT INTO sms_send_claims (claim_key) VALUES (?)
-     ON CONFLICT (claim_key) DO UPDATE SET created_at = NOW()
+    `INSERT INTO sms_send_claims (claim_key, outcome) VALUES (?, ?)
+     ON CONFLICT (claim_key) DO UPDATE SET created_at = NOW(), outcome = EXCLUDED.outcome
      WHERE sms_send_claims.created_at < NOW() - interval '1 minute'
      RETURNING id`,
-    [claimKey],
+    [claimKey, token],
   );
-  return (claim?.rows || []).length > 0;
+  return (claim?.rows || []).length > 0 ? token : null;
+}
+
+// The shared sender matches a customer by the exact stored phone, and older
+// rows hold a formatted one. A number with no customer link is checked here
+// in every stored format: a customer with texts off is not texted as a stranger.
+async function holderTurnedTextsOff(to) {
+  const holders = await db('customers')
+    .whereIn(db.raw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g')"), phoneMatchDigits(to))
+    .select('id');
+  if (!holders.length) return false;
+  return Boolean(await db('notification_prefs').whereIn('customer_id', holders.map((holder) => holder.id)).where({ sms_enabled: false }).first('customer_id'));
 }
 
 // Who the text is addressed as. A customer answers through their own
@@ -85,19 +98,10 @@ function recipientIdentity({ recipientType, recipientId, capturedAt, enteredAtSe
   };
 }
 
-/**
- * @param {object} opts
- * @param {'lawn'|'pest'} opts.type
- * @param {string} opts.assessmentId
- * @param {string} opts.to            E.164 mobile number (validated by the route)
- * @param {string|null} opts.firstName
- * @param {string} opts.reportUrl     absolute tokenized report URL
- * @param {string|null} opts.recipientType 'lead' | 'customer' | null — whose number it is
- * @param {string|null} opts.recipientId
- * @param {Date|string|null} opts.capturedAt when the contact was taken (the assessment's created_at)
- * @param {boolean} [opts.enteredAtSend] staff typed the number into the dialog
- * @returns {{ok: boolean, blocked?: boolean, uncertain?: boolean, code?: string, error?: string}}
- */
+// to: an E.164 number the route validated. recipientType/recipientId: whose
+// number it is ('lead', 'customer' or neither). capturedAt: when the contact
+// was taken (the assessment's created_at). enteredAtSend: staff typed the
+// number in the dialog. Returns { ok } or { ok: false, blocked?, uncertain?, code, error }.
 async function sendAssessmentReportText({ type, assessmentId, to, firstName, reportUrl, ...recipient }) {
   const body = await smsTemplates.getTemplate(
     TEMPLATE_KEY,
@@ -109,12 +113,15 @@ async function sendAssessmentReportText({ type, assessmentId, to, firstName, rep
     // {report_url} sends nothing rather than a message with nothing to open.
     { noVariants: true, requiredVars: smsTemplates.REQUIRED_TEMPLATE_PLACEHOLDERS[TEMPLATE_KEY] },
   );
-  if (!body) {
-    return { ok: false, blocked: true, code: 'TEMPLATE_OFF', error: 'The assessment report text is turned off or its template is missing.' };
-  }
+  const refused = (code, error) => ({ ok: false, blocked: true, code, error });
+  if (!body) return refused('TEMPLATE_OFF', 'The assessment report text is turned off or its template is missing.');
+  // A keep-list text (docs/sms-stop-line-policy.md): a body that lost the line is not sent.
+  if (!smsTemplates.hasStopLine(body)) return refused('TEMPLATE_OFF', 'The assessment report text must keep "Reply STOP to opt out." Add the line back to its template.');
+  if (recipient.recipientType !== 'customer' && await holderTurnedTextsOff(to)) return refused('SMS_OPTED_OUT', OPTED_OUT);
 
   const claimKey = `${CLAIM_PREFIX}${type}:${assessmentId}:${to}`;
-  if (!(await claimSend(claimKey))) return { ok: false, blocked: true, code: 'JUST_SENT', error: JUST_SENT };
+  const claim = await claimSend(claimKey);
+  if (!claim) return refused('JUST_SENT', JUST_SENT);
 
   let outcome;
   try {
@@ -135,10 +142,11 @@ async function sendAssessmentReportText({ type, assessmentId, to, firstName, rep
     logger.warn(`[assessment-report-text] send threw for ${type} ${assessmentId}: ${err.code || err.name || 'error'}`);
     outcome = textOutcome(err.providerOutcome);
   }
-  // A text that did not go gives its claim back, so staff can fix the cause
-  // and send again at once. A sent or an uncertain one keeps it for the minute.
+  // A text that did not go gives its own claim back, so staff can fix the
+  // cause and send again at once. A sent or an uncertain one keeps it for the
+  // minute, and a slow failure never frees the claim a later send took.
   if (!outcome.ok && !outcome.uncertain) {
-    await releaseSendClaim(claimKey)
+    await db('sms_send_claims').where({ claim_key: claimKey, outcome: claim }).del()
       .catch((err) => logger.warn(`[assessment-report-text] claim release failed for ${type} ${assessmentId}: ${err.code || err.name || 'error'}`));
   }
   return outcome;

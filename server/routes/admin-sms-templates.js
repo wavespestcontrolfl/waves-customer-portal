@@ -104,7 +104,7 @@ function hasStopLine(body) {
 // text, rejected at write time the same way a dropped required
 // {placeholder} is (pre-push Codex P1). lead_consultation_link is the
 // consultation-link lane's own first-contact-lead text.
-const REQUIRED_STOP_LINE_KEYS = new Set(['lead_consultation_link']);
+const REQUIRED_STOP_LINE_KEYS = new Set(['lead_consultation_link', 'assessment_report_link']);
 
 // Placeholders a specific template's FLOW depends on — the render path
 // refuses a body without them (getTemplate opts.requiredVars), so accepting

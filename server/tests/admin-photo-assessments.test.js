@@ -756,12 +756,15 @@ describe('POST /:type/:id/send-report — text (GATE_ASSESSMENT_ESTIMATE_PAGE)',
     });
   });
 
-  test.each([[''], [null], [0]])('a posted method of %p is a 400, not the email default', async (method) => {
+  // The switch is on, so a list that reads as "sms" would otherwise text.
+  test.each([[''], [null], [0], [['sms']], [['both']]])('a posted method of %p is a 400, not the email default', async (method) => {
+    mockTextGate.mockReturnValue(true);
     mockRows.lawn_diagnostics = [withPhone()];
     await withServer(async (base) => {
       const res = await send(base, { method });
       expect(res.status).toBe(400);
       expect(mockSendEmail).not.toHaveBeenCalled();
+      expect(mockSendText).not.toHaveBeenCalled();
       expect(updates.lawn_diagnostics).toBeUndefined();
     });
   });
