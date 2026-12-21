@@ -170,6 +170,24 @@ describe('commitment obsolete guard', () => {
     expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.rawSql.some((r) => String(r.sql).includes('deliveryState')))).toBe(true);
     expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.cols.some((entry) => Array.isArray(entry) && entry[0] === 'declined_at'))).toBe(true);
     expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.cols.some((entry) => entry && entry.property_id === 'prop-1'))).toBe(true);
+    // Recurring-visit check for estimate decline must NOT restrict to scheduled_date >= today (past-dated overdue recurring visits also block).
+    const recurringCall = declinedConn.calls.find((c) => c.table === 'scheduled_services');
+    expect(recurringCall.cols.some((entry) => Array.isArray(entry) && entry[0] === 'scheduled_date')).toBe(false);
+
+    // Even when intake assigned a property_id, full property history (including deactivated) is checked.
+    expect(await evaluateObsoleteCommitment(makeConn({ allProperties: [{ id: 'prop-1' }, { id: 'prop-old-inactive' }] }), {
+      row: {
+        status: 'open',
+        party: 'waves',
+        human_state: null,
+        kind: 'other',
+        description: 'We decided to go with another company.',
+        sms_context: { source_at: '2026-12-09T15:00:00Z', basis: 'request', property_id: 'prop-1' },
+      },
+      customer: { id: 'c-2', active: true, churned_at: null },
+      sourceText: 'We decided to go with another company.',
+      channel: 'email',
+    })).toBeNull();
 
     // Unscoped decline checks ALL properties (including deactivated) so another property's estimate cannot close it.
     const unscopedConn = makeConn({ allProperties: [{ id: 'prop-1' }, { id: 'prop-old-inactive' }] });
@@ -258,6 +276,7 @@ describe('commitment obsolete guard', () => {
       { sourceText: 'We went with another company.', rawSourceText: 'We went with another company.\n--\nPlease refund my invoice.', channel: 'email' },
       { sourceText: 'We went with another company.', rawSourceText: 'We went with another company.\n&#45;&#45;\nPlease refund my invoice.', channel: 'email' },
       { sourceText: 'We went with another company.', rawSourceText: 'We went with another company.\nOn Tue, Dec 8 Waves wrote:\n> Quote\nPlease refund my invoice.', channel: 'email' },
+      { sourceText: 'We went with another company.', rawSourceText: 'We went with another company. On Tue, Dec 8 Waves wrote: Quote\nPlease refund my invoice.', channel: 'email' },
       { sourceText: 'We went with another company.', rawSourceText: 'We went with another company.\n> Quoted line\nPlease refund my invoice.', channel: 'email' },
       { sourceText: 'We went with another company.\n--\nPlease send a new quote.', channel: 'sms' },
       { sourceText: 'We went with another company. STOP texting me.', channel: 'sms' },

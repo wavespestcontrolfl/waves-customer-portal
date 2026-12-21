@@ -36,27 +36,29 @@ const DECLINE_BLOCK_PATTERNS = [
   /(?:^|\n)\s*(?:--+|__+|—+|>|On .+ (?:wrote|escribió):|From:\s|-----Original Message-----|Begin forwarded message|Sent from\b)/im,
   /\?/,
 ];
-const RAW_QUOTE_HEADER_LINE_RE = /^(?:On\s.{0,150}?\s(?:wrote|escribió):|-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}|_{10,}\s*From:|Begin forwarded message)\s*$/i;
-const AMBIGUOUS_SIG_CUT_RE = /^[ \t]*(?:--+|__+|>)[ \t]*$|^[ \t]*>|^[ \t]*Sent from\b/im;
+const STANDALONE_QUOTE_HEADER_RE = /^On\s.{0,150}?\s(?:wrote|escribió):\s*$/i;
 const ENTITY_MAP = { '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ', '&#45;': '-', '&#x2d;': '-', '&#95;': '_' };
 
 function decodeSimpleEntities(text) {
   return String(text || '').replace(/&(?:lt|gt|amp|quot|#39|nbsp|#45|#x2d|#95);/gi, (m) => ENTITY_MAP[m.toLowerCase()] || m);
 }
 
-function hasAmbiguousRawTail(rawSourceText) {
+// Fail closed unless rawSourceText either matches sourceText verbatim (nothing
+// stripped) OR splits cleanly at a standalone "On ... wrote:" line with every
+// preceding line equal to sourceText and every trailing non-empty line `>`-quoted.
+function hasAmbiguousRawTail(sourceText, rawSourceText) {
   if (!rawSourceText) return false;
-  const lines = decodeSimpleEntities(rawSourceText).replace(/\r\n/g, '\n').split('\n');
-  const qIdx = lines.findIndex((line) => RAW_QUOTE_HEADER_LINE_RE.test(line.trim()));
-  const preLines = qIdx >= 0 ? lines.slice(0, qIdx) : lines;
-  if (AMBIGUOUS_SIG_CUT_RE.test(preLines.join('\n'))) return true;
-  if (qIdx < 0) return false;
-  // After a quote header, every non-empty line must stay `>`-quoted so
-  // bottom-posted sender requests cannot hide behind quote stripping.
+  const cleanSource = String(sourceText || '').trim();
+  const decoded = decodeSimpleEntities(rawSourceText).replace(/\r\n/g, '\n').trim();
+  if (decoded === cleanSource) return false;
+  const lines = decoded.split('\n');
+  const qIdx = lines.findIndex((line) => STANDALONE_QUOTE_HEADER_RE.test(line.trim()));
+  if (qIdx < 0) return true;
+  if (lines.slice(0, qIdx).join('\n').trim() !== cleanSource) return true;
   return lines.slice(qIdx + 1).some((line) => line.trim() && !/^[ \t]*>/.test(line));
 }
 
-function hasTruncatedTail(fullText, rawSourceText) {
+function hasTruncatedTail(fullText, sourceText, rawSourceText) {
   const norm = fullText
     .replace(/[\u2018\u2019\u2032]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
@@ -66,7 +68,7 @@ function hasTruncatedTail(fullText, rawSourceText) {
     .replace(/\s+/g, ' ')
     .trim();
   if (extractSenderProse(fullText) !== norm) return true;
-  return hasAmbiguousRawTail(rawSourceText);
+  return hasAmbiguousRawTail(sourceText, rawSourceText);
 }
 
 function sourceDateOf(row) {
@@ -90,7 +92,7 @@ function matchesWholeReplyEstimateDecline(row, opts = {}) {
   if (!isInboundRequestRow(row, direction) || !DECLINE_ELIGIBLE_KINDS.has(row.kind)) return false;
   const fullText = combinedSourceText({ sourceText, ownSubject });
   if (!fullText || fullText.length > 240 || DECLINE_BLOCK_PATTERNS.some((re) => re.test(fullText))) return false;
-  if (hasTruncatedTail(fullText, rawSourceText)) return false;
+  if (hasTruncatedTail(fullText, sourceText, rawSourceText)) return false;
   const verdict = classifyEstimateReplyDecline({
     channel: channel === 'sms' ? 'sms' : 'email',
     bodyText: fullText,
@@ -98,19 +100,22 @@ function matchesWholeReplyEstimateDecline(row, opts = {}) {
     authOk: true,
   });
   if (!verdict?.disposition) return false;
-  // Competitor switch ("went with another company") is explicit on its own;
-  // generic declines ("please close it", "not interested") require naming an
-  // estimate/quote/proposal so unrelated requests are never dismissed.
   return verdict.disposition === 'declined_competitor' || EXPLICIT_ESTIMATE_WORD_RE.test(fullText);
 }
 
 async function hasUpcomingVisits(conn, customerId, today, { recurringOnly = false } = {}) {
   const row = await conn('scheduled_services')
     .where({ customer_id: customerId })
-    .where((q) => q
-      .where((u) => u.where('scheduled_date', '>=', today)
-        .where((sq) => sq.whereNull('status').orWhereNotIn('status', TERMINAL_VISIT_STATUSES)))
-      .orWhere({ status: 'rescheduled' }))
+    .where((q) => {
+      if (recurringOnly) {
+        // Any non-terminal recurring visit (including past-dated overdue ones) blocks estimate dismissal.
+        q.whereNull('status').orWhereNotIn('status', TERMINAL_VISIT_STATUSES);
+      } else {
+        q.where((u) => u.where('scheduled_date', '>=', today)
+          .where((sq) => sq.whereNull('status').orWhereNotIn('status', TERMINAL_VISIT_STATUSES)))
+          .orWhere({ status: 'rescheduled' });
+      }
+    })
     .modify((q) => {
       if (recurringOnly) q.where((rq) => rq.where({ is_recurring: true }).orWhereNotNull('recurring_parent_id'));
     })
@@ -124,20 +129,21 @@ function hasPostCommitmentChurn(customer, sourceDate) {
   return validDateOnly(churnDay) && churnDay > etDateString(sourceDate);
 }
 
-// Resolve an unambiguous property scope across ALL customer_properties (active
-// and deactivated) so an unscoped decline can never match an estimate belonging
-// to a different or previously deactivated property.
+// Always check ALL customer_properties (active and deactivated) before trusting
+// any intake or adopted property_id so a multi-property customer can never have
+// an ambiguous competitor reply closed against another property's estimate.
 async function resolveUnambiguousPropertyScope(conn, customerId, row) {
   const ctx = row?.sms_context || {};
-  if (ctx.property_ambiguous === true) return { ambiguous: true };
-  if (ctx.property_id && !ctx.property_adopted) return { ambiguous: false, propertyId: ctx.property_id, strict: true };
-  if (Number(ctx.properties_at_intake) > 1) return { ambiguous: true };
+  if (ctx.property_ambiguous === true || Number(ctx.properties_at_intake) > 1) return { ambiguous: true };
   const props = await conn('customer_properties')
     .where({ customer_id: customerId })
     .limit(2)
     .select('id');
   if (!Array.isArray(props) || props.length > 1) return { ambiguous: true };
-  return { ambiguous: false, propertyId: props[0]?.id || null, strict: false };
+  if (ctx.property_id && props.length === 1 && String(ctx.property_id) !== String(props[0].id)) {
+    return { ambiguous: true };
+  }
+  return { ambiguous: false, propertyId: ctx.property_id || props[0]?.id || null };
 }
 
 async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate, row) {
