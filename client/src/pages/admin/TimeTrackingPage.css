@@ -6,25 +6,12 @@ html.admin-app {
   --staff-card: #ffffff;
   --staff-subtle: #edf5fb;
   --staff-border: #d7e4ef;
-  --staff-input: #ffffff;
-  --staff-input-border: #bfd2e2;
   --staff-accent: #065a8c;
-  --staff-on-solid: #ffffff;
   --staff-text: #1b2c5b;
   --staff-heading: #1b2c5b;
   --staff-muted: #475569;
   --staff-green: #047857;
   --staff-green-bg: #ecfdf5;
-  --staff-amber: #b45309;
-  --staff-amber-bg: #fffbeb;
-  --staff-amber-ink: #92400e;
-  --staff-red: #c8312f;
-  --staff-red-bg: #fef2f2;
-  --staff-zinc-strong: #475569;
-  --staff-zinc-mid: #64748b;
-  --staff-doc-icon-bg: #e3f5fd;
-  --staff-doc-icon-border: #b8e3fa;
-  --staff-doc-icon-fg: #065a8c;
 }
 
 @media not print {
@@ -33,25 +20,12 @@ html.admin-app {
     --staff-card: #181b1f;
     --staff-subtle: #22262c;
     --staff-border: #2c313a;
-    --staff-input: #14171a;
-    --staff-input-border: #3d4450;
     --staff-accent: #7dd3fc;
-    --staff-on-solid: #111315;
     --staff-text: #f4f5f6;
     --staff-heading: #e2ecf8;
     --staff-muted: #b4bac4;
     --staff-green: #34d399;
     --staff-green-bg: rgba(16, 185, 129, 0.16);
-    --staff-amber: #fbbf24;
-    --staff-amber-bg: rgba(245, 158, 11, 0.16);
-    --staff-amber-ink: #fde68a;
-    --staff-red: #f87171;
-    --staff-red-bg: rgba(248, 113, 113, 0.14);
-    --staff-zinc-strong: #b4bac4;
-    --staff-zinc-mid: #9aa2af;
-    --staff-doc-icon-bg: rgba(56, 189, 248, 0.18);
-    --staff-doc-icon-border: rgba(125, 211, 252, 0.35);
-    --staff-doc-icon-fg: #7dd3fc;
   }
 }
 
@@ -59,55 +33,8 @@ html.admin-app {
   color: var(--staff-text, #27272a);
 }
 
-/* Legacy inline-styled Staff tabs (Time, Roster, Legacy Docs).
-   Scoped strictly to .staff-legacy so modern Tailwind components/ui tabs
-   (Payroll, Controlled Documents, Protocol Audit, Scoreboard, Pay Stubs)
-   are never overridden by !important element rules. A part already drawn with
-   components/ui inside a UiSurface keeps its own look inside a legacy tab, so a
-   tab can move to the new look one part at a time; :where() keeps each rule's
-   specificity as it was. */
-.staff-legacy button:where(:not(.staff-legacy .ui-surface *)) {
-  min-height: 44px;
-  border-radius: 10px;
-  font-size: 14px !important;
-  line-height: 1.3;
-}
-
-.staff-legacy input:not([type="checkbox"]):not([type="radio"]):where(:not(.staff-legacy .ui-surface *)),
-.staff-legacy select:where(:not(.staff-legacy .ui-surface *)),
-.staff-legacy textarea:where(:not(.staff-legacy .ui-surface *)) {
-  min-height: 44px;
-  border-radius: 10px;
-  font-size: 16px !important;
-}
-
-@media (max-width: 1100px) {
-  .staff-document-pair > button {
-    flex: 1 1 0;
-  }
-}
-
-.staff-legacy table:where(:not(.staff-legacy .ui-surface *)) {
-  font-size: 14px !important;
-}
-
-.staff-legacy th:where(:not(.staff-legacy .ui-surface *)),
-.staff-legacy td:where(:not(.staff-legacy .ui-surface *)) {
-  font-size: 14px !important;
-  line-height: 1.45;
-}
-
-.staff-legacy label:where(:not(.staff-legacy .ui-surface *)) {
-  font-size: 14px !important;
-  line-height: 1.55;
-}
-
 @media (max-width: 639px) {
   .staff-foundation {
     max-width: 100%;
-  }
-
-  .staff-legacy table:where(:not(.staff-legacy .ui-surface *)) {
-    width: 100%;
   }
 }
