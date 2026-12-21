@@ -25,6 +25,8 @@ describe('Wave 2 admin alert guards', () => {
       expect(redact('123 VIA ROMA, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
       expect(redact('123 VIA ROMA APT 4B, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
       expect(redact('915 Pelican Pointe Apt 4B, Bradenton, FL 34212')).toBe('[address], Bradenton, FL 34212');
+      expect(redact('123 Example Loop Apt #4B, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
+      expect(redact('123 Oak Ridge West Blvd Unit 4B, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
       expect(redact('620 Cypress Trace #12, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
     });
 
@@ -40,12 +42,14 @@ describe('Wave 2 admin alert guards', () => {
       expect(redactStructured('123 Example Loop, Apt 4B')).toBe('[address]');
       expect(redactStructured('123 Example Loop, Unit B, FL')).toBe('[address]');
       expect(redactStructured('123 Example Loop, Rear Gate')).toBe('[address]');
+      expect(redactStructured('123 Sample Ct, gate code is mango')).toBe('[address]');
       expect(redactStructured('123 Example Path')).toBe('[address]');
     });
 
     test('leaves ordinary prose, area measurements, clock times, lowercase via phrases, and post-street instructions untouched', () => {
       expect(redact('Lawn is 1000 sq ft and sent 2 via email')).toBe('Lawn is 1000 sq ft and sent 2 via email');
       expect(redact('Monday at 8:00 AM at 421 Spring Loop')).toBe('Monday at 8:00 AM at [address]');
+      expect(redact('2 dogs please do not spray at 123 Example Loop')).toBe('2 dogs please do not spray at [address]');
       expect(redact('421 Spring Ave fleas in yard')).toBe('[address] fleas in yard');
       expect(redact('421 Spring Ave flooding near gate')).toBe('[address] flooding near gate');
       expect(redact('421 Spring Ave, FL 34240')).toBe('[address], FL 34240');

@@ -351,7 +351,13 @@ async function dispatchSingleTierBell({ customer, drift, canQuickSync }, { trx }
 async function runTierBellDispatchLoop({ database, now, dryRun }) {
   const { emittedToday, remaining, alreadyOpen, candidates, closed } = await loadTierBellState(database, now, { dryRun });
   if (remaining <= 0) {
-    return { raised: 0, ...(closed ? { closed } : {}), ...(dryRun ? { wouldRaise: 0, dryRun: true } : {}), capReached: true, emittedToday };
+    return {
+      raised: 0,
+      ...(closed ? { [dryRun ? 'wouldClose' : 'closed']: closed } : {}),
+      ...(dryRun ? { wouldRaise: 0, dryRun: true } : {}),
+      capReached: true,
+      emittedToday,
+    };
   }
 
   let raised = 0;

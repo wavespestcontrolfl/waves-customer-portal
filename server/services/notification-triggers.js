@@ -51,10 +51,16 @@ const URL_ENCODED_PHONE_RE = /%2B(\d{7,15})(?![A-Za-z0-9])/gi;
 // hour followed by AM/PM ("8 AM at ..."): those numbers start no address.
 // Includes common Florida subdivision suffixes (Loop, Trace, Pointe, Landing, Crossing, Bend, Cove, Plaza, Ridge, Causeway, Highway, Alley, Grove, Manor)
 // plus Spanish/Florida prefix streets (Avenida, Calle, Camino, Paseo, and capitalized Via).
-// Unit tails require a real boundary plus a numeric or single-letter unit token
-// (and omit "Fl" so "FL 34240", "fleas", and "flooding" are never stripped).
-const UNIT_TAIL_PART = '(?:(?:,\\s*|\\s+)(?:(?:(?:Apt|APT|apt|Apartment|APARTMENT|apartment|Unit|UNIT|unit|Suite|SUITE|suite|Ste|STE|ste|Bldg|BLDG|bldg|Building|BUILDING|building|Space|SPACE|space|Spc|SPC|spc|Lot|LOT|lot|Floor|FLOOR|floor)(?:\\.|\\s+)|#)\\s*(?:[A-Za-z]?\\d+[A-Za-z0-9-]*|[A-Za-z]\\b)))*';
-const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+[A-Za-z0-9 .'-]+?\\s(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr)\\b${UNIT_TAIL_PART}`, 'gi');
+// Unit tails require a real boundary, optional "#" after unit designators
+// ("Apt #4B", "Unit 2", "#12"), plus a numeric or single-letter unit token
+// (omitting "Fl" so "FL 34240", "fleas", and "flooding" are never stripped).
+const UNIT_TAIL_PART = '(?:(?:,\\s*|\\s+)(?:(?:(?:Apt|APT|apt|Apartment|APARTMENT|apartment|Unit|UNIT|unit|Suite|SUITE|suite|Ste|STE|ste|Bldg|BLDG|bldg|Building|BUILDING|building|Space|SPACE|space|Spc|SPC|spc|Lot|LOT|lot|Floor|FLOOR|floor)(?:\\.|\\s+)(?:#\\s*)?|#\\s*)(?:[A-Za-z]?\\d+[A-Za-z0-9-]*|[A-Za-z]\\b)))*';
+// Street names are bounded to 1-5 non-comma tokens (greedy within that bound)
+// so compound street names ("123 Oak Ridge West Blvd Unit 4B") match completely
+// while prose before an address ("2 dogs please do not spray at 123 Example Loop")
+// cannot bridge into the street match.
+const STREET_SUFFIXES = 'Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr';
+const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?!\\d{1,6}\\s)(?:[A-Za-z0-9'.-]+(?:\\s+(?!\\d{1,6}\\s+[A-Za-z])[A-Za-z0-9'.-]+){0,4})\\s(?:${STREET_SUFFIXES})\\b(?:\\s+(?:N|S|E|W|NE|NW|SE|SW)\\b)?${UNIT_TAIL_PART}`, 'gi');
 // Prefix streets take one name token (plus optional Spanish connector) so
 // trailing customer instructions ("123 Via Roma Cancel Visit, thanks" /
 // "123 Via Roma Do Not Spray") always survive intact. Unambiguous Spanish
@@ -63,7 +69,10 @@ const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.
 const SPANISH_PREFIX_STREET_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Avenida|Calle|Camino|Paseo)\\s+(?:(?:de|del|la|las|los)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'gi');
 const VIA_PREFIX_STREET_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Via|VIA)\\s+(?:(?:de|del|la|las|los|DE|DEL|LA|LAS|LOS)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'g');
 const UNIT_SHAPED_CITY_RE = /^(?:apt|apartment|unit|suite|ste|bldg|building|space|spc|lot|fl|floor|rm|room)\b/i;
-const EXPLICIT_STATE_RE = /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|Florida)\b/i;
+// Explicit state check applies ONLY to the trailing locality segment after a
+// comma (case-sensitive 2-letter US code or Florida) so street suffixes like
+// "123 Sample Ct, gate code is mango" are never mistaken for Connecticut.
+const TRAILING_STATE_TAIL_RE = /,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|Florida)\b(?:\s+\d{5}(?:-\d{4})?)?\s*$/;
 const SENSITIVE_TEXT_KEY_RE = /(message|body|note|reason|summary|text|description|title)/i;
 
 function maskPhone(value) {
@@ -130,7 +139,7 @@ function redactStructuredAddress(value, fallback = null) {
   if (!trimmed) return fallback;
   const parsed = require('../utils/address-normalizer').normalizeLeadAddress({ address: trimmed });
   const zip = cleanRedactedZip(parsed?.zip);
-  if (!zip && !EXPLICIT_STATE_RE.test(trimmed)) return '[address]';
+  if (!zip && !TRAILING_STATE_TAIL_RE.test(trimmed)) return '[address]';
   return formatRedactedLocality(parsed, '[address]');
 }
 
