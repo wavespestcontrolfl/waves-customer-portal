@@ -334,14 +334,14 @@ describe("CallLogTabV2 call history load failure", () => {
     vi.unstubAllGlobals();
   });
 
-  it("shows an error with Retry instead of 'No calls found.', then lists calls on Retry", async () => {
+  it("shows an error with Try again instead of 'No calls found.', then lists calls on Try again", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
     expect(await screen.findByText("Call history could not load.")).toBeInTheDocument();
     expect(screen.queryByText("No calls found.")).not.toBeInTheDocument();
 
     callsUp = true;
     const before = callsRequests;
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Create Lead" })).toBeInTheDocument();
     expect(callsRequests).toBeGreaterThan(before);
     expect(screen.queryByText("Call history could not load.")).not.toBeInTheDocument();
