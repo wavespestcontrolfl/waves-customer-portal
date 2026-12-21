@@ -93,6 +93,15 @@ describe("AgentModelsTab", () => {
     expect(screen.getByText("No lanes match this filter.")).toBeInTheDocument();
   });
 
+  it("a Change model link from Overview (?lane=) opens that lane's picker once", async () => {
+    const laneId = makeData().lanes.find((l) => l.name === "SMS intent").id;
+    renderTab(`/admin/agents?tab=models&lane=${laneId}`);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("SMS intent")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Cancel|Close/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("picking a model for a lane drafts the shared setting and the review dialog shows the env line", async () => {
     renderTab();
     const card = (await screen.findByText("SMS intent")).closest(".p-4");

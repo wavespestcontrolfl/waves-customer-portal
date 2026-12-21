@@ -9,7 +9,7 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, Clock, FilePlus2, Network, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Clock, FilePlus2, Trash2 } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
@@ -51,6 +51,7 @@ import LeadFollowUpPanel from "../../components/admin/LeadFollowUpPanel";
 import ActionSlider from "../../components/admin/ActionSlider";
 import SectionChips from "../../components/admin/SectionChips";
 import { appointmentStartTimes, leadAppointmentDraft, withAppointmentService } from "../../lib/leadAppointmentDraft";
+import { formatPhone } from "../../lib/formatPhone";
 import { leadServiceAddress } from "../../utils/format-address";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -123,7 +124,6 @@ function LeadDraftActionStrip({ lead, openEstimateSend, navigate, onSent }) {
         <Button
           type="button"
           size="sm"
-          variant="secondary"
           onClick={() => navigate(`/admin/pipeline?tab=new&editEstimateId=${encodeURIComponent(lead.estimate_id)}`)}
         >
           Review
@@ -318,17 +318,7 @@ function LeadOwedPromises({ leadId }) {
     <div data-testid="lead-owed" className="mt-[12px]">
       <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">Owed on this lead</h4>
       {error && (
-        <div role="alert" className="text-alert-fg text-ui-body mb-[8px]">
-          {error}{" "}
-          <Button
-            type="button"
-            onClick={load}
-            variant="secondary"
-            className="min-h-[32px]"
-          >
-            Retry
-          </Button>
-        </div>
+        <ActionFeedback error onRetry={load} className="mb-2">{error}</ActionFeedback>
       )}
       {rows.slice(0, LEAD_OWED_LIMIT).map((row) => (
         <Card
@@ -353,26 +343,10 @@ function LeadOwedPromises({ leadId }) {
             {et(row.call_started_at)} ET
           </div>
           {enabled && (
-            <>
-              <Button
-                type="button"
-                disabled={busyId === row.id}
-                onClick={() => act(row, "fulfill")}
-                variant="secondary"
-                className="mr-[8px] min-h-[32px]"
-              >
-                Mark done
-              </Button>
-              <Button
-                type="button"
-                disabled={busyId === row.id}
-                onClick={() => act(row, "dismiss")}
-                variant="secondary"
-                className="min-h-[32px]"
-              >
-                Dismiss
-              </Button>
-            </>
+            <div className="grid grid-cols-2 gap-2 md:flex">
+              <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Mark done</Button>
+              <Button variant="ghost" disabled={busyId === row.id} onClick={() => act(row, "dismiss")}>Dismiss</Button>
+            </div>
           )}
         </Card>
       ))}
@@ -523,8 +497,8 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
     <Button
       onClick={(event) => { event.stopPropagation(); onExpand(lead); }}
       aria-expanded={expanded}
-      variant={phone ? "ghost" : "secondary"}
-      className="min-h-11 text-left"
+      variant="ghost"
+      className="lead-name min-h-11 text-left"
     >
       {[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "Unknown"}
     </Button>
@@ -696,9 +670,9 @@ const STATUS_DOT_CLASS = {
   estimate_sent: "bg-zinc-700",
   estimate_viewed: "bg-zinc-600",
   won: "bg-zinc-900",
-  lost: "bg-alert-fg",
+  lost: "bg-[var(--waves-ring-alert)]",
   unresponsive: "bg-zinc-400",
-  disqualified: "bg-alert-fg",
+  disqualified: "bg-[var(--waves-ring-alert)]",
   duplicate: "bg-zinc-400",
   handled: "bg-zinc-400",
 };
@@ -805,7 +779,7 @@ function AgingBadge({ lead }) {
 function MetricCard({ label, value, sub, alert = false, valueClassName }) {
   return (
     <Card
-      className={`flex-[1_1_180px] min-w-[160px] p-5 ${alert ? "border-alert-fg" : ""}`}
+      className={`min-w-0 p-4 md:min-w-[160px] md:flex-[1_1_180px] md:p-5 ${alert ? "border-alert-fg" : ""}`}
     >
       {" "}
       <div className="text-ui-body text-ink-secondary mb-[4px]">
@@ -840,85 +814,11 @@ function PipelineStatusCard({ label, value }) {
     </Card>
   );
 }
-const leadTools = [
-  { key: "sources", label: "Sources", icon: Network },
-  { key: "analytics", label: "Analytics", icon: BarChart3 },
+const SOURCE_COLUMNS = [
+  "Source", "Type", "Channel", "Monthly cost", "Leads this month", "Conversions", "Conversion rate", "Cost per lead",
+  "Cost per customer", "ROI",
 ];
-
-function PhoneLeadTools({ active, onChange }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef(null);
-  const trigger = useRef(null);
-  const selected = leadTools.find((item) => item.key === active);
-  function close() {
-    setOpen(false);
-    trigger.current?.focus({ preventScroll: true });
-  }
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event) => {
-      if (!root.current?.contains(event.target)) setOpen(false);
-    };
-    const escape = (event) => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
-  return (
-    <div className="relative min-w-0" ref={root}>
-      <Button
-        ref={trigger}
-        variant="secondary"
-        aria-current={selected ? "page" : undefined}
-        aria-expanded={open}
-        aria-label={selected ? `Tools, ${selected.label}` : "Tools"}
-        onClick={() => setOpen(!open)}
-      >
-        {selected?.label || "Tools"} <ChevronDown size={16} aria-hidden />
-      </Button>
-      {open && (
-        <div className="absolute right-0 top-full z-20 mt-1 grid w-44 rounded-xl border border-[var(--border-default)] bg-[var(--surface-primary)] p-1 shadow-lg">
-          {leadTools.map(({ key, label, icon: Icon }) => (
-            <Button key={key} variant="secondary" aria-current={active === key ? "page" : undefined} className="min-h-11 justify-start gap-2 border-0"
-              onClick={() => { close(); onChange(key); }}>
-              <Icon size={18} aria-hidden /> {label}
-            </Button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function LeadsWorkspaceNav({ active, onChange, phone }) {
-  const sections = [
-    { key: "pipeline", label: "Work queue" },
-    { key: "followup", label: "Follow-Up" },
-  ];
-  if (!phone) sections.push(...leadTools);
-  return (
-    <nav aria-label="Lead tools" className="flex [justify-content:safe_center] gap-[16px] mb-[12px] overflow-x-auto [&>button]:shrink-0">
-      {sections.map(({ key, label }) => (
-        <Button
-          key={key}
-          onClick={() => onChange(key)}
-          aria-current={active === key ? "page" : undefined}
-          variant="secondary"
-        >
-          {label}
-        </Button>
-      ))}
-      {phone && <PhoneLeadTools active={active} onChange={onChange} />}
-    </nav>
-  );
-}
+const PHONE_ROI_COLUMNS = ["Number", "Source", "Cost", "Leads", "Conversions", "Revenue", "ROI"];
 const SOURCE_READ_COPY = {
   roi: {
     loading: "Loading source ROI…",
@@ -1318,6 +1218,14 @@ const LEAD_TABLE_COLUMNS = [
 ];
 const ALL_LEAD_TABLE_COLUMNS = LEAD_TABLE_COLUMNS.map((column) => column.id);
 
+// Follow-Up, Sources and Analytics sit beside Leads in the page's one tab row. The address holds the choice, so Back,
+// refresh and a link all land on it.
+export const LEADS_PARTS = ["followup", "sources", "analytics"];
+export function leadsPartFromParams(params) {
+  if (params.get("followup") === "1") return "followup";
+  return LEADS_PARTS.find((part) => part === params.get("leadsTab")) || "";
+}
+
 // A link to one lead, a search or a source report looks at every stage unless it names one; the plain list shows open leads.
 function leadStatusFromParams(params, drill) {
   const status = params.get("leadStatus");
@@ -1383,18 +1291,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const compactQueue = useIsMobile(1280);
   const phone = useIsMobile();
   const queueLayout = phone ? "phone" : compactQueue ? "compact" : "full";
-  const followupRequested = searchParams.get("leadsTab") === "followup" || searchParams.get("followup") === "1";
-  const [tab, setTab] = useState(followupRequested ? "followup" : "pipeline");
-  useEffect(() => {
-    if (!followupRequested) return;
-    setTab("followup");
-    const next = new URLSearchParams(searchParams);
-    next.delete("leadsTab");
-    next.delete("followup");
-    next.delete("lead");
-    next.delete("leadId");
-    setSearchParams(next, { replace: true });
-  }, [followupRequested, searchParams, setSearchParams]);
+  const tab = leadsPartFromParams(searchParams) || "pipeline";
   const openMessages = useCustomerSms();
   const openEstimateSend = useEstimateSend();
   // appendDraft: unlike initialDraft (only seeds an EMPTY draft — an
@@ -1876,7 +1773,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     );
   }, [legacyLinkedLeadId, setSearchParams]);
   useEffect(() => {
-    if (!linkedLeadId || followupRequested) {
+    if (!linkedLeadId || tab !== "pipeline") {
       if (!linkedLeadId) openedLinkedLeadRef.current = null;
       return;
     }
@@ -1885,7 +1782,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     // snap the operator back to List or refetch the same activity timeline.
     if (openedLinkedLeadRef.current === linkedLeadId) return;
     openedLinkedLeadRef.current = linkedLeadId;
-    setTab("pipeline");
     if (!legacyLinkedLeadId) {
       setPipelineView("table");
     }
@@ -1896,7 +1792,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   }, [
     linkedLeadId,
     legacyLinkedLeadId,
-    followupRequested,
+    tab,
     setActiveLead,
     loadLeadActivities,
     setPipelineView,
@@ -1921,7 +1817,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     sourceDeepLinkDone.current = true;
     const sp = new URLSearchParams(window.location.search);
     if (!sp.get("source_name")) return;
-    setTab("pipeline");
     setPipelineView("table");
     // Keep the scoped filters in the URL so Back and refresh preserve the
     // exact reporting cohort. Ordinary filter changes normalize legacy keys.
@@ -2286,7 +2181,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                 <Button
                                   onClick={() => expandLead(lead)}
                                   aria-expanded={isExpanded}
-                                  variant="secondary"
                                   className="whitespace-nowrap"
                                 >
                                   Open
@@ -2436,7 +2330,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                               : ""}
                                           </span>
                                           <Button
-                                            variant="secondary"
                                             onClick={() => {
                                               // Ordinary row expansion is local state. Keep
                                               // its exact record in history before leaving.
@@ -2556,7 +2449,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                             : "--"}
                                         </span>{" "}
                                         <Button
-                                          variant="secondary"
                                           onClick={() => {
                                             setFormData({
                                               leadId: lead.id,
@@ -3283,9 +3175,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       : "flex-[0_0_260px] min-w-[240px] bg-zinc-50 border-hairline border-zinc-200 rounded-md p-[10px]"
                   }
                 >
-                  {" "}
                   <div className="flex items-center gap-[8px] mb-[10px]">
-                    {" "}
                     {/* lost/disqualified are a genuine alert (real red)
                         in main's STATUS_COLORS, not a zinc weight —
                         statusDotClass keeps that distinct from the other
@@ -3294,7 +3184,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       className={`w-2.5 h-2.5 rounded-full inline-block ${statusDotClass(stage)}`}
                     />{" "}
                     <span className="text-zinc-900 text-ui-body font-medium flex-[1]">
-                      {stage.replace(/_/g, " ")}
+                      {stageLabel(stage)}
                     </span>{" "}
                     <span className="text-ink-secondary text-ui-body">
                       {stageLeads.length}
@@ -3308,6 +3198,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                         role="button"
                         tabIndex={0}
                         onKeyDown={(event) => {
+                          if (event.target !== event.currentTarget) return;
                           if (event.key === "Enter" || event.key === " ") {
                             event.preventDefault();
                             setPipelineView("table");
@@ -3480,25 +3371,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     return (
       <>
         {" "}
-        <div className="flex justify-between items-center mb-[16px]">
-          {" "}
-          <h2 className="m-0 text-zinc-900 text-ui-body font-medium">
-            Lead Sources ({sources.length})
-          </h2>{" "}
-          <div className="flex gap-[8px]">
-            <MobileCreateAction
-              onClick={() => {
-                setFormData({
-                  source_type: "phone_tracking",
-                  cost_type: "per_month",
-                });
-                setShowModal("newSource");
-              }}
-            >
-              + Add Source
-            </MobileCreateAction>{" "}
-          </div>{" "}
-        </div>{" "}
+        <div className="mb-4 grid gap-3 md:flex md:items-center md:justify-between">
+          <h2 className="m-0 text-16 font-medium text-zinc-900">Lead sources ({sources.length})</h2>
+          <MobileCreateAction onClick={() => {
+            setFormData({ source_type: "phone_tracking", cost_type: "per_month" });
+            setShowModal("newSource");
+          }}>
+            Add source
+          </MobileCreateAction>
+        </div>
         <SourceReadFeedback
           enabled={feedbackEnabled}
           read={sourceRoiRead}
@@ -3516,21 +3397,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         />
         <Card className="p-[0px] overflow-auto">
           {" "}
-          <Table className="w-full min-w-[900px]">
+          <Table className="lead-stack-table w-full md:min-w-[900px]">
             <THead>
               <TR>
-                {[
-                  "Source",
-                  "Type",
-                  "Channel",
-                  "Monthly Cost",
-                  "Leads (Mo)",
-                  "Conversions",
-                  "Conv %",
-                  "Cost/Lead",
-                  "Cost/Acq",
-                  "ROI %",
-                ].map((h) => (
+                {SOURCE_COLUMNS.map((h) => (
                   <TH
                     key={h}
                     className="text-left text-ink-secondary whitespace-nowrap"
@@ -3579,27 +3449,27 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       className={`cursor-pointer ${isExp ? "bg-zinc-50" : ""} ${src.is_active ? "" : "opacity-50"}`}
                     >
                       <TD>
-                        {" "}
-                        <div className="text-zinc-900 text-ui-body font-medium">
+                        <Button
+                          variant="ghost"
+                          aria-expanded={isExp}
+                          className="min-h-11 !justify-start !px-0 text-left"
+                          onClick={(event) => { event.stopPropagation(); expandSource(src); }}
+                        >
                           {src.name}
-                        </div>
+                        </Button>
                         {src.domain && (
                           <div className="text-ink-secondary text-ui-body">
                             {src.domain}
                           </div>
                         )}
                       </TD>
-                      <TD>
-                        <LeadBadge
-                          label={src.source_type?.replace(/_/g, " ")}
-                          tone={"strong"}
-                        />
-                      </TD>
-                      <TD className="text-zinc-900">{src.channel || "--"}</TD>
-                      <TD className="text-zinc-900">{fmtMoney(mc)}</TD>
-                      <TD className="text-zinc-900">{monthLeads}</TD>
-                      <TD className="text-zinc-700">{monthConv}</TD>
+                      <TD data-label="Type" className="text-zinc-900">{src.source_type ? stageLabel(src.source_type) : "--"}</TD>
+                      <TD data-label="Channel" className="text-zinc-900">{src.channel || "--"}</TD>
+                      <TD data-label="Monthly cost" className="text-zinc-900">{fmtMoney(mc)}</TD>
+                      <TD data-label="Leads this month" className="text-zinc-900">{monthLeads}</TD>
+                      <TD data-label="Conversions" className="text-zinc-700">{monthConv}</TD>
                       <TD
+                        data-label="Conversion rate"
                         className={
                           convRate > 20
                             ? "text-zinc-700"
@@ -3610,13 +3480,13 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       >
                         {fmtPct(convRate)}
                       </TD>
-                      <TD className="text-zinc-900">
+                      <TD data-label="Cost per lead" className="text-zinc-900">
                         {cpl > 0 ? fmtMoney(cpl) : "--"}
                       </TD>
-                      <TD className="text-zinc-900">
+                      <TD data-label="Cost per customer" className="text-zinc-900">
                         {cpa > 0 ? fmtMoney(cpa) : "--"}
                       </TD>
-                      <TD className={`font-medium ${hasRoiSignal ? roiColorClass(roi) : "text-ink-secondary"}`}>
+                      <TD data-label="ROI" className={`font-medium ${hasRoiSignal ? roiColorClass(roi) : "text-ink-secondary"}`}>
                         {hasRoiSignal ? fmtPct(roi) : "--"}
                       </TD>
                     </TR>
@@ -3678,7 +3548,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                               </div>{" "}
                             </div>{" "}
                             <Button
-                              variant="secondary"
+                              className="w-full md:w-auto"
                               onClick={() => {
                                 setFormData({
                                   sourceId: src.id,
@@ -3687,7 +3557,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                 setShowModal("logCost");
                               }}
                             >
-                              Log Cost
+                              Log cost
                             </Button>{" "}
                           </div>{" "}
                         </TD>
@@ -3717,7 +3587,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     const pipelineOrder = [
       {
         stage: "new",
-        label: "New Leads",
+        label: "New leads",
         count: countStages(["new"]),
       },
       {
@@ -3727,7 +3597,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       },
       {
         stage: "estimate_sent",
-        label: "Estimate Sent",
+        label: "Estimate sent",
         count: countStages(["estimate_sent", "estimate_viewed", "negotiating"]),
       },
       {
@@ -3785,15 +3655,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     return (
       <>
         {/* Metric Cards */}
-        <div className="flex gap-[16px] flex-wrap mb-[24px]">
+        <div className="mb-6 grid grid-cols-2 gap-2 md:flex md:flex-wrap md:gap-4">
           {" "}
-          <MetricCard label="New Leads (Month)" value={ov.total || 0} />{" "}
+          <MetricCard label="New leads (month)" value={ov.total || 0} />{" "}
           <MetricCard
-            label="Conversion Rate"
+            label="Conversion rate"
             value={fmtPct(ov.conversionRate)}
           />{" "}
           <MetricCard
-            label="Median Response Time"
+            label="Median response time"
             value={fmtTime(ov.medianResponseTime)}
             sub={
               ov.recentMedianResponseTime != null
@@ -3815,9 +3685,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               />{" "}
             </>
           )}
-          <MetricCard label="Cost per Acquisition" value={fmtMoney(ov.cpa)} />{" "}
+          <MetricCard label="Cost per customer" value={fmtMoney(ov.cpa)} />{" "}
           <MetricCard
-            label="Avg Speed to Lead"
+            label="Average speed to lead"
             value={
               ov.avgSpeedToLead != null ? fmtTime(ov.avgSpeedToLead) : "--"
             }
@@ -3828,7 +3698,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               if (ov.avgSpeedToLead == null) return `None waiting${since}`;
               const quality =
                 ov.avgSpeedToLead < 5
-                  ? "Great!"
+                  ? "Fast"
                   : ov.avgSpeedToLead < 15
                     ? "Good"
                     : "Needs work";
@@ -3848,14 +3718,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           />{" "}
         </div>
         {/* Pipeline status */}
-        <div className="mb-[10px]">
-          <h2 className="m-0 mb-[6px] text-zinc-900 text-ui-body font-medium">
-            Pipeline status
-          </h2>
-          <div className="m-0 text-ink-secondary text-ui-body">
-            Current lead counts by status for the selected month.
-          </div>
-        </div>
+        <h2 className="m-0 mb-2 text-16 font-medium text-zinc-900">Leads this month by stage</h2>
         <div className="flex items-center gap-[8px] mb-[16px] flex-wrap">
           {funnelData.map((f) => (
             <PipelineStatusCard
@@ -4007,7 +3870,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 fontSize="14"
                 textAnchor="middle"
               >
-                Revenue --&gt;
+                Revenue →
               </text>{" "}
               <text
                 x="12"
@@ -4018,7 +3881,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 textAnchor="middle"
                 transform="rotate(-90 12 145)"
               >
-                Cost --&gt;
+                Cost →
               </text>
               {/* Dots */}
               {scatterSources.map((s, i) => {
@@ -4199,18 +4062,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               Phone number ROI
             </h2>{" "}
           </div>{" "}
-          <Table className="w-full min-w-[700px]">
+          <Table className="lead-stack-table w-full md:min-w-[700px]">
             <THead>
               <TR>
-                {[
-                  "Number",
-                  "Source",
-                  "Cost",
-                  "Leads",
-                  "Conversions",
-                  "Revenue",
-                  "ROI %",
-                ].map((h) => (
+                {PHONE_ROI_COLUMNS.map((h) => (
                   <TH key={h} className="text-left text-ink-secondary">
                     {h}
                   </TH>
@@ -4220,22 +4075,18 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             <TBody>
               {phoneROI.map((s, i) => (
                 <TR key={i}>
-                  <TD className="text-zinc-900">
-                    {s.source?.twilio_phone_number}
-                  </TD>
-                  <TD className="text-zinc-900">
-                    {s.source?.name?.slice(0, 30)}
-                  </TD>
-                  <TD className="text-zinc-900">{fmtMoney(s.totalCost)}</TD>
-                  <TD className="text-zinc-900">{s.totalLeads}</TD>
-                  <TD className="text-zinc-700">{s.conversions}</TD>
-                  <TD className="text-zinc-700">{fmtMoney(s.totalRevenue)}</TD>
+                  <TD className="text-zinc-900">{formatPhone(s.source?.twilio_phone_number)}</TD>
+                  <TD data-label="Source" className="text-zinc-900">{s.source?.name?.slice(0, 30)}</TD>
+                  <TD data-label="Cost" className="text-zinc-900">{fmtMoney(s.totalCost)}</TD>
+                  <TD data-label="Leads" className="text-zinc-900">{s.totalLeads}</TD>
+                  <TD data-label="Conversions" className="text-zinc-700">{s.conversions}</TD>
+                  <TD data-label="Revenue" className="text-zinc-700">{fmtMoney(s.totalRevenue)}</TD>
                   {/* Main applied roiColor(s.roi) unconditionally (so a
                       negative ROI showed red) but only displayed the
                       percentage text when roi > 0 (otherwise "--") — the
                       color and the value-guard are independent, not gated
                       on the same condition. */}
-                  <TD className={`font-medium ${roiColorClass(s.roi)}`}>
+                  <TD data-label="ROI" className={`font-medium ${roiColorClass(s.roi)}`}>
                     {s.roi > 0 ? fmtPct(s.roi) : "--"}
                   </TD>
                 </TR>
@@ -4830,24 +4681,19 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           .lead-queue-record select { width: 100%; }
           .lead-queue-table > tbody > tr:not(.lead-queue-record) > td > div { padding: 16px !important; }
         }
+        @media (max-width: 767px) {
+          .lead-stack-table > thead { display: none; }
+          .lead-stack-table, .lead-stack-table > tbody, .lead-stack-table > tbody > tr > td { display: block; }
+          .lead-stack-table > tbody > tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid var(--border-default); }
+          .lead-stack-table > tbody > tr > td { padding: 0 !important; border: 0 !important; }
+          .lead-stack-table > tbody > tr > td:first-child { grid-column: 1 / -1; }
+          .lead-stack-table > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; color: var(--text-secondary); }
+        }
       `}</style>
-      <LeadsWorkspaceNav
-        active={tab}
-        onChange={setTab}
-        phone={phone}
-      />
       {tabLoadError && (
-        <ActionFeedback error className="mb-4">
-          Pipeline data failed to load:{" "}
+        <ActionFeedback error onRetry={retryCurrentTab} className="mb-4">
+          Quotes data failed to load:{" "}
           {tabLoadError.message || String(tabLoadError)}
-          <Button
-            type="button"
-            onClick={retryCurrentTab}
-            variant="secondary"
-            className="ml-2"
-          >
-            Retry
-          </Button>{" "}
         </ActionFeedback>
       )}
       {notice && (
@@ -4863,16 +4709,13 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           navigate={navigate}
           onOpenLead={(leadId) => {
             openedLinkedLeadRef.current = null;
-            setTab("pipeline");
-            setPipelineView("table");
+            // A new step in the history: Back returns to Follow-Up.
             setSearchParams((prev) => {
               const next = new URLSearchParams(prev);
-              next.delete("leadsTab");
-              next.delete("followup");
-              next.delete("leadId");
+              ["leadsTab", "followup", "leadId", "leadView"].forEach((key) => next.delete(key));
               next.set("lead", leadId);
               return next;
-            }, { replace: true });
+            });
           }}
         />
       )}

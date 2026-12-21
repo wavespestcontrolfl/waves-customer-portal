@@ -1372,7 +1372,7 @@ export default function ProjectsPage() {
   return (
     <div className="max-w-[1300px] mx-auto text-ink-primary [--report-bar-top:-24px] max-md:[--report-bar-top:-16px]">
       {showDirectory && <AdminCommandHeader
-        title="State Forms"
+        title="Forms"
         icon={ClipboardList}
       />}
       {showDirectory && <SearchInput density="touch" className="mb-3" value={query} onChange={(e) => setQuery(e.target.value)} />}

@@ -128,7 +128,7 @@ describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
     expect(await screen.findByText("Shadow workspace")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Shadow" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Drafts" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Models" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Models" })).toBeInTheDocument();
     expect(trackAdminPageView).toHaveBeenCalledWith({
       pathname: "/admin/agents",
       search: "?tab=shadow",
@@ -146,7 +146,7 @@ describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
     [{ hygiene: true, typed: true }],
     [{ hygiene: true, typed: true, queue: true }],
     [{ typed: true }],
-  ])("keeps the visible 2-tab header grid valid for probe %j", async (features) => {
+  ])("keeps the visible 3-tab header grid valid for probe %j", async (features) => {
     adminFetch.mockImplementation(async (path) => {
       if (path === "/admin/agents/control/hub") return { ...HUB, features };
       throw new Error(`unexpected fetch ${path}`);
@@ -156,7 +156,7 @@ describe("AgentsHubPage retired AI review tabs (Typed, Hygiene, Queue)", () => {
         <Routes><Route path="/admin/agents" element={<AgentsHubPage />} /></Routes>
       </MemoryRouter>,
     );
-    await waitFor(() => expect(container.querySelector('[class~="xl:grid-cols-2"]')).not.toBeNull());
+    await waitFor(() => expect(container.querySelector('[class~="xl:grid-cols-3"]')).not.toBeNull());
     expect(screen.getByRole("button", { name: "Overview" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Runs" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Drafts" })).toBeNull();

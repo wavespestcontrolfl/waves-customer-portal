@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { ClipboardList } from 'lucide-react';
 import { Badge, Button, SearchInput, cn, useConfirmDialog } from '../ui';
 import { addETDays, etDateString } from '../../lib/timezone';
 import { useBulkSlotConflicts } from './useSlotConflicts';
@@ -71,7 +72,37 @@ function useBulkCancellation({ selected, selectedMetaRef, fetchSeqRef, bulkActio
   return { bulkCancelPlanNotice, confirmCancellation, confirmDialog };
 }
 
-export default function ScheduleListView({ technicians = [], onEdit, onRefresh, refreshKey = 0, lastSave = null }) {
+function ListCustomer({ service, onViewCustomer, onEdit }) {
+  const name = service.customerName || 'Unassigned';
+  const linked = onViewCustomer && service.customerId;
+  const appointment = `Open appointment: ${name}, ${fmtDate(service.scheduledDate)}`;
+  return (
+    <div className="flex items-center gap-2">
+      {linked && (
+        <button
+          type="button"
+          className="min-w-0 text-left font-medium text-[color:var(--waves-ocean)] underline underline-offset-2 [overflow-wrap:anywhere] u-focus-ring"
+          aria-label={`Open Customer 360 for ${name}`}
+          onClick={(event) => { event.stopPropagation(); onViewCustomer(service); }}
+        >
+          {name}
+        </button>
+      )}
+      <button
+        type="button"
+        className={cn('rounded-sm u-focus-ring text-left font-medium', linked && 'shrink-0 p-2 text-[color:var(--waves-ocean)] hover:bg-surface-hover')}
+        aria-label={appointment}
+        title={appointment}
+        onClick={(event) => { event.stopPropagation(); onEdit?.(service); }}
+      >
+        {linked ? <ClipboardList size={18} aria-hidden="true" /> : name}
+      </button>
+      {service.tier && <Badge tone="neutral">{service.tier}</Badge>}
+    </div>
+  );
+}
+
+export default function ScheduleListView({ technicians = [], onEdit, onViewCustomer, onRefresh, refreshKey = 0, lastSave = null }) {
   // The selection checkboxes and the bulk bar post /admin/schedule/bulk-action,
   // which is office-only: a technician gets the plain list.
   const canBulk = getAdminUser()?.role === 'admin';
@@ -592,17 +623,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onRefresh, 
                     </td>
                   )}
                   <td className={cn(tdClass, 'font-medium text-zinc-900')}>
-                    {/* The row click is mouse-only; this button opens the
-                        appointment from the keyboard too. */}
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); onEdit?.(s); }}
-                      aria-label={`Open appointment: ${s.customerName || 'Unassigned'}, ${fmtDate(s.scheduledDate)}`}
-                      className="text-left font-medium text-zinc-900 hover:underline u-focus-ring rounded-sm"
-                    >
-                      {s.customerName || 'Unassigned'}
-                    </button>
-                    {s.tier && <Badge tone="neutral" className="ml-1.5">{s.tier}</Badge>}
+                    <ListCustomer service={s} onViewCustomer={onViewCustomer} onEdit={onEdit} />
                   </td>
                   <td className={tdClass}>{s.serviceType}</td>
                   <td className={cn(tdClass, 'u-nums')}>{fmtDate(s.scheduledDate)}</td>

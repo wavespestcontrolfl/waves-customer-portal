@@ -3,11 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Gavel } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import MobileListFilters from "../../components/admin/MobileListFilters";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, Field, Input, Select, Table, TableColumnPicker, TablePagination, TableSavedViews, TableToolbar, TBody, TD, TH, THead, Textarea, TR, UiSurface,
 } from "../../components/ui";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
+import useIsMobile from "../../hooks/useIsMobile";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { normalizeTableColumns } from "../../lib/adminTableViewStorage";
 import { adminFetch } from "../../lib/adminFetch";
@@ -589,10 +591,22 @@ function MarkEmail({ onMarked }) {
   );
 }
 
+function resetBidFilters(current, clearSearch) {
+  return {
+    ...current,
+    ...(clearSearch ? { search: BID_TABLE_VIEW_DEFAULTS.search } : {}),
+    filter: BID_TABLE_VIEW_DEFAULTS.filter,
+    showEarlier: BID_TABLE_VIEW_DEFAULTS.showEarlier,
+    page: 1,
+    scrollTop: 0,
+  };
+}
+
 function BidDeskControls({
   enhanced, search, onSearchChange, filter, onFilterChange, showEarlier, onEarlierChange,
-  sort, onSortChange, visibleColumns, onColumnsChange, onReset, canReset, loadedCount, savedViewsControl,
+  sort, onSortChange, visibleColumns, onColumnsChange, onReset, onClearFilters, canReset, loadedCount, savedViewsControl,
 }) {
+  const isMobile = useIsMobile();
   if (!enhanced) {
     return (
       <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Filter">
@@ -607,34 +621,59 @@ function BidDeskControls({
       </div>
     );
   }
+  const fieldWidth = (desktop) => (isMobile ? "w-full" : desktop);
+  const filterFields = (
+    <>
+      <Field id="bid-table-status" label="Status" className={fieldWidth("w-36")}>
+        <Select value={filter} onChange={(event) => onFilterChange(event.target.value)}>
+          {FILTERS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+        </Select>
+      </Field>
+      <Field id="bid-table-earlier" label="Earlier mail" className={fieldWidth("w-44")}>
+        <Select value={showEarlier ? "show" : "hide"} onChange={(event) => onEarlierChange(event.target.value === "show")}>
+          <option value="show">Show earlier mail</option>
+          <option value="hide">Hide earlier mail</option>
+        </Select>
+      </Field>
+      <Field id="bid-table-sort" label="Sort" className={fieldWidth("w-48")}>
+        <Select value={sort} onChange={(event) => onSortChange(event.target.value)}>
+          {SORTS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        </Select>
+      </Field>
+    </>
+  );
+  const columnPicker = <TableColumnPicker label="Bid Desk" columns={BID_COLUMNS} visibleColumns={visibleColumns} onChange={onColumnsChange} />;
+  const activeFilterCount = Number(filter !== BID_TABLE_VIEW_DEFAULTS.filter)
+    + Number(showEarlier !== BID_TABLE_VIEW_DEFAULTS.showEarlier);
   return (
     <div className="mb-3 grid gap-2">
-      <TableToolbar
-        label="Bid Desk"
-        search={search}
-        onSearchChange={onSearchChange}
-        onReset={onReset}
-        canReset={canReset}
-      >
-        <Field id="bid-table-status" label="Status" className="w-36">
-          <Select value={filter} onChange={(event) => onFilterChange(event.target.value)}>
-            {FILTERS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-          </Select>
-        </Field>
-        <Field id="bid-table-earlier" label="Earlier mail" className="w-44">
-          <Select value={showEarlier ? "show" : "hide"} onChange={(event) => onEarlierChange(event.target.value === "show")}>
-            <option value="show">Show earlier mail</option>
-            <option value="hide">Hide earlier mail</option>
-          </Select>
-        </Field>
-        <Field id="bid-table-sort" label="Sort" className="w-48">
-          <Select value={sort} onChange={(event) => onSortChange(event.target.value)}>
-            {SORTS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-          </Select>
-        </Field>
-        <TableColumnPicker label="Bid Desk" columns={BID_COLUMNS} visibleColumns={visibleColumns} onChange={onColumnsChange} />
-        {savedViewsControl}
-      </TableToolbar>
+      {isMobile ? (
+        <MobileListFilters
+          search={search}
+          onSearchChange={onSearchChange}
+          searchLabel="Bid Desk search"
+          activeFilterCount={activeFilterCount}
+          onClearFilters={onClearFilters}
+        >
+          {filterFields}
+          <div className="flex flex-wrap items-center gap-2">
+            {columnPicker}
+            {savedViewsControl}
+          </div>
+        </MobileListFilters>
+      ) : (
+        <TableToolbar
+          label="Bid Desk"
+          search={search}
+          onSearchChange={onSearchChange}
+          onReset={onReset}
+          canReset={canReset}
+        >
+          {filterFields}
+          {columnPicker}
+          {savedViewsControl}
+        </TableToolbar>
+      )}
       <p className="text-ui-caption text-ink-secondary">Search, filters, sorting, and page counts apply to the loaded bids.</p>
       {loadedCount >= 500 && (
         <p className="text-ui-body text-ink-secondary">Only the first 500 bids are loaded. Search and filters apply to this set.</p>
@@ -778,16 +817,8 @@ export default function BidDeskPage({ embedded = false }) {
     onScroll: rememberScroll,
     resetKey: scrollResetKey,
   });
-  const resetEnhancedControls = () => {
-    setTableState((current) => ({
-      ...current,
-      search: BID_TABLE_VIEW_DEFAULTS.search,
-      filter: BID_TABLE_VIEW_DEFAULTS.filter,
-      showEarlier: BID_TABLE_VIEW_DEFAULTS.showEarlier,
-      page: 1,
-      scrollTop: 0,
-    }));
-  };
+  const resetEnhancedControls = () => setTableState((current) => resetBidFilters(current, true));
+  const clearMobileFilters = () => setTableState((current) => resetBidFilters(current, false));
   const enhancedControlsChanged = Boolean(search) || filter !== "open" || !showEarlier;
 
   return (
@@ -820,6 +851,7 @@ export default function BidDeskPage({ embedded = false }) {
             visibleColumns={visibleColumns}
             onColumnsChange={(value) => setTableState((current) => ({ ...current, visibleColumns: value }))}
             onReset={resetEnhancedControls}
+            onClearFilters={clearMobileFilters}
             canReset={enhancedControlsChanged}
             loadedCount={bids.length}
             savedViewsControl={savedViewsEnabled ? <TableSavedViews label="Bid Desk" controller={tableViews} /> : null}
