@@ -27,19 +27,19 @@ const fieldStaff = (conn) => applyAssignable(conn('technicians').where({ role: '
 async function ready(conn, id, now) {
   const { hour } = etParts(now);
   if (hour < 7 || hour >= 19) return null;
-  const tech = await fieldStaff(conn).where({ id }).first('id');
-  if (!tech) return null;
-  const state = await readTechPushState(conn, id, etDateString(now));
-  if (!state.clockedIn || state.driving) return null;
-  const busy = await conn('time_entries').where({ technician_id: id, status: 'active' })
-    .whereIn('entry_type', ['break', 'drive', 'job']).first('id');
-  if (busy) return null;
-  const stop = await conn('scheduled_services').where({ technician_id: id })
-    .where((q) => q.where('status', 'on_site').orWhereIn('track_state', ['en_route', 'on_property']))
-    .whereNotIn('status', ['completed', 'cancelled', 'skipped', 'no_show']).first('id');
-  if (stop) return null;
-  const prefs = await conn('notification_preferences').where({ admin_user_id: id, trigger_key: 'tech_wins' }).first();
-  return { ...state, ...prefs };
+  // Keep the final safety and preference checks in one database snapshot.
+  const active = () => conn('time_entries').where({ technician_id: id, status: 'active' });
+  const stop = conn('scheduled_services').where({ technician_id: id })
+    .where((q) => q.whereIn('status', ['en_route', 'on_site']).orWhereIn('track_state', ['en_route', 'on_property']))
+    .where((q) => q.whereNull('status').orWhereNotIn('status', ['completed', 'cancelled', 'skipped', 'no_show']));
+  return fieldStaff(conn).where('technicians.id', id)
+    .whereExists(active().where('entry_type', 'shift'))
+    .whereNotExists(active().whereIn('entry_type', ['break', 'drive', 'job']))
+    .whereNotExists(stop)
+    .leftJoin('notification_preferences as prefs', function () {
+      this.on('prefs.admin_user_id', 'technicians.id').andOnVal('prefs.trigger_key', 'tech_wins');
+    })
+    .first('technicians.id', 'prefs.push_enabled', 'prefs.bell_enabled', 'prefs.sound_enabled');
 }
 
 async function claim(conn, id, now) {
@@ -52,7 +52,8 @@ async function claim(conn, id, now) {
     const seen = await trx('tech_notifications').whereIn('dedupe_key', events.map((e) => keyFor(id, e))).pluck('dedupe_key');
     const fresh = events.filter((e) => !seen.includes(keyFor(id, e)));
     if (!fresh.length) return null;
-    const banner = state.push_enabled !== false && state.todayPushCount < MAX_SCOREBOARD_PUSHES_PER_DAY;
+    const { todayPushCount } = await readTechPushState(trx, id, etDateString(now));
+    const banner = state.push_enabled !== false && todayPushCount < MAX_SCOREBOARD_PUSHES_PER_DAY;
     // One banner per batch, even for multiple credits. Muted events still get
     // a durable key so turning alerts on tomorrow cannot replay them.
     const rows = fresh.map((e, i) => ({
@@ -70,11 +71,11 @@ async function notify(conn, id, push, clock) {
   if (!row) return;
   // Recheck at the provider boundary, including for each additional device.
   const valid = async () => {
-    const now = clock();
-    const state = await ready(conn, id, now);
+    const match = (await recent(conn, id, clock())).find((e) => keyFor(id, e) === row.dedupe_key);
+    if (!match) return null;
+    const state = await ready(conn, id, clock());
     if (!state || state.push_enabled === false) return null;
-    const match = (await recent(conn, id, now)).find((e) => keyFor(id, e) === row.dedupe_key);
-    return match && { ...state, kind: match.kind };
+    return { ...state, kind: match.kind };
   };
   const current = await valid();
   if (!current) return;
@@ -103,8 +104,9 @@ async function dispatchTechWins({ conn = db, push = pushService, clock = () => n
 async function filterWinCards(conn, id, rows, now = new Date()) {
   let events;
   try {
+    const candidates = await recent(conn, id, now);
     const state = await ready(conn, id, now);
-    events = state && state.bell_enabled !== false ? await recent(conn, id, now) : [];
+    events = state && state.bell_enabled !== false ? candidates : [];
   } catch (err) {
     // Keep serving safety alerts, route changes and texts on a failed lookup.
     logger.warn(`[tech-wins] feed check failed (${err.code || err.name || 'error'})`);

@@ -88,6 +88,23 @@ const log = require('../services/logger');
     expect(await filterWinCards(conn, id, await cards(), now)).toEqual([]);
   });
 
+  test('clocking out during source verification stops the device handoff', async () => {
+    await addSale();
+    await sweep();
+    const { beforeHandoff } = push.sendToAdminUser.mock.calls[0][2];
+    let closed;
+    const leave = (query) => {
+      if (closed || !query.sql.includes('from "estimates"')) return;
+      closed = conn('time_entries').where({ technician_id: id }).update({ status: 'closed' }).then((n) => n);
+    };
+    conn.on('query', leave);
+    try {
+      const allowed = await beforeHandoff();
+      expect(await closed).toBe(1);
+      expect(allowed).toBe(false);
+    } finally { conn.removeListener('query', leave); }
+  });
+
   test('positive review credit stays matched, no five-star assumption, missing and revoked reviews disappear', async () => {
     const reviewId = randomUUID();
     await conn('google_reviews').insert({ id: reviewId, customer_id: customer, link_source: 'manual', star_rating: 4 });
