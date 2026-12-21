@@ -292,6 +292,7 @@ describe("OfferTimeline", () => {
     expect(dialog.querySelector(".signed-offer-dialog-body")).toBeInTheDocument();
     const copySheet = dialog.querySelector(".signed-offer-copy");
     expect(copySheet).toHaveClass("waves-field-document-body");
+    expect(copySheet.querySelector(".field-document-masthead--staff")).toBeInTheDocument();
     expect(copySheet).toHaveTextContent("Controlled staff document");
     expect(copySheet).toHaveTextContent("Waves Pest Control, LLC");
     expect(copySheet).toHaveTextContent("Signed Job Offer & Technician Terms");
