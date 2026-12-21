@@ -220,15 +220,16 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
                     const hrs = d ? (paidMinutesOf(d) / 60).toFixed(1) : "--";
                     const lunchMin = d ? unpaidMinutesOf(d) : 0;
                     const lunchNote = lunchMin > 0 ? `lunch -${(lunchMin / 60).toFixed(1)}` : d?.no_lunch ? "no lunch" : "";
+                    const isOpen = expanded?.techId === tech.id && expanded.date === dt;
                     return (
                       <TD key={dt} data-label={dayWords(dt)} className="items-baseline">
                         {/* A button, so the day opens from the keyboard too. */}
                         <button
                           type="button"
-                          aria-expanded={expanded?.techId === tech.id && expanded.date === dt}
+                          aria-expanded={isOpen}
                           aria-label={`${tech.name}, ${day} ${dt}: ${d ? `${hrs} hours` : "no time"}${lunchNote ? `, ${lunchNote}` : ""}`}
                           onClick={() => expandCell(tech.id, dt)}
-                          className="-ml-2 grid min-h-11 w-[calc(100%+0.5rem)] content-start justify-items-start rounded-md px-2 text-left hover:bg-zinc-100 aria-expanded:bg-zinc-100"
+                          className={`-ml-2 grid min-h-11 w-[calc(100%+0.5rem)] content-start justify-items-start rounded-md px-2 text-left hover:bg-zinc-100 ${isOpen ? "bg-zinc-100" : ""}`}
                         >
                           <span className={`u-nums font-medium ${d ? HOURS_CLASS[d.status] || "text-alert-fg" : "text-ink-secondary"}`}>{hrs}</span>
                           {lunchNote && <span className="text-ui-caption text-ink-secondary">{lunchNote}</span>}
