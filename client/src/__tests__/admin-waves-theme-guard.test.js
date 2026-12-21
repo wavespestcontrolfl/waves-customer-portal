@@ -40,6 +40,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/ui/SearchInput.jsx',
   'components/ui/TableControls.jsx',
   'pages/admin/NeighborhoodGateCodesPage.jsx',
+  'pages/admin/PPCDashboardPage.jsx',
   'pages/admin/PhotoAssessmentDetailSheet.jsx',
   'pages/admin/PhotoAssessmentsPage.jsx',
 ];
