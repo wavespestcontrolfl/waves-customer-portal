@@ -34,6 +34,7 @@ const bellPolicy = require('./notification-bell-policy');
 const HOT_VIEW_CATEGORY = 'estimate_hot_view';
 const HOT_VIEW_DEDUPE_HOURS = 24;
 const TERMITE_HOT_UNFOLLOWED_PREFIX = 'termite-quote-hot-unfollowed:';
+const ESTIMATE_HOT_ALERT_LOCK_NS = 'estimate-hot-quote-alert';
 // Engine defaults, mirrored from estimate-engagement-engine DEFAULT_RULE_PARAMS
 // so a rule row missing a knob still behaves like the engine's own match.
 const DEFAULT_MIN_SESSIONS = 3;
@@ -91,6 +92,24 @@ function redactHotViewAddress(address) {
   return redactStructuredAddress(address);
 }
 
+async function dispatchHotViewUnderLock(dbh, { estimateId, title, body, opts, episodes, raise, notify }) {
+  const runWrite = async (conn) => {
+    if (await hasOpenQuoteRescueAlert(conn, estimateId)) return { covered: true };
+    const callOpts = conn && conn !== dbh ? { ...opts, trx: conn } : opts;
+    const result = episodes
+      ? await raise(HOT_VIEW_CATEGORY, title, body, callOpts)
+      : await notify(HOT_VIEW_CATEGORY, title, body, callOpts);
+    return { covered: false, result };
+  };
+  if (dbh && typeof dbh.transaction === 'function') {
+    return dbh.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', [ESTIMATE_HOT_ALERT_LOCK_NS, String(estimateId)]);
+      return runWrite(trx);
+    });
+  }
+  return runWrite(dbh);
+}
+
 function moneyPerMonth(value) {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return null;
@@ -146,7 +165,6 @@ async function maybeRaiseHotViewAlert({
     if (!(await categoryAllowed())) return { raised: false, reason: 'category_silent' };
     const { recent, minSessions, windowHours } = countRecentSessions(sessions, now, rule);
     if (recent < minSessions) return { raised: false, reason: 'below_threshold' };
-    if (await hasOpenQuoteRescueAlert(dbh, estimate.id)) return { raised: false, reason: 'covered_by_rescue_alert' };
 
     const { title, body } = buildHotViewCopy(estimate, recent, windowHours);
     // Durable ROLLING 24h dedupe through the SHARED admin mechanism
@@ -174,10 +192,11 @@ async function maybeRaiseHotViewAlert({
     // a new hot streak, while a standing row stays a silent dedupe. Killed:
     // exactly the pre-episode notifyAdmin call.
     const episodes = episodesLive();
-    const result = episodes
-      ? await raise(HOT_VIEW_CATEGORY, title, body, opts)
-      : await notify(HOT_VIEW_CATEGORY, title, body, opts);
-    const outcome = outcomeOf(result, episodes);
+    const dispatched = await dispatchHotViewUnderLock(dbh, {
+      estimateId: estimate.id, title, body, opts, episodes, raise, notify,
+    });
+    if (dispatched.covered) return { raised: false, reason: 'covered_by_rescue_alert' };
+    const outcome = outcomeOf(dispatched.result, episodes);
     if (outcome.raised) {
       logger.info(`[est-hot-view] raised for estimate ${estimate.id} (${recent} sessions / ${windowHours}h)`);
     }

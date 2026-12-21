@@ -51,11 +51,12 @@ const URL_ENCODED_PHONE_RE = /%2B(\d{7,15})(?![A-Za-z0-9])/gi;
 // hour followed by AM/PM ("8 AM at ..."): those numbers start no address.
 // Includes common Florida subdivision suffixes (Loop, Trace, Pointe, Landing, Crossing, Bend, Cove, Plaza, Ridge, Causeway, Highway, Alley, Grove, Manor)
 // plus Spanish/Florida prefix streets (Avenida, Calle, Camino, Paseo, and capitalized Via).
-const UNIT_TAIL_PART = '(?:,?\\s*(?:Apt|Apartment|Unit|Suite|Ste|Bldg|Building|Lot|Fl|Floor|#)\\s*\\.?\\s*[A-Za-z0-9-]+)?';
+const UNIT_TAIL_PART = '(?:,?\\s*(?:Apt|Apartment|Unit|Suite|Ste|Bldg|Building|Space|Spc|Lot|Fl|Floor|#)\\s*\\.?\\s*[A-Za-z0-9-]+)*';
 const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+[A-Za-z0-9 .'-]+?\\s(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr)\\b${UNIT_TAIL_PART}`, 'gi');
-const PREFIX_STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Avenida|Calle|Camino|Paseo)\\s+[A-Za-z0-9'-]+(?:\\s+[A-Za-z0-9'-]+){0,3}\\b${UNIT_TAIL_PART}`, 'gi');
-const VIA_STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}\\s+(?:Via|VIA)\\s+[A-Z][A-Za-z'-]+(?:\\s+(?:de|del|la|las|los|DE|DEL|LA|LAS|LOS|[A-Z][A-Za-z'-]+)){0,3}\\b${UNIT_TAIL_PART}`, 'g');
-const UNIT_ONLY_SEGMENT_RE = /^(?:(?:apt|apartment|unit|suite|ste|bldg|building|lot|fl|floor)\.?\s*[a-z0-9-]+|#\s*[a-z0-9-]+)$/i;
+// Prefix streets (Avenida, Calle, Camino, Paseo, Via/VIA) consume only capitalized
+// street-name tokens (and Spanish connectors de/del/la/las/los before a capitalized
+// token) so trailing lowercase instructions ("123 Calle Luna do not spray") survive intact.
+const PREFIX_STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Avenida|AVENIDA|Calle|CALLE|Camino|CAMINO|Paseo|PASEO|Via|VIA)\\s+[A-Z][A-Za-z0-9'-]+(?:\\s+(?:(?:de|del|la|las|los|DE|DEL|LA|LAS|LOS)\\s+)?[A-Z][A-Za-z0-9'-]+){0,3}\\b${UNIT_TAIL_PART}`, 'g');
 const SENSITIVE_TEXT_KEY_RE = /(message|body|note|reason|summary|text|description|title)/i;
 
 function maskPhone(value) {
@@ -88,25 +89,28 @@ function redactSensitiveText(value) {
     .replace(EMAIL_RE, (match) => maskEmail(match))
     .replace(STREET_ADDRESS_RE, '[address]')
     .replace(PREFIX_STREET_ADDRESS_RE, '[address]')
-    .replace(VIA_STREET_ADDRESS_RE, '[address]')
     .replace(URL_ENCODED_PHONE_RE, (match, digits) => maskPhone(digits))
     .replace(PHONE_CANDIDATE_RE, redactPhoneCandidate);
 }
 
-// For structured street+locality strings (quotes, hot estimate views), omit the
-// street line and any unit segment directly instead of relying on suffix regexes.
+function formatRedactedLocality(parts, fallback) {
+  const city = String(parts?.city || '').trim();
+  const zip = String(parts?.zip || '').trim();
+  if (!city && !zip) return fallback;
+  const stateZip = [String(parts?.state || '').trim(), zip].filter(Boolean).join(' ');
+  const locality = [city, stateZip].filter(Boolean).join(', ');
+  return locality ? `[address], ${redactSensitiveText(locality)}` : fallback;
+}
+
+// For structured street+locality strings or locality objects (quotes, hot estimate
+// views), build directly from city/state/zip via normalizeLeadAddress so street
+// names and unit/bldg/space segments can never leak.
 function redactStructuredAddress(value, fallback = null) {
+  if (value && typeof value === 'object') return formatRedactedLocality(value, fallback ?? '[address]');
   const trimmed = String(value || '').trim();
   if (!trimmed) return fallback;
-  const parts = trimmed.split(',').map((p) => p.trim()).filter(Boolean);
-  if (parts.length <= 1) {
-    return /^\d{1,6}\s+\S/.test(trimmed) ? '[address]' : redactSensitiveText(trimmed);
-  }
-  let idx = 1;
-  while (idx < parts.length && UNIT_ONLY_SEGMENT_RE.test(parts[idx])) idx += 1;
-  const locality = parts.slice(idx).join(', ');
-  const safeLocality = locality ? redactSensitiveText(locality) : '';
-  return safeLocality ? `[address], ${safeLocality}` : '[address]';
+  const parsed = require('../utils/address-normalizer').normalizeLeadAddress({ address: trimmed });
+  return formatRedactedLocality(parsed, '[address]');
 }
 
 function sanitizeNotificationValue(value, key = '') {

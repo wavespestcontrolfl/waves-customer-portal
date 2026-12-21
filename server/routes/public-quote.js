@@ -4069,7 +4069,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     }
 
     try {
-      const safeBellAddress = require('../services/notification-triggers').__private.redactStructuredAddress(quoteFullAddress, '[address]');
+      const safeBellAddress = require('../services/notification-triggers').__private.redactStructuredAddress({ city: quoteCity, state: quoteState, zip: quoteZip }, '[address]');
       await require('../services/notification-service').notifyAdmin(
         'new_lead',
         quoteRequired

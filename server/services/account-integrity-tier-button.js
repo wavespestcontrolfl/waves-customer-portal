@@ -213,12 +213,21 @@ async function loadCustomersAndServices(database, customerIds, today) {
   return { custById, svcByCust };
 }
 
+function hasConfirmedTierMatch(customer, serviceRows, today) {
+  const currentTier = normalizeTierName(customer?.waveguard_tier) || null;
+  if (!currentTier) return false;
+  const families = uniqueServiceFamilies(collectUpcomingPlanKeys(serviceRows, today));
+  const inferred = inferTierFromServiceCount(families.length);
+  return Boolean(inferred && inferred === currentTier && tierSyncPreservesBillingLane(customer, inferred));
+}
+
 function tierBellResolution(item, customer, serviceRows, today) {
   const activeResidential = isActiveResidentialCustomer(customer);
   if (!customer || !activeResidential) return 'Customer is no longer an active residential account';
-  const drift = evaluateCustomerTierDrift(customer, serviceRows, today);
-  if (drift) return null;
-  return 'Loyalty tier badge already matches active recurring services';
+  if (hasConfirmedTierMatch(customer, serviceRows, today)) {
+    return 'Loyalty tier badge already matches active recurring services';
+  }
+  return null;
 }
 
 async function closeResolvedTierBadgeBells({ database = db, openRows = null, now = new Date(), dryRun = false } = {}) {

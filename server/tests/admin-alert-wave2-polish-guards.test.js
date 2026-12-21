@@ -28,13 +28,19 @@ describe('Wave 2 admin alert guards', () => {
     test('redactStructuredAddress drops arbitrary street names and unit segments while preserving locality', () => {
       const redactStructured = triggerPrivate.redactStructuredAddress;
       expect(redactStructured('123 Example Path, Apt 4B, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
+      expect(redactStructured('123 Example Path, Bldg 2 Unit 4B, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
+      expect(redactStructured('450 Sunset Glade, Space 12, Bradenton, FL 34212')).toBe('[address], Bradenton, FL 34212');
+      expect(redactStructured('450 Sunset Glade, Spc 3, Bradenton, FL 34212')).toBe('[address], Bradenton, FL 34212');
       expect(redactStructured('123 VIA ROMA, Unit 2, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
+      expect(redactStructured({ city: 'Parrish', state: 'FL', zip: '34219' })).toBe('[address], Parrish, FL 34219');
       expect(redactStructured('123 Example Path')).toBe('[address]');
     });
 
-    test('leaves ordinary prose, area measurements, clock times, and lowercase via phrases untouched', () => {
+    test('leaves ordinary prose, area measurements, clock times, lowercase via phrases, and post-street instructions untouched', () => {
       expect(redact('Lawn is 1000 sq ft and sent 2 via email')).toBe('Lawn is 1000 sq ft and sent 2 via email');
       expect(redact('Monday at 8:00 AM at 421 Spring Loop')).toBe('Monday at 8:00 AM at [address]');
+      expect(redact('123 Calle Luna do not spray')).toBe('[address] do not spray');
+      expect(redact('123 Calle Luna please cancel tomorrow')).toBe('[address] please cancel tomorrow');
     });
   });
 
@@ -206,15 +212,49 @@ describe('Wave 2 admin alert guards', () => {
       expect(res.resolvedCustomerIds.size).toBe(0);
       expect(updateFn).not.toHaveBeenCalled();
     });
+
+    test('keeps an open integrity-tier-badge bell open when an active customer has zero upcoming recurring services', async () => {
+      const updateFn = jest.fn(async () => 1);
+      const mockDb = Object.assign(
+        jest.fn((table) => {
+          const chain = {
+            where: jest.fn(() => chain),
+            whereIn: jest.fn(() => chain),
+            whereNull: jest.fn(() => chain),
+            whereRaw: jest.fn(() => chain),
+            leftJoin: jest.fn(() => chain),
+            select: jest.fn(async () => (
+              table === 'customers'
+                ? [{ id: 'c-gap', first_name: 'Morgan', last_name: 'Lee', waveguard_tier: 'Silver', active: true, deleted_at: null, churned_at: null }]
+                : []
+            )),
+            update: updateFn,
+          };
+          return chain;
+        }),
+        { raw: jest.fn((sql) => sql) },
+      );
+
+      const res = await tierButton.closeResolvedTierBadgeBells({
+        database: mockDb,
+        openRows: [{ id: 'bell-gap', metadata: { dedupeKey: 'integrity-tier-badge:c-gap:Bronze', customerId: 'c-gap', targetTier: 'Bronze' } }],
+        now: new Date('2026-12-20T15:00:00Z'),
+      });
+
+      expect(res.closed).toBe(0);
+      expect(res.resolvedCustomerIds.size).toBe(0);
+      expect(updateFn).not.toHaveBeenCalled();
+    });
   });
 
   describe('cross-trigger supersede for viewed hot quotes', () => {
-    test('supersedes an open estimate_hot_view alert when termite-quote-hot-unfollowed raises for the same estimate', async () => {
+    test('supersedes an open estimate_hot_view alert under a shared advisory lock when termite-quote-hot-unfollowed raises', async () => {
       const { runTermiteQuoteRescueSweep } = require('../services/termite-quote-rescue-alerts');
       const estId = '22222222-2222-4222-8222-222222222222';
       const now = new Date('2026-12-20T15:00:00Z');
       const supersededCalls = [];
-      const mockConn = Object.assign(
+      const lockCalls = [];
+      const makeConn = () => Object.assign(
         jest.fn((table) => {
           const state = { table, whereRawSql: [] };
           const q = {
@@ -237,7 +277,12 @@ describe('Wave 2 admin alert guards', () => {
             orderBy: jest.fn(() => q),
             limit: jest.fn(() => q),
             select: jest.fn(() => q),
-            first: jest.fn(async () => null),
+            first: jest.fn(async () => {
+              if (table === 'notifications' && state.whereRawSql.some((w) => (w.bindings || []).includes(`estimate_hot_view:${estId}`))) {
+                return { id: 'hot-view-1' };
+              }
+              return null;
+            }),
             pluck: jest.fn(async () => []),
             update: jest.fn(async (patch) => {
               supersededCalls.push({ table, patch, whereRawSql: state.whereRawSql });
@@ -262,25 +307,79 @@ describe('Wave 2 admin alert guards', () => {
                   estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 1200 }] } } },
                 }]).then(res, rej);
               }
-              if (table === 'notifications') {
-                const likeBind = state.whereRawSql.flatMap((x) => x.bindings || []).find((b) => typeof b === 'string' && b.includes('estimate_hot_view:'));
-                if (likeBind) return Promise.resolve([{ dedupe_key: `estimate_hot_view:${estId}` }]).then(res, rej);
-              }
               return Promise.resolve([]).then(res, rej);
             },
           };
           return q;
         }),
-        { raw: jest.fn((sql, bindings) => ({ sql, bindings })) },
+        {
+          raw: jest.fn((sql, bindings) => {
+            if (String(sql).includes('pg_advisory_xact_lock')) lockCalls.push({ sql, bindings });
+            return { sql, bindings };
+          }),
+        },
       );
+      const mockConn = makeConn();
+      const trxConn = makeConn();
+      mockConn.transaction = jest.fn(async (fn) => fn(trxConn));
 
       const notifyFn = jest.fn(async () => ({ id: 'rescue-row-1', deduped: false }));
       const summary = await runTermiteQuoteRescueSweep({ conn: mockConn, now, notifyFn });
 
       expect(summary.raised).toBe(1);
+      expect(mockConn.transaction).toHaveBeenCalledTimes(1);
+      expect(lockCalls).toHaveLength(1);
+      expect(lockCalls[0].bindings).toEqual(['estimate-hot-quote-alert', estId]);
+      expect(notifyFn.mock.calls[0][2].trx).toBe(trxConn);
       expect(supersededCalls).toHaveLength(1);
       expect(supersededCalls[0].patch.done_by).toBe('supersede');
       expect(supersededCalls[0].whereRawSql.some((w) => (w.bindings || []).includes(`estimate_hot_view:${estId}`))).toBe(true);
+    });
+
+    test('maybeRaiseHotViewAlert suppresses under shared advisory lock when quote rescue alert is already open', async () => {
+      const { maybeRaiseHotViewAlert } = require('../services/estimate-hot-view-alert');
+      const estId = '22222222-2222-4222-8222-222222222222';
+      const now = new Date('2026-12-20T15:00:00Z');
+      const lockCalls = [];
+      const trx = Object.assign(
+        jest.fn(() => {
+          const q = {
+            where: jest.fn(() => q),
+            whereNull: jest.fn(() => q),
+            whereRaw: jest.fn(() => q),
+            first: jest.fn(async () => ({ id: 'rescue-open-1' })),
+          };
+          return q;
+        }),
+        {
+          raw: jest.fn((sql, bindings) => {
+            lockCalls.push({ sql, bindings });
+            return { sql, bindings };
+          }),
+        },
+      );
+      const dbh = Object.assign(jest.fn(), { transaction: jest.fn(async (fn) => fn(trx)) });
+      const notify = jest.fn();
+
+      const res = await maybeRaiseHotViewAlert({
+        estimate: { id: estId, customer_id: 'cust-1', customer_name: 'Dan Rivera', address: '123 Example Loop, Parrish, FL 34219', monthly_total: 59 },
+        sessions: [
+          { startedAt: new Date(now.getTime() - 1 * 3600000) },
+          { startedAt: new Date(now.getTime() - 2 * 3600000) },
+          { startedAt: new Date(now.getTime() - 3 * 3600000) },
+        ],
+        rule: { params: { minSessions: 3, windowHours: 72 } },
+        now,
+        dbh,
+        notify,
+        episodesLive: () => false,
+        categoryAllowed: async () => true,
+      });
+
+      expect(res).toEqual({ raised: false, reason: 'covered_by_rescue_alert' });
+      expect(lockCalls).toHaveLength(1);
+      expect(lockCalls[0].bindings).toEqual(['estimate-hot-quote-alert', estId]);
+      expect(notify).not.toHaveBeenCalled();
     });
   });
 });
