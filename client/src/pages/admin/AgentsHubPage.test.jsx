@@ -64,7 +64,7 @@ function renderHub(entry = "/admin/agents") {
 }
 
 describe("AgentsHubPage area strip", () => {
-  it("shows the product-area strip on the Models tab only and writes ?area= without touching ?tab=", async () => {
+  it("shows the product-area strip on the Models tab and writes ?area= without touching ?tab=", async () => {
     renderHub("/admin/agents?tab=models");
     expect(screen.getByText("Models workspace")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "SMS" }));

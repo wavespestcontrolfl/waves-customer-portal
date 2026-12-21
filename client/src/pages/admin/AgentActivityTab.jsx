@@ -170,7 +170,8 @@ function metaLine(item) {
     item.agent,
     item.subtitle,
     item.resolution,
-    item.stepsTotal > 0 ? `${item.stepsDone} of ${item.stepsTotal} steps` : null,
+    // A one-step item's count only repeats its status badge.
+    item.stepsTotal > 1 ? `${item.stepsDone} of ${item.stepsTotal} steps` : null,
     item.durationMs != null ? fmtMs(item.durationMs) : null,
   ].filter(Boolean).join(" · ");
 }
