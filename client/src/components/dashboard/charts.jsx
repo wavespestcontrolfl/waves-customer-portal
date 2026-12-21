@@ -177,14 +177,14 @@ export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
 // ─── One line over time ───────────────────────────────────────────
 
 // `data` rows carry a `label` for the axis. A null point breaks the line instead of drawing a false zero.
-export function TrendLine({ data, dataKey, label, format, color = CHART_PRIMARY, height = 160, domain }) {
+export function TrendLine({ data, dataKey, label, format, tickFormat = format, color = CHART_PRIMARY, height = 160, domain }) {
   return (
     <div role="img" aria-label={label} style={{ height }}>
       <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={RESPONSIVE_INITIAL_DIMENSION}>
         <LineChart data={data} margin={{ top: 8, right: 24, bottom: 0, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
           <XAxis dataKey="label" tick={CHART_TICK_STYLE} tickLine={false} tickMargin={8} axisLine={{ stroke: CHART_GRID }} interval="equidistantPreserveStart" />
-          <YAxis tick={CHART_TICK_STYLE} tickFormatter={format} tickLine={false} axisLine={false} width={60} domain={domain} />
+          <YAxis tick={CHART_TICK_STYLE} tickFormatter={tickFormat} tickLine={false} axisLine={false} width={60} domain={domain} />
           <Tooltip contentStyle={CHART_TOOLTIP_STYLE} formatter={(v) => [v == null ? 'none' : format(v), label]} />
           <Line
             type="monotone"
