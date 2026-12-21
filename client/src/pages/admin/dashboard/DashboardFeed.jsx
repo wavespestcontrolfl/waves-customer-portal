@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 
 // Never render a missing feed as a business zero. Loaded data stays visible

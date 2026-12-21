@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Link } from "react-router-dom";
 
 // Dashboard card rows link to admin routes. A raw <a href> full-reloads the

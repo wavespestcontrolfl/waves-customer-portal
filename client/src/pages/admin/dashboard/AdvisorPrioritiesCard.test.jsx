@@ -52,24 +52,28 @@ describe("AdvisorPrioritiesCard", () => {
   it("renders 30d paid funnel, priorities, non-duplicated upcoming filings, and weekly report links", () => {
     render(<AdvisorPrioritiesCard data={SAMPLE_DATA} feedLoaded pending={false} />);
     expect(screen.getByText("Advisor priorities")).toBeInTheDocument();
-    expect(screen.getByText("As of 2026-12-20")).toBeInTheDocument();
+    expect(screen.getByText("As of Dec 20")).toBeInTheDocument();
+    expect(screen.getByText(/Paid ads · 30 days \(Nov 20 to Dec 19\)/)).toBeInTheDocument();
     expect(screen.getByText(/\$338\.76 spent · 6 leads · 2 booked · 1 paid · \$250 collected/)).toBeInTheDocument();
     expect(screen.getByText("Review FL DR-15 Sales Tax")).toBeInTheDocument();
     expect(screen.getByText("Check Brand Search ($88.76, 2 leads, 0 booked)")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Tax" })).toHaveAttribute("href", "/admin/tax?tab=filings");
     expect(screen.getByRole("link", { name: "Open PPC" })).toHaveAttribute("href", "/admin/ppc?tab=advisor");
     expect(screen.getByText("Upcoming tax filings")).toBeInTheDocument();
-    expect(screen.getByText(/Original deadline 2027-01-15.*Possible extension to 2027-04-15/)).toBeInTheDocument();
+    expect(screen.getByText(/Original deadline Jan 15.*Possible extension to Apr 15/)).toBeInTheDocument();
     expect(screen.getByText("Confirm extension")).toBeInTheDocument();
     expect(screen.getByText("1040-ES Q4 2026")).toBeInTheDocument();
     expect(screen.getByText(/\$450\.50/)).toBeInTheDocument();
     expect(screen.getByText("Weekly reports & sources")).toBeInTheDocument();
-    expect(screen.getByText("PPC advisor")).toBeInTheDocument();
+    expect(screen.queryByText("PPC advisor")).not.toBeInTheDocument();
+    expect(screen.queryByText("ok")).not.toBeInTheDocument();
     expect(screen.getByText("SEO advisor")).toBeInTheDocument();
     expect(screen.getByText("stale")).toBeInTheDocument();
+    expect(screen.getByText("Nov 28")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Check" })).toHaveAttribute("href", "/admin/seo?workspace=command&view=advisor");
   });
 
-  it("shows weekly reports, dates, and links even with no actions when all sources are ok", () => {
+  it("lists no reports when every source is healthy and nothing needs action", () => {
     render(
       <AdvisorPrioritiesCard
         data={{
@@ -83,9 +87,9 @@ describe("AdvisorPrioritiesCard", () => {
       />,
     );
     expect(screen.getByText("No advisor actions needed right now.")).toBeInTheDocument();
-    expect(screen.getByText("PPC advisor")).toBeInTheDocument();
-    expect(screen.getByText("2026-12-19")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", "/admin/ppc?tab=advisor");
+    expect(screen.queryByText("Weekly reports & sources")).not.toBeInTheDocument();
+    expect(screen.queryByText("PPC advisor")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("never implies all-clear when sources are degraded or unavailable and there are no actions", () => {

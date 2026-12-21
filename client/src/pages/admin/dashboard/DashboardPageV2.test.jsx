@@ -398,7 +398,7 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("Today's Completion"),
     );
     expect(document.getElementById("today")).toContainElement(
-      screen.getByRole("link", { name: "Open Alerts" }),
+      screen.getByRole("link", { name: "Open alerts" }),
     );
     expect(document.getElementById("today")).toContainElement(
       screen.getByRole("link", { name: "Board alerts" }),
@@ -728,6 +728,19 @@ describe("DashboardPageV2 sections", () => {
     const today = document.getElementById("today");
     expect(within(today).getByText("incomplete")).toBeInTheDocument();
     expect(within(today).queryByText(/All clear/)).not.toBeInTheDocument();
+  });
+
+  it("counts the critical alerts in the Today summary, without the standing ones", async () => {
+    const fetchFixture = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation((path, options) => path.includes("/dashboard/alerts")
+      ? Promise.resolve({ alerts: [
+        { id: "failed_payments", severity: "critical", label: "Failed payments", href: "/admin/invoices" },
+        { id: "drafts", severity: "warn", label: "Drafts", href: "/admin/invoices" },
+        { id: "backlog", severity: "critical", tier: "standing", label: "Backlog", href: "/admin/customers" },
+      ] })
+      : fetchFixture(path, options));
+    renderPage();
+    expect(await screen.findByText("2 open alerts · 1 critical · 0 overdue visits")).toBeInTheDocument();
   });
 
 });
