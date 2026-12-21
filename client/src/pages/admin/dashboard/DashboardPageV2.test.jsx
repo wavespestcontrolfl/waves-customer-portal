@@ -492,7 +492,7 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Recurring plans movement"),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Monthly dues (MRR)" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues (MRR)" }));
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("14d Re-Service (30d)"),
     );
@@ -511,7 +511,7 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("42.9% unclassified"),
     );
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Churned"),
+      screen.getByText("Churned (1)"),
     );
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("in progress"),

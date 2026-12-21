@@ -451,6 +451,16 @@ describe('server dictation endpoint', () => {
         const panBody = await panRes.json();
         expect(JSON.stringify(panBody)).not.toContain('4111 1111 1111 1111');
 
+        // Post-Tidy re-applies SMS number style when channel=sms while leaving tech_note numerals intact.
+        mockCleanup.mockImplementationOnce(async () => ({ text: 'We can return in 2 days and treat 1500 square feet.', cleaned: true }));
+        const smsNumRes = await fetch(`${baseUrl}/api/tech/dictation/tidy?channel=sms`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Um we can return in 2 days and treat 1500 square feet.' }),
+        });
+        expect(smsNumRes.status).toBe(200);
+        expect((await smsNumRes.json()).text).toBe('We can return in two days and treat 1,500 square feet.');
+
         // Gate off -> POST /tidy returns 404.
         delete process.env.GATE_DICTATION_CLEANUP;
         const offRes = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {
@@ -576,6 +586,28 @@ describe('server dictation endpoint', () => {
         ].join('\n');
         expect(allLogs).not.toContain('CONFIDENTIAL_CUSTOMER_NOTE_DO_NOT_LOG');
       });
+    });
+  });
+
+  test('passes non-default channel to buildDictationHints and logs bankSize and productsSent counts only', async () => {
+    const logger = require('../services/logger');
+    mockHints.mockResolvedValue({
+      prompt: 'SERVER-BUILT WORD LIST',
+      keywords: ['Examplesmith'],
+      meta: { bankSize: 512, productsSent: 18 },
+    });
+    await withServer(async (baseUrl) => {
+      const res = await clip(baseUrl, { token: 'admin', query: { channel: 'sms', customer_id: CUSTOMER_ID } });
+      expect(res.status).toBe(200);
+      expect(mockHints).toHaveBeenCalledWith({
+        customerId: CUSTOMER_ID,
+        serviceId: null,
+        channel: 'sms',
+        scope: {},
+      });
+      const logLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.startsWith('[server-dictation]'));
+      expect(logLine).toContain('bankSize=512 productsSent=18');
+      expect(logLine).not.toContain('SERVER-BUILT WORD LIST');
     });
   });
 

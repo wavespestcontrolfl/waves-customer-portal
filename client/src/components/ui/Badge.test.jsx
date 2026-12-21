@@ -21,6 +21,40 @@ describe('Badge tones', () => {
     expect(tag.firstChild).not.toHaveClass('ui-tag-dot--active');
   });
 
+  it('moves paired legacy inline fill and foreground to the dot color without mutating style', () => {
+    const legacyStyle = Object.freeze({ backgroundColor: 'green', color: 'white', marginLeft: '8px' });
+    render(
+      <>
+        <Badge tone="neutral" active style={legacyStyle} data-testid="stage-tag">Active</Badge>
+        <Badge tone="neutral" style={{ backgroundColor: 'crimson', color: 'white' }}>Lost</Badge>
+      </>,
+    );
+    const activeTag = screen.getByTestId('stage-tag');
+    expect(activeTag).toHaveClass('text-zinc-700');
+    expect(activeTag.style.backgroundColor).toBe('');
+    expect(activeTag.style.color).toBe('');
+    expect(activeTag).toHaveStyle({ marginLeft: '8px' });
+    expect(activeTag.firstChild).toHaveClass('ui-tag-dot', 'ui-tag-dot--active');
+    expect(activeTag.firstChild).toHaveAttribute('aria-hidden', 'true');
+    expect(activeTag.firstChild.style.color).toBe('green');
+    expect(activeTag.firstChild.style.backgroundColor).toBe('');
+    expect(legacyStyle).toEqual({ backgroundColor: 'green', color: 'white', marginLeft: '8px' });
+
+    const lostTag = screen.getByText('Lost');
+    expect(lostTag).toHaveClass('text-zinc-700');
+    expect(lostTag.getAttribute('style')).toBeNull();
+    expect(lostTag.firstChild.style.color).toBe('crimson');
+  });
+
+  it('preserves ordinary standalone foreground and spacing styles', () => {
+    render(<Badge tone="neutral" style={{ color: 'navy', marginLeft: '4px' }}>Custom</Badge>);
+    const tag = screen.getByText('Custom');
+    expect(tag.style.color).toBe('navy');
+    expect(tag.style.marginLeft).toBe('4px');
+    expect(tag.style.backgroundColor).toBe('');
+    expect(tag.firstChild.style.color).toBe('');
+  });
+
   it('runs the ring only on an active tag', () => {
     render(
       <>

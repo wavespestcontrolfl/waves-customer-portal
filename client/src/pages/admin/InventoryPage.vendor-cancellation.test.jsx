@@ -176,3 +176,26 @@ describe('Record vendor cancellation', () => {
     expect(await screen.findByText('Vendor cancellation recorded. The request stays received.')).toBeInTheDocument();
   });
 });
+
+// Owner 2026-12-20: buttons never stack. A request's three or four actions share one row that swipes when
+// it is too narrow.
+describe('Restock action row', () => {
+  const labels = (row) => [...row.children].map((el) => el.textContent);
+
+  it('an order that is out keeps Receive, Close and Record vendor cancellation in one swipe row', async () => {
+    installFetch();
+    mount();
+    const row = (await screen.findByRole('button', { name: 'Record vendor cancellation' })).parentElement;
+    expect(labels(row)).toEqual(['Receive', 'Close, already counted', 'Record vendor cancellation']);
+    expect(row).toHaveClass('u-scroll-strip');
+  });
+
+  it('an open request with nothing out keeps all four actions in one swipe row', async () => {
+    installFetch({ requests: [{ ...ORDERED_REQUEST, status: 'open', order: null }] });
+    mount();
+    const row = (await screen.findByRole('button', { name: 'Mark Ordered' })).parentElement;
+    expect(labels(row)).toEqual(['Receive', 'Mark Ordered', 'Close, already counted', 'Cancel']);
+    expect(row).toHaveClass('u-scroll-strip');
+  });
+
+});

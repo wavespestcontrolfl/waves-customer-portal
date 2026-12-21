@@ -470,10 +470,10 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     const fieldset = screen.getByRole('button', { name: 'Ants' }).closest('fieldset');
     expect(fieldset.disabled).toBe(true);
     for (const control of fieldset.querySelectorAll('button, input, textarea, select')) expect(control.matches(':disabled')).toBe(true);
-    // the mic sits outside it and stays tappable
-    const mic = screen.getByRole('button', { name: 'Tap when you are done' });
-    expect(mic.closest('fieldset')).toBeNull();
-    expect(mic.disabled).toBe(false);
+    // the talk bar sits outside the disabled fieldset and Finish stays tappable
+    const finish = screen.getByRole('button', { name: 'Finish dictation' });
+    expect(finish.closest('fieldset')).toBeNull();
+    expect(finish.disabled).toBe(false);
     React.act(() => {
       dictation.perSlot[0] = { listening: false };
       dictation.slots.forEach((slot) => slot?.rerender());
