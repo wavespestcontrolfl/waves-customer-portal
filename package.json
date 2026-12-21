@@ -114,7 +114,7 @@
     "postcss": "^8.5.34"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.91.1",
+    "@anthropic-ai/sdk": "^1.22.0",
     "@google-analytics/data": "^5.2.1",
     "@sentry/node": "^10.47.0",
     "ajv": "^8.20.0",
