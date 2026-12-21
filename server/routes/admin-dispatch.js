@@ -4170,8 +4170,8 @@ function recapStatusForReason(reason) {
 }
 
 async function stripRecentCommsIfReassigned(req, ctx, payload) {
-  if (!payload.recentCustomerComms || req.techRole === 'admin') return payload;
-  const omit = () => { const { recentCustomerComms: _omitted, ...rest } = payload; return rest; };
+  if (!(payload.recentCustomerComms || payload.customerMessages) || req.techRole === 'admin') return payload;
+  const omit = () => { const { recentCustomerComms: _comms, customerMessages: _messages, ...rest } = payload; return rest; };
   const day = dateOnlyString(ctx.service?.scheduledDate);
   if (!ctx.service?.id || !ctx.service?.customerId || !day) return omit();
   try {
@@ -4184,6 +4184,23 @@ async function stripRecentCommsIfReassigned(req, ctx, payload) {
     return omit();
   }
 }
+
+// GET /:serviceId/customer-messages — what the customer reported and their recent texts and emails, for the assessment
+// sheet and the full form (the other complete sheets carry `customerMessages` in their own context). Same screens, gate
+// and reassignment recheck as the contexts. {} when there is nothing to show.
+router.get('/:serviceId/customer-messages', async (req, res, next) => {
+  try {
+    if (!(await assertRecapOwnership(req, res))) return;
+    const row = await db('scheduled_services').where({ id: req.params.serviceId })
+      .first('id', 'customer_id', 'scheduled_date', 'service_type');
+    if (!row) return res.status(404).json({ error: 'Service not found' });
+    const service = {
+      id: row.id, customerId: row.customer_id, scheduledDate: dateOnlyString(row.scheduled_date), serviceType: row.service_type,
+    };
+    const found = await require('../services/closeout-handoff').customerMessagesForVisit(db, service);
+    return res.json(await stripRecentCommsIfReassigned(req, { service }, found));
+  } catch (err) { return next(err); }
+});
 
 // GET /:serviceId/pest-recap/context — service info + timeline + product catalog.
 // ?include=common_products adds the Fast Complete picker's most-used list.
@@ -5287,7 +5304,8 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
       enabled: true,
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
-      ...await require('../services/closeout-handoff').handoffContextField(db, body, 'tree_shrub', { techRole: req.techRole }),
+      ...await stripRecentCommsIfReassigned(req, body, await require('../services/closeout-handoff')
+        .handoffContextField(db, body, 'tree_shrub', { includeRecentComms: true, techRole: req.techRole })),
       ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'tree_shrub'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
@@ -5313,12 +5331,14 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
       return res.status(status).json({ error: ctx.reason, code: ctx.reason });
     }
     const { ok, ...body } = ctx;
-    const handoff = await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn', { techRole: req.techRole });
+    const handoff = await stripRecentCommsIfReassigned(req, body, await require('../services/closeout-handoff')
+      .handoffContextField(db, body, 'lawn', { includeRecentComms: true, techRole: req.techRole }));
     res.json({
       enabled: true,
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...(handoff.lastTechHandoff ? { lastTechHandoff: handoff.lastTechHandoff } : {}),
+      ...(handoff.customerMessages ? { customerMessages: handoff.customerMessages } : {}),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
     });
   } catch (err) { next(err); }

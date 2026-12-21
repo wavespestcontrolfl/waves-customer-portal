@@ -269,6 +269,8 @@ import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-n
 import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
 import CompleteServiceContactBlock from "../../components/tech/CompleteServiceContactBlock";
+import CustomerMessages, { useCustomerMessages } from "../../components/tech/CustomerMessages";
+import { keepsClassicCompleteSheet } from "../../lib/classic-complete-sheet";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
 import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
@@ -12444,7 +12446,14 @@ export function CompletionPanel({
   const [profile, setProfile] = useState({});
   const contact = profile.id === cid ? profile.contact : null;
   const customerEmail = contact?.email;
-  const adminContact = isAdminV2 && <CompleteServiceContactBlock service={service} contact={contact} />;
+  const classicLayout = keepsClassicCompleteSheet(service);
+  const customerMessages = useCustomerMessages({ serviceId: service?.id, request: adminFetch, enabled: isAdminV2 && !classicLayout });
+  const adminContact = isAdminV2 && (
+    <>
+      <CompleteServiceContactBlock service={service} contact={contact} />
+      <CustomerMessages found={customerMessages} />
+    </>
+  );
   const [customerDefaultPayerId, setCustomerDefaultPayerId] = useState(null);
   useEffect(() => {
     let live = true;
@@ -21389,7 +21398,7 @@ export function CompletionPanel({
             {/* Products applied */}
             <Field label="Products applied">
               {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-              {taurusNoteText ? <p style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{taurusNoteText}</p> : null}
+              {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
               {quickComplete ? (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {(products || []).slice(0, 8).map((p) => {
@@ -21481,10 +21490,10 @@ export function CompletionPanel({
                       <span
                         style={{
                           fontFamily: font,
-                          fontSize: 15,
-                          fontWeight: 500,
+                          fontSize: classicLayout ? 15 : 16,
+                          fontWeight: classicLayout ? 500 : 600,
                           color: M.ink,
-                          flex: 1,
+                          flex: classicLayout ? 1 : "1 1 100%",
                           minWidth: 120,
                         }}
                       >
@@ -23821,7 +23830,7 @@ export function CompletionPanel({
           {/* Products Applied */}
           <label style={labelStyle}>Products Applied</label>
           {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-          {taurusNoteText ? <p style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{taurusNoteText}</p> : null}
+          {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
           {quickComplete ? (
             <div
               style={{
@@ -23926,10 +23935,10 @@ export function CompletionPanel({
                   {" "}
                   <span
                     style={{
-                      fontSize: 13,
-                      fontWeight: 500,
+                      fontSize: classicLayout ? 13 : 16,
+                      fontWeight: classicLayout ? 500 : 600,
                       color: D.text,
-                      flex: 1,
+                      flex: classicLayout ? 1 : "1 1 100%",
                       minWidth: 120,
                     }}
                   >

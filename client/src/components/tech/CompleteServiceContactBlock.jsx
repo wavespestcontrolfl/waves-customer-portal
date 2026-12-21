@@ -3,6 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import { Mail, MessageSquare, Phone } from 'lucide-react';
 import { directionsHref } from '../../lib/directionsHref';
 import { formatPhone } from '../../lib/formatPhone';
+import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import { resolveHeaderContact } from './FastCompleteHeaderParts';
 import { buttonStyles } from '../ui/Button';
 import CallBridgeLink from '../admin/CallBridgeLink';
@@ -66,7 +67,7 @@ function textLink(role, phone, customerId) {
   return `/admin/communications?${params}#tab=sms`;
 }
 
-function ContactActions({ customerId, name, phone, email }) {
+function ContactActions({ customerId, name, phone, email, showNumber }) {
   const { user, techRole } = useOutletContext() || {};
   const [notice, setNotice] = useState('');
   const role = user?.role || techRole;
@@ -79,7 +80,7 @@ function ContactActions({ customerId, name, phone, email }) {
         {phone && (admin ? (
           <CallBridgeLink styledButton className={action} phone={phone} customerName={name}
             customerIdHint={customerId} aria-label={`Call ${formatPhone(phone)} via Waves`}>
-            <Phone size={16} aria-hidden />{formatPhone(phone)}
+            <Phone size={16} aria-hidden />{showNumber ? formatPhone(phone) : 'Call'}
           </CallBridgeLink>
         ) : <span>{formatPhone(phone)}</span>)}
         {href && (
@@ -118,6 +119,7 @@ export default function CompleteServiceContactBlock({ service = {}, visit, conta
       {serviceType && <div>{profileLink(serviceType)}</div>}
       {visitDirections(visit, service)}
       <ContactActions key={`${customerId}:${details.email}`} customerId={customerId} name={name}
+        showNumber={keepsClassicCompleteSheet({ ...service, serviceType })}
         phone={String(details.phone || '').trim()} email={String(details.email || '').trim()} />
     </div>
   );

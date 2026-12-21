@@ -102,6 +102,9 @@ import {
 } from './FastCompleteSpeedParts';
 import { resolveVisitPhotoPrompt } from '../../lib/service-photo-presets';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
+import { customerMessagesFromContext } from './CustomerMessages';
+import ProductsSummary from './ProductsSummary';
+import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import TechServicePhotosModal from './TechServicePhotosModal';
@@ -638,6 +641,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     hotspotMemory: hotspotMemoryFromContext(data),
     customerRequest: customerRequestFromContext(data),
     recentCustomerComms: recentCustomerCommsFromContext(data),
+    customerMessages: customerMessagesFromContext(data),
     fieldFindingContext: fieldFindingContextFromContext(data),
     undoSend: undoSendFromContext(data),
     ...treatmentAddonsContextFrom(data),
@@ -1028,6 +1032,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
     isMobile,
     onFullForm,
     onPick: (product) => addProduct(product, form.method),
+    inline: true,
   });
 
   const { reason: sheetReason, stockRow, stockNotices } = missingRequirement(form, rows, ctx.rating.allowed, busy, voice.checks.length, { confirms: voice.confirms.length, officeNoteTooLong: voice.officeNoteTooLong }, ctx.stockAdvisory, ctx.noCard === true);
@@ -1099,6 +1104,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             onToggleEdit={() => setEditAmounts((on) => !on)}
             other={picker.button}
             popover={picker.popover}
+            search={picker.inlineSearch}
             taurusNote={taurusNoteFor(ctx, rows.filter((row) => row.active), form.method)}
             quickAmounts={ctx.fastCompletePhase1 === true}
             dosageCtx={dosageCtxFor(ctx)}
@@ -1681,8 +1687,8 @@ function taurusNoteFor(ctx, active, sprayMethod) {
   return taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx) });
 }
 
-// The products as one line ("Taurus SC 4 fl oz · …"), opened to the full
-// product tiles on Edit.
+// The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite
+// pretreatment only (lib/classic-complete-sheet.js). Every other visit gets ProductsSummary.
 function ProductsLine({ active, locked, onOpen, taurusNote = null, sizing = null }) {
   const listed = active.map((row) => (hasAmount(row) ? `${row.name} ${amountText(row.totalAmount, row.amountUnit)}` : row.name));
   return (
@@ -2660,9 +2666,10 @@ function VisitPromisesSlot({ show, visitPromises, marks, locked, onChange }) {
 
 function VisitStepProducts({
   hidden, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
-  editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, stockNotices,
+  editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, stockNotices, classic,
 }) {
   if (hidden) return null;
+  const Folded = classic ? ProductsLine : ProductsSummary;
   return (
     <>
       <VoiceFillReview voice={productVoice} locked={locked} />
@@ -2672,12 +2679,12 @@ function VisitStepProducts({
           heardLines={<ProductHeardLines voice={productVoice} rows={products.rows} />}
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
-          other={picker.button} popover={picker.popover} onCollapse={() => setProductsOpen(false)}
+          other={picker.button} popover={picker.popover} search={picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
           taurusNote={taurusNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1}
           dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
         />
       ) : (
-        <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
+        <Folded active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
       )}
       {stockNotices}
     </>
@@ -2724,6 +2731,7 @@ function VisitStep({
   diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
+  const classic = keepsClassicCompleteSheet(service);
   const onSiteSince = onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt);
   const photoPrompt = useMemo(() => resolveVisitPhotoPrompt(service, ctx, form), [service, ctx, form]);
   const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
@@ -2765,7 +2773,9 @@ function VisitStep({
     locked: locked || dictationPending || !!photoHold,
     isMobile,
     onFullForm,
-    onPick: (product) => onAddProduct(product, sprayMethod),
+    // The tiles open on the added product, so its amount is the next thing to enter.
+    onPick: (product) => { onAddProduct(product, sprayMethod); setProductsOpen(true); },
+    inline: !classic,
   });
   return (
     <div className="tech-visit-form-area">
@@ -2775,7 +2785,7 @@ function VisitStep({
         </ClockHeader>
         <OvernightTimerChips since={onSiteSince} service={service} value={adjustedMinutes} locked={locked} onChange={onAdjustedMinutes} />
         <fieldset className="tech-visit-form" disabled={locked}>
-          <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} />
+          <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} classic={classic} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           <VisitPromisesSlot show={phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
@@ -2803,7 +2813,7 @@ function VisitStep({
             hidden={diagUi.active} productVoice={productVoice} products={products} active={active}
             sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
             editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-            phase1={phase1} stationServicedCount={stationServicedCount} stockNotices={stockNotices}
+            phase1={phase1} stationServicedCount={stationServicedCount} stockNotices={stockNotices} classic={classic}
           />
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
@@ -2888,7 +2898,7 @@ function suggestedDoseForRow(row, dosageCtx) {
 
 function ProductsSection({
   products, heardLines = null, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse,
-  stickyPicks = false, taurusNote = null, quickAmounts = false, dosageCtx = null,
+  stickyPicks = false, taurusNote = null, quickAmounts = false, dosageCtx = null, search, classic,
 }) {
   const { rows, editingId, setEditingId, updateRow, removeRow, addProtocolPickerProduct, scaleRows } = products;
   const editorId = useId();
@@ -2925,9 +2935,10 @@ function ProductsSection({
           </span>
         ) : editAmountsButton}
       </div>
+      {search}
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
       <ProductSizingControls rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />
-      <div className="tech-visit-tile-grid">
+      <div className={classic ? 'tech-visit-tile-grid' : 'tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines'}>
         {rows.map((row) => (
           <ProductTile
             key={row.productId}
@@ -2942,7 +2953,7 @@ function ProductsSection({
           />
         ))}
       </div>
-      {taurusNote && <p className="tech-visit-muted" role="status">{taurusNote}</p>}
+      {taurusNote && <p className="tech-brief-warning" role="status">{taurusNote}</p>}
       {heardLines}
       {editing && (
         <AddedProductEditor

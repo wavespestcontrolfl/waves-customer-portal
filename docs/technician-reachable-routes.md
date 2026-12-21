@@ -79,6 +79,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/dispatch/:serviceId/complete-preview` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/completion-profile` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/completion-status` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/customer-messages` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/customer-pick` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/default-products` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/fast-complete/voice-fill/clip` | admin-dispatch |

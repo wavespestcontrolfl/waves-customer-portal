@@ -72,6 +72,7 @@ import {
   Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, RecoveryOnlyView, SavedView, SheetHeader, VisitNote, useFastCompleteCloseGuard,
   refusalWithoutContext, submissionHolds, toggleInSet, usePhotoManager,
 } from './FastCompleteParts';
+import CustomerMessages, { useCustomerMessages } from './CustomerMessages';
 import TechServicePhotosModal from './TechServicePhotosModal';
 import { ActionFeedback, Field, Input } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -295,6 +296,7 @@ function AssessmentForm({ service, request, row, submission, locked, photos, dic
   const creditShown = offersInspectionCredit(service) && service?.completionProfileLookupFailed !== true;
   const [offerCredit, setOfferCredit] = useState(true);
   const visitPhotos = useVisitPhotos({ serviceId: service?.id, request, version: photos.version });
+  const customerMessages = useCustomerMessages({ serviceId: service?.id, request });
 
   // A won consultation (the sale closed first) keeps its read: the sheet shows
   // it and writes nothing.
@@ -339,6 +341,7 @@ function AssessmentForm({ service, request, row, submission, locked, photos, dic
     <div className="tech-visit-form-area">
       <div className="tech-visit-body">
         <fieldset className="tech-visit-form" disabled={locked}>
+          <CustomerMessages found={customerMessages} />
           <VisitNote note={note} onChange={setNote} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked} micInside />
           <PhotoStripSection photos={visitPhotos.photos} locked={formLocked} onOpen={photos.open} />
           {locksOutcome ? (

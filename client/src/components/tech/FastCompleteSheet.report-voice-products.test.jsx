@@ -84,7 +84,7 @@ const SERVICE = {
 
 async function openSheet(request, props = { voiceFillEnabled: true }) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
-  await screen.findByText(/Taurus SC 1.6 fl oz/);
+  await screen.findByText('1.6 fl oz');
 }
 async function generate(label = 'Generate AI report') {
   if (label === 'Generate AI report') {

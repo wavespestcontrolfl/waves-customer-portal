@@ -61,8 +61,8 @@ describe('taurusYearlyOf', () => {
 
 describe('notes', () => {
   it('names the count in the left-out line when the home has no room', () => {
-    expect(taurusLeftOutLine(FULL)).toBe("Taurus left out: this home reached the label's yearly limit (4 this year).");
-    expect(taurusLeftOutLine(TWO_HIGH)).toBe("Taurus left out: this home reached the label's yearly limit (2 this year).");
+    expect(taurusLeftOutLine(FULL)).toBe("Skip Taurus: yearly label limit reached (4 this year).");
+    expect(taurusLeftOutLine(TWO_HIGH)).toBe("Skip Taurus: yearly label limit reached (2 this year).");
     expect(taurusLeftOutLine(ROOM)).toBeNull();
   });
 
@@ -103,7 +103,7 @@ describe('notes', () => {
   });
 
   it('shows the warning in place of the left-out line once Taurus is back on the list', () => {
-    expect(taurusYearlyNote(FULL, [], { mixVisit: true })).toMatch(/^Taurus left out: this home reached/);
+    expect(taurusYearlyNote(FULL, [], { mixVisit: true })).toMatch(/^Skip Taurus: yearly label limit reached/);
     expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { mixVisit: true })).toMatch(/^Over the label's yearly Taurus limit/);
   });
 

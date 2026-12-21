@@ -3719,3 +3719,10 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The old Overview drew for an instant on every load and sent a wasted read. Its switch was retired on 2026-12-01 (#9024), so no login could stay on it. The Queue and Hygiene panels were retired to the Mac terminal on 2026-12-01 and had no importer. This supersedes the 2026-09-05 note that a dark gate keeps `AgentOpsPage`.
 **Retained** The hub read, the area strip, every tab's URL, the retired-tab fallback to Overview, and the server routes behind the removed pages.
 **Revisit if** the owner wants the old task list for leads and reviews back on a screen.
+
+## 2026-12-21 — Complete service sheets read at a glance
+
+**Decision** The top of every complete sheet lists what the customer reported, one pest per line with the place on the right, then their texts and emails, one line each, opened in full with a tap (`CustomerMessages`). The call button says `Call`. The Products section always shows its search; picking a product opens it on the amount. Products are one per line with the amount on the right, and a yearly Taurus limit is a highlighted `Skip Taurus` line. Suggested products are no longer struck through.
+**Why** The owner uses the sheet in the field: "look at it and know what we need to do. Not have like a paragraph of verbiage."
+**Retained** WDO, the slab pre-treat certificate and termite pretreatment keep their layout (`keepsClassicCompleteSheet`); Bora-Care takes the new one. The Taurus line warns and never blocks. The existing screening of customer messages, the fast-complete gate and `+ Other product` in the edit view are unchanged.
+**Revisit if** the messages push the visit note too far down on a phone.
