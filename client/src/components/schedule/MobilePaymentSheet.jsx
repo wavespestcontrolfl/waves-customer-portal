@@ -230,16 +230,24 @@ function PaymentMethodTile({ method, disabled }) {
   );
 }
 
-function OtherPaymentMethods({ methods, busy }) {
-  if (!methods.length) return null;
+function OtherPaymentMethods({ methods, busy, isAdmin }) {
   return (
     <>
-      <div className="pt-2 text-14 font-semibold uppercase tracking-label visit-sheet-muted">Other ways to pay</div>
-      <div className="grid grid-cols-2 gap-3">
-        {methods.map((m) => (
-          <PaymentMethodTile key={m.key} method={m} disabled={busy || m.disabled} />
-        ))}
-      </div>
+      {methods.length > 0 && (
+        <>
+          <div className="pt-2 text-14 font-semibold uppercase tracking-label visit-sheet-muted">Other ways to pay</div>
+          <div className="grid grid-cols-2 gap-3">
+            {methods.map((m) => (
+              <PaymentMethodTile key={m.key} method={m} disabled={busy || m.disabled} />
+            ))}
+          </div>
+        </>
+      )}
+      {!isAdmin && (
+        <div className="text-14 text-center visit-sheet-muted">
+          Cash or check: the office records it.
+        </div>
+      )}
     </>
   );
 }
@@ -421,12 +429,7 @@ export default function MobilePaymentSheet({
           </div>
         )}
 
-        <OtherPaymentMethods methods={methods} busy={checkoutBusy} />
-        {!isAdmin && (
-          <div className="text-14 text-center visit-sheet-muted">
-            Cash or check: the office records it.
-          </div>
-        )}
+        <OtherPaymentMethods methods={methods} busy={checkoutBusy} isAdmin={isAdmin} />
       </PaymentSheet>
 
       {showManualCard && invoiceToken && (
