@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import EquipmentMaintenancePage from './EquipmentMaintenancePage';
 const ok = body => ({ ok: true, json: async () => body });
@@ -28,8 +28,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function openAnalytics() {
- render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
- fireEvent.click(await screen.findByText('Analytics'));
+ render(<MemoryRouter><EquipmentMaintenancePage initialTab="analytics" /></MemoryRouter>);
  await screen.findByText('Brake check');
 }
 it('keeps urgency tones on due-schedule priorities', async () => {

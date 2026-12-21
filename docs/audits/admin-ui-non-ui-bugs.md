@@ -27,7 +27,7 @@ Separate follow-up register requested by the owner. Keep functional/data defects
 - **Fix and validation:** Canonical client helpers preserve date-only fields, use Eastern verification defaults, and serialize selected noon Eastern as an explicit UTC instant. Eight component tests plus four existing date-helper tests passed under both UTC and Eastern process timezones (24 executions). Synthetic desktop/phone captures confirm January 1 purchase dates and the Eastern evening default. Final-head CI and Codex review passed; no live calibration or database migration was run.
 ## ADMIN-BUG-005 — A second Equipment toast is dismissed early by the previous toast's timer
 
-- **Status:** Fixed in `EquipmentPage.jsx` (admin audit 2026-12-19, equipment lane). `EquipmentMaintenancePage.jsx` carries the same pattern; the lane's next pull request fixes it there.
+- **Status:** Fixed in `EquipmentPage.jsx` and in `EquipmentMaintenancePage.jsx`, which carried the same pattern (admin audit 2026-12-19, equipment lane).
 - **Priority:** P3 — a confirmation can vanish in well under a second, so the operator can miss what was saved. No data is affected.
 - **Found:** September 11, 2026, on the integrated Equipment series; `client/src/pages/admin/EquipmentPage.jsx`.
 - **Source:** `EquipmentPage.jsx`, `showToast`: `setToast(m); setTimeout(() => setToast(""), 3500);`. Each call starts a new dismissal timer and never clears the one the previous toast started.
@@ -35,11 +35,11 @@ Separate follow-up register requested by the owner. Keep functional/data defects
 - **Actual:** The earlier toast's timer fires against whatever message is showing. Measured in the synthetic browser run at fixture head `19d8b544a`: `Mileage logged` stayed on screen 284ms in desktop Chromium and 322ms in touch WebKit, and `Costs recalculated from current inventory prices` 2470ms and 2420ms — against the intended 3500ms. An earlier run of the same fixture measured `Mileage logged` at 348ms/337ms and `Maintenance recorded` at 1775ms, so how short the window gets depends on run timing, not on which message it is. The timeline is recorded per browser in `.tmp/admin-equipment-foundation/report.json` under `state.toasts`.
 - **Expected:** Each toast is readable for its own full interval; a newer toast replaces the older one and restarts the countdown.
 - **Evidence:** MutationObserver timeline of every `role="status"` render in both browsers, plus the code path above. Frontend only; no database, provider or live record was involved. A one-line `clearTimeout` on a ref would fix it, but the fix is a behavior change and does not belong in a strict 1:1 presentation slice.
-- **Fix and validation:** `showToast` keeps its timer on a ref and clears it before it starts the next one. `EquipmentPage.search.test.jsx` ("a second save inside 3.5 seconds keeps its message for its own full time") pins the timing with fake timers.
+- **Fix and validation:** `showToast` keeps its timer on a ref and clears it before it starts the next one. `EquipmentPage.search.test.jsx` ("a second save inside 3.5 seconds keeps its message for its own full time") pins the timing with fake timers. `EquipmentMaintenancePage.search.test.jsx` ("never takes a tap away from the page under it") pins the same timing on the Maintenance tab.
 
 ## ADMIN-BUG-006 — A failed fleet-card detail read is silent
 
-- **Status:** Open; not changed by the Equipment UI migration. A local error/retry surface was written for the migration and removed during review because it changed behavior rather than presentation.
+- **Status:** Fixed by #7714: the expanded card shows the error with Retry. This entry stayed open by mistake; corrected in the admin audit of 2026-12-19.
 - **Priority:** P2 — the card expands onto an empty area with no error and no way to retry beyond collapsing it again.
 - **Found:** September 11, 2026, on the integrated Equipment series; `client/src/pages/admin/EquipmentMaintenancePage.jsx`.
 - **Source:** `EquipmentCard`'s detail effect: `Promise.all([...]).then(...).catch(console.error)`, with the detail block rendered only when `isExpanded && detail`. The effect's dependencies are `[isExpanded, eq.id, eq.category, detail]`, so after a failure nothing re-requests while the card stays open.
@@ -47,7 +47,7 @@ Separate follow-up register requested by the owner. Keep functional/data defects
 - **Actual:** The card expands with no detail block, no alert and no pending indicator; the only trace is a console error. Collapsing and re-expanding the card issues the read again and recovers.
 - **Expected:** Distinguish an unavailable detail read from an empty one and offer a retry, as the tab-level reads on this page already do.
 - **Evidence:** Injected 503 in the synthetic browser run at fixture head `19d8b544a`, in both desktop Chromium and touch WebKit: no `role="alert"` in `main`, no Record Maintenance action, and recovery only after a collapse/expand cycle. Frontend only; no database or provider was involved.
-- **Fix and validation:** Not fixed. The QA fixture asserts the current contract — silence on failure, recovery on re-expansion — so the behavior is pinned while the defect is tracked here.
+- **Fix and validation:** #7714 added the error and Retry to the expanded card. `EquipmentMaintenancePage.detail-load.test.jsx` pins it.
 
 ## ADMIN-BUG-001 — Unrelated invoice can block marking a status-only visit free
 

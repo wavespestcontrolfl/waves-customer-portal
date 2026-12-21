@@ -184,8 +184,8 @@ export default function EquipmentPage() {
           recalculation are owner-only writes, and so are calibration entry
           and verification (owner 2026-10-03: not set up yet). */}
       {tab === "assets" && <EquipmentTab showToast={showToast} editing={editing} setEditing={setEditing} canEdit={isAdminRole} />}
-      {tab === "maintenance" && <EquipmentMaintenancePage key="maintenance" embedded initialTab="fleet" readOnly={!isAdminRole} />}
-      {tab === "analytics" && isAdminRole && <EquipmentMaintenancePage key="analytics" embedded initialTab="analytics" />}
+      {tab === "maintenance" && <EquipmentMaintenancePage key="maintenance" initialTab="fleet" readOnly={!isAdminRole} />}
+      {tab === "analytics" && isAdminRole && <EquipmentMaintenancePage key="analytics" initialTab="analytics" />}
       {tab === "tank-mixes" && <TankMixTab showToast={showToast} canEdit={isAdminRole} />}
       {tab === "job-costs" && isAdminRole && <JobCostTab />}
       {tab === "calibrations" && <EquipmentCalibrationPanel readOnly={!isAdminRole} />}
