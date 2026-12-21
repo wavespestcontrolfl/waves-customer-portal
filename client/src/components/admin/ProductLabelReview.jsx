@@ -128,7 +128,29 @@ function RateContext({ direction, source, index, selection }) {
   </>;
 }
 
-function Evidence({ entry, kind, selection }) {
+function RatePassage({ direction, index, source, selection, prepared }) {
+  const card = (
+    <EvidenceCard label={direction.useSite} value="Label passage" quote={direction.quote}
+      page={direction.page} sourceUrl={source.url}
+      evidence={<RateContext direction={direction} source={source} index={index} selection={selection} />}>
+      <p className="my-2 text-ui-body text-ink-secondary">
+        {[direction.targets, direction.method].filter(Boolean).join(" · ")}
+      </p>
+    </EvidenceCard>
+  );
+  if (!prepared) return card;
+  return (
+    <details className="border-0 border-b border-solid border-zinc-200">
+      <summary className="box-border min-h-11 cursor-pointer py-3 text-ui-body font-medium text-zinc-900">
+        {direction.targets} · {direction.useSite}
+        {selection.indexes.includes(index) && <span className="ml-2 text-waves-blue-dark">Selected</span>}
+      </summary>
+      <div className="pb-3">{card}</div>
+    </details>
+  );
+}
+
+function Evidence({ entry, kind, selection, prepared }) {
   return (
     <div className="grid gap-3">
       <div className="rounded-sm bg-zinc-50 p-3">
@@ -153,24 +175,8 @@ function Evidence({ entry, kind, selection }) {
       </div>
       {kind === "rates"
         ? (entry.facts.directions || []).map((direction, index) => (
-            <EvidenceCard
-              key={index}
-              label={direction.useSite}
-              value="Label passage"
-              quote={direction.quote}
-              page={direction.page}
-              sourceUrl={entry.source.url}
-              evidence={<RateContext direction={direction} source={entry.source} index={index} selection={selection} />}
-            >
-              <p className="my-2 text-ui-body text-ink-secondary">
-                {[
-                  direction.targets,
-                  direction.method,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            </EvidenceCard>
+            <RatePassage key={index} direction={direction} index={index} source={entry.source}
+              selection={selection} prepared={prepared} />
           ))
         : Object.entries(FIELD_LABELS).map(([key, [label, unit]]) => {
             const fact = entry.facts[key];
@@ -221,7 +227,28 @@ function EarlierRateDraft({ source }) {
   </>;
 }
 
-function DraftDecision({ draft, productId, kind, disabled, replacing, decide }) {
+function DraftChoice({ review, productId, kind, disabled, act }) {
+  const [original, setOriginal] = useState(false);
+  const alternative = kind === "rates" && review.preparedDraft;
+  const prepared = Boolean(alternative && !original);
+  const draft = prepared ? alternative : review.draft;
+  const decide = (decision, extra) => act("/decision", { candidateId: draft.id, decision, ...extra });
+  return <>
+    {alternative && <div className="space-y-2">
+      <p className="m-0 text-ui-body font-medium">
+        {prepared ? "Prepared passages" : "Original draft"} · {draft.facts.directions.length}
+      </p>
+      <Button variant="ghost" className="w-full" disabled={disabled} onClick={() => setOriginal(!original)}>
+        {prepared ? "Show original draft" : "Show prepared passages"}
+      </Button>
+      <p className="m-0 text-ui-body text-ink-secondary">Switching clears selections. A decision closes both views.</p>
+    </div>}
+    <DraftDecision key={draft.id} draft={draft} productId={productId} kind={kind} disabled={disabled}
+      prepared={prepared} replacing={review.active?.status === "approved"} decide={decide} />
+  </>;
+}
+
+function DraftDecision({ draft, productId, kind, disabled, replacing, decide, prepared }) {
   const copy = KINDS[kind];
   const rates = kind === "rates";
   const legacy = rates && draft.promptVersion !== "epa_rates_v2";
@@ -240,7 +267,7 @@ function DraftDecision({ draft, productId, kind, disabled, replacing, decide }) 
   const blocked = disabled || (rates && !indexes.length);
   return <>
     {legacy && <EarlierRateDraft source={draft.source} />}
-    <Evidence entry={draft} kind={kind} selection={rates && !legacy ? { indexes, toggle, disabled } : null} />
+    <Evidence entry={draft} kind={kind} prepared={prepared} selection={rates && !legacy ? { indexes, toggle, disabled } : null} />
     {!legacy && <>
       {rates && <p className="text-ui-body font-medium">
         {indexes.length} of {draft.facts.directions.length} selected. Approval closes this draft.
@@ -249,10 +276,10 @@ function DraftDecision({ draft, productId, kind, disabled, replacing, decide }) 
       <Checkbox className="shrink-0" id={`${copy.path}-${productId}`} label={copy.confirm}
         checked={confirmed} disabled={blocked} onChange={event => setConfirmed(event.target.checked)} />
     </>}
-    <div className="grid grid-cols-2 gap-2">
-      <Button variant={rates ? "ghost" : "primary"} className="w-full" disabled={disabled} onClick={() => decide("reject")}>
+    <div className="grid grid-flow-col auto-cols-fr gap-2">
+      {!prepared && <Button variant={rates ? "ghost" : "primary"} className="w-full" disabled={disabled} onClick={() => decide("reject")}>
         Reject candidate
-      </Button>
+      </Button>}
       {!legacy && <Button variant="primary" className="w-full" disabled={blocked || !confirmed}
         onClick={approve}>
         {copy.approve}
@@ -334,7 +361,6 @@ function ProductLabelReview({ product, kind }) {
   const draft = review?.draft;
   const active = review?.active;
   const disabled = busy || loading;
-  const decide = (decision, extra) => act("/decision", { candidateId: draft.id, decision, ...extra });
 
   return (
     <UiSurface
@@ -404,8 +430,7 @@ function ProductLabelReview({ product, kind }) {
                 {product.formulation || "formulation not recorded"} · EPA{" "}
                 {product.epaRegNumber || "not recorded"}
               </p>
-              <DraftDecision key={draft.id} draft={draft} productId={product.id} kind={kind} disabled={disabled}
-                replacing={active?.status === "approved"} decide={decide} />
+              <DraftChoice key={draft.id} review={review} productId={product.id} kind={kind} disabled={disabled} act={act} />
             </div>
           ) : (
             <Button
