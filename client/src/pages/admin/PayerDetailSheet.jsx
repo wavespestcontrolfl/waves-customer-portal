@@ -122,7 +122,7 @@ function plainActionError(message) {
 function successText(label, d) {
   if (d?.alreadyPaid) return "This statement was already paid.";
   const delivery = d?.delivery;
-  if (delivery?.skipped) return "Statement closed. It was already sent, so it did not go again.";
+  if (delivery?.skipped) return "This statement was already closed, so nothing was emailed.";
   if (delivery?.pending) return "The email is already sending. Check this statement again in a minute.";
   const to = delivery?.recipient?.email;
   return to ? `${label} to ${to}.` : `${label}.`;
@@ -430,14 +430,13 @@ function StatementDetail({ payerId, statement, recipient, onChanged, onPendingCh
       const r = await adminFetch(path, { method: "POST", body: body || {} });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) {
-        // Partial success: "Close & send" finalizes the statement, then 422s if the
-        // AP delivery is blocked — the response still carries the frozen statement.
-        // Refresh so the row reflects `finalized` (not stale `open`) and exposes the
-        // forced "Send to AP" retry path, instead of stranding the operator on a
-        // close button that can't escape the blocked first-delivery key.
+        // A refusal can still change state. "Close & send" finalizes the statement
+        // before a blocked send 422s (the response carries the frozen statement):
+        // refresh the sheet, so the row shows `finalized` with the forced "Send to
+        // AP" retry. A failed reminder pauses the chain: reread this statement.
         const reason = plainActionError(d?.error);
         setNotice({ tone: "err", text: d?.statement ? `Statement closed, but not sent. ${reason}` : reason });
-        if (d?.statement) await reloadAfterAction();
+        await (d?.statement ? reloadAfterAction() : loadDetail());
         return false;
       }
       // A settled payment can still carry a warning (review asks not recorded);

@@ -31,7 +31,7 @@ function stubSheet({ statement, sequence = { status: "active", next_step_label: 
     if (options?.method === "POST") return post(url, JSON.parse(options.body));
     if (url.endsWith("/statements")) return response({ statements: [statement] });
     if (url.endsWith("/ar")) return response({ summary: { statement_count: 0 } });
-    if (url.endsWith("/followups")) return response({ sequence });
+    if (url.endsWith("/followups")) return response({ sequence: typeof sequence === "function" ? sequence() : sequence });
     return response({ lines: [] });
   });
   vi.stubGlobal("fetch", fetch);
@@ -83,6 +83,28 @@ describe("statement sends ask first and name the real recipient", () => {
     fireEvent.click((await confirmDialog()).getByRole("button", { name: "Resend" }));
     expect(await screen.findByText("The email is already sending. Check this statement again in a minute.")).toBeInTheDocument();
     expect(screen.queryByText(/Statement sent/)).not.toBeInTheDocument();
+  });
+
+  it("does not claim an earlier send when the close found the statement already closed", async () => {
+    const delivery = { ok: true, skipped: "already_delivered", status: "paid" };
+    stubSheet({ statement: STATEMENTS.open, post: () => response({ statement: { ...STATEMENTS.open, status: "paid" }, delivery }) });
+    await openStatement(STATEMENTS.open);
+    fireEvent.click(await screen.findByRole("button", { name: "Close & send" }));
+    fireEvent.click((await confirmDialog()).getByRole("button", { name: "Close & send" }));
+    expect(await screen.findByText("This statement was already closed, so nothing was emailed.")).toBeInTheDocument();
+  });
+
+  it("rereads the reminder status after a failed reminder send", async () => {
+    let sequence = { status: "active", next_step_label: "Second reminder" };
+    // The server pauses the chain when a reminder fails to send.
+    const failSend = () => { sequence = { status: "paused", paused_reason: "delivery_failed" }; return response({ error: "delivery_failed" }, 422); };
+    stubSheet({ statement: STATEMENTS.sent, sequence: () => sequence, post: failSend });
+    await openStatement(STATEMENTS.sent);
+    fireEvent.click(await screen.findByRole("button", { name: "Send reminder now" }));
+    fireEvent.click((await confirmDialog()).getByRole("button", { name: "Send reminder" }));
+    expect(await screen.findByText(/Reminders:\s*paused/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Send reminder now" }));
+    expect((await confirmDialog()).getByText(/This turns reminders back on\./)).toBeInTheDocument();
   });
 
   it("asks before Close only and before Stop, and sends the optional stop reason", async () => {
