@@ -21,6 +21,7 @@
  * refusal — never a partial row.
  */
 
+const crypto = require('crypto');
 const sharp = require('sharp');
 
 const db = require('../models/db');
@@ -187,30 +188,46 @@ async function resolveMessagePhotos(entries) {
   return { photos, customerId: customerIds[0] || null };
 }
 
+// The id a visit photo is offered and picked under. A staged photo is promoted
+// to the visit's record as a NEW row (promoteStagedServicePhotos inserts into
+// service_photos and deletes the staged row), so a row id does not outlive the
+// promotion. The stored object does: the promotion copies s3_key as it is. The
+// id is derived from it, so a photo picked while staged still resolves after
+// the promotion.
+const visitPhotoId = (s3Key) => crypto.createHash('sha256').update(String(s3Key)).digest('hex').slice(0, 32);
+
 // A visit's photos in the order its own photo list shows them (GET
 // /api/tech/services/:id/photos): on its latest service record once the visit
 // is complete, staged on the visit while it is open. Both are read, because a
 // photo added as the visit completes can still be staged.
+//
+// Staged rows are read FIRST, then the record and its photos. A promotion
+// that lands between the reads is then seen in both and kept once (by
+// s3_key); read the other way round, it would be in neither.
 async function visitPhotoRows(visitId) {
+  const staged = await db('scheduled_service_photo_staging')
+    .where({ scheduled_service_id: visitId })
+    .orderBy('captured_at', 'asc')
+    .orderBy('sort_order', 'asc')
+    .select('s3_key', 'caption');
   const record = await db('service_records')
     .where({ scheduled_service_id: visitId })
     .orderBy('created_at', 'desc')
     .first('id');
-  const [recorded, staged] = await Promise.all([
-    record
-      ? db('service_photos')
-        .where({ service_record_id: record.id })
-        .orderBy('sort_order', 'asc')
-        .orderBy('created_at', 'asc')
-        .select('id', 's3_key', 'caption')
-      : [],
-    db('scheduled_service_photo_staging')
-      .where({ scheduled_service_id: visitId })
-      .orderBy('captured_at', 'asc')
+  const recorded = record
+    ? await db('service_photos')
+      .where({ service_record_id: record.id })
       .orderBy('sort_order', 'asc')
-      .select('id', 's3_key', 'caption'),
-  ]);
-  return [...recorded, ...staged];
+      .orderBy('created_at', 'asc')
+      .select('s3_key', 'caption')
+    : [];
+  const byKey = new Map();
+  for (const photo of [...recorded, ...staged]) {
+    if (photo.s3_key && !byKey.has(photo.s3_key)) {
+      byKey.set(photo.s3_key, { id: visitPhotoId(photo.s3_key), s3_key: photo.s3_key, caption: photo.caption });
+    }
+  }
+  return [...byKey.values()];
 }
 
 /**

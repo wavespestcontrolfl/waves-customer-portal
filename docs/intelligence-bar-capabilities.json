@@ -24021,6 +24021,54 @@
       }
     },
     {
+      "id": "3eda5b9a3dc946a608e5b82e",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
+        "line": 248,
+        "handler": "build"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/photo-assessments/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "7SDAdioLyuPwE7cQ1A9Uzf7lZ7mnmQoSEQfZXJt3wzE",
+      "evidence": [
+        "client/src/components/tech/FastCompleteAssessmentSheet.send-assessment.test.jsx",
+        "server/tests/photo-assessment-from-visit.db.test.js"
+      ],
+      "exception": {
+        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet: traced from the Build assessment button to POST /admin/photo-assessments/:type with visit_photos (requireAdmin; 403 GATE_DARK while the gate is off).",
+        "reason": "Each build runs one paid photo analysis, so it starts only on an admin's Build assessment click with the photos they picked. Nothing is sent to the customer. No assistant tool is added."
+      }
+    },
+    {
+      "id": "3d60323c66d15d3715ffd260",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
+        "line": 196,
+        "handler": "useVisitAssessmentPhotos"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/photo-assessments/visit/:param/photos",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "dNOiFOh2N_P7eAf3Um0lroTmYVvMXhwyJc2WOaFdT2w",
+      "evidence": [
+        "client/src/components/tech/FastCompleteAssessmentSheet.send-assessment.test.jsx",
+        "server/tests/photo-assessment-from-visit.db.test.js"
+      ],
+      "exception": {
+        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet (GATE_ASSESSMENT_ESTIMATE_PAGE, dark): traced from useVisitAssessmentPhotos to the new GET /admin/photo-assessments/visit/:id/photos (adminAuthenticate + requireAdmin; { enabled: false } while the gate is off).",
+        "reason": "Read-only request. It lists one Waves Assessment visit's own photos with short-lived view links so an admin can pick which to build from. Nothing is analyzed, sent or stored, and no assistant tool is added."
+      }
+    },
+    {
       "id": "8e78953a07c6c71199965dc6",
       "module": "shared admin",
       "ui": {

@@ -45,7 +45,7 @@ jest.mock('../services/pest-identification', () => ({
 const knex = require('knex');
 const express = require('express');
 const sharp = require('sharp');
-const { randomUUID } = require('crypto');
+const { randomUUID, createHash } = require('crypto');
 
 const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(90000);
@@ -112,7 +112,10 @@ const visitPhotos = (visitId) => call('GET', `visit/${visitId}/photos`);
 const build = (type, visitId, photoIds, extra = {}) => call('POST', type, {
   visit_photos: { scheduled_service_id: visitId, photo_ids: photoIds }, ...extra,
 });
-const ids = (rows) => rows.map((row) => row.id);
+// The id a photo is offered and picked under: one identity for the stored photo, staged or on the record (a list
+// the API returned already carries it).
+const photoId = (row) => (row.s3_key ? createHash('sha256').update(row.s3_key).digest('hex').slice(0, 32) : row.id);
+const ids = (rows) => rows.map(photoId);
 const assessments = (table, customerId) => mockPg(table).where({ customer_id: customerId });
 const analysisRuns = () => mockLadder.mock.calls.length + mockIdentifyPest.mock.calls.length;
 // Nothing was read from storage, nothing analyzed, nothing recorded.
@@ -185,9 +188,9 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
         enabled: true,
         max_photos: 5,
         photos: [
-          { id: first.id, caption: null, url: `https://signed.example/${first.s3_key}` },
-          { id: second.id, caption: 'Thin turf by the driveway', url: `https://signed.example/${second.s3_key}` },
-          { id: staged.id, caption: 'Added as the visit closed', url: `https://signed.example/${staged.s3_key}` },
+          { id: photoId(first), caption: null, url: `https://signed.example/${first.s3_key}` },
+          { id: photoId(second), caption: 'Thin turf by the driveway', url: `https://signed.example/${second.s3_key}` },
+          { id: photoId(staged), caption: 'Added as the visit closed', url: `https://signed.example/${staged.s3_key}` },
         ],
       });
     });
@@ -198,7 +201,7 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
       const later = await addStagedPhoto(visit, { captured_at: new Date('2026-12-20T15:05:00Z') });
       const earlier = await addStagedPhoto(visit, { captured_at: new Date('2026-12-20T15:00:00Z') });
       const answer = await visitPhotos(visit.id);
-      expect(ids(answer.body.photos)).toEqual([earlier.id, later.id]);
+      expect(ids(answer.body.photos)).toEqual(ids([earlier, later]));
     });
 
     test('only the latest record of a visit counts, and another visit\'s photos never show', async () => {
@@ -211,7 +214,7 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
       const other = await addVisitWithPhotos(2);
       await addStagedPhoto(other.visit);
 
-      expect(ids((await visitPhotos(visit.id)).body.photos)).toEqual([kept.id]);
+      expect(ids((await visitPhotos(visit.id)).body.photos)).toEqual(ids([kept]));
     });
 
     test('a visit with no photos offers an empty list', async () => {
@@ -258,7 +261,7 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
       const record = await addRecord(visit);
       const [one, two, three] = [await addRecordPhoto(record, { sort_order: 0 }), await addRecordPhoto(record, { sort_order: 1 }), await addRecordPhoto(record, { sort_order: 2 })];
 
-      const built = await build('lawn', visit.id, [three.id, one.id]);
+      const built = await build('lawn', visit.id, ids([three, one]));
       expect(built.status).toBe(201);
       expect(built.body).toEqual({ success: true, id: expect.any(String), type: 'lawn' });
 
@@ -322,14 +325,53 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
       const customer = await addCustomer();
       const visit = await addVisit(customer, { status: 'on_site' });
       const staged = await addStagedPhoto(visit);
-      expect((await build('lawn', visit.id, [staged.id])).status).toBe(201);
+      expect((await build('lawn', visit.id, ids([staged]))).status).toBe(201);
       expect(mockGetPhotoBuffer.mock.calls.map(([key]) => key)).toEqual([staged.s3_key]);
+    });
+
+    // The sheet lists the photos once and keeps what it listed. Completion (or the visit's own photo list) then
+    // promotes the staged photos: each becomes a new row on the visit's record and its staged row is deleted.
+    test('a photo picked while staged still builds after it is promoted to the visit\'s record', async () => {
+      const customer = await addCustomer();
+      const visit = await addVisit(customer, { status: 'on_site' });
+      const staged = await addStagedPhoto(visit);
+      const [listed] = (await visitPhotos(visit.id)).body.photos;
+
+      const record = await addRecord(visit);
+      const { promoteStagedServicePhotos } = jest.requireActual('../services/service-photos');
+      const [promoted] = await promoteStagedServicePhotos({ scheduledServiceId: visit.id, serviceRecordId: record.id, knex: mockPg });
+      // The promotion really replaced the row: a new id, the staged row gone, the same stored photo.
+      expect(promoted.id).not.toBe(staged.id);
+      expect(await mockPg('scheduled_service_photo_staging').where({ scheduled_service_id: visit.id })).toEqual([]);
+      expect(promoted.s3_key).toBe(staged.s3_key);
+
+      // The photo is offered under the id it had before, and the pick made before the promotion still builds.
+      expect(ids((await visitPhotos(visit.id)).body.photos)).toEqual([listed.id]);
+      expect((await build('lawn', visit.id, [listed.id])).status).toBe(201);
+      expect(mockGetPhotoBuffer.mock.calls.map(([key]) => key)).toEqual([staged.s3_key]);
+    });
+
+    test('a photo seen both staged and on the record (a promotion between the two reads) is offered once', async () => {
+      const customer = await addCustomer();
+      const visit = await addVisit(customer);
+      const record = await addRecord(visit);
+      const staged = await addStagedPhoto(visit, { caption: 'Staged copy' });
+      await addRecordPhoto(record, { s3_key: staged.s3_key, caption: 'On the record' });
+      const { photos } = (await visitPhotos(visit.id)).body;
+      expect(photos).toEqual([{ id: photoId(staged), caption: 'On the record', url: `https://signed.example/${staged.s3_key}` }]);
+    });
+
+    test('a row id is not a photo id: a pick by the row\'s own id is refused', async () => {
+      const { customer, visit, photos } = await addVisitWithPhotos(1);
+      const refused = await build('lawn', visit.id, [photos[0].id]);
+      expect(refused).toEqual({ status: 400, body: { error: 'One of the photos is not on this visit — reopen the visit and try again.' } });
+      await expectNothingBuilt(customer.id);
     });
 
     test('a photo from another visit is refused, and nothing is read or analyzed', async () => {
       const { customer, visit, photos } = await addVisitWithPhotos(1);
       const other = await addVisitWithPhotos(1);
-      const refused = await build('lawn', visit.id, [photos[0].id, other.photos[0].id]);
+      const refused = await build('lawn', visit.id, ids([photos[0], other.photos[0]]));
       expect(refused).toEqual({ status: 400, body: { error: 'One of the photos is not on this visit — reopen the visit and try again.' } });
       await expectNothingBuilt(customer.id);
       await expectNothingBuilt(other.customer.id);
@@ -339,14 +381,14 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
       const { customer, visit, photos } = await addVisitWithPhotos(6);
       expect(await build('lawn', visit.id, [])).toEqual({ status: 400, body: { error: 'At least one photo is required' } });
       expect(await build('lawn', visit.id, ids(photos))).toEqual({ status: 400, body: { error: 'At most 5 photos per assessment' } });
-      const mixed = await build('lawn', visit.id, [photos[0].id], { photos: [{ data: 'aGVsbG8=', mimeType: 'image/jpeg' }] });
+      const mixed = await build('lawn', visit.id, ids([photos[0]]), { photos: [{ data: 'aGVsbG8=', mimeType: 'image/jpeg' }] });
       expect(mixed).toEqual({ status: 400, body: { error: 'An assessment from a visit uses only that visit’s photos.' } });
       await expectNothingBuilt(customer.id);
     });
 
     test('the same photo picked twice is read once', async () => {
       const { visit, photos } = await addVisitWithPhotos(1);
-      expect((await build('lawn', visit.id, [photos[0].id, photos[0].id])).status).toBe(201);
+      expect((await build('lawn', visit.id, ids([photos[0], photos[0]]))).status).toBe(201);
       expect(mockGetPhotoBuffer).toHaveBeenCalledTimes(1);
     });
 
@@ -354,8 +396,8 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
       const customer = await addCustomer();
       const lawnVisit = await addVisit(customer, { service_type: 'Lawn Care' });
       const photo = await addRecordPhoto(await addRecord(lawnVisit));
-      expect(await build('lawn', lawnVisit.id, [photo.id])).toEqual({ status: 404, body: { error: 'Visit not found' } });
-      expect(await build('lawn', randomUUID(), [photo.id])).toEqual({ status: 404, body: { error: 'Visit not found' } });
+      expect(await build('lawn', lawnVisit.id, ids([photo]))).toEqual({ status: 404, body: { error: 'Visit not found' } });
+      expect(await build('lawn', randomUUID(), ids([photo]))).toEqual({ status: 404, body: { error: 'Visit not found' } });
       expect((await call('POST', 'lawn', { visit_photos: 'nope' })).status).toBe(400);
       await expectNothingBuilt(customer.id);
     });
