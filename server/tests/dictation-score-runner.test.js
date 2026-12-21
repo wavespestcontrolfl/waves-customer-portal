@@ -83,6 +83,24 @@ describe('dictation-score-runner', () => {
     expect(computeWordErrorRate('about 1,500 square feet', 'about one thousand five hundred square feet').wer).toBe(0);
     expect(computeWordErrorRate('at 0.8 ounces per gallon, about 200 linear feet', 'at point eight ounces per gallon, about two hundred linear feet').wer).toBe(0);
     expect(computeWordErrorRate('Your balance is $125.', 'Your balance is one hundred twenty five dollars.').wer).toBe(0);
+
+    // Moved negation (same total count, reversed meaning) must fail; contraction paraphrase must pass.
+    const line25 = SCORE_SCRIPT.lines[24];
+    const reversed = scoreClipResult({
+      line: line25,
+      actualText: "Seeing chinch bugs, it's not drought stress. Recommend a soil check and watering change.",
+    });
+    expect(reversed.negationOk).toBe(false);
+    const contracted = scoreClipResult({
+      line: SCORE_SCRIPT.lines[2],
+      actualText: "Didn't treat the backyard, two dogs were out. Customer asked us to come back Thursday.",
+    });
+    expect(contracted.negationOk).toBe(true);
+    const spuriousNeg = scoreClipResult({
+      line: line1,
+      actualText: 'Did not spray the perimeter with Taurus SC at 0.8 ounces per gallon, about 200 linear feet.',
+    });
+    expect(spuriousNeg.negationOk).toBe(false);
   });
 
   test('aggregates arms, picks winner avoiding negation failures, and renders Markdown table', () => {
@@ -126,6 +144,29 @@ describe('dictation-score-runner', () => {
     expect(geminiReq.body.model).toBe('gemini-transcribe-1');
     expect(geminiReq.body.generation_config.transcription_config.custom_vocabulary).toEqual(['Taurus SC', 'kyllinga']);
     expect(gemRes).toEqual({ text: 'Taurus SC applied', hasWordConfidence: false });
+
+    // Documented Gemini Interactions REST response places model text inside steps[].content[].
+    const gemStepsRes = await transcribeGeminiClip({
+      buffer: Buffer.from('audio-bytes'),
+      mimeType: 'audio/mp4',
+      apiKey: 'gem_key',
+      fetchImpl: async () => ({
+        ok: true,
+        json: async () => ({
+          steps: [
+            { type: 'user_input', content: [{ type: 'text', text: 'ignore prompt' }] },
+            {
+              type: 'model_output',
+              content: [
+                { type: 'text', text: 'Taurus SC applied', words: [{ text: 'Taurus', confidence: 0.96 }] },
+                { type: 'text', text: 'around perimeter.' },
+              ],
+            },
+          ],
+        }),
+      }),
+    });
+    expect(gemStepsRes).toEqual({ text: 'Taurus SC applied around perimeter.', hasWordConfidence: true });
 
     const elRes = await transcribeElevenLabsClip({
       buffer: Buffer.from('audio-bytes'),

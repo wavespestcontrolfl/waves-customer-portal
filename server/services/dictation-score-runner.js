@@ -30,7 +30,7 @@ const WORD_NUMS = Object.freeze({
   seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50,
   sixty: 60, seventy: 70, eighty: 80, ninety: 90,
 });
-const NEGATION_RE = /^(?:not|no|never|none|without|don't|didn't|doesn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)$/;
+const NEGATION_RE = /^(?:not|no|never|none|without|cannot|don't|didn't|doesn't|won't|can't|couldn't|shouldn't|isn't|aren't|wasn't|weren't)$/;
 
 function spendCapError(message, details = {}) {
   return Object.assign(new Error(message), { code: 'SPEND_CAP_EXCEEDED', ...details });
@@ -165,38 +165,30 @@ function normalizeTokens(text) {
   return collapseCompoundNumbers(out);
 }
 
-function levenshtein(a, b) {
-  const m = a.length;
-  const n = b.length;
-  const prev = Array.from({ length: n + 1 }, (_, j) => j);
-  const curr = new Array(n + 1);
-  for (let i = 1; i <= m; i += 1) {
-    curr[0] = i;
-    for (let j = 1; j <= n; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+function buildEditMatrix(a, b) {
+  const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = 0; i <= a.length; i += 1) dp[i][0] = i;
+  for (let j = 0; j <= b.length; j += 1) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i += 1) {
+    for (let j = 1; j <= b.length; j += 1) {
+      dp[i][j] = Math.min(dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1), dp[i - 1][j] + 1, dp[i][j - 1] + 1);
     }
-    for (let j = 0; j <= n; j += 1) prev[j] = curr[j];
   }
-  return prev[n];
+  return dp;
 }
 
 function computeWordErrorRate(expected, actual) {
   const ref = normalizeTokens(expected);
   const hyp = normalizeTokens(actual);
   if (!ref.length) return { errors: hyp.length, refWords: 0, wer: hyp.length ? 1 : 0 };
-  const errors = levenshtein(ref, hyp);
+  const errors = buildEditMatrix(ref, hyp)[ref.length][hyp.length];
   return { errors, refWords: ref.length, wer: errors / ref.length };
 }
 
 function hasSubsequence(haystack, needle) {
   if (!needle.length || needle.length > haystack.length) return false;
   for (let i = 0; i <= haystack.length - needle.length; i += 1) {
-    let ok = true;
-    for (let j = 0; j < needle.length; j += 1) {
-      if (haystack[i + j] !== needle[j]) { ok = false; break; }
-    }
-    if (ok) return true;
+    if (needle.every((tok, j) => haystack[i + j] === tok)) return true;
   }
   return false;
 }
@@ -207,16 +199,32 @@ const isNumericKey = (key) => /[\d$]/.test(key) || /\b(?:zero|one|two|three|four
 function keyMatched(key, actual, actualNormTokens) {
   const k = String(key || '').trim();
   if (!k) return true;
-  if (isNumericKey(k)) {
-    const keyNorm = normalizeTokens(k);
-    if (hasSubsequence(actualNormTokens, keyNorm)) return true;
-  }
+  if (isNumericKey(k) && hasSubsequence(actualNormTokens, normalizeTokens(k))) return true;
   const exactRe = new RegExp(`(?<![a-z0-9])${escapeRe(k.toLowerCase())}(?![a-z0-9])`);
   return exactRe.test(String(actual || '').toLowerCase().replace(/[\u2018\u2019]/g, "'"));
 }
 
-function countNegations(text) {
-  return normalizeTokens(text).filter((t) => NEGATION_RE.test(t)).length;
+function alignTokens(a, b) {
+  const dp = buildEditMatrix(a, b);
+  const pairs = [];
+  for (let i = a.length, j = b.length; i > 0 || j > 0;) {
+    if (i > 0 && j > 0 && dp[i][j] === dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)) { pairs.push([a[i - 1], b[j - 1]]); i -= 1; j -= 1; }
+    else if (i > 0 && dp[i][j] === dp[i - 1][j] + 1) { pairs.push([a[i - 1], null]); i -= 1; }
+    else { pairs.push([null, b[j - 1]]); j -= 1; }
+  }
+  return pairs.reverse();
+}
+
+function negationsPreserved(expectedNorm, actualNorm) {
+  const pairs = alignTokens(expectedNorm, actualNorm);
+  const refNegs = [];
+  const hypNegs = [];
+  pairs.forEach(([r, h], idx) => {
+    if (r && NEGATION_RE.test(r)) refNegs.push(idx);
+    if (h && NEGATION_RE.test(h)) hypNegs.push(idx);
+  });
+  if (refNegs.length !== hypNegs.length) return false;
+  return refNegs.every((rIdx, k) => Math.abs(rIdx - hypNegs[k]) <= 1);
 }
 
 function findUnspokenBankWords(expected, actual, bankTerms = []) {
@@ -252,7 +260,7 @@ function scoreClipResult(opts) {
     keyHits,
     keyTotal: keys.length,
     zeroEdit: isZeroEditMatch(actual, expectedNorm, actualNorm, keyHits, keys.length),
-    negationOk: countNegations(actual) >= countNegations(expected),
+    negationOk: negationsPreserved(expectedNorm, actualNorm),
     unspokenBankWords: findUnspokenBankWords(expected, actual, bankTerms),
     latencyMs: Math.max(0, Math.round(Number(latencyMs) || 0)),
     costUsd: Number(costUsd) || 0,
@@ -356,18 +364,8 @@ async function transcribeElevenLabsClip({ buffer, mimeType = 'audio/webm', filen
 }
 
 module.exports = {
-  MAX_APPROVED_SPEND_CAP_USD,
-  ARM_PRICING_PER_MIN_USD,
-  estimateCallCostMicro,
-  createSpendCapGuard,
-  normalizeTokens,
-  computeWordErrorRate,
-  scoreClipResult,
-  aggregateArmScores,
-  pickWinningArm,
-  formatScoreTableMarkdown,
-  loadElevenLabsApiKey,
-  sanitizeElevenLabsKeyterms,
-  transcribeGeminiClip,
-  transcribeElevenLabsClip,
+  MAX_APPROVED_SPEND_CAP_USD, ARM_PRICING_PER_MIN_USD, estimateCallCostMicro, createSpendCapGuard,
+  normalizeTokens, computeWordErrorRate, scoreClipResult, aggregateArmScores, pickWinningArm,
+  formatScoreTableMarkdown, loadElevenLabsApiKey, sanitizeElevenLabsKeyterms,
+  transcribeGeminiClip, transcribeElevenLabsClip,
 };
