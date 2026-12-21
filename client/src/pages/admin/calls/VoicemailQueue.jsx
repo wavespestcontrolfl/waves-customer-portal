@@ -11,9 +11,11 @@ const RETURNED_MAX = 200;
 const RETURN_LABEL = { call: "Called back", text: "Texted back", answered: "Answered their call", ai_answered: "AI answered their call" };
 
 // Open inbound voicemails a return answered: id -> { via, at }, read in batches of the route's cap for every
-// loaded voicemail. Re-read whenever the list reloads (refreshKey), which it does each minute.
+// loaded voicemail. Re-read whenever the list reloads (refreshKey), which it does each minute. A failed read keeps
+// the last answer and says so (failed), so an unchecked voicemail is never shown as surely open.
 function useReturned(voicemails, refreshKey) {
   const [returned, setReturned] = useState({});
+  const [failed, setFailed] = useState(false);
   const ids = voicemails.filter((c) => c.direction === "inbound" && !c.voicemail_done_at).map((c) => c.id).join(",");
   useEffect(() => {
     if (!ids) return undefined;
@@ -21,11 +23,15 @@ function useReturned(voicemails, refreshKey) {
     const all = ids.split(",");
     const batches = Array.from({ length: Math.ceil(all.length / RETURNED_MAX) }, (_, i) => all.slice(i * RETURNED_MAX, (i + 1) * RETURNED_MAX));
     Promise.all(batches.map((batch) => adminFetch(`/admin/voicemail/returned?ids=${batch.join(",")}`)))
-      .then((reads) => { if (live) setReturned(Object.fromEntries(reads.flatMap((d) => d?.returned || []).map((r) => [r.id, r]))); })
-      .catch(() => { /* returns show on the next reload */ });
+      .then((reads) => {
+        if (!live) return;
+        setReturned(Object.fromEntries(reads.flatMap((d) => d?.returned || []).map((r) => [r.id, r])));
+        setFailed(false);
+      })
+      .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };
   }, [ids, refreshKey]);
-  return returned;
+  return { returned, failed };
 }
 
 // A row's newest Mark done or Reopen, as ms.
@@ -66,7 +72,7 @@ export default function VoicemailQueue({
 }) {
   const [showDone, setShowDone] = useState(false);
   const [limit, setLimit] = useState(PAGE);
-  const returned = useReturned(voicemails, refreshKey);
+  const { returned, failed: returnsFailed } = useReturned(voicemails, refreshKey);
   const { doneAt, setDone, savingId, notice } = useVoicemailDone(onChanged, returned, loadState.reload);
   // A return shows only while it is what makes the row done (not after Reopen or a manual stamp).
   const returnLabel = (c) => (doneAt(c) === returned[c.id]?.at ? RETURN_LABEL[returned[c.id]?.via] : null);
@@ -114,7 +120,9 @@ export default function VoicemailQueue({
             )}
           </ActionFeedback>
         )}
-        {loadState.error && <ActionFeedback error onRetry={loadState.reload} className="mb-3">Could not load voicemail.</ActionFeedback>}
+        {(loadState.error || returnsFailed) && (
+          <ActionFeedback error onRetry={loadState.reload} className="mb-3">Could not load all voicemail. Some shown as open may already be done.</ActionFeedback>
+        )}
         {shown.length === 0 ? (
           <div className="p-5 text-center text-14 text-ink-tertiary">
             {showDone ? "No voicemails marked done." : "No open voicemails."}

@@ -172,6 +172,23 @@ describe("CallLogTabV2 voicemail view", () => {
     }
   });
 
+  it("says when the return check fails instead of showing returned voicemail as surely open, and retries", async () => {
+    let fail = true;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("/admin/voicemail/returned")) {
+        return fail ? { ok: false, status: 500, headers: new Headers(), json: async () => ({ error: "down" }) } : ok({ returned: [{ id: CALLS[0].id, via: "call", at: now }] });
+      }
+      return ok(path.includes("/ai/admin/calls?") ? { calls: CALLS } : {});
+    }));
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    expect(await screen.findByText("Could not load all voicemail. Some shown as open may already be done.")).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
+    expect(screen.queryByText(/Could not load all voicemail/)).not.toBeInTheDocument();
+  });
+
   it("keeps voicemail out of the Calls view: no voicemail card and no Voicemail filter", async () => {
     stubFetch([]);
     render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
