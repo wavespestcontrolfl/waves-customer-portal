@@ -607,6 +607,12 @@ function validateSendChannelForIntake(intake, channel) {
 
 const NON_SENDABLE_ESTIMATE_STATUSES = new Set(['accepted', 'declined', 'expired', 'archived']);
 
+function hasUnresolvedManualSendAttempt(estimate) {
+  const estData = parseStoredEstimateJson(estimate?.estimate_data);
+  const attempts = estData?.manualSendAttempts;
+  return Array.isArray(attempts) && attempts.some((entry) => entry && entry.startedAt && !entry.result);
+}
+
 async function claimIntakeForSend({ database, intakeId, technician, isAdmin, channel, now, at }) {
   return database.transaction(async (trx) => {
     const intake = await loadScopedIntake({ database: trx, intakeId, technicianId: technician.id, isAdmin, now, forUpdate: true });
@@ -619,6 +625,13 @@ async function claimIntakeForSend({ database, intakeId, technician, isAdmin, cha
     }
     if (NON_SENDABLE_ESTIMATE_STATUSES.has(estimate.status)) {
       throw new WalkupError(409, 'This estimate can no longer be sent.', 'ESTIMATE_NOT_SENDABLE');
+    }
+    if (hasUnresolvedManualSendAttempt(estimate)) {
+      throw new WalkupError(
+        409,
+        'An earlier send has an uncertain outcome. Ask the office to check it before sending again.',
+        'SEND_OUTCOME_UNCERTAIN',
+      );
     }
     const priorStatus = estimate.status || 'draft';
     const claimedRows = await trx('estimates')

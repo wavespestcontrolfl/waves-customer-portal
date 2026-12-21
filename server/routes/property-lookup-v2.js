@@ -7152,7 +7152,28 @@ Return ONLY valid JSON with these fields:
 }`;
 }
 
+const TERMITE_SERVICE_OPTION_KEYS = Object.freeze([
+  'termiteBaitComplexity',
+  'termiteBaitSystem',
+  'termiteBondTerm',
+  'termiteMonitoringTier',
+  'termiteOwnership',
+  'termitePlan',
+  'termiteScope',
+]);
+
+const PRE_TRANSLATOR_OPTION_KEYS = Object.freeze([
+  'areaAddOnVisit',
+  'areaAddOns',
+  'exclBarrelEaveFt',
+  'exclRoofStyle',
+  'exclSealScope',
+  'mosquitoMisting',
+]);
+
 module.exports = router;
+module.exports.TERMITE_SERVICE_OPTION_KEYS = TERMITE_SERVICE_OPTION_KEYS;
+module.exports.PRE_TRANSLATOR_OPTION_KEYS = PRE_TRANSLATOR_OPTION_KEYS;
 module.exports.performPropertyLookup = performPropertyLookup;
 module.exports.buildEnrichedProfile = buildEnrichedProfile;
 module.exports.VACANT_SQFT_FLAG_COPY = VACANT_SQFT_FLAG_COPY;

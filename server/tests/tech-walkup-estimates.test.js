@@ -940,6 +940,134 @@ describe('GUARD 5: consent version, pricing restrictions, caps, scope & 2h unsen
     expect(mockState.estimates[0].status).toBe('draft');
   });
 
+  test('P2: allowlist preserves annual termite plan/system/tier/bond through real translator and prices mixed lawn + oneTimePest through real engine', async () => {
+    const { buildWalkupTechSaveBody } = require('../services/tech-walkup-allowlist');
+    const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
+    const realPersistence = jest.requireActual('../services/admin-estimate-persistence');
+    const intake = {
+      customer_id: CUST_ID,
+      submitted_first_name: 'Pat',
+      submitted_last_name: 'Termite',
+      submitted_email: 'pat@example.com',
+      submitted_address: '300 Oak Ave, Bradenton, FL 34209',
+      consent_phone_normalized: '+19415550177',
+    };
+
+    // 1. Annual termite plan retains plan/system/monitoringTier/bondTerm into real translateV2CallToV1Input.
+    const termiteSave = buildWalkupTechSaveBody(intake, {
+      estimateData: {
+        engineRequest: {
+          profile: { homeSqFt: 2400, lotSqFt: 8000, stories: 1, propertyType: 'SINGLE_FAMILY' },
+          selectedServices: ['TERMITE_BAIT'],
+          options: {
+            termitePlan: 'annual_protection',
+            termiteBaitSystem: 'sentricon',
+            termiteMonitoringTier: 'enhanced',
+            termiteBondTerm: '5_year',
+            termiteBaitComplexity: 'high',
+            manualDiscount: { type: 'PERCENT', value: 50 },
+          },
+        },
+      },
+    });
+    expect(termiteSave.estimateData.engineRequest.options).toEqual({
+      termitePlan: 'annual_protection',
+      termiteBaitSystem: 'sentricon',
+      termiteMonitoringTier: 'enhanced',
+      termiteBondTerm: '5_year',
+      termiteBaitComplexity: 'high',
+      address: '300 Oak Ave, Bradenton, FL 34209',
+      existingCustomerId: CUST_ID,
+    });
+    const er = termiteSave.estimateData.engineRequest;
+    const v1Termite = translateV2CallToV1Input(er.profile, er.selectedServices, er.options);
+    expect(v1Termite.services.termite).toMatchObject({
+      plan: 'annual_protection',
+      system: 'sentricon',
+      monitoringTier: 'enhanced',
+      bondTerm: '5_year',
+    });
+
+    // 2. Mixed lawn + oneTimePest V1 engineInputs replay prices BOTH services via real generateEstimate.
+    const mixedV1 = buildWalkupTechSaveBody(intake, {
+      estimateData: {
+        engineInputs: {
+          property: { homeSqFt: 2000, lotSqFt: 8500, stories: 1, propertyType: 'single_family' },
+          services: {
+            lawn: { tier: 'enhanced', track: 'st_augustine' },
+            oneTimePest: { enabled: true },
+            bedBug: { rooms: 2, subcontractCost: 999 },
+          },
+          manualDiscount: { type: 'FIXED', value: 100 },
+        },
+      },
+    });
+    expect(Object.keys(mixedV1.estimateData.engineInputs.services).sort()).toEqual(['bedBug', 'lawn', 'oneTimePest']);
+    expect(mixedV1.estimateData.engineInputs.services.bedBug).toEqual({ rooms: 2 });
+    expect(mixedV1.estimateData.engineInputs.manualDiscount).toBeUndefined();
+
+    const mixedReplay = await realPersistence.serverRecomputeFromEstimateData(
+      {
+        engineInputs: {
+          property: { homeSqFt: 2000, lotSqFt: 8500, stories: 1, propertyType: 'single_family' },
+          services: {
+            lawn: mixedV1.estimateData.engineInputs.services.lawn,
+            oneTimePest: mixedV1.estimateData.engineInputs.services.oneTimePest,
+          },
+        },
+      },
+      { needsSync: () => false, withTrustedCatalogPricing: async (x) => x },
+    );
+    expect(mixedReplay.recomputed).toBe(true);
+    expect(mixedReplay.serverTotals.monthlyTotal).toBeGreaterThan(0);
+    expect(mixedReplay.serverTotals.onetimeTotal).toBeGreaterThan(0);
+    const pricedKeys = [
+      ...(mixedReplay.rawEngineResult?.lineItems || []).map((li) => li.service),
+    ];
+    expect(pricedKeys).toEqual(expect.arrayContaining(['lawn_care', 'one_time_pest']));
+  });
+
+  test('P2: rejects walk-up send with 409 SEND_OUTCOME_UNCERTAIN when an earlier manualSendAttempts entry is unresolved', async () => {
+    const now = new Date('2026-12-20T18:00:00.000Z');
+    mockState.intakes.push({
+      id: INTAKE_ID,
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      estimate_id: EST_ID,
+      submitted_first_name: 'Uncertain',
+      submitted_last_name: 'Send',
+      submitted_email: 'uncertain@example.com',
+      consent_phone_normalized: '+19415550199',
+      consent_at: now,
+      typed_by_tech: false,
+      send_count: 0,
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
+    mockState.estimates.push({
+      id: EST_ID,
+      customer_id: CUST_ID,
+      customer_phone: '+19415550199',
+      customer_email: 'uncertain@example.com',
+      status: 'draft',
+      archived_at: null,
+      estimate_data: JSON.stringify({
+        manualSendAttempts: [{ key: 'office-attempt-1', startedAt: '2026-12-20T17:58:00.000Z', result: null }],
+      }),
+    });
+    const sendMock = jest.fn();
+
+    await expect(walkup.sendWalkupEstimate({
+      intakeId: INTAKE_ID,
+      technician: TECH,
+      channel: 'sms',
+      now: () => now,
+      sendEstimate: sendMock,
+    })).rejects.toMatchObject({ status: 409, code: 'SEND_OUTCOME_UNCERTAIN' });
+    expect(sendMock).not.toHaveBeenCalled();
+    expect(mockState.estimates[0].status).toBe('draft');
+  });
+
   test('P2: calculate-estimate preview derives existingCustomerId strictly from scoped intake', () => {
     const router = require('../routes/tech-walkup-estimates');
     const scoped = router.scopeCalculateEstimateBody(

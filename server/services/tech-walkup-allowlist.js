@@ -7,6 +7,9 @@
  * cost/margin overrides, group IDs, and move IDs are dropped by construction.
  */
 
+const { ENGINE_SERVICE_INPUT_KEYS } = require('./pricing-engine/estimate-engine');
+const { TERMITE_SERVICE_OPTION_KEYS, PRE_TRANSLATOR_OPTION_KEYS } = require('../routes/property-lookup-v2');
+
 const ALLOWED_PROFILE_KEYS = new Set([
   '_homeSqFtManuallyEdited',
   'attachedGarage',
@@ -91,9 +94,13 @@ const ALLOWED_PROFILE_KEYS = new Set([
 ]);
 
 // Service/property scope options read by translateV2CallToV1Input.
+// Termite and pre-translator helper option keys are imported directly from
+// routes/property-lookup-v2.js so the allowlist stays aligned with the real readers.
 // Deliberately excludes every discount, waiver, price/cost/margin override,
 // manager approval, group/move linkage, and caller-claimed customer status key.
 const ALLOWED_ENGINE_OPTION_KEYS = new Set([
+  ...TERMITE_SERVICE_OPTION_KEYS,
+  ...PRE_TRANSLATOR_OPTION_KEYS,
   'access',
   'activeTrappingClosedAt',
   'afterHours',
@@ -253,11 +260,9 @@ const ALLOWED_ENGINE_OPTION_KEYS = new Set([
   'surfaceLinearFt',
   'termiteFootprint',
   'termiteFootprintSqFt',
-  'termiteOwnership',
   'termitePerimeter',
   'termitePerimeterLF',
   'termitePerimeterLf',
-  'termiteScope',
   'thatchDepthInches',
   'thatchMeasurementSource',
   'thatchProbe1Inches',
@@ -318,39 +323,7 @@ const ALLOWED_PALM_INJECTION_SUBKEYS = new Set([
   'labTestMode',
 ]);
 
-const ALLOWED_V1_SERVICE_TOP_KEYS = new Set([
-  'pest',
-  'lawn',
-  'treeShrub',
-  'mosquito',
-  'termiteBait',
-  'termiteLiquid',
-  'termiteAnnualPlan',
-  'rodentBait',
-  'rodentTrapping',
-  'rodentExclusion',
-  'rodentSanitation',
-  'rodentDeadAnimal',
-  'palmInjection',
-  'foamRecurring',
-  'misting',
-  'onetimePest',
-  'onetimeLawn',
-  'onetimeFlea',
-  'onetimeBoraCare',
-  'onetimeBedBug',
-  'onetimeFireAnt',
-  'onetimeTick',
-  'onetimeStinging',
-  'onetimeRoach',
-  'onetimeMosquito',
-  'onetimePreSlab',
-  'onetimeTrenching',
-  'onetimeWdo',
-  'dethatching',
-  'topDressing',
-  'plugging',
-]);
+const ALLOWED_V1_SERVICE_TOP_KEYS = new Set(ENGINE_SERVICE_INPUT_KEYS);
 
 const DISALLOWED_V1_SERVICE_SUBKEYS = new Set([
   'initialRoachPriceOverride',
