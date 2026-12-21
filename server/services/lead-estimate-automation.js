@@ -740,12 +740,66 @@ function resolveQuoteRequiredReason({ homeSizeAboveLimit, zeroTurfLawn, manualQu
   return null;
 }
 
+function pestFloorMetadataStamps(meta) {
+  if (!meta || typeof meta !== 'object') return {};
+  const floorPerVisit = Number(meta.pestProgramFloorPerVisit);
+  return {
+    ...(typeof meta.pestProgramFloorArmed === 'boolean' ? { pestProgramFloorArmed: meta.pestProgramFloorArmed } : {}),
+    ...(Number.isFinite(floorPerVisit) && floorPerVisit > 0 ? { pestProgramFloorPerVisit: floorPerVisit } : {}),
+  };
+}
+
+function soloPestLadderField(args) {
+  const engineInputs = soloResidentialPestLadderInputs(args);
+  return engineInputs ? { engineInputs } : {};
+}
+
+function soloPestLineForLadder(estimate) {
+  const items = Array.isArray(estimate?.lineItems) ? estimate.lineItems : [];
+  if (items.length !== 1) return null;
+  const line = items[0];
+  if (!line || line.service !== 'pest_control') return null;
+  if (line.quoteRequired === true || line.requiresManualReview === true) return null;
+  if (Number(line.visitsPerYear) !== 4 || !(Number(line.perApp) > 0) || !(Number(line.annual) > 0)) return null;
+  return (line.pricingVersion === 'v2' || line.pricingVersion === 'v1') ? line : null;
+}
+
+function soloQuarterlyPestSpec(mappedServices) {
+  if (!mappedServices || typeof mappedServices !== 'object' || Array.isArray(mappedServices)) return null;
+  const keys = Object.keys(mappedServices);
+  if (keys.length !== 1 || keys[0] !== 'pest') return null;
+  const pestSpec = mappedServices.pest;
+  if (!pestSpec || typeof pestSpec !== 'object') return null;
+  const freq = String(pestSpec.frequency || '').trim().toLowerCase();
+  return (!freq || freq === 'quarterly') ? pestSpec : null;
+}
+
+function soloResidentialPestLadderInputs({ engineInput, mappedServices, estimate, parked, quoteRequired, leadSource }) {
+  if (leadSource !== 'lead_webhook' || parked || quoteRequired) return null;
+  const input = engineInput && engineInput.input;
+  if (!input || input.isCommercial === true || input.unitBandPricing) return null;
+  const pestSpec = soloQuarterlyPestSpec(mappedServices);
+  if (!pestSpec) return null;
+  const pestLine = soloPestLineForLadder(estimate);
+  if (!pestLine) return null;
+  return {
+    ...input,
+    services: {
+      pest: {
+        ...pestSpec,
+        frequency: 'quarterly',
+        version: pestLine.pricingVersion,
+      },
+    },
+  };
+}
+
 // `measurements`: county-assessed { homeSqFt, lotSqFt } or null, read by the
 // caller (the webhook reads the cache before its phone lock; the background
 // lookup passes its own; lead-draft-measurements.js). Left undefined, the
 // build reads the lookup cache itself (free; null while
 // GATE_LEAD_DRAFT_PROPERTY_LOOKUP is off).
-async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, body = {}, readiness = {}, measurements } = {}) {
+async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, body = {}, readiness = {}, measurements, leadSource = 'lead_webhook' } = {}) {
   const serviceInterest = firstNonEmpty(readiness.serviceInterest, intake.serviceInterest, customer.service_interest);
   const serviceKey = readiness.serviceKey || null;
   // A key that was submitted but never verified (catalog read failed, or not
@@ -874,6 +928,7 @@ async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, bod
       quoteRequired,
       estimateData: {
         services: mapped.services,
+        ...soloPestLadderField({ engineInput, mappedServices: mapped.services, estimate, parked, quoteRequired, leadSource }),
         monthly,
         annual,
         oneTimeTotal,
@@ -908,6 +963,7 @@ async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, bod
                 ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
                 : {}),
               ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+              ...pestFloorMetadataStamps(estimate.pricingMetadata),
               ...year1PrepayMetadataStamp(estimate.pricingMetadata),
             } }
             : {}),
