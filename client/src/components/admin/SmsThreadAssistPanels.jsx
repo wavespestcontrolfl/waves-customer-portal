@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useRowDialogs } from '../../hooks/useRowDialogs';
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
@@ -226,6 +228,19 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
   );
 }
 
+function useDraftDialogs(drafts, fromNumber, recipientKey, composerDraftId, setError) {
+  const { ask, dialog } = useRowDialogs(Array.isArray(drafts) ? drafts : [], (draft) => JSON.stringify([
+    fromNumber, recipientKey, composerDraftId, draft.id, draft.recipientPhone, draft.intent,
+    draft.draftResponse, draft.contextSummary, draft.flags, draft.updatedAt,
+  ]));
+  const blockOffline = () => {
+    if (!isBrowserOffline()) return false;
+    setError(offlineBlockMessage('sms'));
+    return true;
+  };
+  return { ask, dialog, blockOffline };
+}
+
 export function SmsInlinePendingDrafts({
   drafts,
   loadedMessageDraft = null,
@@ -236,11 +251,10 @@ export function SmsInlinePendingDrafts({
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    setError('');
-  }, [recipientKey]);
+  useEffect(() => { setError(''); }, [recipientKey]);
 
   const composerDraftId = loadedMessageDraft?.id || null;
+  const { ask, dialog, blockOffline } = useDraftDialogs(drafts, fromNumber, recipientKey, composerDraftId, setError);
   const list = (Array.isArray(drafts) ? drafts : []).filter((d) => !composerDraftId || d.id !== composerDraftId);
   if (list.length === 0 && !error) return null;
 
@@ -264,16 +278,13 @@ export function SmsInlinePendingDrafts({
     }
   };
 
-  const handleApprove = (draft) => {
-    if (isBrowserOffline()) {
-      setError(offlineBlockMessage('sms'));
-      return;
-    }
+  const handleApprove = async (draft) => {
+    if (blockOffline()) return;
     const to = draft.recipientPhone || 'the customer';
     const prompt = draft.intent === 'estimate_clarify'
       ? `Send this clarify ask to ${to}? If the customer already answered part of it, only the still-missing questions are sent.`
       : `Send this draft to ${to} as-is?`;
-    if (!window.confirm(prompt)) return;
+    if (!(await ask(draft, prompt, { confirmLabel: 'Send' })) || blockOffline()) return;
     const payload = fromNumber ? { fromNumber } : {};
     void runAction(draft, 'sent', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/approve`, {
       method: 'PUT',
@@ -281,13 +292,10 @@ export function SmsInlinePendingDrafts({
     }));
   };
 
-  const handleRevise = (draft, revisedResponse) => {
-    if (isBrowserOffline()) {
-      setError(offlineBlockMessage('sms'));
-      return;
-    }
+  const handleRevise = async (draft, revisedResponse) => {
+    if (blockOffline()) return;
     const to = draft.recipientPhone || 'the customer';
-    if (!window.confirm(`Send the revised text to ${to}?`)) return;
+    if (!(await ask(draft, `Send the revised text to ${to}?`, { confirmLabel: 'Send' })) || blockOffline()) return;
     const payload = fromNumber ? { revisedResponse, fromNumber } : { revisedResponse };
     void runAction(draft, 'sent', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/revise`, {
       method: 'PUT',
@@ -295,8 +303,8 @@ export function SmsInlinePendingDrafts({
     }));
   };
 
-  const handleDismiss = (draft) => {
-    if (!window.confirm('Dismiss this draft? Nothing is sent.')) return;
+  const handleDismiss = async (draft) => {
+    if (!(await ask(draft, 'Dismiss this draft? Nothing is sent.', { confirmLabel: 'Dismiss draft' }))) return;
     void runAction(draft, 'rejected', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/reject`, {
       method: 'PUT',
     }));
@@ -304,6 +312,7 @@ export function SmsInlinePendingDrafts({
 
   return (
     <div>
+      {dialog}
       {error && (
         <div role="alert" className="mb-2 text-14 font-bold text-[#C8312F]">
           {error}

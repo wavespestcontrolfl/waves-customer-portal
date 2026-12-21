@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React from 'react';
 import { Button } from '../ui';
 import { MoneyWarningBanner, SuggestionChips } from '../admin/SmsDictationAssist';
@@ -17,17 +18,17 @@ export default function NoteDictationAssist({ clip, locked = false }) {
     <>
       {clip.hasPendingRetry ? (
         <div
-          className="mt-2 px-3 py-2 bg-amber-50 border border-amber-300 rounded-sm text-ui-label text-amber-950 flex flex-wrap items-center justify-between gap-2"
+          className="waves-dictation-warn mt-2 flex flex-col gap-2 px-3.5 py-2.5 text-ui-body sm:flex-row sm:items-center sm:justify-between"
           role="status"
           data-testid="note-dictation-retry-bar"
         >
           <span>{clip.error || "Couldn't reach Waves — your recording is safe."}</span>
-          <div className="flex items-center gap-2">
-            <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={clip.discardPending}>
-              Discard
-            </Button>
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
             <Button type="button" size="sm" variant="primary" loading={clip.retrying || undefined} disabled={disabled} onClick={clip.retryPending}>
               Try again
+            </Button>
+            <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={clip.discardPending}>
+              Discard
             </Button>
           </div>
         </div>
@@ -50,15 +51,15 @@ export default function NoteDictationAssist({ clip, locked = false }) {
         testId="note-dictation-suggestion-chips"
       />
       {clip.undo && (
-        <div className="mt-2 flex items-center gap-3 text-12 text-ink-secondary" data-testid="note-dictation-undo-bar">
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-body" data-testid="note-dictation-undo-bar">
           {clip.undo.rawNote != null && (
-            <button type="button" className="appearance-none border-0 bg-transparent p-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50" disabled={disabled} onClick={clip.useRaw}>
+            <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={clip.useRaw}>
               Use raw text
-            </button>
+            </Button>
           )}
-          <button type="button" className="appearance-none border-0 bg-transparent p-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50" disabled={disabled} onClick={clip.undoLast}>
+          <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={clip.undoLast}>
             Undo dictation
-          </button>
+          </Button>
         </div>
       )}
     </>

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useMemo } from "react";
 import PropTypes from "prop-types";
 import {
@@ -328,7 +329,7 @@ function estimatesInWindow(estimates, win) {
 function StatCard({ label, value, sub }) {
   return (
     <Card className="flex-1 min-w-[140px] p-4 min-h-[104px] flex flex-col items-center justify-center text-center">
-      <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-1">
+      <div className="text-ui-body text-ink-tertiary mb-1">
         {label}
       </div>
       <div className="text-22 font-medium u-nums text-zinc-900">{value}</div>
@@ -346,7 +347,7 @@ StatCard.propTypes = {
 function SectionHeader({ title, sub }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-hairline border-zinc-200">
-      <div className="text-ui-body uppercase tracking-label text-ink-tertiary">
+      <div className="text-ui-body text-ink-tertiary">
         {title}
       </div>
       {sub && <div className="text-ui-body text-ink-tertiary">{sub}</div>}
@@ -371,13 +372,12 @@ function FunnelTile({
   return (
     <Button
       type="button"
-      variant={active ? "primary" : "secondary"}
       onClick={() => onFilterChange(active ? "all" : filterKey)}
       aria-pressed={active}
       className="h-auto min-h-11 w-full justify-between gap-2 px-3 py-4 text-left"
     >
       <span>
-        <span className="block text-ui-body uppercase tracking-label">
+        <span className="block text-ui-body">
           {label}
         </span>
         <span className="block text-ui-body mt-1 opacity-80">{sub}</span>
@@ -412,11 +412,11 @@ function AttentionCard({
         onClick={() => onFilterChange(filterKey)}
         className={
           alert
-            ? "h-auto w-full flex-col items-start justify-start bg-alert-bg p-4 text-left text-alert-fg"
+            ? "h-auto w-full flex-col items-start justify-start p-4 text-left text-alert-fg"
             : "h-auto w-full flex-col items-start justify-start p-4 text-left"
         }
       >
-        <div className="text-ui-body uppercase tracking-label">{label}</div>
+        <div className="text-ui-body">{label}</div>
         <div className="text-22 font-medium u-nums mt-1">{value}</div>
         <div className="text-ui-body mt-1">{sub}</div>
       </Button>
@@ -438,6 +438,7 @@ function PricingRiskCard({
   missingCogs,
   lowMargin,
   warnings,
+  activeFilter,
   onFilterChange,
 }) {
   return (
@@ -449,7 +450,7 @@ function PricingRiskCard({
           onClick={() => onFilterChange("pricing_risk")}
           className="h-auto w-full flex-col items-start justify-start px-0 text-left"
         >
-          <div className="text-ui-body uppercase tracking-label">
+          <div className="text-ui-body">
             Pricing risk
           </div>
           <div className="text-22 font-medium u-nums mt-1">{value}</div>
@@ -457,16 +458,16 @@ function PricingRiskCard({
         <div className="mt-2 flex gap-2 flex-wrap">
           <Button
             type="button"
-            variant="secondary"
             size="sm"
+            aria-pressed={activeFilter === "missing_cogs"}
             onClick={() => onFilterChange("missing_cogs")}
           >
             <span className="u-nums">{missingCogs}</span> missing COGS
           </Button>
           <Button
             type="button"
-            variant="secondary"
             size="sm"
+            aria-pressed={activeFilter === "low_margin"}
             onClick={() => onFilterChange("low_margin")}
           >
             <span className="u-nums">{lowMargin}</span> low margin
@@ -474,8 +475,8 @@ function PricingRiskCard({
           {warnings > 0 && (
             <Button
               type="button"
-              variant="secondary"
               size="sm"
+              aria-pressed={activeFilter === "pricing_warning"}
               onClick={() => onFilterChange("pricing_warning")}
             >
               <span className="u-nums">{warnings}</span> warnings
@@ -492,6 +493,7 @@ PricingRiskCard.propTypes = {
   missingCogs: PropTypes.number.isRequired,
   lowMargin: PropTypes.number.isRequired,
   warnings: PropTypes.number,
+  activeFilter: PropTypes.string,
   onFilterChange: PropTypes.func.isRequired,
 };
 
@@ -693,7 +695,7 @@ export default function PipelineAnalytics({
   return (
     <div>
       <div className="flex gap-2 mb-5 flex-wrap items-center">
-        <div className="text-ui-body uppercase tracking-label text-ink-tertiary">
+        <div className="text-ui-body text-ink-tertiary">
           KPI/ROI range
         </div>
         {DATE_RANGES.map((option) => {
@@ -702,7 +704,6 @@ export default function PipelineAnalytics({
             <Button
               key={option.key}
               type="button"
-              variant={active ? "primary" : "secondary"}
               size="sm"
               onClick={() => onDateRangeChange?.(option.key)}
               aria-pressed={active}
@@ -714,7 +715,7 @@ export default function PipelineAnalytics({
         {activeFilter && activeFilter !== "all" && (
           <Button
             type="button"
-            variant="secondary"
+            variant="ghost"
             size="sm"
             onClick={() => onFilterChange("all")}
           >
@@ -723,7 +724,6 @@ export default function PipelineAnalytics({
         )}
         <Button
           type="button"
-          variant={activeFilter === "archived" ? "primary" : "secondary"}
           size="sm"
           onClick={() =>
             onFilterChange(activeFilter === "archived" ? "all" : "archived")
@@ -804,11 +804,8 @@ export default function PipelineAnalytics({
       </Card>
 
       <Card className="mb-5 overflow-hidden">
-        <SectionHeader
-          title="ROI by service line"
-          sub="Offers · accepted · avg ticket — counted per line, so bundled estimates appear under each service they quote"
-        />
-        <div className="hidden md:grid md:grid-cols-4 gap-3 px-3 py-2 bg-zinc-50 text-ui-body uppercase tracking-label text-ink-tertiary font-medium">
+        <SectionHeader title="ROI by service line" sub="Bundles count under each service" />
+        <div className="hidden md:grid md:grid-cols-4 gap-3 px-3 py-2 bg-zinc-50 text-ui-body text-ink-tertiary font-medium">
           <div>Service</div>
           <div className="u-nums">Offers</div>
           <div>Accepted / offers</div>
@@ -860,7 +857,7 @@ export default function PipelineAnalytics({
       </Card>
 
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div className="text-ui-body uppercase tracking-label text-ink-tertiary">
+        <div className="text-ui-body text-ink-tertiary">
           Needs attention
         </div>
         <div className="text-ui-body text-ink-tertiary">All-time queue</div>
@@ -879,6 +876,7 @@ export default function PipelineAnalytics({
           missingCogs={metrics.attention.missingCogs}
           lowMargin={metrics.attention.lowMargin}
           warnings={metrics.attention.pricingWarnings}
+          activeFilter={activeFilter}
           onFilterChange={onFilterChange}
         />
         <AttentionCard

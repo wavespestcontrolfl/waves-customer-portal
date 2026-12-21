@@ -513,11 +513,17 @@ function overrideLinePrice(item, price, reason, { additive = false } = {}) {
 }
 
 const { applyAllLinePriceOverrides } = require('./line-price-raises');
+const {
+  operatorInput,
+  allowedServiceSpecificCredits,
+  applyAllowedModifierOverrides,
+  prepareEngineInputForAdjustments,
+} = require('./operator-price-adjustments');
 
-function applyLinePriceOverrides(lineItems, raw, addRoutingWarning, lawnFloorCtx = null) {
+function applyLinePriceOverrides(lineItems, raw, addRoutingWarning, lawnFloorCtx = null, operatorAdjustmentsAllowed = true) {
   applyAllLinePriceOverrides(lineItems, raw, {
     linePriceOverrideEligible, overrideLinePrice, floorLawnListToRealMinimum,
-    lawnFloorCtx, marginFloor: GLOBAL.MARGIN_FLOOR, uniqueStrings, addRoutingWarning,
+    lawnFloorCtx, marginFloor: GLOBAL.MARGIN_FLOOR, uniqueStrings, addRoutingWarning, operatorAdjustmentsAllowed,
   });
 }
 
@@ -1766,8 +1772,8 @@ function addCommercialRecurringResult({
   }
 }
 
-function generateEstimate(input) {
-  const services = input.services || {};
+function generateEstimate(rawInput, opts) {
+  const { input, services, operatorAdjustmentsAllowed } = prepareEngineInputForAdjustments(rawInput, opts);
   // Lawn cost-floor ENFORCEMENT arm state (owner ruling 2026-07-17: floors
   // report, never enforce). One resolution shared by the lawn pricer, the
   // WaveGuard post-discount guard, and the manual-discount guard so
@@ -1785,7 +1791,7 @@ function generateEstimate(input) {
   // A saved quote still replays with its stamped lawnCostFloorArmed
   // (savedFloorReplaySignals).
   const lawnCostPlusListArmed = !!(
-    services.lawn?.costPlusList ?? input.lawnCostPlusList ?? false
+    operatorInput(operatorAdjustmentsAllowed, services.lawn?.costPlusList ?? input.lawnCostPlusList) ?? false
   );
   // The cost basis this run prices with (every non-property number behind the
   // cost-plus annual cost, list price and discount floor), stamped beside the
@@ -1793,13 +1799,12 @@ function generateEstimate(input) {
   // (input.lawnCostPlusListBasis is the server-only replay snapshot). Only a
   // usable basis is stamped; an unusable one fails closed in priceLawnCare
   // when a lawn line is priced.
-  const lawnCostPlusListBasisResolved = lawnCostPlusListArmed ? resolveLawnCostPlusBasis(input.lawnCostPlusListBasis) : null;
+  const lawnCostPlusListBasisResolved = lawnCostPlusListArmed ? resolveLawnCostPlusBasis(operatorInput(operatorAdjustmentsAllowed, input.lawnCostPlusListBasis)) : null;
   const lawnCostPlusListBasisStamp = lawnCostPlusListBasisResolved && !lawnCostPlusListBasisResolved.error
     ? lawnCostPlusListBasisResolved.basis
     : null;
   const lawnCostFloorArmed = !!(
-    services.lawn?.useLawnCostFloor ?? input.useLawnCostFloor
-      ?? LAWN_PRICING_V2.useLawnCostFloor ?? false
+    operatorInput(operatorAdjustmentsAllowed, services.lawn?.useLawnCostFloor ?? input.useLawnCostFloor) ?? LAWN_PRICING_V2.useLawnCostFloor ?? false
   );
   // Lawn program minimum resolved once per run and shared by the lawn
   // pricer, the WaveGuard lawn guard, and the manual-discount protection
@@ -1808,7 +1813,7 @@ function generateEstimate(input) {
   // minimum back in so re-running the engine after a global re-arm/disarm
   // reprices the quote exactly as saved. Stamped into pricingMetadata below
   // (pre-push codex P0s, round 9 on #2827).
-  const lawnProgramMinimumInput = services.lawn?.programMinimumMonthly ?? input.lawnProgramMinimumMonthly;
+  const lawnProgramMinimumInput = operatorInput(operatorAdjustmentsAllowed, services.lawn?.programMinimumMonthly ?? input.lawnProgramMinimumMonthly);
   const lawnProgramMinimumMonthlyResolved = (() => {
     const override = Number(lawnProgramMinimumInput);
     if (lawnProgramMinimumInput != null && Number.isFinite(override) && override >= 0) return override;
@@ -1818,7 +1823,7 @@ function generateEstimate(input) {
   // Pest post-discount floor: same replay rule. The arm state and the
   // per-visit floor VALUE resolve input-first (saved-estimate replays),
   // then the live DB-synced constants.
-  const pestProgramFloorArmed = typeof input.pestProgramFloorArmed === 'boolean'
+  const pestProgramFloorArmed = typeof operatorInput(operatorAdjustmentsAllowed, input.pestProgramFloorArmed) === 'boolean'
     ? input.pestProgramFloorArmed
     : PEST.enforceFloorPostDiscount === true;
   // Lawn minimum per visit after discounts (owner 2026-11-06). Replays thread
@@ -1826,15 +1831,15 @@ function generateEstimate(input) {
   // the rule), so only new quotes take it; otherwise the live DB-synced
   // value (0 turns the rule off with no deploy).
   const lawnMinimumPerVisitAfterDiscountResolved = (() => {
-    const override = Number(input.lawnMinimumPerVisitAfterDiscount);
-    if (input.lawnMinimumPerVisitAfterDiscount != null && Number.isFinite(override) && override >= 0) return override;
+    const rawMin = operatorInput(operatorAdjustmentsAllowed, input.lawnMinimumPerVisitAfterDiscount);
+    if (rawMin != null && Number.isFinite(Number(rawMin)) && Number(rawMin) >= 0) return Number(rawMin);
     const n = Number(LAWN_PRICING_V2.minimumPerVisitAfterDiscount);
     return Number.isFinite(n) && n > 0 ? n : 0;
   })();
   // New quotes cap the DISCOUNTED price at this per-application net (honest display, owner 2026-11-28); legacy replays raise the list instead.
   const lawnNetMinimumPerVisit = lawnNetMinimumPerVisitFor(input, lawnMinimumPerVisitAfterDiscountResolved);
   const pestProgramFloorPerVisitResolved = (() => {
-    const override = Number(input.pestProgramFloorPerVisit);
+    const override = Number(operatorInput(operatorAdjustmentsAllowed, input.pestProgramFloorPerVisit));
     if (Number.isFinite(override) && override > 0) return override;
     const n = Number(PEST.floor);
     return Number.isFinite(n) && n > 0 ? n : null;
@@ -1847,11 +1852,11 @@ function generateEstimate(input) {
   // Direct pest-cadence override (input.commercialPestCadence, admin estimator):
   // wins over the risk-type bucket for PEST visits only; rodent stays on the
   // bucket. Unset → bucket cadence → pricer program default.
-  const commercialPestVisits = resolveCommercialPestCadenceOverride(input.commercialPestCadence) ?? riskTypePestVisits;
+  const commercialPestVisits = resolveCommercialPestCadenceOverride(operatorInput(operatorAdjustmentsAllowed, input.commercialPestCadence)) ?? riskTypePestVisits;
   // Direct lawn-cadence override (input.commercialLawnCadence, admin estimator):
   // apps/year for the commercial turf program. Not risk-typed — lawn cadence is
   // agronomic, not business-type-driven. Unset → the pricer's programVisits (8).
-  const commercialLawnVisits = resolveCommercialLawnCadenceOverride(input.commercialLawnCadence);
+  const commercialLawnVisits = resolveCommercialLawnCadenceOverride(operatorInput(operatorAdjustmentsAllowed, input.commercialLawnCadence));
   // Saved-estimate floor replay, PER SERVICE (savedFloorReplayOverrides /
   // serverRecomputeFromEstimateData): re-arms the disarmed commercial minimum
   // only for services whose stored row shows floor-bound evidence — a
@@ -1947,7 +1952,7 @@ function generateEstimate(input) {
     waterProximity: input.waterProximity,
     waterDistance: input.waterDistance,
     hasDock: input.hasDock,
-    nearWaterManualOverride: input.nearWaterManualOverride,
+    nearWaterManualOverride: operatorInput(operatorAdjustmentsAllowed, input.nearWaterManualOverride),
     isHOA: input.isHOA,
     hoaFee: input.hoaFee,
     isRental: input.isRental,
@@ -1975,11 +1980,7 @@ function generateEstimate(input) {
   // mosquitoWaterMult (POND_ON_PROPERTY 1.75 … vs the profile scale's
   // ADJACENT 1.35 ceiling). Only keys deriveModifiers already emits apply;
   // unknown keys are ignored, and each pricer still normalizes its value.
-  for (const [key, value] of Object.entries(input.modifierOverrides || {})) {
-    if (key in modifiers && value != null && Number.isFinite(Number(value))) {
-      modifiers[key] = Number(value);
-    }
-  }
+  applyAllowedModifierOverrides(modifiers, input.modifierOverrides, operatorAdjustmentsAllowed);
   const structuralNotes = deriveNotes(property);
 
   // ── 3. Price each requested service ────────────────────────
@@ -2298,13 +2299,14 @@ function generateEstimate(input) {
         // floors") — callers can still opt in explicitly for previews.
         useLawnCostFloor: lawnCostFloorArmed,
         costPlusList: lawnCostPlusListArmed,
-        costPlusListBasis: lawnCostPlusListBasisStamp ?? input.lawnCostPlusListBasis,
+        costPlusListBasis: lawnCostPlusListBasisStamp ?? operatorInput(operatorAdjustmentsAllowed, input.lawnCostPlusListBasis),
         programMinimumMonthly: lawnProgramMinimumMonthlyResolved,
-        targetLawnGrossMargin: services.lawn.targetLawnGrossMargin ?? input.targetLawnGrossMargin,
-        routeDriveMinutes: services.lawn.routeDriveMinutes ?? input.routeDriveMinutes,
-        lawnMaterialCostPerK: services.lawn.lawnMaterialCostPerK ?? input.lawnMaterialCostPerK,
-        lawnLaborMinutesBase: services.lawn.lawnLaborMinutesBase ?? input.lawnLaborMinutesBase,
-        lawnLaborMinutesPerK: services.lawn.lawnLaborMinutesPerK ?? input.lawnLaborMinutesPerK,
+        targetLawnGrossMargin: operatorInput(operatorAdjustmentsAllowed, services.lawn.targetLawnGrossMargin ?? input.targetLawnGrossMargin),
+        routeDriveMinutes: operatorInput(operatorAdjustmentsAllowed, services.lawn.routeDriveMinutes ?? input.routeDriveMinutes),
+        lawnMaterialCostPerK: operatorInput(operatorAdjustmentsAllowed, services.lawn.lawnMaterialCostPerK ?? input.lawnMaterialCostPerK),
+        lawnLaborMinutesBase: operatorInput(operatorAdjustmentsAllowed, services.lawn.lawnLaborMinutesBase ?? input.lawnLaborMinutesBase),
+        lawnLaborMinutesPerK: operatorInput(operatorAdjustmentsAllowed, services.lawn.lawnLaborMinutesPerK ?? input.lawnLaborMinutesPerK),
+        operatorAdjustmentsAllowed,
         bermudaSuppression: services.lawn.bermudaSuppression === true,
         // A quote priced before the one lawn price lane keeps its own grass's rows of the market table on replay.
         legacyLawnOneLane: legacyLawnOneLane(input),
@@ -3632,7 +3634,7 @@ function generateEstimate(input) {
   assertAreaAddOnHostVisit(areaAddOns, lineItems);
 
   assertFinitePriceFields(lineItems);
-  applyLinePriceOverrides(lineItems, input.linePriceOverrides, addRoutingWarning, { legacyRaiseList: legacyLawnMinRaiseList(input), minPerVisit: lawnMinimumPerVisitAfterDiscountResolved });
+  applyLinePriceOverrides(lineItems, operatorInput(operatorAdjustmentsAllowed, input.linePriceOverrides), addRoutingWarning, { legacyRaiseList: legacyLawnMinRaiseList(input), minPerVisit: lawnMinimumPerVisitAfterDiscountResolved }, operatorAdjustmentsAllowed);
   assertFinitePriceFields(lineItems);
 
   // ── 4. Determine WaveGuard tier ────────────────────────────
@@ -3778,7 +3780,7 @@ function generateEstimate(input) {
     applyTermiteBaitPercentDiscountPolicy(item, input);
 
     if (item.service === 'lawn_care' && item.annual) {
-      const md = input.manualDiscount;
+      const md = operatorInput(operatorAdjustmentsAllowed, input.manualDiscount);
       const manualPct = md && md.type === 'PERCENT' && isManualRecurringDiscountEligible(item)
         ? Number(md.value) / 100
         : 0;
@@ -3905,10 +3907,7 @@ function generateEstimate(input) {
   }
 
   // ── 6. Calculate totals ────────────────────────────────────
-  const serviceSpecificDiscounts = applyServiceSpecificCredits(
-    lineItems,
-    input.serviceSpecificDiscounts || input.serviceSpecificCredits || [],
-  );
+  const serviceSpecificDiscounts = applyServiceSpecificCredits(lineItems, allowedServiceSpecificCredits(operatorAdjustmentsAllowed, input));
   // ── Rodent package discount ─────────────────────────────────
   // Apply a package discount when 2+ rodent service categories are present.
   // Replaces the old "auto-fire $199 guarantee on any trap+exclusion" behavior.
@@ -3958,7 +3957,7 @@ function generateEstimate(input) {
   let manualDiscountableTotal = roundMoney(
     manualDiscountableRecurringAnnual + manualDiscountableOneTime + manualDiscountableSpecialty,
   );
-  const md = input.manualDiscount;
+  const md = operatorInput(operatorAdjustmentsAllowed, input.manualDiscount);
   // A typed DOLLAR discount keeps the lawn at its minimum after discounts too
   // (owner 2026-11-06); the percent case was handled in the discount pass.
   // The lawn's list is raised here, before the dollar amount is spread, so
@@ -4468,4 +4467,15 @@ function quickQuote(input) {
   };
 }
 
-module.exports = { generateEstimate, quickQuote, _test: { serviceCreditTargetsLine } };
+const {
+  ENGINE_PRICE_ADJUSTMENT_KEYS,
+  assertNoOperatorPriceAdjustments,
+} = require('./operator-price-adjustments');
+
+module.exports = {
+  generateEstimate,
+  quickQuote,
+  ENGINE_PRICE_ADJUSTMENT_KEYS,
+  assertNoOperatorPriceAdjustments,
+  _test: { serviceCreditTargetsLine },
+};

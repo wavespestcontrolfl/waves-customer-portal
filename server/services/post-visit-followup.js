@@ -120,7 +120,7 @@ const EMPTY_PLAN = Object.freeze({
 const isGateOn = () => featureGates.visitFollowupComposerLive?.() === true;
 const isAiRewriteOn = () => featureGates.visitFollowupAiRewriteLive?.() === true;
 const isReviewSequencesOn = () => process.env.GATE_REVIEW_SEQUENCES === 'true';
-const MAX_REVIEW_FOLLOWUP_COUNT = 2;
+const MAX_REVIEW_FOLLOWUP_COUNT = 1;
 const digits10 = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
 
 function operationalError(message, statusCode = 400, code = 'visit_followup_invalid') {
@@ -299,24 +299,29 @@ function parseReviewDelayDays(raw) {
   return parsed;
 }
 
+const isEmailReviewChannel = (raw) => ['email', 'email_disabled'].includes(String(raw || '').trim().toLowerCase());
+
 function parseReviewChannel(raw) {
   if (raw === undefined || raw === null || raw === '') return null;
+  // Email review requests are disabled (owner 2026-12-21): stale clients
+  // completing a visit with reviewChannel='email' drop the review ask rather
+  // than failing visit completion or silently texting, even if AI rewrite is off.
+  if (isEmailReviewChannel(raw)) return 'email_disabled';
   if (!isAiRewriteOn()) return null;
-  const v = String(raw).trim().toLowerCase();
-  if (v !== 'sms' && v !== 'email') {
-    throw operationalError('Review channel must be SMS or Email (one channel per visit).');
-  }
-  return v;
+  if (String(raw).trim().toLowerCase() === 'sms') return 'sms';
+  throw operationalError('Review channel must be SMS (email review requests are turned off).');
 }
 
 function parseReviewFollowupCount(raw) {
   if (raw === undefined || raw === null || raw === '') return null;
   if (!isAiRewriteOn()) return null;
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 0 || n > MAX_REVIEW_FOLLOWUP_COUNT) {
+  // Stale clients may still send 2 (old Day-7 email slot); clamp cleanly to 1
+  // so visit completion succeeds without scheduling an email.
+  if (!Number.isInteger(n) || n < 0 || n > 2) {
     throw operationalError(`Review follow-up count must be 0 to ${MAX_REVIEW_FOLLOWUP_COUNT}.`);
   }
-  return n;
+  return Math.min(n, MAX_REVIEW_FOLLOWUP_COUNT);
 }
 
 function buildReviewExtras(reviewChannel, reviewFollowupCount) {
@@ -326,22 +331,22 @@ function buildReviewExtras(reviewChannel, reviewFollowupCount) {
   };
 }
 
-function checkReviewPreconditions(requestReview, hasAny, reviewChannel, hasEmail) {
+function checkReviewPreconditions(requestReview, hasAny) {
   if (!requestReview || !hasAny) return false;
   if (!isReviewSequencesOn()) throw operationalError('Custom review notes and wait days require review sequences to be enabled.');
-  if (reviewChannel === 'email' && !hasEmail) {
-    throw operationalError('Cannot send an email review request because this customer has no email address on file.');
-  }
   return true;
 }
 
-function validateReviewFields({ body, requestReview, serviceDate, firstName, techName, closing, now, hasEmail = true }) {
+function validateReviewFields({ body, requestReview, serviceDate, firstName, techName, closing, now }) {
   const rawNote = typeof body.reviewCustomNote === 'string' ? body.reviewCustomNote.trim() : '';
   const hasRevDays = body.reviewDelayDays !== undefined && body.reviewDelayDays !== null && body.reviewDelayDays !== '';
   const reviewChannel = parseReviewChannel(body.reviewChannel);
+  if (reviewChannel === 'email_disabled') {
+    return { reviewCustomNote: null, reviewDelayDays: null, reviewSendAt: null, reviewChannel: 'email_disabled' };
+  }
   const reviewFollowupCount = parseReviewFollowupCount(body.reviewFollowupCount);
   const hasAny = Boolean(rawNote || hasRevDays || reviewChannel || reviewFollowupCount !== null);
-  if (!checkReviewPreconditions(requestReview, hasAny, reviewChannel, hasEmail)) {
+  if (!checkReviewPreconditions(requestReview, hasAny)) {
     return { reviewCustomNote: null, reviewDelayDays: null, reviewSendAt: null };
   }
   const reviewDelayDays = parseReviewDelayDays(body.reviewDelayDays);
@@ -586,17 +591,6 @@ async function resolveOnSiteSmsRecipient(customer, conn = db, opts = {}) {
   return { phone, name, isAccountHolder: !isSecondaryContact };
 }
 
-function resolveCustomEmailIntroAtSend(opts = {}) {
-  if (!isGateOn() || !isAiRewriteOn()) return null;
-  const ctx = parseAskContext(opts.seq?.ask_context);
-  const middle = typeof ctx?.customMiddle === 'string' ? ctx.customMiddle.trim() : '';
-  if (!middle) return null;
-  const firstName = firstToken(opts.contact?.name || opts.customer?.first_name);
-  const check = composerCopyViolations(middle, { kind: 'review_ask', firstName, techName: opts.techName || '' });
-  if (!check.ok) return null;
-  return require('./review-wrapup-ai').formatCustomReviewEmailPreview({ firstName, techName: opts.techName || '', middle: check.clean }).body;
-}
-
 async function loadPriorReviewBodies(conn, customerId) {
   if (!customerId) return [];
   const rows = await excludeUnresolvedSendReservations(
@@ -612,12 +606,9 @@ function shouldResolveCustomReviewBody(opts, fallback) {
 async function resolveCustomReviewBodyForSend(opts = {}, conn = db) {
   const fallback = opts.persistedBody || null;
   if (!shouldResolveCustomReviewBody(opts, fallback)) return fallback;
+  if (opts.channel !== 'sms') return fallback;
   const techName = (opts.voiceVisit ? opts.voiceTechName : opts.techName) || '';
   const seq = { ask_context: opts.askContext };
-  if (opts.channel === 'email') {
-    return resolveCustomEmailIntroAtSend({ seq, customer: opts.customer, contact: opts.emailContact || opts.contact, techName }) || fallback;
-  }
-  if (opts.channel !== 'sms') return fallback;
   const priorBodies = await loadPriorReviewBodies(conn, opts.customer?.id);
   return resolveCustomReviewBodyAtSend({ seq, customer: opts.customer, contact: opts.contact, techName, priorBodies }) || fallback;
 }
@@ -626,18 +617,21 @@ function applyComposerPlanOverrides(plan, { reviewChannel = null, reviewFollowup
   if (!Array.isArray(plan) || !plan.length || !isAiRewriteOn()) return plan;
   if (!reviewChannel && reviewFollowupCount === null) return plan;
   const first = { ...plan[0] };
-  if (reviewChannel === 'email') {
+  if (reviewChannel === 'email' || reviewChannel === 'email_disabled') {
+    // Preserve explicit email choice so the sequence stops cleanly rather than
+    // silently converting a staff-chosen email ask into an SMS.
     first.channel = 'email';
     first.strictChannel = true;
     if (first.templateKey !== 'first_treatment_ask') first.templateKey = 'review_request_email';
-  } else if (reviewChannel === 'sms') {
+    return [first];
+  }
+  if (reviewChannel === 'sms') {
     first.channel = 'sms';
     first.strictChannel = true;
   }
   if (reviewFollowupCount === null || first.templateKey === 'first_treatment_ask') return [first, ...plan.slice(1)];
   const followups = [
     { day: 4, channel: 'sms', templateKey: 'soft_reminder', weekdaysOnly: true },
-    { day: 7, channel: 'email', templateKey: 'final_nudge' },
   ].slice(0, Math.max(0, Math.min(MAX_REVIEW_FOLLOWUP_COUNT, reviewFollowupCount)));
   return [first, ...followups];
 }
@@ -690,15 +684,18 @@ function attachCompletionPlanMeta(plan, ctx) {
   };
 }
 
-async function prepareForCompletion(opts = {}) {
-  if (!isGateOn()) return { ...EMPTY_PLAN };
+async function prepareForCompletion({ body: rawBody = {}, database = db, ...opts } = {}) {
   const { ignoreReviewFields, allowFollowups, reqReview } = completionComposerFlags(opts);
-  const rawBody = opts.body || {};
   const body = ignoreReviewFields ? { ...rawBody, reviewCustomNote: undefined, reviewDelayDays: undefined, reviewChannel: undefined, reviewFollowupCount: undefined } : rawBody;
+  if (!isGateOn()) {
+    return isEmailReviewChannel(body.reviewChannel)
+      ? { ...EMPTY_PLAN, reviewChannel: 'email_disabled', noteReviewChannel: 'email_disabled' }
+      : { ...EMPTY_PLAN };
+  }
   if (!hasComposerInputs(body)) return { ...EMPTY_PLAN, active: true };
-  const ctx = await loadCompletionComposerContext(opts.serviceId, opts.database || db);
+  const ctx = await loadCompletionComposerContext(opts.serviceId, database);
   const closing = require('./review-ask-drafter').__private.pickDay0Closing({ customerId: ctx.customerId });
-  const attachedVisits = await resolveAttachedVisits(opts.database, { items: body.visitFollowups, customerId: ctx.customerId, allowed: allowFollowups });
+  const attachedVisits = await resolveAttachedVisits(database, { items: body.visitFollowups, customerId: ctx.customerId, allowed: allowFollowups });
   const plan = validateVisitComposerPayload({
     body, actor: opts.actor, requestReview: reqReview, allowFollowups, attachedVisits,
     serviceDate: ctx.serviceDate, firstName: ctx.recipient.name, hasEmail: Boolean(ctx.customerEmail),
@@ -750,7 +747,7 @@ function reviewEnrollOverrides(src) {
   const s = src || {};
   const customMiddle = s.reviewCustomNote || null;
   const delayDays = Number.isInteger(s.reviewDelayDays) ? s.reviewDelayDays : null;
-  const reviewChannel = ['sms', 'email'].includes(s.reviewChannel) ? s.reviewChannel : null;
+  const reviewChannel = ['sms', 'email', 'email_disabled'].includes(s.reviewChannel) ? s.reviewChannel : null;
   const reviewFollowupCount = Number.isInteger(s.reviewFollowupCount) ? s.reviewFollowupCount : null;
   const ctx = {};
   if (customMiddle) { ctx.customMiddle = customMiddle; ctx.customReviewDelayDays = delayDays ?? 0; }
@@ -831,7 +828,7 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
   const aiFields = isAiRewriteOn()
     ? {
       aiRewriteEnabled: true,
-      composerHasEmail: Boolean(ctx.customerEmail),
+      composerHasEmail: false,
       composerEmailFirstName: firstToken(ctx.emailRecipientName || ctx.recipient.name),
       composerServiceName: String(ctx.visit?.service_type || ''),
     }
@@ -847,6 +844,10 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
   };
 }
 
+function completionReviewSuppressed(reviewSuppression, plan) {
+  return Boolean((reviewSuppression && reviewSuppression !== 'invoice_created') || isEmailReviewChannel(plan?.reviewChannel));
+}
+
 module.exports = {
   FOLLOWUP_MESSAGE_TYPE, FOLLOWUP_ENTRY_POINT, MAX_FOLLOWUP_DAYS, MAX_PENDING_FOLLOWUPS_PER_CUSTOMER,
   FOLLOWUP_EXPIRY_HOURS, DAY0_SAMPLE_URL, BIG_6_HOLIDAY_KEYS, SAFE_PEST_CHIP_CATALOG, MAX_REVIEW_FOLLOWUP_COUNT,
@@ -855,6 +856,6 @@ module.exports = {
   composerCopyViolations, nextValidSendDayET, computeDelayedSendAtET, validateVisitComposerPayload,
   listPendingFollowupsForCustomer, enqueueVisitFollowups, cancelPendingFollowupsForVisit,
   recheckPostVisitFollowup, resolveCustomReviewBodyAtSend, resolveCustomReviewBodyForSend,
-  prepareForCompletion, attachedVisitLine, structuredNotesFields, reviewEnrollOverrides, packetComposerNotes, askContextInsertColumn,
+  prepareForCompletion, attachedVisitLine, structuredNotesFields, reviewEnrollOverrides, completionReviewSuppressed, packetComposerNotes, askContextInsertColumn,
   clearPlanReviewFields, enqueueForCompletedVisit, enqueueForCompletedVisitOrRelease, previewComposerContext,
 };

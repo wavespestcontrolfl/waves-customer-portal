@@ -26,7 +26,6 @@ let generateReportCalls;
 beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn());
   vi.stubGlobal('indexedDB', new IDBFactory());
-  vi.stubGlobal('alert', vi.fn());
   localStorage.clear();
   generateReportCalls = [];
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
@@ -111,11 +110,15 @@ describe('photos in the notes box', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Describe photo 2' }));
     fireEvent.change(screen.getByLabelText('Description for photo 2'), { target: { value: 'Droppings under the sink' } });
     await act(async () => fireEvent.click(screen.getAllByRole('button', { name: /generate ai/i })[0]));
-    expect(globalThis.alert).toHaveBeenCalledWith('Save or cancel the photo description first.');
+    expect(screen.getByRole('dialog', { name: 'Confirmation' }).textContent).toContain('Save or cancel the photo description first.');
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'OK' })); });
     expect(generateReportCalls).toHaveLength(0);
     const submit = screen.getByRole('button', { name: /^(Complete & Send Recap|Complete Service)/i });
     await act(async () => fireEvent.click(submit));
     expect(onSubmit).not.toHaveBeenCalled();
+    if (screen.queryByRole('dialog', { name: 'Confirmation' })) {
+      await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'OK' })); });
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Save description' }));
     await act(async () => fireEvent.click(screen.getAllByRole('button', { name: /generate ai/i })[0]));
     await waitFor(() => expect(generateReportCalls).toHaveLength(1));

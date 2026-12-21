@@ -1975,6 +1975,53 @@ test('"then" ends a product\'s own clause: a phrase after it belongs to the next
   expect(validateFill(answer({ products: [row('p-taurus', 'Taurus, same mix as last time')] }), ctx, t).products.some((p) => p.productId === 'p-taurus' && p.sameAsLast)).toBe(false);
 });
 
+describe('Phase 2B: Regular Lawn common-word alias guards', () => {
+  const lawnCtx = {
+    ...ctx,
+    sheet: 'lawn_fast',
+    products: [
+      { id: 'p-dismiss', name: 'Dismiss Turf Herbicide', fullName: 'Dismiss Turf Herbicide', aliases: ['Dismiss'], measure: 'liquid', units: ['fl_oz', 'gal'], catalogMethod: '' },
+      { id: 'p-celsius', name: 'Celsius WG', fullName: 'Celsius WG', aliases: ['Celsius'], measure: 'weight', units: ['oz', 'lb'], catalogMethod: '' },
+      { id: 'p-image', name: 'Image Herbicide', fullName: 'Image Herbicide', aliases: ['Image'], measure: 'liquid', units: ['fl_oz', 'gal'], catalogMethod: '' },
+      { id: 'p-merit', name: 'Merit 2F', fullName: 'Merit 2F', aliases: ['Merit'], measure: 'liquid', units: ['fl_oz', 'gal'], catalogMethod: '' },
+      { id: 'p-certainty', name: 'Certainty Turf Herbicide', fullName: 'Certainty Turf Herbicide', aliases: ['Certainty'], measure: 'weight', units: ['oz', 'lb'], catalogMethod: '' },
+    ],
+  };
+
+  test.each([
+    ['p-dismiss', 'Please dismiss the old warning on file.', 'dismiss the old warning'],
+    ['p-celsius', 'Outdoor temperature felt like 30 degrees celsius today.', '30 degrees celsius'],
+    ['p-image', 'Uploaded a clear image of the front lawn.', 'clear image of the front lawn'],
+    ['p-merit', 'Customer asked about the merit of switching plans.', 'merit of switching plans'],
+    ['p-certainty', 'Cannot say with certainty when the weeds started.', 'with certainty'],
+  ])('rejects common-word lawn alias %s in everyday prose without application context', (productId, transcript, heard) => {
+    const out = validateFill(
+      answer({ products: [{ productId, amount: 0, unit: 'not_said', sameAsLast: false, method: '', heard }] }),
+      lawnCtx,
+      transcript,
+    );
+    expect(out.products).toEqual([]);
+  });
+
+  test('accepts common-word lawn alias when paired with application context and amount', () => {
+    const t = 'Spot treated sedge with 2 fl oz of Dismiss and applied 1 oz of Celsius.';
+    const out = validateFill(
+      answer({
+        products: [
+          { productId: 'p-dismiss', amount: 2, unit: 'fl_oz', sameAsLast: false, method: 'spot_treatment', heard: '2 fl oz of Dismiss' },
+          { productId: 'p-celsius', amount: 1, unit: 'oz', sameAsLast: false, method: '', heard: 'applied 1 oz of Celsius' },
+        ],
+      }),
+      lawnCtx,
+      t,
+    );
+    expect(out.products.map((p) => [p.productId, p.amount, p.unit])).toEqual([
+      ['p-dismiss', 2, 'fl_oz'],
+      ['p-celsius', 1, 'oz'],
+    ]);
+  });
+});
+
 describe('visit dictation product keyword boosting', () => {
   test('transcriptionKeywordsForVisit deduplicates names/aliases, skips long entries, and caps at 40', () => {
     const products = Array.from({ length: 45 }, (_, i) => ({

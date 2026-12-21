@@ -120,12 +120,11 @@ describe('Wrap-up review channel and 0-2 total follow-up count overrides', () =>
     process.env.GATE_REVIEW_SEQUENCES = prevSeq;
   });
 
-  test('applyComposerPlanOverrides sets exact total reminders (0, 1, or 2) without stacking and supports email channel', () => {
+  test('applyComposerPlanOverrides sets exact SMS reminders (0 or 1), clamps legacy 2 -> 1, and preserves disabled email intent without texting', () => {
     const baseRecurring = [{ day: 0, channel: 'sms', templateKey: 'day0_ask' }];
     const baseOneTime = [
       { day: 0, channel: 'sms', templateKey: 'day0_ask' },
       { day: 4, channel: 'sms', templateKey: 'soft_reminder', weekdaysOnly: true },
-      { day: 7, channel: 'email', templateKey: 'final_nudge' },
     ];
 
     const zero = PostVisitFollowUp.applyComposerPlanOverrides(baseOneTime, { reviewChannel: 'email', reviewFollowupCount: 0 });
@@ -138,12 +137,13 @@ describe('Wrap-up review channel and 0-2 total follow-up count overrides', () =>
     expect(one).toHaveLength(2);
     expect(one[1].templateKey).toBe('soft_reminder');
 
-    const two = PostVisitFollowUp.applyComposerPlanOverrides(baseRecurring, { reviewFollowupCount: 2 });
-    expect(two).toHaveLength(3);
-    expect(two[2].templateKey).toBe('final_nudge');
+    const clamped = PostVisitFollowUp.applyComposerPlanOverrides(baseRecurring, { reviewFollowupCount: 2 });
+    expect(clamped).toHaveLength(2);
+    expect(clamped.map((s) => s.channel)).toEqual(['sms', 'sms']);
+    expect(clamped[1].templateKey).toBe('soft_reminder');
   });
 
-  test('refuses "both" channel, missing email on email channel, and follow-up count > 2', () => {
+  test('refuses "both" channel and follow-up count > 2, and downgrades stale "email" channel to email_disabled without blocking visit completion', () => {
     const base = {
       actor: { techRole: 'admin' },
       requestReview: true,
@@ -152,9 +152,12 @@ describe('Wrap-up review channel and 0-2 total follow-up count overrides', () =>
       techName: 'Adam',
       hasEmail: true,
     };
-    expect(() => PostVisitFollowUp.validateVisitComposerPayload({ ...base, body: { reviewChannel: 'both' } })).toThrow(/SMS or Email/i);
-    expect(() => PostVisitFollowUp.validateVisitComposerPayload({ ...base, hasEmail: false, body: { reviewChannel: 'email' } })).toThrow(/no email address/i);
-    expect(() => PostVisitFollowUp.validateVisitComposerPayload({ ...base, body: { reviewFollowupCount: 3 } })).toThrow(/0 to 2/i);
+    expect(() => PostVisitFollowUp.validateVisitComposerPayload({ ...base, body: { reviewChannel: 'both' } })).toThrow(/must be SMS/i);
+    expect(PostVisitFollowUp.validateVisitComposerPayload({ ...base, hasEmail: false, body: { reviewChannel: 'email' } }))
+      .toMatchObject({ active: true, reviewChannel: 'email_disabled', reviewCustomNote: null });
+    expect(PostVisitFollowUp.validateVisitComposerPayload({ ...base, body: { reviewFollowupCount: 2 } }))
+      .toMatchObject({ active: true, reviewFollowupCount: 1 });
+    expect(() => PostVisitFollowUp.validateVisitComposerPayload({ ...base, body: { reviewFollowupCount: 3 } })).toThrow(/0 to 1/i);
   });
 
   test('is a strict no-op when GATE_VISIT_FOLLOWUP_AI_REWRITE is off', () => {

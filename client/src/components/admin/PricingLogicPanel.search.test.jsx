@@ -123,6 +123,7 @@ describe("Prices search", () => {
     ["st. augustine 10000", "Monthly lawn prices", ["10,000"]],
     ["applications per year", "Monthly lawn prices", ["5,000", "10,000"]], // the words before the look
     ["$6", "Monthly lawn prices", ["5,000"]], // a dollar amount: Bermuda's $64, never the 6 visits a year
+    ["6 times a year", "Monthly lawn prices", ["5,000", "10,000"]], // a visit count picks the tier, not a price that starts with 6
     ["palm discount", "Service discount rules", ["palm injection"]],
     ["10%", "Service discount rules", ["palm injection"]],
     ["waveguard discount", "Service discount rules", ["palm injection", "mosquito"]],
@@ -133,6 +134,25 @@ describe("Prices search", () => {
     const table = await screen.findByRole("table", { name });
     expect(within(table).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[0].textContent)).toEqual(rows);
     expect(screen.getAllByRole("table")).toHaveLength(1);
+  });
+
+  it("reads a visit count as a lawn tier, so with no 9-visit price it finds nothing", async () => {
+    renderPanel();
+    search("lawn 70");
+    await screen.findByRole("table", { name: "Monthly lawn prices" });
+    search("9 times a year"); // St. Augustine's $95 starts with 9, but it is a 6-visit price
+    expect(screen.queryByRole("table", { name: "Monthly lawn prices" })).not.toBeInTheDocument();
+    expect(screen.getByText("No prices match.")).toBeInTheDocument();
+  });
+
+  it("reads a visit count as plain words on a lawn setting, which has no price table", async () => {
+    const lists = globalThis.fetch;
+    const lawnSetting = { config_key: "lawn_times_cap", name: "Lawn Times a Year Cap", category: "lawn", data: { value: 9 } };
+    vi.stubGlobal("fetch", vi.fn(async (url) => url === "/api/admin/pricing-config" ? response({ configs: [...CONFIGS, lawnSetting] }) : lists(url)));
+    renderPanel();
+    search("9 times a year");
+    expect(await screen.findByText("Lawn Times a Year Cap")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Monthly lawn prices" })).not.toBeInTheDocument();
   });
 
   it("opens the lawn table on the grass that has the price, and says so when nothing matches", async () => {
@@ -147,6 +167,18 @@ describe("Prices search", () => {
 });
 
 describe("Price history search", () => {
+  it("reads a typed date as the day shown, so \"sep 1\" is not Sep 12", async () => {
+    renderPanel("?service=history");
+    await screen.findAllByText("pest base");
+    search("sep 1");
+    expect(screen.queryAllByText("pest base")).toHaveLength(0);
+    expect(screen.getByText("No rule changes match.")).toBeInTheDocument();
+    search("pest sep 12, 2026");
+    expect(screen.getAllByText("pest base")).toHaveLength(30);
+    search("sep 12, 2025");
+    expect(screen.queryAllByText("pest base")).toHaveLength(0);
+  });
+
   it("finds an edit by the Eastern date it shows, not by the UTC one", async () => {
     renderPanel("?service=history");
     await screen.findAllByText("pest base");

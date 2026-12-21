@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React from "react";
 import { Badge, Card, cn } from "../../../components/ui";
-import { ms, nf, pct } from "./Metric";
+import { ms, nf, pct, usd } from "./Metric";
 
 // One AI lane on the Control center, as a compact tappable card: its name,
 // whether it needs a look, and three numbers for the window. Everything else
@@ -49,10 +49,8 @@ function costCell(lane, basis) {
     if (lane.ledger === "unrecordable") return { label: "Cost", reason: "not in the ledger" };
     return { label: "Cost", reason: basis.cost.priced ? "no cost recorded" : "waiting for the first price pull" };
   }
-  const usd = lane.estCostUsd;
-  const value = usd > 0 && usd < 0.01 ? "< $0.01" : `$${usd.toFixed(2)}`;
   const sub = lane.unpricedCalls > 0 ? `est. · ${nf.format(lane.unpricedCalls)} unpriced` : "estimate";
-  return { label: "Cost", value, sub };
+  return { label: "Cost", value: usd(lane.estCostUsd), sub };
 }
 
 function deltaLine(delta) {

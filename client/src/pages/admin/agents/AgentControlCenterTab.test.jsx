@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Control center (agent-control PR B): one read per (area, window, status)
-// from the URL, server counts on the status chips (never the visible rows),
+// from the URL, plus the areas read while nothing narrows the view (the areas
+// board), server counts on the status chips (never the visible rows),
 // lane cards with the server's numbers and a dash + reason for anything it
 // cannot show, the attention list only on the attention filter, the basis
 // notes, and the alert colour only where the server says attention.
@@ -68,6 +69,18 @@ const PAYLOAD = {
   ],
 };
 
+const BOARD = {
+  generatedAt: "2026-09-04T21:30:00.000Z",
+  basis: PAYLOAD.basis,
+  areas: [
+    { key: "sms", label: "SMS & messaging", lanes: 2, calls: 12, attention: { p0: 0, p1: 1, p2: 0, p3: 0 }, okRate: 0.583, estCostUsd: 1234.5, deltaVsPrior: { calls: 5 } },
+    { key: "calls", label: "Calls", lanes: 1, calls: 0, attention: { p0: 0, p1: 0, p2: 0, p3: 0 }, okRate: null, estCostUsd: null, deltaVsPrior: null },
+  ],
+};
+const isAreasRead = (url) => url.startsWith("/admin/agents/control/areas");
+const answer = (lanes = PAYLOAD, board = BOARD) => async (url) => (isAreasRead(url) ? board : lanes);
+const findBoard = () => screen.findByRole("table", { name: "Product areas" });
+
 function LocationSpy() {
   return <output data-testid="search">{useLocation().search}</output>;
 }
@@ -93,7 +106,7 @@ function renderTab(entry = "/admin/agents?tab=overview", props = {}) {
 afterEach(cleanup);
 beforeEach(() => {
   adminFetch.mockReset();
-  adminFetch.mockImplementation(async () => PAYLOAD);
+  adminFetch.mockImplementation(answer());
 });
 
 describe("AgentControlCenterTab", () => {
@@ -133,7 +146,7 @@ describe("AgentControlCenterTab", () => {
   });
 
   it("dashes every ledger metric of an unrecordable lane with the policy reason", async () => {
-    renderTab("/admin/agents?tab=overview");
+    renderTab("/admin/agents?tab=overview&status=idle");
     const audio = (await screen.findByText("Call transcription")).closest("[data-lane]");
     expect(within(audio).getAllByText("—")).toHaveLength(3);
     fireEvent.click(within(audio).getByRole("button"));
@@ -167,7 +180,7 @@ describe("AgentControlCenterTab", () => {
   });
 
   it("lets only the newest scope's response paint: a slower earlier read never overwrites it", async () => {
-    renderTab("/admin/agents?tab=overview");
+    renderTab("/admin/agents?tab=overview&area=sms");
     await screen.findByText("SMS reply draft");
     // the next read (Idle) hangs; the one after it (All) answers at once
     let resolveSlow;
@@ -187,12 +200,13 @@ describe("AgentControlCenterTab", () => {
 
   it("never shows the previous scope's lanes under new controls: a slow or failed read leaves them cleared", async () => {
     renderTab("/admin/agents?tab=overview");
-    await screen.findByText("SMS reply draft");
+    await findBoard();
     let resolveSlow;
     adminFetch.mockImplementationOnce(() => new Promise((resolve) => { resolveSlow = resolve; }));
     fireEvent.click(screen.getByRole("button", { name: /^Idle/ }));
-    // the "All" payload is gone at once; the controls stay so a second click needs no wait
-    expect(screen.queryByText("SMS reply draft")).not.toBeInTheDocument();
+    // the "All" board is gone at once; the controls stay so a second click needs no wait
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText("SMS intent")).not.toBeInTheDocument();
     expect(screen.getByText("Loading…")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Idle/ })).toBeInTheDocument();
     resolveSlow({ ...PAYLOAD, counts: { all: 1, active: 0, attention: 0, idle: 1 }, lanes: [PAYLOAD.lanes[2]] });
@@ -208,7 +222,7 @@ describe("AgentControlCenterTab", () => {
 
   it("writes ?status= and ?window= to the URL (defaults never litter it) and refetches", async () => {
     renderTab("/admin/agents?tab=overview");
-    await screen.findByText("SMS reply draft");
+    await findBoard();
     fireEvent.click(screen.getByRole("button", { name: /^Idle/ }));
     expect(screen.getByTestId("search")).toHaveTextContent("?tab=overview&status=idle");
     fireEvent.click(screen.getByRole("button", { name: "30 days" }));
@@ -218,7 +232,9 @@ describe("AgentControlCenterTab", () => {
     expect(screen.getByTestId("search")).toHaveTextContent("?tab=overview");
     expect(adminFetch).toHaveBeenCalledWith("/admin/agents/control/lanes?window=7d&status=idle");
     expect(adminFetch).toHaveBeenCalledWith("/admin/agents/control/lanes?window=30d&status=idle");
-    expect(adminFetch).toHaveBeenLastCalledWith("/admin/agents/control/lanes?window=7d&status=all");
+    expect(adminFetch).toHaveBeenCalledWith("/admin/agents/control/lanes?window=7d&status=all");
+    // back on the board: the areas read follows the lanes read
+    expect(adminFetch).toHaveBeenLastCalledWith("/admin/agents/control/areas?window=7d");
   });
 
   it("explains the basis when a recorder is off or no prior window exists", async () => {
@@ -228,7 +244,7 @@ describe("AgentControlCenterTab", () => {
       lanes: [lane({ fallbackRate: null, deltaVsPrior: null })],
       counts: { all: 1, active: 1, attention: 0, idle: 0 },
     }));
-    renderTab();
+    renderTab("/admin/agents?tab=overview&status=active");
     const card = (await screen.findByText("SMS reply draft")).closest("[data-lane]");
     expect(screen.getByText(/The call ledger is not recording/)).toBeInTheDocument();
     expect(screen.getByText(/fallback rates are not available/)).toBeInTheDocument();
@@ -245,7 +261,102 @@ describe("AgentControlCenterTab", () => {
     renderTab("/admin/agents?tab=overview");
     expect(await screen.findByRole("alert")).toHaveTextContent("boom");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("SMS reply draft")).toBeInTheDocument();
+    expect(await findBoard()).toBeInTheDocument();
+  });
+});
+
+describe("AgentControlCenterTab areas board", () => {
+  it("opens on the areas board with the server's numbers, and a row opens that area's lanes", async () => {
+    renderTab("/admin/agents?tab=overview");
+    const table = await findBoard();
+    expect(adminFetch).toHaveBeenCalledTimes(2);
+    expect(adminFetch).toHaveBeenCalledWith("/admin/agents/control/lanes?window=7d&status=all");
+    expect(adminFetch).toHaveBeenCalledWith("/admin/agents/control/areas?window=7d");
+    const sms = within(table).getByRole("button", { name: "SMS & messaging" }).closest("tr");
+    expect(within(sms).getByText("12")).toBeInTheDocument();
+    expect(within(sms).getByText("+5")).toBeInTheDocument();
+    expect(within(sms).getByText("42%")).toBeInTheDocument();
+    expect(within(sms).getByText("Needs attention")).toBeInTheDocument();
+    // nothing to compare with and no outcome: a dash each, never a zero
+    const calls = within(table).getByRole("button", { name: "Calls" }).closest("tr");
+    expect(within(calls).getAllByText("—")).toHaveLength(2);
+    expect(within(calls).queryByText("Needs attention")).toBeNull();
+    // cost tracking is off in this basis: no Cost column at all
+    expect(within(table).queryByRole("columnheader", { name: "Cost" })).toBeNull();
+    // no card per lane on the board, only the lanes that need a look
+    expect(screen.queryByText("SMS reply draft")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Needs attention" })).getByText("SMS intent")).toBeInTheDocument();
+
+    fireEvent.click(within(table).getByRole("button", { name: "Calls" }));
+    expect(screen.getByTestId("search")).toHaveTextContent("?tab=overview&area=calls");
+    expect(await screen.findByText("Call transcription")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(adminFetch).toHaveBeenLastCalledWith("/admin/agents/control/lanes?window=7d&status=all&area=calls");
+  });
+
+  it("shows the Cost column once the areas read is priced", async () => {
+    adminFetch.mockImplementation(answer(PAYLOAD, { ...BOARD, basis: { ...BOARD.basis, cost: { estimate: true, priced: true } } }));
+    renderTab("/admin/agents?tab=overview");
+    const table = await findBoard();
+    expect(within(table).getByRole("columnheader", { name: "Cost" })).toBeInTheDocument();
+    expect(within(table).getByText("$1,234.50")).toBeInTheDocument();
+  });
+
+  it("searches every lane from the board and returns to the board when the search is cleared, without a new read", async () => {
+    renderTab("/admin/agents?tab=overview");
+    await findBoard();
+    const search = screen.getByRole("searchbox", { name: "Search lanes" });
+    fireEvent.change(search, { target: { value: "calls transcri" } });
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText("Call transcription")).toBeInTheDocument();
+    expect(screen.queryByText("SMS reply draft")).toBeNull();
+    fireEvent.change(search, { target: { value: "INBOUND" } });
+    expect(screen.getByText("SMS reply draft")).toBeInTheDocument();
+    expect(screen.getByText("SMS intent")).toBeInTheDocument();
+    expect(screen.queryByText("Call transcription")).toBeNull();
+    fireEvent.change(search, { target: { value: "no such lane" } });
+    expect(screen.getByText("No lanes match.")).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: " " } });
+    expect(await findBoard()).toBeInTheDocument();
+    expect(adminFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("lists an area's lanes with the ones that need a look first, then active, then idle", async () => {
+    const lanes = [lane({ id: "a_idle", name: "Idle lane", status: "idle" }), lane({ id: "b_active", name: "Active lane" }), lane({ id: "c_attention", name: "Attention lane", status: "attention" })];
+    adminFetch.mockImplementation(answer({ ...PAYLOAD, lanes }));
+    renderTab("/admin/agents?tab=overview&area=sms");
+    await screen.findByText("Idle lane");
+    expect([...document.querySelectorAll("[data-lane]")].map((el) => el.dataset.lane)).toEqual(["c_attention", "b_active", "a_idle"]);
+  });
+
+  it("never paints a slower board read for an earlier window over the newer one", async () => {
+    let resolveSlow;
+    const today = { ...BOARD, areas: [{ ...BOARD.areas[0], calls: 77 }, BOARD.areas[1]] };
+    adminFetch.mockImplementation(async (url) => {
+      if (url === "/admin/agents/control/areas?window=30d") return new Promise((resolve) => { resolveSlow = resolve; });
+      if (isAreasRead(url)) return url.endsWith("=today") ? today : BOARD;
+      return PAYLOAD;
+    });
+    renderTab("/admin/agents?tab=overview");
+    await findBoard();
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    expect(await screen.findByText("77")).toBeInTheDocument();
+    resolveSlow({ ...BOARD, areas: [{ ...BOARD.areas[0], calls: 999 }] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText("77")).toBeInTheDocument();
+    expect(screen.queryByText("999")).toBeNull();
+  });
+
+  it("shows the error, not half a board, when the areas read fails", async () => {
+    adminFetch.mockImplementation(async (url) => {
+      if (isAreasRead(url)) throw new Error("areas down");
+      return PAYLOAD;
+    });
+    renderTab("/admin/agents?tab=overview");
+    expect(await screen.findByRole("alert")).toHaveTextContent("areas down");
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByText("SMS intent")).toBeNull();
   });
 });
 

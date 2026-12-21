@@ -449,17 +449,17 @@ describe('sendGatedAsk — a clean send', () => {
     expect(state.rows.review_requests[0].location_id).toBe('sarasota');
   });
 
-  test('staffComposer=true (Quick Links email) skips cadence, 3-in-180 cap, 30d cooldown, 72h spacing, and click guard while keeping opt-out, already-reviewed, and in-flight locks', async () => {
+  test('staffComposer=true (Quick Links SMS) skips cadence, 3-in-180 cap, 30d cooldown, 72h spacing, and click guard while keeping opt-out, already-reviewed, in-flight locks, and email hard-stop', async () => {
     const ClickGuard = require('../services/review-click-guard');
     const Dispatch = require('../services/review-ask-dispatch');
     const clickSpy = jest.spyOn(ClickGuard, 'touchSuppressedByClick').mockResolvedValue(true);
     const dispatchSpy = jest.spyOn(Dispatch, 'dispatchReviewAsk').mockImplementation(async (_cid, fn) => fn());
     const emailSpy = jest.spyOn(ReviewService, '_sendOutreachEmail').mockResolvedValue({ ok: true, sent: true, requestId: 'rr-email-1' });
     try {
-      // Active cadence + 3 asks in last 10 days + click guard returning true -> staffComposer STILL sends email
+      // Active cadence + 3 asks in last 10 days + click guard returning true -> staffComposer STILL sends SMS
       installMock({
         customers: [{ ...CUSTOMER, email: 'sam@example.com' }],
-        notification_prefs: [{ customer_id: 'cust-1', review_request: true, email_enabled: true }],
+        notification_prefs: [{ customer_id: 'cust-1', review_request: true, sms_enabled: true, email_enabled: true }],
         review_sequences: [{ id: 'seq-1', customer_id: 'cust-1', status: 'active' }],
         review_requests: [
           sentAsk({ id: 'a1', created_at: daysAgo(2), sms_sent_at: daysAgo(2) }),
@@ -468,29 +468,36 @@ describe('sendGatedAsk — a clean send', () => {
         ],
       });
       const sent = await ReviewService.sendGatedAsk({
-        customerId: 'cust-1', channel: 'email', triggeredBy: 'admin', strictChannel: true, staffComposer: true,
+        customerId: 'cust-1', channel: 'sms', triggeredBy: 'admin', strictChannel: true, staffComposer: true,
       });
       expect(sent.outcome).toBe('sent');
       expect(clickSpy).not.toHaveBeenCalled();
       expect(dispatchSpy).toHaveBeenCalledWith('cust-1', expect.any(Function), { skipSpacing: true });
 
+      // Email review asks stay blocked even with staffComposer=true (owner 2026-12-21)
+      const emailBlocked = await ReviewService.sendGatedAsk({
+        customerId: 'cust-1', channel: 'email', triggeredBy: 'admin', strictChannel: true, staffComposer: true,
+      });
+      expect(emailBlocked).toMatchObject({ outcome: 'blocked', reason: 'email_review_requests_disabled' });
+      expect(emailSpy).not.toHaveBeenCalled();
+
       // Opted-out customer is STILL blocked
       installMock({
         customers: [{ ...CUSTOMER, email: 'sam@example.com' }],
-        notification_prefs: [{ customer_id: 'cust-1', review_request: true, email_enabled: false }],
+        notification_prefs: [{ customer_id: 'cust-1', review_request: true, sms_enabled: false, email_enabled: true }],
       });
       const optedOut = await ReviewService.sendGatedAsk({
-        customerId: 'cust-1', channel: 'email', triggeredBy: 'admin', strictChannel: true, staffComposer: true,
+        customerId: 'cust-1', channel: 'sms', triggeredBy: 'admin', strictChannel: true, staffComposer: true,
       });
       expect(optedOut).toMatchObject({ outcome: 'blocked', reason: 'opted_out' });
 
       // Already-reviewed customer is STILL blocked
       installMock({
         customers: [{ ...CUSTOMER, email: 'sam@example.com', has_left_google_review: true }],
-        notification_prefs: [{ customer_id: 'cust-1', review_request: true, email_enabled: true }],
+        notification_prefs: [{ customer_id: 'cust-1', review_request: true, sms_enabled: true, email_enabled: true }],
       });
       const reviewed = await ReviewService.sendGatedAsk({
-        customerId: 'cust-1', channel: 'email', triggeredBy: 'admin', strictChannel: true, staffComposer: true,
+        customerId: 'cust-1', channel: 'sms', triggeredBy: 'admin', strictChannel: true, staffComposer: true,
       });
       expect(reviewed).toEqual({ outcome: 'already_reviewed' });
 
@@ -498,10 +505,10 @@ describe('sendGatedAsk — a clean send', () => {
       lockState.held = true;
       installMock({
         customers: [{ ...CUSTOMER, email: 'sam@example.com' }],
-        notification_prefs: [{ customer_id: 'cust-1', review_request: true, email_enabled: true }],
+        notification_prefs: [{ customer_id: 'cust-1', review_request: true, sms_enabled: true, email_enabled: true }],
       });
       const busy = await ReviewService.sendGatedAsk({
-        customerId: 'cust-1', channel: 'email', triggeredBy: 'admin', strictChannel: true, staffComposer: true,
+        customerId: 'cust-1', channel: 'sms', triggeredBy: 'admin', strictChannel: true, staffComposer: true,
       });
       expect(busy).toEqual({ outcome: 'concurrent' });
     } finally {

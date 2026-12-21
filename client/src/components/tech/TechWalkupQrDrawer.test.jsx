@@ -16,6 +16,7 @@ const VALID_UUID = '11111111-2222-3333-4444-555555555555';
 beforeEach(() => {
   mockToDataURL.mockReset();
   mockToDataURL.mockResolvedValue('data:image/png;base64,MOCKQR');
+  window.scrollTo = vi.fn();
 });
 
 afterEach(() => {

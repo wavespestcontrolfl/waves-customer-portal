@@ -221,11 +221,15 @@ export function StatusPill({ status, small = false }) {
   );
 }
 
-export function Card({ children, style }) {
+export function Card({ children, style, className = '' }) {
   // data-glass is inert without html[data-glass-theme] (set unconditionally on
   // the live report view) — glass-theme.css supplies all material.
   return (
-    <section data-glass="card" style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 16, padding: 24, marginBottom: 20, ...style }}>
+    <section
+      data-glass="card"
+      className={className || undefined}
+      style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 16, padding: 24, marginBottom: 20, ...style }}
+    >
       {children}
     </section>
   );
@@ -295,7 +299,7 @@ export function LawnSnapshotHero({ snapshot = {}, children }) {
 
       {/* Root cause — the connected "what's driving it" read. */}
       {rootCause ? (
-        <div style={{ marginTop: 14, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+        <div className="lawn-glass-inner" style={{ marginTop: 14, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
           <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>What’s driving it</div>
           <div style={{ fontSize: 14.5, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{rootCause}</div>
         </div>
@@ -304,7 +308,7 @@ export function LawnSnapshotHero({ snapshot = {}, children }) {
       {/* What we applied today — the tech-chosen solutions in plain language
           (owner 2026-07-21, same block as the T&S hero). */}
       {snapshot.treatmentSummary ? (
-        <div style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+        <div className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
           <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>What we applied today</div>
           <div style={{ fontSize: 14.5, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{snapshot.treatmentSummary}</div>
         </div>
@@ -389,7 +393,7 @@ export function LawnLeadCard({ lead = {}, snapshot = {}, style = null }) {
         </div>
 
         {sinceLastLines.length ? (
-          <div data-testid="lawn-since-last" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+          <div data-testid="lawn-since-last" className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
             <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
               {sinceLastLabel(lead.sinceLast)}
             </div>
@@ -400,7 +404,7 @@ export function LawnLeadCard({ lead = {}, snapshot = {}, style = null }) {
         ) : null}
 
         {lead.applied ? (
-          <div style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+          <div className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
             <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>What we applied today</div>
             <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{lead.applied}</div>
           </div>
@@ -410,7 +414,7 @@ export function LawnLeadCard({ lead = {}, snapshot = {}, style = null }) {
             completion and frozen server-side; printed as given, right under the
             fixed "what we applied" line. Absent key renders nothing. */}
         {lead.techParagraph ? (
-          <div data-testid="lawn-lead-tech" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+          <div data-testid="lawn-lead-tech" className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
             <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>From your technician</div>
             <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{lead.techParagraph}</div>
           </div>
@@ -419,14 +423,14 @@ export function LawnLeadCard({ lead = {}, snapshot = {}, style = null }) {
         {/* Lawn v6 copy: approved expectation sentences (selected, never
             model-written) and the short guarded "watching" line. Absent keys render nothing. */}
         {lead.whatToExpect ? (
-          <div data-testid="lawn-lead-expect" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+          <div data-testid="lawn-lead-expect" className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
             <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>What to expect</div>
             <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{lead.whatToExpect}</div>
           </div>
         ) : null}
 
         {lead.watching ? (
-          <div data-testid="lawn-lead-watching" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+          <div data-testid="lawn-lead-watching" className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
             <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Watching</div>
             <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{lead.watching}</div>
           </div>
@@ -612,7 +616,16 @@ export function LawnPhotoFindings({ findings = [] }) {
   );
 }
 
-export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, lead = false, photoSet = null }) {
+function BaselinePhotoCaption({ show, count }) {
+  if (!show || !count) return null;
+  return (
+    <p data-testid="lawn-baseline-photo-note" style={{ margin: '10px 0 0', fontSize: 14, color: MUTED, lineHeight: 1.45 }}>
+      These photos are your starting point. Your before-and-after starts next visit.
+    </p>
+  );
+}
+
+export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, lead = false, photoSet = null, baselineNote }) {
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
   // opens the expanders too, not only ?mode=pdf/static (codex P1 #5517 r1).
@@ -691,6 +704,7 @@ export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, 
         </details>
       ) : null}
       {summary && !lead ? <p className="sr-v2-body" style={{ margin: '12px 0 0', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{summary}</p> : null}
+      <BaselinePhotoCaption show={baselineNote} count={set.length + pics.length} />
     </Frame>
   );
 }
@@ -769,7 +783,7 @@ export function VisualDiagnosisCards({ categories = [], lead = false, scoreExpla
           );
           if (!detail) {
             return (
-              <div key={c.key} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
+              <div key={c.key} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
                 {headerRow}
               </div>
             );
@@ -779,7 +793,7 @@ export function VisualDiagnosisCards({ categories = [], lead = false, scoreExpla
           // tappable — on a phone the row read as broken (owner iPhone report
           // 2026-07-28). The summary now wraps the full header.
           return (
-            <details key={c.key} open={print} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
+            <details key={c.key} open={print} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
               <summary style={{ cursor: 'pointer', listStyle: 'none', WebkitTapHighlightColor: 'transparent' }}>
                 {headerRow}
                 <div style={{ borderTop: `1px solid ${BORDER}`, padding: '9px 14px', fontSize: 14, fontWeight: 700, color: MUTED }}>
@@ -863,7 +877,7 @@ export function LawnInsightCards({ insights = [], limit = 3, lead = null }) {
             ].filter(Boolean);
             const confidenceLabel = it.confidence && INSIGHT_CONFIDENCE[it.confidence] ? INSIGHT_CONFIDENCE[it.confidence] : null;
             return (
-              <div key={i} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
+              <div key={i} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', marginBottom: 6, flexWrap: 'wrap' }}>
                   <div style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16.5, color: TEXT, lineHeight: 1.25 }}>{it.headline}</div>
                   <StatusPill status={it.status || 'tracking'} small />
@@ -887,7 +901,7 @@ export function LawnInsightCards({ insights = [], limit = 3, lead = null }) {
             );
           }
           return (
-            <div key={i} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
+            <div key={i} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', marginBottom: 6, flexWrap: 'wrap' }}>
                 <div style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16.5, color: TEXT, lineHeight: 1.25 }}>{it.headline}</div>
                 <StatusPill status={it.status || 'tracking'} small />
@@ -953,11 +967,19 @@ function useBannerNow(frozenBanner, printing) {
   return bannerAtNow(frozenBanner, Date.now(), printing);
 }
 
-export function LawnWateringBanner({ banner: frozenBanner, style = null, setupHref = IRRIGATION_SETUP_HREF }) {
+function activeWateringBanner(banner, printed, hideExpired) {
+  if (!banner || !hideExpired) return banner;
+  const expiresMs = banner.expiresAt ? Date.parse(banner.expiresAt) : NaN;
+  const ended = Array.isArray(banner.lines) && banner.lines.length > 0 && !printed && Number.isFinite(expiresMs) && Date.now() > expiresMs;
+  if (!ended) return banner;
+  return banner.mowHold?.line ? { ...banner, lines: [] } : null;
+}
+
+export function LawnWateringBanner({ banner: frozenBanner, style = null, setupHref = IRRIGATION_SETUP_HREF, hideExpired }) {
   const print = usePrint();
   const printing = usePrintRequested();
   const printed = print || printing;
-  const banner = useBannerNow(frozenBanner, printed);
+  const banner = activeWateringBanner(useBannerNow(frozenBanner, printed), printed, hideExpired);
   const expiresMs = banner?.expiresAt ? Date.parse(banner.expiresAt) : NaN;
   const watering = !!banner && Array.isArray(banner.lines) && banner.lines.length > 0;
   // A label mow hold (banner.mowHold.line) is its own last line. It is part of
@@ -988,7 +1010,7 @@ export function LawnWateringBanner({ banner: frozenBanner, style = null, setupHr
   // sends it for a water-in.
   const setupLine = watering && !ended && !printed && typeof banner.setupLine === 'string' && banner.setupLine ? banner.setupLine : null;
   return (
-    <Card style={{ ...(hold ? { background: COLORS.sand } : {}), ...(style || {}) }}>
+    <Card className="lawn-watering-banner-card" style={{ ...(hold ? { background: COLORS.sand } : {}), ...(style || {}) }}>
       <div data-testid="lawn-watering-banner" data-state={banner.state ?? 'mow'} data-ended={ended ? 'true' : 'false'}>
         <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
           {watering ? 'Watering after today’s visit' : 'Mowing after today’s visit'}
@@ -1202,7 +1224,17 @@ function useChartPrintState() {
 }
 
 // ── 3. Water This Week (stacked bar vs target band) ──────────────────────────────
-export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_HREF, aftercare = null, lead = false, coverageCardShown = false }) {
+function CareContainer({ embedded, children }) {
+  return embedded ? <div className="lawn-weekly-care-row">{children}</div> : <Card>{children}</Card>;
+}
+
+export function hasWaterIntakeContent(water) {
+  if (!water) return false;
+  const known = (v) => v != null && v !== '' && Number.isFinite(Number(v));
+  return known(water.rainInches) || known(water.irrigationInches) || water.scheduleOnFile === false;
+}
+
+export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_HREF, aftercare = null, lead = false, coverageCardShown = false, embedded }) {
   const [barRef, mounted] = useInViewOnce(0.25);
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
@@ -1266,7 +1298,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
   const afterNote = Boolean(aftercare && aftercare.watering);
 
   return (
-    <Card>
+    <CareContainer embedded={embedded}>
       <CardTitle>Water This Week</CardTitle>
       <div className="lawn-fact-list lawn-water-facts" role="group" aria-label="Weekly water readings" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, fontSize: 14, color: BODY, marginBottom: 16 }}>
         {hasRain ? <div className="lawn-fact"><span style={{ color: MUTED }}>Rain</span><strong style={{ color: TEXT }}>{inchLabel(rain)}</strong></div> : null}
@@ -1385,7 +1417,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
           watering schedule yet" (codex P2 r4). */}
       <LongerCyclesLine water={water} />
       <WaterScheduleCta water={water} irrOnFile={irrOnFile} href={irrigationHref} />
-    </Card>
+    </CareContainer>
   );
 }
 
@@ -1415,7 +1447,7 @@ function measuredSourceNote(source) {
   return 'Based on NOAA radar and rain-gauge data — local totals may vary.';
 }
 
-export function RainLast7DaysChart({ days = [], confidence = null, source = null }) {
+export function RainLast7DaysChart({ days = [], confidence = null, source = null, embedded }) {
   const { instant } = useChartPrintState();
   const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
@@ -1423,7 +1455,7 @@ export function RainLast7DaysChart({ days = [], confidence = null, source = null
   if (!data.length) return null;
   const max = Math.max(0.25, ...data.map((d) => Number(d.in)));
   return (
-    <Card>
+    <CareContainer embedded={embedded}>
       <CardTitle sub="Why we’re talking about watering. Tap a bar for the day’s total.">Rain in Your Area — Last 7 Days</CardTitle>
       <div ref={chartRef} style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 116, marginTop: 4 }}>
         {data.map((d, i) => {
@@ -1467,12 +1499,19 @@ export function RainLast7DaysChart({ days = [], confidence = null, source = null
           {measuredSourceNote(source)}
         </div>
       ) : null}
-    </Card>
+    </CareContainer>
   );
 }
 
+export function hasMowingContent(mowing) {
+  if (!mowing) return false;
+  const measured = mowing.measuredHeightInches == null ? NaN : Number(mowing.measuredHeightInches);
+  const hasGauge = Number.isFinite(measured) && Number.isFinite(Number(mowing.idealMinInches)) && Number.isFinite(Number(mowing.idealMaxInches));
+  return hasGauge || Boolean(mowing.photoUrl);
+}
+
 // ── 5. Mowing height gauge ───────────────────────────────────────────────────────
-export function MowingHeightGauge({ mowing = {} }) {
+export function MowingHeightGauge({ mowing = {}, embedded }) {
   if (!mowing) return null; // explicit null bypasses the default — e.g. no turf reading this visit
   // Photo-only rows send measuredHeightInches: null — guard the null BEFORE Number()
   // (Number(null) === 0 would otherwise render a false 0-inch / "too short" gauge).
@@ -1488,7 +1527,7 @@ export function MowingHeightGauge({ mowing = {} }) {
   const pct = (v) => `${clamp(((v - axisMin) / (axisMax - axisMin)) * 100)}%`;
   const status = hasGauge ? (mowing.status || (measured < lo ? 'too_short' : measured > hi ? 'too_tall' : 'ideal')) : null;
   return (
-    <Card>
+    <CareContainer embedded={embedded}>
       <CardTitle>Mowing Height</CardTitle>
       {hasGauge ? (
         <>
@@ -1522,7 +1561,7 @@ export function MowingHeightGauge({ mowing = {} }) {
       {mowing.recommendation ? (
         <p className="sr-v2-body" style={{ margin: '12px 0 0', fontSize: FS.bodyLg, color: BODY, lineHeight: LH.body }}>{mowing.recommendation}</p>
       ) : null}
-    </Card>
+    </CareContainer>
   );
 }
 

@@ -130,6 +130,7 @@ export function applyLawnProductDraft(baseRows, productEdits, { catalog = [], bu
 function hasFormChanges(form, defaults) {
   return Boolean(
     form.note !== defaults.note
+    || (form.officeNote || '') !== (defaults.officeNote || '')
     || form.condition !== defaults.condition
     || form.tipId !== defaults.tipId
     || form.customTip !== defaults.customTip

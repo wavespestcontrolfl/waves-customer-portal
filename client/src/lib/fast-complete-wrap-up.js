@@ -196,7 +196,7 @@ export function spotFlagFields(spotFlag) {
 // The body fragment. Untouched it is the four customer-text flags the sheets always posted; every
 // other key appears only when the tech changed it (the next-visit note: lib/completion-next-visit-note.js). `adjusted` is the admin's typed minutes ('' for
 // anyone else): blank sends nothing (the server measures check-in to Complete), a number overrides.
-export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit, spotFlag, composerMeta, reviewCustomNote, reviewDelayDays, reviewChannel, reviewFollowupCount, followups, canSkipCardCharge = false, skipCardCharge = null, isAdmin = false }) {
+export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview, firstAsk, reviewOptOutReason, reviewTiming, reviewCustomAt, adjusted, ext, int, seeds, omitAutoTiming, noPayLink, reviewMarker, nextVisitNote, nextVisit, spotFlag, composerMeta, reviewCustomNote, reviewDelayDays, reviewFollowupCount, followups, canSkipCardCharge = false, skipCardCharge = null, isAdmin = false }) {
   const timing = { willReview, reviewTiming, reviewCustomAt };
   const skipFields = skipCardChargeFields({ canSkipCardCharge, skipCardCharge, isAdmin });
   const skipCardChargeReason = skipFields.skipCardCharge || null;
@@ -212,7 +212,7 @@ export function wrapUpFields({ sendSms, includePayLink, willInvoice, willReview,
     ...reentryFields({ ext, int, seeds }),
     ...nextVisitNoteFields({ nextVisitNote, nextVisit }),
     ...spotFlagFields(spotFlag),
-    ...visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly: false, reviewCustomNote, reviewDelayDays, reviewChannel, reviewFollowupCount, followups }),
+    ...visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly: false, reviewCustomNote, reviewDelayDays, reviewFollowupCount, followups }),
   };
 }
 
@@ -297,7 +297,7 @@ function hasCustomReviewFooterNote(willReview, composer = {}) {
   if (!willReview) return false;
   if (String(composer.reviewCustomNote || '').trim()) return true;
   if (String(composer.reviewDelayDays ?? '').trim() !== '') return true;
-  return Boolean(composer.reviewChannel) || String(composer.reviewFollowupCount ?? '').trim() !== '';
+  return String(composer.reviewFollowupCount ?? '').trim() !== '';
 }
 
 function footerNotesOf({ choice = {}, willReview, composer = {}, spotFlagEnabled }) {

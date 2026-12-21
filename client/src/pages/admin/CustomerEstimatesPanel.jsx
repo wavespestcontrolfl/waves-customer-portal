@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 // client/src/pages/admin/CustomerEstimatesPanel.jsx
 // Slide-over panel opened from EstimatesPageV2 when the operator clicks
@@ -212,7 +213,7 @@ export default function CustomerEstimatesPanel({
         </Button>
         <div className="flex-1 text-center min-w-0 px-2">
           {" "}
-          <div className="text-ui-body uppercase tracking-label text-ink-tertiary">
+          <div className="text-ui-body text-ink-tertiary">
             Customer
           </div>{" "}
         </div>
@@ -330,7 +331,7 @@ export default function CustomerEstimatesPanel({
               </div>{" "}
             </Card>
             {/* Quick actions */}
-            <section className="grid grid-cols-2 gap-2">
+            <section className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
               {c.phone && (
                 <Button
                   type="button"
@@ -386,7 +387,7 @@ export default function CustomerEstimatesPanel({
               <Link
                 to={prefillHref}
                 className={buttonStyles({
-                  variant: "secondary",
+                  variant: "primary",
                   density: "comfortable",
                   className: "gap-2",
                 })}
@@ -398,7 +399,7 @@ export default function CustomerEstimatesPanel({
               <Link
                 to={`/admin/customers?customerId=${encodeURIComponent(c.id)}`}
                 className={buttonStyles({
-                  variant: "secondary",
+                  variant: "primary",
                   density: "comfortable",
                   className: "gap-2",
                 })}
@@ -439,7 +440,7 @@ export default function CustomerEstimatesPanel({
                 {" "}
                 <strong className="text-zinc-900">
                   {fmtMoney(stats.acceptedLifetimeMonthly)}/mo
-                </strong>
+                </strong>{" "}
                 across accepted estimates
               </div>
             )}
@@ -449,7 +450,7 @@ export default function CustomerEstimatesPanel({
                 on this panel; comms is supplementary. */}
             <section>
               {" "}
-              <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+              <div className="text-ui-body text-ink-tertiary mb-2">
                 Estimate history ({estimates.length})
               </div>
               {estimates.length === 0 ? (
@@ -481,7 +482,7 @@ export default function CustomerEstimatesPanel({
                 {" "}
                 <div className="flex items-center justify-between mb-2">
                   {" "}
-                  <div className="uppercase tracking-label text-ui-body text-ink-tertiary">
+                  <div className="text-ui-body text-ink-tertiary">
                     Communications history{" "}
                     {comms.length > 0 && `(${comms.length})`}
                   </div>
@@ -622,7 +623,7 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
                   setDeleting(false);
                 }
               }}
-              className="h-9 w-9 px-0 text-alert-fg hover:bg-alert-bg"
+              className="h-11 w-11 px-0"
             >
               <Trash2 size={14} strokeWidth={1.75} />
             </Button>
@@ -664,7 +665,7 @@ function StatCell({ label, value, sub, accent }) {
       >
         {value}
       </div>{" "}
-      <div className="text-ui-body text-ink-tertiary uppercase tracking-label">
+      <div className="text-ui-body text-ink-tertiary">
         {label}
       </div>
       {sub && (

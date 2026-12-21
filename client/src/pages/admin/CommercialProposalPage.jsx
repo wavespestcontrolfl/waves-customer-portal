@@ -367,11 +367,11 @@ function FoldCard({ title, summary, open, onToggle, bodyClassName, children }) {
   return (
     <Card>
       {/* Folded, the card is only this header: no divider line under it. */}
-      <CardHeader style={open ? undefined : { borderBottomWidth: 0 }}>
-        <button type="button" className="flex w-full items-center gap-2 text-left bg-transparent border-0 p-0 cursor-pointer u-focus-ring" aria-expanded={open} onClick={onToggle}>
+      <CardHeader style={{ padding: 0, borderBottomWidth: open ? undefined : 0 }}>
+        <button type="button" className="flex w-full min-h-11 items-center gap-2 text-left bg-transparent border-0 px-4 py-2 cursor-pointer u-focus-ring" aria-expanded={open} onClick={onToggle}>
           <CardTitle className="shrink-0">{title}</CardTitle>
           {/* The space keeps title and summary apart in the button's spoken name. */}
-          {!open && summary && <>{' '}<span className="min-w-0 truncate text-13 text-zinc-500">{summary}</span></>}
+          {!open && summary && <>{' '}<span className="min-w-0 truncate text-14 text-zinc-500">{summary}</span></>}
           <span className="ml-auto shrink-0 text-zinc-400">{open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}</span>
         </button>
       </CardHeader>
@@ -1713,7 +1713,7 @@ function CommercialProposalEditor() {
               <CardHeader>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2 text-left bg-transparent border-0 p-0 cursor-pointer u-focus-ring"
+                  className="flex w-full min-h-11 items-center gap-2 text-left bg-transparent border-0 px-4 py-2 cursor-pointer u-focus-ring"
                   onClick={() => setBriefOpen((v) => !v)}
                 >
                   <ClipboardList size={15} className="text-zinc-500" />
@@ -2015,11 +2015,11 @@ function CommercialProposalEditor() {
                   />
                   {!locked && (
                     <div className="flex items-center gap-1">
-                      <Button variant="ghost" size="sm" onClick={() => duplicateBuilding(bi)} title="Duplicate building">
+                      <Button variant="ghost" size="sm" className="min-w-11" onClick={() => duplicateBuilding(bi)} title="Duplicate building" aria-label="Duplicate building">
                         <Copy size={14} />
                       </Button>
                       {buildings.length > 1 && (
-                        <Button variant="ghost" size="sm" onClick={() => removeBuilding(bi)} title="Remove building">
+                        <Button variant="ghost" size="sm" className="min-w-11" onClick={() => removeBuilding(bi)} title="Remove building" aria-label="Remove building">
                           <Trash2 size={15} />
                         </Button>
                       )}

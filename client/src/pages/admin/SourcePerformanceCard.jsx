@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
 import {
   Button,
@@ -82,10 +83,6 @@ export default function SourcePerformanceCard() {
           <div className="text-14 font-medium text-zinc-900">
             Estimate performance by source
           </div>
-          <div className="text-ui-body text-zinc-500">
-            Do AI drafts close like manual quotes — and how often do they go out
-            untouched?
-          </div>
         </div>
         <div className="flex gap-1">
           {DAY_OPTIONS.map((option) => (
@@ -93,7 +90,7 @@ export default function SourcePerformanceCard() {
               key={option}
               type="button"
               onClick={() => setDays(option)}
-              variant="secondary" aria-pressed={option === days}
+              aria-pressed={option === days}
               size="sm"
             >
               {option}d

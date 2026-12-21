@@ -17,21 +17,8 @@ function appPlanEnabled() {
   return gateEnvValue('GATE_IRRIGATION_APP_PLAN') && gateEnvValue('GATE_IRRIGATION_WEEK_PLAN');
 }
 
-// Reuse the published plan (or a legacy sent email snapshot). Replaying its original weather with CURRENT
-// customer inputs is a validity check only: any changed decision is withheld,
-// never substituted for the plan the customer already received.
-async function loadCustomerWateringPlan(customerId, { now = new Date(), customer = null } = {}) {
-  if (!appPlanEnabled()) return null;
-  const snapshot = await loadCurrentWeekPlan(customerId, { now, strict: true });
-  if (!snapshot?.decisionInputs?.home?.addressLine1) return null;
-  const current = customer || (await findEligibleCustomers({ customerId, now, includeApp: true }))[0];
-  if (!current || !planBindsToService(snapshot, current)) return null;
-  const replay = replayWeekPlanForCustomer(snapshot, current);
-  if (!replay) return null;
-  const inputs = snapshot.decisionInputs;
-  const reportCopy = renderWeekPlanReport(snapshot.plan, { runMinutes: inputs.runMinutes, restriction: snapshot.restriction, rateTable: storedRateTable(inputs) });
-  if (!reportCopy) return null;
-  const copy = replay.payload;
+function appPlanPayload(snapshot, reportCopy, copy, inputs) {
+  const unrestricted = snapshot.restriction?.unrestricted === true;
   return {
     weekEnding: dateOnlyString(snapshot.weekEnding),
     validThrough: inputs.planWeekEnd,
@@ -40,8 +27,9 @@ async function loadCustomerWateringPlan(customerId, { now = new Date(), customer
     action: snapshot.plan.action,
     conditionalOnForecast: snapshot.plan.conditionalOnForecast === true,
     // The days the watering order permits each week (0-7) and the plan's run count:
-    // property-alerts reads them to decide whether a push after Monday is safe.
-    legalMaxEvents: snapshot.plan.legalMaxEvents ?? null,
+    // property-alerts reads them (and unrestricted) to decide whether a push after Monday is safe.
+    legalMaxEvents: unrestricted ? null : (snapshot.plan.legalMaxEvents ?? null),
+    ...(unrestricted ? { unrestricted: true } : {}),
     events: snapshot.plan.events ?? null,
     // Email also carries setup/reconfirmation plans. A watering push needs
     // the customer's own usable portal numbers for this home.
@@ -56,6 +44,23 @@ async function loadCustomerWateringPlan(customerId, { now = new Date(), customer
     forecast: copy.forecast_line || '',
     guides: GUIDES,
   };
+}
+
+// Reuse the published plan (or a legacy sent email snapshot). Replaying its original weather with CURRENT
+// customer inputs is a validity check only: any changed decision is withheld,
+// never substituted for the plan the customer already received.
+async function loadCustomerWateringPlan(customerId, { now = new Date(), customer = null } = {}) {
+  if (!appPlanEnabled()) return null;
+  const snapshot = await loadCurrentWeekPlan(customerId, { now, strict: true });
+  if (!snapshot?.decisionInputs?.home?.addressLine1) return null;
+  const current = customer || (await findEligibleCustomers({ customerId, now, includeApp: true }))[0];
+  if (!current || !planBindsToService(snapshot, current)) return null;
+  const replay = replayWeekPlanForCustomer(snapshot, current);
+  if (!replay) return null;
+  const inputs = snapshot.decisionInputs;
+  const reportCopy = renderWeekPlanReport(snapshot.plan, { runMinutes: inputs.runMinutes, restriction: snapshot.restriction, rateTable: storedRateTable(inputs) });
+  if (!reportCopy) return null;
+  return appPlanPayload(snapshot, reportCopy, replay.payload, inputs);
 }
 
 module.exports = { appPlanEnabled, loadCustomerWateringPlan };

@@ -250,3 +250,78 @@ describe('resolveRestrictionCounty after a KNOWN move (hook P1 on ad0b1ed31)', (
     expect(assessment).not.toMatch(/COUNTY_CONFIRMED_FIELD/);
   });
 });
+
+describe('unrestricted mode (IRRIGATION_RESTRICTION_POLICY=none, owner 2026-12-21)', () => {
+  beforeEach(() => { logger.error.mockClear(); _private._lastLogged.clear(); });
+
+  test('disregards all county/date/expiry restrictions when set to none/off/unrestricted or {"unrestricted":true}', () => {
+    for (const val of ['none', 'NONE', 'off', 'unrestricted', JSON.stringify({ unrestricted: true })]) {
+      const env = { IRRIGATION_RESTRICTION_POLICY: val };
+      for (const county of ['Manatee', 'Sarasota', 'Charlotte', null]) {
+        const p = currentRestrictionPolicy(new Date('2035-06-15T12:00:00Z'), { env, county, horizonEnd: '2035-06-21' });
+        expect(p).toMatchObject({
+          unrestricted: true,
+          maxDaysPerWeek: 7,
+          label: null,
+          hoursNote: null,
+          expiresOn: null,
+          noHourRestriction: true,
+          county: county || null,
+        });
+      }
+    }
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  test('still fails closed on non-unrestricted malformed JSON or arrays', () => {
+    expect(currentRestrictionPolicy(IN_FORCE, { env: { IRRIGATION_RESTRICTION_POLICY: '[]' }, county: 'Manatee' })).toBeNull();
+    expect(currentRestrictionPolicy(IN_FORCE, { env: { IRRIGATION_RESTRICTION_POLICY: 'not-valid' }, county: 'Manatee' })).toBeNull();
+    expect(logger.error).toHaveBeenCalled();
+  });
+
+  test('lawn and tree-shrub outlines drop the SWFWMD order tile and allowed-day FAQ wording when IRRIGATION_RESTRICTION_POLICY=none', async () => {
+    const { v13WateringOrderTile } = require('../services/lawn-service-outline');
+    const { buildTreeShrubOutline } = require('../services/tree-shrub-service-outline');
+    const { visualSections } = require('../services/lawn-outline-visual');
+    const prev = process.env.IRRIGATION_RESTRICTION_POLICY;
+    const makeKit = () => ({
+      wateringOrderTile: v13WateringOrderTile,
+      detailCopy: { wateringTitle: '', wateringBody: '', mowingTitle: '', mowingBody: '', mowingTiles: [], problemsTitle: '', problemsBody: '', problemTiles: [] },
+      makeSection: (key, title, body, bullets, visual) => ({ key, title, body, bullets, visual }),
+      productsSection: () => null,
+      problemsSection: () => null,
+      v13YearVisual: () => ({ months: [], steps: [] }),
+      v13MonthLines: () => [],
+      fertilizerSetbackTiles: () => [],
+    });
+    try {
+      delete process.env.IRRIGATION_RESTRICTION_POLICY;
+      expect(v13WateringOrderTile('manatee_county_fl', new Date('2026-12-21T12:00:00Z'))).not.toBeNull();
+      process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+      expect(v13WateringOrderTile('manatee_county_fl', new Date('2026-12-21T12:00:00Z'))).toBeNull();
+      expect(v13WateringOrderTile('sarasota_county_fl', new Date('2026-12-21T12:00:00Z'))).toBeNull();
+      const faq = visualSections({
+        plan: 'months12',
+        trackKey: 'st_augustine_9',
+        jurisdictionRule: { jurisdiction_id: 'manatee_county_fl' },
+        productList: [],
+        now: new Date('2026-12-21T12:00:00Z'),
+        kit: makeKit(),
+        parts: { monthList: () => ({ visual: { months: [] } }), typicalVisit: null, notIncluded: null },
+      }).find((s) => s.key === 'faq');
+      const waterFaq = faq.visual.items.find((item) => item.q === 'How much should I water?');
+      expect(waterFaq.a).toContain('on your next watering day');
+      expect(waterFaq.a).not.toMatch(/allowed watering day/i);
+      expect(typeof buildTreeShrubOutline).toBe('function');
+
+      const { buildServiceDetailsContent } = require('../services/estimate-service-details');
+      const lawnPdf = await buildServiceDetailsContent('lawn_care', {}, { lawnScope: 'one_time', mechanicalOnly: true });
+      const pdfText = JSON.stringify(lawnPdf.sections);
+      expect(pdfText).toContain('starting between 4 and 6 AM');
+      expect(pdfText).not.toMatch(/watering restriction in force|exempt from district watering days|allowed watering days/i);
+    } finally {
+      if (prev === undefined) delete process.env.IRRIGATION_RESTRICTION_POLICY;
+      else process.env.IRRIGATION_RESTRICTION_POLICY = prev;
+    }
+  });
+});

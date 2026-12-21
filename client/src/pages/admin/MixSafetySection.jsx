@@ -1,4 +1,4 @@
-// Services -> Treatments -> Mix safety (owner 2026-11-27): which products can share a tank. One rule names two products,
+// Services -> Mix safety (owner 2026-11-27): which products can share a tank. One rule names two products,
 // or a product and a product group. Every answer is a warning only: nothing here blocks a visit or a product.
 // Server: server/routes/admin-product-mix-rules.js + server/services/product-mix-rules.js.
 import { useEffect, useMemo, useRef, useState } from "react";

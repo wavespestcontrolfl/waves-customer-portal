@@ -604,15 +604,48 @@ function replaceDroughtHypothesis(text, protect) {
  *   line is a no-op.
  * @returns {{ todaysResult: string|null, reentry: object|null, followUp: object|null, warnings: object[] } | null}
  */
-function reconcileTodaysResult({ hasIssue, followUp, summary, dataSummary, reportV2, warnings }) {
-  if (!hasIssue && !followUp) return null;
+const SEASONAL_FIT_TAIL_RE = /,\s*which\s+fits\s+the\s+(?:spring|summer|fall|winter)\s+season(?=[.!?]*$)/i;
+const SPECIFIC_GRASS_RE = /\b(St\.\s*Augustine|Zoysia|Bermuda|Bahia|Centipede|Paspalum)\b/i;
+
+function knownGrassPhrase(lawnAssessment) {
+  const raw = lawnAssessment?.turfProfile?.grassType || lawnAssessment?.grassType || '';
+  const map = {
+    st_augustine: 'St. Augustine',
+    zoysia: 'Zoysia',
+    bermuda: 'Bermuda',
+    bahia: 'Bahia',
+    centipede: 'Centipede',
+    seashore_paspalum: 'Paspalum',
+    paspalum: 'Paspalum',
+  };
+  const key = String(raw || '').trim().toLowerCase().replace(/[\s.-]+/g, '_');
+  if (map[key]) return map[key];
+  const hit = SPECIFIC_GRASS_RE.exec(String(raw || ''));
+  return hit ? hit[1] : null;
+}
+
+function polishLawnResultLine(line, lawnAssessment) {
+  if (!line || !SEASONAL_FIT_TAIL_RE.test(line)) return line;
+  const trimmed = line.replace(SEASONAL_FIT_TAIL_RE, '').replace(/\s+\./g, '.').trim();
+  const grass = knownGrassPhrase(lawnAssessment);
+  if (grass && /^Today we applied\b/i.test(trimmed) && !trimmed.toLowerCase().includes(grass.toLowerCase())) {
+    return trimmed.replace(/\.$/, '') + ` to your ${grass} lawn.`;
+  }
+  return trimmed;
+}
+
+function reconcileTodaysResult({ hasIssue, followUp, summary, dataSummary, reportV2, lawnAssessment, warnings }) {
   const rawSummaryLead = leadSentence(
     String(summary || dataSummary || '').replace(/^Thanks for having us out today\.\s*/i, '').trim()
   );
+  const polishedSummaryLead = polishLawnResultLine(rawSummaryLead, lawnAssessment);
+  if (!hasIssue && !followUp) {
+    return polishedSummaryLead !== rawSummaryLead ? polishedSummaryLead : null;
+  }
   const v6AppliedLead = leadSentence(
     String(reportV2.copyV6?.whatWeDid || reportV2.lead?.applied || '').trim()
   );
-  const todaysResult = rawSummaryLead || v6AppliedLead || 'Routine service completed.';
+  const todaysResult = polishedSummaryLead || v6AppliedLead || 'Routine service completed.';
   if (hasIssue && !v6AppliedLead) {
     warnings.push({
       severity: 'warning',
@@ -753,7 +786,7 @@ function reconcileLawnReport({ data = {}, reportV2 = null, serviceLine = 'lawn' 
     hasIssue,
     followUp,
     summary,
-    dataSummary: data.summary,
+    dataSummary: data.summary, lawnAssessment: data.lawnAssessment,
     reportV2,
     warnings,
   });

@@ -3,12 +3,15 @@ import { useEffect, useRef, useState } from 'react';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { Button } from '../ui';
+import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import TechWalkupHandPhoneFlow from './TechWalkupHandPhoneFlow';
 
 export const WALKUP_PAGE_URL = 'https://www.wavespestcontrol.com/walkup/';
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const TECH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const GOLD_BTN_CLASS =
+  'w-full min-h-[48px] text-14 font-semibold !bg-[var(--waves-gold)] !border-[var(--waves-gold-border)] !text-[var(--waves-gold-ink)]';
 
 export function buildWalkupQrUrl(techId) {
   const params = new URLSearchParams({
@@ -17,9 +20,7 @@ export function buildWalkupQrUrl(techId) {
     utm_campaign: 'onsite',
   });
   const raw = typeof techId === 'string' ? techId.trim() : '';
-  if (TECH_UUID_RE.test(raw)) {
-    params.set('t', raw.toLowerCase());
-  }
+  if (TECH_UUID_RE.test(raw)) params.set('t', raw.toLowerCase());
   return `${WALKUP_PAGE_URL}?${params.toString()}`;
 }
 
@@ -91,13 +92,7 @@ function QrDrawerCard({ qrSrc, hasValidTechId, firstName, canHandPhone, copied, 
         <div className="tf-drawer-body space-y-3">
           <div className="tf-qr-card rounded-[14px]">
             {qrSrc ? (
-              <img
-                src={qrSrc}
-                alt="QR code for walk-up quote form"
-                width={260}
-                height={260}
-                className="tf-qr-img"
-              />
+              <img src={qrSrc} alt="QR code for walk-up quote form" width={260} height={260} className="tf-qr-img" />
             ) : null}
           </div>
           {hasValidTechId && (
@@ -107,23 +102,11 @@ function QrDrawerCard({ qrSrc, hasValidTechId, firstName, canHandPhone, copied, 
           )}
           <div className={canHandPhone ? 'grid grid-cols-2 gap-2' : 'flex'}>
             {canHandPhone && (
-              <Button
-                type="button"
-                variant="primary"
-                className="w-full min-h-[48px] text-14 font-semibold !bg-[var(--waves-gold)] !border-[var(--waves-gold-border)] !text-[var(--waves-gold-ink)]"
-                onClick={onHandPhone}
-              >
+              <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={onHandPhone}>
                 Hand phone to customer
               </Button>
             )}
-            <Button
-              type="button"
-              variant={canHandPhone ? 'ghost' : 'primary'}
-              className={canHandPhone
-                ? 'w-full min-h-[48px] text-14 font-semibold !border !border-[var(--border-default)] text-[var(--text-primary)]'
-                : 'w-full min-h-[48px] text-14 font-semibold !bg-[var(--waves-gold)] !border-[var(--waves-gold-border)] !text-[var(--waves-gold-ink)]'}
-              onClick={onCopy}
-            >
+            <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={onCopy}>
               {copied ? 'Copied' : 'Copy link'}
             </Button>
           </div>
@@ -146,6 +129,8 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
   const firstName = techFirstName(staffProfile);
   const { qrSrc, walkupSetup } = useWalkupQrData(open, url);
 
+  useLockBodyScroll(open && !handPhoneOpen);
+
   useEffect(() => {
     if (!open || handPhoneOpen) return undefined;
     const onKeyDown = (e) => { if (e.key === 'Escape') onClose(); };
@@ -165,7 +150,7 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard may be unavailable in restricted contexts; ignore gracefully.
+      // Clipboard unavailable in restricted contexts.
     }
   };
 
@@ -184,7 +169,6 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
           onCopy={handleCopy}
         />
       )}
-
       <TechWalkupHandPhoneFlow
         open={handPhoneOpen}
         setup={walkupSetup}
@@ -193,7 +177,7 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
         onProceedToEstimate={(intakeId) => {
           setHandPhoneOpen(false);
           onClose?.();
-          if (navRef.current) navRef.current(`/admin/today/walkup-estimate/${encodeURIComponent(intakeId)}`, { replace: true });
+          if (navRef.current) navRef.current(`/admin/walkup-estimate/${encodeURIComponent(intakeId)}`, { replace: true });
         }}
       />
     </>

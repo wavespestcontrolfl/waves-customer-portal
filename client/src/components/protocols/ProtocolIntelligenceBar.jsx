@@ -63,6 +63,22 @@ function LabelSections({ product }) {
   </div>;
 }
 
+const partTitle = { heading: "Table heading", instructions: "Instructions", restriction: "Restriction" };
+
+function RatePassage({ direction }) {
+  const parts = direction.context || [];
+  const ordered = [...parts.filter(c => c.kind === "heading"), direction, ...parts.filter(c => c.kind !== "heading")];
+  return <div className="mt-2">
+    <strong>{[direction.useSite, direction.targets, direction.method].filter(Boolean).join(" · ")}</strong>
+    {ordered.map((part, i) => <div key={i}>
+      <p className="whitespace-pre-line">{part.quote}</p>
+      <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={part.url}>
+        {partTitle[part.kind] || "Label"} · Page {part.page}
+      </a>
+    </div>)}
+  </div>;
+}
+
 function Sources({ products, rates, reference }) {
   if (!products.length) return <p>See the booked job for product details.</p>;
   return products.map((p, i) => {
@@ -73,11 +89,7 @@ function Sources({ products, rates, reference }) {
       {!rates && <LabelSections product={p} />}
       {p.documentNote && <p>{p.documentNote}</p>}
       {rates && (!p.directions?.length ? <p>{p.noMatch ? "No reviewed match for that use." : "Rate not verified."} Check the label.</p> :
-        p.directions.map((d, j) => <div key={j} className="mt-2">
-          <strong>{[d.useSite, d.targets, d.method].filter(Boolean).join(" · ")}</strong>
-          <p>{d.quote}</p>
-          <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={d.url}>Label · Page {d.page}</a>
-        </div>))}
+        p.directions.map((d, j) => <RatePassage key={j} direction={d} />))}
       <div className="flex flex-wrap items-center gap-x-4">
         {label ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={label.href}>{p.archived ? "Archived label" : label.text}</a> : <span>Label unavailable</span>}
         {p.sdsUrl ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={p.sdsUrl}>Safety sheet</a> : <span>SDS unavailable</span>}

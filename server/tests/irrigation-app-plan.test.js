@@ -140,13 +140,13 @@ test('the app plan card carries the watering-time line the email carries (hours 
   });
   const { decision } = fixture();
   const result = await loadCustomerWateringPlan('fixture-customer', { now });
-  expect(decision.payload.restriction_note).toMatch(/ On your watering day, use the 12:01 to 4 AM window, not the evening one\. A lawn that stays wet all night gets more fungus\.$/);
+  expect(decision.payload.restriction_note).toMatch(/ On your watering day, start watering between 4 and 6 AM, not in the evening\. A lawn that stays wet all night gets more fungus\.$/);
   expect(result.restrictionNote).toBe(decision.payload.restriction_note);
 });
 
 test('hours set after Monday keep this week\'s card and add the line to it at once', async () => {
   const { decision } = fixture(); // decided under the rule without hours
-  expect(decision.payload.restriction_note).not.toContain('12:01');
+  expect(decision.payload.restriction_note).not.toContain('between 4 and 6 AM');
   process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({
     maxDaysPerWeek: 1, expiresOn: '2099-12-31', label: 'Synthetic test policy', hoursNote: 'on your assigned day', coverage: 'all',
     allowedHours: [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }],
@@ -154,12 +154,28 @@ test('hours set after Monday keep this week\'s card and add the line to it at on
   const result = await loadCustomerWateringPlan('fixture-customer', { now });
   expect(result).not.toBeNull();
   expect(result.instruction).toBe(decision.payload.week_plan);
-  expect(result.restrictionNote).toBe(`${decision.payload.restriction_note} On your watering day, use the 12:01 to 4 AM window, not the evening one. A lawn that stays wet all night gets more fungus.`);
+  expect(result.restrictionNote).toBe(`${decision.payload.restriction_note} On your watering day, start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.`);
 });
 
 test('the app plan card keeps today\'s note when the policy has no hours', async () => {
   const { decision } = fixture();
   const result = await loadCustomerWateringPlan('fixture-customer', { now });
   expect(result.restrictionNote).toBe(decision.payload.restriction_note);
-  expect(result.restrictionNote).not.toContain('12:01');
+  expect(result.restrictionNote).not.toContain('between 4 and 6 AM');
+});
+
+test('unrestricted mode nulls legalMaxEvents in the customer response and preserves unrestricted for late-push scheduling', async () => {
+  process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+  const { customer } = fixture({ customerInputs: { city: 'Englewood', zip: '34223' } });
+  const result = await loadCustomerWateringPlan('fixture-customer', { now });
+  expect(result).not.toBeNull();
+  expect(result.legalMaxEvents).toBeNull();
+  expect(result.unrestricted).toBe(true);
+  expect(result.restrictionNote).toBe('Start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.');
+  expect(result.instruction).not.toMatch(/permitted|SWFWMD|assigned/i);
+  // Changing the home's resolved county (e.g. Englewood null -> Sarasota city spelling) must not invalidate an unrestricted replay.
+  findEligibleCustomers.mockResolvedValue([{ ...customer, city: 'Sarasota' }]);
+  const afterCountyChange = await loadCustomerWateringPlan('fixture-customer', { now });
+  expect(afterCountyChange).not.toBeNull();
+  expect(afterCountyChange.instruction).toBe(result.instruction);
 });

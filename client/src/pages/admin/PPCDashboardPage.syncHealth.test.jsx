@@ -40,13 +40,24 @@ describe("PPC dashboard load errors", () => {
     expect(screen.queryByText("No Campaigns Yet")).not.toBeInTheDocument();
   });
 
+  it("still shows paid source results with no synced campaigns", async () => {
+    stubFetch({
+      "/api/admin/ads/campaigns": ok({ campaigns: [] }),
+      "/api/admin/ads/results?period=90d": ok({
+        rows: [{ date: "2026-12-15", campaign: "(no campaign)", platform: "google_lsa", leads: 1 }], totals: { leads: 1 },
+      }),
+    });
+    render(<PPCDashboardPage />);
+    expect(await screen.findByRole("button", { name: "Show days for (no campaign) · Google LSA" })).toBeInTheDocument();
+  });
+
   it("flags a failed secondary load but still renders the campaigns that loaded", async () => {
     stubFetch({
       "/api/admin/ads/campaigns": ok({ campaigns: [CAMPAIGN] }),
-      "/api/admin/ads/funnel?period=30d": { ok: false, status: 500, body: { error: "boom" } },
+      "/api/admin/ads/sync-status": { ok: false, status: 500, body: { error: "boom" } },
     });
     render(<PPCDashboardPage />);
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn't load funnel/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Couldn't load sync status/);
     expect(screen.getByText("Google Search Ads")).toBeInTheDocument();
   });
 
@@ -69,18 +80,16 @@ describe("PPC dashboard last-synced line", () => {
     return (platform) => view.container.querySelector(`[data-qa="sync-${platform}"]`);
   };
 
-  it("shows a normal line for a fresh, successful sync", async () => {
+  it("stays quiet for a fresh, successful sync instead of adding header clutter", async () => {
     const line = await mountWith([sync("google_ads", "google-ads-sync")]);
-    expect(line("google_ads")).toHaveTextContent(/^Google Ads last synced: /);
-    expect(line("google_ads")).not.toHaveClass("text-amber-700");
-    expect(line("google_ads")).not.toHaveTextContent(/failed|36 hours/);
+    expect(line("google_ads")).toBeNull();
   });
 
-  it("only lists configured platforms", async () => {
+  it("only lists warnings for configured platforms", async () => {
     const line = await mountWith([
-      sync("google_ads", "google-ads-sync"),
-      sync("facebook", "meta-ads-campaigns", { configured: false }),
-      sync("facebook", "meta-ads-performance", { configured: false }),
+      sync("google_ads", "google-ads-sync", { last_status: "failed", last_error: "invalid_grant" }),
+      sync("facebook", "meta-ads-campaigns", { configured: false, last_status: "failed" }),
+      sync("facebook", "meta-ads-performance", { configured: false, last_status: "failed" }),
     ]);
     expect(line("google_ads")).toBeInTheDocument();
     expect(line("facebook")).toBeNull();

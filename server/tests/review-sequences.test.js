@@ -376,10 +376,9 @@ describe('review sequences — cadence engine', () => {
     expect(mock.__state.rows.review_sequences[0].stop_reason).toBe('responded');
   });
 
-  test('the final email step completes the sequence', async () => {
+  test('a legacy persisted final email step skips and completes the sequence without emailing or texting (owner 2026-12-21)', async () => {
     const mock = makeMock({
       customers: [{ id: 'cust-3', first_name: 'Lee', last_name: 'P', email: 'lee@x.com', nearest_location_id: 'sarasota' }],
-      // Email fails closed without a prefs row, so model the backfilled row.
       notification_prefs: [{ customer_id: 'cust-3', review_request: true, email_enabled: true, sms_enabled: true }],
       review_sequences: [{
         id: 'seq-3', customer_id: 'cust-3', status: 'active', current_step: 2, touches_sent: 2,
@@ -395,8 +394,8 @@ describe('review sequences — cadence engine', () => {
 
     const out = await ReviewService.processReviewSequences();
 
-    expect(mockEmailSendTemplate).toHaveBeenCalledTimes(1);
-    expect(mockEmailSendTemplate.mock.calls[0][0]).toMatchObject({ templateKey: 'review_request_email', to: 'lee@x.com' });
+    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(out.completed).toBe(1);
     const seq = mock.__state.rows.review_sequences[0];
     expect(seq.status).toBe('completed');
@@ -434,22 +433,20 @@ describe('review sequences — cadence engine', () => {
     expect(mock.__state.rows.sms_log || []).not.toContainEqual(expect.objectContaining({ status: 'sending' }));
   });
 
-  test('an SMS-opted-out customer who allows email gets the email touch instead of stalling', async () => {
+  test('an SMS-opted-out customer who allows email does NOT fall back to email (email review requests are off)', async () => {
     const mock = makeMock({
       customers: [{ id: 'm2', first_name: 'Eve', last_name: 'M', phone: '+19410000002', email: 'eve@x.com', nearest_location_id: 'venice' }],
       notification_prefs: [{ customer_id: 'm2', sms_enabled: false, email_enabled: true, review_request: true }],
     });
     db.mockImplementation(mock);
 
-    // Intended channel is SMS (default Day-0 step), but SMS is opted out.
+    // Intended channel is SMS (default Day-0 step), SMS is opted out, email review requests are disabled.
     const out = await ReviewService.sendOutreachTouch({ customer: mock.__state.rows.customers[0], channel: 'sms', templateId: 'friendly_ask', manageRetryVia: 'sequence' });
 
-    expect(out.ok).toBe(true);
-    expect(out.channel).toBe('email');
+    expect(out).toMatchObject({ ok: false, reason: 'opted_out', terminal: true });
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mockEmailSendTemplate).toHaveBeenCalledTimes(1);
-    // Email touches are recorded under the email template for honest attribution.
-    expect(mock.__state.rows.review_requests[0]).toMatchObject({ channel: 'email', template_key: 'review_request_email' });
+    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
+    expect(mock.__state.rows.review_requests).toHaveLength(0);
   });
 
   test('start is blocked when the customer is at the 3-ask cap (counts both channels)', async () => {
@@ -473,46 +470,28 @@ describe('review sequences — cadence engine', () => {
     expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
-  test('an explicit "email" channel preference does NOT fall back to SMS', async () => {
+  test('an explicit "email" channel preference does NOT fall back to SMS and sends no email', async () => {
     const mock = makeMock({
-      customers: [{ id: 'p1', first_name: 'Pat', last_name: 'C', phone: '+19410000010', email: null, nearest_location_id: 'venice' }],
-      notification_prefs: [{ customer_id: 'p1', review_request: true, review_request_channel: 'email' }],
+      customers: [{ id: 'p1', first_name: 'Pat', last_name: 'C', phone: '+19410000010', email: 'pat@x.com', nearest_location_id: 'venice' }],
+      notification_prefs: [{ customer_id: 'p1', review_request: true, sms_enabled: true, email_enabled: true, review_request_channel: 'email' }],
     });
     db.mockImplementation(mock);
 
     const out = await ReviewService.sendOutreachTouch({ customer: mock.__state.rows.customers[0], channel: 'sms', templateId: 'friendly_ask', manageRetryVia: 'cron' });
 
-    // Deliberately chose email, has no email on file → no contact, NOT an SMS.
-    expect(out.ok).toBeFalsy();
-    expect(out.reason).toBe('no_contact');
+    // Customer explicitly chose email; email review requests are disabled → neither text nor email leaves.
+    expect(out).toMatchObject({ ok: false, reason: 'email_review_requests_disabled', blocked: true, terminal: true });
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(mockEmailSendTemplate).not.toHaveBeenCalled();
   });
 
-  test('a default "sms" channel pref still allows the email step (not a deliberate opt-out)', async () => {
-    const mock = makeMock({
-      customers: [{ id: 'p2', first_name: 'Deb', last_name: 'D', phone: '+19410000011', email: 'deb@x.com', nearest_location_id: 'sarasota' }],
-      // The prefs backfill sets review_request_channel='sms' by DEFAULT.
-      notification_prefs: [{ customer_id: 'p2', review_request: true, sms_enabled: true, email_enabled: true, review_request_channel: 'sms' }],
-    });
-    db.mockImplementation(mock);
-
-    // An email-channel touch (Day 7) must still send via email.
-    const out = await ReviewService.sendOutreachTouch({ customer: mock.__state.rows.customers[0], channel: 'email', templateId: 'final_nudge', manageRetryVia: 'sequence' });
-
-    expect(out.ok).toBe(true);
-    expect(out.channel).toBe('email');
-    expect(mockEmailSendTemplate).toHaveBeenCalledTimes(1);
-  });
-
-  test('a cadence email touch uses the personalized intro when the drafter verifies one', async () => {
-    const intro = 'Hi Deb, hope the ants along the lanai have finally packed up since our visit. If anything still looks off, just reply here. Otherwise, a quick review would mean the world to our little crew.';
-    mockDraftEmailIntro.mockResolvedValue(intro);
+  test('an email review touch is refused immediately without drafting an email intro or sending', async () => {
+    mockDraftEmailIntro.mockResolvedValue('should never be called');
     const mock = makeMock({
       email_templates: [{ id: 'tpl-rre', template_key: 'review_request_email', active_version_id: 'ver-rre' }],
       email_template_versions: [{ id: 'ver-rre', blocks: '[{"type":"paragraph","content":"{{intro_paragraph}}"}]' }],
-      customers: [{ id: 'pe-1', first_name: 'Deb', last_name: 'D', phone: '+19410000013', email: 'x@y.com', nearest_location_id: 'sarasota' }],
-      notification_prefs: [{ customer_id: 'pe-1', review_request: true, sms_enabled: true, email_enabled: true, review_request_channel: 'sms' }],
+      customers: [{ id: 'p2', first_name: 'Deb', last_name: 'D', phone: '+19410000011', email: 'deb@x.com', nearest_location_id: 'sarasota' }],
+      notification_prefs: [{ customer_id: 'p2', review_request: true, sms_enabled: true, email_enabled: true, review_request_channel: 'sms' }],
     });
     db.mockImplementation(mock);
 
@@ -522,87 +501,12 @@ describe('review sequences — cadence engine', () => {
       sequenceId: 'seq-pe', sequenceStep: 2, manageRetryVia: 'sequence',
     });
 
-    expect(out.ok).toBe(true);
-    expect(mockDraftEmailIntro).toHaveBeenCalledTimes(1);
-    const payload = mockEmailSendTemplate.mock.calls[0][0].payload;
-    expect(payload.intro_paragraph).toBe(intro);
-    const row = mock.__state.rows.review_requests[0];
-    expect(row.template_key).toBe('review_request_email_personalized');
-    expect(row.custom_body).toBe(intro); // persisted for retry reuse
-  });
-
-  test('tech voice on: a cadence EMAIL touch keeps the fixed company-voice email (owner 2026-10-02: texts only for now)', async () => {
-    mockGates.reviewAskTechVoice = true;
-    const intro = 'Deb, you asked whether the ants would come back along the lanai. A Google review would help us a lot.';
-    mockDraftTechVoice.mockResolvedValue(intro);
-    const mock = makeMock({
-      email_templates: [{ id: 'tpl-rre', template_key: 'review_request_email', active_version_id: 'ver-rre' }],
-      email_template_versions: [{ id: 'ver-rre', blocks: '[{"type":"paragraph","content":"{{intro_paragraph}}"}]' }],
-      customers: [{ id: 'pe-tv', first_name: 'Deb', last_name: 'D', phone: '+19410000015', email: 'x@y.com', nearest_location_id: 'sarasota' }],
-      // A recent completed visit: tech voice drafts about a visit (visit-less cadences use fixed copy).
-      service_records: [{ id: 'sr-pe-tv', customer_id: 'pe-tv', technician_id: null, service_type: 'pest control', status: 'completed', service_date: new Date() }],
-      notification_prefs: [{ customer_id: 'pe-tv', review_request: true, sms_enabled: true, email_enabled: true, review_request_channel: 'sms' }],
-    });
-    db.mockImplementation(mock);
-
-    const out = await ReviewService.sendOutreachTouch({
-      serviceRecordId: 'sr-pe-tv',
-      customer: mock.__state.rows.customers[0],
-      channel: 'email', templateId: 'final_nudge',
-      sequenceId: 'seq-pe-tv', sequenceStep: 2, manageRetryVia: 'sequence',
-    });
-
-    expect(out.ok).toBe(true);
-    // No drafted paragraph of either kind: the fixed generic intro sends.
+    expect(out).toMatchObject({ ok: false, reason: 'email_review_requests_disabled', blocked: true, terminal: true });
     expect(mockDraftEmailIntro).not.toHaveBeenCalled();
     expect(mockDraftTechVoice).not.toHaveBeenCalled();
-    expect(mockEmailSendTemplate.mock.calls[0][0].payload.intro_paragraph).not.toBe(intro);
-    expect(mockEmailSendTemplate.mock.calls[0][0].payload.intro_paragraph).toMatch(/Google review/);
-    expect(mock.__state.rows.review_requests[0].template_key).toBe('review_request_email');
-  });
-
-  test('a cadence email touch falls back to the generic intro when the drafter declines', async () => {
-    const mock = makeMock({
-      email_templates: [{ id: 'tpl-rre', template_key: 'review_request_email', active_version_id: 'ver-rre' }],
-      email_template_versions: [{ id: 'ver-rre', blocks: '[{"type":"paragraph","content":"{{intro_paragraph}}"}]' }],
-      customers: [{ id: 'pe-2', first_name: 'Gil', last_name: 'E', phone: '+19410000014', email: 'x@y.com', nearest_location_id: 'sarasota' }],
-      notification_prefs: [{ customer_id: 'pe-2', review_request: true, sms_enabled: true, email_enabled: true, review_request_channel: 'sms' }],
-    });
-    db.mockImplementation(mock);
-
-    const out = await ReviewService.sendOutreachTouch({
-      customer: mock.__state.rows.customers[0],
-      channel: 'email', templateId: 'final_nudge',
-      sequenceId: 'seq-pe2', sequenceStep: 2, manageRetryVia: 'sequence',
-    });
-
-    expect(out.ok).toBe(true);
-    const payload = mockEmailSendTemplate.mock.calls[0][0].payload;
-    expect(payload.intro_paragraph).toMatch(/small, family-owned/);
-    expect(mock.__state.rows.review_requests[0].template_key).toBe('review_request_email');
-  });
-
-  test('the email intro is NOT drafted for a recipient who is not the account holder', async () => {
-    mockDraftEmailIntro.mockResolvedValue('should never send');
-    const mock = makeMock({
-      // The resolved service contact is a different person than the account holder.
-      email_templates: [{ id: 'tpl-rre', template_key: 'review_request_email', active_version_id: 'ver-rre' }],
-      email_template_versions: [{ id: 'ver-rre', blocks: '[{"type":"paragraph","content":"{{intro_paragraph}}"}]' }],
-      customers: [{ id: 'pe-3', first_name: 'Ana', last_name: 'F', phone: '+19410000015', email: 'owner@elsewhere.com', service_contact_email: 'tenant@rental.com', nearest_location_id: 'sarasota' }],
-      notification_prefs: [{ customer_id: 'pe-3', review_request: true, sms_enabled: true, email_enabled: true, review_request_channel: 'sms' }],
-    });
-    db.mockImplementation(mock);
-
-    const out = await ReviewService.sendOutreachTouch({
-      customer: mock.__state.rows.customers[0],
-      channel: 'email', templateId: 'final_nudge',
-      sequenceId: 'seq-pe3', sequenceStep: 2, manageRetryVia: 'sequence',
-    });
-
-    expect(out.ok).toBe(true);
-    expect(mockDraftEmailIntro).not.toHaveBeenCalled();
-    const payload = mockEmailSendTemplate.mock.calls[0][0].payload;
-    expect(payload.intro_paragraph).toMatch(/small, family-owned/);
+    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(mock.__state.rows.review_requests).toHaveLength(0);
   });
 
   test('a no-link template is recorded with followup_sent=true (no legacy Day-3 ask)', async () => {
@@ -642,7 +546,7 @@ describe('review sequences — cadence engine', () => {
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
   });
 
-  test('a DNC phone (stored E.164) falls back to email even when contact phone is formatted', async () => {
+  test('a DNC phone (stored E.164) is refused without falling back to email even when contact phone is formatted', async () => {
     const mock = makeMock({
       customers: [{ id: 'dnc1', first_name: 'Dan', last_name: 'C', phone: '(941) 555-1234', email: 'dan@x.com', nearest_location_id: 'bradenton' }],
       notification_prefs: [{ customer_id: 'dnc1', review_request: true, sms_enabled: true, email_enabled: true }],
@@ -652,11 +556,10 @@ describe('review sequences — cadence engine', () => {
 
     const out = await ReviewService.sendOutreachTouch({ customer: mock.__state.rows.customers[0], channel: 'sms', templateId: 'friendly_ask', manageRetryVia: 'sequence' });
 
-    // Phone is on the DNC list (matched after E.164 normalization) → email.
-    expect(out.ok).toBe(true);
-    expect(out.channel).toBe('email');
+    // Phone is on the DNC list (matched after E.164 normalization) → refused, no email fallback.
+    expect(out).toMatchObject({ ok: false, reason: 'no_contact', terminal: true });
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-    expect(mockEmailSendTemplate).toHaveBeenCalledTimes(1);
+    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
   });
 
   test('an edited no-link check-in never renders a review link even if {review_url} is left in', async () => {
@@ -2812,13 +2715,10 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
         const map = await ReviewService.getActiveSequencesForCustomers(['w-1', 'w-2']);
         // Next morning 8:00 AM EDT = 12:00Z; first tick after it is 8:04.
         expect(map['w-1'].nextSendTickAt.toISOString()).toBe('2026-05-27T12:04:00.000Z');
-        // Either ask step can swap channel at send time (codex #4140 r14, r16 P2):
-        // the SMS step's email fallback escapes the window; the email step's SMS fallback meets it.
-        expect(map['w-1']).toMatchObject({ fallbackChannel: 'email', plannedChannel: 'text' });
-        expect(map['w-1'].fallbackTickAt.toISOString()).toBe('2026-05-27T00:04:00.000Z');
+        // Cross-channel fallback is disabled (owner 2026-12-21): no email fallback tick is advertised.
+        expect(map['w-1']).toMatchObject({ fallbackChannel: null, plannedChannel: null, fallbackTickAt: null });
         expect(map['w-2'].nextSendTickAt.toISOString()).toBe('2026-05-27T00:04:00.000Z');
-        expect(map['w-2']).toMatchObject({ fallbackChannel: 'text', plannedChannel: 'email' });
-        expect(map['w-2'].fallbackTickAt.toISOString()).toBe('2026-05-27T12:04:00.000Z');
+        expect(map['w-2']).toMatchObject({ fallbackChannel: null, plannedChannel: null, fallbackTickAt: null });
       } finally {
         nowSpy.mockRestore();
         mockGates.smsSendWindow = false;
@@ -2978,8 +2878,8 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     result = await ReviewService.enrollPostService({ customerId: 'mt-3', serviceRecordId: 'sr-mt3', completedAt: new Date() });
     expect(result.started).toBe(true);
     let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(3);
-    expect(plan.map((s) => s.day)).toEqual([0, 4, 7]);
+    expect(plan).toHaveLength(2);
+    expect(plan.map((s) => s.day)).toEqual([0, 4]);
   });
 
   test('an owner-named multi-treatment service (roach/bed bug) works without child linkage: first visit = one ask, repeat visit inside 60d = full cadence', async () => {
@@ -3013,7 +2913,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     result = await ReviewService.enrollPostService({ customerId: 'mt-5', serviceRecordId: 'sr-mt5', completedAt: new Date() });
     expect(result.started).toBe(true);
     let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(3);
+    expect(plan).toHaveLength(2);
     // The series-final flag is persisted for the step runner's cap check.
     expect(mock.__state.rows.review_sequences[0].series_final).toBe(true);
   });
@@ -3053,7 +2953,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     result = await ReviewService.enrollPostService({ customerId: 'tr-2', serviceRecordId: 'sr-tr2', completedAt: new Date() });
     expect(result.started).toBe(true);
     let plan = JSON.parse(mock.__state.rows.review_sequences[0].plan);
-    expect(plan).toHaveLength(3);
+    expect(plan).toHaveLength(2);
     expect(mock.__state.rows.review_sequences[0].series_final).toBe(true);
 
     // The exemption lookup walks the same family window: the first visit's
@@ -3088,7 +2988,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     mock.__state.rows.scheduled_services.find((r) => r.id === 'ss-later').status = 'cancelled';
     const rerun = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'tr-3', scheduledServiceId: 'ss-mid' });
     expect(rerun.seriesFinal).toBe(true);
-    expect(rerun.plan).toHaveLength(3);
+    expect(rerun.plan).toHaveLength(2);
   });
 
   test('trapping series position respects service line and property; a deferred first visit stands down once the series completed past it (codex #3243 r2)', async () => {
@@ -3187,7 +3087,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'pe', scheduledServiceId: 'pe-2' });
     expect(plan.seriesFinal).toBe(true);
-    expect(plan.plan).toHaveLength(3);
+    expect(plan.plan).toHaveLength(2);
 
     // Opener trace: days 0/20/40 — the final's direct window (30d) misses
     // the day-40 opener, the hop via day-20 reaches it and exempts its ask.
@@ -3249,7 +3149,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'sd', scheduledServiceId: 'sd-2' });
     expect(plan.seriesFinal).toBe(true);
-    expect(plan.plan).toHaveLength(3);
+    expect(plan.plan).toHaveLength(2);
 
     mock.__state.rows.scheduled_services.find((r) => r.id === 'sd-2').status = 'scheduled';
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'sd', scheduledServiceId: 'sd-1' });
@@ -3692,7 +3592,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'fc2', serviceRecordId: 'sr-fc' });
     expect(plan.seriesFinal).toBe(true);
-    expect(plan.plan).toHaveLength(3);
+    expect(plan.plan).toHaveLength(2);
 
     // ③ A customer with NO primary address on file: a stamped visit never
     // merges with an unstamped legacy visit.
@@ -3804,7 +3704,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'cb', serviceRecordId: 'sr-cb2' });
     expect(plan.seriesFinal).toBe(true);
-    expect(plan.plan).toHaveLength(3);
+    expect(plan.plan).toHaveLength(2);
   });
 
   test('r17: unit-omitting primary stamps classify against the primary first, and exclusion series keep their tight walk window', async () => {
@@ -3906,7 +3806,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     const plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'bf', scheduledServiceId: 'bf-2' });
     expect(plan.seriesFinal).toBe(true);
-    expect(plan.plan).toHaveLength(3);
+    expect(plan.plan).toHaveLength(2);
   });
 
   test('r19: exclusion lineage stops at the program opener, and completed report-less rows are not booking-inferred openers', async () => {
@@ -3929,7 +3829,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     let plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'el', serviceRecordId: 'sr-el' });
     expect(plan.seriesFinal).toBe(true);
-    expect(plan.plan).toHaveLength(3);
+    expect(plan.plan).toHaveLength(2);
 
     // ② A COMPLETED report-less base-SKU later row is NOT a booking-level
     // opener: the deferred earlier visit stands down (series moved past).
@@ -4008,7 +3908,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'nb2', scheduledServiceId: 'nb2-fin' });
     expect(plan.seriesFinal).toBe(true);
-    expect(plan.plan).toHaveLength(3);
+    expect(plan.plan).toHaveLength(2);
   });
 
   test('r21: a stuck in-flight opener parks the final durably and the cron redeems it; report-less followup-SKU visits are never openers', async () => {
@@ -4050,7 +3950,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     expect(out.redeemed).toBe(1);
     const replacement = mock.__state.rows.review_sequences.find((r) => r.status === 'active');
     expect(replacement).toBeTruthy();
-    expect(JSON.parse(replacement.plan)).toHaveLength(3);
+    expect(JSON.parse(replacement.plan)).toHaveLength(2);
 
     // ③ A followup-SKU visit with NO report and an out-of-window opener is
     // still a follow-up by catalog definition — final cadence, not an
@@ -4064,7 +3964,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock2);
     const plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'fk', scheduledServiceId: 'fk-2' });
     expect(plan.seriesFinal).toBe(true);
-    expect(plan.plan).toHaveLength(3);
+    expect(plan.plan).toHaveLength(2);
   });
 
   test('r22: a throwing redemption restores the parking row, and same-day boundary ties break by appointment order', async () => {
@@ -4105,7 +4005,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     const plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'tb', scheduledServiceId: 'tb-fin' });
     expect(plan.seriesFinal).toBe(true);
-    expect(plan.plan).toHaveLength(3);
+    expect(plan.plan).toHaveLength(2);
   });
 
   test('r23: plain-base future checks are not boundaries, and lineage same-day ties break by appointment order', async () => {
@@ -4147,7 +4047,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     plan = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'lt', serviceRecordId: 'sr-lt2' });
     expect(plan.seriesFinal).toBe(true);
-    expect(plan.plan).toHaveLength(3);
+    expect(plan.plan).toHaveLength(2);
   });
 
   test('r24: a still-in-flight opener releases the claimed parking row instead of consuming it', async () => {
@@ -4322,7 +4222,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     db.mockImplementation(mock);
     const finalVisit = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'sf-1', serviceRecordId: 'sr-sf' });
     expect(finalVisit.seriesFinal).toBe(true);
-    expect(finalVisit.plan).toHaveLength(3);
+    expect(finalVisit.plan).toHaveLength(2);
 
     // Direct visit identity (no service_records row yet) resolves the same.
     const direct = await ReviewService.resolveSequencePlanForEnrollment({ customerId: 'sf-1', scheduledServiceId: 'ss-r2' });
@@ -5783,7 +5683,7 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
     expect(mock.__state.rows.review_sequences).toHaveLength(0);
   });
 
-  test('an email-resolved first-treatment ask keeps its cap-exempt provenance (first_treatment_ask_email)', async () => {
+  test('an email-preferred customer on a first-treatment ask is refused without emailing or texting', async () => {
     const mock = makeMock({
       customers: [{ id: 'fe-1', first_name: 'Lea', last_name: 'B', phone: '+19410000052', email: 'x@y.com', nearest_location_id: 'bradenton' }],
       notification_prefs: [{ customer_id: 'fe-1', review_request: true, sms_enabled: true, email_enabled: true, review_request_channel: 'email' }],
@@ -5796,9 +5696,10 @@ describe('cadence scheduling + post-service enrollment (2026-07-30 revamp)', () 
       sequenceId: 'seq-fe', sequenceStep: 0, manageRetryVia: 'sequence',
     });
 
-    expect(out.ok).toBe(true);
-    expect(out.channel).toBe('email');
-    expect(mock.__state.rows.review_requests[0].template_key).toBe('first_treatment_ask_email');
+    expect(out).toMatchObject({ ok: false, reason: 'email_review_requests_disabled', blocked: true, terminal: true });
+    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(mock.__state.rows.review_requests).toHaveLength(0);
   });
 
   test('a cadence stops with reason "clicked" once a touch was redirected to Google (direct-link engagement)', async () => {
@@ -5874,14 +5775,13 @@ describe('codex #3235 r6 — series correlation + personalization gating', () =>
     const result = await ReviewService.enrollPostService({ customerId: 'xs-2', serviceRecordId: 'sr-C2', completedAt: new Date() });
 
     expect(result.started).toBe(true);
-    expect(JSON.parse(mock.__state.rows.review_sequences.find((r) => r.id !== 'seq-C1').plan)).toHaveLength(3);
+    expect(JSON.parse(mock.__state.rows.review_sequences.find((r) => r.id !== 'seq-C1').plan)).toHaveLength(2);
   });
 
-  test('email personalization is skipped when the active template lacks {{intro_paragraph}}', async () => {
+  test('email review touch is blocked without calling email drafter or template library', async () => {
     mockDraftEmailIntro.mockResolvedValue('should never be requested');
     const mock = makeMock({
       email_templates: [{ id: 'tpl-x', template_key: 'review_request_email', active_version_id: 'ver-x' }],
-      // Operator republished without the variable — drafting must not run.
       email_template_versions: [{ id: 'ver-x', blocks: '[{"type":"paragraph","content":"Operator copy"}]' }],
       customers: [{ id: 'pg-1', first_name: 'Deb', last_name: 'Z', phone: '+19410000062', email: 'x@y.com', nearest_location_id: 'sarasota' }],
       notification_prefs: [{ customer_id: 'pg-1', review_request: true, sms_enabled: true, email_enabled: true, review_request_channel: 'sms' }],
@@ -5894,9 +5794,9 @@ describe('codex #3235 r6 — series correlation + personalization gating', () =>
       sequenceId: 'seq-pg', sequenceStep: 2, manageRetryVia: 'sequence',
     });
 
-    expect(out.ok).toBe(true);
+    expect(out).toMatchObject({ ok: false, reason: 'email_review_requests_disabled', blocked: true, terminal: true });
     expect(mockDraftEmailIntro).not.toHaveBeenCalled();
-    expect(mock.__state.rows.review_requests[0].template_key).toBe('review_request_email');
+    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
   });
 });
 
@@ -5925,7 +5825,7 @@ describe('codex #3235 r7 — lineage walk + visit-context exemption', () => {
 
     expect(result.started).toBe(true);
     const seq = mock.__state.rows.review_sequences.find((r) => r.id !== 'seq-v1');
-    expect(JSON.parse(seq.plan)).toHaveLength(3);
+    expect(JSON.parse(seq.plan)).toHaveLength(2);
   });
 
   test('a final visit completed with only a scheduled_services id (no record row) still exempts its series ask', async () => {
@@ -5949,7 +5849,7 @@ describe('codex #3235 r7 — lineage walk + visit-context exemption', () => {
 
     expect(result.started).toBe(true);
     const seq = mock.__state.rows.review_sequences.find((r) => r.id !== 'seq-n1');
-    expect(JSON.parse(seq.plan)).toHaveLength(3);
+    expect(JSON.parse(seq.plan)).toHaveLength(2);
     // The visit identity is persisted for the runner's own lineage walk.
     expect(seq.scheduled_service_id).toBe('ss-n2');
   });
@@ -5978,7 +5878,7 @@ describe('codex #3235 r8 — record-less sequence corners', () => {
 
     expect(result.started).toBe(true);
     const seq = mock.__state.rows.review_sequences.find((r) => r.id !== 'seq-rl1');
-    expect(JSON.parse(seq.plan)).toHaveLength(3);
+    expect(JSON.parse(seq.plan)).toHaveLength(2);
   });
 
   test('a touch on a record-less sequence recovers date/tech from the persisted visit id', async () => {
@@ -6188,7 +6088,7 @@ describe('codex #3235 r11 — completed descendants, package separation, long ch
 
     expect(result.started).toBe(true);
     const seq = mock.__state.rows.review_sequences.find((r) => r.id !== 'seq-root');
-    expect(JSON.parse(seq.plan)).toHaveLength(3);
+    expect(JSON.parse(seq.plan)).toHaveLength(2);
   });
 });
 
@@ -6212,7 +6112,7 @@ describe('codex #3235 r12 — ET dates, 1:1 correlation, manual cap-exempt sends
 
     // Visit 14 days earlier sits INSIDE the 28-day window → final visit.
     expect(result.started).toBe(true);
-    expect(JSON.parse(mock.__state.rows.review_sequences[0].plan)).toHaveLength(3);
+    expect(JSON.parse(mock.__state.rows.review_sequences[0].plan)).toHaveLength(2);
   });
 
   test('a hand-sent ask minutes after an automated one is still detected (1:1 correlation)', async () => {
@@ -6792,59 +6692,30 @@ describe('direct outreach serialization', () => {
     expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
   });
 
-  test.each(['sms', 'email'])('%s respects a delivered staff ask and retains truthful retry ownership', async channel => {
+  test('sms respects a delivered staff ask and retains truthful retry ownership', async () => {
     const customer = { id: 'direct-spacing', first_name: 'Synthetic', phone: '+12025550101', email: 'synthetic@example.test' };
     const deliveredAt = new Date();
     const mock = makeMock({ customers: [customer], notification_prefs: [{ customer_id: customer.id, email_enabled: true, review_request: true }], sms_log: [{ customer_id: customer.id,
       direction: 'outbound', status: 'sent', message_body: 'Please leave a Google review.', created_at: deliveredAt }] });
     db.mockImplementation(mock);
-    const result = await ReviewService.sendOutreachTouch({ customer, channel });
+    const result = await ReviewService.sendOutreachTouch({ customer, channel: 'sms' });
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(mockEmailSendTemplate).not.toHaveBeenCalled();
     expect(new Date(result.nextAllowedAt).getTime()).toBe(deliveredAt.getTime() + 72 * 3600000);
     const request = mock.__state.rows.review_requests[0];
-    if (channel === 'sms') {
-      expect(result).toMatchObject({ ok: false, deferred: true });
-      expect(request.status).toBe('pending');
-      expect(request.scheduled_for).toBeTruthy();
-    } else {
-      expect(result).toMatchObject({ ok: false, blocked: true, code: 'REVIEW_ASK_SPACING' });
-      expect(result.deferred).toBeUndefined();
-      expect(request).toBeUndefined();
-      expect(mock.__state.rows.review_requests).toEqual([]);
-    }
+    expect(result).toMatchObject({ ok: false, deferred: true });
+    expect(request.status).toBe('pending');
+    expect(request.scheduled_for).toBeTruthy();
   });
 
-  test('history failure refuses a direct email without promising a queued retry', async () => {
+  test('direct email review touch refuses before creating a request row or querying spacing history', async () => {
     const customer = { id: 'direct-history', first_name: 'Synthetic', phone: '+12025550101', email: 'synthetic@example.test' };
     const mock = makeMock({ customers: [customer], notification_prefs: [{ customer_id: customer.id, email_enabled: true, review_request: true }] }, { throwSelectWhen: q => q.table === 'sms_log' });
     db.mockImplementation(mock);
     const result = await ReviewService.sendOutreachTouch({ customer, channel: 'email' });
-    expect(result).toMatchObject({ blocked: true, code: 'REVIEW_HISTORY_UNAVAILABLE', httpStatus: 503 });
+    expect(result).toMatchObject({ ok: false, blocked: true, terminal: true, reason: 'email_review_requests_disabled' });
     expect(mockEmailSendTemplate).not.toHaveBeenCalled();
     expect(mock.__state.rows.review_requests).toEqual([]);
-  });
-
-  // The cleanup delete runs on the SAME database whose outage produced the
-  // 503 in the first place, so it fails for the same reason. Throwing here
-  // would convert a truthful "try again later" hold into a generic 500 — and
-  // on the satisfaction page, into the bare fallback link the hold exists to
-  // suppress (Codex #4332 P2).
-  test('a cleanup delete that fails twice falls back to suppressing the row instead of leaving it pending forever (codex #4332 P2, r2)', async () => {
-    const customer = { id: 'direct-cleanup', first_name: 'Synthetic', phone: '+12025550101', email: 'synthetic@example.test' };
-    const mock = makeMock({ customers: [customer], notification_prefs: [{ customer_id: customer.id, email_enabled: true, review_request: true }] },
-      { throwSelectWhen: q => q.table === 'sms_log', throwDeleteFor: ['review_requests'] });
-    db.mockImplementation(mock);
-    const result = await ReviewService.sendOutreachTouch({ customer, channel: 'email' });
-    expect(result).toMatchObject({ ok: false, blocked: true, code: 'REVIEW_HISTORY_UNAVAILABLE', httpStatus: 503, channel: 'email' });
-    expect(mockEmailSendTemplate).not.toHaveBeenCalled();
-    // Both delete attempts failed (throwDeleteFor) — the fallback plain
-    // UPDATE (not a delete, so it survives everything but the DB itself
-    // being unreachable) marks the row terminal instead of leaving it
-    // 'pending' with no retry owner, accumulating across every future
-    // retry that hits the same outage.
-    expect(mock.__state.rows.review_requests).toHaveLength(1);
-    expect(mock.__state.rows.review_requests[0].status).toBe('suppressed');
   });
 
 
@@ -7377,20 +7248,19 @@ test('failed spacing-retry persistence never deletes an existing queued request'
 });
 
 
-test('a held email deletes its minted short code together with the pending request', async () => {
+test('a disabled email touch mints neither a request row nor a short code', async () => {
   const customer = { id: 'held-email-code', first_name: 'Synthetic', phone: '+12025550101', email: 'synthetic@example.test' };
   const mock = makeMock({ customers: [customer], short_codes: [],
     notification_prefs: [{ customer_id: customer.id, email_enabled: true, review_request: true }] },
   { throwSelectWhen: q => q.table === 'sms_log' });
   db.mockImplementation(mock);
-  require('../services/short-url').shortenOrPassthrough.mockImplementationOnce(async (url, options) => {
-    mock.__state.rows.short_codes.push({ kind: options.kind, entity_type: options.entityType, entity_id: String(options.entityId), code: 'held-code' });
-    return 'https://portal.test/l/held-code';
-  });
+  const shortenSpy = require('../services/short-url').shortenOrPassthrough;
+  shortenSpy.mockClear();
   const result = await ReviewService.sendOutreachTouch({ customer, channel: 'email' });
-  expect(result).toMatchObject({ blocked: true, code: 'REVIEW_HISTORY_UNAVAILABLE' });
+  expect(result).toMatchObject({ ok: false, blocked: true, terminal: true, reason: 'email_review_requests_disabled' });
   expect(mock.__state.rows.review_requests).toEqual([]);
   expect(mock.__state.rows.short_codes).toEqual([]);
+  expect(shortenSpy).not.toHaveBeenCalled();
   expect(mockEmailSendTemplate).not.toHaveBeenCalled();
 });
 
@@ -7533,11 +7403,11 @@ describe('send-time click guard (services/review-click-guard.js)', () => {
     expect(untouched.sendOutcome).toBeUndefined();
   });
 
-  test('the composer inline email leg is suppressed too', async () => {
+  test('the composer inline email leg is disabled and never sends', async () => {
     const row = { id: 'rr-inline', customer_id: 'clk-1', status: 'sent', channel: 'sms', sms_sent_at: new Date(Date.now() - 3600000), triggered_by: 'admin', token: 'tin', email_leg_owed_at: new Date(), created_at: new Date(Date.now() - 7200000) };
     const mock = makeMock({ customers: [customer], review_requests: [row, click({ redirected_at: new Date(Date.now() - 600000) })] });
     db.mockImplementation(mock);
-    expect(await ReviewService.sendInlineEmailCopy('rr-inline')).toEqual({ sent: false, reason: 'review_link_clicked' });
+    expect(await ReviewService.sendInlineEmailCopy('rr-inline')).toEqual({ sent: false, reason: 'email_review_requests_disabled' });
     expect(mockEmailSendTemplate).not.toHaveBeenCalled();
   });
 
@@ -7775,7 +7645,7 @@ describe('review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, build plan PR 2)', () =>
     customers: [{ id: 'hold-1', first_name: 'Rosa', last_name: 'M', phone: '+19410000301', nearest_location_id: 'bradenton' }],
     review_sequences: [{
       id: 'seq-hold', customer_id: 'hold-1', status: 'active', current_step: 1, touches_sent: 1,
-      plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'friendly_ask' }, { day: 4, channel: 'sms', templateKey: 'soft_reminder' }, { day: 7, channel: 'email' }]),
+      plan: JSON.stringify([{ day: 0, channel: 'sms', templateKey: 'friendly_ask' }, { day: 4, channel: 'sms', templateKey: 'soft_reminder' }, { day: 7, channel: 'sms', templateKey: 'soft_reminder' }]),
       started_at: new Date(Date.now() - 5 * 86400000), next_run_at: new Date(Date.now() - 60000), ...seqOver,
     }],
   });
@@ -8382,15 +8252,15 @@ describe('the drafter\'s date is the day the visit was worked (review-visit-day.
     expect(etCalendarDayOf(mockDraftAskBody.mock.calls[0][0].serviceDate)).toBe(etCalendarDayOf(arrived));
   });
 
-  test('tech voice off: a drafted email intro gets the same date', async () => {
+  test('tech voice off: email review touch does not call the email intro drafter', async () => {
     const arrived = daysAgo(6);
     const mock = lateCloseFixture({ id: 'wd-6', arrivedAt: arrived, scheduledDate: etCalendarDayOf(arrived), email: true });
     db.mockImplementation(mock);
 
-    await touch(mock, 'wd-6', { channel: 'email', templateId: 'final_nudge', sequenceStep: 2 });
+    const out = await touch(mock, 'wd-6', { channel: 'email', templateId: 'final_nudge', sequenceStep: 2 });
 
-    expect(mockDraftEmailIntro).toHaveBeenCalledTimes(1);
-    expect(etCalendarDayOf(mockDraftEmailIntro.mock.calls[0][0].serviceDate)).toBe(etCalendarDayOf(arrived));
+    expect(out).toMatchObject({ ok: false, reason: 'email_review_requests_disabled', blocked: true, terminal: true });
+    expect(mockDraftEmailIntro).not.toHaveBeenCalled();
   });
 });
 
@@ -8675,7 +8545,7 @@ describe('resolveSequencePlanForEnrollment results-visit rule (GATE_REVIEW_ASK_R
     db.mockImplementation(makeMock({ scheduled_services: [visit('ot-1', 'ot', 'One-Time Lawn Treatment', 0, { is_recurring: false })] }));
     const oneTime = await resolve('ot', 'ot-1');
     expect(oneTime.skip).toBeUndefined();
-    expect(oneTime.plan).toHaveLength(3);
+    expect(oneTime.plan).toHaveLength(2);
   });
 
   test('gate off: byte-identical, recurring lawn visit 1 keeps the recurring plan', async () => {
