@@ -10,7 +10,7 @@ const { techRewardsScoreboardLive } = require('../config/feature-gates');
 const { readTechPushState, MAX_SCOREBOARD_PUSHES_PER_DAY } = require('./tech-scoreboard-v3-notifications');
 const { readWinSources } = require('./tech-win-sources');
 const pushService = require('./push-notifications');
-const { namedDevices, forDevice } = require('./tech-visit-notifications');
+const { namedDevices, forDevice, VISIT_CARD_TYPES, hiddenVisitCardSql } = require('./tech-visit-notifications');
 
 const WIN_TYPES = new Set(['scoreboard_win', 'tech_win']);
 const COPY = {
@@ -38,8 +38,15 @@ async function ready(conn, id, now, delivering = null) {
     .whereNotExists(active().whereIn('entry_type', ['break', 'drive', 'job']))
     .whereNotExists(stop)
     .modify((q) => {
-      if (delivering && !delivering.payload.pushOnly) q.whereExists(conn('tech_notifications')
-        .where({ id: delivering.id, technician_id: id }).whereNull('dismissed_at'));
+      if (!delivering || delivering.payload.pushOnly) return;
+      const open = () => conn('tech_notifications as n').where('n.technician_id', id).whereNull('n.dismissed_at');
+      const hidden = hiddenVisitCardSql('n', etDateString(now));
+      // Today hides milestones for inline schedule changes and caps kept cards at two.
+      q.whereExists(open().where('n.id', delivering.id))
+        .whereNotExists(open().whereIn('n.type', VISIT_CARD_TYPES).whereRaw('NOT ' + hidden.sql, hidden.bindings))
+        .whereNotExists(open().whereIn('n.type', ['tech_line_sms', 'customer_visit_photos', 'follow_through_tracking',
+          'tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_auto_clock_out', 'series_handover',
+          'schedule_block_reminder', 'lawn_watering_tech_note']).where('n.created_at', '>=', new Date(now.getTime() - 96 * 3600000)).offset(1));
     })
     // GPS can detect a trip before the next visit starts. Match GPS arrival freshness.
     .whereNotExists(conn('tech_status').where('tech_id', id).whereIn('status', ['driving', 'en_route'])
@@ -61,7 +68,10 @@ async function stage(conn, id, now) {
     if (!state) return null;
     const events = await recent(trx, id, now);
     if (!events.length) return null;
-    const seen = await trx('tech_notifications').whereIn('dedupe_key', events.map((e) => keyFor(id, e)))
+    const keys = events.map((e) => keyFor(id, e));
+    const seen = await trx('tech_notifications').where('technician_id', id)
+      .where((q) => q.whereIn('dedupe_key', keys)
+        .orWhere((retry) => retry.where('type', 'tech_win').whereRaw("payload->>'pushPending' = 'true'")))
       .select('id', 'type', 'payload', 'dedupe_key', 'dismissed_at');
     const waiting = seen.filter((r) => r.type === 'tech_win' && r.payload.pushPending);
     const fresh = events.filter((e) => !seen.some((r) => r.dedupe_key === keyFor(id, e)));
@@ -70,7 +80,7 @@ async function stage(conn, id, now) {
     const enabled = state.push_enabled !== false && todayPushCount < MAX_SCOREBOARD_PUSHES_PER_DAY;
     const pushOnly = state.bell_enabled === false;
     // Keep at most one compatible retry. A new batch supersedes a delayed banner.
-    const pending = enabled && !fresh.length && waiting.find((r) => r.payload.pushOnly === pushOnly
+    const pending = enabled && !fresh.length && waiting.find((r) => keys.includes(r.dedupe_key) && r.payload.pushOnly === pushOnly
       && (pushOnly || !r.dismissed_at));
     for (const r of waiting) {
       if (r !== pending) await trx('tech_notifications').where({ id: r.id })
@@ -95,7 +105,7 @@ async function stage(conn, id, now) {
 async function startBanner(trx, id, row, clock) {
   const { todayPushCount } = await readTechPushState(trx, id, etDateString(clock()));
   if (todayPushCount >= MAX_SCOREBOARD_PUSHES_PER_DAY) return false;
-  const state = await ready(trx, id, clock());
+  const state = await ready(trx, id, clock(), row);
   if (!canSend(state, row)) return false;
   const claim = trx('tech_notifications').where({ id: row.id, technician_id: id, type: 'tech_win' })
     .whereRaw("payload->>'pushPending' = 'true'");

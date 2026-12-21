@@ -56,7 +56,7 @@ const log = require('../services/logger');
       create temp table technicians(id uuid, active boolean default true, auth_token_version int default 1, role text, employment_type text, employment_status text, field_dispatchable boolean);
       create temp table tech_status(tech_id uuid, status text, location_updated_at timestamptz);
       create temp table time_entries(id serial, technician_id uuid, entry_type text, status text);
-      create temp table scheduled_services(id serial, source_estimate_id uuid, created_at timestamptz, technician_id uuid, status text, track_state text);
+      create temp table scheduled_services(id uuid default gen_random_uuid(), scheduled_date date, customer_pick_by date, window_start time, arrived_at timestamptz, source_estimate_id uuid, created_at timestamptz, technician_id uuid, status text, track_state text);
       create temp table notification_preferences(admin_user_id uuid, trigger_key text, push_enabled boolean, sound_enabled boolean, bell_enabled boolean);
       create temp table tech_notifications(id uuid default gen_random_uuid(), technician_id uuid, type text, payload jsonb, message text, dedupe_key varchar(160) unique, created_at timestamptz default '2027-01-11T16:00:00Z', dismissed_at timestamptz);
       create temp table estimates(id uuid, source text, customer_id uuid, sold_by_technician_id uuid, sold_by_set_at timestamptz, status text, accepted_at timestamptz, archived_at timestamptz);
@@ -270,6 +270,37 @@ const log = require('../services/logger');
     expect(await cards()).toHaveLength(1);
     await conn('scheduled_services').update({ status: 'no_show' });
     expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff()).toBe(true);
+  });
+
+  test('a live schedule change delays the banner until the card can be seen on Today', async () => {
+    await addSale();
+    await conn('tech_notifications').insert({ technician_id: id, type: 'visit_assigned',
+      payload: { visit_id: randomUUID(), date: etDateString(now) } });
+    await sweep();
+    expect(banners).toHaveLength(0);
+    await conn('tech_notifications').where({ type: 'visit_assigned' }).update({ payload: { date: etDateString(yesterday) } });
+    await sweep();
+    expect(banners).toHaveLength(1);
+    await conn('tech_notifications').insert({ technician_id: id, type: 'visit_rescheduled',
+      payload: { visit_id: randomUUID(), date: etDateString(now) } });
+    expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff(device)).toBe(false);
+  });
+
+  test('a temporarily hidden review cannot replay after a newer win supersedes it', async () => {
+    const review = randomUUID();
+    await conn('google_reviews').insert({ id: review, customer_id: customer, link_source: 'manual', star_rating: 5 });
+    await conn('review_incentive_payouts').insert({ technician_id: id, customer_id: customer,
+      google_review_id: review, source: 'google_review', status: 'earned', amount_cents: 1500, created_at: now, earned_at: now });
+    push.sendToAdminUser.mockResolvedValueOnce({ sent: 0 });
+    await sweep();
+    await conn('system_settings').insert({ key: 'review_incentives.policy', value: { minRating: 8 } });
+    await addSale();
+    await sweep();
+    expect(banners[0].title).toBe('Estimate accepted');
+    await conn('system_settings').update({ value: { minRating: 5 } });
+    await sweep();
+    expect(banners).toHaveLength(1);
+    expect(await cards()).toHaveLength(2);
   });
 
   test('a malformed review policy suppresses only review wins, including at the provider check', async () => {
