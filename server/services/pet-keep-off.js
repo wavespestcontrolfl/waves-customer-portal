@@ -102,17 +102,16 @@ function safePersonalizedLine(buildLine, candidates) {
     const line = buildLine(who);
     if (line && customerCopyViolations(line).length === 0) return line;
   }
-  return buildLine(GENERIC_KEEP_OFF);
+  return '';
 }
 
-// Personalizes an existing report petAdvisory string.
+// Personalizes an existing report petAdvisory string and always screens via customerCopyViolations.
 function personalizePetAdvisory(advisoryText, petProfile, { scope = 'outside' } = {}) {
   const raw = String(advisoryText || '').trim();
   if (!raw) return '';
-  if (!petProfile) return raw;
   const { primary, countFallback, generic } = resolvePetKeepOffSubjects(petProfile, { scope, asciiOnly: false });
-  if (primary === generic) return raw;
   const applyWho = (who) => {
+    if (who === generic) return raw;
     if (/\bpeople and pets\b/i.test(raw)) return raw.replace(/\bpeople and pets\b/i, who);
     if (/\bkeep pets\b/i.test(raw)) return raw.replace(/\bkeep pets\b/i, `Keep ${who}`);
     return raw;

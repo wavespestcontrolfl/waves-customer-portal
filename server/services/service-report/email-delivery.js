@@ -128,19 +128,24 @@ function fallbackReentryEntries(exteriorReadyAt, interiorReadyAt, advisory = {})
 
 async function loadReportEmailPetProfile(service, data) {
   if (!data?.dynamicContext?.reentry?.petAdvisory || !service?.customer_id) return null;
+  const hasHomeCols = Object.prototype.hasOwnProperty.call(service, 'home_address_line1')
+    || Object.prototype.hasOwnProperty.call(service, 'home_address_line2');
+  const visit = {
+    service_address_line1: service.service_address_line1,
+    service_address_line2: service.service_address_line2,
+    service_address_city: service.service_address_city,
+    service_address_zip: service.service_address_zip,
+    ...(hasHomeCols ? {
+      address_line1: service.home_address_line1 ?? null,
+      address_line2: service.home_address_line2 ?? null,
+      city: service.home_city ?? null,
+      zip: service.home_zip ?? null,
+    } : {}),
+  };
   return loadHomePetProfile(db, {
     customerId: service.customer_id,
     scheduledServiceId: service.scheduled_service_id || null,
-    visit: {
-      service_address_line1: service.service_address_line1,
-      service_address_line2: service.service_address_line2,
-      service_address_city: service.service_address_city,
-      service_address_zip: service.service_address_zip,
-      address_line1: service.home_address_line1 ?? service.address_line1,
-      address_line2: service.home_address_line2 ?? service.address_line2,
-      city: service.home_city ?? service.city,
-      zip: service.home_zip ?? service.zip,
-    },
+    visit,
   });
 }
 

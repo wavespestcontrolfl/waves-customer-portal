@@ -125,6 +125,10 @@ describe('pet-keep-off: personalized people-and-pets keep-off lines (owner 2026-
     const smsEmoji = lawnKeepOffLines('dry', emojiDog);
     expect(smsEmoji.primary).toBe("Keep people and your dog off the lawn until it's dry.");
     expect(countSegments(smsEmoji.primary).encoding).toBe('GSM_7');
+
+    // Stored advisory with a compliance violation (e.g. gate code or banned phrase) is suppressed even with null/generic petProfile.
+    expect(personalizePetAdvisory('Keep people and pets off the lawn — gate code 4821.', null)).toBe('');
+    expect(personalizePetAdvisory('Keep people and pets off the lawn — gate code 4821.', threeNamedDogs)).toBe('');
   });
 
   test('lawnKeepOffLines returns primary, countFallback, and generic variants for SMS segment trimming', () => {

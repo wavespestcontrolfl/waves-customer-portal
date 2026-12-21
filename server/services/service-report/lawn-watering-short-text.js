@@ -179,7 +179,7 @@ function morningWindowPhrase(instruction, opts = {}) {
     const start = parseETDateTime(`${day}T${MORNING_START}`);
     if (start.getTime() > deadline) return null;
     const windowEnd = parseETDateTime(`${day}T${MORNING_END}`);
-    if (start.getTime() >= floor && windowEnd.getTime() <= deadline && start.getTime() + cycleMs <= deadline) {
+    if (start.getTime() >= floor && windowEnd.getTime() + cycleMs <= deadline) {
       return `${WEEKDAYS[etParts(start).dayOfWeek]} ${MORNING_PHRASE}`;
     }
   }
@@ -331,18 +331,29 @@ function assembleHumanBody(instruction, opts) {
 
 const TRIM_PASSES = Object.freeze([
   { keepOffTier: 'primary', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false },
+  { keepOffTier: 'primary', shortLead: true, includeOffDay: true, includeRain: true, preferInches: false },
   { keepOffTier: 'countFallback', shortLead: false, includeOffDay: true, includeRain: true, preferInches: false },
-  { keepOffTier: 'countFallback', shortLead: false, includeOffDay: false, includeRain: true, preferInches: false },
+  { keepOffTier: 'countFallback', shortLead: true, includeOffDay: true, includeRain: true, preferInches: false },
   { keepOffTier: 'countFallback', shortLead: true, includeOffDay: false, includeRain: true, preferInches: false },
   { keepOffTier: 'generic', shortLead: true, includeOffDay: false, includeRain: false, preferInches: false },
   { keepOffTier: 'generic', shortLead: true, includeOffDay: false, includeRain: false, preferInches: true },
 ]);
 
+function genericSegmentFloor(instruction, { morningWindow, forecastLine, tech, keepOff }, maxSegments) {
+  for (const pass of TRIM_PASSES) {
+    const body = assembleHumanBody(instruction, { ...pass, morningWindow, forecastLine, tech, keepOff });
+    if (!body) continue;
+    const { encoding, segmentCount } = countSegments(body);
+    if (encoding === 'GSM_7' && segmentCount <= maxSegments) return segmentCount;
+  }
+  return maxSegments;
+}
+
 /**
  * Natural, deterministic tech-voice lawn watering text (GATE_LAWN_WATERING_TEXT_VOICE, owner 2026-12-04;
  * personalized pets + 4-6 AM morning window, owner 2026-12-20).
- * Pure: no db, no clock, no gate. Always GSM-7 ASCII within `maxSegments` (default 2), using safety-preserving
- * priority trimming (never drops hold or keep-off; returns null for unknown shapes or anything still over budget).
+ * Pure: no db, no clock, no gate. Always GSM-7 ASCII within `maxSegments` (default 2) and never
+ * exceeds the unpersonalized generic text's segment count ($0 extra SMS spend).
  * @returns {string|null}
  */
 function humanWateringText(instruction, opts = {}) {
@@ -351,6 +362,9 @@ function humanWateringText(instruction, opts = {}) {
   const tech = cleanTechFirstName(opts.techFirstName);
   const keepOffVariants = lawnKeepOffLines(opts.reentryRule, opts.petProfile);
   const maxSegments = opts.maxSegments ?? 2;
+  const budget = keepOffVariants && keepOffVariants.primary !== keepOffVariants.generic
+    ? genericSegmentFloor(instruction, { morningWindow: opts.morningWindow, forecastLine: opts.forecastLine, tech, keepOff: keepOffVariants.generic }, maxSegments)
+    : maxSegments;
   for (const pass of TRIM_PASSES) {
     const keepOff = keepOffVariants ? keepOffVariants[pass.keepOffTier] : null;
     const body = assembleHumanBody(instruction, {
@@ -362,7 +376,7 @@ function humanWateringText(instruction, opts = {}) {
     });
     if (!body) continue;
     const { encoding, segmentCount } = countSegments(body);
-    if (encoding === 'GSM_7' && segmentCount <= maxSegments) return body;
+    if (encoding === 'GSM_7' && segmentCount <= budget) return body;
   }
   return null;
 }

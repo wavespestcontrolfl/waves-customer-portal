@@ -197,10 +197,12 @@ describe('morningWindowPhrase (always 4-6 AM regardless of drought rules, owner 
     expect(morningWindowPhrase(at('2026-12-03T14:04', '2026-12-05T15:00', '2026-12-04T15:00'))).toBe('Sat morning between 4 and 6 AM');
   });
 
-  test('allows multi-zone rotor cycles starting at 4 AM when 04:00 + cycle finishes by deadline, rejects cycles overrunning deadline', () => {
-    // 4-hour multi-zone rotor cycle (240 min): starts 4 AM -> ends 8 AM <= Fri 12 PM deadline
+  test('requires latest advertised start (6 AM) + runtime to finish by deadline, rejects cycles overrunning deadline', () => {
+    // 4-hour multi-zone rotor cycle (240 min): starts 6 AM -> ends 10 AM <= Fri 12 PM deadline
     expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { measured: 240 } }))).toBe('Fri morning between 4 and 6 AM');
-    // 10-hour cycle (600 min): starts 4 AM -> ends 2 PM > Fri 12 PM deadline -> null
+    // 80-min cycle with Fri 7 AM deadline: starting at 6 AM finishes 7:20 AM > 7 AM -> drops to deadline wording
+    expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T07:00', null, { minutes: { measured: 80 } }))).toBeNull();
+    // 10-hour cycle (600 min): starts 6 AM -> ends 4 PM > Fri 12 PM deadline -> null
     expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T12:00', null, { minutes: { measured: 600 } }))).toBeNull();
     // Deadline before 6 AM (e.g. Fri 5:30 AM) cannot fit 4-6 AM window -> null
     expect(morningWindowPhrase(at('2026-11-12T14:00', '2026-11-13T05:30'))).toBeNull();
@@ -303,6 +305,14 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
     expect(unnamed).toBe(
       "Hey, it's Adam with Waves. Keep people and your 3 dogs off the lawn until it's dry. Run about 1/4 inch Fri morning (start 4-6 AM, ok on an off day).",
     );
+    expect(countSegments(unnamed).segmentCount).toBe(1);
+
+    // Zero extra SMS spend: a 1-segment dry-only generic text stays 1 segment with 3 named dogs (shortens lead instead of paying for segment 2).
+    const genericDry = humanWateringText(base, { morningWindow: MORNING, techFirstName: 'Adam', reentryRule: 'dry' });
+    const namedDry = humanWateringText(base, { morningWindow: MORNING, techFirstName: 'Adam', reentryRule: 'dry', petProfile: THREE_NAMED_DOGS });
+    expect(countSegments(genericDry).segmentCount).toBe(1);
+    expect(countSegments(namedDry).segmentCount).toBe(1);
+    expect(namedDry).toContain('Keep people, Biscuit, Mochi, and Clover off');
   });
 
   test('renders portal measured minutes and mixed spray/rotor minutes naturally', () => {
@@ -430,7 +440,7 @@ describe('humanWateringText (GATE_LAWN_WATERING_TEXT_VOICE)', () => {
       { instr: { state: 'none' }, rule: 'dry', morningWindow: null },
       { instr: { state: 'hold', holdUntil: '2026-12-05T17:00:00.000Z', holdUntilLabel: 'Sat 12 PM' }, rule: 'dry', morningWindow: null },
       { instr: base, rule: 'watered_in_and_dry', morningWindow: MORNING },
-      { instr: base, rule: 'watered_in_and_dry', morningWindow: MORNING, petProfile: THREE_NAMED_DOGS },
+      { instr: { ...base, amountOnly: false, minutes: { spray: 15, rotor: 40 } }, rule: 'watered_in_and_dry', morningWindow: MORNING, petProfile: THREE_NAMED_DOGS },
       { instr: base, rule: 'watered_in_and_dry', morningWindow: null },
       { instr: dryHoldWaterIn, rule: 'watered_in_and_dry', morningWindow: MORNING },
       { instr: heldMix, rule: 'watered_in_and_dry', morningWindow: 'Sun morning between 4 and 6 AM' },

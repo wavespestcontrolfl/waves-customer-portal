@@ -1106,8 +1106,19 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
       }
       return { join: jest.fn(() => ({ where: jest.fn(() => ({ first: jest.fn(async () => null) })) })) };
     });
-    const named = await sendVoice({ completingTechnicianId: 1, record: { technician_id: 1 }, svc: { technician_id: 1 }, db: homePetsDb });
-    expect(named.body).toBe("Hey, it's Adam with Waves. Keep people, Biscuit, Mochi, and Clover off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (start 4-6 AM, ok on an off day).");
+    // 2-segment baseline (spray/rotor runtimes) names all 3 dogs in full voice with zero extra segments
+    const namedTwoSeg = await sendVoice({
+      instruction: frozen({ amountOnly: false, minutes: { spray: 15, rotor: 40 } }),
+      completingTechnicianId: 1,
+      record: { technician_id: 1 },
+      svc: { technician_id: 1 },
+      db: homePetsDb,
+    });
+    expect(namedTwoSeg.body).toBe("Hey, it's Adam with Waves. Keep people, Biscuit, Mochi, and Clover off the lawn until it's watered in and dry. Run Fri morning (start 4-6 AM, ok on an off day): spray zones about 15 min, rotors about 40 min.");
+
+    // 1-segment baseline (short amountOnly text) steps down to "your 3 dogs" + short lead to stay 1 segment ($0 extra SMS spend)
+    const namedOneSeg = await sendVoice({ completingTechnicianId: 1, record: { technician_id: 1 }, svc: { technician_id: 1 }, db: homePetsDb });
+    expect(namedOneSeg.body).toBe("Adam at Waves: Keep people and your 3 dogs off the lawn until it's watered in and dry. Run about 1/4 inch Fri morning (start 4-6 AM, ok on an off day).");
 
     const rentalDb = jest.fn((table) => {
       if (table === 'technicians') return { where: jest.fn(() => ({ first: jest.fn(async () => ({ name: 'Adam Benetti' })) })) };

@@ -722,6 +722,45 @@ describe('service report email recipient delivery', () => {
       const rental = await sentPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
       expect(rental.reentry_summary).toBe('Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again. Keep people and pets off the lawn until then.');
       expect(rental.reentry_summary).not.toContain('Biscuit');
+
+      // Unitless primary home (home_address_line2: null) + visit stamped Unit 2 (COALESCE'd into address_line2): must fail closed.
+      EmailTemplateLibrary.sendTemplate.mockClear();
+      db.mockImplementation((table) => {
+        if (table === 'service_records') {
+          return query({
+            id: 'record-1',
+            customer_id: 'customer-1',
+            status: 'completed',
+            service_date: '2030-01-02',
+            service_type: 'Every 6 Weeks Lawn Care Service',
+            report_view_token: 'token-1',
+            first_name: 'Owner',
+            last_name: 'Customer',
+            customer_email: 'owner@example.com',
+            customer_phone: '9415550100',
+            service_address_line1: '1 Home St',
+            service_address_line2: 'Unit 2',
+            service_address_city: 'Bradenton',
+            service_address_zip: '34205',
+            home_address_line1: '1 Home St',
+            home_address_line2: null,
+            home_city: 'Bradenton',
+            home_zip: '34205',
+            address_line1: '1 Home St',
+            address_line2: 'Unit 2',
+            city: 'Bradenton',
+            state: 'FL',
+            technician_name: 'Waves Tech',
+          });
+        }
+        if (table === 'property_preferences') {
+          return query({ pet_count: 1, pets_structured: [{ name: 'Biscuit', type: 'Dog', indoor: 'Both' }] });
+        }
+        return prevImpl(table);
+      });
+      const stampedUnit = await sentPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
+      expect(stampedUnit.reentry_summary).toBe('Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again. Keep people and pets off the lawn until then.');
+      expect(stampedUnit.reentry_summary).not.toContain('Biscuit');
     });
 
     test('pest report email appends personalized petAdvisory while preserving ready-at times even when customerSummary is blank', async () => {
