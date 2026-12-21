@@ -27,7 +27,7 @@ function parsePackIntoUnit(rawSize, targetUnit) {
     return converted > 0 ? { amount: round4(converted), label: `${fmtNum(parsed.amount)} ${unitLabel(parsed.unit)}` } : null;
   }
   const pieces = targetUnit === 'each' ? Number(/^(\d+)\s*[a-z]/i.exec(text)?.[1]) : NaN;
-  return pieces > 1 ? { amount: pieces, label: `pack of ${pieces}` } : null;
+  return pieces > 0 ? { amount: pieces, label: pieces > 1 ? `pack of ${pieces}` : unitLabel('each') } : null;
 }
 
 async function loadVerifiedPackSizes(dbh, productIds) {
@@ -53,7 +53,8 @@ function buildOrderSize(product, verifiedPackSize = null) {
   if (!unitDefinition(product?.inventory_unit)) return null;
   const unit = normalizeInventoryUnit(product.inventory_unit);
   const pack = parsePackIntoUnit(verifiedPackSize || product.container_size, unit);
-  if (!pack) return { key: `unit:${unit}`, label: unitLabel(unit), unit, amountPerUnit: 1, isPack: false };
+  // One piece is the stock unit itself, not a container of it.
+  if (!pack || pack.label === unitLabel(unit)) return { key: `unit:${unit}`, label: unitLabel(unit), unit, amountPerUnit: 1, isPack: false };
   return { key: `pack:${pack.amount}:${unit}`, label: pack.label, unit, amountPerUnit: pack.amount, isPack: true };
 }
 
@@ -153,6 +154,7 @@ async function createOrderScreenRequest({ db, inventoryOperations, withoutOrderD
 module.exports = {
   TECH_RESTOCK_MAX_PACKS,
   loadVerifiedPackSizes,
+  parsePackIntoUnit,
   buildOrderSize,
   orderAmountText,
   resolveOrderSelection,

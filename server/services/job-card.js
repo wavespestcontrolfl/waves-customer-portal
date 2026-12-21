@@ -55,7 +55,7 @@ const { stampedDivergesSql } = require('./stamped-address');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { isSmsReaction } = require('./sms-intent');
 const { excludeRecruitingSmsLog } = require('../utils/recruiting-thread-scope');
-const { buildOrderSize } = require('./inventory-order-sizes');
+const { buildOrderSize, parsePackIntoUnit } = require('./inventory-order-sizes');
 const { isServingProtocol } = require('./lawn-program');
 const { getAreaRainfall } = require('./lawn-water-area');
 const { latestComparableGroupApplication, evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engine');
@@ -2176,7 +2176,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
 function orderFor(product, packSize, shortage, { includePricing = false } = {}) {
   const unit = product.inventory_unit || product.rate_unit || null;
   const size = buildOrderSize({ ...product, inventory_unit: unit }, packSize);
-  const known = size && (size.isPack || !packSize);
+  const known = size && (!packSize || parsePackIntoUnit(packSize, size.unit));
   const containers = known && shortage > 0 ? Math.ceil(shortage / size.amountPerUnit - 1e-6) : 1;
   return {
     packSize: size?.isPack ? size.label : packSize || null,

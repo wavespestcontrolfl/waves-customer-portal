@@ -361,6 +361,9 @@ describe('order quantity (PR r1 P2)', () => {
     expect(orderFor({ inventory_unit: 'fl_oz' }, '32 fl_oz', null).quantity).toBe(32);
     // Count packs order the count only for counted stock; an unreadable pack withholds.
     expect(orderFor({ inventory_unit: 'each' }, '12 each', null).quantity).toBe(12);
+    // A verified pack of one piece is read too (Codex #10227 r4): one each, or as many as the visit is short.
+    expect(orderFor({ inventory_unit: 'each' }, '1 each', null)).toMatchObject({ quantity: 1, packSize: '1 each' });
+    expect(orderFor({ inventory_unit: 'each' }, '1 ct', 3).quantity).toBe(3);
     expect(orderFor({ inventory_unit: 'each' }, '1/2 gal', null).quantity).toBeNull();
     expect(orderFor({ inventory_unit: 'fl_oz' }, 'case', null).quantity).toBeNull();
   });
