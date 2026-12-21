@@ -2,6 +2,36 @@
 import { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { getAdminAuthToken, getAdminUser, isSameStaffSessionRenewal, subscribeAdminTokenRefresh } from "../../lib/adminAuth";
+
+// A menu can disappear while its question is open. Its original staff shell
+// and account must still own the question, even after a silent token refresh.
+export function captureDialogSession() {
+  const shell = document.querySelector(".admin-shell-v2");
+  const token = getAdminAuthToken();
+  const user = getAdminUser();
+  return () => {
+    if (shell && !shell.isConnected) return false;
+    const live = getAdminAuthToken();
+    return token === live || isSameStaffSessionRenewal(token, live, user);
+  };
+}
+
+function watchSession(current, resolve) {
+  const dismiss = () => resolve(false);
+  const check = () => { if (!current()) dismiss(); };
+  const observer = new MutationObserver(check);
+  observer.observe(document.body, { childList: true, subtree: true });
+  const unsubscribe = subscribeAdminTokenRefresh(check);
+  window.addEventListener("storage", check);
+  window.addEventListener("pagehide", dismiss);
+  return () => {
+    observer.disconnect();
+    unsubscribe();
+    window.removeEventListener("storage", check);
+    window.removeEventListener("pagehide", dismiss);
+  };
+}
 
 // Quick actions can outlive their menu. Give those dialogs a temporary host
 // and remove it as soon as the user answers or dismisses the question.
@@ -12,14 +42,18 @@ function AdminQuestion({ message, options, resolve }) {
 }
 
 export async function showAdminDialog(message, options) {
+  const current = captureDialogSession();
   const host = document.createElement("div");
   document.body.appendChild(host);
   const root = createRoot(host);
+  let stop;
   try {
     return await new Promise((resolve) => {
+      stop = watchSession(current, resolve);
       root.render(<AdminQuestion message={message} options={options} resolve={resolve} />);
     });
   } finally {
+    stop?.();
     root.unmount();
     host.remove();
   }

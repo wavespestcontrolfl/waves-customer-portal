@@ -15,6 +15,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("waves_admin_token");
   vi.unstubAllGlobals();
 });
 
@@ -51,4 +52,50 @@ it("asks once even from a closed menu, preserves the approved payload and shows 
   fireEvent.click(button("OK"));
   await result;
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+function changeToken(next) {
+  const key = "waves_admin_token";
+  const oldValue = localStorage.getItem(key);
+  if (next) localStorage.setItem(key, next);
+  else localStorage.removeItem(key);
+  window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue: next }));
+}
+
+it.each([null, "other-account"])("removes the independent call dialog on a staff change (%s)", async (next) => {
+  localStorage.setItem("waves_admin_token", "original");
+  let result;
+  act(() => { result = callViaBridge(phone, "Fixture"); });
+  await screen.findByRole("button", { name: "Call" });
+  await act(async () => changeToken(next));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await result;
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("removes the independent dialog when the staff shell unmounts", async () => {
+  const view = render(<div className="admin-shell-v2" />);
+  localStorage.setItem("waves_admin_token", "original");
+  let result;
+  act(() => { result = callViaBridge(phone, "Fixture"); });
+  await screen.findByRole("button", { name: "Call" });
+  view.unmount();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await result;
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("uses the renewed session for the same staff member after explicit approval", async () => {
+  const claims = { type: "access", technicianId: "fixture", tokenVersion: 2, role: "admin", exp: Math.floor(Date.now() / 1000) + 3600 };
+  const token = (name) => "fixture." + btoa(JSON.stringify(claims)) + "." + name;
+  localStorage.setItem("waves_admin_token", token("old"));
+  let result;
+  act(() => { result = callViaBridge(phone, "Fixture"); });
+  await screen.findByRole("button", { name: "Call" });
+  await act(async () => changeToken(token("renewed")));
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(button("Call"));
+  await result;
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][1].headers.Authorization).toBe("Bearer " + token("renewed"));
 });

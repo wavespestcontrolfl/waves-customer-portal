@@ -6,7 +6,7 @@
 // caller can pass className / style to match the surrounding text.
 
 import { useMemo } from "react";
-import { showAdminDialog } from "./showAdminDialog";
+import { captureDialogSession, showAdminDialog } from "./showAdminDialog";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 
@@ -30,13 +30,13 @@ let calling = false;
 export async function callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask = showAdminDialog) {
   if (!phone || calling) return;
   const href = window.location.href;
-  const token = localStorage.getItem("waves_admin_token");
+  const current = captureDialogSession();
   const who = (customerName || "").trim() || "this number";
   const confirmMsg = `Call ${who} at ${phone}?\n\nWaves will call your phone first — press 1 to connect.`;
   calling = true;
   try {
     if (!(await ask(confirmMsg, { confirmLabel: "Call" }))) return;
-    if (href !== window.location.href || token !== localStorage.getItem("waves_admin_token")) return;
+    if (href !== window.location.href || !current()) return;
     const r = await fetch(`${API_BASE}/admin/communications/call`, {
       method: "POST",
       headers: {
@@ -50,7 +50,7 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
       throw new Error(data?.error || `HTTP ${r.status}`);
     }
   } catch (err) {
-    await showAdminDialog("Call failed: " + err.message, { confirmLabel: "OK", cancelLabel: null });
+    if (current()) await showAdminDialog("Call failed: " + err.message, { confirmLabel: "OK", cancelLabel: null });
   } finally {
     calling = false;
   }

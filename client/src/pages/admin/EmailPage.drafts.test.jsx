@@ -667,6 +667,7 @@ describe("Email draft and navigation preservation", () => {
     expect(send).toBeDisabled(); fireEvent.click(send);
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(1);
     await act(async () => finish(response({ error: "Synthetic failure", status: "failed" }, 502)));
+    expect(within(screen.getByRole("dialog")).getByText("Failed to send: Synthetic failure")).toBeVisible();
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     expect(screen.getByLabelText("Message *")).toHaveValue("Unsent compose text");
     const settled = new Event("beforeunload", { cancelable: true });

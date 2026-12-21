@@ -159,18 +159,24 @@ export default function useEmailEditor(userId) {
     saved: draftSession.saved,
     sending: { ...draftSession.sending },
     attempts: { ...draftSession.attempts },
+    sendFeedback: draftSession.sendFeedback || {},
   });
   const [editor, setEditor] = useState(snapshot);
   useEffect(
     () => subscribeEmailDrafts(draftSession, () => setEditor(snapshot())),
     [draftSession],
   );
-  const { drafts, saved, sending, attempts } = editor;
+  const { drafts, saved, sending, attempts, sendFeedback } = editor;
   const composeForm = drafts.compose;
   const [showCompose, setComposeOpen] = useState(false);
   const [drafting, setDrafting] = useState(null);
   const [draftResult, setDraftResult] = useState(null);
-  const [sendFeedback, setSendFeedback] = useState({});
+  // Pending requests outlive this editor. Publish their result to the current
+  // editor for this staff member without persisting error text to storage.
+  const setSendFeedback = useCallback((update) => {
+    draftSession.sendFeedback = update(draftSession.sendFeedback || {});
+    draftSession.listeners.forEach((notify) => notify());
+  }, [draftSession]);
   // Schedule state lives on the shared draft session, not in this hook, so
   // leaving Communications and coming back keeps it. `uncertain` holds, per
   // draft slot, the key of a schedule request with no definite answer yet
