@@ -423,7 +423,7 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
     if (!mounted.current) return null;
     if (answer?.status !== 'read') {
       setStatus({ filling: false, error: gone ? '' : LAWN_FILL_ERROR, unavailable: gone });
-      return gone ? { status: 'unavailable' } : null;
+      return gone ? { status: 'unavailable' } : (answer && typeof answer === 'object' ? answer : null);
     }
     setStatus({ filling: false, error: '', unavailable: false });
     return answer;
