@@ -67,11 +67,15 @@ function ScheduledWhileDisconnected({ scheduled, editor, mailbox }) {
   </div>;
 }
 
-function OtherReplyWarning({ replies, connected, pane, mailbox }) {
+function EmailWarnings({ editor, connected, pane, mailbox }) {
+  const { replies, compose } = editor.sendFeedback;
   const visibleId = connected && pane === "inbox" && !mailbox.messageState.error ? mailbox.selectedEmail?.id : null;
   const hiddenError = Object.values(replies || {}).some((reply) => reply.error && reply.messageId !== visibleId);
-  if (!hiddenError) return null;
-  return <ActionFeedback error className="mb-4">{mailbox.messageState.error ? "A reply needs attention. Reopen the original email to review it." : "A reply in another conversation needs attention. Open the original email to review it."}</ActionFeedback>;
+  return <>
+    {compose && (!connected || !editor.showCompose) &&
+      <ActionFeedback error={compose.error} className="mb-4">{compose.message}</ActionFeedback>}
+    {hiddenError && <ActionFeedback error className="mb-4">{mailbox.messageState.error ? "A reply needs attention. Reopen the original email to review it." : "A reply in another conversation needs attention. Open the original email to review it."}</ActionFeedback>}
+  </>;
 }
 
 function InboxWithFeedback({ active, mailbox, editor }) {
@@ -117,8 +121,7 @@ export default function EmailPage({ navigation, active }) {
       secondaryActiveKey={tab} onSecondaryChange={setTab}
       secondaryAriaLabel="Email section" secondaryNavGridClassName={NAV_GRID[sections.length]} action={action} />
     {actionFeedback && <ActionFeedback error={actionFeedback.error} className="mb-4">{actionFeedback.message}</ActionFeedback>}
-    <OtherReplyWarning replies={editor.sendFeedback.replies} connected={connected} pane={pane} mailbox={mailbox} />
-    {editor.sendFeedback.compose && (!connected || !editor.showCompose) && <ActionFeedback error={editor.sendFeedback.compose.error} className="mb-4">{editor.sendFeedback.compose.message}</ActionFeedback>}
+    <EmailWarnings editor={editor} connected={connected} pane={pane} mailbox={mailbox} />
     {statusState.error ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6">
       <ActionFeedback error onRetry={mailbox.retryStatus}>Email connection status is unavailable.</ActionFeedback>
     </div> : !status ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6" role="status">Loading email…</div>
