@@ -288,7 +288,7 @@ function PhoneDirectoryControls({
       </div>
       <div className="flex items-center justify-between gap-2">
         <span className="u-nums">{count}</span>
-        {onClearFilters && <Button variant="ghost" onClick={onClearFilters}>Clear filters</Button>}
+        {onClearFilters && <Button variant="primary" onClick={onClearFilters}>Clear filters</Button>}
         {onAdd && <DuplicatesLink />}
       </div>
     </section>
@@ -704,7 +704,7 @@ function FilterChoices({ label, choices, value, onChange }) {
   return (
     <div>
       <div className="mb-2 text-14 font-medium text-ink-secondary">{label}</div>
-      <div className="u-mobile-slider flex gap-2" role="group" aria-label={label}>
+      <div className="u-mobile-slider flex gap-2 md:flex-wrap" role="group" aria-label={label}>
         {choices.map(([key, name]) => (
           <Button key={key} className="shrink-0" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</Button>
         ))}
@@ -753,7 +753,7 @@ function CustomerFiltersDialog({
       </DialogBody>{" "}
       <DialogFooter>
         {" "}
-        <Button variant="ghost" onClick={onClearFilters}>
+        <Button variant="primary" onClick={onClearFilters}>
           Clear all
         </Button>{" "}
         <Button variant="primary" onClick={() => setShowFilters(false)}>
