@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
+import { useState } from "react";
 import "@testing-library/jest-dom/vitest";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, test } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import FunnelBySource from "./FunnelBySource";
+import GrowthSection from "./sections/GrowthSection";
 
 const ANTS = "wavespestcontrol.com/pest-control/ants";
 const data = {
@@ -32,13 +35,37 @@ const data = {
   },
 };
 
+function Funnel() {
+  const [view, setView] = useState("source");
+  return <FunnelBySource data={data} view={view} onView={setView} />;
+}
+
 describe("FunnelBySource views", () => {
   afterEach(cleanup);
+  const view = (name) => fireEvent.click(screen.getByRole("tab", { name }));
+
+  test("the chosen view stays while the card loads another period", () => {
+    const growth = (leadFunnel, loading = false) => (
+      <MemoryRouter><GrowthSection leadFunnel={leadFunnel} pending={{ leadFunnel: loading }} /></MemoryRouter>
+    );
+    const { rerender } = render(growth(data));
+    view("Quiz");
+    rerender(growth(null, true));
+    expect(screen.queryByText("Pest Quiz")).not.toBeInTheDocument();
+    rerender(growth(data));
+    expect(screen.getByText("Pest Quiz")).toBeInTheDocument();
+  });
+
+  test("a view with no leads says so", () => {
+    render(<Funnel />);
+    view("City");
+    expect(screen.getByText("No leads in this view")).toBeInTheDocument();
+  });
 
   test("the same funnel switches from sources to landing pages, with won revenue on the row", () => {
-    render(<FunnelBySource data={data} />);
+    render(<Funnel />);
     expect(screen.getByText("Organic")).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "page" } });
+    view("Landing page");
     expect(screen.getByText(ANTS)).toBeInTheDocument();
     expect(screen.getByText("(unknown)")).toBeInTheDocument();
     expect(screen.getByText(/\$300 won/)).toBeInTheDocument();
@@ -46,24 +73,24 @@ describe("FunnelBySource views", () => {
   });
 
   test("completed leads with no credited revenue still show $0 won; leads with nothing completed show none", () => {
-    render(<FunnelBySource data={data} />);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "service" } });
+    render(<Funnel />);
+    view("Service");
     expect(screen.getAllByText(/\$[0-9.,]+k? won/)).toHaveLength(1);
     expect(screen.getByText(/\$0 won/)).toBeInTheDocument();
   });
 
   test("quiz leads are their own view, apart from the source", () => {
-    render(<FunnelBySource data={data} />);
-    expect(screen.getByRole("option", { name: "Quiz" })).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "quiz" } });
+    render(<Funnel />);
+    view("Quiz");
+    expect(screen.getByRole("tab", { name: "Quiz" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Pest Quiz")).toBeInTheDocument();
     expect(screen.getByText("Not a quiz lead")).toBeInTheDocument();
     expect(screen.queryByText("Organic")).not.toBeInTheDocument();
   });
 
   test("the self-reported answer is its own view", () => {
-    render(<FunnelBySource data={data} />);
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "heard" } });
+    render(<Funnel />);
+    view("Heard about");
     expect(screen.getByText("ChatGPT")).toBeInTheDocument();
     expect(screen.queryByText(ANTS)).not.toBeInTheDocument();
   });

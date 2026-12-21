@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Link, MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
@@ -114,7 +117,7 @@ it("requires a recipient before composing text, media, or a scheduled send", asy
   const { container } = setup(); await tick();
   expect(screen.getByRole("textbox", { name: "Text message" })).toBeDisabled();
   expect(container.querySelector('input[type="file"]')).toBeDisabled();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550100" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550100" } });
   expect(screen.getByRole("textbox", { name: "Text message" })).toBeEnabled();
   expect(container.querySelector('input[type="file"]')).toBeEnabled();
 });
@@ -150,7 +153,7 @@ it("does not replace a newer search with a delayed previous result", async () =>
   loadLog = (url) => url.searchParams.get("search") === "old"
     ? new Promise((resolve) => { resolveOld = resolve; })
     : response({ messages: [inbound("new", "Current search result")], page: 1 });
-  const search = screen.getByPlaceholderText("Search all SMS by name, phone, or message text…");
+  const search = screen.getByLabelText("Search texts by name, phone, or message");
   fireEvent.change(search, { target: { value: "old" } }); await tick();
   fireEvent.change(search, { target: { value: "new" } }); await tick();
   await act(async () => resolveOld(response({ messages: [inbound("old", "Stale result")], page: 1 })));
@@ -326,7 +329,7 @@ it("keeps an open pending thread when a newer peer pushes it beyond the loaded p
   };
   setup(); await tick();
   fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search all SMS by name, phone, or message text…"), { target: { value: "selected" } }); await tick();
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "selected" } }); await tick();
   fireEvent.click(screen.getByText("Selected pending question"));
 
   shifted = true;
@@ -409,7 +412,7 @@ it("restarts an unanswered search at page one after paginating another query", a
   fireEvent.change(screen.getByRole("combobox", { name: "Filter conversations" }), { target: { value: "unanswered" } }); await tick();
   fireEvent.click(screen.getByRole("button", { name: /Load older/ })); await tick();
 
-  fireEvent.change(screen.getByPlaceholderText("Search all SMS by name, phone, or message text…"), { target: { value: "gate" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "gate" } });
   await tick();
 
   const searched = logRequests()
@@ -459,7 +462,7 @@ it("does not carry a reply target into a manually changed recipient", async () =
   fireEvent.click(screen.getByText("Please check the gate"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Gate reply" } });
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550102" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550102" } });
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("");
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "New recipient reply" } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
@@ -573,7 +576,7 @@ it("keeps a manually selected sending line when entering a new recipient", async
   const sender = screen.getByRole("combobox", { name: "Send from" });
   const chosenLine = [...sender.options].find((option) => option.value && option.value !== line).value;
   fireEvent.change(sender, { target: { value: chosenLine } });
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550108" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550108" } });
   expect(sender).toHaveValue(chosenLine);
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "New conversation" } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
@@ -621,7 +624,7 @@ it("keeps a manual profile sender override when newer history arrives", async ()
 
 it("requires an explicit sender for a new message without a saved line", async () => {
   setup(); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550101" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550101" } });
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "New conversation" } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
   expect(screen.getByText("Choose a sending number before sending this message.")).toBeInTheDocument();
@@ -713,7 +716,7 @@ it("keeps a recovered draft bound to its customer when another customer shares t
   fetch.mockImplementation(async (url, options) => String(url).includes("/admin/customers?")
     ? response({ customers: [{ id: "customer-b", first_name: "Property", last_name: "B", phone: "+19415550100" }] }) : originalFetch(url, options));
   setupWithOwner(owner); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "Property" } }); await tick();
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "Property" } }); await tick();
   fireEvent.click(screen.getByText("Property B")); await tick();
   expect(screen.getByText(/Saved draft kept with its original customer/)).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Reply for property A");
@@ -730,7 +733,7 @@ it("drops an unverifiable recovered agent selection while retaining the editable
   fetch.mockImplementation(async (url, options) => String(url).includes("/communications/agent-draft?")
     ? response({ error: "Unavailable" }, 503) : originalFetch(url, options));
   setupWithOwner(owner); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550100" } }); await tick();
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550100" } }); await tick();
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("My edited reply");
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
   const request = fetch.mock.calls.find(([url]) => String(url).endsWith("/communications/sms"));
@@ -1262,9 +1265,9 @@ it("Mark all read reads every text up to the newest loaded one, and only shows o
     { ...inbound("b", "Another request", "+19415550101"), isRead: false, createdAt: "2024-07-02T09:30:00Z" },
   ];
   setup(); await tick();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "gate" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "gate" } });
   expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "" } });
   await tick();
 
   fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
@@ -1336,14 +1339,14 @@ it("Mark all read stays on the whole list when the loaded rows are all read (old
 it("Mark all read waits for the whole list to load after a search is cleared, so its cutoff never comes from search results", async () => {
   messages = [{ ...inbound("a", "Please check the gate"), isRead: false }];
   setup(); await tick();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "gate" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "gate" } });
   await tick();
   let release;
   const okFetch = fetch.getMockImplementation();
   fetch.mockImplementation(async (url, init) => (String(url).includes("/communications/log?") && !String(url).includes("search=")
     ? new Promise((resolve) => { release = () => resolve(okFetch(url, init)); })
     : okFetch(url, init)));
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "" } });
   await tick();
   expect(release).toBeDefined();
   expect(screen.queryByRole("button", { name: "Mark all read" })).not.toBeInTheDocument();
@@ -2213,4 +2216,31 @@ it("upgrades both pages from a phone preview when loading older conversations", 
   expect(screen.getByText("Full first")).toBeVisible();
   expect(screen.getByText("Full second")).toBeVisible();
   expect(screen.queryByText("Short preview")).toBeNull();
+});
+
+it("gives the phone thread customer name a 44px hit target and keeps profile taps separate from thread taps", async () => {
+  messages = [{ ...inbound("a", "Short preview"), customerId: "acct-2", customerName: "Sample Contact" }];
+  phoneInbox();
+  await tick();
+
+  const nameBtn = screen.getByRole("button", { name: "Sample Contact" });
+  expect(nameBtn).toHaveAttribute("title", "Open customer profile");
+  const style = document.createElement("style");
+  style.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "staffInbox.css"), "utf8");
+  document.head.appendChild(style);
+  try {
+    expect(getComputedStyle(nameBtn).minHeight).toBe("44px");
+    expect(getComputedStyle(nameBtn).minWidth).toBe("44px");
+  } finally {
+    style.remove();
+  }
+
+  fireEvent.click(nameBtn);
+  await tick();
+  expect(document.querySelector(".staff-conversation-header")).toBeNull();
+  expect(screen.getByText("Short preview")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText("Short preview"));
+  await tick();
+  expect(document.querySelector(".staff-conversation-header")).toBeInTheDocument();
 });

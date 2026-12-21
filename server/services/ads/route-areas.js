@@ -420,7 +420,7 @@ async function loadPestRouteFillWindow(conn, now, record) {
 }
 
 function techWorksWeekday(techWorkDays, weekday, sundayLimit) {
-  if (weekday === 0) return sundayLimit > 0 && Array.isArray(techWorkDays) && techWorkDays.includes(0);
+  if (weekday === 0 && sundayLimit <= 0) return false;
   if (Array.isArray(techWorkDays) && techWorkDays.length > 0) return techWorkDays.includes(weekday);
   return true;
 }
@@ -438,13 +438,10 @@ function evaluateCapacityDay(date, { eligibleTechIds, assignableSet, workDaysByT
   const sundayLimit = Number(limits.sunday_limit ?? 0);
   const reservedLimit = reserveCallbackLimit(limitFor(date, limits));
   const dayStops = stops.filter((s) => s.date === date);
-  let [dayTechOpen, dayBooked, staffedTechDays, staffedCapacity, sundayOpen] = [0, 0, 0, 0, 0];
+  let [dayTechOpen, dayBooked, staffedTechDays, staffedCapacity] = [0, 0, 0, 0];
   for (const techId of eligibleTechIds) {
     if (absent.has(`${techId}:${date}`)) continue;
-    if (!techWorksWeekday(workDaysByTech[techId], wd, sundayLimit)) {
-      if (wd === 0 && sundayLimit > 0) sundayOpen += reserveCallbackLimit(sundayLimit);
-      continue;
-    }
+    if (!techWorksWeekday(workDaysByTech[techId], wd, sundayLimit)) continue;
     const techCount = dayStops.filter((s) => idOf(s.technicianId) === techId).length;
     staffedTechDays += 1;
     staffedCapacity += reservedLimit;
@@ -452,13 +449,14 @@ function evaluateCapacityDay(date, { eligibleTechIds, assignableSet, workDaysByT
     dayTechOpen += Math.max(0, reservedLimit - techCount);
   }
   const orphaned = countOrphanedStopsLeft(dayStops, date, assignableSet, absent);
-  return { openStops: Math.max(0, dayTechOpen - orphaned), staffedCapacity, bookedStops: dayBooked + orphaned, staffedTechDays, sundayOpen };
+  return { openStops: Math.max(0, dayTechOpen - orphaned), staffedCapacity, bookedStops: dayBooked + orphaned, staffedTechDays, sundayOpen: 0 };
 }
 
 /**
  * Pure 14-day per-tech open-stop capacity evaluator for a service line ('pest' | 'lawn').
- * Window is next 14 days starting tomorrow. Sundays count ONLY when sunday_limit > 0 AND tech has explicit work_days
- * containing 0; otherwise empty Sundays are tracked as sunday_open telemetry only.
+ * Window is next 14 days starting tomorrow. Blank work_days means unrestricted (all 7 days, matching
+ * GATE_TECH_WORK_DAYS and owner 2026-12-20); explicit work_days limits staffed days (including Sunday).
+ * Sundays count only when sunday_limit > 0 and the tech works Sunday.
  */
 function evaluateLineCapacity14d(rawInput, line = 'pest') {
   const cardLine = LINES[line];

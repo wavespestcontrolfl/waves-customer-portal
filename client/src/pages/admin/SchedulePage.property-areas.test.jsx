@@ -45,7 +45,7 @@ function panel(type = 'Tree & Shrub Care', fields = [], id = 'visit-1') {
 function mount(type, fields) { return render(panel(type, fields)); }
 async function add(name) {
   await screen.findByRole('button', { name: 'Review areas' });
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: name } });
   fireEvent.click(screen.getByText(name));
 }
 it('derives a granular bed amount and retains a manual quantity after partial coverage changes', async () => {
@@ -67,7 +67,7 @@ it.each([false, true])('attaches an area arriving after product selection and pr
   fetch.mockImplementation((url, ...rest) => url.includes('property-areas')
     ? new Promise(resolve => { release = resolve; }) : original(url, ...rest));
   mount();
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: 'Snapshot 2.5TG' } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Snapshot 2.5TG' } });
   fireEvent.click(screen.getByText('Snapshot 2.5TG'));
   if (manual) fireEvent.change(screen.getByPlaceholderText('Total'), { target: { value: '7' } });
   await act(async () => release(new Response(JSON.stringify(measurements), { status: 200, headers: { 'Content-Type': 'application/json' } })));
@@ -80,7 +80,7 @@ it('a unit edit made before areas load prevents a number being reused under the 
   fetch.mockImplementation((url, ...rest) => url.includes('property-areas')
     ? new Promise(resolve => { release = resolve; }) : original(url, ...rest));
   mount();
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: 'Snapshot 2.5TG' } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Snapshot 2.5TG' } });
   fireEvent.click(screen.getByText('Snapshot 2.5TG'));
   const total = screen.getByPlaceholderText('Total');
   const amountUnit = within(total.parentElement).getAllByRole('combobox')[1];
@@ -119,7 +119,7 @@ it('changing visits removes products awaiting the former property area', async (
   fetch.mockImplementation((url, ...rest) => url.includes('/visit-1/property-areas')
     ? new Promise(resolve => { release = resolve; }) : original(url, ...rest));
   const view = mount();
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: 'Snapshot 2.5TG' } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Snapshot 2.5TG' } });
   fireEvent.click(screen.getByText('Snapshot 2.5TG'));
   expect(screen.getByPlaceholderText('Total')).toBeInTheDocument();
   view.rerender(panel('Tree & Shrub Care', [], 'visit-2'));
@@ -284,7 +284,7 @@ it('a combined lawn + tree & shrub visit records no single shared coverage: bed 
     scheduledDate: '2026-09-27', completionProfile: { findingsType: 'tree_shrub', requiresProducts: false },
     findingsSchema: { type: 'tree_shrub', fields: bedField, nextStepChips: [] } }}
     products={[...products, sequestar]} onClose={() => {}} onSubmit={onSubmit} />);
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: 'Sequestar' } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Sequestar' } });
   fireEvent.click(screen.getByText('Sequestar'));
   // No shared panel, the T&S bed actual stays editable, and the drench never takes the lawn area.
   expect(screen.queryByRole('button', { name: 'Review areas' })).toBeNull();
@@ -378,7 +378,7 @@ it('on a pure lawn visit a bed soil drench never takes the shared lawn area', as
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('property-areas'))).toBe(true));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
   expect(screen.queryByRole('button', { name: 'Review areas' })).not.toBeInTheDocument();
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: 'Sequestar' } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Sequestar' } });
   fireEvent.click(screen.getByText('Sequestar'));
   expect(screen.queryByDisplayValue('4200')).not.toBeInTheDocument();
 });
@@ -420,7 +420,7 @@ it('a 13-0-13 row never borrows the turf area and starts blank, and is required,
   measurements = { enabled: false };
   const alert = vi.fn(); vi.stubGlobal('alert', alert);
   mount();
-  fireEvent.change(await screen.findByPlaceholderText('Search products...'), { target: { value: ORN } });
+  fireEvent.change(await screen.findByLabelText('Search products'), { target: { value: ORN } });
   fireEvent.click(screen.getByText(ORN));
   expect(screen.getByPlaceholderText('Treated sq ft')).toHaveValue(null);
   expect(screen.getByPlaceholderText('Treated sq ft').value).toBe('');
@@ -465,7 +465,7 @@ it('a 13-0-13 added on a lawn visit with a Tree & Shrub companion starts from th
   render(<CompletionPanel service={lawnWithCompanion()} products={products} onClose={() => {}} onSubmit={vi.fn()} />);
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('property-areas'))).toBe(true));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: ORN } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: ORN } });
   fireEvent.click(screen.getByText(ORN));
   const area = screen.getByPlaceholderText('Treated sq ft');
   expect(area).toHaveValue(1200);
@@ -477,7 +477,7 @@ it('with no reviewed bed area on a lawn visit with a companion the 13-0-13 row s
   render(<CompletionPanel service={lawnWithCompanion()} products={products} onClose={() => {}} onSubmit={vi.fn()} />);
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes('property-areas'))).toBe(true));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: ORN } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: ORN } });
   fireEvent.click(screen.getByText(ORN));
   expect(screen.getByPlaceholderText('Treated sq ft').value).toBe('');
   expect(screen.queryByDisplayValue('4200')).not.toBeInTheDocument();

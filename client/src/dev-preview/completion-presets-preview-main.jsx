@@ -66,7 +66,6 @@ function Preview() {
           name="areas"
           value={areas.join(', ')}
           onChange={(value) => setAreas(String(value || '').split(',').map((item) => item.trim()).filter(Boolean))}
-          inputStyle={{ width: '100%', boxSizing: 'border-box' }}
         />
 
         {preset.findingGroups.map((group) => (
@@ -78,7 +77,6 @@ function Preview() {
               name={group.key}
               value={group.options.find((option) => findings.includes(option.value))?.value || ''}
               onChange={(value) => setFindings((current) => replaceFindingGroupSelection(current, group, value))}
-              inputStyle={{ width: '100%', boxSizing: 'border-box' }}
             />
           </React.Fragment>
         ))}

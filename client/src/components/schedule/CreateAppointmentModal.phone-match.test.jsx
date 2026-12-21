@@ -179,7 +179,7 @@ describe('New customer phone match', () => {
     mount();
     await fillCaller();
     await addService();
-    const discountBox = await screen.findByPlaceholderText(/^Search discounts/);
+    const discountBox = await screen.findByLabelText(/^Search discounts/);
     fireEvent.focus(discountBox);
     fireEvent.click(await screen.findByRole('button', { name: /Neighbor credit/ }));
     expect(await screen.findByLabelText('Remove discount')).toBeTruthy();

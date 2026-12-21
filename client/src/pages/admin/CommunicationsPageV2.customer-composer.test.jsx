@@ -114,7 +114,7 @@ it("keeps the profile recipient and thread line, sends once, and clears only on 
   let accept;
   responses["/admin/communications/sms"] = () => new Promise((resolve) => { accept = resolve; });
   const { field, onSent } = setup();
-  expect(screen.queryByPlaceholderText("Search by name or enter phone number…")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Search by name or enter phone number")).not.toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Send from" })).toHaveValue(line);
   expect(screen.getByRole("combobox", { name: "Send from" })).toBeDisabled();
   fireEvent.change(field, { target: { value: "Hello" } });

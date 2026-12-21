@@ -19,15 +19,37 @@ const EQUIPMENT_OWNER_ONLY_FIELDS = [
   'salvage_value',
   'tax_equipment_id',
   'avg_maintenance_cost',
+  // The asset note is the owner's purchase log: most rows say what was paid.
+  'notes',
 ];
 
-// receipt_url is the vendor receipt image: it shows the prices.
+// `specs` holds build facts next to purchase facts (price paid, vendor, order
+// number, price link). A technician gets the build facts named here; a key
+// this list does not know is withheld.
+const TECH_SPEC_KEYS = new Set([
+  'battery_v', 'capacity_cuft', 'capacity_lb', 'chemical_mix_allowed', 'compatible_root_feeder',
+  'connection_size_in', 'connection_type', 'engine', 'fits', 'gauge', 'gun_wand', 'handle_type',
+  'hopper_capacity_lb', 'hose', 'hose_length_ft', 'inlet', 'kit', 'length_ft', 'material', 'max_psi',
+  'mfr_part', 'nozzles', 'part_number', 'power_cable', 'pressure_rating_psi', 'pump', 'regulator',
+  'swing_deg', 'tank', 'tank_capacity_gal', 'tip', 'tips', 'valve', 'variable_pressure',
+  'wand_length_in', 'water_only', 'water_rating', 'weight_lb', 'wireless_switch',
+]);
+const DOLLAR_AMOUNT = /\$\s*\d/;
+// A dollar amount or a link is a purchase fact under any key.
+const PURCHASE_TEXT = /\$\s*\d|\bUSD\b|https?:\/\/|\bwww\./i;
+// Text a person typed on an equipment, record, schedule, downtime, alert,
+// spray rig or calibration row.
+const FREE_TEXT_FIELDS = ['description', 'follow_up_notes', 'operational_notes', 'warranty_details', 'notes', 'verification_notes'];
+
+// receipt_url is the vendor receipt image: it shows the prices. parts_used is
+// free-form JSON that no screen reads: it can carry what each part cost.
 const MAINTENANCE_RECORD_OWNER_ONLY_FIELDS = [
   'parts_cost',
   'labor_cost',
   'vendor_cost',
   'total_cost',
   'receipt_url',
+  'parts_used',
 ];
 
 const SCHEDULE_OWNER_ONLY_FIELDS = ['estimated_cost'];
@@ -51,11 +73,51 @@ function omit(row, keys) {
   return out;
 }
 
-const stripEquipmentRow = (row) => omit(row, EQUIPMENT_OWNER_ONLY_FIELDS);
-const stripMaintenanceRecord = (row) => omit(row, MAINTENANCE_RECORD_OWNER_ONLY_FIELDS);
-const stripSchedule = (row) => omit(row, SCHEDULE_OWNER_ONLY_FIELDS);
-const stripDowntime = (row) => omit(row, DOWNTIME_OWNER_ONLY_FIELDS);
+// One row for a technician: without the owner-only keys, and without any
+// free-text field that shows a dollar amount.
+function techRow(row, ownerOnlyKeys = []) {
+  const out = omit(row, ownerOnlyKeys);
+  if (!out || typeof out !== 'object') return out;
+  for (const key of FREE_TEXT_FIELDS) {
+    if (typeof out[key] === 'string' && DOLLAR_AMOUNT.test(out[key])) out[key] = null;
+  }
+  return out;
+}
+
+const isPlainValue = (value) => ['string', 'number', 'boolean'].includes(typeof value);
+// A build fact is a plain value or a list of them. A nested object can carry
+// any key, so it is withheld.
+const isBuildFact = (value) => (Array.isArray(value) ? value.every(isPlainValue) : isPlainValue(value))
+  && !PURCHASE_TEXT.test(JSON.stringify(value));
+
+// The build facts of a specs value (an object, or the JSON text of one), or null.
+function techSpecs(specs) {
+  let parsed = specs;
+  if (typeof specs === 'string') {
+    try { parsed = JSON.parse(specs); } catch { return null; }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const kept = Object.entries(parsed).filter(([key, value]) => TECH_SPEC_KEYS.has(key) && isBuildFact(value));
+  return kept.length ? Object.fromEntries(kept) : null;
+}
+
+function stripEquipmentRow(row) {
+  const out = techRow(row, EQUIPMENT_OWNER_ONLY_FIELDS);
+  if (out && typeof out === 'object' && out.specs != null) out.specs = techSpecs(out.specs);
+  return out;
+}
+const stripMaintenanceRecord = (row) => techRow(row, MAINTENANCE_RECORD_OWNER_ONLY_FIELDS);
+const stripSchedule = (row) => techRow(row, SCHEDULE_OWNER_ONLY_FIELDS);
+const stripDowntime = (row) => techRow(row, DOWNTIME_OWNER_ONLY_FIELDS);
 const stripFleetOverview = (row) => omit(row, FLEET_OVERVIEW_OWNER_ONLY_FIELDS);
+
+// A schedule alert ends with the schedule's estimated cost ("Est. cost: $45.00.",
+// equipment-maintenance.js generateMaintenanceAlert). A technician gets the text
+// without that sentence.
+function stripAlert(row) {
+  if (!row || typeof row.description !== 'string') return row;
+  return techRow({ ...row, description: row.description.replace(/\s*Est\. cost: \$[\d.,]+/g, '').trim() });
+}
 
 function mapRows(rows, strip) {
   return Array.isArray(rows) ? rows.map(strip) : rows;
@@ -92,6 +154,8 @@ module.exports = {
   stripSchedule,
   stripDowntime,
   stripFleetOverview,
+  stripAlert,
+  stripPricedText: (row) => techRow(row),
   stripMixCosts,
   mapRows,
 };

@@ -14,6 +14,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useSearchParams } from "react-router-dom";
 import { UserPlus, Phone, MessageSquare, Mail } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import MobileListFilters from "../../components/admin/MobileListFilters";
+import useIsMobile from "../../hooks/useIsMobile";
 import OfferDialog from "../../components/admin/recruiting/OfferDialog";
 import OfferSection from "../../components/admin/recruiting/OfferSection";
 import PrehireVettingSection from "../../components/admin/recruiting/PrehireVettingSection";
@@ -1250,6 +1252,7 @@ function ApplicationDetailContent({
 
 function RecruitingFilterBar({
   searchInput,
+  searchQuery,
   onSearchInputChange,
   onSubmitSearch,
   roleFilter,
@@ -1258,25 +1261,58 @@ function RecruitingFilterBar({
   onClear,
   detailLoading,
 }) {
+  const isMobile = useIsMobile();
+  const roleSelect = (
+    <select
+      aria-label="Filter by role"
+      value={roleFilter}
+      onChange={(e) => onRoleFilterChange(e.target.value)}
+      className={cn(
+        "min-h-11 md:min-h-9 rounded-md border border-hairline bg-white px-3 text-16 text-zinc-800 u-focus-ring",
+        isMobile && "w-full",
+      )}
+    >
+      <option value="">All roles</option>
+      {Object.entries(ROLE_LABELS).map(([key, label]) => (
+        <option key={key} value={key}>{label}</option>
+      ))}
+    </select>
+  );
+  if (isMobile) {
+    const pendingSearch = searchInput.trim() !== String(searchQuery || "").trim();
+    return (
+      <form className="mb-4 space-y-2" onSubmit={onSubmitSearch}>
+        <MobileListFilters
+          search={searchInput}
+          onSearchChange={onSearchInputChange}
+          searchLabel="Search applicants"
+          activeFilterCount={roleFilter ? 1 : 0}
+          onClearFilters={() => onRoleFilterChange("")}
+        >
+          <Field label="Role">{roleSelect}</Field>
+        </MobileListFilters>
+        {(pendingSearch || detailLoading) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {pendingSearch && <Button type="submit" size="sm">Search</Button>}
+            {detailLoading && (
+              <span className="text-14 text-zinc-500 ml-auto" role="status">
+                Loading applicant…
+              </span>
+            )}
+          </div>
+        )}
+      </form>
+    );
+  }
   return (
     <form className="flex flex-wrap items-center gap-2 mb-4" onSubmit={onSubmitSearch}>
       <SearchInput
         aria-label="Search applicants"
         value={searchInput}
-        onChange={onSearchInputChange}
+        onChange={(e) => onSearchInputChange(e.target.value)}
         className="w-full sm:w-64"
       />
-      <select
-        aria-label="Filter by role"
-        value={roleFilter}
-        onChange={(e) => onRoleFilterChange(e.target.value)}
-        className="min-h-11 md:min-h-9 rounded-md border border-hairline bg-white px-3 text-14 text-zinc-800 u-focus-ring"
-      >
-        <option value="">All roles</option>
-        {Object.entries(ROLE_LABELS).map(([key, label]) => (
-          <option key={key} value={key}>{label}</option>
-        ))}
-      </select>
+      {roleSelect}
       <Button type="submit" size="sm">
         Search
       </Button>
@@ -1619,9 +1655,8 @@ export default function RecruitingPage() {
       </Tabs>
 
       <RecruitingFilterBar
-        searchInput={searchInput}
-        onSearchInputChange={(e) => {
-          const v = e.target.value;
+        searchInput={searchInput} searchQuery={searchQuery}
+        onSearchInputChange={(v) => {
           setSearchInput(v);
           if (!v.trim() && searchQuery) setSearchQuery("");
         }}

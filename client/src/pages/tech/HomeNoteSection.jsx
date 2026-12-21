@@ -13,7 +13,7 @@ import { DEAD_ASSIGNMENT_STATUSES } from './routeStops';
 import useSpeechDictation from '../../hooks/useSpeechDictation';
 import { setDictationPending } from '../../hooks/dictationPending';
 import { formatElapsed } from '../../hooks/useMicMeter';
-import { LiveWordsBubble } from '../../components/tech/DictationButton';
+import { LiveWordsBubble, MicGlyph } from '../../components/tech/DictationButton';
 
 const MAX = 1000;
 const PLACEHOLDER = 'Gate quirks, dogs, picky spots, personal details for the next tech…';
@@ -28,7 +28,6 @@ const C = {
   muted: 'var(--tfx-muted, #57534e)',
   onAccent: 'var(--tfx-on-accent, #ffffff)',
 };
-const MIC_PALETTE = { accent: C.accent, muted: C.muted, red: C.red, card: C.card };
 const labelStyle = { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: C.text, margin: '16px 0 6px' };
 const framedBoxStyle = { border: `1px solid ${C.border}`, borderRadius: 2, padding: '10px 12px', margin: '0 0 14px', background: C.bg };
 const lineStyle = { fontSize: 14, color: C.muted, margin: '3px 0 0' };
@@ -44,16 +43,6 @@ export function appendHomeNoteText(current, spoken) {
   if (!base.trim()) return chunk;
   const sep = /\s$/.test(base) ? '' : ' ';
   return `${base}${sep}${chunk}`;
-}
-
-function MicGlyph() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="9" y="2" width="6" height="12" rx="3" />
-      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-      <line x1="12" y1="19" x2="12" y2="22" />
-    </svg>
-  );
 }
 
 function useEscapeCancelRecording(active, abandon) {
@@ -179,13 +168,13 @@ function NoteEditor({ draft, setDraft, state, onSave, onCancel, dictation, onTog
             aria-busy={micBusy || undefined}
             style={dictation.listening ? recordingBtn : primaryBtn}
           >
-            <MicGlyph />
+            <MicGlyph size={16} />
             <span>{micLabel}</span>
           </button>
         )}
         <button type="button" onClick={onCancel} disabled={state.busy} style={quietBtn}>Cancel</button>
         {canCancelRecording && <InlineRecordingStatus elapsedSeconds={dictation.elapsedSeconds} onCancel={dictation.abandon} />}
-        {dictation.liveText && <LiveWordsBubble text={dictation.liveText} migrated={false} palette={MIC_PALETTE} />}
+        {dictation.liveText && <LiveWordsBubble text={dictation.liveText} />}
         <span style={{ ...lineStyle, margin: 0, marginLeft: 'auto', color: over ? C.red : C.muted }}>{draft.length}/{MAX}</span>
       </div>
       {over && <p role="status" style={{ ...lineStyle, color: C.red }}>Shorten the note to {MAX} characters to save it.</p>}
@@ -218,7 +207,7 @@ function NoteReadView({ note, onEdit, onSpeak, canSpeak, speakDisabled }) {
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
         {canSpeak && (
           <button type="button" onClick={onSpeak} disabled={speakDisabled} style={{ ...primaryBtn, opacity: speakDisabled ? 0.6 : 1 }}>
-            <MicGlyph />
+            <MicGlyph size={16} />
             <span>{speakDisabled ? 'Transcribing…' : 'Speak note'}</span>
           </button>
         )}

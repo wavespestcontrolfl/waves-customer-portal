@@ -1,15 +1,12 @@
+// admin-ui-standard: v1
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { formatETDate, formatETDateTime } from "../../lib/timezone";
 import {
-  Activity,
-  BarChart3,
-  LayoutDashboard,
   Link,
   Search,
-  Sparkles,
-  TrendingUp,
   UploadCloud,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -149,7 +146,6 @@ const WORKSPACES = [
   {
     key: "command",
     label: "Command",
-    Icon: LayoutDashboard,
     sections: [
       {
         key: "dashboard",
@@ -164,7 +160,6 @@ const WORKSPACES = [
   {
     key: "strategy",
     label: "Strategy",
-    Icon: Sparkles,
     sections: [
       {
         key: "actions",
@@ -183,7 +178,6 @@ const WORKSPACES = [
   {
     key: "performance",
     label: "Rankings",
-    Icon: TrendingUp,
     sections: [
       {
         key: "rankings",
@@ -206,7 +200,6 @@ const WORKSPACES = [
   {
     key: "authority",
     label: "Authority",
-    Icon: Link,
     sections: [
       {
         key: "backlinks",
@@ -221,7 +214,6 @@ const WORKSPACES = [
   {
     key: "technical",
     label: "Technical",
-    Icon: Activity,
     sections: [
       {
         key: "url-intel",
@@ -240,7 +232,6 @@ const WORKSPACES = [
   {
     key: "measurement",
     label: "Measurement",
-    Icon: BarChart3,
     sections: [
       {
         key: "analytics",
@@ -4361,6 +4352,7 @@ const compact = (n) =>
       ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`
       : String(n);
 function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
+  const { ask, dialog } = useAdminDialogs();
   const [data, setData] = useState(null);
   const [drafting, setDrafting] = useState(null);
   const [placementUrls, setPlacementUrls] = useState({});
@@ -4461,14 +4453,12 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
     placementUrls[card.submission_ambiguity.id] ??
     submissionUrlFromServer(card);
   const recordSubmissionVerdict = async (card, verdict) => {
-    if (
-      !window.confirm(
-        verdict === "placed"
-          ? "Confirm this submission reached the publisher at the URL entered below."
-          : "Confirm you reviewed the evidence and no submission reached the publisher. This releases the automatic retry hold.",
-      )
-    )
-      return;
+    if (!(await ask(
+      verdict === "placed"
+        ? "Confirm this submission reached the publisher at the URL entered below."
+        : "Confirm you reviewed the evidence and no submission reached the publisher. This releases the automatic retry hold.",
+      { confirmLabel: verdict === "placed" ? "Confirm placement" : "Release hold" },
+    ))) return;
     beginAction(card.domain.id);
     setActionError(null);
     try {
@@ -4636,6 +4626,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
   const cards = data?.cards || [];
   return (
     <UiCard className="p-6 [margin-bottom:20px]">
+      {dialog}
       <div className="flex items-center justify-between flex-wrap [gap:8px] [margin-bottom:6px]">
         <div className="text-ui-body font-medium text-zinc-900">
           Owner queue
@@ -9538,7 +9529,7 @@ export default function SEOPage() {
       className="seo-page mx-auto w-full max-w-[1400px] [&_a[href]]:inline-flex [&_a[href]]:min-h-11 [&_a[href]]:items-center"
     >
       <MobileActionScope>
-      <AdminCommandHeader hideSectionPicker
+      <AdminCommandHeader
         title="SEO"
         icon={Search}
         sections={SEO_WORKSPACES}

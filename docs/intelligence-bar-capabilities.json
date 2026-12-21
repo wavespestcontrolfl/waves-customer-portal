@@ -13,6 +13,9 @@
   "upstreamBaselineCommit": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
+    {"id":"a5d67970bb6922a2e393a8f1","module":"AdsRouteFillTab.jsx","ui":{"file":"client/src/components/admin/AdsRouteFillTab.jsx","line":252,"handler":"AdsRouteFillTab"},"operation":{"method":"GET","endpoint":"/admin/ads/route-fill","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"IhWCZqkpeAcEOZDWNGg6EbHBc-iJavoL5dzAiyfblbA","tools":[],"evidence":["client/src/components/admin/AdsRouteFillTab.test.jsx","server/tests/admin-ads-route-fill-status.test.js"],"exception":{"review":"Read-only Ad Route Fill tab (owner 2026-12-20 build): source review, server Jest (#10004) + client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Read-only GET /admin/ads/route-fill status snapshot (requireAdmin); zero mutations, zero Google/Meta writes, and no Intelligence Bar chat parity claim."}},
+    {"id":"03db26d59bec7a43b378a402","module":"AdsFunnelAttributionCard.jsx","ui":{"file":"client/src/components/admin/AdsFunnelAttributionCard.jsx","line":108,"handler":"AdsFunnelAttributionCard"},"operation":{"method":"GET","endpoint":"/admin/ads/funnel","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"BWZUEPRf42Nz1iINhxHjzjuH5NB_BLq712SXs3VcVY0","tools":[],"evidence":["client/src/components/admin/AdsFunnelAttributionCard.test.jsx"],"exception":{"review":"PPC Dashboard Waves Admin V2 redesign (owner 2026-12-20 build): source review, client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Reuses existing read-only GET /admin/ads/funnel and /admin/ads/revenue-attribution endpoints moved into the collapsed Funnel & sources card; zero mutations and no new Intelligence Bar action."}},
+    {"id":"97240b797e6181b09b609b8a","module":"AdsFunnelAttributionCard.jsx","ui":{"file":"client/src/components/admin/AdsFunnelAttributionCard.jsx","line":111,"handler":"AdsFunnelAttributionCard"},"operation":{"method":"GET","endpoint":"/admin/ads/revenue-attribution","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"RjTc1qFNtmvJhRwGiS5hmaIIbWOc9jOwODB7wsdogj8","tools":[],"evidence":["client/src/components/admin/AdsFunnelAttributionCard.test.jsx"],"exception":{"review":"PPC Dashboard Waves Admin V2 redesign (owner 2026-12-20 build): source review, client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Reuses existing read-only GET /admin/ads/funnel and /admin/ads/revenue-attribution endpoints moved into the collapsed Funnel & sources card; zero mutations and no new Intelligence Bar action."}},
     {"id":"172edae55e60253dbf63806d","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":169,"handler":"useAlertsOverview"},"operation":{"method":"GET","endpoint":"/admin/dashboard/alerts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"dYsDo9pPyRYvtNKG14Stvb31mq4Vgw5D62CbK6OeAr0","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
     {"id":"291af4647d4bcf1177dc507c","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":171,"handler":"useAlertsOverview"},"operation":{"method":"GET","endpoint":"/admin/dashboard/today-completion","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WcX15RRicIRfKD_6YgDhFrIOQ7rTSIyhx5Y_xuD4rLQ","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
     {"id":"2dae32e41c0b090c622a54d0","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":251,"handler":"AdminAlertsPage"},"operation":{"method":"GET","endpoint":"/admin/alerts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"RngWN_U8UEMqzBhSSFYOxnM5WdyslzoLN_XxeS6uGjQ","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
@@ -754,22 +757,6 @@
       "status": "unmapped"
     },
     {
-      "id": "0466e73b6a22c7e342425cac",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 428,
-        "handler": "updateProtocolProduct"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/products/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "LosxYHB1pWijO143vg3USt4bNmu5WGMnk16ofMwd-hE",
-      "status": "unmapped"
-    },
-    {
       "id": "046faa7302a5a31c4c38e601",
       "module": "DuplicateCustomersPage.jsx",
       "ui": {
@@ -971,22 +958,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "cqm_5i-IzskYPnqiwQDhAimRDyQnDl3Odq89a_1zKi0",
-      "status": "unmapped"
-    },
-    {
-      "id": "056bfe0ed024dbbbc5812c3d",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 60,
-        "handler": "adminPost"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "LYLVWHBSvz9nb5wz3SNjRCDGTWIfrxcG53RYDOql1Aw",
       "status": "unmapped"
     },
     {
@@ -2137,22 +2108,6 @@
       "status": "unmapped"
     },
     {
-      "id": "0c4507fd92deb2e11f009b92",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 529,
-        "handler": "bulkAssignReadyAppointments"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/bulk-assign",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "W5zrfou7hctSwQxlOyqPFDjKjP6nDghytAdfbU8BQpQ",
-      "status": "unmapped"
-    },
-    {
       "id": "0c6ebe108d84a3d373b98529",
       "module": "LeadsTabs.jsx",
       "ui": {
@@ -2328,12 +2283,12 @@
       }
     },
     {
-      "id": "0cee3eb65a032f29ec9fb368",
+      "id": "486cb9a0ff611ae8d69a53ac",
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 2913,
-        "handler": "submitAppt"
+        "line": 1830,
+        "handler": "saveAppointment"
       },
       "operation": {
         "method": "POST",
@@ -2341,11 +2296,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "hW8q8TmrJlqEjmGIKY2qA0LKZVbYZhb2Mk9CBPZZriM",
+      "reviewedFingerprint": "zpnJa6QMeXUYRjf5xN5ybUPk1RLhn3Sl6PR2FUjTtwA",
       "exception": {
-        "review": "#5477: Add Appt now also sends seen_status + seen_updated_at, so schedule-appointment refuses (409, before any visit insert) a lead the customer's /book booking closed as handled after the form opened. Covered by server/tests/lead-statuses-handled.test.js. 2026-12-19, Quotes lane: the request is built from the lead as it was when the popup opened, so a booking someone else made meanwhile is refused and never sent as a repeat visit. Covered by client/src/pages/admin/LeadsTabs.saves.test.jsx.",
+        "review": "#5477: Add Appt now also sends seen_status + seen_updated_at, so schedule-appointment refuses (409, before any visit insert) a lead the customer's /book booking closed as handled after the form opened. Covered by server/tests/lead-statuses-handled.test.js. 2026-12-19, Quotes lane: the request is built from the lead as it was when the popup opened, so a booking someone else made meanwhile is refused and never sent as a repeat visit. Covered by client/src/pages/admin/LeadsTabs.saves.test.jsx. 2026-12-20: the same request, sent by saveAppointment; the questions about an existing customer moved to bookLeadAppointment in client/src/lib/leadAppointmentDraft.js and are covered by its test.",
         "reason": "Booking an appointment from a lead is a staff form with slot, tech and service inputs; the only change here is the stale-view guard fields, no new capability."
-      }
+      },
+      "evidence": [
+        "client/src/lib/leadAppointmentDraft.test.js"
+      ]
     },
     {
       "id": "0d044e36c152d5554e617dd4",
@@ -2993,22 +2951,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "BkptZuDbgQ8qWMUu4kOqva89pgXkQtJIW0QcPA8slcA",
-      "status": "unmapped"
-    },
-    {
-      "id": "112737a3b7736887cb83b5db",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 460,
-        "handler": "saveRequiredTasks"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/windows/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "TZbQU1Xn-pZ8obexpuYzr_Y3PblOwk4hod-lJyNzUTw",
       "status": "unmapped"
     },
     {
@@ -7831,22 +7773,6 @@
       }
     },
     {
-      "id": "2c4fe673baf79cf45c31276f",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 623,
-        "handler": "createRestockRequest"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/:param/restock-requests",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "P0ktGHLx4gThbsQM08Fy5DLGfQiVzhFuh2maZdOkyvg",
-      "status": "unmapped"
-    },
-    {
       "id": "2c9f5bafa4d00c9d7d91593f",
       "module": "shared admin",
       "ui": {
@@ -8231,22 +8157,6 @@
       },
       "baselineFingerprint": "5QfsvHKF8WsQR23daASxZNA-j62SQf9PRIrjFdJuV-o",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
-      "status": "unmapped"
-    },
-    {
-      "id": "2f3b1e6927275cef6ae8b67b",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 419,
-        "handler": "searchCatalogProducts"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/inventory",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "BNg-O_yOjg8v1cKUsxlBkucsAPZysfyTbVK_86Ks7Ms",
       "status": "unmapped"
     },
     {"id":"2f5ce0ea6bbbb79da4906df9","module":"shared admin","ui":{"file":"client/src/components/schedule/CreateAppointmentModal.jsx","line":3719,"handler":"CreateAppointmentModal"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TBPb6H5Zy_br8cI8SHbqi68SvRi9nEzB-YdzWQtWwjg","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
@@ -10452,22 +10362,6 @@
       "reviewedFingerprint": "P1FVUdzYEYb9RXwRY5GxQOAgo5hJx2Guw2XX_uMXqYs"
     },
     {
-      "id": "3d5fd33a78b428d62c0b1115",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 324,
-        "handler": "LawnProtocolCommandCenterPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/service-library",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "iyJIL8YGt88-699PFTslTjQnVdeEoJfEFtaWrGUPCHA",
-      "status": "unmapped"
-    },
-    {
       "id": "3d851ebabc4f7ba3d770633b",
       "module": "CashForecastTab.jsx",
       "ui": {
@@ -11770,7 +11664,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/dashboard/AiChartsPanel.jsx",
-        "line": 309,
+        "line": 341,
         "handler": "onUnpin"
       },
       "operation": {
@@ -11779,7 +11673,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "KgePQxrmGeS2Ir4XEvqfXKR3Thgfym2VBiU-RdKcFWc",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "64_hzoJwEoKpJaHGzTOFYFyGMVTr8gLihxup-TlXqZk",
+      "exception": {
+        "review": "2026-12-20, Dashboard AI charts card: it calls the shared adminFetch instead of its own copy; same method, path and body.",
+        "reason": "Owner-only chart builder of the Dashboard page. The change is the request helper and its messages, so no Intelligence Bar tool or domain capability is added."
+      }
     },
     {
       "id": "462eaf5b1f424bea6bc5d69f",
@@ -12463,7 +12362,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1516,
+        "line": 1098,
         "handler": "ServiceLibraryPage"
       },
       "operation": {
@@ -12472,7 +12371,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "YRblbvLpJIzW7D0Qe4uk9Zuq_GlizcHY8BEAclsSaLQ",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "L9H55cKyFzhpRLEB7eW67OzQk0PHg7588VfoSow8RpA",
+      "exception": {
+        "review": "audit/services-tabs-1219 (services audit PR 2, five direct tabs); ServiceLibraryPage.test.jsx (reports that screen as viewed); useRenderedTabBeacon.js",
+        "reason": "Existing rendered-tab navigation/usage beacon, not an API capability. The page now reports each of its five direct tabs by its fixed key (catalog, mixing, mix-safety, truck-cards, discounts); before, it skipped the retired Treatments tab, whose own screen reported its sub-tabs. No record id is reported. This changes no business request, auth, approval or Intelligence Bar parity."
+      }
     },
     {
       "id": "4a5fd85cbab93883bc651dc0",
@@ -12614,22 +12518,6 @@
         "review": "Estimates pipeline audit PR #8714: GET /admin/customers/:id/estimates-summary now passes AbortController signal so stale customer loads cancel cleanly.",
         "reason": "Same read-only estimates summary load inside CustomerEstimatesPanel; already reviewed in admin-read-reviewed.json with no new IB write capability."
       }
-    },
-    {
-      "id": "4b30e51883a993f24cb35104",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 552,
-        "handler": "assignReadinessAppointment"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/:param/assign",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "83MLQtnLGSkJ1aGndg9fJg3NrjUmWDYjGQbynPGt_hY",
-      "status": "unmapped"
     },
     {
       "id": "4b4b387072a5b7975ac35ef0",
@@ -13573,12 +13461,12 @@
       }
     },
     {
-      "id": "50b297b2ca16dbbfaccb1ba7",
+      "id": "cb113c5e23cb0c577171034a",
       "module": "AgentActivityTab.jsx",
       "ui": {
         "file": "client/src/pages/admin/AgentActivityTab.jsx",
-        "line": 256,
-        "handler": "AgentActivityTab"
+        "line": 244,
+        "handler": "useActivityFeed"
       },
       "operation": {
         "method": "GET",
@@ -13588,9 +13476,12 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "xUl3gQW9E9bMZrOsXgS7mSst6cRLcBddexzDKOwAlZ4",
       "exception": {
-        "review": "PR #5236 admin alerts brevity: the activity feed read gains an optional focus query so the bell deep link can load its one digest row even when read and outside the window. Server path covered by agent-activity tests; Codex round 4 clean on 9f71257f91.",
+        "review": "PR #5236 admin alerts brevity: the activity feed read gains an optional focus query so the bell deep link can load its one digest row even when read and outside the window. Server path covered by agent-activity tests; Codex round 4 clean on 9f71257f91. PR #10000 Runs phone-first restyle: the same call moved into the useActivityFeed hook with the same endpoint, method and body; source review and AgentActivityTab Vitest tests.",
         "reason": "Existing admin-only GET /admin/agents/activity read; the optional focus parameter only adds one already-visible ops-digest row to the response. Read-only, no mutation or customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
+      },
+      "evidence": [
+        "client/src/pages/admin/AgentActivityTab.test.jsx"
+      ]
     },
     {
       "id": "50c3899512ba81f7c9c5c2c5",
@@ -14301,22 +14192,6 @@
         "review": "GATE_IN_PERSON_CARD (dark, admin only, owner 2026-11-02): the Booked sheet \"Text the link\" button posts the existing office card-request text route, the same action as the Cards on file panel. Covered by InPersonCardSheet.test.jsx.",
         "reason": "The existing authenticated admin POST that sends the one secure card link text when staff tap the button, under the same funnel rules (one text ever, payer exemption, saved-card auto-secure). No new text path, no charge. Intelligence Bar parity remains unsupported and unverified."
       }
-    },
-    {
-      "id": "54b58b5bfbde5ed1f7fb93c1",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 512,
-        "handler": "publishDraft"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/drafts/:param/publish",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "sJhz3rwqS7ryaO6EFl3-ETll2h501xAZu1E7bAJg3qY",
-      "status": "unmapped"
     },
     {
       "id": "54c46cd5d34c2f7f3fb2d082",
@@ -15330,22 +15205,6 @@
       }
     },
     {
-      "id": "595c616f6c1b0131b5fe2f44",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 698,
-        "handler": "saveGate"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/gates/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "n1USvtU23jeJ9QBxkrAXi5_hjaBCAglJVMumvwkNHNE",
-      "status": "unmapped"
-    },
-    {
       "id": "597c0d318d2e7a8849522cca",
       "module": "DashboardPageV2.jsx",
       "ui": {
@@ -16224,12 +16083,12 @@
       "status": "unmapped"
     },
     {
-      "id": "5ecf49ece2f84a81add019e1",
+      "id": "c53cab55818a69bfeb4b1928",
       "module": "LeadFollowUpPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 60,
-        "handler": "approveWinbackBatch"
+        "line": 163,
+        "handler": "sendWinback"
       },
       "operation": {
         "method": "POST",
@@ -16237,15 +16096,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "W0TZm9RSEb-w1YtfmnY5xe-rHkx59JkIiS8yjmUoaj4",
+      "reviewedFingerprint": "Dwxf369RQeuXuaQBHTBG76Mukf07-3Wz38Ib3caU62g",
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up Approve-First 90-day Win-Back send (owner 2026-11-29 /grill-me Decisions 10-12, 100% dark behind GATE_NEW_LEAD_FOLLOWUP_WINBACK): admin-only POST /api/admin/leads/followup-queue/winback/approve protected by router-level adminAuthenticate + requireAdmin; hard-blocks 409 while dark, requires explicit checkbox selection + inline confirmation. 2026-12-20, Quotes lane: path, method and body are unchanged; the inline confirmation is now the shared confirm popup, which names the number of emails.",
+        "reason": "Owner approve-first bulk win-back customer email send stays explicitly on the Follow-Up review panel; never exposed as an Intelligence Bar action."
+      },
       "evidence": [
         "server/tests/lead-followup-queue.test.js",
         "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up Approve-First 90-day Win-Back send (owner 2026-11-29 /grill-me Decisions 10-12, 100% dark behind GATE_NEW_LEAD_FOLLOWUP_WINBACK): admin-only POST /api/admin/leads/followup-queue/winback/approve protected by router-level adminAuthenticate + requireAdmin; hard-blocks 409 while dark, requires explicit checkbox selection + inline confirmation.",
-        "reason": "Owner approve-first bulk win-back customer email send stays explicitly on the Follow-Up review panel; never exposed as an Intelligence Bar action."
-      }
+      ]
     },
     {
       "id": "5ee7e35132ac461dd0a0a254",
@@ -18125,22 +17984,6 @@
       }
     },
     {
-      "id": "69e83734c612834641136403",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 1215,
-        "handler": "LawnProtocolCommandCenterPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "vx1xkV3nqqNXnEmHPZ819i-iXOb8luWwHPB8claIwS0",
-      "status": "unmapped"
-    },
-    {
       "id": "6a09fbf13e21b1b439d2aa6c",
       "module": "CommunicationsPageV2.jsx",
       "ui": {
@@ -18628,6 +18471,102 @@
       "exception": {
         "review": "Relocated unchanged from client/src/pages/admin/CustomersPage.jsx to client/src/components/admin/CustomerIntelligenceTab.jsx during V1 admin UI cleanup (2026-11-28); request method, endpoint, and payload are byte-identical. Covered by client/src/pages/admin/CustomersPage.retention-actions.test.jsx.",
         "reason": "Previously unmapped CustomersPage.jsx AI Advisor call site extracted into its dedicated component module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "2b2c6f64c4ebfa3447d21060",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/NoTreatmentOption.jsx",
+        "line": 62,
+        "handler": "reviewLinkFor"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/communications/customer-link",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "o388gamb9jwQv7BX7kv-aFAZZ6dxPg_2vUJ2Sl8_dho",
+      "evidence": [
+        "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx",
+        "server/tests/invoice-issued-closeout-completion-postgres.test.js"
+      ],
+      "exception": {
+        "review": "No treatment needed on the phone visit details sheet (owner decision 2026-12-20): the tech writes the customer's text and confirms. With Add review link ticked (admin logins only), NoTreatmentOption asks the composer's existing customer-link route for this customer's review_request link before anything else happens; a refusal closes nothing and texts nothing. Tests: MobileAppointmentDetailSheet.test.jsx (request body, refused link, technician login has no box).",
+        "reason": "The same request the Communications composer's Quick Links makes, with the same review-ask limits judged by the server. No Intelligence Bar capability is claimed; parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "949fff4214ba0921cdb80e2b",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/NoTreatmentOption.jsx",
+        "line": 83,
+        "handler": "textCustomer"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/communications/sms",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "BapFBgckCwDdCBw7pqKdrmnbyjmMteB3wXZa1dXn0-8",
+      "evidence": [
+        "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx",
+        "server/tests/invoice-issued-closeout-completion-postgres.test.js"
+      ],
+      "exception": {
+        "review": "No treatment needed on the phone visit details sheet (owner decision 2026-12-20): the tech writes the customer's text and confirms. After the visit has closed, NoTreatmentOption sends the tech's words (and the review line, when asked for) through the staff composer's existing send. A definite refusal keeps a retry with the same words; an uncertain or unanswered send is never offered again. Tests: MobileAppointmentDetailSheet.test.jsx (exact body, review line and reviewRequestId, refused, uncertain and unanswered sends).",
+        "reason": "A staff-written customer text sent on a person's tap, through the route that already owns consent, opt-out and review-link checks. No Intelligence Bar capability is claimed; parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "df01417b204c9c21187a56b0",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/NoTreatmentOption.jsx",
+        "line": 52,
+        "handler": "post"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "eFgfuKGnQdgRoLTLTwi50h5MF9N5TFTO4ujD1L0eLm0",
+      "evidence": [
+        "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx",
+        "server/tests/invoice-issued-closeout-completion-postgres.test.js"
+      ],
+      "exception": {
+        "review": "No treatment needed on the phone visit details sheet (owner decision 2026-12-20): the tech writes the customer's text and confirms. `post` is the component's one request helper: it sends the three literal requests recorded in rows 2b2c6f64c4ebfa3447d21060, fadcee46e00b2d36a436a101 and 949fff4214ba0921cdb80e2b and turns a refusal into an error that says whether anything was sent. It has no endpoint of its own.",
+        "reason": "A wrapper, not an action: every path it is called with is a literal recorded in its own row. No Intelligence Bar capability is claimed; parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "fadcee46e00b2d36a436a101",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/NoTreatmentOption.jsx",
+        "line": 70,
+        "handler": "closeVisit"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/dispatch/:param/complete",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "KCS9cswx3Q9mL_sd070P7sh86Rlags2HaMwMy7KZQng",
+      "evidence": [
+        "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx",
+        "server/tests/invoice-issued-closeout-completion-postgres.test.js"
+      ],
+      "exception": {
+        "review": "No treatment needed on the phone visit details sheet (owner decision 2026-12-20): the tech writes the customer's text and confirms. NoTreatmentOption closes the visit through the ordinary completion route with visitOutcome inspection_only, noTreatmentNeeded true, no products, no automatic completion text and no review ask, under one Idempotency-Key per attempt. The server waives the findings forms for that closeout and mints no invoice. Tests: MobileAppointmentDetailSheet.test.jsx (exact body, same-key replay), invoice-issued-closeout-completion-postgres.test.js (priced visit closes with no invoice; the flag does nothing with another outcome; companion and lawn-assessment visits close).",
+        "reason": "A field closeout a person confirms on the visit itself; it is not offered on a visit with an invoice or prepayment, on a grouped visit or on a project-backed completion. No Intelligence Bar capability is claimed; parity remains unsupported and unverified."
       }
     },
     {
@@ -19675,6 +19614,27 @@
       "status": "unmapped"
     },
     {
+      "id": "7aac1a1501037a7a147b90d6",
+      "module": "NewCustomerDialog.jsx",
+      "ui": {
+        "file": "client/src/components/admin/NewCustomerDialog.jsx",
+        "line": 148,
+        "handler": "save"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/customers",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "PlrzllaL_mRvNj7fnEOTv_2viHlzr8shqzs1TwUSX9w",
+      "exception": {
+        "review": "Customers admin audit, 2026-12-19: one New customer form for phone and desktop; compared with submitCustomer (row 744567f598aa532ee2c2b990) and the phone sheet (row 39f3e31255e020bce29dbbf2).",
+        "reason": "Existing admin-only POST /admin/customers request, moved from CustomersPageV2.jsx into its own file. Same endpoint, fields, permission and effect; the phone form now sends it too, in place of POST /admin/customers/quick-add. Intelligence Bar support remains unverified; this exception covers only the moved UI request."
+      },
+      "supersedes": "744567f598aa532ee2c2b990"
+    },
+    {
       "id": "744ba14d24f46726e4a400ae",
       "module": "shared admin",
       "ui": {
@@ -19955,7 +19915,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/dashboard/AiChartsPanel.jsx",
-        "line": 263,
+        "line": 285,
         "handler": "AiChartsPanel"
       },
       "operation": {
@@ -19964,7 +19924,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "2LG9Zp2RInIE6Ev_m0-xQsiW3nshJcHFU8SUOAKBRRk",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "BgZyk1DLIj-YFHVWJprIes3g42c2mU0ePHJ7ariZUTM",
+      "exception": {
+        "review": "2026-12-20, Dashboard AI charts card: it calls the shared adminFetch instead of its own copy; same method, path and body.",
+        "reason": "Owner-only chart builder of the Dashboard page. The change is the request helper and its messages, so no Intelligence Bar tool or domain capability is added."
+      }
     },
     {
       "id": "764f15cb428cf37d217faa3a",
@@ -20141,7 +20106,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/dashboard/AiChartsPanel.jsx",
-        "line": 294,
+        "line": 320,
         "handler": "onPin"
       },
       "operation": {
@@ -20150,7 +20115,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "gGQGk_76TGKnQ_kvWdIqdh4b1G1RmU3LhK_axmPUjMI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "95rgTzywTtTkZW6v83sswcsiFalSLPwM7swPwRKPIx4",
+      "exception": {
+        "review": "2026-12-20, Dashboard AI charts card: it calls the shared adminFetch instead of its own copy; same method, path and body.",
+        "reason": "Owner-only chart builder of the Dashboard page. The change is the request helper and its messages, so no Intelligence Bar tool or domain capability is added."
+      }
     },
     {
       "id": "77651f829e0cde7c579dd050",
@@ -25619,22 +25589,6 @@
       "status": "unmapped"
     },
     {
-      "id": "9807c2759436be45982768f4",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 41,
-        "handler": "adminPut"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "LYNmbM9HlNnf3oWq3uRdelsOtLs3aeTvBEO1oYjWp_0",
-      "status": "unmapped"
-    },
-    {
       "id": "981fc320ce4b72f058b90f75",
       "module": "AgentShadowDraftsPage.jsx",
       "ui": {
@@ -29354,22 +29308,6 @@
       }
     },
     {
-      "id": "af011f1a4ad0cb63e0a791d6",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 369,
-        "handler": "load"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/protocols/lawn/command-center:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "NVDxEVU5ugzFICUyzsUMY-r4Y-M-DE4NZ7a_2yFrAmE",
-      "status": "unmapped"
-    },
-    {
       "id": "af03771e36e298cd75e72f22",
       "module": "RecruitingPage.jsx",
       "ui": {
@@ -29770,22 +29708,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "BX_ZWJIKjEEVP3m9MoOiP92znHT6_PkoSG6Bdi3Nv5c",
-      "status": "unmapped"
-    },
-    {
-      "id": "b11c73a4230a27cd69dda0f1",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 590,
-        "handler": "approveProductSubstitution"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/:param/substitutions",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "2hgeqEwFwVGrYsiVMAIguaTdOTmZtd-h1UCg_3sORsM",
       "status": "unmapped"
     },
     {
@@ -30781,12 +30703,12 @@
       "status": "unmapped"
     },
     {
-      "id": "b65a5ea07b07654f11be7c82",
+      "id": "9b609a08f6a2e2dfd7dfac91",
       "module": "LeadFollowUpPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 241,
-        "handler": "StaleDraftsSection"
+        "line": 118,
+        "handler": "draftAction"
       },
       "operation": {
         "method": "GET",
@@ -30795,14 +30717,14 @@
       },
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "NXymTKJmMceE8ITzu-4QF8yH_50h-NehQ7rCKRnQ7KI",
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up navigation affordance opening an existing draft estimate in the estimator builder (/admin/pipeline?tab=new&editEstimateId=...). 2026-12-20, Quotes lane: the same link, now the \"Open draft\" button of the row.",
+        "reason": "Client-side page navigation to the estimator builder; not an HTTP mutation or Intelligence Bar action."
+      },
       "evidence": [
         "server/tests/lead-followup-queue.test.js",
         "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up navigation affordance opening an existing draft estimate in the estimator builder (/admin/pipeline?tab=new&editEstimateId=...).",
-        "reason": "Client-side page navigation to the estimator builder; not an HTTP mutation or Intelligence Bar action."
-      }
+      ]
     },
     {
       "id": "b67afd2c25d38b118c25c630",
@@ -30873,12 +30795,12 @@
       }
     },
     {
-      "id": "b70976736a491b16757bddbe",
+      "id": "4f0bfee55b15820efe13114f",
       "module": "ProductLabelReview.jsx",
       "ui": {
         "file": "client/src/components/admin/ProductLabelReview.jsx",
-        "line": 214,
-        "handler": "ProductLabelReview"
+        "line": 282,
+        "handler": "useLabelReview"
       },
       "operation": {
         "method": "GET",
@@ -30888,8 +30810,8 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "5hWunM1vETNz9Sw86fGysTymyZ3_cK4hcfXqq1A3cJo",
       "exception": {
-        "review": "PR label rate review (SOP knowledge bar PR 1) 2026-10-03: traced ProductLabelReview request()/load/act through /admin/inventory/:id/label-review and /label-rate-review (GET, extract, decision, revoke) in server/routes/admin-inventory.js to server/services/product-label-review.js; both route sets are requireAdmin (not in STAFF_INVENTORY_REQUEST), the rate set is dark behind GATE_LABEL_PIPELINE + GATE_LABEL_RATE_REVIEW; tests in server/tests/admin-inventory-label-review.test.js, server/tests/product-label-rate-review.test.js and client/src/components/admin/ProductLabelReview.test.jsx.",
-        "reason": "Owner-only label evidence review: a person reads the EPA label page and confirms identity before a weather limit or rate direction is approved or revoked. Approval must stay a human decision on the Inventory screen, so it is deliberately not an Intelligence Bar action. Writes only products_catalog.label_weather_review / label_rate_review plus an audit event; no customer communication, no money movement, no catalog rate or pricing change."
+        "review": "The initial Inventory GET moved from ProductLabelReview to useLabelReview with the same request fingerprint. Both label-review and label-rate-review still require an admin in server/routes/admin-inventory.js. Covered by admin-inventory-label-review.test.js and ProductLabelReview.test.jsx.",
+        "reason": "Inventory displays draft and active evidence for manual source review. The Intelligence Bar can show approved passages only. It cannot load drafts or decide which passages to approve."
       }
     },
     {
@@ -33575,12 +33497,12 @@
       "status": "unmapped"
     },
     {
-      "id": "c5819f633ac3368475665d97",
+      "id": "71c4d8a8f0c9b96a3c916d9d",
       "module": "AgentActivityTab.jsx",
       "ui": {
         "file": "client/src/pages/admin/AgentActivityTab.jsx",
-        "line": 295,
-        "handler": "AgentActivityTab"
+        "line": 265,
+        "handler": "useActivityFeed"
       },
       "operation": {
         "method": "PUT",
@@ -33588,11 +33510,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "iObzX2HvCx5HcCh2mutNePdr7KC7aNHStHlh42LNYQQ",
+      "reviewedFingerprint": "DvB34KFdRdcWJ60lczfNHYg3NBOUYl3V-AJMIlmBmCw",
       "exception": {
-        "review": "PR #5462 admin alert done state: the Agents Activity feed gains a Done button for ops digests that never reach the bell (Activity-only), calling the same version-fenced PUT /admin/notifications/:id/done the bell uses. Covered by agent-activity and AgentActivityTab tests; local pre-push audit clean.",
+        "review": "PR #5462 admin alert done state: the Agents Activity feed gains a Done button for ops digests that never reach the bell (Activity-only), calling the same version-fenced PUT /admin/notifications/:id/done the bell uses. Covered by agent-activity and AgentActivityTab tests; local pre-push audit clean. PR #10000 Runs phone-first restyle: the same call moved into the useActivityFeed hook with the same endpoint, method and body; source review and AgentActivityTab Vitest tests.",
         "reason": "Admin-only internal notification state (done_at/done_by/resolution) on an ops digest; no customer send, money movement or business record change. The write is fenced on the row's content version (409 if it changed) and recoverable from Recently done (Reopen). Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
+      },
+      "evidence": [
+        "client/src/pages/admin/AgentActivityTab.test.jsx"
+      ]
     },
     {
       "id": "c59a1fecf7a3b4866fe4cc81",
@@ -35766,22 +35691,6 @@
       }
     },
     {
-      "id": "d35523935da0a2e01b624a01",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 24,
-        "handler": "adminFetch"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "HCTeVHa3mQ2AvFqtkk4SiSegMSDG485M_VjFQgHM8_E",
-      "status": "unmapped"
-    },
-    {
       "id": "d36f4a4f30e2315251702802",
       "module": "ContentCalendar.jsx",
       "ui": {
@@ -36344,22 +36253,6 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
-      "status": "unmapped"
-    },
-    {
-      "id": "d7286826e6b960d1f34b8ebe",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 494,
-        "handler": "createDraft"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/drafts",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "Bple0XNt0fUSRy1UChqLiqsKdS3GJF8BgyvNiso4Gnw",
       "status": "unmapped"
     },
     {
@@ -36958,22 +36851,6 @@
       },
       "baselineFingerprint": "NYuU7wmgK1aUbxubVkU91S7S1bcAx32qs_TiNc3MLIU",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "status": "unmapped"
-    },
-    {
-      "id": "d995a473d7a67b7267c60e50",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 444,
-        "handler": "saveWikiRefs"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/windows/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "j8TqRPP9uY8_bRL4hDrL1Vp1JPJbwvrgDlc2vnENTJw",
       "status": "unmapped"
     },
     {
@@ -39430,7 +39307,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/dashboard/AiChartsPanel.jsx",
-        "line": 278,
+        "line": 304,
         "handler": "onGenerate"
       },
       "operation": {
@@ -39439,7 +39316,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "x6J5mhgfycqvXYDGlSc47JOJAVkYCiBR3171pEbJMnY",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "I0Fxkl9DD4-bn2v3AsBn3ZqLKfnaXbFWsKZGlpi26jg",
+      "exception": {
+        "review": "2026-12-20, Dashboard AI charts card: it calls the shared adminFetch instead of its own copy; same method, path and body.",
+        "reason": "Owner-only chart builder of the Dashboard page. The change is the request helper and its messages, so no Intelligence Bar tool or domain capability is added."
+      }
     },
     {
       "id": "e7d9599b832eaec633169a2e",
@@ -39772,22 +39654,6 @@
       "status": "unmapped"
     },
     {
-      "id": "e96112dc3a1865c1a18af0d6",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 476,
-        "handler": "syncWindowSop"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/windows/:param/wiki-sync",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "nQVd4c48wzIm1fNj1ldtB4IuBe3T_NHLemZH-mbIi8g",
-      "status": "unmapped"
-    },
-    {
       "id": "e9928b8aba962121eb11034e",
       "module": "EmailTemplatesPanelV2.jsx",
       "ui": {
@@ -39931,12 +39797,12 @@
       "status": "unmapped"
     },
     {
-      "id": "eaa13bb740ff1e2819ab9751",
+      "id": "5dd894be5ff7c930bf887065",
       "module": "LeadFollowUpPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 52,
-        "handler": "dismissFollowUpBucketItem"
+        "line": 104,
+        "handler": "dismiss"
       },
       "operation": {
         "method": "POST",
@@ -39944,15 +39810,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "g9mHf19wbUmyG5OK2XdXtAxNalB861uVH8DDus8_R0Y",
+      "reviewedFingerprint": "iAPMyfOUqalnHBV3sETq-2VeQ16r9ZplDRNzpyCWfbo",
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up item dismiss (owner 2026-11-29 /grill-me Decision 11): admin-only POST /api/admin/leads/followup-queue/dismiss protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js. 2026-12-20, Quotes lane: the request moved into the panel; path, method and body are unchanged.",
+        "reason": "Inline UI queue dismissal for Follow-Up cards; not an Intelligence Bar operator action."
+      },
       "evidence": [
         "server/tests/lead-followup-queue.test.js",
         "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up item dismiss (owner 2026-11-29 /grill-me Decision 11): admin-only POST /api/admin/leads/followup-queue/dismiss protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js.",
-        "reason": "Inline UI queue dismissal for Follow-Up cards; not an Intelligence Bar operator action."
-      }
+      ]
     },
     {
       "id": "eaa69b8c9f22c34dbf7fd18c",
@@ -40162,22 +40028,6 @@
         "review": "Owner-approved #4270 replacement; original PDFs inspected locally",
         "reason": "Browser object-URL creation is the local download half of the same reviewed upload/export workflow. It has no independent Intelligence Bar operation; the file remains on the requesting device and is not submitted or sent."
       }
-    },
-    {
-      "id": "eb8d7985d56ca4d7c4821b96",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 655,
-        "handler": "saveReadinessSnapshot"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/snapshot",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "VGKjfe0cbrT8EzoXBooouJjfE0MRZAdCgmaeRv639S4",
-      "status": "unmapped"
     },
     {
       "id": "eb957bf0f38ff15e4db82b15",
@@ -41584,22 +41434,6 @@
       }
     },
     {
-      "id": "f36872de74f36d12c6618613",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 574,
-        "handler": "searchSubstitutionProducts"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/protocols/lawn/substitution-products",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "sh8AiUsvaJM11uuLPHuI2cL25UKn5-Bm5xaaO_8Jj3c",
-      "status": "unmapped"
-    },
-    {
       "id": "f3799315fe0b0dbbc0c08b5f",
       "module": "shared admin",
       "ui": {
@@ -42031,7 +41865,7 @@
       "module": "PhotoAssessmentsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/PhotoAssessmentsPage.jsx",
-        "line": 183,
+        "line": 242,
         "handler": "runAnalysis"
       },
       "operation": {
@@ -42040,10 +41874,18 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "VbkuRgrYrCG9vKE_2eMFOe4kC88P3tJ5qILHr2RN-cc",
-      "status": "unmapped",
+      "status": "reviewed_unmapped",
       "baselineSource": "eddaec47e1dca289b4d951a430b5e9594c6b81de",
       "relocatedFrom": "1c5be0beb88be31493ab0835",
-      "relocationReview": "Tab reload PR (feat/tab-reload-next-move, 2026-11-20): the unchanged call moved from submit into runAnalysis; submit now runs it inside the photo-assessment reload hold (lib/reloadHolds.js). Existing unsupported IB status is preserved; no endpoint, payload or permission change."
+      "relocationReview": "Tab reload PR (feat/tab-reload-next-move, 2026-11-20): the unchanged call moved from submit into runAnalysis; submit now runs it inside the photo-assessment reload hold (lib/reloadHolds.js). Existing unsupported IB status is preserved; no endpoint, payload or permission change.",
+      "reviewedFingerprint": "2i7yXp6Blyy_KZGco-OrfbUClAtfLITHo-UCbr2Odss",
+      "evidence": [
+        "client/src/pages/admin/PhotoAssessmentsPage.customer-picker.test.jsx"
+      ],
+      "exception": {
+        "review": "PR #10047, 2026-12-20. New assessment dialog: a customer picked in the new search is sent as customer_id in place of the typed contact. Endpoint and method are unchanged; the create route already accepted customer_id and checks it before any analysis runs.",
+        "reason": "Existing New assessment POST to /admin/photo-assessments/:type (requireAdmin). It runs a paid photo analysis, so it starts only on a staff member's Run analysis click. No assistant tool is added."
+      }
     },
     {
       "id": "f5af6e8ab1ad9d42888076dd",
@@ -43693,12 +43535,12 @@
       "status": "unmapped"
     },
     {
-      "id": "ff240bc4d0561cf117dfe29b",
+      "id": "fbe4e24170cf30c26d6ee70a",
       "module": "LeadFollowUpPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 44,
-        "handler": "fetchFollowUpQueue"
+        "line": 81,
+        "handler": "LeadFollowUpPanel"
       },
       "operation": {
         "method": "GET",
@@ -43706,15 +43548,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Hp3N0VH93NVfB1SggMXbClg-jwKvjSCvId0qMdabHnM",
+      "reviewedFingerprint": "DnrBV4wy4qKsb9Mig_IIdm0qgXDE93heWhFHDxwj9eE",
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up workspace preview (owner 2026-11-29 /grill-me Decision 11): lazy-loaded admin-only GET /api/admin/leads/followup-queue protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js. 2026-12-20, Quotes lane: the panel loads the list itself; path and method are unchanged.",
+        "reason": "Admin-only daily follow-up workspace view (Hot Clicks, Stale Drafts, Quiet Callers, 90d Win-Back); introduces no Intelligence Bar tool."
+      },
       "evidence": [
         "server/tests/lead-followup-queue.test.js",
         "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up workspace preview (owner 2026-11-29 /grill-me Decision 11): lazy-loaded admin-only GET /api/admin/leads/followup-queue protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js.",
-        "reason": "Admin-only daily follow-up workspace view (Hot Clicks, Stale Drafts, Quiet Callers, 90d Win-Back); introduces no Intelligence Bar tool."
-      }
+      ]
     },
     {
       "id": "ff5b945194c6ca9d184601fc",
@@ -44293,7 +44135,11 @@
     {"id":"bfee0bc66f842dfc08c973de","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":41,"handler":"downloadServicePdf"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"gwd_XWEf0Ro71MakbUVU7DU4PayYWOJNn_Y9t91JPxc","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"A signed-in staff member explicitly selects a service and saves the matching PDF in the browser. The conversational assistant cannot initiate browser downloads."}},
     {"id":"fac70b3db68771f9f6e90720","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":30,"handler":"useLibraryData"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"OUGX_aj0IgDuzl3xwdfk6O4VdIug1dkOceFoJ8CBF9Y","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"The Protocols bar reads a service list, a visit, and reviewed label sources directly. No free-form assistant tool calls or automatic prompts are added."}},
     {"id":"903d9a162d45af466ff73565","module":"CommunicationsPageV2.jsx","ui":{"file":"client/src/pages/admin/CommunicationsPageV2.jsx","line":3904,"handler":"readChatPage"},"operation":{"method":"GET","endpoint":"/admin/communications/log","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"8dijs1NJInn2HlwEtr0n3ahiVwExRzho_hdKvLV6a_E","exception":{"review":"Admin audit program, 2026-12-19, Communications: traced from the search result and from Load older to GET /admin/communications/log?phone=.","reason":"Read-only request. Opening a search result reads the whole chat of that phone number, and Load older reads its next page. A later read cancels it. No text is sent and nothing is stored."}},
-    {"id":"bd52c1934ec7cc32088469b2","module":"ReportArchivePanel.jsx","ui":{"file":"client/src/pages/admin/ReportArchivePanel.jsx","line":11,"handler":"fetchReports"},"operation":{"method":"GET","endpoint":"/admin/report-archive","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"IO1whhB82Mi8GD9Wpc5U8P0Pcsm3TQSedSMTTzQiizw","evidence":["server/tests/admin-report-archive-route.test.js","server/tests/admin-report-archive.db.test.js","client/src/pages/admin/ReportArchivePanel.test.jsx"],"exception":{"review":"PR #9962, 2026-12-20. Schedule Reports tab: traced from the search box and Show more to the read-only GET /admin/report-archive?search=&offset=.","reason":"Read-only request. It lists completed visits that have a service report so staff can open the existing report page. Nothing is sent or stored, and no assistant tool is added."}}
+    {"id":"bd52c1934ec7cc32088469b2","module":"ReportArchivePanel.jsx","ui":{"file":"client/src/pages/admin/ReportArchivePanel.jsx","line":11,"handler":"fetchReports"},"operation":{"method":"GET","endpoint":"/admin/report-archive","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"IO1whhB82Mi8GD9Wpc5U8P0Pcsm3TQSedSMTTzQiizw","evidence":["server/tests/admin-report-archive-route.test.js","server/tests/admin-report-archive.db.test.js","client/src/pages/admin/ReportArchivePanel.test.jsx"],"exception":{"review":"PR #9962, 2026-12-20. Schedule Reports tab: traced from the search box and Show more to the read-only GET /admin/report-archive?search=&offset=.","reason":"Read-only request. It lists completed visits that have a service report so staff can open the existing report page. Nothing is sent or stored, and no assistant tool is added."}},
+    {"id":"4e311dfbed7de2091aad4d2a","module":"agents","ui":{"file":"client/src/pages/admin/agents/LaneDetailSheet.jsx","line":68,"handler":"LaneDetailSheet"},"operation":{"method":"GET","endpoint":"/admin/agents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"QvTLYrHYHaeQSqrtd3YwVmLJGBYOYYmciTb8SG8V__g","evidence":["client/src/pages/admin/agents/AgentControlCenterTab.test.jsx"],"exception":{"review":"Agents Overview compact lane cards and detail sheet (PR #9999): source review, Vitest RTL tests, and Playwright 1440px/390px light and dark visual check.","reason":"Client-side React Router navigation from the lane detail sheet to the Agents Models tab with that lane preselected (Change model); not an HTTP API call or Intelligence Bar capability."}},
+    {"id":"9325fffac8e1c0f6b9892216","module":"agents","ui":{"file":"client/src/pages/admin/agents/LaneDetailSheet.jsx","line":67,"handler":"LaneDetailSheet"},"operation":{"method":"GET","endpoint":"/admin/agents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"u5PWcD4pZFQmcj3BnJeRFieZ2jWmv7L9Y4QF3M_64Nk","evidence":["client/src/pages/admin/agents/AgentControlCenterTab.test.jsx"],"exception":{"review":"Agents Overview compact lane cards and detail sheet (PR #9999): source review, Vitest RTL tests, and Playwright 1440px/390px light and dark visual check.","reason":"Client-side React Router navigation from the lane detail sheet to the Agents Runs tab (Runs); not an HTTP API call or Intelligence Bar capability."}},
+    {"id":"67f452275941838af1cbdb41","module":"agents","ui":{"file":"client/src/pages/admin/agents/AgentControlCenterTab.jsx","line":61,"handler":"useControlRead"},"operation":{"method":"GET","endpoint":"/admin/agents/control/lanes","resolution":"literal_or_template"},"baselineFingerprint":"Mh0CB7A7WHiuaqxg3pe_X-fL0juuwO7_P5LRA1JOGvo","status":"unmapped","baselineSource":"e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8","relocatedFrom":"046518981041a63d5c47c873","relocationReview":"Unchanged lanes GET moved from the AgentControlCenterTab component into its useControlRead hook, which now also makes the areas read. Existing unsupported IB status is preserved; no endpoint, payload or permission change."},
+    {"id":"c1057763686c40a99d77c1fe","module":"agents","ui":{"file":"client/src/pages/admin/agents/AgentControlCenterTab.jsx","line":62,"handler":"useControlRead"},"operation":{"method":"GET","endpoint":"/admin/agents/control/areas","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"aTYYeRL1vhqWrc9vtCydDwUkPaUMzHZHXCzBSB9fYwM","evidence":["client/src/pages/admin/agents/AgentControlCenterTab.test.jsx"],"exception":{"review":"Agents Overview areas board: source review, Vitest RTL tests, and Playwright 1440px/390px light and dark visual check.","reason":"Existing admin-only GET /admin/agents/control/areas read (per-area totals for the window), first used by the client here for the Overview areas board. Read-only, no mutation or customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
-import { Activity, BookOpen, Library, ListChecks, MessageSquare } from "lucide-react";
+import { Library, MessageSquare } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   ActionFeedback,
@@ -20,9 +20,9 @@ import KnowledgeQuestionDialog from "./knowledge/KnowledgeQuestionDialog";
 import { HealthCheck } from "./knowledge/KnowledgeReader";
 
 const ALL_TABS = [
-  { key: "articles", label: "Articles", Icon: BookOpen },
-  { key: "company-facts", label: "Company facts", Icon: ListChecks },
-  { key: "health", label: "Health & Gaps", Icon: Activity },
+  { key: "articles", label: "Articles" },
+  { key: "company-facts", label: "Company facts" },
+  { key: "health", label: "Health & Gaps" },
 ];
 
 const OWNER_ONLY_TABS = new Set(["company-facts", "health"]);
@@ -182,7 +182,7 @@ export default function KnowledgeHubPage() {
         }}
       />
 
-      <AdminCommandHeader hideSectionPicker
+      <AdminCommandHeader
         variant="workspace"
         title="Knowledge"
         icon={Library}

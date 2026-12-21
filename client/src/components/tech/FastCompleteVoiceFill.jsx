@@ -13,7 +13,7 @@ import { captureTelemetryOption } from '../../hooks/serverDictation';
 import useVoiceFill from '../../hooks/useVoiceFill';
 import { lawnRowWatch, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
 import { Button, Textarea } from '../ui';
-import { RecordingStatusPill, StartingStatusPill } from './DictationButton';
+import { MicGlyph, RecordingStatusPill, StartingStatusPill } from './DictationButton';
 import NoteDictationAssist, { joinNoteText } from './NoteDictationAssist';
 import { dropMoneyChange, mergeMoneyWarnings, mergeSuggestions, replaceSuggestionWord } from '../admin/SmsDictationAssist';
 import '../../styles/tech-workflow.css';
@@ -140,44 +140,57 @@ function buildNoteUndo(prevNote, setNote, text, rawText) {
   };
 }
 
+function applyTrackedNoteReplace(refs, nextText, kind = 'machine') {
+  if (typeof refs.current.setNote !== 'function') return;
+  const before = String(refs.current.note || '');
+  if (nextText === before) return;
+  refs.current.outcome?.onMachineWrite(before, nextText, kind);
+  refs.current.setNote(nextText);
+}
+
 // The note's mic on our own transcriber (owner ruling 2026-10-03), heard with the
 // sheet's product names: `onClip` for VisitNote (undefined with voice fill off), plus
 // in-memory manual resend on dropped clips, guarded Undo/Raw, money warnings, and chips.
-export function useNoteClip({ enabled, request, serviceId, onText, note, setNote, onPendingChange }) {
+export function useNoteClip({ enabled, request, serviceId, onText, note, setNote, onPendingChange, outcome }) {
   const [state, setState] = useState({ error: '', unavailable: false, retrying: false });
   const [pendingClip, setPendingClip] = useState(null);
   const [assist, setAssist] = useState({ undo: null, money: null, suggestions: [] });
-  const refs = useRef({ note, setNote, onPendingChange, mounted: true, manualRetry: false });
-  Object.assign(refs.current, { note, setNote, onPendingChange });
+  const refs = useRef({ note, setNote, onPendingChange, outcome, mounted: true, manualRetry: false });
+  Object.assign(refs.current, { note, setNote, onPendingChange, outcome });
+  if (typeof note === 'string') outcome?.setLatestText?.(note);
   const finishRetry = useCallback(() => {
     if (!refs.current.manualRetry) return;
     refs.current.manualRetry = false;
     refs.current.onPendingChange?.(false);
   }, []);
   useEffect(() => { refs.current.mounted = true; return () => { refs.current.mounted = false; finishRetry(); }; }, [finishRetry]);
-  useEffect(() => {
-    setPendingClip(null);
-    setAssist({ undo: null, money: null, suggestions: [] });
-    setState({ error: '', unavailable: false, retrying: false });
-  }, [serviceId]);
+  useEffect(() => { setPendingClip(null); setAssist({ undo: null, money: null, suggestions: [] }); setState({ error: '', unavailable: false, retrying: false }); }, [serviceId]);
   useEffect(() => {
     if (typeof note !== 'string') return;
     if (!note.trim()) setAssist({ undo: null, money: null, suggestions: [] });
     else if (assist.undo && note !== assist.undo.afterNote) setAssist((p) => ({ ...p, undo: null }));
   }, [note, assist.undo]);
 
+  const onDictated = useCallback((text) => {
+    const said = String(text || '').trim();
+    if (!said) return;
+    const prevNote = typeof refs.current.note === 'string' ? refs.current.note : '';
+    refs.current.outcome?.onDictationInsert(prevNote, joinNoteText(prevNote, said), said.length);
+    onText(said);
+  }, [onText]);
+
   const applyResponse = useCallback((data) => {
     const text = String(data?.text || '').trim();
     if (!text) return setState((p) => ({ ...p, error: "Didn't catch anything. Tap the mic and try again.", retrying: false }));
     const nextUndo = buildNoteUndo(refs.current.note, refs.current.setNote, text, data?.rawText);
-    onText(text);
+    onDictated(text);
     setAssist((p) => ({
       undo: nextUndo || p.undo,
       money: data?.money ? mergeMoneyWarnings(p.money, data.money) : p.money,
       suggestions: data?.suggestions?.length ? mergeSuggestions(p.suggestions, data.suggestions) : p.suggestions,
     }));
     return setState((p) => ({ ...p, error: '', retrying: false }));
-  }, [onText]);
+  }, [onDictated]);
 
   const onClip = useCallback(async (blob, durationSeconds, captureMeta) => {
     if (!blob || !blob.size) return;
@@ -197,31 +210,27 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     }
   }, [request, serviceId, applyResponse]);
 
-  const restore = (nextText) => {
-    if (nextText != null && typeof refs.current.setNote === 'function' && refs.current.note === assist.undo?.afterNote) refs.current.setNote(nextText);
+  const restore = (nextText, kind) => {
+    if (nextText != null && refs.current.note === assist.undo?.afterNote) applyTrackedNoteReplace(refs, nextText, kind);
     setAssist((p) => ({ ...p, undo: null }));
   };
   return {
     onClip: enabled && !state.unavailable ? onClip : undefined,
+    onDictated,
     error: state.error, retrying: state.retrying, hasPendingRetry: Boolean(pendingClip),
     retryPending: () => {
       if (!pendingClip || state.retrying) return;
+      refs.current.outcome?.onRetry();
       refs.current.manualRetry = true;
       refs.current.onPendingChange?.(true);
       void onClip(pendingClip.blob, pendingClip.durationSeconds, pendingClip.captureMeta).finally(finishRetry);
     },
     discardPending: () => { setPendingClip(null); setState((p) => ({ ...p, error: '', retrying: false })); },
-    undo: assist.undo, useRaw: () => restore(assist.undo?.rawNote), undoLast: () => restore(assist.undo?.prevNote),
+    undo: assist.undo, useRaw: () => restore(assist.undo?.rawNote, 'raw'), undoLast: () => restore(assist.undo?.prevNote, 'undo'),
     money: assist.money, dismissMoney: () => setAssist((p) => ({ ...p, money: null })),
-    applyMoneyChange: (item) => {
-      if (typeof refs.current.setNote === 'function') refs.current.setNote(String(refs.current.note || '').replace(item.from, item.to));
-      setAssist((p) => ({ ...p, money: dropMoneyChange(p.money, item) }));
-    },
+    applyMoneyChange: (item) => { applyTrackedNoteReplace(refs, String(refs.current.note || '').replace(item.from, item.to)); setAssist((p) => ({ ...p, money: dropMoneyChange(p.money, item) })); },
     suggestions: assist.suggestions,
-    applySuggestion: (item, opt) => {
-      if (typeof refs.current.setNote === 'function') refs.current.setNote(replaceSuggestionWord(String(refs.current.note || ''), item.found, opt));
-      setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== item.found) }));
-    },
+    applySuggestion: (item, opt) => { applyTrackedNoteReplace(refs, replaceSuggestionWord(String(refs.current.note || ''), item.found, opt)); setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== item.found) })); },
     dismissSuggestion: (found) => setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== found) })),
   };
 }
@@ -514,16 +523,6 @@ export function NoteProductsFill({ voice, note, locked, busy }) {
   );
 }
 
-function MicIcon() {
-  return (
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="9" y="2" width="6" height="12" rx="3" />
-      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-      <line x1="12" y1="19" x2="12" y2="22" />
-    </svg>
-  );
-}
-
 function micLabel({ starting, listening, uploading, filling }) {
   if (filling || uploading) return 'Filling from your words…';
   if (starting && !listening) return 'Starting microphone…';
@@ -569,19 +568,19 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
           aria-pressed={listening}
           aria-busy={isStarting || filling || uploading || undefined}
         >
-          <MicIcon />
+          <MicGlyph size={24} />
           {label}
         </Button>
       )}
       {isStarting && (
         <div className="mt-2 flex items-center gap-2">
-          <StartingStatusPill onCancel={cancel} migrated />
+          <StartingStatusPill onCancel={cancel} />
           <span className="tech-visit-muted">Starting microphone… tap × or Esc to cancel</span>
         </div>
       )}
       {canCancel && (
         <div className="mt-2 flex items-center gap-2">
-          <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated />
+          <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} />
           <span className="tech-visit-muted">Recording… tap button when done or × to cancel</span>
         </div>
       )}

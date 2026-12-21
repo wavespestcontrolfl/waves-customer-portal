@@ -163,7 +163,7 @@ describe("ProtocolPanel independent request failures", () => {
     expect(await screen.findByTestId("job-card-heat-safety")).toHaveTextContent("Heat index 104°F");
     expect(screen.queryByText("Spray check")).not.toBeInTheDocument();
     expect(screen.queryByText("Tank")).not.toBeInTheDocument();
-    expect(screen.queryByPlaceholderText("Search a product to mix")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Search a product to mix")).not.toBeInTheDocument();
   });
 
   it("retains mix and calibration when the annual program fails, then restores the calendar on retry", async () => {
@@ -372,7 +372,7 @@ describe("Job card Tank section rigs", () => {
     const rows = rigs.map((r) => screen.getByText(r.name).closest("button"));
     expect(rows.map((row) => row.textContent)).toEqual(["110-Gallon Spray Tank #1110 gal", "Tank #2110 gal", "FlowZone Typhoon 3.0 #14 gal"]);
 
-    fireEvent.change(screen.getByPlaceholderText("Search a product to mix"), { target: { value: "cel" } });
+    fireEvent.change(screen.getByLabelText("Search a product to mix"), { target: { value: "cel" } });
     fireEvent.click(await screen.findByRole("button", { name: "Celsius WG" }));
     expect(await screen.findByText("in 110 gal · covers 55,000 sq ft")).toBeVisible();
     expect(mixCalls().at(-1)).toContain("gallons=110");
@@ -401,7 +401,7 @@ describe("Job card Tank section rigs", () => {
       return reply(fixture(url));
     });
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "main" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "main" } });
     fireEvent.click(await screen.findByRole("button", { name: "Mainspring GNL" }));
     expect(await screen.findByText("1 tsp – 1¾ tsp")).toBeVisible();
     expect(document.body.textContent).not.toMatch(/\bml\b/i);
@@ -419,7 +419,7 @@ describe("Job card Tank section rigs", () => {
       return reply(fixture(url));
     });
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "super" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "super" } });
     fireEvent.click(await screen.findByRole("button", { name: "SUPERthrive" }));
     expect(await screen.findByText("1¼ tsp – 4 tsp")).toBeVisible();
     expect(screen.getByText("Label rate 0.042–0.169 fl oz per gallon")).toBeVisible();
@@ -439,7 +439,7 @@ describe("Job card Tank section rigs", () => {
       return reply(fixture(url));
     });
     const view = await act(async () => render(<ProtocolPanel service={service} onClose={() => {}} />));
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "tekko" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "tekko" } });
     fireEvent.click(await screen.findByRole("button", { name: "Tekko Pro IGR" }));
     expect(await screen.findByText("Spray 1 gal per 1,000 sq ft. More water per area puts down more than the label amount, less water puts down less.")).toBeVisible();
     expect(screen.getByText(/covers 4,000 sq ft/)).toBeVisible();
@@ -447,7 +447,7 @@ describe("Job card Tank section rigs", () => {
 
     bound = false;
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "tekko" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "tekko" } });
     fireEvent.click(await screen.findByRole("button", { name: "Tekko Pro IGR" }));
     expect(await screen.findByText("Label rate 2 fl oz per gallon")).toBeVisible();
     expect(screen.queryByText(/gal per 1,000 sq ft\. More water/)).toBeNull();
@@ -466,7 +466,7 @@ describe("Job card Tank search warnings (owner 2026-11-26: warned, never blocked
       return reply(fixture(url));
     });
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "celsius" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "celsius" } });
     fireEvent.click(await screen.findByRole("button", { name: "Celsius WG" }));
     expect(await screen.findByText("Warning: Label rate not yet verified")).toBeVisible();
     expect(screen.getByText("Warning: Spray check: wind over 10 mph")).toBeVisible();
@@ -483,7 +483,7 @@ describe("Job card Tank search warnings (owner 2026-11-26: warned, never blocked
       return reply(fixture(url));
     });
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
-    fireEvent.change(await screen.findByPlaceholderText("Search a product to mix"), { target: { value: "tekko" } });
+    fireEvent.change(await screen.findByLabelText("Search a product to mix"), { target: { value: "tekko" } });
     fireEvent.click(await screen.findByRole("button", { name: "Tekko Pro IGR" }));
   };
 

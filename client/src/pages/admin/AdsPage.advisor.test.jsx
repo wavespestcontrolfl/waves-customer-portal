@@ -87,11 +87,12 @@ describe("Ads page Advisor tab", () => {
   });
 
   it("Apply confirms campaign + value, then POSTs the body the route expects and shows success", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const fetchMock = stubFetch();
     await openAdvisor();
     fireEvent.click(await screen.findByRole("button", { name: /^Apply: increase budget to \$8\/day/ }));
-    expect(confirm).toHaveBeenCalledWith('Set "Synthetic Search" daily budget to $8/day?');
+    expect(screen.getByRole("dialog")).toHaveTextContent('Set "Synthetic Search" daily budget to $8/day?');
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/advisor/apply"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
     await screen.findByRole("button", { name: /^Applied at/ });
     const call = fetchMock.mock.calls.find(([url]) => url === "/api/admin/ads/advisor/apply");
     expect(call[1].method).toBe("POST");
@@ -102,7 +103,6 @@ describe("Ads page Advisor tab", () => {
   });
 
   it("a declined confirm sends nothing; a route refusal shows inline and never reads as applied", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     const fetchMock = stubFetch({
       onApply: () => ({ ok: false, status: 422, json: async () => ({ applied: false, error: "Refusing a 3x move." }) }),
     });
@@ -111,8 +111,9 @@ describe("Ads page Advisor tab", () => {
     fireEvent.click(button);
     expect(fetchMock.mock.calls.some(([url]) => url === "/api/admin/ads/advisor/apply")).toBe(false);
 
-    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     fireEvent.click(button);
+    fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
     expect(await screen.findByText("Refusing a 3x move.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Applied at/ })).not.toBeInTheDocument();
   });

@@ -1,8 +1,12 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
-import { ChartCard, EmptyState, CHART_PRIMARY } from "./charts";
+import {
+  BarRow, CHART_ALERT, CHART_GRID, CHART_INK, CHART_PRIMARY, CHART_PRIOR, CHART_SUCCESS, CHART_TICK, CHART_WARN, ChartCard, EmptyState,
+} from "./chartPrimitives";
 import DictationButton from "../tech/DictationButton";
 import useDictationPending from "../../hooks/dictationPending";
+import { adminFetch } from "../../utils/admin-fetch";
 import {
   ActionFeedback,
   Button,
@@ -16,6 +20,7 @@ import {
   TH,
   THead,
   TR,
+  useConfirmDialog,
 } from "../ui";
 
 const MAX_IMAGES = 3;
@@ -37,27 +42,15 @@ const readImage = (file) =>
 // `dashboard-ai-charts` feature flag by the caller. The model only proposes SQL;
 // the server runs everything through the read-only sandbox.
 
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
-async function aiFetch(path, opts = {}) {
-  const token = localStorage.getItem("waves_admin_token");
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...opts,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-      ...(opts.headers || {}),
-    },
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-  return data;
-}
+// Numeric coercion that keeps SQL NULLs as NaN (Number(null)===0 would otherwise
+// turn a NULL bucket into a floor point). A real 0 stays a finite 0.
+const num = (v) => (typeof v === "boolean" || v == null || v === "" ? NaN : Number(v));
 
 // Format a value per the spec's yFormat so axes/labels read right (currency,
 // percent — fraction×100, count, hours, rating, or plain number).
 const fmtVal = (v, fmt = "number") => {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return String(v ?? "—");
+  const n = num(v);
+  if (!Number.isFinite(n)) return v == null || v === "" ? "—" : String(v);
   switch (fmt) {
     case "currency":
       return n.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: Math.abs(n) >= 1000 ? 0 : 2 });
@@ -76,21 +69,19 @@ const fmtVal = (v, fmt = "number") => {
   }
 };
 
-// Monochrome zinc ramp for multi-series charts (single series keeps CHART_PRIMARY).
-const SERIES_SHADES = ["#18181B", "#71717A", "#A1A1AA", "#3F3F46", "#D4D4D8", "#52525B"];
+// One theme colour per series of a multi-series chart (a single series is CHART_PRIMARY).
+const SERIES_SHADES = [
+  CHART_PRIMARY, CHART_WARN, CHART_SUCCESS, CHART_PRIOR, CHART_INK, `color-mix(in srgb, ${CHART_PRIMARY} 45%, ${CHART_ALERT})`,
+];
 const shade = (i) => SERIES_SHADES[i % SERIES_SHADES.length];
-
-// Numeric coercion that keeps SQL NULLs as NaN (Number(null)===0 would otherwise
-// turn a NULL bucket into a floor point). A real 0 stays a finite 0.
-const num = (v) => (v == null || v === "" ? NaN : Number(v));
 
 // Legend for multi-series charts — a swatch + the column alias per series.
 function Legend({ keys }) {
   return (
-    <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-ui-caption text-ink-secondary">
+    <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 text-14 text-ink-secondary">
       {keys.map((k, i) => (
         <span key={k} className="inline-flex items-center gap-1">
-          <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: shade(i) }} />
+          <span className="inline-block h-2 w-2 rounded-full" style={{ background: shade(i) }} />
           {k}
         </span>
       ))}
@@ -98,8 +89,8 @@ function Legend({ keys }) {
   );
 }
 
-// Generic, monochrome renderer for an AI chart spec + result rows.
-function AiChart({ chartType, spec, rows, fields }) {
+// Renders an AI chart spec + result rows.
+function AiChart({ chartType, title, spec, rows, fields }) {
   if (!rows || rows.length === 0) return <EmptyState>No rows returned</EmptyState>;
   const cols = fields && fields.length ? fields : Object.keys(rows[0]);
   const xKey = spec?.x && cols.includes(spec.x) ? spec.x : cols[0];
@@ -111,22 +102,22 @@ function AiChart({ chartType, spec, rows, fields }) {
     const v = rows[0][yKey] ?? rows[0][cols[0]];
     return (
       <div className="py-4">
-        <div className="text-28 u-nums text-ink-primary">{fmtVal(v, fmt)}</div>
-        {spec?.explanation && <div className="mt-1 text-ui-caption text-ink-secondary">{spec.explanation}</div>}
+        <div className="text-28 font-medium u-nums text-zinc-900">{fmtVal(v, fmt)}</div>
+        {spec?.explanation && <div className="mt-1 text-14 text-ink-secondary">{spec.explanation}</div>}
       </div>
     );
   }
 
   if (chartType === "table") {
     return (
-      <Table>
+      <Table layout="records" aria-label={title}>
           <THead>
             <TR>{cols.map((c) => <TH key={c}>{c}</TH>)}</TR>
           </THead>
           <TBody>
             {rows.slice(0, 50).map((r, i) => (
               <TR key={i}>
-                {cols.map((c) => <TD key={c} nums className="text-ink-secondary">{typeof r[c] === "number" ? fmtVal(r[c], yCols.has(c) ? fmt : "number") : String(r[c] ?? "—")}</TD>)}
+                {cols.map((c) => <TD key={c} nums data-label={c}>{yCols.has(c) || typeof r[c] === "number" ? fmtVal(r[c], yCols.has(c) ? fmt : "number") : String(r[c] ?? "—")}</TD>)}
               </TR>
             ))}
           </TBody>
@@ -172,11 +163,11 @@ function AiChart({ chartType, spec, rows, fields }) {
     return (
       <div className="overflow-x-auto">
         {yKeys.length > 1 && <Legend keys={yKeys} />}
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: H }}>
+        <svg role="img" aria-label={title} viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ maxHeight: H }}>
           {ticks.map((t, i) => (
             <g key={`t${i}`}>
-              <line x1={padL} x2={W - padR} y1={yAt(t)} y2={yAt(t)} stroke="#E4E4E7" strokeWidth="1" />
-              <text x={padL - 6} y={yAt(t) + 3} textAnchor="end" fontSize="14" fill="#71717A">{tickLabels[i]}</text>
+              <line x1={padL} x2={W - padR} y1={yAt(t)} y2={yAt(t)} stroke={CHART_GRID} strokeWidth="1" />
+              <text x={padL - 6} y={yAt(t) + 3} textAnchor="end" fontSize="14" fill={CHART_TICK}>{tickLabels[i]}</text>
             </g>
           ))}
           {series.map((s, si) => {
@@ -188,7 +179,7 @@ function AiChart({ chartType, spec, rows, fields }) {
             ));
           })}
           {xIdx.map((idx, j) => (
-            <text key={`x${j}`} x={xAt(idx)} y={H - 6} textAnchor={j === 0 ? "start" : j === xIdx.length - 1 ? "end" : "middle"} fontSize="14" fill="#71717A">{String(rows[idx][xKey] ?? "")}</text>
+            <text key={`x${j}`} x={xAt(idx)} y={H - 6} textAnchor={j === 0 ? "start" : j === xIdx.length - 1 ? "end" : "middle"} fontSize="14" fill={CHART_TICK}>{String(rows[idx][xKey] ?? "")}</text>
           ))}
         </svg>
       </div>
@@ -206,20 +197,19 @@ function AiChart({ chartType, spec, rows, fields }) {
 
   if (barKeys.length <= 1) {
     return (
-      <ul className="space-y-2">
+      <ul className="m-0 list-none space-y-3 p-0">
         {cats.map((r, i) => {
           const value = num(r[yKey]);
           const missing = !Number.isFinite(value);
           return (
-            <li key={i}>
-              <div className="mb-1 flex items-baseline justify-between text-ui-caption">
-                <span className="text-ink-secondary truncate pr-2">{String(r[xKey] ?? "—")}</span>
-                <span className="u-nums text-ink-primary">{missing ? "—" : fmtVal(value, fmt)}</span>
-              </div>
-              <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
-                {!missing && <div className="h-full" style={{ width: `${Math.min(100, (Math.abs(value) / absMax) * 100)}%`, background: CHART_PRIMARY, opacity: value < 0 ? 0.5 : 1 }} />}
-              </div>
-            </li>
+            <BarRow
+              as="li"
+              key={i}
+              label={String(r[xKey] ?? "—")}
+              value={missing ? "—" : fmtVal(value, fmt)}
+              share={missing ? 0 : (Math.abs(value) / absMax) * 100}
+              color={value < 0 ? CHART_PRIOR : CHART_PRIMARY}
+            />
           );
         })}
       </ul>
@@ -230,19 +220,19 @@ function AiChart({ chartType, spec, rows, fields }) {
   return (
     <div>
       <Legend keys={barKeys} />
-      <ul className="space-y-3">
+      <ul className="m-0 list-none space-y-3 p-0 text-14">
         {cats.map((r, i) => (
           <li key={i}>
-            <div className="mb-1 truncate text-ui-caption text-ink-secondary">{String(r[xKey] ?? "—")}</div>
+            <div className="mb-1 truncate text-ink-secondary">{String(r[xKey] ?? "—")}</div>
             {barKeys.map((k, ki) => {
               const v = num(r[k]);
               const missing = !Number.isFinite(v);
               return (
                 <div key={k} className="flex items-center gap-2 mb-1">
-                  <div className="h-2 flex-1 bg-surface-sunken rounded-sm overflow-hidden">
+                  <div className="waves-progress-track h-2 flex-1 overflow-hidden">
                     {!missing && <div className="h-full" style={{ width: `${Math.min(100, (Math.abs(v) / absMax) * 100)}%`, background: shade(ki), opacity: v < 0 ? 0.5 : 1 }} />}
                   </div>
-                  <span className="u-nums text-ui-caption text-ink-primary" style={{ minWidth: 56, textAlign: "right" }}>{missing ? "—" : fmtVal(v, fmt)}</span>
+                  <span className="min-w-14 text-right u-nums text-zinc-900">{missing ? "—" : fmtVal(v, fmt)}</span>
                 </div>
               );
             })}
@@ -272,6 +262,7 @@ export default function AiChartsPanel({ active = true }) {
   // The chart an unpin is deleting, and the last unpin the server refused.
   const [unpinningId, setUnpinningId] = useState(null);
   const [unpinFailure, setUnpinFailure] = useState(null); // { id, message }
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [images, setImages] = useState([]); // [{ data, mimeType, name, preview }]
   const fileInputRef = useRef(null);
 
@@ -291,7 +282,7 @@ export default function AiChartsPanel({ active = true }) {
 
   const loadWidgets = useCallback(async () => {
     try {
-      const data = await aiFetch("/admin/dashboard/widgets");
+      const data = await adminFetch("/admin/dashboard/widgets");
       if (!Array.isArray(data?.widgets)) throw new Error("Pinned charts response is malformed.");
       setWidgets(data.widgets);
       setWidgetsStatus("ready");
@@ -307,16 +298,16 @@ export default function AiChartsPanel({ active = true }) {
   const dictationPending = useDictationPending();
   const onGenerate = async () => {
     const p = prompt.trim();
-    if ((!p && !images.length) || busy || dictationPending) return;
+    if ((!p && !images.length) || busy || pinning || dictationPending) return; // a pin clears the preview when it lands
     setBusy(true); setError(null); setPreview(null);
     try {
-      const data = await aiFetch("/admin/dashboard/ai-chart/preview", {
+      const data = await adminFetch("/admin/dashboard/ai-chart/preview", {
         method: "POST",
         body: JSON.stringify({ prompt: p, images: images.map((im) => ({ data: im.data, mimeType: im.mimeType })) }),
       });
       setPreview(data);
     } catch (e) {
-      setError(e.message);
+      setError(e.status === 429 ? "Too many chart requests. Try again later." : e.message);
     } finally {
       setBusy(false);
     }
@@ -326,7 +317,7 @@ export default function AiChartsPanel({ active = true }) {
     if (!preview?.spec || pinning) return;
     setPinning(true);
     try {
-      await aiFetch("/admin/dashboard/widgets", {
+      await adminFetch("/admin/dashboard/widgets", {
         method: "POST",
         body: JSON.stringify({ title: preview.spec.title, prompt: prompt.trim(), sql: preview.spec.sql, chartSpec: preview.spec }),
       });
@@ -347,7 +338,7 @@ export default function AiChartsPanel({ active = true }) {
     setUnpinningId(id);
     setUnpinFailure(null);
     try {
-      await aiFetch(`/admin/dashboard/widgets/${id}`, { method: "DELETE" });
+      await adminFetch(`/admin/dashboard/widgets/${id}`, { method: "DELETE" });
       setWidgets((w) => w.filter((x) => x.id !== id));
     } catch (e) {
       // The chart stays until the server confirms the delete.
@@ -357,26 +348,22 @@ export default function AiChartsPanel({ active = true }) {
     }
   };
 
-  const emptyText = widgetsStatus === "ready" ? "No pinned charts yet — describe one above."
-    : widgetsStatus === "loading" ? "Loading pinned charts…" : null;
+  const emptyText = { ready: "No pinned charts yet — describe one above.", loading: "Loading pinned charts…" }[widgetsStatus];
 
   return (
-    <ChartCard title="Ask for a chart" sub="Describe a metric — the AI builds it from your data">
+    <ChartCard title="Ask for a chart">
       <div className="mb-3 flex flex-wrap items-end gap-2">
-        <Field label="Describe a metric" className="min-w-[220px] flex-1">
-          <Input
+        <Field label="Describe a metric" className="w-full md:w-auto md:flex-1">
+          <Input data-own-mic="true"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") onGenerate(); }}
-            placeholder="e.g. new customers per month by city, last 6 months — or attach an image"
           />
         </Field>
         {active && (
           <DictationButton
             onAppend={(t) => setPrompt((p) => (p ? `${p} ${t}` : t))}
-            palette={{ accent: "#18181B", muted: "#A1A1AA", red: "#C8312F", card: "#FFFFFF" }}
             title="Dictate"
-            size={44}
           />
         )}
         <input
@@ -388,22 +375,19 @@ export default function AiChartsPanel({ active = true }) {
           onChange={(e) => { addImages(e.target.files); e.target.value = ""; }}
         />
         <Button
-          type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={images.length >= MAX_IMAGES}
           title="Attach a reference image"
           aria-label="Attach a reference image"
-          variant="secondary"
           className="ui-icon-action shrink-0"
         >
           <ImagePlus size={16} aria-hidden />
         </Button>
         <Button
-          type="button"
           onClick={onGenerate}
           loading={busy}
-          disabled={(!prompt.trim() && !images.length) || dictationPending}
-          className="shrink-0"
+          disabled={(!prompt.trim() && !images.length) || pinning || dictationPending}
+          className="flex-1 md:flex-none"
         >
           {busy ? "Building…" : "Generate"}
         </Button>
@@ -412,7 +396,7 @@ export default function AiChartsPanel({ active = true }) {
         <div className="flex flex-wrap gap-2 mb-3">
           {images.map((im, i) => (
             <div key={i} className="relative">
-              <img src={im.preview} alt={im.name} className="h-14 w-14 object-cover rounded-sm border-hairline border-zinc-200" />
+              <img src={im.preview} alt={im.name} className="h-14 w-14 rounded-[8px] border border-solid border-[var(--border-default)] object-cover" />
               {/* The 44px hit target stays for touch, but only a small badge is
                   painted so the thumbnail underneath remains inspectable. */}
               <Button
@@ -422,7 +406,7 @@ export default function AiChartsPanel({ active = true }) {
                 variant="ghost"
                 className="ui-icon-action absolute -right-4 -top-4 min-h-11 w-11 p-0"
               >
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-zinc-900 text-white shadow-sm" aria-hidden>
+                <span className="flex h-5 w-5 items-center justify-center rounded-full border border-solid border-[var(--border-strong)] bg-[var(--surface-primary)] text-zinc-900" aria-hidden>
                   <X size={12} />
                 </span>
               </Button>
@@ -436,16 +420,12 @@ export default function AiChartsPanel({ active = true }) {
       {preview && (
         <Card className="mb-4">
           <CardBody>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-14 font-medium text-ink-primary">{preview.spec.title}</div>
-            <div className="ui-record-actions">
-              <Button type="button" onClick={onPin} loading={pinning} variant="secondary">
-                {pinning ? "Pinning…" : "Pin"}
-              </Button>
-              <Button type="button" onClick={() => setPreview(null)} variant="ghost">Discard</Button>
-            </div>
+          <div className="mb-3 text-14 font-medium text-zinc-900">{preview.spec.title}</div>
+          <AiChart chartType={preview.spec.chartType} title={preview.spec.title} spec={preview.spec} rows={preview.rows} fields={preview.fields} />
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <Button onClick={() => setPreview(null)} variant="ghost" className="w-full">Discard</Button>
+            <Button onClick={onPin} loading={pinning} className="w-full">{pinning ? "Pinning…" : "Pin"}</Button>
           </div>
-          <AiChart chartType={preview.spec.chartType} spec={preview.spec} rows={preview.rows} fields={preview.fields} />
           </CardBody>
         </Card>
       )}
@@ -466,18 +446,15 @@ export default function AiChartsPanel({ active = true }) {
             <Card key={w.id}>
               <CardBody>
               <div className="mb-3 flex items-center justify-between gap-2">
-                <div className="truncate pr-2 text-14 font-medium text-ink-primary">{w.title}</div>
+                <div className="min-w-0 truncate text-14 font-medium text-zinc-900">{w.title}</div>
                 <Button
-                  type="button"
-                  onClick={() => onUnpin(w.id)}
+                  onClick={async () => { if (await confirm(`Unpin "${w.title}"?`, { confirmLabel: "Unpin chart" })) onUnpin(w.id); }}
                   disabled={unpinningId != null}
                   aria-busy={unpinningId === w.id || undefined}
-                  title="Unpin"
-                  aria-label="Unpin"
                   variant="ghost"
-                  className="ui-icon-action"
+                  className="shrink-0"
                 >
-                  <X size={16} aria-hidden />
+                  Unpin
                 </Button>
               </div>
               {unpinFailure?.id === w.id && (
@@ -487,12 +464,13 @@ export default function AiChartsPanel({ active = true }) {
               )}
               {w.error
                 ? <EmptyState>{w.error}</EmptyState>
-                : <AiChart chartType={w.chartSpec?.chartType} spec={w.chartSpec} rows={w.rows} fields={w.fields} />}
+                : <AiChart chartType={w.chartSpec?.chartType} title={w.title} spec={w.chartSpec} rows={w.rows} fields={w.fields} />}
               </CardBody>
             </Card>
           ))}
         </div>
       )}
+      {confirmDialog}
     </ChartCard>
   );
 }

@@ -64,7 +64,7 @@ maybeDescribe('found-codes bell (live Postgres)', () => {
     let row = await standing();
     expect(row.category).toBe('access_codes');
     expect(row.title).toBe('Customers — review 2 codes found in messages');
-    expect(row.link).toBe('/admin/customers/gate-codes?view=found');
+    expect(row.link).toBe('/admin/dispatch?tab=gate-codes&view=found');
     expect(row.read_at).toBeNull();
     expect(row.metadata).toMatchObject({ itemKeys: [a, b].sort(), count: 2, area: 'Customers', severity: 'needs-you', doneWhen: 'count_zero' });
     expect(`${row.title}\n${row.body}\n${row.detail}`).not.toContain('4821');

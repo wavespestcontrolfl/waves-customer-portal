@@ -75,7 +75,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   background-color: var(--waves-gold-active);
 }
 @media (max-width: 767px) {
-  .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) { min-height: 44px; }
+  .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) { min-height: max(44px, var(--ui-control-height, 44px)); }
 }
 
 /* Phone top bar & bottom 5-tab bar */
@@ -277,21 +277,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   display: flex; align-items: stretch; flex: 1 1 auto; min-width: 0;
 }
 .admin-shell-v2 .waves-section-row > nav { min-width: 0; }
-.admin-shell-v2 .waves-section-picker {
-  /* WebKit can scroll the whole workspace to reveal invisible option text. */
-  overflow: hidden;
-  position: relative; display: inline-flex; align-items: center; justify-content: center;
-  flex: 0 0 45px; min-height: 44px; color: var(--waves-ocean);
-  border: 1px solid var(--border-default); border-left: 0; border-radius: 0 10px 10px 0;
-  background: var(--surface-primary);
-}
-.admin-shell-v2 .waves-section-row > nav:has(+ .waves-section-picker) {
-  border-radius: 10px 0 0 10px;
-}
-.admin-shell-v2 .waves-section-picker select {
-  position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px;
-}
-.admin-shell-v2 .waves-section-picker:focus-within { outline: 2px solid var(--waves-ocean); outline-offset: 1px; }
 
 .admin-shell-v2 .ui-workspace-nav {
   background: #eaf2f8;
@@ -304,6 +289,18 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   border-color: var(--waves-ice-border);
   color: var(--waves-ocean);
   font-weight: 600;
+}
+/* Second section row: plain 14px words, no box, a thin underline on the selected one. */
+.admin-shell-v2 div.waves-section-row > nav.ui-workspace-nav.ui-workspace-subnav {
+  justify-content: safe center; gap: 20px; padding: 0 8px; border: 0; border-radius: 0; background: transparent;
+}
+.admin-shell-v2 .waves-section-row > nav.ui-workspace-nav.ui-workspace-subnav > .ui-workspace-nav-action {
+  flex: 0 0 auto; padding: 0 4px; border-color: transparent; border-radius: 0; background: transparent;
+  font-size: 14px; font-weight: 400;
+}
+.admin-shell-v2 .waves-section-row > nav.ui-workspace-nav.ui-workspace-subnav > .ui-workspace-nav-action[aria-current="page"] {
+  border-color: transparent; background: transparent; color: var(--waves-ocean); font-weight: 600;
+  box-shadow: inset 0 -2px var(--waves-ocean);
 }
 .admin-shell-v2 .ui-line-tab-list,
 html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .ui-line-tab-list { border-bottom-color: var(--border-default); }
@@ -462,7 +459,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
   .admin-shell-v2 .ui-workspace-command[data-workspace="Pipeline"] .ui-command-heading {
     display: flex; gap: 8px; padding: 0 0 10px; flex-wrap: wrap;
   }
-  /* Keep the row height stable when the section picker makes the tabs scroll. */
+  /* Keep the row height stable when the tabs scroll. */
   .admin-shell-v2 .waves-section-row > .ui-workspace-nav { scrollbar-width: none; }
   .admin-shell-v2 .waves-section-row > .ui-workspace-nav::-webkit-scrollbar { display: none; }
   .admin-shell-v2 .ui-workspace-nav { padding: 0; background: var(--surface-primary); border-radius: 10px; gap: 0; }
@@ -470,7 +467,11 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
   .admin-shell-v2 .ui-workspace-nav-action[aria-current="page"] {
     color: var(--waves-ocean); background: transparent; border-color: transparent; box-shadow: inset 0 -3px #009cde;
   }
-  .admin-shell-v2 .ui-workspace-command[data-workspace="Schedule"] .ui-workspace-nav-action > svg { display: none; }
+  /* Main section rows are words only; size sets them above the second row (owner 2026-12-20). */
+  .admin-shell-v2 .waves-section-row .ui-workspace-nav-action { font-size: 16px; }
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .waves-section-row .ui-workspace-nav-action[aria-current="page"] {
+    background-color: transparent; border-color: transparent;
+  }
   .admin-shell-v2 nav[aria-label="Lead tools"] {
     display: grid;
     grid-template-columns: 1.2fr 1fr 1fr;
@@ -605,14 +606,14 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
 }
 
 @media (max-width: 767px) {
-  :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-line-tab, .ui-section-tab):not(.tech-field, .tech-field *) { min-height: 44px; }
+  :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(.ui-btn-secondary, .ui-line-tab, .ui-section-tab):not(.tech-field, .tech-field *) { min-height: max(44px, var(--ui-control-height, 44px)); }
   html.admin-app:has(.admin-shell-v2) :is([data-modal-panel="true"], [role="dialog"]) :is(input, select, textarea):not([type="checkbox"], [type="radio"], [type="hidden"], [type="range"], [type="color"], [type="file"], [type="submit"], .tech-field *),
   .admin-shell-v2 .staff-settings :is(input, select, textarea).ui-control:not([type="checkbox"], [type="radio"], [type="hidden"]) {
     font-size: 16px;
-    min-height: 44px;
+    min-height: max(44px, var(--ui-control-height, 44px));
     max-width: 100%;
   }
-  html.admin-app:has(.admin-shell-v2) [data-modal-panel="true"] button.ui-control:not(.tech-field *) { min-height: 44px; }
+  html.admin-app:has(.admin-shell-v2) [data-modal-panel="true"] button.ui-control:not(.tech-field *) { min-height: max(44px, var(--ui-control-height, 44px)); }
   html.admin-app:has(.admin-shell-v2) :is([aria-labelledby="new-appointment-title"], [aria-labelledby="edit-appointment-title"]) select:not([multiple]) {
     height: 44px;
   }

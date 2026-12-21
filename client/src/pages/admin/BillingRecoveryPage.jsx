@@ -28,6 +28,7 @@ import React, { useCallback, useRef, useState } from "react";
 import { Banknote, ChevronRight } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { MoneyHeader, MoneySectionCard, MoneySectionNav } from "../../components/admin/MoneyLayout";
+import { etDateString } from "../../lib/timezone";
 import {
   ActionFeedback, Badge, Button, SearchInput, UiSurface, buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
@@ -49,11 +50,14 @@ export const AT_RISK_CAUSE_LABELS = {
   prepay_payment_pending: "Prepay invoice unpaid",
 };
 
+// Calendar days in Eastern Time, like the server's days late: a visit from
+// yesterday afternoon reads "1d ago" all of today.
 export function daysSince(dateStr) {
   if (!dateStr) return null;
   const then = new Date(dateStr);
   if (Number.isNaN(then.getTime())) return null;
-  return Math.max(0, Math.floor((Date.now() - then.getTime()) / 86400000));
+  const days = (Date.parse(etDateString()) - Date.parse(etDateString(then))) / 86400000;
+  return Math.max(0, Math.round(days));
 }
 
 // Date-only billing fields (e.g. invoice due_date 'YYYY-MM-DD') must NOT go
