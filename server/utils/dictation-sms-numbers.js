@@ -35,7 +35,7 @@ const LARGE_PREFIX_RE = /\b(?:hundred|thousand|million|billion)(?:[ \t]+and)?(?:
 const TENS_LEAD_RE = /\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ \t-]*$/i;
 const RANGE_LEAD_RE = new RegExp(`(?:\\b${NUM_TOK_PAT})[ \\t]+(?:to|or)[ \\t]+$`, 'i');
 const SHARED_MAG_LEAD_RE = new RegExp(`(?:\\b${NUM_TOK_PAT})[ \\t]+(?:to|or|and)[ \\t]+$`, 'i');
-const MONEY_OR_CODE_LEAD_RE = /(?:\$|#|no\.|i-|ph|\b(?:apt\.?|unit|suite|ste\.?|lot|box|station|step|reply|card|code|pin|lockbox|keypad|gate|door)(?:[ \t]*(?::|#|\b(?:is|was|are|now|currently|still|just|set|changed|updated|to|number|num|no\.?)\b))*)[ \t]*$|\b(?:gate|door|garage|lockbox|keypad|access|security|alarm)[ \t]+(?:code|pin)\b[^.!?,;\n\d]{0,28}$|\b(?:lockbox|keypad|pin|code)\b[^.!?,;\n\d]{0,24}$/i;
+const MONEY_OR_CODE_LEAD_RE = /(?:\$|#|no\.|i-|ph|\b(?:apt\.?|unit|suite|ste\.?|lot|box|building|bldg\.?|route|zone|room|floor|fl\.?|bay|dock|aisle|row|section|sec\.?|phase|station|step|reply|card|code|pin|lockbox|keypad|gate|door)(?:[ \t]*(?::|#|\b(?:is|was|are|now|currently|still|just|set|changed|updated|to|number|num|no\.?)\b))*)[ \t]*$|\b(?:gate|door|garage|lockbox|keypad|access|security|alarm)[ \t]+(?:code|pin)\b[^.!?,;\n\d]{0,28}$|\b(?:lockbox|keypad|pin|code)\b[^.!?,;\n\d]{0,24}$/i;
 const NON_SENTENCE_ABBREV_RE = /\b(?:approx|a\.m|p\.m|no|sq|ft|st|ave|dr|rd|blvd|ln|ct|mr|mrs|ms|vs|etc)\.[ \t]*$/i;
 const SPOKEN_HOUR_LEAD_RE = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[ \t]*$/i;
 const MONTH_LEAD_RE = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan\.?|Feb\.?|Mar\.?|Apr\.?|Jun\.?|Jul\.?|Aug\.?|Sept?\.?|Oct\.?|Nov\.?|Dec\.?)[ \t]*$/i;
@@ -112,7 +112,7 @@ function isAtSentenceStart(before) {
 
 function hasBlockedQtyPrefix(before) {
   return LARGE_PREFIX_RE.test(before) || isDecimalPointLead(before) || RANGE_LEAD_RE.test(before)
-    || MONEY_OR_CODE_LEAD_RE.test(before) || MONTH_LEAD_RE.test(before) || /[-/][ \t]*$/.test(before);
+    || MONEY_OR_CODE_LEAD_RE.test(before) || MONTH_LEAD_RE.test(before) || /(?:\b\d[ \t]+|[-/][ \t]*)$/.test(before);
 }
 
 function shouldSkipUnitQty(before, after, unit) {

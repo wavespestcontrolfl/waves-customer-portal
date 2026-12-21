@@ -256,13 +256,16 @@ const cleanWordToken = (tok) => tok.replace(/^[^A-Za-z0-9$#*.-]+/, '').replace(/
 function tokenizeWithBreaks(text, keepCase = false) {
   const rawParts = normalizeSigns(keepCase ? text : String(text || '').toLowerCase())
     .replace(/[\u2018\u2019]/g, "'")
-    .split(/[\s—–]+/);
+    .replace(/\r?\n+/g, ' \n ')
+    .split(/[ \t—–]+/);
   const tokens = [];
   const sentenceBreakBefore = new Set();
   const commaAfter = new Set();
   const hyphenPart = new Set();
   let endedSentence = false;
   for (const rawPart of rawParts) {
+    if (!rawPart) continue;
+    if (rawPart === '\n') { endedSentence = tokens.length > 0; continue; }
     const subParts = rawPart.split(/(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])/);
     const isDigitHyphenGroup = subParts.length > 1 && subParts.some((p) => /\d/.test(p));
     for (const part of subParts) {
@@ -305,7 +308,9 @@ const isMagnitudePair = (prev, curr) => (MAGNITUDE_WORD_SET.has(curr) && (SMALL_
 function rewindFractionStep(tokens, start, canStep) {
   const prev = tokens[start - 1];
   if (!FRACTION_DENOM_SET.has(tokens[start])) return 0;
-  if (ONES_WORD_SET.has(prev)) return 1;
+  if (ONES_WORD_SET.has(prev)) {
+    return (canStep(start - 2) && tokens[start - 2] === 'and' && SMALL_NUM_WORD_RE.test(tokens[start - 3])) ? 3 : 1;
+  }
   return (prev === 'a' && canStep(start - 2) && tokens[start - 2] === 'and' && SMALL_NUM_WORD_RE.test(tokens[start - 3])) ? 3 : 0;
 }
 

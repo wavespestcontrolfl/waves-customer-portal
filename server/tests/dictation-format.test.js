@@ -139,6 +139,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('We used one-half gallon, no wait 2 gallons around the garden.', 'We used 2 gallons around the garden.')).toBe(true);
     expect(validateProtectedFacts('We used one-half gallon, no wait 2 gallons around the garden.', 'We used one 2 gallons around the garden.')).toBe(false);
     expect(validateProtectedFacts('We used two and a half gallons, no wait 3 gallons.', 'We used 3 gallons.')).toBe(true);
+    expect(validateProtectedFacts('We applied one and three-quarters gallons, no wait 2 gallons.', 'We applied 2 gallons.')).toBe(true);
+    expect(validateProtectedFacts('We applied one and three-quarters gallons, no wait 2 gallons.', 'We applied one and 2 gallons.')).toBe(false);
+    expect(validateProtectedFacts('Gate code is 4\nTreatment complete.', 'Gate code is four\nTreatment complete.')).toBe(false);
     expect(validateProtectedFacts('Booked your June 4 visit.', 'Booked your June four visit.')).toBe(false);
     expect(validateProtectedFacts('Booked your Dec 4 visit.', 'Booked your Dec four visit.')).toBe(false);
     expect(validateProtectedFacts('Suspected drywood termites in attic.', 'Drywood termites in attic.')).toBe(false);
@@ -242,6 +245,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
       'Gate code is 12-34 treatment complete.',
       'Gate code is now 12-34 treatment complete.',
       'The gate code will be 12-34 treatment complete.',
+      'Gate code is 1 2 3 4 treatment complete.',
+      'Building 2-3 treatment records on file.',
       'Between two and three thousand square feet.',
       'Book for June second week if possible.',
       'June first thing in the morning works.',
