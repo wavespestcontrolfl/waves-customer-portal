@@ -150,6 +150,19 @@ describe("Email workspace feedback and request ownership", () => {
     expect(screen.getByRole("textbox", { name: "Reply", exact: true })).toHaveValue("Keep the selected reply");
   });
 
+  it.each([[-900, true], [300, false]])("brings an opened email's top into view only when it starts above the screen (top %s)", async (top, expected) => {
+    const scrolled = [];
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.scrollIntoView = function scrollIntoView(options) { scrolled.push(`${this.getAttribute("aria-label")} ${options?.block}`); };
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function boundingRect() {
+      return this.getAttribute("aria-label") === "Selected email" ? { top, bottom: top + 400, left: 0, right: 390, width: 390, height: 400, x: 0, y: top } : rect.call(this);
+    });
+    try {
+      mount(); await open();
+      expect(scrolled.includes("Selected email start")).toBe(expected);
+    } finally { delete Element.prototype.scrollIntoView; }
+  });
+
   it("returns to the inbox when a retained message cannot be refreshed", async () => {
     const view = mount();
     fireEvent.change(await open(), { target: { value: "Keep this reply" } });

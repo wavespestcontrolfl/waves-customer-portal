@@ -1,5 +1,5 @@
+// admin-ui-standard: v1
 import { useState } from "react";
-import { Clock } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
 import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import { formatSendAt } from "./scheduleSend";
@@ -55,7 +55,6 @@ export default function ScheduledEmails({ scheduled, editor, mailbox }) {
       {scheduled.loading && scheduled.emails.length === 0 ? <p className="m-0 min-h-40 p-6 text-ink-secondary" role="status">Loading scheduled emails…</p>
         : scheduled.error ? <ActionFeedback error onRetry={scheduled.reload} className="min-h-40 p-6">Scheduled emails are unavailable.</ActionFeedback>
         : scheduled.emails.length === 0 ? <div className="p-8 text-center text-ink-secondary">
-          <Clock size={24} className="mx-auto mb-3" aria-hidden />
           <p className="m-0">No scheduled emails. Use the arrow next to Send to schedule one.</p>
         </div>
         : <ul className="m-0 list-none p-0">{scheduled.emails.map((row) => <li key={row.id} className="flex flex-wrap items-start justify-between gap-3 border-b-hairline border-zinc-200 p-4 last:border-b-0">
@@ -68,8 +67,8 @@ export default function ScheduledEmails({ scheduled, editor, mailbox }) {
             </p>
           </div>
           {row.status === "cancelled"
-            ? <Button variant="secondary" className="shrink-0" onClick={() => setShownId(shownId === row.id ? null : row.id)}>{shownId === row.id ? "Hide text" : "Show text"}</Button>
-            : row.status !== "sending" && <Button variant="secondary" className="shrink-0" onClick={() => takeBack(row)}
+            ? <Button variant="ghost" className="shrink-0" aria-expanded={shownId === row.id} onClick={() => setShownId(shownId === row.id ? null : row.id)}>{shownId === row.id ? "Hide text" : "Show text"}</Button>
+            : row.status !== "sending" && <Button className="shrink-0" onClick={() => takeBack(row)}
               disabled={Boolean(scheduled.pendingId)} loading={scheduled.pendingId === row.id}>
               {row.status === "scheduled" ? "Cancel send" : "Back to draft"}
             </Button>}

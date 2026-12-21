@@ -1,6 +1,6 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import { Inbox, Mail, Plus, Send } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { UiSurface } from "../../components/ui/UiSurface";
 import { Button } from "../../components/ui/Button";
@@ -47,7 +47,7 @@ function EmailActivityDisclosure({ mailbox }) {
       <summary className="u-focus-ring flex min-h-[44px] cursor-pointer items-center justify-between gap-2 px-4 py-3 text-14 font-medium">
         <span>Email activity</span>
         {showMeta && (
-          <span className="text-14 md:text-12 font-normal text-ink-secondary u-nums">
+          <span className="text-14 font-normal text-ink-secondary u-nums">
             {mailbox.stats.unread ?? 0} unread · {mailbox.stats.today ?? 0} today
           </span>
         )}
@@ -102,15 +102,12 @@ export default function EmailPage({ navigation, active }) {
   const action = connected ? {
     key: "compose",
     label: hasComposeDraft ? "Resume draft" : "New email",
-    icon: Plus,
-    variant: mailbox.selectedEmail ? "secondary" : "primary",
     onClick: (event) => {
       event.currentTarget.focus({ preventScroll: true });
       setShowCompose(true);
     },
   } : status && !statusState.error ? {
     label: "Connect Gmail",
-    icon: Send,
     onClick: handleConnectGmail,
     disabled: connecting,
   } : undefined;
@@ -126,10 +123,9 @@ export default function EmailPage({ navigation, active }) {
       <ActionFeedback error onRetry={mailbox.retryStatus}>Email connection status is unavailable.</ActionFeedback>
     </div> : !status ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6" role="status">Loading email…</div>
       : !connected ? <div className="mx-auto my-10 max-w-lg rounded-md border-hairline border-zinc-200 bg-white p-6 text-center">
-        <Mail size={28} className="mx-auto mb-4 text-ink-secondary" aria-hidden />
         <h2 className="mb-2 text-18 leading-[1.35] font-medium">Connect Gmail</h2>
-        <p className="mb-5 text-ink-secondary">Connect your contact@wavespestcontrol.com inbox to view, reply, and manage emails directly from the portal.</p>
-        <Button onClick={handleConnectGmail} loading={connecting}>Connect Gmail account</Button>
+        <p className="mb-5 text-ink-secondary">Use the contact@wavespestcontrol.com Google account.</p>
+        <Button onClick={handleConnectGmail} loading={connecting} className="w-full md:w-auto">Connect Gmail account</Button>
         <ScheduledWhileDisconnected scheduled={scheduled} editor={editor} mailbox={mailbox} />
       </div> : <>
         {(hasDrafts || storageError) && <ActionFeedback error={storageError} className="mb-4">{recoveryNotice}</ActionFeedback>}
