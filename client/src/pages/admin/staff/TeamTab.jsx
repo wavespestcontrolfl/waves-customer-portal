@@ -7,14 +7,14 @@ import TerritoryReadoutCard from "../TerritoryReadoutCard";
 import AddressAutocomplete from "../../../components/AddressAutocomplete";
 import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import { TECH_LINE_NUMBERS } from "../../../constants/techLines";
-import { etDateString, formatETDate } from "../../../lib/timezone";
-import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
+import { formatETDate } from "../../../lib/timezone";
 import {
-  API_BASE, D, MONO, tint,
-  adminFetch, sCard, sBtn, sBadge, sInput, fmt, errMessage, ymdOnly,
+  API_BASE, D, MONO,
+  adminFetch, sCard, sBtn, sInput, fmt, errMessage,
   readStaffProfile, LoadFailedNotice,
 } from "./staffShared";
 import { DeactivateStaffDialog, HireStaffDialog } from "./TeamDialogs";
+import { TeamRoster } from "./TeamRoster";
 
 // ═══════════════════════════════════════════════════════════════════
 // TEAM TAB — Manage technicians
@@ -87,26 +87,6 @@ const WORK_DAY_OPTIONS = [
   { day: 0, label: "Sun" },
 ];
 
-// "Mon–Thu" for a run of days, "Mon, Wed, Fri" for a gap. Empty when the
-// list is missing or covers all seven days (works every day: nothing to say).
-function describeWorkDays(workDays) {
-  if (!Array.isArray(workDays) || !workDays.length) return "";
-  const set = new Set(workDays.map(Number));
-  const picked = WORK_DAY_OPTIONS.map((o, i) => (set.has(o.day) ? i : -1)).filter((i) => i >= 0);
-  if (!picked.length || picked.length === 7) return "";
-  const runs = [];
-  for (const i of picked) {
-    const last = runs[runs.length - 1];
-    if (last && i === last[1] + 1) last[1] = i;
-    else runs.push([i, i]);
-  }
-  return runs
-    .map(([from, to]) => (from === to
-      ? WORK_DAY_OPTIONS[from].label
-      : `${WORK_DAY_OPTIONS[from].label}–${WORK_DAY_OPTIONS[to].label}`))
-    .join(", ");
-}
-
 // Wire shape for `startPoint` on PUT: null (office) or { address, lat, lng }.
 // A typed-but-unpicked address has no coordinates and is never sent.
 function buildStartPointPayload(form) {
@@ -160,30 +140,8 @@ function rampExtraMinutesProblem(form, isAdmin = true) {
   return "";
 }
 
-// "8:00 AM–6:00 PM" from stored "HH:MM" times; empty when either is missing.
-function describeShiftHours(start, end) {
-  const label = (value) => {
-    const m = /^(\d{2}):(\d{2})/.exec(value || "");
-    if (!m) return "";
-    const hour = Number(m[1]);
-    return `${hour % 12 || 12}:${m[2]} ${hour < 12 ? "AM" : "PM"}`;
-  };
-  const from = label(start);
-  const to = label(end);
-  return from && to ? `${from}–${to}` : "";
-}
-
 function startPointNeedsPick(form) {
   return form.startMode === "home" && !form.startPoint;
-}
-
-// "Starts: home, 100 Example Way, Bradenton" from the saved formatted address.
-function describeStartPoint(tech) {
-  if (!tech.start_address || tech.start_lat == null || tech.start_lng == null) {
-    return "Starts: office";
-  }
-  const [street, city] = String(tech.start_address).split(",").map((x) => x.trim());
-  return `Starts: home, ${[street, city].filter(Boolean).join(", ")}`;
 }
 
 // Team tab "Google sign-in" field (GATE_STAFF_GOOGLE_SIGNIN): the company
@@ -1392,77 +1350,29 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
         style={{ display: "none" }}
         onChange={handlePhotoSelected}
       />
-      {/* Tech list */}
-      <div style={sCard}>
-        <div className="ui-records-table staff-roster" style={{ overflowX: "auto" }}>
-        <table
-          style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}
-        >
-          <thead>
-            <tr>
-              {["Photo", "Name", "Phone", "Email", "Status", "Actions"].map(
-                (h) => (
-                  <th
-                    key={h}
-                    style={{
-                      textAlign: "left",
-                      padding: "8px 12px",
-                      borderBottom: `1px solid ${D.border}`,
-                      fontSize: 14,
-                      color: D.muted,
-                      textTransform: "uppercase",
-                      letterSpacing: 0.5,
-                    }}
-                  >
-                    {h}
-                  </th>
-                ),
-              )}
-            </tr>
-          </thead>
-          <tbody>
-            {techs.map((t) => (
-              <TeamTechRow
-                key={t.id}
-                tech={t}
-                isAdmin={isAdmin}
-                ownStaffId={ownStaffId}
-                workDaysEnabled={workDaysEnabled}
-                shiftHoursEnabled={shiftHoursEnabled}
-                payrollAvailable={payrollAvailable}
-                onOpenPayroll={onOpenPayroll}
-                uploadingId={uploadingId}
-                onEdit={startEdit}
-                onEarnings={setEarningsTech}
-                onCapabilities={setCapabilitiesTech}
-                onPhoto={handlePhotoClick}
-                onHire={(row, event) => {
-                  event.currentTarget.focus({ preventScroll: true });
-                  setHireError("");
-                  setHireTech(row);
-                }}
-                onDeactivate={(row, event) => {
-                  event.currentTarget.focus({ preventScroll: true });
-                  setDeactivateError("");
-                  setDeactivateTech(row);
-                }}
-                onActivate={handleActivate}
-              />
-            ))}
-            {techs.length === 0 && !loadFailed && (
-              <tr className="ui-table-row">
-                <td
-                  className="ui-table-cell"
-                  colSpan={6}
-                  style={{ padding: 20, textAlign: "center", color: D.muted }}
-                >
-                  No technicians found. Add your first one above.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table></div>{" "}
-      </div>
+      <TeamRoster
+        techs={techs}
+        loading={loading}
+        loadFailed={loadFailed}
+        view={{ isAdmin, ownStaffId, uploadingId, workDaysEnabled, shiftHoursEnabled, payrollAvailable, onOpenPayroll }}
+        actions={{
+          onEdit: startEdit,
+          onEarnings: setEarningsTech,
+          onCapabilities: setCapabilitiesTech,
+          onPhoto: handlePhotoClick,
+          onHire: (row, event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setHireError("");
+            setHireTech(row);
+          },
+          onDeactivate: (row, event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setDeactivateError("");
+            setDeactivateTech(row);
+          },
+          onActivate: handleActivate,
+        }}
+      />
       {isAdmin && serviceLinesEnabled && (
         <ServiceLinesCard techs={techs} showToast={showToast} />
       )}
@@ -1506,334 +1416,6 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
       )}
     </div>
   );
-}
-
-// How a Google-only account stands today (t.hire_google_only, derived on the
-// server from the stored link and the sign-in setup). Each line names its own
-// way out; an unknown state reads as no sign-in.
-const GOOGLE_ONLY_LABELS = {
-  ready: "Signs in with Google",
-  unlinked: "No sign-in. Link a Google address.",
-  bad_address: "No sign-in. Link a company Google address.",
-  off: "No sign-in. Staff Google sign-in is off or not set up.",
-  returning: "Google-only account. Turn it on from the edit form, or clear its Google sign-in first.",
-};
-
-function licenseBadgeInfo(tech) {
-  if (!tech.fl_applicator_license && !tech.license_expiry) return null;
-  const expiry = tech.license_expiry ? ymdOnly(tech.license_expiry) : "";
-  const today = etDateString();
-  const soon = addDays(today, 60);
-  const expired = expiry && expiry < today;
-  const expiringSoon = expiry && !expired && expiry <= soon;
-  const tone = expired ? D.red : expiringSoon ? D.amber : D.muted;
-  const parts = [];
-  if (tech.fl_applicator_license) parts.push(`FL Lic ${tech.fl_applicator_license}`);
-  if (expiry) parts.push(expired ? `expired ${expiry}` : `exp ${expiry}`);
-  return { text: parts.join(" · "), tone };
-}
-
-const ROW_CELL_STYLE = { padding: "10px 12px", borderBottom: `1px solid ${D.border}` };
-const ROW_SUB_LINE = { fontSize: 14, fontWeight: 400, color: D.muted, marginTop: 2 };
-
-function TechAvatar({ tech }) {
-  if (tech.avatar_url) {
-    return (
-      <img
-        src={tech.avatar_url}
-        alt={tech.name}
-        style={{ width: 32, height: 32, borderRadius: "50%", objectFit: "cover", display: "block" }}
-      />
-    );
-  }
-  const initials = (tech.name || "?")
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((n) => n.charAt(0).toUpperCase())
-    .join("");
-  return (
-    <div
-      aria-hidden
-      style={{
-        width: 32,
-        height: 32,
-        borderRadius: "50%",
-        background: D.border,
-        color: D.muted,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        fontSize: 14,
-        fontWeight: 500,
-      }}
-    >
-      {initials}
-    </div>
-  );
-}
-
-function isRecentOrProspectiveHire(tech, status) {
-  if (status === "prospective") return true;
-  if (status !== "active" || !tech.hire_date) return false;
-  const hireDay = ymdOnly(tech.hire_date);
-  return Boolean(hireDay && hireDay >= addDays(etDateString(), -14));
-}
-
-function OnboardingReadinessStrip({ tech, status, payrollAvailable, onOpenPayroll }) {
-  if (!isRecentOrProspectiveHire(tech, status)) return null;
-  const profileReady = Boolean(tech.email && tech.hire_date && tech.pay_rate != null && tech.pay_rate !== "");
-  const loginReady = Boolean(tech.google_email || tech.hire_google_only === "ready" || status === "active");
-  const capsReady = Boolean(tech.capability_summary && Number(tech.capability_summary.qualified) > 0);
-  const items = [
-    { key: "profile", label: "Profile & pay", done: profileReady },
-    { key: "login", label: "Google login", done: loginReady },
-    { key: "caps", label: "Capabilities", done: capsReady },
-  ];
-  return (
-    <div style={{ marginTop: 6, display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-      <span style={{ fontSize: 12, color: D.muted, fontWeight: 600 }}>Onboarding:</span>
-      {items.map((item) => (
-        <span
-          key={item.key}
-          style={{
-            fontSize: 12,
-            padding: "2px 6px",
-            borderRadius: 4,
-            background: item.done ? tint(D.green, 10) : tint(D.amber, 10),
-            color: item.done ? D.green : D.amber,
-            fontWeight: 500,
-          }}
-        >
-          {item.done ? "✓" : "○"} {item.label}
-        </span>
-      ))}
-      {payrollAvailable && onOpenPayroll && (
-        <button
-          type="button"
-          onClick={onOpenPayroll}
-          style={{
-            padding: "2px 8px",
-            minHeight: 28,
-            background: "transparent",
-            border: `1px solid ${D.border}`,
-            borderRadius: 4,
-            color: D.teal,
-            fontSize: 12,
-            cursor: "pointer",
-          }}
-        >
-          Payroll setup
-        </button>
-      )}
-      {status === "prospective" && (
-        <a
-          href="/admin/recruiting"
-          style={{ fontSize: 12, color: D.teal, textDecoration: "underline", padding: "2px 4px" }}
-        >
-          Recruiting
-        </a>
-      )}
-    </div>
-  );
-}
-
-function TechRowActions({
-  tech: t,
-  isAdmin,
-  ownStaffId,
-  uploadingId,
-  onEdit,
-  onEarnings,
-  onCapabilities,
-  onPhoto,
-  onHire,
-  onDeactivate,
-  onActivate,
-}) {
-  const canPhoto = isAdmin || t.id === ownStaffId;
-  const photoOpacity = uploadingId !== null && uploadingId !== t.id ? 0.4 : uploadingId === t.id ? 0.6 : 1;
-  return (
-    <div className="u-mobile-slider flex gap-2 sm:flex-wrap">
-      {isAdmin && (
-        <>
-          <button onClick={() => onEdit(t)} style={sBtn(D.teal, D.white)}>Edit</button>
-          <button onClick={() => onEarnings(t)} style={sBtn(D.teal, D.white)}>Earnings</button>
-          <button onClick={() => onCapabilities(t)} style={sBtn(D.teal, D.white)}>Capabilities</button>
-        </>
-      )}
-      {canPhoto && (
-        <button
-          onClick={() => onPhoto(t.id)}
-          disabled={uploadingId !== null}
-          style={{
-            ...sBtn(D.teal, D.white),
-            cursor: uploadingId !== null ? "wait" : "pointer",
-            opacity: photoOpacity,
-          }}
-        >
-          {uploadingId === t.id ? "Uploading…" : "Photo"}
-        </button>
-      )}
-      {t.hire_action === "hire" && (
-        <button
-          onClick={(event) => onHire(t, event)}
-          style={sBtn(D.teal, D.white)}
-        >
-          Hired
-        </button>
-      )}
-      {isAdmin && t.hire_action !== "hire" && (
-        <button
-          onClick={(event) => (t.active ? onDeactivate(t, event) : onActivate(t))}
-          title={t.employment_status === "prospective" ? "Marks this hire as started. They sign in with their linked Google account or set a password via Forgot password on the admin login." : undefined}
-          style={t.active ? sBtn("transparent", D.muted) : sBtn(D.teal, D.white)}
-        >
-          {t.active ? "Deactivate" : "Activate"}
-        </button>
-      )}
-    </div>
-  );
-}
-
-function formatTechPayMeta(tech) {
-  return [
-    tech.job_title || "",
-    tech.pay_rate != null && tech.pay_rate !== "" ? `$${parseFloat(tech.pay_rate).toFixed(2)}/hr` : "",
-    tech.employment_type ? (tech.employment_type === "w2" ? "W-2" : "1099") : "",
-  ].filter(Boolean).join(" · ");
-}
-
-function TechDetailsCell({ tech: t, isAdmin, status, workDaysEnabled, shiftHoursEnabled, payrollAvailable, onOpenPayroll }) {
-  const licenseInfo = isAdmin ? licenseBadgeInfo(t) : null;
-  const payMeta = formatTechPayMeta(t);
-  const workDaysText = workDaysEnabled ? describeWorkDays(t.work_days) : "";
-  const shiftHoursText = shiftHoursEnabled ? describeShiftHours(t.shift_start, t.shift_end) : "";
-  return (
-    <td className="ui-table-cell" style={{ ...ROW_CELL_STYLE, color: D.heading, fontWeight: 500 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-        <span>{t.name}</span>
-        {t.role === "admin" && <span style={sBadge(D.border, D.text)}>Admin</span>}
-      </div>
-      {isAdmin && <div style={ROW_SUB_LINE}>{describeStartPoint(t)}</div>}
-      {workDaysText && <div style={ROW_SUB_LINE}>{`Works ${workDaysText}`}</div>}
-      {shiftHoursText && <div style={ROW_SUB_LINE}>{`Shift ${shiftHoursText}`}</div>}
-      {isAdmin && Number(t.ramp_extra_minutes) > 0 && (
-        <div style={ROW_SUB_LINE}>{`+${t.ramp_extra_minutes} min/stop ramp`}</div>
-      )}
-      {payMeta && <div style={ROW_SUB_LINE}>{payMeta}</div>}
-      {licenseInfo && <div style={{ ...ROW_SUB_LINE, color: licenseInfo.tone }}>{licenseInfo.text}</div>}
-      {isAdmin && (
-        <OnboardingReadinessStrip
-          tech={t}
-          status={status}
-          payrollAvailable={payrollAvailable}
-          onOpenPayroll={onOpenPayroll}
-        />
-      )}
-    </td>
-  );
-}
-
-function TechStatusCell({ tech: t, status }) {
-  const statusTone = status === "active" ? D.green : status === "prospective" ? D.amber : D.red;
-  const statusLabel = status === "active" ? "Active" : status === "prospective" ? "Prospective" : "Inactive";
-  const showCapabilities = Boolean(t.capability_summary && (t.field_dispatchable || t.employment_status === "prospective"));
-  return (
-    <td className="ui-table-cell" style={ROW_CELL_STYLE}>
-      <span style={sBadge(tint(statusTone), statusTone)}>{statusLabel}</span>
-      {t.employment_status === "active" && (
-        <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-          {t.field_dispatchable ? "Field dispatchable" : "Office only"}
-        </div>
-      )}
-      {t.hire_google_only && (
-        <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-          {GOOGLE_ONLY_LABELS[t.hire_google_only] || GOOGLE_ONLY_LABELS.off}
-        </div>
-      )}
-      {showCapabilities && (
-        <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-          {summarizeCapabilityCounts(t.capability_summary)}
-        </div>
-      )}
-    </td>
-  );
-}
-
-function TeamTechRow({
-  tech: t,
-  isAdmin,
-  ownStaffId,
-  workDaysEnabled,
-  shiftHoursEnabled,
-  payrollAvailable,
-  onOpenPayroll,
-  uploadingId,
-  onEdit,
-  onEarnings,
-  onCapabilities,
-  onPhoto,
-  onHire,
-  onDeactivate,
-  onActivate,
-}) {
-  const status = t.employment_status || (t.active ? "active" : "inactive");
-  const formattedTwilio = t.twilio_number
-    ? TECH_LINE_NUMBERS.find((n) => n.number === t.twilio_number)?.formatted || t.twilio_number
-    : null;
-
-  return (
-    <tr className="ui-table-row" style={{ opacity: status === "inactive" ? 0.5 : 1 }}>
-      <td className="ui-table-cell" style={ROW_CELL_STYLE}>
-        <TechAvatar tech={t} />
-      </td>
-      <TechDetailsCell
-        tech={t}
-        isAdmin={isAdmin}
-        status={status}
-        workDaysEnabled={workDaysEnabled}
-        shiftHoursEnabled={shiftHoursEnabled}
-        payrollAvailable={payrollAvailable}
-        onOpenPayroll={onOpenPayroll}
-      />
-      <td className="ui-table-cell" style={{ ...ROW_CELL_STYLE, color: D.muted, fontFamily: MONO, fontSize: 14 }}>
-        {t.phone || "\u2014"}
-        {formattedTwilio && <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>Line {formattedTwilio}</div>}
-      </td>
-      <td className="ui-table-cell" style={{ ...ROW_CELL_STYLE, color: D.muted, fontSize: 14 }}>
-        {t.email || "\u2014"}
-      </td>
-      <TechStatusCell tech={t} status={status} />
-      <td className="ui-table-cell" style={ROW_CELL_STYLE}>
-        <TechRowActions
-          tech={t}
-          isAdmin={isAdmin}
-          ownStaffId={ownStaffId}
-          uploadingId={uploadingId}
-          onEdit={onEdit}
-          onEarnings={onEarnings}
-          onCapabilities={onCapabilities}
-          onPhoto={onPhoto}
-          onHire={onHire}
-          onDeactivate={onDeactivate}
-          onActivate={onActivate}
-        />
-      </td>
-    </tr>
-  );
-}
-
-// Roster sublabel for the Team table: "5 qualified", "2 need review · 1 off",
-// or "Capabilities not set" when the row predates the editor.
-function summarizeCapabilityCounts(summary) {
-  const parts = [];
-  if (summary.qualified) parts.push(`${summary.qualified} qualified`);
-  if (summary.review_required) parts.push(`${summary.review_required} need${summary.review_required === 1 ? "s" : ""} review`);
-  if (summary.off) parts.push(`${summary.off} off`);
-  if (!parts.length) return "Capabilities not set";
-  if (summary.unset) parts.push(`${summary.unset} not set`);
-  return parts.join(" \u00b7 ");
 }
 
 const CAPABILITY_STATE_OPTIONS = [
