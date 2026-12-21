@@ -190,6 +190,34 @@ postgres('Inventory products (live Postgres)', () => {
       expect(score()).toBeCloseTo(24.49, 6);
     });
 
+    test.each([{ shipping_cost: -10 }, { tax_rate: -0.05 }])('an invalid saved amount cannot reduce a new offer (%j)', async (charges) => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const price = await addPrice(product, {}, { ...saved, ...charges });
+      const res = await call('put', '/:productId/pricing', {
+        params: { productId: product.id }, body: { vendorId: price.vendor_id, price: 100 },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(await trx('vendor_pricing').where({ id: price.id }).first()).toEqual(price);
+      expect(await countOf('price_history', product.id)).toBe(0);
+      const fixed = await reprice(product, price.vendor_id, { shippingCost: 10, taxRate: 0.05 });
+      expect(fixed.landed_cost).toBe('115.50');
+    });
+
+    test.each([
+      ['32 oz', { unit_size_oz: 32 }],
+      ['10 stations', { unit_size_oz: null, container_size: '10 stations' }],
+    ])('a half-cent manual pack saves the same catalog total for %s', async (quantity, pack) => {
+      const product = await addProduct(pack);
+      const price = await addPrice(product, { name: 'Synthetic SiteOne Supply' }, { price: 12, quantity });
+      const row = await reprice(product, price.vendor_id, { price: 10.075, taxRate: 0 });
+      const catalog = () => trx('products_catalog').where({ id: product.id }).first();
+      expect(row.landed_cost).toBe('10.08');
+      expect(Number((await catalog()).best_price)).toBe(10.08);
+      delete process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS;
+      await reprice(product, price.vendor_id, { price: 10.075, quantity, taxRate: 0 });
+      expect(Number((await catalog()).best_price)).toBe(10.07);
+    });
+
     test('a price-only save uses the saved shipping and tax rate on the new price throughout', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
       const price = await addPrice(product, {}, saved);

@@ -19,15 +19,27 @@ function decimal(value, format, limit) {
   return amount < limit ? amount : NaN;
 }
 
-function manualInputs(body) {
-  const price = decimal(body.price, fourPlaces, 100000000);
-  const shippingCost = decimal(body.shippingCost, twoPlaces, 1000000);
-  const taxRate = decimal(body.taxRate, fourPlaces, 10);
-  if (Number.isNaN(shippingCost) || Number.isNaN(taxRate)) return null;
-  return { price, shippingCost, taxRate, quantity: body.quantity };
+const manualPrice = (price) => decimal(price, fourPlaces, 100000000);
+
+function manualDelivery(body, previous) {
+  // Defaults only fill omitted fields. Explicit zeros and clears win. Check
+  // the locked offer too, since older entries can contain negative charges.
+  const { shippingCost = previous?.shipping_cost, taxRate = previous?.tax_rate } = body;
+  const ship = decimal(shippingCost, twoPlaces, 1000000);
+  const tax = decimal(taxRate, fourPlaces, 10);
+  if (Number.isNaN(ship) || Number.isNaN(tax)) return null;
+  // The form sends '' for an omitted pack. Knex skips undefined on update.
+  const quantity = previous && !String(body.quantity ?? '').trim() ? previous.quantity : body.quantity;
+  return { shippingCost: ship, taxRate: tax, quantity: quantity ?? null };
 }
 
-// Inputs from the columns or manualInputs have at most four places each.
+// The unit conversion may put an exact half cent just below the tie.
+function catalogAmount(row, total) {
+  if (!manualCostsEnabled(row.source_type)) return Math.round(total * 100) / 100;
+  return Number(twoPlaces.format(total.toPrecision(15)));
+}
+
+// Inputs from the columns or manual form have at most four places each.
 // Keep the product of two fixed-point numbers exact through the half cent.
 const scaled = (amount) => BigInt(Math.round((Number(amount) || 0) * 10000));
 function manualTotal(price, shipping, taxRate) {
@@ -40,4 +52,4 @@ function vendorTotal(row, price, parts) {
   return calculate(price, parts.ship, parts.tax);
 }
 
-module.exports = { manualCostsEnabled, manualInputs, manualTotal, vendorTotal };
+module.exports = { manualCostsEnabled, manualPrice, manualDelivery, manualTotal, vendorTotal, catalogAmount };

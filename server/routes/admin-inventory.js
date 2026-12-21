@@ -28,7 +28,7 @@ const {
 } = require('../services/product-costing');
 const { shippingFor } = require('../services/price-scan/shipping-rules');
 const { syncPricesToEstimator } = require('../services/price-sync');
-const { manualCostsEnabled, manualInputs, manualTotal, vendorTotal } = require('../services/inventory-manual-price');
+const { manualCostsEnabled, manualPrice, manualDelivery, manualTotal, vendorTotal, catalogAmount } = require('../services/inventory-manual-price');
 const protocols = require('../config/protocols.json');
 const { lawnProtocols } = require('../services/lawn-program');
 const { validateRule } = require('../services/service-report/lawn-watering-rule');
@@ -2333,17 +2333,7 @@ function manualLandedPerOz(manualCosts, sizeOz, perOz, landed, shipping, tax) {
   return Math.round(landed / sizeOz * 10000) / 10000;
 }
 
-// Resolve omissions from the locked offer only. A shipping estimate or old
-// delivered total is not a stated charge. Explicit null/blank still clears it.
-function manualPriceCosts(body, previous, manualCosts) {
-  const { price } = body;
-  let { shippingCost, taxRate, quantity } = body;
-  if (previous) {
-    if (shippingCost === undefined) shippingCost = previous.shipping_cost;
-    if (taxRate === undefined) taxRate = previous.tax_rate;
-    // The form sends an empty quantity when staff edit just the price.
-    if (!String(quantity ?? '').trim()) quantity = previous.quantity;
-  }
+function manualPriceCosts(price, { shippingCost, taxRate, quantity }, manualCosts) {
   const sizeOz = quantityToOz(quantity);
   // Stated free shipping suppresses the vendor's estimated shipping rule.
   const enteredShipping = shippingCost === 0 ? 0 : shippingCost || null;
@@ -2408,9 +2398,7 @@ router.put('/:productId/pricing', async (req, res, next) => {
       skuColumn = { vendor_sku: sku };
     }
     const manualCosts = manualCostsEnabled(sourceType);
-    const inputs = manualCosts ? manualInputs(req.body) : req.body;
-    if (!inputs) return res.status(400).json({ error: 'Enter a valid shipping cost and tax rate' });
-    const { price } = inputs;
+    const price = manualCosts ? manualPrice(req.body.price) : req.body.price;
     if (!(numberOrNull(price) > 0)) return res.status(400).json({ error: 'price must be greater than 0' });
     const confidence = numberOrNull(req.body.confidenceScore);
     const branch = req.body.branchLocation || null;
@@ -2428,7 +2416,7 @@ router.put('/:productId/pricing', async (req, res, next) => {
       branch_location: branch,
       expires_at: req.body.expiresAt || null,
     };
-    await db.transaction(async (trx) => {
+    const saved = await db.transaction(async (trx) => {
       // Product advisory lock FIRST (shared lock-order contract), and the
       // canonical recalculation rides THIS transaction (codex GH r3-push
       // P1): committing the vendor write before a separate recalc left a
@@ -2438,9 +2426,9 @@ router.put('/:productId/pricing', async (req, res, next) => {
       const existing = await trx('vendor_pricing')
         .where({ product_id: productId, vendor_id: vendorId }).forUpdate().first();
       const { columns, previous } = priceListing(existing, skuColumn, url, manualCosts);
-      const fields = manualPriceCosts(inputs, previous, manualCosts);
-      // Knex skips undefined. Do not retain an unpriced placeholder or replaced item's pack.
-      if (manualCosts && fields.quantity === undefined) fields.quantity = null;
+      const delivery = manualCosts ? manualDelivery(req.body, previous) : req.body;
+      if (!delivery) return false;
+      const fields = manualPriceCosts(price, delivery, manualCosts);
       const priceColumns = {
         ...columns,
         ...offer,
@@ -2473,8 +2461,9 @@ router.put('/:productId/pricing', async (req, res, next) => {
       } catch (err) {
         logger.warn('[inventory] manual price snapshot unavailable', { productId, vendorId, code: err.code });
       }
+      return true;
     });
-
+    if (saved === false) return res.status(400).json({ error: 'Correct the shipping cost or tax rate before saving this price.' });
     res.json({ success: true });
   } catch (err) { next(err); }
 });
@@ -3732,9 +3721,9 @@ async function recalcBestPriceLocked(productId, dbc) {
   // of stripping shipping back off; unverified heuristic estimates on 'silent'
   // rows stay ranking-only, and best_price_amount_cached stays raw sticker.
   const bestPrice = countScalable
-    ? Math.round(best.statedPerUnit * catalogCount * 100) / 100
+    ? catalogAmount(best.row, best.statedPerUnit * catalogCount)
     : scalable
-      ? Math.round(best.statedPerOz * unitSizeOz * 100) / 100
+      ? catalogAmount(best.row, best.statedPerOz * unitSizeOz)
       : best.statedPackTotal;
   const countCost = countScalable
     ? { cost_per_unit: Math.round(best.statedPerUnit * 10000) / 10000, cost_unit: 'each' }
