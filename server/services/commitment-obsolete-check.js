@@ -27,9 +27,13 @@ const INACTIVE_OBSOLETE_KINDS = new Set([
 // 'rescheduled' is a pending rebooking request in Waves — never terminal, even past-dated.
 const TERMINAL_VISIT_STATUSES = ['cancelled', 'canceled', 'completed', 'no_show', 'skipped'];
 const TERMINAL_ESTIMATE_STATUSES = ['declined', 'expired', 'accepted', 'cancelled', 'canceled', 'superseded', 'void'];
-const SERVICE_OR_MONEY_GUARD_RE = /\b(?:service|services|account|plan|subscription|membership|autopay|auto[\s-]?pay|billing|invoice|refund|charge|payment|visit|visits|spray|treatment)\b/i;
-const OPT_OUT_OR_ACTION_GUARD_RE = /\b(?:stop|unsubscribe|opt[\s-]?out|remove me|do not (?:text|call|email|contact)|send (?:me |us )?(?:a )?(?:new )?(?:quote|estimate)|call me|text me|email me|reschedule|schedule)\b/i;
-const DIVIDER_OR_QUOTE_LINE_RE = /(?:^|\n)\s*(?:--+|__+|—+|>|On .+ wrote:|Sent from my)/im;
+const DECLINE_ELIGIBLE_KINDS = new Set(['other', 'send_estimate']);
+const DECLINE_BLOCK_PATTERNS = [
+  /\b(?:service|services|account|plan|subscription|membership|autopay|auto[\s-]?pay|billing|invoice|refund|charge|payment|visit|visits|spray|treatment)\b/i,
+  /\b(?:stop|unsubscribe|opt[\s-]?out|remove me|do not (?:text|call|email|contact)|send (?:me |us )?(?:a )?(?:new )?(?:quote|estimate)|call me|text me|email me|reschedule|schedule)\b/i,
+  /(?:^|\n)\s*(?:--+|__+|—+|>|On .+ wrote:|Sent from my)/im,
+  /\?/,
+];
 
 function parseEvidenceQuotes(evidence) {
   let list = evidence;
@@ -67,20 +71,18 @@ function isBareAckCommitment(row, { sourceText = null, ownSubject = null, direct
   return quotes.length === 0 || quotes.every((q) => isBareAcknowledgment(q));
 }
 
-function matchesWholeReplyEstimateDecline(row, { sourceText = null, ownSubject = null, channel = 'email', direction = 'inbound' } = {}) {
-  if (!isInboundRequestRow(row, direction)) return false;
-  if (row.kind !== 'other' && row.kind !== 'send_estimate') return false;
+function matchesWholeReplyEstimateDecline(row, opts = {}) {
+  const { sourceText = null, ownSubject = null, channel = 'email', direction = 'inbound' } = opts;
+  if (!isInboundRequestRow(row, direction) || !DECLINE_ELIGIBLE_KINDS.has(row.kind)) return false;
   const fullText = combinedSourceText({ sourceText, ownSubject });
-  if (!fullText || fullText.length > 240 || fullText.includes('?')) return false;
-  if (SERVICE_OR_MONEY_GUARD_RE.test(fullText) || OPT_OUT_OR_ACTION_GUARD_RE.test(fullText)) return false;
-  if (DIVIDER_OR_QUOTE_LINE_RE.test(fullText)) return false;
+  if (!fullText || fullText.length > 240 || DECLINE_BLOCK_PATTERNS.some((re) => re.test(fullText))) return false;
   const verdict = classifyEstimateReplyDecline({
     channel: channel === 'sms' ? 'sms' : 'email',
     bodyText: fullText,
     subject: ownSubject || '',
     authOk: true,
   });
-  return Boolean(verdict && verdict.disposition);
+  return Boolean(verdict?.disposition);
 }
 
 async function hasUpcomingVisits(conn, customerId, today, { recurringOnly = false } = {}) {
