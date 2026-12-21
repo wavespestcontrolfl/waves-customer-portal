@@ -82,10 +82,7 @@ export default function CallRoutingSettingsV2() {
   const save = async () => {
     setSaving(true);
     try {
-      const r = await adminFetch("/admin/settings/call-routing", {
-        method: "PUT",
-        body: JSON.stringify({ config }),
-      });
+      const r = await adminFetch("/admin/settings/call-routing", { method: "PUT", body: JSON.stringify({ config }) });
       setConfig(r.config);
       await loadStatus();
       showToast("Call routing saved");

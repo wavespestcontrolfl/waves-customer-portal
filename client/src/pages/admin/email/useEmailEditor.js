@@ -16,6 +16,15 @@ const SEND_ERRORS = {
   compose: "Failed to send: ",
 };
 
+const UNCONFIRMED_SEND = {
+  reply: "Reply send was not confirmed. Your draft is still here.",
+  compose: "Email send was not confirmed. Your draft is still here.",
+};
+
+function sendError(kind, messageId, message) {
+  return (current) => ({ ...current, [kind]: { messageId, error: true, message } });
+}
+
 function replySubject(subject) {
   const raw = String(subject || "").trim();
   return /^re:/i.test(raw) ? raw : `Re: ${raw}`;
@@ -312,15 +321,12 @@ export default function useEmailEditor(userId) {
   const sendEmail = async (kind, payload, snapshot, replyId, onSuccess) => {
     const key = kind === "compose" ? "compose" : `reply:${replyId}`;
     if (draftSession.attempts[key]) return;
-    const showSendError = (message) => {
-      setSendFeedback((current) => ({ ...current, [kind]: { messageId: replyId, error: true, message } }));
-    };
     if (!setEmailSending(draftSession, kind, true)) return;
     setSendFeedback((current) => ({ ...current, [kind]: null }));
     const attempt = { id: crypto.randomUUID(), status: "running", startedAt: new Date().toISOString(), snapshot, replyId };
     if (!updateEmailSendAttempt(draftSession, key, attempt)) {
       setEmailSending(draftSession, kind, false);
-      showSendError("Send was not started because its recovery record could not be saved.");
+      setSendFeedback(sendError(kind, replyId, "Send was not started because its recovery record could not be saved."));
       return;
     }
     let accepted = false;
@@ -339,13 +345,13 @@ export default function useEmailEditor(userId) {
       // the guard instead of locking the composer behind reconciliation.
       if (response.status === 401 || response.status === 403) {
         updateEmailSendAttempt(draftSession, key, null, attempt.id);
-        showSendError(SEND_ERRORS[kind] + "Your session is not authorized to send email. Sign in again and retry.");
+        setSendFeedback(sendError(kind, replyId, SEND_ERRORS[kind] + "Your session is not authorized to send email. Sign in again and retry."));
         return;
       }
       const result = await response.json();
       if (result.status === "failed") {
         updateEmailSendAttempt(draftSession, key, null, attempt.id);
-        showSendError(SEND_ERRORS[kind] + (result.error || "The email was not accepted."));
+        setSendFeedback(sendError(kind, replyId, SEND_ERRORS[kind] + (result.error || "The email was not accepted.")));
         return;
       }
       if (!response.ok || !result.success || !result.messageId) throw new Error("Email outcome unknown");
@@ -360,10 +366,10 @@ export default function useEmailEditor(userId) {
       if (draftSession.saved) updateEmailSendAttempt(draftSession, key, null, attempt.id);
     } catch {
       if (accepted) {
-        showSendError("Gmail accepted the email. The inbox could not refresh; do not resend it.");
+        setSendFeedback(sendError(kind, replyId, "Gmail accepted the email. The inbox could not refresh; do not resend it."));
       } else {
         updateEmailSendAttempt(draftSession, key, { ...attempt, status: "outcome_unknown" }, attempt.id);
-        showSendError(kind === "reply" ? "Reply send was not confirmed. Your draft is still here." : "Email send was not confirmed. Your draft is still here.");
+        setSendFeedback(sendError(kind, replyId, UNCONFIRMED_SEND[kind]));
       }
     } finally {
       setEmailSending(draftSession, kind, false);

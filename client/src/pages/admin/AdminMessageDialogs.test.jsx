@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
 import CallLogTabV2 from "./CallLogTabV2";
 import NotificationEventsTabV2 from "./NotificationEventsTabV2";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
@@ -79,4 +80,20 @@ it("leaves routing unchanged on cancel and reports a failed reset", async () => 
   fireEvent.click(reset);
   fireEvent.click(question().getByRole("button", { name: "Reset routing" }));
   expect(await screen.findByText("Reset failed: Unavailable")).toBeVisible();
+});
+
+it("shows a missing account phone without opening a conversation on the estimate's old number", async () => {
+  fetch.mockResolvedValue(reply({ customer: { id: "sample", phone: null } }));
+  const open = vi.fn();
+  let pending;
+  await act(async () => {
+    pending = openEstimateMessages({ customerId: "sample", customerPhone: "+15555550101" }, open);
+  });
+  expect(await screen.findByRole("dialog", { name: "Confirmation" })).toHaveTextContent("This customer has no current phone number.");
+  await act(async () => {
+    fireEvent.click(question().getByRole("button", { name: "OK" }));
+    await pending;
+  });
+  expect(open).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { name: "Confirmation" })).toBeNull();
 });

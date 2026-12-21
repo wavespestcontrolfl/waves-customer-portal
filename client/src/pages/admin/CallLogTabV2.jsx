@@ -618,11 +618,24 @@ function useRetainedCallsRefresh(active, loadCalls) {
   }, [active]);
 }
 
+function useCallDialogs(active, calls) {
+  const { ask, dialog } = useAdminDialogs(active !== false && calls);
+  const confirmCall = (call, to) => ask(
+    `Call ${getCallDisplayName(call)} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`,
+    { confirmLabel: "Call" },
+  );
+  const askFeedback = () => ask(
+    "What was wrong with the call routing decision?",
+    { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" },
+  );
+  return { confirmCall, askFeedback, dialog };
+}
+
 export default function CallLogTabV2({ active, mobileActionTarget }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
-  const { ask, dialog } = useAdminDialogs(active && calls);
+  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, calls);
   const [currentMonth, setCurrentMonth] = useState(null);
   const [historySort, setHistorySort] = useState(receivedNewest);
   const [loadedSearch, setLoadedSearch] = useState("");
@@ -896,11 +909,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
   const handleCallBack = async (call) => {
     const to = getCallBackTarget(call);
     if (!to || callbackCallingId) return;
-    const displayName = getCallDisplayName(call);
-    const ok = await ask(`Call ${displayName} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`, {
-      confirmLabel: "Call",
-    });
-    if (!ok) return;
+    if (!(await confirmCall(call, to))) return;
     setCallbackCallingId(call.id);
     setCallbackResult(null);
     try {
@@ -990,10 +999,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     let note = "";
     const wrongFields = [];
     if (verdict === "deny") {
-      const response = await ask(
-        "What was wrong with the call routing decision?",
-        { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" },
-      );
+      const response = await askFeedback();
       if (response === null) return;
       note = response.trim();
       wrongFields.push("routing");

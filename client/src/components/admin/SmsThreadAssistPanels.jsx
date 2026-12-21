@@ -228,6 +228,20 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
   );
 }
 
+function useDraftDialogs(drafts, fromNumber, recipientKey, composerDraftId, setError) {
+  const subject = useMemo(
+    () => ({ drafts, fromNumber, recipientKey, composerDraftId }),
+    [drafts, fromNumber, recipientKey, composerDraftId],
+  );
+  const { ask, dialog } = useAdminDialogs(subject);
+  const blockOffline = () => {
+    if (!isBrowserOffline()) return false;
+    setError(offlineBlockMessage('sms'));
+    return true;
+  };
+  return { ask, dialog, blockOffline };
+}
+
 export function SmsInlinePendingDrafts({
   drafts,
   loadedMessageDraft = null,
@@ -238,16 +252,10 @@ export function SmsInlinePendingDrafts({
   const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    setError('');
-  }, [recipientKey]);
+  useEffect(() => { setError(''); }, [recipientKey]);
 
   const composerDraftId = loadedMessageDraft?.id || null;
-  const subject = useMemo(
-    () => ({ drafts, fromNumber, recipientKey, composerDraftId }),
-    [drafts, fromNumber, recipientKey, composerDraftId],
-  );
-  const { ask, dialog } = useAdminDialogs(subject);
+  const { ask, dialog, blockOffline } = useDraftDialogs(drafts, fromNumber, recipientKey, composerDraftId, setError);
   const list = (Array.isArray(drafts) ? drafts : []).filter((d) => !composerDraftId || d.id !== composerDraftId);
   if (list.length === 0 && !error) return null;
 
@@ -272,15 +280,12 @@ export function SmsInlinePendingDrafts({
   };
 
   const handleApprove = async (draft) => {
-    if (isBrowserOffline()) {
-      setError(offlineBlockMessage('sms'));
-      return;
-    }
+    if (blockOffline()) return;
     const to = draft.recipientPhone || 'the customer';
     const prompt = draft.intent === 'estimate_clarify'
       ? `Send this clarify ask to ${to}? If the customer already answered part of it, only the still-missing questions are sent.`
       : `Send this draft to ${to} as-is?`;
-    if (!(await ask(prompt, { confirmLabel: 'Send' }))) return;
+    if (!(await ask(prompt, { confirmLabel: 'Send' })) || blockOffline()) return;
     const payload = fromNumber ? { fromNumber } : {};
     void runAction(draft, 'sent', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/approve`, {
       method: 'PUT',
@@ -289,12 +294,9 @@ export function SmsInlinePendingDrafts({
   };
 
   const handleRevise = async (draft, revisedResponse) => {
-    if (isBrowserOffline()) {
-      setError(offlineBlockMessage('sms'));
-      return;
-    }
+    if (blockOffline()) return;
     const to = draft.recipientPhone || 'the customer';
-    if (!(await ask(`Send the revised text to ${to}?`, { confirmLabel: 'Send' }))) return;
+    if (!(await ask(`Send the revised text to ${to}?`, { confirmLabel: 'Send' })) || blockOffline()) return;
     const payload = fromNumber ? { revisedResponse, fromNumber } : { revisedResponse };
     void runAction(draft, 'sent', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/revise`, {
       method: 'PUT',

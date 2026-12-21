@@ -14,6 +14,7 @@
 // pinned to the customer the panel was opened for.
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { showAdminDialog } from "../showAdminDialog";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Button, Textarea } from "../../ui";
@@ -72,7 +73,7 @@ export async function openEstimateMessages(estimate, openMessages) {
     if (!customer?.phone) throw new Error("This customer has no current phone number.");
     openMessages?.({ id: customer.id, firstName: customer.first_name, lastName: customer.last_name, phone: customer.phone });
   } catch (err) {
-    window.alert(err?.message || "Could not load the customer's current contact.");
+    await showAdminDialog(err?.message || "Could not load the customer's current contact.", { confirmLabel: "OK", cancelLabel: null });
   }
 }
 

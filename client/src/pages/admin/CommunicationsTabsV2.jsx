@@ -330,9 +330,7 @@ export function SmsTemplatesTabV2() {
     try {
       await adminFetch(
         `/admin/sms-templates/${encodeURIComponent(templateKey)}/variants/${encodeURIComponent(variantKey)}`,
-        {
-          method: "DELETE",
-        },
+        { method: "DELETE" },
       );
       setVariantsByKey((prev) => ({
         ...prev,

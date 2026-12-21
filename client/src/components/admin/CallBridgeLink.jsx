@@ -5,8 +5,8 @@
 // Renders as an inline <button>styled like a link by default so the
 // caller can pass className / style to match the surrounding text.
 
-import { useEffect, useMemo } from "react";
-import { createRoot } from "react-dom/client";
+import { useMemo } from "react";
+import { showAdminDialog } from "./showAdminDialog";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 
@@ -26,34 +26,8 @@ function buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId
   });
 }
 
-// Quick actions also start calls from menus that close before the question
-// opens. Give those callers a short-lived host independent of the menu.
-function CallQuestion({ message, options, resolve }) {
-  const { ask, dialog } = useAdminDialogs();
-  useEffect(() => { void ask(message, options).then(resolve); }, [ask, message, options, resolve]);
-  return dialog;
-}
-
-async function showCallQuestion(message, options) {
-  const host = document.createElement("div");
-  document.body.appendChild(host);
-  const root = createRoot(host);
-  try {
-    return await new Promise((resolve) => {
-      root.render(<CallQuestion message={message} options={options} resolve={resolve} />);
-    });
-  } finally {
-    root.unmount();
-    host.remove();
-  }
-}
-
 let calling = false;
-export function callViaBridge(phone, customerName = "", fromNumber = DEFAULT_FROM, customerIdHint = null, onSiteVisitId) {
-  return requestCall({ phone, customerName, fromNumber, customerIdHint, onSiteVisitId }, showCallQuestion);
-}
-
-async function requestCall({ phone, customerName, fromNumber, customerIdHint, onSiteVisitId }, ask) {
+export async function callViaBridge(phone, customerName = "", fromNumber = DEFAULT_FROM, customerIdHint = null, onSiteVisitId, ask = showAdminDialog) {
   if (!phone || calling) return;
   const href = window.location.href;
   const token = localStorage.getItem("waves_admin_token");
@@ -66,7 +40,7 @@ async function requestCall({ phone, customerName, fromNumber, customerIdHint, on
     const r = await fetch(`${API_BASE}/admin/communications/call`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
         "Content-Type": "application/json",
       },
       body: buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId),
@@ -76,7 +50,7 @@ async function requestCall({ phone, customerName, fromNumber, customerIdHint, on
       throw new Error(data?.error || `HTTP ${r.status}`);
     }
   } catch (err) {
-    await showCallQuestion("Call failed: " + err.message, { confirmLabel: "OK", cancelLabel: null });
+    await showAdminDialog("Call failed: " + err.message, { confirmLabel: "OK", cancelLabel: null });
   } finally {
     calling = false;
   }
@@ -140,7 +114,7 @@ export default function CallBridgeLink({
       type="button"
       onClick={(e) => {
         if (stopPropagation) e.stopPropagation();
-        void requestCall(target, ask);
+        void callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask);
       }}
       className={className}
       // Default: apply BASE_STYLE so link-style callers keep the inline-tel:

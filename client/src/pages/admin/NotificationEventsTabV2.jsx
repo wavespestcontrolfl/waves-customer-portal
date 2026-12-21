@@ -267,9 +267,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   const [toast, setToast] = useState("");
   const loadSeqRef = useRef(0);
 
-  const markPending = (key, value) => {
-    setPending((prev) => ({ ...prev, [key]: value }));
-  };
+  const markPending = (key, value) => setPending((prev) => ({ ...prev, [key]: value }));
 
   const loadEvents = useCallback(() => {
     const seq = ++loadSeqRef.current;
