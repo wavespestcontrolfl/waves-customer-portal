@@ -101,7 +101,7 @@ async function readUnavailableRuns(knex, since) {
 }
 
 function formatDay(value) {
-  return dateOnlyString(value) || (value ? String(value).slice(0, 10) : 'unknown-date');
+  return dateOnlyString(value) || 'unknown-date';
 }
 
 function buildFindingLines({ hiddenPhotos, missingHero, unavailableRuns }) {
