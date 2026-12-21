@@ -356,11 +356,11 @@ async function namedDevices(technicianId, conn) {
 // same route data the sender sends by; any other, the first line only. A
 // verified device gets `push` itself, so a recheck that clears its second
 // line still reaches it.
-const forDevice = (push, verifiedNow) => (_adminUserId, sub) => {
+const forDevice = (push, verifiedNow, fallback = null) => (_adminUserId, sub) => {
   const seen = sub && sub.platform === 'ios' && sub.device_token ? verifiedNow().get(String(sub.id)) : null;
   return seen && seen.token === sub.device_token && seen.data === routeData(sub.subscription_data)
     ? push
-    : { ...push, body: '' };
+    : fallback || { ...push, body: '' };
 };
 
 /**
@@ -1703,6 +1703,7 @@ async function refreshVisitCards(rows, conn = db) {
 }
 
 module.exports = {
+  namedDevices, forDevice,
   // The per-visit ordering chain, shared with visit-prep-tech-alert.js so a
   // photo alert and a move/cancel notice for the same visit deliver in
   // commit order (one queue, not two).

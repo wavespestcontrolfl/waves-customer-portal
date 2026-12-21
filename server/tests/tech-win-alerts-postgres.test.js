@@ -4,7 +4,8 @@ const SKIP = !process.env.DATABASE_URL;
 const knex = require('knex');
 const { randomUUID } = require('node:crypto');
 jest.mock('../models/db', () => jest.fn());
-jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn() }));
+jest.mock('../services/apns', () => ({ STAFF_APP_BUNDLE_ID: 'com.wavespestcontrol.wavespay' }));
+jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn(), staffMfaPushFilter: (q) => q }));
 jest.mock('../services/logger', () => ({ warn: jest.fn(), info: jest.fn(), error: jest.fn() }));
 const { LADDER_TIERS, SERVICE_RATE_CAPS_BPS } = require('../services/dynamic-sales-ladder');
 const { readWinSources } = require('../services/tech-win-sources');
@@ -13,7 +14,14 @@ const { etDateString } = require('../utils/datetime-et');
 const log = require('../services/logger');
 
 (SKIP ? describe.skip : describe)('private win delivery with real PostgreSQL and synthetic staff', () => {
-  let db, conn, push;
+  let db, conn, push, banners;
+  const device = { id: randomUUID(), platform: 'ios', device_token: 'sample-token',
+    subscription_data: { topic: 'com.wavespestcontrol.wavespay', session_exp: 4102444800 } };
+  const deliver = async (tech, content, options) => {
+    if (!(await options.beforeHandoff())) return { superseded: true };
+    banners.push(typeof content === 'function' ? content(tech, device) : content);
+    return { sent: 1 };
+  };
   const id = randomUUID(), other = randomUUID(), customer = randomUUID();
   const now = new Date('2027-01-11T16:00:00Z'), yesterday = new Date('2027-01-10T16:00:00Z');
   const old = new Date('2026-12-01T16:00:00Z');
@@ -40,10 +48,12 @@ const log = require('../services/logger');
   beforeEach(async () => {
     delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
     jest.clearAllMocks();
-    push = { sendToAdminUser: jest.fn(async () => []) };
+    banners = [];
+    push = { sendToAdminUser: jest.fn(deliver) };
     conn = await db.transaction();
     await conn.raw(`
-      create temp table technicians(id uuid, role text, employment_type text, employment_status text, field_dispatchable boolean);
+      create temp table push_subscriptions(id uuid, device_token text, subscription_data jsonb, platform text, admin_user_id uuid, active boolean, customer_id uuid, staff_token_version int);
+      create temp table technicians(id uuid, active boolean default true, auth_token_version int default 1, role text, employment_type text, employment_status text, field_dispatchable boolean);
       create temp table time_entries(id serial, technician_id uuid, entry_type text, status text);
       create temp table scheduled_services(id serial, source_estimate_id uuid, created_at timestamptz, technician_id uuid, status text, track_state text);
       create temp table notification_preferences(admin_user_id uuid, trigger_key text, push_enabled boolean, sound_enabled boolean, bell_enabled boolean);
@@ -57,6 +67,7 @@ const log = require('../services/logger');
       create temp table payroll_checks(id uuid, run_id uuid, technician_id uuid, commission_cents int, status text, pay_date date);
       create temp table payroll_runs(id uuid, status text, finalized_at timestamptz);
     `);
+    await conn('push_subscriptions').insert({ ...device, admin_user_id: id, active: true, staff_token_version: 1 });
     await conn('technicians').insert({ id, role: 'technician', employment_type: 'w2', employment_status: 'active', field_dispatchable: true });
     await conn('time_entries').insert({ technician_id: id, entry_type: 'shift', status: 'active' });
   });
@@ -75,7 +86,8 @@ const log = require('../services/logger');
     expect(log.warn).not.toHaveBeenCalled();
     expect(await cards()).toHaveLength(1);
     expect(push.sendToAdminUser).toHaveBeenCalledTimes(1);
-    const [to, banner, { beforeHandoff }] = push.sendToAdminUser.mock.calls[0];
+    const [to, , { beforeHandoff }] = push.sendToAdminUser.mock.calls[0];
+    const [banner] = banners;
     expect(to).toBe(id);
     expect(banner).toMatchObject({ title: 'Estimate accepted', url: '/admin/today', ephemeral: true });
     expect(JSON.stringify(banner)).not.toMatch(new RegExp(`[$%]|${customer}|${id}|${good}`));
@@ -86,6 +98,46 @@ const log = require('../services/logger');
     await conn('estimates').where({ id: good }).update({ sold_by_technician_id: other });
     expect(await beforeHandoff()).toBe(false);
     expect(await filterWinCards(conn, id, await cards(), now)).toEqual([]);
+  });
+
+  test('reassigned devices only receive generic copy, even after a verified device', async () => {
+    await addSale();
+    await sweep();
+    expect(banners[0].title).toBe('Estimate accepted');
+    const [tech, content, options] = push.sendToAdminUser.mock.calls[0];
+    await conn('push_subscriptions').update({ admin_user_id: other });
+    await deliver(tech, content, options);
+    expect(banners[1]).toMatchObject({ title: 'New activity', url: '/admin/today' });
+    expect(JSON.stringify(banners[1])).not.toMatch(/estimate|review|commission|paycheck|scoreboard/i);
+  });
+
+  test('two sweeps preparing the same event cannot both claim the first handoff', async () => {
+    await addSale();
+    push.sendToAdminUser.mockResolvedValueOnce({ sent: 0 }).mockResolvedValueOnce({ sent: 0 });
+    await sweep();
+    await sweep();
+    const [first, second] = push.sendToAdminUser.mock.calls;
+    expect(await first[2].beforeHandoff()).toBe(true);
+    expect(await second[2].beforeHandoff()).toBe(false);
+    expect(await cards()).toHaveLength(1);
+  });
+
+  test('a pre-handoff drive defers the banner and frees the budget without duplicating the card', async () => {
+    await addSale();
+    push.sendToAdminUser.mockImplementationOnce(async (...args) => {
+      await conn('time_entries').insert({ technician_id: id, status: 'active', entry_type: 'drive' });
+      return deliver(...args);
+    });
+    await sweep();
+    expect(banners).toHaveLength(0);
+    expect(await cards()).toHaveLength(1);
+    expect(await conn('tech_notifications').where({ type: 'scoreboard_win' })).toHaveLength(0);
+    await conn('time_entries').where({ entry_type: 'drive' }).update({ status: 'closed' });
+    await sweep();
+    await sweep();
+    expect(banners).toHaveLength(1);
+    expect(await cards()).toHaveLength(1);
+    expect(await conn('tech_notifications').where({ type: 'scoreboard_win' })).toHaveLength(1);
   });
 
   test('clocking out during source verification stops the device handoff', async () => {
@@ -113,7 +165,7 @@ const log = require('../services/logger');
     await conn('review_incentive_payouts').insert([credit, credit]);
     await sweep();
     expect(await cards()).toHaveLength(1);
-    expect(push.sendToAdminUser.mock.calls[0][1].title).toBe('Google review credited');
+    expect(banners[0].title).toBe('Google review credited');
     await conn('google_reviews').update({ missing_since: now });
     expect(await filterWinCards(conn, id, await cards(), now)).toEqual([]);
     await conn('google_reviews').update({ missing_since: null, link_source: 'click_auto' });
@@ -266,7 +318,8 @@ const log = require('../services/logger');
     process.env.GATE_TECH_REWARDS_SCOREBOARD = 'true';
     await sweep();
     expect(push.sendToAdminUser).toHaveBeenCalledTimes(1);
-    const [, banner, { beforeHandoff }] = push.sendToAdminUser.mock.calls[0];
+    const [banner] = banners;
+    const [, , { beforeHandoff }] = push.sendToAdminUser.mock.calls[0];
     expect(banner.url).toBe('/admin/timetracking?tab=scoreboard');
     await conn('time_entries').update({ status: 'closed' });
     expect(await beforeHandoff()).toBe(false);
@@ -301,11 +354,14 @@ const log = require('../services/logger');
     expect(push.sendToAdminUser).not.toHaveBeenCalled();
     await conn('notification_preferences').update({ push_enabled: true, bell_enabled: false });
     await addSale();
-    push.sendToAdminUser.mockRejectedValueOnce(new Error('offline'));
+    push.sendToAdminUser.mockImplementationOnce(async (...args) => {
+      await deliver(...args);
+      throw new Error('offline');
+    });
     await sweep();
     await sweep();
     expect(push.sendToAdminUser).toHaveBeenCalledTimes(1);
-    expect(push.sendToAdminUser.mock.calls[0][1].silent).toBe(true);
+    expect(banners[0].silent).toBe(true);
     expect(await filterWinCards(conn, id, await cards(), now)).toEqual([]);
   });
 });

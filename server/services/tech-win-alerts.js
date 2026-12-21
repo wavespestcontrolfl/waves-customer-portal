@@ -10,6 +10,7 @@ const { techRewardsScoreboardLive } = require('../config/feature-gates');
 const { readTechPushState, MAX_SCOREBOARD_PUSHES_PER_DAY } = require('./tech-scoreboard-v3-notifications');
 const { readWinSources } = require('./tech-win-sources');
 const pushService = require('./push-notifications');
+const { namedDevices, forDevice } = require('./tech-visit-notifications');
 
 const WIN_TYPES = new Set(['scoreboard_win', 'tech_win']);
 const COPY = {
@@ -42,52 +43,83 @@ async function ready(conn, id, now) {
     .first('technicians.id', 'prefs.push_enabled', 'prefs.bell_enabled', 'prefs.sound_enabled');
 }
 
-async function claim(conn, id, now) {
+const lock = (trx, id) => trx.raw("SELECT pg_advisory_xact_lock(hashtext('scoreboard_push:' || ?))", [id.toLowerCase()]);
+
+// Save cards once, even without a device. Only one event in a batch can
+// become a banner. An interrupted preflight consumes no delivery allowance.
+async function stage(conn, id, now) {
   return conn.transaction(async (trx) => {
-    await trx.raw("SELECT pg_advisory_xact_lock(hashtext('scoreboard_push:' || ?))", [id.toLowerCase()]);
+    await lock(trx, id);
     const state = await ready(trx, id, now);
     if (!state) return null;
     const events = await recent(trx, id, now);
     if (!events.length) return null;
-    const seen = await trx('tech_notifications').whereIn('dedupe_key', events.map((e) => keyFor(id, e))).pluck('dedupe_key');
-    const fresh = events.filter((e) => !seen.includes(keyFor(id, e)));
-    if (!fresh.length) return null;
+    const seen = await trx('tech_notifications').whereIn('dedupe_key', events.map((e) => keyFor(id, e)))
+      .select('id', 'type', 'payload', 'dedupe_key', 'dismissed_at');
+    const pending = seen.find((r) => r.type === 'tech_win' && r.payload.pushPending);
+    const fresh = events.filter((e) => !seen.some((r) => r.dedupe_key === keyFor(id, e)));
+    if (!pending && !fresh.length) return null;
     const { todayPushCount } = await readTechPushState(trx, id, etDateString(now));
-    const banner = state.push_enabled !== false && todayPushCount < MAX_SCOREBOARD_PUSHES_PER_DAY;
-    // One banner per batch, even for multiple credits. Muted events still get
-    // a durable key so turning alerts on tomorrow cannot replay them.
+    const enabled = state.push_enabled !== false && todayPushCount < MAX_SCOREBOARD_PUSHES_PER_DAY;
     const rows = fresh.map((e, i) => ({
-      technician_id: id, dedupe_key: keyFor(id, e), type: banner && i === 0 ? 'scoreboard_win' : 'tech_win',
-      message: COPY[e.kind][1], payload: JSON.stringify({ headline: COPY[e.kind][0], kind: e.kind }),
+      technician_id: id, dedupe_key: keyFor(id, e), type: 'tech_win',
+      message: COPY[e.kind][1], payload: JSON.stringify({ headline: COPY[e.kind][0], kind: e.kind,
+        pushPending: enabled && !pending && i === 0, pushOnly: state.bell_enabled === false }),
       dismissed_at: state.bell_enabled === false ? now : null,
     }));
-    const saved = await trx('tech_notifications').insert(rows).onConflict('dedupe_key').ignore().returning(['id', 'type', 'dedupe_key']);
-    return saved.find((r) => r.type === 'scoreboard_win');
+    const saved = rows.length ? await trx('tech_notifications').insert(rows).onConflict('dedupe_key').ignore()
+      .returning(['id', 'payload', 'dedupe_key', 'dismissed_at']) : [];
+    const row = pending || saved.find((r) => r.payload.pushPending);
+    if (!row) return null;
+    if (!enabled || (row.dismissed_at && !row.payload.pushOnly)) {
+      await trx('tech_notifications').where({ id: row.id }).update({ payload: { ...row.payload, pushPending: false } });
+      return null;
+    }
+    return { ...row, silent: state.sound_enabled === false };
   });
 }
 
+// Claim once at the actual provider boundary. A concurrent sweep cannot
+// reserve the same event, or take a slot already used by a weekly recap.
+async function startBanner(trx, id, row, clock) {
+  const { todayPushCount } = await readTechPushState(trx, id, etDateString(clock()));
+  if (todayPushCount >= MAX_SCOREBOARD_PUSHES_PER_DAY) return false;
+  const state = await ready(trx, id, clock());
+  if (!canSend(state, row)) return false;
+  const claim = trx('tech_notifications').where({ id: row.id, technician_id: id, type: 'tech_win' })
+    .whereRaw("payload->>'pushPending' = 'true'");
+  if (!row.payload.pushOnly) claim.whereNull('dismissed_at');
+  return (await claim.update({ type: 'scoreboard_win', created_at: clock(),
+    payload: { ...row.payload, pushPending: false } })) === 1;
+}
+
+function canSend(state, row) {
+  return Boolean(state && state.push_enabled !== false && (state.sound_enabled !== false || row.silent));
+}
+
 async function notify(conn, id, push, clock) {
-  const row = await claim(conn, id, clock());
+  const row = await stage(conn, id, clock());
   if (!row) return;
-  // Recheck at the provider boundary, including for each additional device.
-  const valid = async () => {
-    const match = (await recent(conn, id, clock())).find((e) => keyFor(id, e) === row.dedupe_key);
-    if (!match) return null;
-    const state = await ready(conn, id, clock());
-    if (!state || state.push_enabled === false) return null;
-    return { ...state, kind: match.kind };
+  let verified = new Map();
+  let started = false;
+  const beforeHandoff = async () => {
+    const allowed = await conn.transaction(async (trx) => {
+      await lock(trx, id);
+      const events = await recent(trx, id, clock());
+      if (!events.some((e) => keyFor(id, e) === row.dedupe_key)) return false;
+      verified = await namedDevices(id, trx);
+      if (started) return canSend(await ready(trx, id, clock()), row);
+      return startBanner(trx, id, row, clock);
+    });
+    if (allowed) started = true;
+    return allowed;
   };
-  const current = await valid();
-  if (!current) return;
   const board = techRewardsScoreboardLive();
-  await push.sendToAdminUser(id, {
-    title: COPY[current.kind][0], body: board ? 'Open your scoreboard for details.' : COPY[current.kind][1],
-    tag: `tech-win-${row.id}`, url: board ? '/admin/timetracking?tab=scoreboard' : '/admin/today',
-    priority: 'low', ephemeral: true, silent: current.sound_enabled === false,
-  }, { beforeHandoff: async () => {
-    const live = await valid();
-    return Boolean(live && (live.sound_enabled !== false || current.sound_enabled === false));
-  } });
+  const common = { tag: `tech-win-${row.id}`, priority: 'low', ephemeral: true, silent: row.silent };
+  const details = { ...common, title: COPY[row.payload.kind][0], body: 'Open Waves for details.',
+    url: board ? '/admin/timetracking?tab=scoreboard' : '/admin/today' };
+  const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: '/admin/today' };
+  await push.sendToAdminUser(id, forDevice(details, () => verified, generic), { beforeHandoff });
 }
 
 async function dispatchTechWins({ conn = db, push = pushService, clock = () => new Date() } = {}) {
@@ -118,7 +150,7 @@ async function filterWinCards(conn, id, rows, now = new Date()) {
     const event = byKey.get(row.dedupe_key);
     if (!event) return [];
     const { dedupe_key: _key, ...safe } = row;
-    return [{ ...safe, payload: { ...row.payload, scoreboard: techRewardsScoreboardLive() } }];
+    return [{ ...safe, payload: { kind: event.kind, headline: COPY[event.kind][0], scoreboard: techRewardsScoreboardLive() } }];
   });
 }
 
