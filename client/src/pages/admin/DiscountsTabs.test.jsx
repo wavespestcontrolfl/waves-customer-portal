@@ -370,7 +370,23 @@ describe("DiscountsSection", () => {
     fireEvent.click(create);
     expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
     expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    for (const [role, name] of [["button", "Cancel"], ["tab", "Catalog"], ["tab", "Preview"]])
+      expect(screen.getByRole(role, { name })).toBeDisabled();
+  });
+
+  it.each([["button", "Cancel"], ["tab", "Catalog"]])("leaves a refusal behind with its form (%s %s)", async (role, name) => {
+    const { theySave } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: true });
+    render(<DiscountsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    theySave({ amount: "9.00" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Summer Sale" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load the latest" })).toBeEnabled());
+    expect(screen.getByRole("alert")).toHaveTextContent("This discount changed since you opened it.");
+
+    fireEvent.click(screen.getByRole(role, { name }));
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("keeps an error on screen and clears a confirmation after three seconds", async () => {

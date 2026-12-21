@@ -168,16 +168,13 @@ afterEach(() => {
 });
 
 describe("RateReviewPage", () => {
-  it("renders the batch: option label, stat cards, the ranked rows, the live bands sentence and the exceptions", async () => {
+  it("renders the batch: option label, totals, the ranked rows, the live bands sentence and the exceptions", async () => {
     await renderLoaded();
 
     expect(screen.getByRole("option", { name: "January 2027 · anniversaries Jan 1–31" })).toBeInTheDocument();
-    const stat = (label) => screen.getByText(label, { selector: "div" }).nextSibling;
-    expect(stat("Notices")).toHaveTextContent("3");
-    expect(stat("No change")).toHaveTextContent("1");
-    expect(stat("Exceptions")).toHaveTextContent("1");
     // The monthly line's $1.33 × 12 brings cents into the sum: shown, never rounded away.
-    expect(stat("Proposed")).toHaveTextContent("+$126.96");
+    // Exceptions stay counted above the table: once a letter is sent, the batch no longer changes.
+    expect(screen.getByText("3 rate changes · 1 no change · 1 exception waiting · +$126.96 a year")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve all 3 rate changes" })).toBeEnabled();
 
     const table = screen.getByRole("table", { name: "Rate review rows" });
@@ -194,7 +191,7 @@ describe("RateReviewPage", () => {
     // $/hr from the account's own not-home visits names that sample, not every usable visit.
     expect(within(table).getByText("(3 not-home)")).toBeInTheDocument();
     expect(within(table).getAllByText("(4)").length).toBeGreaterThan(0); // the other rows: every usable visit
-    expect(within(table).getByText("Every 6 weeks")).toBeInTheDocument();
+    expect(within(table).getByText("Lakewood Ranch · Lawn · Every 6 weeks")).toBeInTheDocument();
     expect(within(table).getByText("Jan 6, 2027")).toBeInTheDocument();
     expect(within(table).queryByText("Fixture Lima")).not.toBeInTheDocument();
     expect(within(table).queryByText("Fixture Unpriced")).not.toBeInTheDocument();
@@ -213,13 +210,13 @@ describe("RateReviewPage", () => {
     expect(screen.getByRole("button", { name: "Cost block" })).toHaveTextContent("Not written yet · Write it");
   });
 
-  it("a band-A row has no letter: the amount and Letter button are disabled and Include says so", async () => {
+  it("a band-A row has no letter: the amount is locked and the row says so", async () => {
     await renderLoaded();
     expect(screen.getByLabelText("Proposed per application for Fixture Fournier")).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Letter for Fixture Fournier" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Letter for Fixture Fournier" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Include Fixture Fournier")).toBeChecked();
     const table = screen.getByRole("table", { name: "Rate review rows" });
-    expect(within(table).getByText("no letter")).toBeInTheDocument();
+    expect(within(table).getByText("No letter")).toBeInTheDocument();
     expect(screen.getByLabelText("Proposed per application for Fixture Whitfield")).toBeEnabled();
   });
 
@@ -280,12 +277,14 @@ describe("RateReviewPage", () => {
     expect(calls.filter((c) => c.method === "PUT")[1].body).toEqual({ status: "green" });
   });
 
-  it("approve: the dialog shows the digest, the confirm posts it, and the batch reloads as approved", async () => {
+  it("approve: the dialog says nothing is sent, the confirm posts the digest, and the batch reloads as approved", async () => {
     await renderLoaded();
     fireEvent.click(screen.getByRole("button", { name: "Approve all 3 rate changes" }));
     const dialog = await screen.findByRole("dialog", { name: "Approve January 2027 batch" });
     expect(within(dialog).getByText("3 in the whole batch")).toBeInTheDocument();
-    expect(within(dialog).getByText("abcd-1234 · refuses if the list changes before send")).toBeInTheDocument();
+    expect(within(dialog).getByText("Approving sends nothing. Letters go out only from Send letters, below the table. Exceptions are not included.")).toBeInTheDocument();
+    // A money warning the standard keeps: sending also schedules the new rate, and an account whose rate moves another way holds.
+    expect(within(dialog).getByText(/^Sending also schedules each rate change\. If a customer.s rate changes another way before the effective date, that account holds and shows up here\.$/)).toBeInTheDocument();
     expect(within(dialog).getByText("+$126.96 per year")).toBeInTheDocument();
     expect(within(dialog).getByText(/earliest Jan 6, 2027/)).toBeInTheDocument();
 
@@ -542,13 +541,6 @@ describe("RateReviewPage", () => {
     expect(screen.getByLabelText("Include Fixture Whitfield")).toBeEnabled();
   });
 
-  it("Preview letters opens the first letter in the table", async () => {
-    await renderLoaded();
-    fireEvent.click(screen.getByRole("button", { name: "Preview letters" }));
-    const sheet = await screen.findByRole("dialog", { name: "Letter preview" });
-    expect(within(sheet).getByText("Letter · Fixture Whitfield")).toBeInTheDocument();
-  });
-
   it("Email me this batch sends the owner digest through the ranking's digest route and reports an already-sent one", async () => {
     await renderLoaded();
     fireEvent.click(screen.getByRole("button", { name: "Email me this batch" }));
@@ -669,6 +661,8 @@ describe("RateReviewPage", () => {
     expect(screen.queryByLabelText("Cap ($ per application)")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cost block" }));
     expect(screen.getByRole("button", { name: /^Settings/ })).toHaveAttribute("aria-expanded", "true");
+    // Before saving, the box says the cost block changes this batch's letters at once.
+    expect(screen.getByLabelText("Cost block text")).toHaveAccessibleDescription(/letters use the cost block as soon as it is saved/);
     expect(screen.getByLabelText("Cap ($ per application)")).toHaveValue(15);
     expect(screen.getByLabelText("Pass-through (%)")).toHaveValue(3.5);
 

@@ -83,7 +83,7 @@ async function main() {
     await desktop.getByRole('button', { name: 'Expand Sales' }).click();
     await desktop.getByRole('link', { name: 'Estimates', exact: true }).click();
     await desktop.waitForURL('**/admin/pipeline?tab=estimates');
-    await desktop.getByRole('heading', { name: 'Pipeline', exact: true }).first().waitFor();
+    await desktop.getByRole('heading', { name: 'Quotes', exact: true }).first().waitFor();
     check('Estimates link selects the rendered Estimates tab', await desktop.getByRole('link', { name: 'Estimates', exact: true }).getAttribute('aria-current') === 'page');
 
     await desktop.setViewportSize({ width: 1440, height: 900 });

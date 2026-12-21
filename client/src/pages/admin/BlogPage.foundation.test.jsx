@@ -377,4 +377,56 @@ describe("Blog workspace foundation", () => {
     ).toBeVisible();
     expect(reads).toBe(2);
   });
+
+  it("uses MobileListFilters beside search on phones while preserving queues, query and published sort", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    render(
+      <MemoryRouter initialEntries={["/admin/blog"]}>
+        <BlogPage />
+      </MemoryRouter>,
+    );
+
+    const search = await screen.findByRole("searchbox", { name: "Search posts" });
+    const toggle = screen.getByRole("button", { name: "Filters" });
+    expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: /^Published/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Drafts/ })).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "termite" } });
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByRole("combobox", { name: "Topic" }), { target: { value: "Termites" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "City" }), { target: { value: "Sarasota" } });
+    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("2");
+
+    await waitFor(() => {
+      const urls = fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/admin/content/blog?"));
+      const last = urls.at(-1);
+      expect(last).toContain("status=published");
+      expect(last).toContain("tag=Termites");
+      expect(last).toContain("city=Sarasota");
+      expect(last).toContain("search=termite");
+      expect(last).toContain("sort=seo_score&order=asc");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(search).toHaveValue("termite");
+    expect(screen.getByRole("combobox", { name: "Topic" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "City" })).toHaveValue("");
+    await waitFor(() => {
+      const urls = fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/admin/content/blog?"));
+      const last = urls.at(-1);
+      expect(last).toContain("status=published");
+      expect(last).toContain("search=termite");
+      expect(last).toContain("sort=seo_score&order=asc");
+      expect(last).not.toContain("tag=");
+      expect(last).not.toContain("city=");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Drafts/ }));
+    await waitFor(() => {
+      const urls = fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/admin/content/blog?"));
+      expect(urls.at(-1)).toContain("status=draft");
+    });
+  });
 });

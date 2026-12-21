@@ -322,6 +322,19 @@ describe('service library guardrails', () => {
     }));
   });
 
+  test('an archive through update counts what uses the service under the locks a delete takes', async () => {
+    const service = servicesQuery(serviceRow(), serviceRow({ is_active: false, is_archived: true }));
+    const uses = countQuery(0);
+    db.mockImplementation((table) => (table === 'services' ? service : uses));
+
+    await serviceLibrary.updateService('service-1', { is_archived: true });
+    const [catalog, row, count, write] = [db.raw, service.forUpdate, uses.first, service.update]
+      .map((step) => step.mock.invocationCallOrder[0]);
+    expect(catalog).toBeLessThan(row);
+    expect(row).toBeLessThan(count);
+    expect(count).toBeLessThan(write);
+  });
+
   test('blocks archiving when active references exist', async () => {
     mockServiceDb({ counts: { scheduled_services: 2 } });
 

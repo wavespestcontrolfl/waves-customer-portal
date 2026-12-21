@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import VisitSheet from './VisitSheet';
 import { seriesScopeSaveNotice, showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Service-line edit sheet opened from MobileCheckoutSheet per IMG_3730.
@@ -9,6 +10,7 @@ import { seriesScopeSaveNotice, showScheduleSaveNotice } from './ScheduleSaveNot
 // field sent here). Parent refetches the schedule on success so the
 // checkout sheet's totals reflect the change.
 
+import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { Button, buttonStyles } from '../ui/Button';
 import { createPortal } from 'react-dom';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -115,19 +117,29 @@ function isServiceEditDirty(initial, current) {
     || current.autoDispatchLocked !== initial.autoDispatchLocked;
 }
 
-function confirmDiscardEdit(dirty) {
-  if (!dirty) return true;
-  if (typeof window === 'undefined' || typeof window.confirm !== 'function') return true;
-  return window.confirm('Discard unsaved service changes?');
-}
-
 // Edit appointment's two price/service scopes, posted as priceServiceScope.
 const PRICE_SCOPE_OPTIONS = [
   { key: 'this_only', label: 'This appointment only' },
   { key: 'following', label: 'This and following appointments' },
 ];
 
-export default function MobileServiceEditModal({
+export default function MobileServiceEditSheet(props) {
+  return props.service ? <MobileServiceEditModal key={props.service.id} {...props} /> : null;
+}
+
+function useServiceEditClose(serviceId, savingRef, onClose) {
+  const { ask, dialog } = useAdminDialogs(serviceId);
+  const close = async (dirty) => {
+    if (savingRef.current) return;
+    if (dirty && !(await ask('Discard unsaved service changes?', {
+      title: 'Unsaved changes', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing',
+    }))) return;
+    if (!savingRef.current) onClose?.();
+  };
+  return { close, dialog };
+}
+
+function MobileServiceEditModal({
   desktopVisible = false,
   service,
   technicians = [],
@@ -203,13 +215,10 @@ export default function MobileServiceEditModal({
 
   const initialSnapshot = useRef(makeInitialEditSnapshot(service, initialTier.current, autoDispatchLockedSeed));
 
-  const requestClose = () => {
-    if (savingRef.current) return;
-    const dirty = isServiceEditDirty(initialSnapshot.current, {
-      tier, price, technicianId, duration, notes, autoDispatchLocked,
-    });
-    if (confirmDiscardEdit(dirty)) onClose?.();
-  };
+  const { close, dialog } = useServiceEditClose(service.id, savingRef, onClose);
+  const requestClose = () => close(isServiceEditDirty(initialSnapshot.current, {
+    tier, price, technicianId, duration, notes, autoDispatchLocked,
+  }));
 
   // `comboMove`: the answer to the shared-stop question below, when asked.
   async function handleSave(comboMove) {
@@ -302,12 +311,11 @@ export default function MobileServiceEditModal({
     }
   }
 
-  if (!service) return null;
-
   return createPortal(
     <VisitSheet title={headerTitle} onClose={requestClose} busy={saving}
-      action={<Button disabled={saving} onClick={() => handleSave()}>{saving ? 'Saving…' : 'Save'}</Button>}
+      action={<Button disabled={saving || Boolean(dialog)} onClick={() => handleSave()}>{saving ? 'Saving…' : 'Save'}</Button>}
       className={`z-[115] overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
+      {dialog}
       <div className="mx-auto px-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))]" style={{ maxWidth: 560 }}>
         {/* Tier list */}
         <div

@@ -1792,28 +1792,6 @@ router.get('/price-sync/mappings/export', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.get('/price-sync/manual-seed-template', async (req, res) => {
-  const headers = [
-    'internal_product_id',
-    'vendor_id',
-    'vendor_connection_id',
-    'distributor_product_map_id',
-    'price_amount',
-    'currency',
-    'price_type',
-    'source_type',
-    'availability_status',
-    'branch_id',
-    'branch_name',
-    'normalized_unit_price',
-    'landed_unit_price',
-    'expires_at',
-    'confidence_score',
-    'notes',
-  ];
-  res.json({ filename: 'manual_seed_price_template.csv', csv: rowsToCsv(headers, []) });
-});
-
 router.post('/price-sync/mappings/import', async (req, res, next) => {
   try {
     const rows = parseMappingRows(req.body);
@@ -2159,16 +2137,6 @@ router.post('/price-sync/auto-map', async (req, res, next) => {
     logger.error(`[auto-map] Error: ${err.message}`);
     next(err);
   }
-});
-
-router.post('/price-sync/manual-seed/import', async (req, res) => {
-  const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
-  res.status(202).json({
-    accepted: false,
-    rowsReceived: rows.length,
-    message: 'Manual seed import endpoint is reserved for the seed import worker. No prices were written in this control-layer build.',
-    rowErrors: rows.map((_, index) => ({ row: index + 1, error: 'Import worker not enabled yet' })),
-  });
 });
 
 router.get('/price-sync/review-queue', async (req, res, next) => {

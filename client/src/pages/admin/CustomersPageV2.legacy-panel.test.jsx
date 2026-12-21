@@ -23,10 +23,9 @@ beforeAll(async () => {
   legacy.module.then = (resolve, reject) => reject(legacy.error);
 });
 vi.mock('../../components/admin/Customer360ProfileV2', () => ({ default: () => null }));
-vi.mock('../../components/admin/MobileNewCustomerSheet', () => ({ default: () => null }));
 vi.mock('../../components/admin/CustomerGeocodeReviewPanel', () => ({
   default: () => null,
-  confirmDiscardDraft: () => true,
+  DISCARD_DRAFT_MESSAGE: '',
 }));
 
 function openMap() {

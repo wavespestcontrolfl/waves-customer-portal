@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { useLocation, useNavigationType } from 'react-router-dom';
 import { Button } from './ui';
@@ -177,8 +178,32 @@ export function useBrowserOffline() {
   return useSyncExternalStore(subscribeOnlineState, browserOffline, () => false);
 }
 
+// A staff page can fail before the admin layout and its gold button theme load.
+export const PORTAL_RELOAD_CARD_CLASS =
+  'box-border rounded-[14px] border-hairline border-[color:var(--border-default,#d7e4ef)] ' +
+  'bg-[var(--surface-primary,#fff)] text-[color:var(--text-primary,#1b2c5b)] font-sans text-sm';
+const RELOAD_ROW = `${PORTAL_RELOAD_CARD_CLASS} flex flex-wrap items-center gap-x-3 gap-y-2 px-4`;
+const RELOAD_MESSAGE = 'min-w-0 flex-[1_1_10rem] max-h-[30vh] overflow-y-auto break-words leading-snug';
+
+export function PortalReloadButton({ onClick, children }) {
+  return (
+    <Button
+      variant="primary"
+      density="touch"
+      onClick={onClick}
+      className="!min-h-12 max-w-full shrink-0 !rounded-[10px] !font-semibold
+        !bg-[var(--waves-gold,#ffd700)] !text-[color:var(--waves-gold-ink,#04395e)] !border-[color:var(--waves-gold-border,#e0bd00)]
+        hover:!bg-[var(--waves-gold-hover,#f2cb00)] active:!bg-[var(--waves-gold-active,#e5bf00)]"
+    >
+      {children}
+    </Button>
+  );
+}
+
 // Every staff page, Waves Admin and the field pages included: says that a
 // newer version is live. A page move or a new build clears the named work.
+// The full-page retry already offers Reload. Keep the floating bar off its
+// warning and button, especially on a phone held sideways.
 export function PortalUpdateBar() {
   const { pathname } = useLocation();
   const build = useNewerBuild();
@@ -187,12 +212,19 @@ export function PortalUpdateBar() {
   if (!build || !isAdminPath(pathname)) return null;
 
   return (
-    <div role="status" data-portal-update-bar="" style={{ bottom: 'calc(80px + env(safe-area-inset-bottom, 0px))' }}
-      className="fixed left-1/2 z-[10990] box-border flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-sm border-hairline border-zinc-300 bg-white px-4 py-2 font-sans text-sm text-zinc-900 shadow-lg">
-      <span>{named ? heldText : 'A new version of the portal is ready.'}</span>
-      <Button className="min-h-11 shrink-0 text-sm" onClick={() => tryReload(usedOnPageInView())}>
+    <div
+      role="status"
+      data-portal-update-bar=""
+      className={`${RELOAD_ROW} fixed left-1/2 z-[10990] w-max max-w-[min(36rem,calc(100vw-1.5rem))] -translate-x-1/2 py-2.5 shadow-lg
+        bottom-[calc(140px_+_env(safe-area-inset-bottom,0px))] md:bottom-[calc(80px_+_env(safe-area-inset-bottom,0px))]
+        [body:has([data-portal-reload-prompt=page])_&]:hidden`}
+    >
+      <span className={RELOAD_MESSAGE}>
+        {named ? heldText : 'A new version of the portal is ready.'}
+      </span>
+      <PortalReloadButton onClick={() => tryReload(usedOnPageInView())}>
         {named ? 'Reload anyway' : 'Reload'}
-      </Button>
+      </PortalReloadButton>
     </div>
   );
 }
@@ -202,16 +234,18 @@ export function PortalUpdateBar() {
 // failed as it was opened, so the page was in use, and the first Reload asks
 // once about the page, with what holds the tab, as the bar does after a use.
 // A later use of the page clears what it named.
-export function PortalReloadPrompt({ message, className }) {
+export function PortalReloadPrompt({ message }) {
   const { pathname } = useLocation();
   const { named, heldText, tryReload, clearNamed } = useHoldAwareReload(pathname);
   usePageUse(clearNamed);
   return (
-    <div role="status" data-portal-reload-prompt="" className={className}>
-      <span>{named ? heldText : message}</span>
-      <Button className="min-h-11 shrink-0 text-sm" onClick={() => tryReload(true)}>
+    <div role="status" data-portal-reload-prompt="" className={`${RELOAD_ROW} w-full py-3`}>
+      <span className={RELOAD_MESSAGE}>
+        {named ? heldText : message}
+      </span>
+      <PortalReloadButton onClick={() => tryReload(true)}>
         {named ? 'Reload anyway' : 'Reload'}
-      </Button>
+      </PortalReloadButton>
     </div>
   );
 }

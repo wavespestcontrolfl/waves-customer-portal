@@ -165,17 +165,19 @@ function renderLinesBlock(title, lines, color = '#0f172a') {
   };
 }
 
-function renderQuietBody(subject, backlogLine, footerLine) {
-  const text = [subject, ...(backlogLine ? [backlogLine] : []), footerLine].join('\n');
-  const html = `<div style="max-width:600px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:16px;line-height:1.5;color:#0f172a;"><p><strong>${esc(subject)}</strong></p>${backlogLine ? `<p style="color:#475569;">${esc(backlogLine)}</p>` : ''}<p style="font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`;
+function renderQuietBody(subject, backlogLine, footerLine, adFillerRecap = []) {
+  const recapBlock = renderLinesBlock('AD FILLER 14-DAY TEST RECAP', adFillerRecap);
+  const text = [subject, ...recapBlock.text, ...(backlogLine ? ['', backlogLine] : []), ...(recapBlock.text.length ? [''] : []), footerLine].join('\n');
+  const html = `<div style="max-width:600px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:16px;line-height:1.5;color:#0f172a;"><p><strong>${esc(subject)}</strong></p>${recapBlock.html.join('\n')}${backlogLine ? `<p style="color:#475569;">${esc(backlogLine)}</p>` : ''}<p style="font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`;
   return { text, html };
 }
 
-function renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
+function renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
   const base = portalUrl();
   const blocks = [
     renderSection('ADAM DECIDES', adamAll.slice(0, MAX_PER_BUCKET), adamAll.length, base),
     renderSection('OFFICE (VIRGINIA) DOES', officeAll.slice(0, MAX_PER_BUCKET), officeAll.length, base),
+    renderLinesBlock('AD FILLER 14-DAY TEST RECAP', adFillerRecap),
     renderLinesBlock('FRIDAY SUPPLIES AUTO-ORDER AUDIT', fridaySupplies),
     renderLinesBlock('WEEKLY BELL & ADS HYGIENE', fridayHygiene),
     renderLinesBlock('CHECK BROKE', brokenChecks.map((c) => `${c.label} (${c.error})`), '#b91c1c'),
@@ -183,7 +185,7 @@ function renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, fridaySup
   const textParts = [
     subject, ...blocks[0].text, ...blocks[1].text,
     ...(oldestHoldLine ? ['', oldestHoldLine] : []),
-    ...blocks[2].text, ...blocks[3].text, ...blocks[4].text,
+    ...blocks[2].text, ...blocks[3].text, ...blocks[4].text, ...blocks[5].text,
     ...(backlogLine ? ['', backlogLine] : []), '', footerLine,
   ];
   const htmlParts = [
@@ -191,7 +193,7 @@ function renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, fridaySup
     `<p style="margin:0 0 12px;font-size:18px;"><strong>${esc(subject)}</strong></p>`,
     ...blocks[0].html, ...blocks[1].html,
     ...(oldestHoldLine ? [`<p style="margin:14px 0;padding:10px 12px;background:#fef3c7;border-left:4px solid #d97706;"><strong>${esc(oldestHoldLine)}</strong></p>`] : []),
-    ...blocks[2].html, ...blocks[3].html, ...blocks[4].html,
+    ...blocks[2].html, ...blocks[3].html, ...blocks[4].html, ...blocks[5].html,
     ...(backlogLine ? [`<p style="margin:16px 0 4px;font-size:14px;color:#475569;">${esc(backlogLine)}</p>`] : []),
     `<p style="margin:6px 0 0;font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`,
   ];
@@ -200,9 +202,10 @@ function renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, fridaySup
 
 function extractMetaLines(checks, isFriday, nowDate) {
   const oldestHoldLine = formatHoldLine(checks.find((c) => c.key === 'holds_promises_comms')?.meta?.oldestHold, nowDate);
+  const adFillerRecap = checks.find((c) => c.key === 'ads_and_leads')?.meta?.adFillerRecap || [];
   const fridaySupplies = isFriday ? (checks.find((c) => c.key === 'friday_supplies_audit')?.meta?.lines || []) : [];
   const fridayHygiene = isFriday ? (checks.find((c) => c.key === 'friday_bell_ads_hygiene')?.meta?.lines || []) : [];
-  return { oldestHoldLine, fridaySupplies, fridayHygiene };
+  return { oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene };
 }
 
 function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatchNote, nowDate = new Date() }) {
@@ -213,13 +216,13 @@ function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatc
   const officeAll = surfaced.filter((i) => i.bucket !== 'adam');
   const totalDollars = surfaced.reduce((s, i) => s + Number(i.dollarImpact || 0), 0);
   const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: surfaced.length, totalDollars, nowDate });
-  const { oldestHoldLine, fridaySupplies, fridayHygiene } = extractMetaLines(checks, isFriday, nowDate);
+  const { oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene } = extractMetaLines(checks, isFriday, nowDate);
   const footerLine = `Checks run: ${checks.length - brokenChecks.length} of ${checks.length} · ${autoDispatchNote}`;
   const backlogLine = oldBacklogCount > 0 ? `Old backlog: ${oldBacklogCount} standing (${isDay1 ? 'Day-1 baseline saved' : 'unchanged'})` : null;
   const isQuiet = !brokenChecks.length && !surfaced.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
   const body = isQuiet
-    ? renderQuietBody(subject, backlogLine, footerLine)
-    : renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
+    ? renderQuietBody(subject, backlogLine, footerLine, adFillerRecap)
+    : renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
   const shownKeys = [
     ...adamAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),
     ...officeAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),

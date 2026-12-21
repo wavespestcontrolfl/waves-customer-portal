@@ -1,8 +1,7 @@
 // admin-ui-standard: v1
 // Both checkout and the invoice dialog keep the quoted total visible while charging.
-import { useAdminPortalShellClass } from "../tech/fieldPortal";
+import { PaymentSheet } from "./PaymentSheet";
 import useModalFocus from "../../hooks/useModalFocus";
-import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getAdminUser } from "../../lib/adminAuth";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
@@ -100,7 +99,6 @@ export default function MobileCardOnFileSheet({
   onClose,
   onChargeSuccess,
 }) {
-  const shellClass = useAdminPortalShellClass();
   const migrated = presentation === "admin";
   const chargingRef = useRef(false);
   const [cards, setCards] = useState([]);
@@ -374,78 +372,62 @@ export default function MobileCardOnFileSheet({
   }
 
   return (
-    <div
-      ref={dialogRef} role="dialog" aria-modal="true" aria-label="Charge card on file"
-      className={`${shellClass} fixed inset-0 ${stackedOverSheet ? "z-[1025]" : "z-[115]"} bg-white overflow-y-auto ${desktopVisible ? "" : "md:hidden"}`}
+    <PaymentSheet
+      ref={dialogRef}
+      title="Charge card on file"
+      back
+      onClose={onClose}
+      busy={chargePending}
+      desktopVisible={desktopVisible}
+      stackedOverSheet={stackedOverSheet}
     >
-      {/* Header — back button left, customer name centered. */}
-      <div
-        className="sticky top-0 bg-white flex items-center px-3 border-b border-hairline border-zinc-200"
-        style={{
-          minHeight: "calc(64px + env(safe-area-inset-top, 0px))",
-          paddingTop: "env(safe-area-inset-top, 0px)",
-        }}
-      >
-        <Button density="touch" variant="ghost" className="w-12 !px-0" onClick={onClose} disabled={chargePending} aria-label="Back">
-          <ArrowLeft size={20} strokeWidth={2} />
-        </Button>
+      <div className="text-center font-semibold text-18">{resolvedName}</div>
+      <CollectionHoldStatus hold={collectionHold} variant="charge" />
+      <LegacyCardLoadState
+        loading={loading}
+        readError={readError}
+        cardsCount={cards.length}
+        onRetry={() => setReadAttempt((n) => n + 1)}
+      />
+      {!loading &&
+        cards.map((c) => {
+          const isCharging = chargingId === c.id;
+          const anotherCharging =
+            chargeBlocked ||
+            holdUnknown ||
+            (chargingId && chargingId !== c.id);
+          return (
+            <div key={c.id} className="visit-sheet-panel space-y-3 p-4">
+              <div className="font-semibold text-18">{cardTitle(c)}</div>
+              {quotes[c.id] && (
+                <div className="visit-sheet-muted text-14 whitespace-normal">
+                  {quoteAmountLabel(quotes[c.id])}
+                </div>
+              )}
+              <Button
+                density="touch"
+                className="w-full !min-h-12"
+                onClick={() => handleCharge(c)}
+                disabled={isCharging || anotherCharging}
+              >
+                {chargeBlocked
+                  ? "Do not retry"
+                  : isCharging
+                    ? "Charging…"
+                    : "Charge"}
+              </Button>
+            </div>
+          );
+        })}
+      {error && (
         <div
-          className="min-w-0 flex-1 break-words text-center font-medium text-zinc-900"
-          style={{ fontSize: 18 }}
+          role="alert"
+          className="text-alert-fg"
+          style={{ fontSize: 14, marginTop: 12, textAlign: "center" }}
         >
-          {resolvedName}
+          {error}
         </div>
-        <div className="w-12" />
-      </div>
-
-      <div className="px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 560 }}>
-        <CollectionHoldStatus hold={collectionHold} variant="charge" />
-        <LegacyCardLoadState
-          loading={loading}
-          readError={readError}
-          cardsCount={cards.length}
-          onRetry={() => setReadAttempt((n) => n + 1)}
-        />
-        {!loading &&
-          cards.map((c) => {
-            const isCharging = chargingId === c.id;
-            const anotherCharging =
-              chargeBlocked ||
-              holdUnknown ||
-              (chargingId && chargingId !== c.id);
-            return (
-              <div key={c.id} className="space-y-2 border-b border-zinc-200 py-3 break-words">
-                <div className="font-medium text-zinc-900 text-[18px]">{cardTitle(c)}</div>
-                {quotes[c.id] && (
-                  <div className="text-ink-secondary whitespace-normal break-words" style={{ fontSize: 14 }}>
-                    {quoteAmountLabel(quotes[c.id])}
-                  </div>
-                )}
-                <Button
-                  density="touch"
-                  className="w-full !min-h-12"
-                  onClick={() => handleCharge(c)}
-                  disabled={isCharging || anotherCharging}
-                >
-                  {chargeBlocked
-                    ? "Do not retry"
-                    : isCharging
-                      ? "Charging…"
-                      : "Charge"}
-                </Button>
-              </div>
-            );
-          })}
-        {error && (
-          <div
-            role="alert"
-            className="text-alert-fg"
-            style={{ fontSize: 14, marginTop: 12, textAlign: "center" }}
-          >
-            {error}
-          </div>
-        )}
-      </div>
-    </div>
+      )}
+    </PaymentSheet>
   );
 }

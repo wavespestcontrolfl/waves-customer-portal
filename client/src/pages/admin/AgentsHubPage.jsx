@@ -3,11 +3,11 @@
  * Visible everyday tabs:
  *   - "Overview" — AgentOpsPage (fleet health cards), or the Control center once features.ledger is enabled
  *   - "Runs"     — AgentActivityTab (?tab=activity)
+ *   - "Models"   — AgentModelsTab (?tab=models; back in the row, owner 2026-12-20)
  *
  * Direct-link-only tabs (hidden from the everyday header strip):
  *   - "Drafts"   — PendingDraftsTab (?tab=drafts; photo_triage & estimate_clarify now live inline in Messages; non-SMS draft alerts keep direct link)
  *   - "Shadow"   — AgentShadowDraftsPage (?tab=shadow; SMS patch-proposal and rule alerts)
- *   - "Models"   — AgentModelsTab (?tab=models)
  *   - "Dispatch" — AutoDispatchPage (?tab=dispatch; admin-only diagnostic run links)
  *
  * Retired to Mac terminal (owner 2026-12-01): Typed, Hygiene, and Queue panels are
@@ -50,11 +50,11 @@ const TAB_LIST = [
   // change that moves it (server/services/model-switchboard.js).
   { key: TABS.MODELS, label: "Models" },
 ];
-// Visible everyday tabs on Agents (owner 2026-12-01): Overview and Runs.
-// Drafts (inline in Messages; non-SMS alerts keep ?tab=drafts), Models, Shadow
-// (SMS patch/rule alerts), and admin-only Dispatch stay reachable via direct links;
-// Typed, Hygiene, and Queue are retired to terminal.
-const VISIBLE_AGENT_TABS = new Set([TABS.OVERVIEW, TABS.ACTIVITY]);
+// Visible everyday tabs on Agents: Overview and Runs (owner 2026-12-01), plus
+// Models (owner 2026-12-20). Drafts (inline in Messages; non-SMS alerts keep
+// ?tab=drafts), Shadow (SMS patch/rule alerts), and admin-only Dispatch stay
+// reachable via direct links; Typed, Hygiene, and Queue are retired to terminal.
+const VISIBLE_AGENT_TABS = new Set([TABS.OVERVIEW, TABS.ACTIVITY, TABS.MODELS]);
 const VISIBLE_TABS = TAB_LIST.filter((t) => VISIBLE_AGENT_TABS.has(t.key));
 const VALID_TABS = TAB_LIST.map((t) => t.key);
 // Literal classes so Tailwind keeps them: one column per visible tab.
@@ -144,7 +144,7 @@ export default function AgentsHubPage() {
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Agents section"
-        navGridClassName={`grid-cols-2 md:grid-cols-2 ${XL_COLS[VISIBLE_TABS.length] || "xl:grid-cols-2"}`}
+        navGridClassName={`grid-cols-3 md:grid-cols-3 ${XL_COLS[VISIBLE_TABS.length] || "xl:grid-cols-2"}`}
         secondarySections={areaSections}
         secondaryActiveKey={activeArea}
         onSecondaryChange={(key) => setHubParams({ area: key === ALL_AREAS ? null : key })}

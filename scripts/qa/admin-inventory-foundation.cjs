@@ -94,10 +94,8 @@ function responseFor(url) {
   if (pathname === "/api/admin/inventory/stats")
     return {
       products: { total: 1, priced: 1, needsPrice: 0, lowStock: 0 },
-      vendors: { total: 1 },
       approvals: { pending: 1 },
       restockRequests: { open: 0 },
-      scrapeJobs: { completed: 1 },
     };
   if (pathname === "/api/admin/inventory/label-pipeline")
     return { enabled: true };
@@ -207,22 +205,6 @@ function responseFor(url) {
           cogsRows: 1,
           missingCostRows: 0,
           warnings: [],
-        },
-      ],
-    };
-  if (pathname === "/api/admin/inventory/scrape-jobs")
-    return {
-      jobs: [
-        {
-          id: "job-1",
-          vendor_name: vendor.name,
-          status: "completed",
-          products_found: 1,
-          prices_updated: 1,
-          prices_new: 0,
-          errors: 0,
-          duration_ms: 900,
-          created_at: "2026-09-11T12:00:00.000Z",
         },
       ],
     };
@@ -492,8 +474,7 @@ async function main() {
           .getByLabel("Category", { exact: true })
           .fill("Fixture category");
         await page
-          .getByRole("button", { name: "Save", exact: true })
-          .first()
+          .getByRole("button", { name: "Save product", exact: true })
           .click();
         await page.getByText("Product added", { exact: true }).waitFor();
       }
@@ -504,7 +485,7 @@ async function main() {
         Vendors: vendor.name,
         Forecast: "No forecasted WaveGuard product demand in this window.",
         Restock: "No restock requests in this view.",
-        "Product usage": "Treatment Protocols by Service Line",
+        "Product usage": "New service type",
         Limits: "No products with use to suggest limits for.",
         Facts: "No products match this status.",
         Lawn: "Lawn Outline Content Library",
@@ -514,10 +495,8 @@ async function main() {
         if (readyText[leaf]) await page.getByText(readyText[leaf], { exact: true }).first().waitFor();
         if (hasTouch && leaf === "Approvals") await checkPhoneDecisions(page);
         if (leaf === "Prices" || leaf === "Registry") {
-          const initial = leaf === "Prices" ? "Status" : "All Products";
-          const next = leaf === "Prices" ? "Mapping" : "Public";
-          const initialButton = page.getByRole("button", { name: initial, exact: true });
-          const nextButton = page.getByRole("button", { name: next, exact: true });
+          const initialButton = page.getByRole("button", leaf === "Prices" ? { name: "Status", exact: true } : { name: /^All \d/ });
+          const nextButton = page.getByRole("button", leaf === "Prices" ? { name: "Mapping", exact: true } : { name: /^Public/ });
           await initialButton.waitFor();
           assert.equal(await initialButton.getAttribute("aria-pressed"), "true");
           await nextButton.click();
@@ -525,14 +504,14 @@ async function main() {
           assert.equal(await initialButton.getAttribute("aria-pressed"), "false");
         }
         if (leaf === "Units") {
-          await page.getByRole("button", { name: "fl_oz", exact: true }).waitFor();
+          const unit = page.getByLabel("Unit", { exact: true });
+          await unit.waitFor();
           const fixPath = "/api/admin/inventory/unit-review/product-1/fix";
-          await Promise.all([page.waitForResponse(response => response.url().includes(fixPath)), page.getByRole("button", { name: "Apply", exact: true }).click()]);
+          await Promise.all([page.waitForResponse(response => response.url().includes(fixPath)), page.getByRole("button", { name: "Save unit", exact: true }).click()]);
           assert.deepEqual(report.requests.filter(request => request.path === fixPath).at(-1).body, { inventoryUnit: "fl_oz", convertExistingStock: true });
-          await page.getByLabel(`Custom unit for ${product.name}`).fill("gal");
-          assert.equal(await page.getByLabel(`Custom unit for ${product.name}`).inputValue(), "gal");
+          await unit.selectOption("gal");
           await page.getByRole("checkbox", { name: "Convert existing stock and low-stock threshold" }).uncheck();
-          await Promise.all([page.waitForResponse(response => response.url().includes(fixPath)), page.getByRole("button", { name: "Apply", exact: true }).click()]);
+          await Promise.all([page.waitForResponse(response => response.url().includes(fixPath)), page.getByRole("button", { name: "Save unit", exact: true }).click()]);
           assert.deepEqual(report.requests.filter(request => request.path === fixPath).at(-1).body, { inventoryUnit: "gal", convertExistingStock: false });
         }
         assert.equal(await surface.count(), 1);

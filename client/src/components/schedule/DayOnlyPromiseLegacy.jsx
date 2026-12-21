@@ -3,24 +3,21 @@
 // components/ui with the same words (dayOnlyPromise.js).
 import { ASKED_TIME_LABEL, askedTimeHint, toldBadgeText } from './dayOnlyPromise';
 
-export function AskedTimeBoxLegacy({ id, checked, onChange, disabled = false, colors, style, slot }) {
-  const text = colors?.text || '#18181B';
-  const muted = colors?.muted || '#71717A';
-  const accent = colors?.teal || '#18181B';
+export function AskedTimeBoxLegacy({ id, checked, onChange, disabled = false, style, slot }) {
   return (
     <div style={{ marginBottom: 10, ...style }}>
-      <label htmlFor={id} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: disabled ? 'default' : 'pointer', minHeight: 44 }}>
+      <label htmlFor={id} style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: disabled ? 'default' : 'pointer', minHeight: 48 }}>
         <input
           id={id}
           type="checkbox"
           checked={checked === true}
           disabled={disabled}
           onChange={(e) => onChange(e.target.checked)}
-          style={{ width: 18, height: 18, accentColor: accent }}
+          className="shrink-0 w-[18px] h-[18px] accent-[var(--waves-ocean)]"
         />
-        <span style={{ fontSize: 13, color: text }}>{ASKED_TIME_LABEL}</span>
+        <span className="text-14 text-ink-primary">{ASKED_TIME_LABEL}</span>
       </label>
-      <div data-testid="asked-time-hint" style={{ fontSize: 12, color: muted, marginTop: 2 }}>{askedTimeHint(checked, slot)}</div>
+      <div data-testid="asked-time-hint" className="mt-0.5 text-14 text-ink-secondary">{askedTimeHint(checked, slot)}</div>
     </div>
   );
 }

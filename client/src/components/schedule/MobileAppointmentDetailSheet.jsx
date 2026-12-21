@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Mobile-only detail sheet shown when a user taps an appointment row in the
 // MobileDispatchList.
 //   X · Edit header · Review & checkout CTA · Customer (chevron to Customer 360)
@@ -20,6 +21,7 @@
 //                      pre-filled (defaultCustomer prop).
 // Note save          → PATCH /admin/dispatch/:id/note (new endpoint).
 
+import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -348,28 +350,26 @@ export default function MobileAppointmentDetailSheet({
 
   // Nested overlays own their Escape key. Otherwise the shared modal hook
   // reaches the same save-aware close path as both visible close controls.
-  const nestedOverlayOpen = [showCustomer, showRainOut, showOutcome, showPrepaySwitch].some(Boolean);
-  const dialogRef = useModalFocus(
-    true,
-    nestedOverlayOpen ? null : () => { void saveAndClose(); },
-    !nestedOverlayOpen,
-  );
+  const serviceId = service?.id;
+  const { ask, dialog, inform } = useAdminDialogs(serviceId);
+  const nestedOverlayOpen = [dialog, showCustomer, showRainOut, showOutcome, showPrepaySwitch].some(Boolean);
+  const dialogRef = useModalFocus(true, nestedOverlayOpen ? null : () => { void saveAndClose(); }, !nestedOverlayOpen);
   const density = useUiDensity();
   useLockBodyScroll(true);
 
   useEffect(() => {
     setCardRequestInfo(null);
     setCardLinkNotice(null);
-    if (!service?.id) return undefined;
+    if (!serviceId) return undefined;
     let cancelled = false;
     adminFetch(`/admin/schedule/${service.id}/card-request`)
       .then(data => { if (!cancelled) setCardRequestInfo(data); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [service?.id]);
+  }, [serviceId]);
 
   const sendCardRequestLink = async () => {
-    if (!window.confirm(`Text ${service.customerName || 'this customer'} a secure card / Auto Pay setup link?`)) return;
+    if (!(await ask(`Text ${service.customerName || 'this customer'} a secure card / Auto Pay setup link?`, { confirmLabel: 'Send link' }))) return;
     setCardLinkSending(true);
     try {
       const result = await adminFetch(`/admin/schedule/${service.id}/card-request`, { method: 'POST' });
@@ -407,7 +407,7 @@ export default function MobileAppointmentDetailSheet({
     setShowOutcome(false);
     setActionBusy('');
     rainOutCommitted.current = false;
-  }, [service?.id]);
+  }, [serviceId]);
 
   const { canCancelSeries, canCancelVisit } = cancelPermissionsFor(service, adminActions);
   // Runs after the reset above, so the stop menu's panel survives it. The panel's controls stay off for a moment,
@@ -430,7 +430,7 @@ export default function MobileAppointmentDetailSheet({
   useEffect(() => {
     setNote(service?.notes || '');
     setNoteSavedAt(null);
-  }, [service?.id, service?.notes]);
+  }, [serviceId, service?.notes]);
 
   useEffect(() => {
     setEstimateSource(null);
@@ -440,7 +440,7 @@ export default function MobileAppointmentDetailSheet({
       .then(data => { if (!cancelled && data?.linked) setEstimateSource(data); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [service?.id, service?.sourceEstimateId]);
+  }, [serviceId, service?.sourceEstimateId]);
 
   if (!service) return null;
 
@@ -665,7 +665,7 @@ export default function MobileAppointmentDetailSheet({
       service.notes = note;
       return true;
     } catch (err) {
-      alert('Failed to save note: ' + err.message);
+      await inform('Failed to save note: ' + err.message);
       return false;
     } finally {
       setSavingNote(false);
@@ -704,13 +704,13 @@ export default function MobileAppointmentDetailSheet({
         }),
       });
       if (cancelNotificationType === 'text' && result?.notificationSent === false) {
-        alert(`Appointment cancelled, but the text failed: ${result.notificationError || 'customer was not notified'}`);
+        await inform(`Appointment cancelled, but the text failed: ${result.notificationError || 'customer was not notified'}`);
       }
       setConfirmingCancel(false);
       onCancelled?.(service);
       onClose?.();
     } catch (err) {
-      alert('Failed to cancel: ' + err.message);
+      await inform('Failed to cancel: ' + err.message);
     } finally { setActionBusy(''); }
   };
 
@@ -769,6 +769,7 @@ export default function MobileAppointmentDetailSheet({
       // system: 400 body / 500 font-medium).
       style={{ fontFamily: 'Roboto, system-ui, sans-serif' }}
     >
+      {dialog}
       <VisitSheetHeader
         adminActions={adminActions} onEdit={onEdit} onClose={saveAndClose} savingNote={savingNote}
         openAfterSave={(action) => withSavedNote(() => action?.(serviceWithNote()))}

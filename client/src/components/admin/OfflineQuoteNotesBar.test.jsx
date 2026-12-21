@@ -97,9 +97,12 @@ describe('OfflineQuoteNotesBar', () => {
 describe('Offline Core Mode hard blocks and schedule snapshot fallback', () => {
   it('blocks En Route alerts offline without making a network request', () => {
     setNavigatorOnline(false);
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
-    expect(blockOfflineEnRoute()).toBe(true);
-    expect(alertSpy).toHaveBeenCalledWith(expect.stringMatching(/Offline.*On my way/i));
+    const notify = vi.fn();
+    expect(blockOfflineEnRoute(notify)).toBe(true);
+    expect(notify).toHaveBeenCalledWith(expect.stringMatching(/Offline.*On my way/i), {
+      title: 'Offline', confirmLabel: 'OK', cancelLabel: null,
+    });
+    expect(adminFetch).not.toHaveBeenCalled();
   });
 
   it('disables Tap to Pay and card tenders on MobilePaymentSheet when offline', () => {

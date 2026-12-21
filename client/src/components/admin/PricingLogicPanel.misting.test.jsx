@@ -47,8 +47,8 @@ describe("PricingLogicPanel mosquito misting row", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Mosquito" }));
     expect(await screen.findByText("Mosquito Misting System Pricing")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
-    fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: '{"extraNozzlePrice":75,"plan":{"monthly":9999}}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit as text" }));
+    fireEvent.change(screen.getByLabelText("Setting as text"), { target: { value: '{"extraNozzlePrice":75,"plan":{"monthly":9999}}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText(`Save failed: Mosquito Misting System Pricing. ${message}`)).toBeInTheDocument();
@@ -56,6 +56,6 @@ describe("PricingLogicPanel mosquito misting row", () => {
     expect(JSON.parse(fetchMock.mock.calls.find(([, o]) => o?.method === "PUT")[1].body))
       .toEqual({ data: { extraNozzlePrice: 75, plan: { monthly: 9999 } }, expected: mistingRow.data });
     // The refused draft stays open for correction.
-    expect(screen.getByLabelText("Configuration JSON")).toBeInTheDocument();
+    expect(screen.getByLabelText("Setting as text")).toBeInTheDocument();
   });
 });

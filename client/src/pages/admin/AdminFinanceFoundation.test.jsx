@@ -358,14 +358,18 @@ describe("Finance workflow preservation", () => {
     const control = await screen.findByRole("button", {
       name: /Example pest control/,
     });
-    confirm.mockReturnValueOnce(false);
     fireEvent.click(control);
-    expect(requests.filter((r) => r.key.startsWith("PUT"))).toHaveLength(0);
+    const question = await screen.findByRole("dialog");
+    expect(question).toHaveTextContent(/Example pest control.*EXEMPT/);
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(control).toBeEnabled());
+    expect(requests.filter((r) => r.key.startsWith("PUT"))).toHaveLength(0);
     const key = "PUT /api/admin/tax/service-taxability/service-example";
     overrides.set(key, () => response({ error: "Update unavailable" }, 503));
     fireEvent.click(control);
+    fireEvent.click(await screen.findByRole("button", { name: "Change tax status" }));
     await screen.findByRole("alert");
+    await waitFor(() => expect(control).toBeEnabled());
     expect(control).toHaveTextContent("Taxable");
     expect(requests.find((r) => r.key === key).body).toEqual({
       isTaxable: false,

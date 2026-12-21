@@ -206,3 +206,30 @@ describe("Reports page unsaved edits guard", () => {
     expect(fireBeforeUnload().defaultPrevented).toBe(false);
   });
 });
+
+describe("Reports page open report", () => {
+  it("follows the address only: a list reload during a switch never reopens the earlier report", async () => {
+    renderPage();
+    await editTitle("Saved synthetic title");
+    const answerFor = fetch.getMockImplementation();
+    let releaseList;
+    fetch.mockImplementation(async (url, options = {}) => {
+      if (!releaseList && String(url).startsWith("/api/admin/projects?")) await new Promise((resolve) => { releaseList = resolve; });
+      return answerFor(url, options);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    // A save reloads the list. Hold that reload until the switch below.
+    await waitFor(() => expect(releaseList).toBeTypeOf("function"));
+    const opens = (id) => fetch.mock.calls.filter(([url, options]) => url === `/api/admin/projects/${id}` && !options?.method).length;
+    const opensBefore = opens("project-1");
+
+    openRow(2);
+    await act(async () => {
+      releaseList();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(screen.getByLabelText("Report title")).toHaveValue("Synthetic inspection 2"));
+    expect(opens("project-1")).toBe(opensBefore);
+    expect(opens("project-2")).toBe(1);
+  });
+});

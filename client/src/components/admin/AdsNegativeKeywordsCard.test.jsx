@@ -260,17 +260,18 @@ describe('AdsNegativeKeywordsCard', () => {
     const toggle = screen.getByRole('button', { name: 'Show history' });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
-    const table = await screen.findByRole('table', { name: 'Blocked word history' });
-    const rowBats = within(table).getByText('bats').closest('tr');
-    expect(within(rowBats).getByText('Advisor')).toBeInTheDocument();
+    const list = await screen.findByRole('list', { name: 'Blocked word history' });
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    const rowBats = within(list).getByText('bats').closest('li');
+    expect(within(rowBats).getByText(/Advisor/)).toBeInTheDocument();
     expect(within(rowBats).getByText('Blocked')).toBeInTheDocument();
     expect(within(rowBats).getByText(/Nov 1/)).toBeInTheDocument();
-    const rowRats = within(table).getByText('rats').closest('tr');
-    expect(within(rowRats).getByText('Your list')).toBeInTheDocument();
+    const rowRats = within(list).getByText('rats').closest('li');
+    expect(within(rowRats).getByText(/Your list/)).toBeInTheDocument();
     expect(within(rowRats).getByText('Declined')).toBeInTheDocument();
     expect(within(rowRats).queryByRole('button', { name: /Undo/ })).toBeNull();
     // An undone row shows when it was undone, not when it was first added.
-    const rowMoles = within(table).getByText('moles').closest('tr');
+    const rowMoles = within(list).getByText('moles').closest('li');
     expect(within(rowMoles).getByText('Undone')).toBeInTheDocument();
     expect(within(rowMoles).getByText(/Nov 2/)).toBeInTheDocument();
     expect(within(rowMoles).queryByText(/Oct 28/)).toBeNull();

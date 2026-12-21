@@ -251,6 +251,17 @@ describe('Field product reference', () => {
       return match.directions;
     }
     expect(await lookup(reviewed, 'current')).toEqual([{ ...passage, url: 'https://example.test/a.pdf#page=2' }]);
+    const heading = { kind: 'heading', page: 1, quote: 'Column heading' };
+    const limit = { kind: 'restriction', page: 3, quote: 'Limit for this site' };
+    const table = { ...passage, basis: 'table', context: [heading, limit] };
+    const v2 = { ...active, promptVersion: 'epa_rates_v2', facts: { directions: [table,
+      { ...table, basis: 'incomplete' }, { ...table, context: [limit] },
+      { ...table, context: [heading, { ...limit, page: 8 }] },
+      { ...table, context: [heading, { ...limit, url: 'https://untrusted.test' }] }, passage] } };
+    const current = { ...product, label_url: null, label_rate_review: { active: v2 } };
+    expect(await lookup(current, 'current')).toEqual([{ ...passage, url: 'https://example.test/a.pdf#page=2',
+      context: [{ ...heading, url: 'https://example.test/a.pdf#page=1' }, { ...limit, url: 'https://example.test/a.pdf#page=3' }] }]);
+    expect(await lookup(current, 'changed')).toEqual([]);
     expect(await lookup(reviewed, 'changed')).toEqual([]);
     expect(await lookup({ ...reviewed, formulation: 'dry' }, 'current')).toEqual([]);
     expect(await lookup({ ...reviewed, label_rate_review: { active: { ...active, status: 'revoked' } } }, 'current')).toEqual([]);
