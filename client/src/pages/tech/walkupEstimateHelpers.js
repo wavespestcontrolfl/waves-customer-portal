@@ -61,6 +61,26 @@ export function sanitizeWalkupSavePayload(payload, opts) {
   return out;
 }
 
+function rewriteWalkupUrl(url, prefix) {
+  if (url === '/api/admin/estimator/property-lookup') return `${prefix}/property-lookup`;
+  if (url === '/api/admin/estimator/turf-preview') return `${prefix}/turf-preview`;
+  if (url === '/api/admin/estimator/calculate-estimate') return `${prefix}/calculate-estimate`;
+  if (url === '/api/admin/estimates') return `${prefix}/estimates`;
+  if (url.startsWith('/api/admin/estimates/')) return `${prefix}/estimates/${url.slice('/api/admin/estimates/'.length)}`;
+  return url;
+}
+
+function rewriteWalkupInit(url, init) {
+  if (!init || typeof init.body !== 'string') return init;
+  if (url === '/api/admin/estimator/calculate-estimate') {
+    return { ...init, body: JSON.stringify(sanitizeWalkupCalculateBody(JSON.parse(init.body))) };
+  }
+  if (url === '/api/admin/estimates' || (url.startsWith('/api/admin/estimates/') && !url.endsWith('/edit-source'))) {
+    return { ...init, body: JSON.stringify(sanitizeWalkupSavePayload(JSON.parse(init.body))) };
+  }
+  return init;
+}
+
 export function createEstimateTransport(walkupScope, officeOpenSend) {
   const intakeId = walkupScope ? walkupScope.intakeId : null;
   const isWalkupScope = Boolean(intakeId);
@@ -68,19 +88,8 @@ export function createEstimateTransport(walkupScope, officeOpenSend) {
   return {
     isWalkupScope,
     pricingConfigPrefix: isWalkupScope ? '/tech/walkup-estimates/pricing-config' : '/admin/pricing-config',
-    turfPreviewUrl: isWalkupScope ? `${prefix}/turf-preview` : '/api/admin/estimator/turf-preview',
-    propertyLookupUrl: isWalkupScope ? `${prefix}/property-lookup` : '/api/admin/estimator/property-lookup',
-    calculateEstimateUrl: isWalkupScope ? `${prefix}/calculate-estimate` : '/api/admin/estimator/calculate-estimate',
-    editSourceUrl: (id) => (isWalkupScope ? `${prefix}/estimates/${id}/edit-source` : `/api/admin/estimates/${id}/edit-source`),
-    saveUrl: (id) => {
-      const base = isWalkupScope ? `${prefix}/estimates` : '/api/admin/estimates';
-      return id ? `${base}/${id}` : base;
-    },
-    buildCalculateBody: (body) => (isWalkupScope ? sanitizeWalkupCalculateBody(body) : body),
-    buildSaveBody: (payload, opts) => (
-      isWalkupScope
-        ? sanitizeWalkupSavePayload(payload, opts)
-        : (opts && opts.dryRun ? { ...payload, dryRun: true } : payload)
+    fetch: (url, init) => (
+      isWalkupScope ? fetch(rewriteWalkupUrl(url, prefix), rewriteWalkupInit(url, init)) : fetch(url, init)
     ),
     openSend: (id, opts) => (
       isWalkupScope

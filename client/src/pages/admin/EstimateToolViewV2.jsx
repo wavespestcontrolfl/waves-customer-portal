@@ -3351,8 +3351,8 @@ function EstimateToolViewV2({
     (async () => {
       setEditLoadError(null);
       try {
-        const r = await fetch(
-          transport.editSourceUrl(editEstimateId),
+        const r = await transport.fetch(
+          `/api/admin/estimates/${editEstimateId}/edit-source`,
           {
             headers: {
               "Content-Type": "application/json",
@@ -4202,9 +4202,7 @@ function EstimateToolViewV2({
         const previewProfile = buildTurfRequestProfile(enrichedProfile || {}, form);
         // Preview only renders while Confirmed Sq Ft is blank.
         delete previewProfile.measuredTurfSf;
-        const r = await fetch(
-          transport.turfPreviewUrl,
-          {
+        const r = await transport.fetch("/api/admin/estimator/turf-preview", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -4838,7 +4836,7 @@ function EstimateToolViewV2({
       return false;
     };
     try {
-      const r = await fetch(transport.propertyLookupUrl, {
+      const r = await transport.fetch("/api/admin/estimator/property-lookup", {
         method: "POST",
         headers: authHeaders,
         // An association's common-area job is priced on the whole property,
@@ -5775,17 +5773,17 @@ function EstimateToolViewV2({
       const operatorSetupFeeWaiver = setupFeeWaiver.active
         ? { waiveSetupFee: true, internalReason: setupFeeWaiver.reason }
         : undefined;
-      const r = await fetch(transport.calculateEstimateUrl, {
+      const r = await transport.fetch("/api/admin/estimator/calculate-estimate", {
         method: "POST",
         headers: authHeaders,
-        body: JSON.stringify(transport.buildCalculateBody({
+        body: JSON.stringify({
           profile,
           selectedServices,
           options,
           lead,
           ...(operatorSetupFeeWaiver ? { operatorSetupFeeWaiver } : {}),
           ...(operatorFirstVisitDiscount ? { operatorFirstVisitDiscount } : {}),
-        })),
+        }),
       });
       if (!r.ok) {
         const openQuestion = await scopeUnresolvedQuestion(r);
@@ -6064,10 +6062,10 @@ function EstimateToolViewV2({
       // A create lands as a draft and the send flow gates on the banner, so
       // it needs no preflight.
       if (isEditRevision) {
-        const pf = await fetch(transport.saveUrl(editMode.id), {
+        const pf = await transport.fetch(`/api/admin/estimates/${editMode.id}`, {
           method: "PUT",
           headers: authHeaders,
-          body: JSON.stringify(transport.buildSaveBody(payload, { dryRun: true })),
+          body: JSON.stringify({ ...payload, dryRun: true }),
         });
         if (!pf.ok) {
           const openQuestion = await scopeUnresolvedQuestion(pf);
@@ -6087,11 +6085,14 @@ function EstimateToolViewV2({
       }
       // Edit mode revises the existing estimate in place; otherwise a
       // normal create.
-      const r = await fetch(transport.saveUrl(isEditRevision ? editMode.id : null), {
-        method: isEditRevision ? "PUT" : "POST",
-        headers: authHeaders,
-        body: JSON.stringify(transport.buildSaveBody(payload)),
-      });
+      const r = await transport.fetch(
+        isEditRevision ? `/api/admin/estimates/${editMode.id}` : "/api/admin/estimates",
+        {
+          method: isEditRevision ? "PUT" : "POST",
+          headers: authHeaders,
+          body: JSON.stringify(payload),
+        },
+      );
       if (!r.ok) {
         const openQuestion = await scopeUnresolvedQuestion(r);
         if (openQuestion) setScopeConflict(openQuestion);
@@ -6187,7 +6188,7 @@ function EstimateToolViewV2({
       if (!outcome) return;
       // Sending changes status/timestamps. Refresh our own concurrency token
       // without discarding edits or claiming that a handoff means delivery.
-      const response = await fetch(transport.editSourceUrl(editMode.id), { headers: authHeaders });
+      const response = await transport.fetch(`/api/admin/estimates/${editMode.id}/edit-source`, { headers: authHeaders });
       const source = await response.json();
       if (!response.ok) throw new Error(source.error || "Refresh the estimate before another edit.");
       if (JSON.stringify(formRef.current) !== savedFormRef.current) {
