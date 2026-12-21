@@ -55,8 +55,7 @@ const { stampedDivergesSql } = require('./stamped-address');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { isSmsReaction } = require('./sms-intent');
 const { excludeRecruitingSmsLog } = require('../utils/recruiting-thread-scope');
-const { convertInventoryQuantity, normalizeInventoryUnit } = require('./inventory-units');
-const { parsePackSize } = require('./product-costing');
+const { buildOrderSize } = require('./inventory-order-sizes');
 const { isServingProtocol } = require('./lawn-program');
 const { getAreaRainfall } = require('./lawn-water-area');
 const { latestComparableGroupApplication, evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engine');
@@ -2168,40 +2167,22 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
 }
 
 /**
- * What "Order more" asks for, in the product's inventory unit: the visit's
- * shortage when there is one, else one distributor pack converted to that
- * unit, else a single unit. The cached best price is owner-only (the same
- * role line admin-inventory's technician projection draws): it is carried
- * only when the caller says the viewer may see pricing.
+ * What the visit card's "Add to order list" asks for: whole containers, the size the Order screen adds
+ * (inventory-order-sizes.js), in the product's stock unit. Enough of them to cover the visit's shortage, else one.
+ * A verified pack that cannot be read withholds ordering (quantity null, button disabled) rather than asking for a
+ * wrong amount. The cached best price is owner-only (the same role line admin-inventory's technician projection
+ * draws): it is carried only when the caller says the viewer may see pricing.
  */
 function orderFor(product, packSize, shortage, { includePricing = false } = {}) {
   const unit = product.inventory_unit || product.rate_unit || null;
-  let quantity = null;
-  if (shortage > 0) quantity = Math.ceil(shortage * 100) / 100;
-  else {
-    if (packSize && unit) {
-      // The distributor's pack string through the costing parser (fractions,
-      // mixed numbers, multipacks: "1/2 gal", "4 x 30g tubes"), then into the
-      // inventory unit; a count pack ("12 each") orders that count when the
-      // stock is counted too. A pack it cannot read, or whose unit cannot be
-      // converted, withholds ordering (quantity null → button disabled)
-      // rather than requesting the wrong amount.
-      const pack = parsePackSize(String(packSize).replace(/_/g, ' '));
-      if (pack) quantity = convertInventoryQuantity(pack.amount, pack.unit, unit);
-      else {
-        const count = /^\s*(\d+(?:\.\d+)?)\s*(?:each|ea|ct|count)\b/i.exec(String(packSize));
-        quantity = count && normalizeInventoryUnit(unit) === 'each' ? Number(count[1]) : null;
-      }
-      if (!(quantity > 0)) quantity = null;
-    } else {
-      quantity = 1;
-    }
-  }
+  const size = buildOrderSize({ ...product, inventory_unit: unit }, packSize);
+  const known = size && (size.isPack || !packSize);
+  const containers = known && shortage > 0 ? Math.ceil(shortage / size.amountPerUnit - 1e-6) : 1;
   return {
-    packSize: packSize || null,
+    packSize: size?.isPack ? size.label : packSize || null,
     ...(includePricing ? { lastPrice: product.best_price_amount_cached != null ? Number(product.best_price_amount_cached) : null } : {}),
     unit,
-    quantity,
+    quantity: known ? Number((containers * size.amountPerUnit).toFixed(4)) : null,
   };
 }
 
@@ -3796,22 +3777,21 @@ function fieldGuideLineProduct(name, products) {
 }
 
 // The standard order for one product, computed here rather than taken from a
-// client: the same pack-size rule the job card's "Order more" shows (one pack
+// client: the same container the visit card's "Add to order list" shows (one,
 // in the inventory unit). Used to bound a technician's restock request
 // (codex #5733 r3). null when the product is unknown or inactive;
 // { unavailable: true } when the job card itself would withhold ordering.
 async function standardOrderFor(productId, { dbh = db } = {}) {
   const product = await dbh('products_catalog').where({ id: productId })
     .where(function activeProducts() { this.where({ active: true }).orWhereNull('active'); })
-    .first('id', 'name', 'inventory_unit', 'rate_unit', 'best_price_amount_cached');
+    .first('id', 'name', 'inventory_unit', 'rate_unit', 'container_size', 'best_price_amount_cached');
   if (!product) return null;
   const packSizes = await loadPackSizes(dbh, [product.id]);
-  // The job card withholds ordering when the pack lookup fails or a verified
-  // pack cannot be read or converted: so does this (no one-unit guess). With
-  // no pack mapping at all, orderFor's own rule is one unit (codex #5733 r4).
+  // The job card withholds ordering when the pack lookup fails, a verified
+  // pack cannot be read or converted, or the product has no unit: so does this.
   const order = packSizes ? orderFor(product, packSizes[product.id], null, { includePricing: false }) : null;
   if (!order || !(order.quantity > 0)) return { name: product.name, unavailable: true };
-  return { name: product.name, quantity: order.quantity, unit: order.unit || product.inventory_unit || product.rate_unit || null };
+  return { name: product.name, quantity: order.quantity, unit: order.unit };
 }
 
 module.exports = {

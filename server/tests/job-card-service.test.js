@@ -333,8 +333,19 @@ describe('serviceDayInstant (PR r3 P2)', () => {
 
 describe('order quantity (PR r1 P2)', () => {
   const { orderFor } = jobCard._test;
-  test('shortage wins, then one pack in the inventory unit, then 1', () => {
-    expect(orderFor({ inventory_unit: 'fl_oz' }, '2.5 gal', 3.2).quantity).toBe(3.2);
+  // Owner 2026-12-21: the ask lands on the shared order list, so it is whole containers, not a visit's 3.2 fl oz.
+  test('the catalog container when no pack is verified: one, or enough to cover the shortage', () => {
+    const taurus = { inventory_unit: 'fl_oz', container_size: '78 fl oz bottle' };
+    expect(orderFor(taurus, undefined, null)).toMatchObject({ quantity: 78, unit: 'fl_oz', packSize: '78 fl oz' });
+    expect(orderFor(taurus, undefined, 78).quantity).toBe(78);
+    expect(orderFor(taurus, undefined, 78.5).quantity).toBe(156);
+    expect(orderFor({ inventory_unit: 'lb', container_size: '50 lb' }, undefined, 100.4).quantity).toBe(150);
+    // The verified pack leads the catalog's own size; a product with no unit has no ask at all.
+    expect(orderFor(taurus, '20 fl oz', null).quantity).toBe(20);
+    expect(orderFor({ container_size: '1 gal' }, undefined, null).quantity).toBeNull();
+  });
+  test('whole packs that cover the shortage, then one pack in the inventory unit, then 1', () => {
+    expect(orderFor({ inventory_unit: 'fl_oz' }, '2.5 gal', 3.2).quantity).toBe(320);
     expect(orderFor({ inventory_unit: 'fl_oz' }, '2.5 gal', null).quantity).toBe(320);
     expect(orderFor({ inventory_unit: 'gal' }, '2.5 gal', null).quantity).toBe(2.5);
     expect(orderFor({ inventory_unit: 'each' }, null, null).quantity).toBe(1);
@@ -1318,7 +1329,7 @@ describe('PR review r6', () => {
     expect(card.planned).toEqual({ amount: 12.4, unit: 'fl oz' });
     expect(card.amountNote).toBe('Plan blocked, see the plan blocks');
     expect(card.short).toBe(true);
-    expect(card.order.quantity).toBeCloseTo(11.4, 2);
+    expect(card.order.quantity).toBe(12); // 11.4 short, asked for in whole units
   });
 
   test('no usable rig warns with the tank reason beside the card amounts (hook P1; expiry retired by #3935; owner 2026-11-26)', async () => {

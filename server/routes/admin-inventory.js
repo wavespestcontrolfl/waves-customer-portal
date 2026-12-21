@@ -3056,18 +3056,17 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
       // since (an office unit fix) makes that number stale: refuse rather
       // than save it against the new unit. No unit sent = the standard order.
       const sentUnit = typeof body.unit === 'string' ? body.unit.trim().toLowerCase() : '';
-      const currentUnit = String(standard.unit || '').trim().toLowerCase();
+      const currentUnit = standard.unit.trim().toLowerCase();
       if (sentUnit && sentUnit !== currentUnit) {
         return res.status(409).json({ error: 'This product changed since the job card loaded. Reopen the job card and try again.', code: 'order_unit_changed' });
       }
       const asked = Number(body.requestedQuantity);
-      const quantity = sentUnit && Number.isFinite(asked) && asked > 0 ? Math.min(asked, standard.quantity * TECH_RESTOCK_MAX_PACKS) : standard.quantity;
+      const quantity = sentUnit && asked > 0 ? Math.min(asked, standard.quantity * TECH_RESTOCK_MAX_PACKS) : standard.quantity;
       // The same ask as the Order screen's: one list, one office notice, one reply without office details.
       const result = await inventoryOperations.createRestockRequest(req.params.productId, {
-        requestedQuantity: quantity, ...(standard.unit ? { unit: standard.unit } : {}),
-        priority: 'high', allowDuplicate: false,
+        requestedQuantity: quantity, unit: standard.unit, priority: 'high', allowDuplicate: false,
         reason: `Job card: ${standard.name} (visit ${visitId.slice(0, 8)})`,
-      }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'tech_order_ask', notifyAdminOnTechAsk: true })
+      }, { actorId: req.technicianId, actorName: req.technician?.name, source: 'tech_order_ask', notifyAdminOnTechAsk: true })
         .catch(withoutOrderDetails);
       return res.json(require('../services/inventory-order-sizes').formatOrderRequestResponse(result, { isAdmin: false, actorId: req.technicianId, productName: standard.name }));
     }
@@ -3078,7 +3077,7 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
       neededBy: body.neededBy, targetStock: body.targetStock,
       forecastDays: body.forecastDays, committedDemand: body.committedDemand,
       projectedRemaining: body.projectedRemaining, firstShortDate: body.firstShortDate,
-    }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'waveguard_inventory_forecast' });
+    }, { actorId: req.technicianId, actorName: req.technician?.name, source: 'waveguard_inventory_forecast' });
     res.json({ success: true, existing: result.existing, restockRequest: result.restockRequest });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
