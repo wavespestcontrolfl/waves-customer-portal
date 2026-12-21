@@ -181,7 +181,28 @@ function CampaignHold({ campaign, onChanged, releaseOnly = false }) {
   );
 }
 
-export default function AdsGapRulePanel() {
+function hasGapRulePayload(body) {
+  return Boolean(body && ((body.settings && body.window) || (Array.isArray(body.campaigns) && body.campaigns.some((c) => c.hold))));
+}
+
+function ReleaseOnlyHoldsCard({ campaigns, isOff, onChanged }) {
+  const held = (campaigns || []).filter((c) => c.hold);
+  if (held.length === 0) return null;
+  return (
+    <Card className="p-6" aria-label="Active budget holds">
+      <div className="flex flex-col [gap:12px]">
+        <div className="flex flex-wrap items-center [gap:8px]">
+          <div className="text-ui-body font-medium text-zinc-900">Active budget holds</div>
+          <Badge tone="neutral">{isOff ? "Gap-fill rule off" : "Legacy manual hold"}</Badge>
+        </div>
+        <div className="text-ui-body text-ink-secondary">These manual holds are still honored by automatic budget checks until cleared or expired.</div>
+        <div className="flex flex-col">{held.map((c) => <CampaignHold key={c.id} campaign={c} onChanged={onChanged} releaseOnly />)}</div>
+      </div>
+    </Card>
+  );
+}
+
+export default function AdsGapRulePanel({ releaseOnly }) {
   const [data, setData] = useState(null);
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
@@ -195,9 +216,7 @@ export default function AdsGapRulePanel() {
         return;
       }
       const body = await res.json();
-      const hasSettings = Boolean(body && body.settings && body.window);
-      const hasOffHolds = Boolean(body && body.mode === "off" && Array.isArray(body.campaigns) && body.campaigns.some((c) => c.hold));
-      setData(hasSettings || hasOffHolds ? body : null);
+      setData(hasGapRulePayload(body) ? body : null);
     } catch {
       setData(null);
     }
@@ -228,27 +247,8 @@ export default function AdsGapRulePanel() {
 
   if (!data) return null;
 
-  if (data.mode === "off") {
-    const held = (data.campaigns || []).filter((c) => c.hold);
-    if (held.length === 0) return null;
-    return (
-      <Card className="p-6" aria-label="Active budget holds">
-        <div className="flex flex-col [gap:12px]">
-          <div className="flex flex-wrap items-center [gap:8px]">
-            <div className="text-ui-body font-medium text-zinc-900">Active budget holds</div>
-            <Badge tone="neutral">Gap-fill rule off</Badge>
-          </div>
-          <div className="text-ui-body text-ink-secondary">
-            These manual holds are still honored by automatic budget checks until cleared or expired.
-          </div>
-          <div className="flex flex-col">
-            {held.map((c) => (
-              <CampaignHold key={c.id} campaign={c} onChanged={load} releaseOnly />
-            ))}
-          </div>
-        </div>
-      </Card>
-    );
+  if (releaseOnly || data.mode === "off") {
+    return <ReleaseOnlyHoldsCard campaigns={data.campaigns} isOff={data.mode === "off"} onChanged={load} />;
   }
 
   const shadow = data.mode !== "live";

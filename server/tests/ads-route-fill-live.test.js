@@ -269,7 +269,7 @@ describe('live autonomous 2-tick throttle, restoreCeilingCents recovery, and saf
     expect(out.problems).toEqual([expect.stringContaining('live push failed (google pause timeout)')]);
     expect(mockRaiseAdminAlert).toHaveBeenCalledWith(
       'lead',
-      expect.objectContaining({ action: 'Route Fill ad hit CPA guard', why: expect.stringContaining('auto-pause failed') }),
+      expect.objectContaining({ action: 'Route Fill ad hit CPA guard', why: expect.stringContaining('auto-pause failed'), link: '/admin/ppc?tab=route-fill' }),
       expect.objectContaining({
         bell: true,
         dedupeKey: 'ads-route-fill:cpa-guard:c-pest:2026-12',
