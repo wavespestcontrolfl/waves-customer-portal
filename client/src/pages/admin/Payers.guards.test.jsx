@@ -303,7 +303,7 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
         return jsonRes({});
       }),
     );
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+
 
     render(
       <MemoryRouter initialEntries={["/admin/payers"]}>
@@ -315,7 +315,6 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
     fireEvent.click(await screen.findByRole("button", { name: "Edit West Bay Builders" }));
     let dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(confirmSpy).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     // Dirty edit dialog prompts; cancelling confirm keeps the modal and typed value.
@@ -324,25 +323,23 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
     const nameInput = within(dialog).getByLabelText(/Payer name/);
     fireEvent.change(nameInput, { target: { value: "West Bay Updated" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(confirmSpy).toHaveBeenCalledWith("Discard unsaved payer changes?");
+    expect(screen.getByText("Discard unsaved payer changes?")).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(nameInput).toHaveValue("West Bay Updated");
 
     // Reverting back to the initial value closes cleanly without prompting.
-    confirmSpy.mockClear();
     fireEvent.change(nameInput, { target: { value: "West Bay Builders" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(confirmSpy).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     // Dirty new-payer dialog closes once the operator accepts the confirm prompt.
     fireEvent.click(screen.getByRole("button", { name: "New payer" }));
     dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText(/Payer name/), { target: { value: "Unsaved Payer" } });
-    confirmSpy.mockReturnValue(true);
     fireEvent.keyDown(document, { key: "Escape" });
-    expect(confirmSpy).toHaveBeenCalledWith("Discard unsaved payer changes?");
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
   it("disables reminder actions and clears stale status when /followups refresh fails after an active load", async () => {
