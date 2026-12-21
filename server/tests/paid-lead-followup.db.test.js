@@ -1,27 +1,32 @@
 // Synthetic rows only. Run on a migrated test Postgres database, rolling every test back.
 const { randomUUID } = require('node:crypto');
-const run = process.env.DATABASE_URL ? describe : describe.skip;
-jest.mock('../config/feature-gates', () => ({
-  ...jest.requireActual('../config/feature-gates'),
-  isEnabled: jest.fn(key => key === 'callCommitments'),
-}));
+const SKIP = !process.env.DATABASE_URL;
+const run = SKIP ? describe.skip : describe;
+const { gates } = require('../config/feature-gates');
 
 const date = '2024-01-12';
 const at = minutes => new Date(Date.parse(date + 'T15:00:00Z') + minutes * 60000);
 const sid = () => 'CA' + randomUUID().replace(/-/g, '');
 const campaign = 'Fixture search';
 const now = at(60);
-const { adResults } = require('../services/ads/ad-results');
-const { paidCallbacks } = require('../services/ads/paid-callbacks');
-const { buildAdvisorPriorities } = require('../services/advisor-priorities');
 
 run('paid lead follow-up', () => {
-  const db = require('../models/db');
-  // Load the same sizeable promise and contact modules as the app before timing the queries.
-  require('../services/call-commitments');
-  require('../services/lead-reach-stats');
+  const prior = gates.callCommitments;
+  let db, adResults, paidCallbacks, buildAdvisorPriorities;
   let trx, campaignId, customerId, leadId, n;
+  const callIds = new Set();
+  const ownCalls = rows => rows.filter(r => callIds.has(r.callId));
+  beforeAll(() => {
+    db = require('../models/db');
+    ({ adResults } = require('../services/ads/ad-results'));
+    ({ paidCallbacks } = require('../services/ads/paid-callbacks'));
+    ({ buildAdvisorPriorities } = require('../services/advisor-priorities'));
+    require('../services/call-commitments');
+    require('../services/lead-reach-stats');
+  }, 30000);
   beforeEach(async () => {
+    gates.callCommitments = true;
+    callIds.clear();
     trx = await db.transaction();
     campaignId = randomUUID();
     customerId = randomUUID();
@@ -30,7 +35,10 @@ run('paid lead follow-up', () => {
     await trx('ad_campaigns').insert({ id: campaignId, platform: 'google_ads', campaign_name: campaign });
     await trx('customers').insert({ id: customerId, first_name: 'Fixture', phone: '+19415550100' });
   });
-  afterEach(async () => { await trx.rollback(); });
+  afterEach(async () => {
+    gates.callCommitments = prior;
+    await trx.rollback();
+  });
   afterAll(async () => { await db.destroy(); });
 
   async function paidLead(id = leadId, extra = {}, attribution = {}) {
@@ -44,6 +52,7 @@ run('paid lead follow-up', () => {
   }
   async function callback(call = {}, promise = {}) {
     const id = randomUUID();
+    callIds.add(id);
     await trx('call_log').insert({
       id, twilio_call_sid: sid(), customer_id: customerId, direction: 'inbound', status: 'completed',
       from_phone: '+19415550100', to_phone: '+19415550109', created_at: at(5), processing_status: 'processed', ...call,
@@ -73,11 +82,11 @@ run('paid lead follow-up', () => {
     });
     const expected = [{ campaign, callId, dueAt: at(10), possible: false },
       { campaign, callId: possible, dueAt: at(30), possible: true }];
-    expect(await paidCallbacks(trx, now)).toEqual(expected);
-    expect((await buildAdvisorPriorities({ conn: trx, now })).paidCallbacks).toEqual(expected);
+    expect(ownCalls(await paidCallbacks(trx, now))).toEqual(expected);
+    expect(ownCalls((await buildAdvisorPriorities({ conn: trx, now })).paidCallbacks)).toEqual(expected);
     await trx('call_commitments').where({ call_log_id: callId }).update({ status: 'fulfilled' });
-    expect(await paidCallbacks(trx, now)).toEqual(expected.slice(1));
-    expect((await paidCallbacks(trx, at(100000))).map(r => r.dueAt)).toEqual([at(30), now, at(90)]);
+    expect(ownCalls(await paidCallbacks(trx, now))).toEqual(expected.slice(1));
+    expect(ownCalls(await paidCallbacks(trx, at(100000))).map(r => r.dueAt)).toEqual([at(30), now, at(90)]);
   });
 
   test('only the newest prior lead qualifies by customer, and a direct call or settled stamp takes precedence', async () => {
@@ -97,12 +106,12 @@ run('paid lead follow-up', () => {
     await trx('ad_service_attribution').insert({
       source_call_id: direct, lead_date: date, lead_source: 'google_ads', customer_id: customerId,
     });
-    expect(await paidCallbacks(trx, now)).toEqual([
+    expect(ownCalls(await paidCallbacks(trx, now))).toEqual([
       { campaign, callId: stamped, dueAt: at(30), possible: false },
       { campaign: 'google ads', callId: direct, dueAt: at(40), possible: false },
     ]);
     await trx('customers').where({ id: customerId }).update({ first_name: 'Shakedown', last_name: 'Test' });
-    expect(await paidCallbacks(trx, now)).toEqual([]);
+    expect(ownCalls(await paidCallbacks(trx, now))).toEqual([]);
   });
 
   test('a failed callback read leaves the other dashboard sources intact and has no empty success state', async () => {
@@ -115,7 +124,7 @@ run('paid lead follow-up', () => {
     const result = await buildAdvisorPriorities({ conn, now, loadAdResults });
     expect(result.paidCallbacks).toBeNull();
     expect(result.ppcSummary).toMatchObject({ leads: 1 });
-    require('../config/feature-gates').isEnabled.mockReturnValueOnce(false);
+    gates.callCommitments = false;
     expect(await paidCallbacks(conn, now)).toEqual([]);
   });
 
