@@ -367,13 +367,21 @@ router.get('/analytics/overview', async (req, res, next) => {
     const sourceRoi = await leadAttribution.calculateAllSourceROI(start, end);
     const revenue = sourceRoi.reduce((s, r) => s + parseFloat(r.totalRevenue || 0), 0);
     const costTotal = sourceRoi.reduce((s, r) => s + parseFloat(r.totalCost || 0), 0);
-    // CPA divides by the SAME attributed cohort as cost/revenue (sourced
-    // conversions), not the all-leads `won` count — otherwise active-source cost
-    // over all wins (incl. unattributed / inactive-source) understates CPA.
-    const attributedConversions = sourceRoi.reduce((s, r) => s + (r.conversions || 0), 0);
+    // Ad return counts paid sources only (dashboard plan step 2, owner 2026-12-20): a
+    // referral's or organic search's revenue is not a return on any spend.
+    const paidRevenue = sourceRoi.filter((r) => parseFloat(r.totalCost || 0) > 0)
+      .reduce((s, r) => s + parseFloat(r.totalRevenue || 0), 0);
+    const roi = costTotal > 0 ? Math.round((paidRevenue - costTotal) / costTotal * 1000) / 10 : 0;
 
-    const cpa = attributedConversions > 0 ? Math.round(costTotal / attributedConversions * 100) / 100 : 0;
-    const roi = costTotal > 0 ? Math.round((revenue - costTotal) / costTotal * 1000) / 10 : 0;
+    // Cost per customer is the business's one cost to win a customer, as the scorecard
+    // shows it: all paid marketing in the last 90 days over the customers it won (owner
+    // 2026-12-20). It does not follow this page's dates. A failure leaves it null.
+    let cpa = null;
+    try {
+      cpa = (await require('./admin-ads').capitalAllocationFor('quarter')).headline.blendedCac;
+    } catch (err) {
+      logger.warn('[leads] cost to win unavailable', { code: err?.code || 'unknown' });
+    }
 
     res.json({
       total, won, lost, active, conversionRate,

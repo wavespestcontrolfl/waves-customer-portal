@@ -61,7 +61,6 @@ function resetResults() {
   for (const k of Object.keys(db.__results)) delete db.__results[k];
   db.__results.customers = [];
   db.__results.estimatesByCustomer = [];
-  db.__results.leads = [];
 }
 
 const pestRow = (lines) => lines.find((l) => l.key === 'pest');
@@ -157,16 +156,15 @@ describe('computeServiceLines', () => {
 
   it('(c) a failing query returns that field as null plus a caveat, never a throw', async () => {
     db.__results.estimates = [est({ status: 'accepted', accepted_at: '2026-10-02T15:00:00Z' })];
-    db.__results.leads = new Error('relation "ad_service_attribution" does not exist');
+    db.__results.customers = new Error('relation "customers" does not exist');
     const out = await computeServiceLines(WIN, { now: NOW });
     const pest = pestRow(out.lines);
-    expect(pest.cac).toBeNull();
+    expect(pest.ret90).toBeNull();
     expect(pest.accepted).toBe(1);
-    expect(pest.ret90).toEqual({ cohort: 0, retained: 0, rate: null });
-    expect(out.caveats.some((c) => /Cost per new customer could not be loaded/.test(c))).toBe(true);
+    expect(out.caveats.some((c) => /90-day retention could not be loaded/.test(c))).toBe(true);
   });
 
-  it('computes 90-day retention and cost per new customer from their own queries', async () => {
+  it('computes 90-day retention from its own query', async () => {
     db.__results.estimates = [];
     const live = { active: true, deleted_at: null, stage_changed_at: null };
     db.__results.customers = [
@@ -185,28 +183,11 @@ describe('computeServiceLines', () => {
       // a pest upsell accepted a year after conversion must NOT put c1 in the pest cohort
       { customer_id: 'c1', estimate_data: {}, service_interest: 'Pest control', accepted_on: '2027-04-01' },
     ];
-    db.__results.leads = [
-      { id: 'l1', service_interest: 'Lawn care', status: 'won', converted_at: null, customer_id: 'cx1', ad_cost: '30.00' },
-      { id: 'l2', service_interest: 'Lawn care', status: 'new', converted_at: null, customer_id: null, ad_cost: '10.00' },
-      { id: 'l3', service_interest: 'Lawn care', status: 'new', converted_at: '2026-10-03T00:00:00Z', customer_id: 'cx2', ad_cost: null },
-      // second won lead for an existing customer: not a new acquisition
-      { id: 'l4', service_interest: 'Lawn care', status: 'won', converted_at: null, customer_id: 'cx1', ad_cost: '5.00' },
-      // marked won by hand with no customer: not a new customer
-      { id: 'l5', service_interest: 'Lawn care', status: 'won', converted_at: null, customer_id: null, ad_cost: '0' },
-      // spam lead that still carried allocated spend: spend stays, lead does not count
-      { id: 'l6', service_interest: 'Lawn care', status: 'spam', converted_at: null, customer_id: null, ad_cost: '15.00', is_prospect: false },
-      // multi-line interest: lands in BOTH the lawn and pest CAC rows
-      { id: 'l7', service_interest: 'Pest control and lawn care', status: 'won', converted_at: null, customer_id: 'cx3', ad_cost: '20.00', is_prospect: true },
-    ];
     const out = await computeServiceLines(WIN, { now: NOW });
     const lawn = lawnRow(out.lines);
     expect(lawn.ret90).toEqual({ cohort: 5, retained: 3, rate: 60 });
     const pest = out.lines.find((l) => l.key === 'pest');
     expect(pest.ret90).toEqual({ cohort: 0, retained: 0, rate: null });
-    // leads: l1 l2 l3 l4 l5 l7 (l6 is not a prospect); converted: cx1, cx2, cx3;
-    // spend: 30+10+0+5+0+15+20 = 80
-    expect(lawn.cac).toEqual({ leads: 6, converted: 3, spend: 80, value: 26.67 });
-    expect(pest.cac).toEqual({ leads: 1, converted: 1, spend: 20, value: 20 });
   });
 
   it('anchors sent and aging on the first delivery evidence, not sent_at alone', async () => {
@@ -225,12 +206,11 @@ describe('computeServiceLines', () => {
     expect(lawn.aging7).toBe(1);
   });
 
-  it('uses the plain period for close rate and the floored window only for cost per customer', async () => {
+  it('carries no cost per customer: the cost to win has one formula, on the scorecard', async () => {
     db.__results.estimates = [];
-    const adWin = { from: '2026-09-15', to: WIN.to, label: 'floored' };
-    const out = await computeServiceLines(WIN, { now: NOW, adWin });
+    const out = await computeServiceLines(WIN, { now: NOW });
     expect(out.period).toEqual(WIN);
-    expect(out.adPeriod).toEqual(adWin);
-    expect(out.caveats).toContain('Cost per new customer uses lead data since Sep 15, 2026; the other columns use the full period.');
+    expect(out.lines.every((l) => !('cac' in l))).toBe(true);
+    expect(out.caveats.join(' ')).not.toMatch(/cost per new customer/i);
   });
 });

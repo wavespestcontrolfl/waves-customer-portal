@@ -95,6 +95,51 @@
   font-weight: 700;
 }
 
+.field-document-sheet:has(> .field-document-masthead--staff),
+.waves-field-document-body:has(> .field-document-masthead--staff) {
+  padding-top: 22px;
+}
+
+.field-document-masthead--staff {
+  min-height: 52px;
+  gap: 16px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+}
+
+.field-document-masthead--staff .field-document-brand {
+  gap: 10px;
+}
+
+.field-document-masthead--staff .field-document-brand img {
+  width: 40px;
+  height: 40px;
+}
+
+.field-document-masthead--staff .field-document-brand-name {
+  font-size: 16px;
+}
+
+.field-document-masthead--staff .field-document-license {
+  margin-top: 2px;
+}
+
+.field-document-masthead--staff .field-document-contact {
+  line-height: 1.35;
+}
+
+.field-document-masthead--staff .field-document-contact .field-document-phone {
+  font-size: 14px;
+}
+
+.field-document-masthead--staff + .field-document-title {
+  margin-bottom: 16px;
+}
+
+.field-document-masthead--staff + .field-document-title .field-document-h1 {
+  font-size: 24px;
+}
+
 .field-document-title {
   display: flex;
   align-items: center;
@@ -240,7 +285,7 @@ html[data-glass-theme] .waves-field-document-body p,
 .waves-field-document-body th {
   padding: 9px 12px;
   border-bottom: 2px solid var(--field-navy) !important;
-  background: var(--field-paper) !important;
+  background: var(--field-soft) !important;
   color: var(--field-navy) !important;
   font-weight: 700;
   text-align: left;
@@ -365,6 +410,17 @@ html[data-glass-theme] .waves-field-document-body [data-glass='soft']::before {
   .waves-field-document .field-document-subtitle {
     font-size: var(--field-meta-size) !important;
   }
+  .waves-field-document .field-document-masthead--staff .field-document-brand-name {
+    font-size: 16px !important;
+  }
+
+  .waves-field-document .field-document-masthead--staff .field-document-phone {
+    font-size: 14px !important;
+  }
+
+  .waves-field-document .field-document-masthead--staff + .field-document-title .field-document-h1 {
+    font-size: 24px !important;
+  }
 }
 
 @media screen and (max-width: 700px) {
@@ -430,6 +486,27 @@ html[data-glass-theme] .waves-field-document-body [data-glass='soft']::before {
   .waves-field-document .doc-photo-grid,
   .waves-field-document-body .doc-photo-grid {
     grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+@media not print {
+  /* Internal staff sheets adapt to Admin/Field dark mode on screen while printing white paper. */
+  html.admin-app[data-admin-theme="dark"] :is(.waves-field-document, .waves-field-document-body) {
+    --field-navy: #e2ecf8 !important;
+    --field-blue: #38bdf8 !important;
+    --field-gold: #fbbf24 !important;
+    --field-ink: #f4f5f6 !important;
+    --field-muted: #b4bac4 !important;
+    --field-rule: #2c313a !important;
+    --field-soft: #22262c !important;
+    --field-warm: rgba(245, 158, 11, 0.14) !important;
+    --field-paper: #181b1f !important;
+    --field-canvas: #111315 !important;
+    box-shadow: none;
+  }
+
+  html.admin-app[data-admin-theme="dark"] :is(.waves-field-document, .waves-field-document-body) a {
+    color: #7dd3fc;
   }
 }
 
@@ -521,6 +598,22 @@ html[data-glass-theme] .waves-field-document-body [data-glass='soft']::before {
   .field-document-brand img {
     width: 44px;
     height: 44px;
+  }
+
+  .field-document-masthead--staff {
+    min-height: 44px;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+  }
+
+  .field-document-masthead--staff .field-document-brand img {
+    width: 34px;
+    height: 34px;
+  }
+
+  .waves-field-document .field-document-sheet .field-document-masthead--staff + .field-document-title .field-document-h1,
+  .field-document-masthead--staff + .field-document-title .field-document-h1 {
+    font-size: 18pt !important;
   }
 
   .field-document-title {

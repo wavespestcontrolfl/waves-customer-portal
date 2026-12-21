@@ -12,7 +12,7 @@ const API = import.meta.env.VITE_API_URL || '';
 
 const SECTIONS = [
   { key: 'all', label: 'All' },
-  { key: 'articles', label: 'SOPs' },
+  { key: 'articles', label: 'Guides' },
   { key: 'protocols', label: 'Protocols' },
   { key: 'products', label: 'Products' },
   { key: 'species', label: 'Pest ID' },
@@ -22,7 +22,7 @@ function flattenReference(data, displayedPrograms = []) {
   const articles = (data.articles || []).map((item) => ({
     uid: `article:${item.id}`,
     kind: 'articles',
-    badge: 'SOP',
+    badge: 'Guide',
     title: item.title,
     subtitle: item.category,
     searchText: [item.title, item.category, item.summary, item.content, ...(item.tags || [])].join(' ').toLowerCase(),
@@ -485,7 +485,7 @@ export default function TechFieldReferencePage() {
           <div className="tf-card tf-muted" style={{ padding: 20, textAlign: 'center' }}>
             {query.trim()
               ? 'No matching field reference items.'
-              : (section === 'articles' ? 'No approved field SOPs yet.' : 'No field reference items available.')}
+              : (section === 'articles' ? 'No approved field guides yet.' : 'No field reference items available.')}
           </div>
         )}
 

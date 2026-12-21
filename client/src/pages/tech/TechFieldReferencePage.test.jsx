@@ -158,6 +158,8 @@ describe('TechFieldReferencePage', () => {
     const allChip = screen.getByRole('button', { name: 'All (5)' });
     expect(allChip).toHaveClass('tf-chip', 'tf-mix-tab', 'tf-chip-active');
     expect(allChip).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Guides (1)' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^SOPs / })).not.toBeInTheDocument();
     const productsChip = screen.getByRole('button', { name: 'Products (2)' });
     expect(productsChip).toHaveClass('tf-chip', 'tf-mix-tab');
     expect(productsChip).not.toHaveClass('tf-chip-active');

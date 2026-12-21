@@ -68,7 +68,7 @@ export function FieldDocumentBody({ children, className = '', style }) {
 export function FieldMasthead({ licenseLine = WAVES_FL_LICENSE_LINE, variant = 'customer', subtitle = 'Employee Record & Policy' }) {
   const staff = variant === 'staff';
   return (
-    <header className={FIELD_DOCUMENT_CLASSES.masthead}>
+    <header className={staff ? `${FIELD_DOCUMENT_CLASSES.masthead} field-document-masthead--staff` : FIELD_DOCUMENT_CLASSES.masthead}>
       <div className="field-document-brand">
         <img src="/waves-logo.png" alt="Waves Pest Control" />
         <div>

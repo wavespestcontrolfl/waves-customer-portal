@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from "../../ui";
 import SafeMarkdown from "../../SafeMarkdown";
+import { FieldDocumentBody, FieldFooter, FieldMasthead, FieldTitle } from "../../FieldDocument";
 import { isNativeApp } from "../../../native/nativeFile";
 import { fetchSignedCopy, reviseOffer, setChecklistItem, withdrawOffer } from "./offerApi";
 import "./offer-print.css";
@@ -64,6 +65,15 @@ function Terms({ offer }) {
   );
 }
 
+const SIGNED_COPY_MD_THEME = {
+  "--safe-md-navy": "var(--field-navy)",
+  "--safe-md-ink": "var(--field-ink)",
+  "--safe-md-soft": "var(--field-soft)",
+  "--safe-md-rule": "var(--field-rule)",
+  "--safe-md-accent": "var(--field-navy)",
+  "--safe-md-link-rule": "var(--field-gold)",
+};
+
 export function SignedCopyView({ copy, onClose }) {
   return (
     <Dialog open={Boolean(copy)} onClose={onClose} layer={130} size="lg" className="signed-offer-dialog">
@@ -72,23 +82,16 @@ export function SignedCopyView({ copy, onClose }) {
       </DialogHeader>
       <DialogBody className="signed-offer-dialog-body">
         {copy && (
-          <div className="signed-offer-copy">
-            <div className="flex items-center gap-3 pb-3 mb-3 border-b-2 border-[#04395E]">
-              <img src="/waves-logo.png" alt="Waves Pest Control" className="w-10 h-10 object-contain shrink-0" />
-              <div>
-                <div className="text-[16px] font-bold text-[#04395E]">Waves Pest Control, LLC</div>
-                <div className="text-14 text-[#475569]">Signed Job Offer &amp; Technician Terms</div>
-              </div>
-            </div>
-            <div className="text-14 text-[#475569] mb-4 p-3 rounded-md bg-[#F1F7FA] border border-[#D5DEE5] break-words">
-              <div className="font-semibold text-[#04395E]">
-                Signed by {copy.signedName} · {formatTimelineTime(copy.signedAt)} ET
-                {copy.signedIp ? ` · IP ${copy.signedIp}` : ""}
-              </div>
-              <div className="text-[#475569] break-all mt-1">Signature hash {copy.signatureHash}</div>
-            </div>
-            <SafeMarkdown markdown={copy.markdown} />
-          </div>
+          <FieldDocumentBody className="signed-offer-copy">
+            <FieldMasthead variant="staff" subtitle="Signed Job Offer & Technician Terms" />
+            <FieldTitle
+              eyebrow="Signed Job Offer"
+              title="Job Offer & Technician Terms"
+              subtitle={`Signed by ${copy.signedName} · ${formatTimelineTime(copy.signedAt)} ET${copy.signedIp ? ` · IP ${copy.signedIp}` : ""}`}
+            />
+            <SafeMarkdown markdown={copy.markdown} style={SIGNED_COPY_MD_THEME} />
+            <FieldFooter label={`Signature hash ${copy.signatureHash}`} />
+          </FieldDocumentBody>
         )}
       </DialogBody>
       <DialogFooter className="waves-field-no-print">

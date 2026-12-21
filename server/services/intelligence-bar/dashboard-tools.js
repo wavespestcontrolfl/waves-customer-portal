@@ -19,7 +19,8 @@ const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etW
 // string) and the joined customers row, so a misspelled denormalization
 // can't sneak past. Add new names here as they come up.
 // Shared so the MRR breakdown + snapshot exclude the same accounts this tool does.
-const { INTERNAL_TEST_CUSTOMERS } = require('../internal-test-customers');
+const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('../internal-test-customers');
+const { exitDateOf, planRateOf } = require('../recurring-plans-bridge');
 const { whereNotUndeliveredSelfServe, sentAtSql, countableViewAtSql } = require('../self-serve-estimates');
 const { bookedWinSql } = require('../estimate-disposition');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('../pest-pressure/first-visit');
@@ -888,36 +889,50 @@ async function getChurnAnalysis(input) {
   const r = dateRange();
   const from = input.date_from || r.month_start;
   const to = input.date_to || r.today;
+  // A cancel is a customer whose stage is churned now, dated and priced as the recurring plans card does it.
+  // The cancel flow clears monthly_rate, so the value lost is the price saved at cancel (churn_mrr). A cancel
+  // with no saved price is listed with a null price and left out of the totals, never counted as $0.
+  const rows = await db('customers as c')
+    .where('c.pipeline_stage', 'churned')
+    .modify(whereNotInternalTestCustomer, 'c.id')
+    .select('c.id', 'c.first_name', 'c.last_name', 'c.waveguard_tier', 'c.monthly_rate', 'c.churn_mrr', 'c.city',
+      'c.member_since', 'c.active', 'c.pipeline_stage', 'c.churned_at', 'c.deleted_at',
+      db.raw("(c.pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date as stage_changed_et"),
+      db.raw("(c.deleted_at AT TIME ZONE 'America/New_York')::date as deleted_et"));
+  const churned = rows
+    .map((c) => ({ ...c, left_on: exitDateOf(c), price: planRateOf(c) || null }))
+    .filter((c) => c.left_on && c.left_on >= from && c.left_on <= to)
+    .sort((a, b) => (b.price || 0) - (a.price || 0));
 
-  const churned = await db('customers')
-    .where({ active: false })
-    .whereRaw('COALESCE(churned_at, updated_at) BETWEEN ? AND ?', [from, to + 'T23:59:59'])
-    .select('id', 'first_name', 'last_name', 'waveguard_tier', 'monthly_rate', 'city', 'member_since', 'updated_at', 'churned_at', 'lead_source')
-    .orderBy('monthly_rate', 'desc');
-
-  const totalLostMRR = churned.reduce((s, c) => s + parseFloat(c.monthly_rate || 0), 0);
   const byTier = {};
-  churned.forEach(c => {
+  let totalLostMRR = 0;
+  for (const c of churned) {
     const tier = c.waveguard_tier || 'None';
-    if (!byTier[tier]) byTier[tier] = { count: 0, mrr_lost: 0 };
+    byTier[tier] = byTier[tier] || { count: 0, mrr_lost: 0, price_not_saved: 0 };
     byTier[tier].count++;
-    byTier[tier].mrr_lost += parseFloat(c.monthly_rate || 0);
-  });
+    if (c.price == null) byTier[tier].price_not_saved++;
+    byTier[tier].mrr_lost += c.price || 0;
+    totalLostMRR += c.price || 0;
+  }
+  const notSaved = churned.filter((c) => c.price == null).length;
 
   return {
     period: { from, to },
     total_churned: churned.length,
-    total_mrr_lost: totalLostMRR,
-    total_arr_lost: totalLostMRR * 12,
+    price_not_saved: notSaved,
+    total_mrr_lost: Math.round(totalLostMRR * 100) / 100,
+    total_arr_lost: Math.round(totalLostMRR * 12 * 100) / 100,
+    ...(notSaved > 0 && { note: `${notSaved} of ${churned.length} cancels have no saved plan price: the totals leave them out.` }),
     by_tier: byTier,
-    customers: churned.map(c => ({
+    customers: churned.map((c) => ({
       id: c.id,
       name: `${c.first_name} ${c.last_name}`,
       tier: c.waveguard_tier,
-      monthly_rate: parseFloat(c.monthly_rate || 0),
+      monthly_rate: c.price,
+      price_saved: c.price != null,
       city: c.city,
       member_since: c.member_since,
-      churned_at: c.updated_at,
+      churned_at: c.left_on,
     })),
   };
 }
