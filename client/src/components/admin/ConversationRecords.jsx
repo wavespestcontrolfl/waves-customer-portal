@@ -1,6 +1,7 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from 'react';
-import { CalendarDays, ChevronRight, ExternalLink, FileText, X } from 'lucide-react';
-import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui';
+import { ExternalLink, X } from 'lucide-react';
+import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, buttonStyles } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, formatETDate, formatETDateOnly } from '../../lib/timezone';
 import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
@@ -52,7 +53,7 @@ function CheckScheduleDay() {
           onChange={(event) => setDate(event.target.validity.valid ? event.target.value : '')}
           className="u-focus-ring min-h-11 min-w-0 max-w-full rounded-[10px] border border-zinc-300 bg-white px-2 text-16 text-zinc-900" />
       </label>
-      {date && <a className="u-focus-ring mt-3 flex min-h-11 items-center justify-center gap-2 rounded-[10px] bg-[#ffd700] px-2 text-center font-medium no-underline !text-[#04395e]"
+      {date && <a className={buttonStyles({ className: "mt-3 flex w-full gap-2 no-underline" })}
         href={scheduleDayUrl(date)} target="_blank" rel="noopener noreferrer">
         Open {formatETDateOnly(date, { weekday: 'short', ...shortDate })} in Schedule
         <ExternalLink size={16} aria-hidden /><span className="sr-only">in a new tab</span>
@@ -111,28 +112,26 @@ function RecordDialog({ id, customerId, day, close }) {
       {!result && <div role="status" className="text-14 text-ink-secondary">Loading details…</div>}
       {result?.record && <RecordDetails record={result.record} visit={visit} />}
       {result && !result.record && <div role="alert" className="text-14 text-ink-secondary">
-        {result.retry ? <>Couldn’t load details. <Button type="button" variant="secondary" density="comfortable" onClick={() => {
+        {result.retry ? <>Couldn’t load details. <Button type="button" variant="primary" density="comfortable" onClick={() => {
           setResult(null);
           setAttempt((n) => n + 1);
         }}>Retry</Button></> : 'This record changed or is no longer available.'}
       </div>}
     </DialogBody>
     <DialogFooter>
-      <Button type="button" variant="primary" density="comfortable" className="min-h-11 w-full !rounded-[10px] !border-[#e0bd00] !bg-[#ffd700] !text-16 !text-[#04395e] hover:!bg-[#f2cb00]" onClick={close}>Back to Messages</Button>
+      <Button type="button" variant="ghost" density="comfortable" className="min-h-11 w-full" onClick={close}>Back to Messages</Button>
     </DialogFooter>
   </Dialog>;
 }
 
-function RecordButton({ icon: Icon, label, detail, id, customerId, day }) {
+function RecordButton({ label, detail, id, customerId, day }) {
   const [open, setOpen] = useState(false);
   return <>
     <button type="button" aria-haspopup="dialog" onClick={(event) => {
       event.currentTarget.focus({ preventScroll: true });
       setOpen(true);
     }} className="u-focus-ring flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-[10px] border border-solid border-[var(--waves-ice-border)] bg-[var(--waves-ice)] px-2 py-1 text-left text-14 leading-tight text-[var(--waves-navy)]">
-      <Icon size={17} className="shrink-0" aria-hidden />
       <span className="min-w-0 flex-1"><span className="block font-medium">{label}</span>{detail}</span>
-      <ChevronRight size={15} className="shrink-0" aria-hidden />
     </button>
     {open && <RecordDialog id={id} customerId={customerId} day={day} close={() => setOpen(false)} />}
   </>;
@@ -145,9 +144,9 @@ export default function ConversationRecords({ customerId, context }) {
   const quote = openQuote?.id && Object.hasOwn(quoteLabels, openQuote.status);
   if (!visit && !quote) return null;
   return <div className="flex w-full gap-2 md:basis-full md:[&>button]:max-w-64">
-    {visit && <RecordButton key={`visit-${nextVisit.id}-${day}`} icon={CalendarDays} label="Next visit"
+    {visit && <RecordButton key={`visit-${nextVisit.id}-${day}`} label="Next visit"
       detail={formatETDateOnly(day, shortDate)} id={nextVisit.id} customerId={customerId} day={day} />}
-    {quote && <RecordButton key={`quote-${openQuote.id}`} icon={FileText} label="Quote"
+    {quote && <RecordButton key={`quote-${openQuote.id}`} label="Quote"
       detail={quoteLabels[openQuote.status]} id={openQuote.id} customerId={customerId} />}
   </div>;
 }

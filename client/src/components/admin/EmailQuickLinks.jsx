@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from "react";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
 import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, libraryLinkClause } from "../../lib/composerLinks";

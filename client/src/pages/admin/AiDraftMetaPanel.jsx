@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { buttonStyles } from "../../components/ui";
 
 const GSM7_BASIC = /^[@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+,\-./0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà^{}\\[~\]|€]*$/;
 const GSM7_EXT = /[\^{}\\[~\]|€]/g;
@@ -165,13 +166,13 @@ export function useRichAiDraft(opts) {
   return { aiDrafting, aiDraftMeta, runAiDraft };
 }
 
-const CHIP_CLS = "inline-flex items-center max-w-full min-h-11 md:min-h-9 box-border leading-tight px-3 py-1.5 rounded-sm border border-hairline border-zinc-300 bg-white hover:bg-zinc-100 disabled:opacity-50 text-14 font-medium text-zinc-900 no-underline [overflow-wrap:anywhere] u-focus-ring";
+const CHIP_CLS = buttonStyles({ className: "no-underline" });
 
 export function AiDraftActionChips({ actions, busy = false, onRunAction }) {
   const list = Array.isArray(actions) ? actions : [];
   if (!list.length) return null;
   return (
-    <div data-testid="ai-draft-actions" className="flex flex-wrap items-center gap-2 pt-1">
+    <div data-testid="ai-draft-actions" className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       {list.map((action, idx) => {
         const key = `${action.kind || "action"}-${action.estimateId || action.leadId || idx}`;
         if (action.type === "navigate") {
@@ -202,7 +203,7 @@ export function AgentDraftRichExtras({ draft, busy = false, onRunAction }) {
   if (!notes.length && !showMismatch && !actions.length) return null;
   return (
     <div data-testid="agent-draft-rich-extras" className="mt-2 pt-2 border-t border-zinc-200 min-w-0 max-w-full overflow-hidden text-14 space-y-1.5">
-      {showMismatch && <div className="font-bold text-[#C8312F] [overflow-wrap:anywhere]">{draft.mismatchWarning}</div>}
+      {showMismatch && <div className="font-bold text-alert-fg [overflow-wrap:anywhere]">{draft.mismatchWarning}</div>}
       {notes.length > 0 && (
         <div className="text-zinc-700 [overflow-wrap:anywhere]">
           <span className="font-bold text-zinc-900">Owner context (not sent): </span>
@@ -220,8 +221,8 @@ export default function AiDraftMetaPanel({ meta, msgBody, busy = false, onRunAct
   const segCount = (body.length > 0 ? estimateSmsSegments(body) : 0) || Number(meta.segments) || 0;
   return (
     <div data-testid="ai-draft-meta" className="mb-3 min-w-0 max-w-full overflow-hidden rounded-sm border border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-zinc-900 space-y-1.5">
-      {meta.sensitiveHold && <div className="font-bold text-[#C8312F] [overflow-wrap:anywhere]">Held for personal reply: {meta.holdReason || "Sensitive topic detected."}</div>}
-      {meta.mismatchWarning && <div className="font-bold text-[#C8312F] [overflow-wrap:anywhere]">{meta.mismatchWarning}</div>}
+      {meta.sensitiveHold && <div className="font-bold text-alert-fg [overflow-wrap:anywhere]">Held for personal reply: {meta.holdReason || "Sensitive topic detected."}</div>}
+      {meta.mismatchWarning && <div className="font-bold text-alert-fg [overflow-wrap:anywhere]">{meta.mismatchWarning}</div>}
       {meta.ownerContext?.length > 0 && (
         <div className="text-zinc-700 [overflow-wrap:anywhere]">
           <span className="font-bold text-zinc-900">Owner context (not sent): </span>

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useEffect, useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
 import { staticLinkPresent } from "../../lib/composerLinks";
@@ -107,7 +108,7 @@ function PartnerHeadsUpBarInner({ partner, canSendSms = false, isAdmin = true, g
           </Button>
         ) : (
           <>
-            <Button variant="secondary" onClick={handleCopy}>{copyButtonLabel(copied)}</Button>
+            <Button variant="primary" onClick={handleCopy}>{copyButtonLabel(copied)}</Button>
             <span className="text-ui-caption text-ink-secondary">{fallbackHint(allowSms)}</span>
           </>
         )}
