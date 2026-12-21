@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Link, MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
@@ -2213,4 +2216,31 @@ it("upgrades both pages from a phone preview when loading older conversations", 
   expect(screen.getByText("Full first")).toBeVisible();
   expect(screen.getByText("Full second")).toBeVisible();
   expect(screen.queryByText("Short preview")).toBeNull();
+});
+
+it("gives the phone thread customer name a 44px hit target and keeps profile taps separate from thread taps", async () => {
+  messages = [{ ...inbound("a", "Short preview"), customerId: "acct-2", customerName: "Sample Contact" }];
+  phoneInbox();
+  await tick();
+
+  const nameBtn = screen.getByRole("button", { name: "Sample Contact" });
+  expect(nameBtn).toHaveAttribute("title", "Open customer profile");
+  const style = document.createElement("style");
+  style.textContent = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "staffInbox.css"), "utf8");
+  document.head.appendChild(style);
+  try {
+    expect(getComputedStyle(nameBtn).minHeight).toBe("44px");
+    expect(getComputedStyle(nameBtn).minWidth).toBe("44px");
+  } finally {
+    style.remove();
+  }
+
+  fireEvent.click(nameBtn);
+  await tick();
+  expect(document.querySelector(".staff-conversation-header")).toBeNull();
+  expect(screen.getByText("Short preview")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText("Short preview"));
+  await tick();
+  expect(document.querySelector(".staff-conversation-header")).toBeInTheDocument();
 });

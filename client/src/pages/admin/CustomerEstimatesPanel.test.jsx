@@ -4,7 +4,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CustomerEstimatesPanel from "./CustomerEstimatesPanel";
 
@@ -64,7 +64,6 @@ describe("CustomerEstimatesPanel new-estimate link", () => {
       return ok({ comms: [] });
     });
     vi.stubGlobal("fetch", fetchMock);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const onEstimateChanged = vi.fn();
 
     render(
@@ -82,7 +81,15 @@ describe("CustomerEstimatesPanel new-estimate link", () => {
     expect(screen.getByText("Send failed")).toBeInTheDocument();
     expect(screen.getByText("Archived")).toBeInTheDocument();
 
+    for (const name of ["Call", "Delete draft estimate"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      const question = screen.getByRole("dialog", { name: "Confirmation" });
+      await act(async () => { fireEvent.click(within(question).getByRole("button", { name: "Cancel" })); });
+      expect(fetchMock.mock.calls.filter(([, init]) => ["DELETE", "POST"].includes(init?.method))).toHaveLength(0);
+      expect(onEstimateChanged).not.toHaveBeenCalled();
+    }
     fireEvent.click(screen.getByRole("button", { name: "Delete draft estimate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete draft" }));
     await waitFor(() => expect(onEstimateChanged).toHaveBeenCalledTimes(1));
   });
 });

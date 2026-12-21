@@ -26,12 +26,12 @@ const mount = (extra) => render(<MemoryRouter><GrowthSection {...props} {...extr
 
 it('keeps independent growth panels usable when the main feed fails', () => {
   const retry = vi.fn();
-  mount({ data: null, loadError: new Error('offline'), onRetry: retry });
+  mount({ data: null, errors: { data: new Error('offline') }, onRetry: retry });
   expect(screen.getByRole('alert')).toHaveTextContent('Growth data could not be loaded');
   for (const label of ['Sales capture', 'Lead → Booked', 'Marketing attribution', 'Estimate funnel', 'By service line']) {
     expect(screen.getByText(label)).toBeInTheDocument();
   }
-  expect(screen.queryByText('Revenue MTD')).not.toBeInTheDocument();
+  expect(screen.queryByText('Revenue this month')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(retry).toHaveBeenCalledOnce();
 });
@@ -39,17 +39,33 @@ it('keeps independent growth panels usable when the main feed fails', () => {
 it('labels retained growth and channel data as stale without removing it', () => {
   const retry = vi.fn();
   const error = new Error('offline');
-  mount({ data, loadError: error, onRetry: retry,
-    channelRoi: { sources: [{ sourceKey: 'paid', source: 'Paid search', customers: 1, jobs: 1, allInSpend: 20, revenue: 100 }] }, channelRoiError: error,
-    leadFunnel: { sources: [{ sourceKey: 'paid', source: 'Paid search', leads: 3, completed: 1 }], totals: { leads: 3, completed: 1 } }, leadFunnelError: error,
+  mount({ data, onRetry: retry, errors: { data: error, channelRoi: error, leadFunnel: error },
+    channelRoi: { sources: [{ sourceKey: 'paid', source: 'Paid search', customers: 1, jobs: 1, allInSpend: 20, revenue: 100 }] },
+    leadFunnel: { sources: [{ sourceKey: 'paid', source: 'Paid search', leads: 3, completed: 1 }], totals: { leads: 3, completed: 1 } },
   });
-  expect(screen.getByText('Revenue MTD')).toBeInTheDocument();
+  expect(screen.getByText('Revenue this month')).toBeInTheDocument();
   expect(screen.getAllByText('Paid search')).toHaveLength(2);
   const alerts = screen.getAllByRole('alert');
   expect(alerts).toHaveLength(3);
   for (const alert of alerts) expect(alert).toHaveTextContent('Showing last loaded data');
   for (const button of screen.getAllByRole('button', { name: 'Try again' })) fireEvent.click(button);
   expect(retry).toHaveBeenCalledTimes(3);
+});
+
+it('counts wins and losses when no quote amount gives a capture rate', () => {
+  mount({ data, salesCapture: { captured: 0, missed: 0, captureRate: null, wonCount: 1, lostCount: 0 } });
+  expect(screen.getByText('1 won · 0 lost')).toBeInTheDocument();
+});
+
+it('says a marketing card is unavailable, with a retry, instead of showing an empty one', () => {
+  const retry = vi.fn();
+  mount({ data, onRetry: retry, attributionError: new Error('offline'), channelRoi: undefined, leadFunnel: undefined });
+  for (const label of ['marketing attribution', 'channel ROI', 'lead funnel']) {
+    expect(screen.getByText(`Could not load ${label}.`)).toBeInTheDocument();
+  }
+  expect(screen.queryByText('No attribution data in this window')).not.toBeInTheDocument();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Try again' })[0]);
+  expect(retry).toHaveBeenCalledOnce();
 });
 
 it('shows recurring plans beside MRR, and a dash rather than $0 when the feed lacks them', () => {

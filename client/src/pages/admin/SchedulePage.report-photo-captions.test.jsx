@@ -32,7 +32,6 @@ let nextAnalysisResponse;
 beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn());
   vi.stubGlobal('indexedDB', new IDBFactory());
-  vi.stubGlobal('alert', vi.fn());
   localStorage.clear();
   generateReportCalls = [];
   // Fresh captions/summary, deliberately DIFFERENT from whatever is
@@ -132,7 +131,7 @@ it('reviewed captions alone (no other substantive input) never open Generate —
   await seedAndRestore({ notes: '', typedPhotoSummary: 'Photos document ant and rodent activity.' });
   await act(async () => fireEvent.click(screen.getAllByRole('button', { name: /generate ai/i })[0]));
   expect(generateReportCalls.length).toBe(0);
-  expect(globalThis.alert).toHaveBeenCalledWith('Add service notes, products, or visit details first.');
+  expect(screen.getByRole('dialog', { name: 'Confirmation' }).textContent).toContain('Add service notes, products, or visit details first.');
 });
 
 // Pre-push P2 (Codex #5145 r4): simplified from an earlier opt-in-ref
