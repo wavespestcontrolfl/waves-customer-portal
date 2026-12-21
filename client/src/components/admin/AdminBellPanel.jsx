@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import '../../styles/admin-bell.css';
-import AdminBellActions, { AdminVoicemailListen, MoreToggleButton, rowHasMoreItems } from './AdminBellActions';
+import AdminBellActions, { AdminVoicemailListen, MoreToggleButton } from './AdminBellActions';
 
 // The area shows once, on the meta line: a title written as "<Area> — <rest>" drops that prefix.
 function titleWithoutArea(title, area) {
@@ -88,10 +88,6 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
   const canCopyToClaude = Boolean(!n.sendToClaude && n.sendCopyToClaude && handlers.sendRowCopyToClaude);
   const area = helpers.areaChipLabel(n);
   const title = titleWithoutArea(helpers.displayTitle(n), area);
-  const fullText = helpers.fullTextFor(n, 'admin');
-  const reportLink = helpers.reportLinkFor(n);
-  const canExpand = Boolean(fullText || n.body || n.source_text || title);
-  const hasMore = rowHasMoreItems({ canExpand, reportLink, canSendToClaude, canCopyToClaude });
 
   const activateRow = async () => {
     if (unread) await handlers.markRead(n.id);
@@ -118,7 +114,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
         unread={unread}
         title={title}
         chip={helpers.digestKindChip(n)}
-        more={hasMore && <MoreToggleButton moreOpen={moreOpen} setMoreOpen={setMoreOpen} />}
+        more={<MoreToggleButton moreOpen={moreOpen} setMoreOpen={setMoreOpen} />}
       />
       <AdminBellMetaRow n={n} area={area} customerName={helpers.customerNameFor(n, 'admin')} timeAgo={helpers.timeAgo} />
       <AdminBellRowContent n={n} isMobile={isMobile} helpers={helpers} handlers={handlers} />
@@ -129,15 +125,14 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
         draftQuoteUrl={helpers.draftQuoteLinkFor(n, 'admin')}
         openHref={href}
         openLabel={/^review\b/i.test(title) ? 'Review' : 'Open'}
-        fullText={fullText}
-        canExpand={canExpand}
+        fullText={helpers.fullTextFor(n, 'admin')}
         detailOpen={expanded}
         setDetailOpen={setExpanded}
-        reportLink={reportLink}
+        reportLink={helpers.reportLinkFor(n)}
         allowDone={helpers.canMarkDone(n, 'admin')}
         canSendToClaude={canSendToClaude}
         canCopyToClaude={canCopyToClaude}
-        moreOpen={moreOpen && hasMore}
+        moreOpen={moreOpen}
         setMoreOpen={setMoreOpen}
         onOpen={activateRow}
         onReply={(e, target) => handlers.openReply(e, n, target)}
