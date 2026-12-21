@@ -1469,20 +1469,21 @@ async function reconcileExistingPayoutInTrx(trx, existingPayout, {
       .del();
     return { created: false, skipped: true, reason: 'payout_policy_ineligible', payoutRemoved: true };
   }
+  const recordId = serviceRecordId || null;
   const changed = existingPayout.technician_id !== technicianId
     || existingPayout.customer_id !== customerId
-    || (existingPayout.service_record_id || null) !== (serviceRecordId || null);
+    || (existingPayout.service_record_id || null) !== recordId;
   const payoutPatch = {
     customer_id: customerId,
     technician_id: technicianId,
-    service_record_id: serviceRecordId || null,
+    service_record_id: recordId,
     // Keep the audit snapshot consistent with the identity columns.
     attribution_snapshot: JSON.stringify({
       method: 'manual_admin_match',
       adminId: adminId || null,
       customerId,
       technicianId,
-      serviceRecordId: serviceRecordId || null,
+      serviceRecordId: recordId,
       locationId: review.location_id || null,
       starRating: review.star_rating || null,
       googleReviewId: review.google_review_id || null,
