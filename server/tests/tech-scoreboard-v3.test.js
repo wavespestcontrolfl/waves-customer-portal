@@ -20,7 +20,7 @@ const { readWeekShareSummary } = require('../services/production-share');
 const pushNotifications = require('../services/push-notifications');
 const {
   readWeeklyPaceSummary,
-  __private: { summarizeRouteStops, resolveClockState, buildQualityRing, buildCareRing, classifyCommissionSettlements },
+  __private: { salesSnapshot, isPerfectDay, summarizeRouteStops, resolveClockState, buildQualityRing, buildCareRing, classifyCommissionSettlements },
 } = require('../services/tech-scoreboard-v3-daily');
 const {
   MAX_SCOREBOARD_PUSHES_PER_DAY,
@@ -50,7 +50,6 @@ describe('Lean Scoreboard v3 daily rings & price-privacy pace', () => {
       eligible: 4,
       completed: 1,
       cancelledExempt: 1,
-      activeEnRoute: false,
     });
 
     // Same-driveway grouping (routeStops.js parity): independent pest + lawn rows at same customer+property within 2h = 1 stop; distinct property = separate stop
@@ -59,7 +58,7 @@ describe('Lean Scoreboard v3 daily rings & price-privacy pace', () => {
       { id: 'd2', visit_id: null, customer_id: 'c1', property_id: 'p1', window_start: '10:30:00', status: 'completed' },
       { id: 'd3', visit_id: null, customer_id: 'c1', property_id: 'p2', window_start: '09:30:00', status: 'confirmed' },
     ]);
-    expect(driveway).toEqual({ eligible: 2, completed: 1, cancelledExempt: 0, activeEnRoute: false });
+    expect(driveway).toEqual({ eligible: 2, completed: 1, cancelledExempt: 0 });
   });
 
   test('resolves clock-out pause timestamp (29 CFR 785.11-.13) and leaves unmeasured arrival as unmeasured (never fake 100%)', () => {
@@ -167,9 +166,11 @@ describe('Lean Scoreboard v3 parked-push guard & Thu/Fri recaps', () => {
       if (table === 'scheduled_services') {
         return {
           where: (cond) => {
-            // Driving guard must NOT restrict to today's scheduled_date (prior-date active en_route trips count as driving too)
+            // Driving guard must NOT restrict to today's scheduled_date (prior-date active en_route trips count as driving too).
+            // The four-hour limit runs on real PostgreSQL in tech-scorecard-v2-scoreboard-postgres.test.js.
             expect(cond).toEqual({ technician_id: TECH_ID, status: 'en_route' });
-            return { first: async () => (driving ? { id: 'stop-1' } : null) };
+            const trip = { modify: () => trip, first: async () => (driving ? { id: 'stop-1' } : null) };
+            return trip;
           },
         };
       }
@@ -233,5 +234,32 @@ describe('Lean Scoreboard v3 parked-push guard & Thu/Fri recaps', () => {
     expect(weeklyRecapKindForTime(new Date('2027-07-15T20:41:00Z'))).toBe('thursday');
     expect(weeklyRecapKindForTime(new Date('2027-07-16T15:41:00Z'))).toBeNull();
     expect(weeklyRecapKindForTime(new Date('2027-07-16T16:41:00Z'))).toBe('friday');
+  });
+});
+
+describe('Private rate examples and measured progress', () => {
+  const rates = (count, score, gateEnabled = true, grace = false, day = '2027-02-01') =>
+    salesSnapshot({ gateEnabled, effectivePlans90d: count, activePlans90d: count, earlyCancels90d: 0, exemptCancels90d: 0 },
+      { priorMonthQualityScore: score, isNewHireGrace: grace, asOfDate: day });
+  it.each([[2, 500, 750], [5, 750, 1000], [11, 1000, 1250], [23, 1250, 1500], [24, 1500, 1500]])(
+    'includes the new acceptance after %i active plans without repricing existing plans', (n, rate, next) => {
+      const snapshot = rates(n, 80);
+      expect(snapshot.effectiveRateBps).toBe(rate);
+      expect(snapshot.rateExamples.find(row => row.maxPlans == null || row.maxPlans >= n + 1).appliedBps).toBe(next);
+    });
+  it('keeps activation, prior quality, grace and the offer start separate', () => {
+    for (const snapshot of [rates(12, 99, false), rates(12, null), rates(12, 79)]) {
+      expect(snapshot.rateExamples.map(r => r.appliedBps)).toEqual([500, 500, 500, 500, 500]);
+    }
+    expect(rates(12, null, true, true).rateExamples.map(r => r.appliedBps)).toEqual([500, 750, 1000, 1250, 1500]);
+    expect(rates(2, 85, false, false, '2026-12-31')).toMatchObject({ effectiveRateBps: 1000, rateExamples: [] });
+  });
+  it('never treats missing measurements, office credit or rounded percentages as a perfect day', () => {
+    const full = { done: 2, target: 2, pct: 100, status: 'measured' };
+    expect(isPerfectDay(full, full, full)).toBe(true);
+    expect(isPerfectDay(full, buildQualityRing({}), full)).toBe(false);
+    expect(isPerfectDay(full, full, buildCareRing({ status: 'owner_missing', owed: 2 }))).toBe(false);
+    expect(isPerfectDay(full, full, buildCareRing({ owed: 0 }))).toBe(false);
+    expect(isPerfectDay({ done: 200, target: 201, pct: 100 }, full, full)).toBe(false);
   });
 });

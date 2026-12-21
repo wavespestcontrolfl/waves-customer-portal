@@ -58,7 +58,7 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard/channel-mix') return { channels: [] };
   if (api === '/admin/dashboard/lead-funnel') return { sources: [], totals: {} };
   if (api === '/admin/dashboard/ops-scoreboard') return { window: { from: '2026-09-04', to: '2026-09-10' }, aiCallShare: { aiHandled: 10, transferred: 2, humanAnswered: 8, voicemail: 5 }, driveMinutesPerStop: { share: 11.4, timedStops: 18, completedStops: 20, vanDrivingMiles: 140 }, bookingsWithoutStaff: { share: 0.4, ai: 2, customerSelfServe: 2, staff: 6 }, aiRouteDays: { share: 0.85, daysFollowed: 6, denominator: 7 }, customerPickerConversion: { share: 0.5, numerator: 2, denominator: 4 } };
-  if (api === '/admin/dashboard-ops/bi/reports') return { reports: [] };
+  if (api === '/admin/dashboard-ops/bi/reports') return { reports: [], advisorPriorities: { paidCallbacks: [], priorities: [], deadlines: [], health: [] } };
   if (api === '/admin/dashboard/report-engagement') return { total: { visits: 0, openRatePct: null, reservice14dCount: 0, reservice14dPct: null } };
   if (api === '/admin/dashboard/cash-runway') return { today: '2026-09-11', window_end: '2026-12-11', opening: { bank_usd: 15000, card_owed_usd: 1200, partial: false }, expected_available: true, lowest: { booked: { usd: 12000, week_start: '2026-10-05' }, expected: { usd: 14500, week_start: '2026-10-12' } } };
   if (api === '/admin/dashboard/recurring-plans-bridge') return { today: '2026-09-11', reconstructed: true, basis: 'customers_lifecycle', summary: { customers: 0, monthly: 0, byLane: {} }, months: [] };
@@ -77,14 +77,18 @@ async function main() {
   let server;
   let browser;
 
-  async function openPage(width) {
-    const page = await browser.newPage({ viewport: { width, height: 1000 }, timezoneId: 'America/New_York', serviceWorkers: 'block' });
+  async function openPage(width, theme = 'light', alerts) {
+    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 1000 }, hasTouch: width === 390, timezoneId: 'America/New_York', serviceWorkers: 'block' });
     page.setDefaultTimeout(15000);
-    await page.addInitScript(() => {
+    await page.addInitScript((darkMode) => {
       localStorage.setItem('waves_admin_token', 'synthetic-local-token');
       localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'fixture-user', role: 'admin', name: 'Fixture operator' }));
+      localStorage.setItem('waves_admin_navigation:fixture-user', JSON.stringify({ version: 2, pins: [], groups: {}, darkMode, fieldView: false }));
+      // The pagehide keepalive can outlive Playwright's route on reload.
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (url, options) => String(url).endsWith('/admin/usage/track') ? Promise.resolve(new Response('{}')) : realFetch(url, options);
       if (navigator.serviceWorker) navigator.serviceWorker.register = async () => ({ scope: 'synthetic-local-test' });
-    });
+    }, theme === 'dark');
     page.on('pageerror', (error) => report.pageErrors.push(error.message));
     page.on('console', (message) => { if (message.type() === 'error') report.consoleErrors.push(message.text()); });
     await page.route('**/*', async (route) => {
@@ -95,7 +99,8 @@ async function main() {
       const api = url.pathname.slice(4);
       report.requests.push({ method: request.method(), path: api, search: url.search });
       let body = dashboardFixture(api, request.method());
-      if (api === '/admin/auth/me') body = { id: 'fixture-user', role: 'admin', name: 'Fixture operator' };
+      if (api === '/admin/dashboard/alerts' && alerts) body = alerts;
+      else if (api === '/admin/auth/me') body = { id: 'fixture-user', role: 'admin', name: 'Fixture operator' };
       else if (api === '/admin/feature-flags') body = { flags: { 'dashboard-ai-charts': true } };
       else if (api === '/tech/dictation/availability') body = { available: false };
       else if (api === '/admin/notifications/unread-count') body = { count: 0 };
@@ -198,6 +203,41 @@ async function main() {
       mobile.getByRole('button', { name: 'This quarter', exact: true }).click(),
     ]);
     await verify(mobile, 'dashboard-mobile-390');
+
+    for (const width of [390, 820, 1440]) {
+      for (const theme of ['light', 'dark']) {
+        const alert = { id: 'calls_unmapped_today', severity: 'critical', tier: 'urgent', count: 1, label: '1 unmapped phone number rang today', href: '/admin/communications#tab=calls' };
+        const feed = { alerts: [], failures: [] };
+        const page = await openPage(width, theme, feed);
+        const label = `dashboard-${width}-${theme}`;
+        await page.goto(`${server.baseUrl}/admin/dashboard`);
+        await page.getByText('0 open alerts · 0 overdue visits', { exact: true }).waitFor();
+        assert.equal(await page.evaluate(() => document.documentElement.dataset.adminTheme || 'light'), theme);
+        await verify(page, `${label}-empty`);
+
+        feed.alerts.push(alert);
+        feed.failures.push({ id: 'leads_awaiting_contact' });
+        await page.reload();
+        const warning = page.getByText("1 check couldn't run: people waiting for first contact.", { exact: true });
+        const summary = page.getByText('1 open alert · 1 critical · 0 overdue visits', { exact: true });
+        await warning.waitFor();
+        await summary.waitFor();
+        await page.getByText('incomplete', { exact: true }).waitFor();
+        await verify(page, `${label}-partial`);
+
+        feed.failures = [];
+        await page.reload();
+        await summary.waitFor();
+        assert.equal(await warning.count(), 0);
+        for (const name of ['Open alerts', 'Board alerts']) {
+          const link = page.getByRole('link', { name, exact: true });
+          const box = await link.boundingBox();
+          assert.ok(box && box.height >= 43.5 && box.width >= 43.5, `${label}: ${name} must be at least 44px`);
+        }
+        await verify(page, label);
+        await page.close();
+      }
+    }
 
     assert.deepEqual(report.unmatched, []);
     assert.deepEqual(report.consoleErrors, []);

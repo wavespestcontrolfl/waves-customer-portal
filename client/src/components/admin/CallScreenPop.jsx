@@ -61,8 +61,8 @@ function ThinCallBar({ isMobile, activeCall, callerName, openCount, elapsedSec, 
         <strong>{barStatusText(activeCall.state, elapsedSec)}</strong> · {callerName}{openCount > 0 ? ` · ${openCount} open` : ''}
       </div>
       <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-        <button type="button" onClick={onToggle} style={{ ...S.btnPri, minHeight: 36 }}>{open ? 'Minimize' : 'Open'}</button>
-        <button type="button" onClick={onDismiss} aria-label="Dismiss call screen-pop" style={{ minHeight: 36, padding: '0 10px', borderRadius: 4, border: '1px solid #52525B', background: '#18181B', color: '#FFFFFF', fontSize: 14, cursor: 'pointer' }}>Dismiss</button>
+        <button type="button" onClick={onToggle} style={{ ...S.btnPri, minHeight: 36, minWidth: 88 }}>{open ? 'Minimize' : 'Open'}</button>
+        <button type="button" onClick={onDismiss} aria-label="Dismiss call screen-pop" style={{ minHeight: 36, minWidth: 88, padding: '0 12px', borderRadius: 4, border: '1px solid #52525B', background: '#18181B', color: '#FFFFFF', fontSize: 14, cursor: 'pointer' }}>Dismiss</button>
       </div>
     </div>
   );

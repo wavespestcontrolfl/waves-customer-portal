@@ -3720,6 +3720,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** The hub read, the area strip, every tab's URL, the retired-tab fallback to Overview, and the server routes behind the removed pages.
 **Revisit if** the owner wants the old task list for leads and reviews back on a screen.
 
+## 2026-12-21 — Schedule day cards: tags leave the name line
+
+**Decision** On the phone day list, En route, On site and Done lead the card, across from the arrival window. Tier, Closeout owed, Paid report not sent and Prepaid sit at the right of the rain line. On the blue next-visit card those tags are white. A visit that is under way, owes its closeout or has no technician now uses the same rounded card and top-right time as the rest of the day; before, it fell back to the square week row.
+**Why** Prepaid shared the name line and pushed the time out of its corner, so times did not line up from card to card. On the blue card the dark tag text could not be read. The owner picked this over one tag line under the name.
+**Retained** Tag words, tones and the live ring, each card's buttons, the folded finished visit, and the week list.
+**Revisit if** the owner wants the name first on a visit in progress, or the week list to match.
+
 ## 2026-12-21 — Complete service sheets read at a glance
 
 **Decision** The top of every complete sheet lists what the customer reported, one pest per line with the place on the right, then their texts and emails, one line each, opened in full with a tap (`CustomerMessages`). The call button says `Call`. The Products section always shows its search; picking a product opens it on the amount. Products are one per line with the amount on the right, and a yearly Taurus limit is a highlighted `Skip Taurus` line. Suggested products are no longer struck through.

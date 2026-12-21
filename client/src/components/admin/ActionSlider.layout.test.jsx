@@ -36,3 +36,17 @@ test("keyboard focus reveals the full label at the end of a long row", () => {
   last.focus();
   expect(last.scrollIntoView).toHaveBeenCalledWith({ block: "nearest", inline: "nearest" });
 });
+
+test("a scrolling row gives every non-quiet action the same width, sized from the longest label", () => {
+  const actions = [
+    { key: "call", label: "Call" },
+    { key: "estimate", label: "Create estimate" },
+    { key: "drop", label: "Remove", quiet: true },
+  ];
+  render(<ActionSlider label="Lead actions" actions={actions} />);
+  const call = screen.getByRole("button", { name: "Call" });
+  const estimate = screen.getByRole("button", { name: "Create estimate" });
+  expect(call.style.minWidth).toBe("max(120px, calc(12.75ch + 32px))");
+  expect(estimate.style.minWidth).toBe(call.style.minWidth);
+  expect(screen.getByRole("button", { name: "Remove" }).style.minWidth).toBe("");
+});

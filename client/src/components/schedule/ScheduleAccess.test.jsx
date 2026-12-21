@@ -164,6 +164,39 @@ describe('ScheduleAccessSection (Details)', () => {
 
 });
 
+describe('ScheduleAccessSection (Report gate issue)', () => {
+  const GATED = {
+    id: 'visit-7',
+    propertyAlerts: [],
+    gateGuidance: { neighborhoodId: 'nb-7', entryGate: { id: 'g-7', label: 'North Gate' }, exitGate: null, insideTrack: [] },
+  };
+
+  it('offers Report gate issue on a gated stop and posts the report for its entry gate', async () => {
+    fetch.mockResolvedValueOnce(json(404, {}));
+    fetch.mockResolvedValueOnce(json(201, { id: 'obs-1' }));
+    render(<ScheduleAccessSection service={GATED} variant="sheet" actions />);
+    fireEvent.click(screen.getByRole('button', { name: 'Report gate issue' }));
+    fireEvent.change(screen.getByLabelText('Gate issue type'), { target: { value: 'closed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    await waitFor(() => {
+      expect(fetch).toHaveBeenCalledWith('/api/admin/community-gates/visits/visit-7/report', expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ outcome: 'closed', direction: 'report', gateId: 'g-7' }),
+      }));
+    });
+    expect(await screen.findByText(/Reported gate issue/i)).toBeInTheDocument();
+  });
+
+  it('does not offer it on an ungated stop or in the read-only panel', async () => {
+    fetch.mockResolvedValue(json(404, {}));
+    render(<ScheduleAccessSection service={SERVICE} variant="sheet" actions />);
+    expect(screen.queryByRole('button', { name: 'Report gate issue' })).toBeNull();
+    cleanup();
+    render(<ScheduleAccessSection service={GATED} variant="panel" actions />);
+    expect(screen.queryByRole('button', { name: 'Report gate issue' })).toBeNull();
+  });
+});
+
 describe('ScheduleAccessSection (desktop panel)', () => {
   it('shows the codes read only', async () => {
     fetch.mockResolvedValueOnce(json(200, { accessCodes: [{ id: 'c1', kind: 'call_box', code: '102', instructions: null, life: 'standing' }] }));

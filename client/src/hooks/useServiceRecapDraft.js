@@ -182,7 +182,6 @@ export default function useServiceRecapDraft({ serviceId, ctx, loading, loadErro
     formLocked: submitting || !!candidate,
     submitBlocked: submitting || !!candidate || missingSelections.length > 0,
     restoreForm: () => restoredRecapForm(candidate, ctx?.service?.hasPhone, ceilingFor),
-    canClose: () => !storageError || window.confirm('This draft is not saved on this device. Close and lose these changes?'),
     discard,
     finish,
     restored: () => setCandidate(null),

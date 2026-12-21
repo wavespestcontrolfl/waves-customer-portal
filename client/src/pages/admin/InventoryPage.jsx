@@ -2599,7 +2599,7 @@ function RestockStatusCell({
           On a phone this row spans the label column too: a lone button is full width, and the
           links with Refresh swipe in one row. */}
       {order && canAuthor && (
-        <div className="col-span-2 mt-[8px] flex md:flex-wrap items-center gap-2 u-mobile-slider">
+        <div className="col-span-2 mt-[8px] flex md:flex-wrap items-center gap-2 u-mobile-slider u-action-row">
           {liveShots.length ? (
             <>
               {liveShots.map((s) => (

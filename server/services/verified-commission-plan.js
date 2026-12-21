@@ -12,6 +12,19 @@ const categories = new Set(['pest', 'mosquito', 'termite', 'rodent', 'lawn', 'tr
 const NON_LADDER_CATEGORIES = new Set(['commercial', 'one_time']);
 const origin = { flag: 'onsite_addition', office: 'logged_referral', print: 'field_outreach' };
 
+// The intake that proves a Quote QR walk-up: this technician's, for this customer, whom it created, with no earlier
+// customer or open lead. Creator credit stays on an estimate moved to another customer, so the customer must match.
+async function readWalkupIntakeId(trx, estimateId, sale) {
+  if (sale.sold_by_source !== 'creator') return null;
+  const intake = await trx('tech_walkup_intakes')
+    .where({
+      estimate_id: estimateId, technician_id: sale.technician_id, customer_id: sale.customer_id,
+      customer_was_created: true, had_existing_customer_match: false, had_open_lead_match: false,
+    })
+    .whereNull('revoked_at').where('created_at', '<=', sale.sale_at).orderBy('created_at').first('id');
+  return intake?.id ?? null;
+}
+
 // The operator supplies the evidence reference, never the seller, sale date, rate or score.
 // Use the same Eastern acceptance/first non-cancelled booking boundary as the ledger.
 async function readSale(trx, estimateId) {
@@ -24,13 +37,20 @@ async function readSale(trx, estimateId) {
   if (!row?.sale_at || !row.customer_id || !row.technician_id || new Date(row.sale_at) > new Date(Date.now())) {
     throw new Error('An accepted sale with a customer and seller is required');
   }
-  return row;
+  return { ...row, walkup_intake_id: await readWalkupIntakeId(trx, estimateId, row) };
+}
+
+// Any other creator credit stays refused: the technician estimate tool writes it for office leads too.
+function expectedOrigin(sale) {
+  return sale.walkup_intake_id ? 'field_walkup' : origin[sale.sold_by_source];
 }
 
 function verifyOrigin(input, sale) {
-  if (!origin[sale.sold_by_source] || input.origin !== origin[sale.sold_by_source]
+  const expected = expectedOrigin(sale);
+  const needsLead = sale.sold_by_source !== 'office' && !sale.walkup_intake_id;
+  if (!expected || input.origin !== expected
     || !sale.sold_by_set_at || new Date(sale.sold_by_set_at) > new Date(sale.sale_at)
-    || (sale.sold_by_source !== 'office' && !sale.sold_by_lead_id)
+    || (needsLead && !sale.sold_by_lead_id)
     || input.priceListVerified !== true || input.originationVerified !== true) {
     throw new Error('Verify qualifying origination before acceptance and full list price');
   }
@@ -192,6 +212,11 @@ async function recordSale(trx, { input, sale, tech, identity, day, patch }) {
   return { rateBps, previewBps: preview.rateBps };
 }
 
+// A creator source alone does not show why the sale qualified; a milestone update checks no origin.
+function originEvidence(existing, input, sale) {
+  return existing ? {} : { origin: input.origin, walkupIntakeId: sale.walkup_intake_id };
+}
+
 // Trusted office import, one transaction per verification. Replays cannot change a lock.
 async function verifyCommissionPlan(trx, input) {
   const { estimateId, actorId, evidenceRef } = input;
@@ -220,7 +245,7 @@ async function verifyCommissionPlan(trx, input) {
   await recordAuditEvent({
     actor_type: 'admin', actor_id: admin.id, action: existing ? 'commission.milestone' : 'commission.verified',
     resource_type: 'estimate', resource_id: estimateId, critical: true, trx,
-    metadata: { evidenceRef, source: sale.sold_by_source, ...patch, ...result },
+    metadata: { evidenceRef, source: sale.sold_by_source, ...originEvidence(existing, input, sale), ...patch, ...result },
   });
   return { recorded: true, ...result };
 }

@@ -61,22 +61,26 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 }
 
 /* Primary CTA buttons inside Waves Admin only */
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2, .admin-auth-page) .ui-dialog, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
   background-color: var(--waves-gold);
   border-color: var(--waves-gold-border);
   color: var(--waves-gold-ink);
   border-radius: 10px;
   font-weight: 600;
 }
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2, .admin-auth-page) .ui-dialog, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
   background-color: var(--waves-gold-hover);
   border-color: var(--waves-gold-border);
 }
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2, .admin-auth-page) .ui-dialog, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
   background-color: var(--waves-gold-active);
 }
 @media (max-width: 767px) {
   :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) { min-height: max(44px, var(--ui-control-height, 44px)); }
+  /* Staff sign-in scrolls outside the shell. Split its confirmation actions evenly too. */
+  html.admin-app:has(.admin-auth-page):not(:has(.admin-shell-v2)) .ui-dialog .ui-dialog-footer > button {
+    flex: 1 1 calc(50% - 5px); min-width: 0;
+  }
 }
 
 /* Phone top bar & bottom 5-tab bar */

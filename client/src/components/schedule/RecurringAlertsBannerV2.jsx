@@ -109,7 +109,7 @@ export default function RecurringAlertsBannerV2() {
                     : `${a.serviceType} · ${a.pattern} · last visit ${a.lastVisitDate || '—'} · ${a.remainingVisits ?? 0} pending`}
                 </div>
               </div>
-              <div className="u-mobile-slider flex min-w-0 gap-2 [&>button]:shrink-0 [&>button]:min-h-11">
+              <div className="u-mobile-slider u-action-row flex min-w-0 gap-2 [&>button]:shrink-0 [&>button]:min-h-11">
                 {a.source === 'annual_prepay' ? (
                   <>
                     <Button density="comfortable" variant="primary" disabled={busyId === a.id} onClick={() => act(a, 'contacted')}>

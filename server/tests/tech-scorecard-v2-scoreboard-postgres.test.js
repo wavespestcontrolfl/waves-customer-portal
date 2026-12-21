@@ -51,6 +51,7 @@ const { readSignedPlanEligibility, SIGNED_PLAN_SETTING_KEY } = require('../servi
 const scoreboardV2 = require('../services/tech-scorecard-v2-scoreboard');
 const adminRouter = require('../routes/admin-tech-rewards-scoreboard');
 const techRouter = require('../routes/tech-rewards-scoreboard');
+const { readTechPushState } = require('../services/tech-scoreboard-v3-notifications');
 
 jest.setTimeout(60000);
 
@@ -497,10 +498,42 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(board.leanV3.fridayPay.ownSoldPlanLines).toHaveLength(1);
     // Uses actual payroll rate_bps (1000 = 10%), NOT shadow locked_rate_bps (1300)
     expect(board.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({
-      planLabel: 'Pest plan', rateBps: 1000, countedCents: 15000, commissionCents: 1500, status: 'open',
+      planLabel: 'Pest plan', rateBps: 1000, status: 'open',
     });
+    expect(board.leanV3.fieldPaused).toBe(false);
+    expect(board.leanV3.dailyRings.perfectDay).toBe(false);
+    expect(JSON.stringify(board.leanV3.fridayPay.ownSoldPlanLines)).not.toMatch(/countedCents|commissionCents|refundCountedCents|paidCents|openCents|offsetSettledCents/);
+    const admin = await scoreboardV2.getScoreboardV2(techId, { now: new Date('2027-07-16T21:00:00Z'), includeAdminNotes: true });
+    expect(admin.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({ countedCents: 15000, commissionCents: 1500 });
+    await trx('scheduled_services').insert({ technician_id: techId, customer_id: custId,
+      service_type: 'Synthetic trip', scheduled_date: '2027-07-15', status: 'en_route', en_route_at: new Date('2027-07-16T20:30:00Z') });
+    const past = await scoreboardV2.getScoreboardV2(techId, { month: '2027-06', now: new Date('2027-07-16T21:00:00Z') });
+    expect(past.leanV3).toMatchObject({ fieldPaused: true, dailyRings: null });
     // Zero customer PII or route-revenue dollars leak into weeklyPace / board
     expect(JSON.stringify(board.leanV3.weeklyPace)).not.toMatch(/creditedCents|barCents|shareCents/i);
     expect(JSON.stringify(board)).not.toMatch(/SecretCust|PrivateLast|999 Private Blvd|secret@example/i);
+  });
+
+  it('pauses the board and recaps for a trip under way, never for one left open', async () => {
+    const now = new Date('2027-07-16T21:00:00Z');
+    const techId = randomUUID();
+    const custId = randomUUID();
+    await trx('technicians').insert({ id: techId, name: 'Open Stop Tech', role: 'technician', employment_type: 'w2',
+      employment_status: 'active', active: true, field_dispatchable: true, hire_date: '2026-01-10' });
+    await trx('customers').insert({ id: custId, first_name: 'Synthetic', last_name: 'Customer', phone: '+19415550188',
+      address_line1: '1 Sample Way', city: 'Sarasota', state: 'FL', zip: '34231', active: true });
+    const [{ id: stopId }] = await trx('scheduled_services').insert({ technician_id: techId, customer_id: custId,
+      service_type: 'Synthetic trip', scheduled_date: '2027-07-16', status: 'en_route', track_state: 'en_route' }).returning('id');
+    const state = async (patch) => {
+      await trx('scheduled_services').where({ id: stopId }).update(patch);
+      const { leanV3 } = await scoreboardV2.getScoreboardV2(techId, { now });
+      return { paused: leanV3.fieldPaused, driving: (await readTechPushState(trx, techId, '2027-07-16', now)).driving };
+    };
+    const started = (en_route_at, updated_at = en_route_at) => ({ en_route_at, updated_at });
+    expect(await state(started(new Date('2027-07-16T17:01:00Z')))).toEqual({ paused: true, driving: true });
+    expect(await state(started(new Date('2027-07-16T17:00:00Z'), now))).toEqual({ paused: false, driving: false });
+    // An office status change the tracker refused has no start time: its last change stands in.
+    expect(await state(started(null, new Date('2027-07-16T20:59:00Z')))).toEqual({ paused: true, driving: true });
+    expect(await state(started(null, new Date('2027-07-15T20:59:00Z')))).toEqual({ paused: false, driving: false });
   });
 });

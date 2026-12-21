@@ -11,10 +11,18 @@ function revealAction(event) {
   }
 }
 
+// Every non-quiet action in a scrolling row gets one width, sized from the longest label,
+// so short labels (Map, Call) do not render narrower than long ones.
+function sharedWidth(shown) {
+  const longest = Math.max(0, ...shown.filter((a) => !a.quiet && typeof a.label === "string").map((a) => a.label.length));
+  return { minWidth: `max(120px, calc(${longest * 0.85}ch + 32px))` };
+}
+
 export default function ActionSlider({ label, actions, className }) {
   const shown = actions.filter(Boolean);
   if (!shown.length) return null;
   const scrollable = shown.length > 2;
+  const equal = scrollable ? sharedWidth(shown) : undefined;
   return (
     <div
       role="group"
@@ -22,13 +30,14 @@ export default function ActionSlider({ label, actions, className }) {
       onFocus={scrollable ? revealAction : undefined}
       className={cn("flex min-w-0 items-center gap-2", scrollable && "u-mobile-slider", className)}
     >
-      {shown.map(({ key, label: text, quiet, ...button }) => (
+      {shown.map(({ key, label: text, quiet, style, ...button }) => (
         <Button
           key={key}
           variant={quiet ? "ghost" : "primary"}
           className={scrollable
-            ? "shrink-0 whitespace-nowrap"
+            ? "shrink-0 whitespace-nowrap justify-center"
             : cn("min-w-0 [overflow-wrap:anywhere]", shown.length === 2 && "max-md:flex-1")}
+          style={equal && !quiet ? { ...style, ...equal } : style}
           {...button}
         >
           {text}

@@ -203,7 +203,7 @@ function GlassesControlPopover({ status, busy, notice, activeStopId, canCapture,
         ]}
       />
       {!canCapture && (
-        <p className="mt-2 text-12 text-zinc-600">Open a stop on Today to save stop-linked glasses photos or clips.</p>
+        <p className="mt-2 text-12 text-zinc-600">To save a photo: open the visit, tap Photos, then Take with glasses.</p>
       )}
       <TruckCaseRow status={status} busy={busy} onToggle={(next) => runAction('Truck Case', () => setGlassesInCase(next))} />
       <LastSeenRow pin={status?.lastSeenPin} onClear={() => runAction('Clear Pin', clearGlassesLastSeen)} />

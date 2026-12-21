@@ -502,6 +502,94 @@ postgres('payroll commission ledger', () => {
         jest.useRealTimers();
       }
     });
+
+    describe('Quote QR walk-up sales', () => {
+      const walkupTerms = { ...terms, origin: 'field_walkup' };
+      // What the Quote QR flow saves for a new neighbor: a creator credit and the intake that proves the walk-up.
+      const walkup = async (tech, { sale = {}, intake = {} } = {}) => {
+        const cust = await customer('Robin', 'Neighbor');
+        const estimateId = await estimate(cust, tech, {
+          sold_by_source: 'creator', sold_by_set_at: '2026-08-09T10:00Z', ...sale,
+        });
+        const [row] = await trx('tech_walkup_intakes').insert({
+          technician_id: tech, customer_id: cust, estimate_id: estimateId, customer_was_created: true,
+          submitted_first_name: 'Robin', submitted_last_name: 'Neighbor', submitted_phone_raw: '9415550100',
+          submitted_address: '1 Sample St', consent_text_version: 'test', consent_text: 'Sample consent',
+          consent_phone_normalized: '+19415550100', consent_at: '2026-08-09T09:55Z', idempotency_key: randomUUID(),
+          expires_at: '2026-08-10T09:55Z', created_at: '2026-08-09T09:55Z', ...intake,
+        }).returning('id');
+        return { cust, estimateId, intakeId: idOf(row) };
+      };
+      const planRows = (estimateId) => trx('commission_plan_events').where({ estimate_id: estimateId });
+
+      it('verifies with origin field_walkup, writes one plan row and locks the rate of an office sale that day', async () => {
+        await activate();
+        const rates = {};
+        for (const kind of ['walkup', 'office']) {
+          const tech = await readyTech(`Sample ${kind}`, { hire_date: '2026-08-01' });
+          const cust = await customer();
+          for (let i = 0; i < 2; i += 1) await verifyCommissionPlan(trx, { ...terms, estimateId: await estimate(cust, tech, sold) });
+          if (kind === 'office') {
+            rates.office = (await verifyCommissionPlan(trx, { ...terms, estimateId: await estimate(cust, tech, sold) })).rateBps;
+            continue;
+          }
+          const { estimateId, intakeId } = await walkup(tech);
+          rates.walkup = (await verifyCommissionPlan(trx, { ...walkupTerms, estimateId })).rateBps;
+          expect(await planRows(estimateId)).toMatchObject([{ technician_id: tech, locked_rate_bps: 750 }]);
+          const [event] = await trx('audit_log').where({ resource_id: estimateId, action: 'commission.verified' });
+          expect(event.metadata).toMatchObject({ source: 'creator', origin: 'field_walkup', walkupIntakeId: intakeId });
+        }
+        // The third plan reaches 7.5% either way.
+        expect(rates).toEqual({ walkup: 750, office: 750 });
+      });
+
+      it('pays a one-time walk-up only after the check once the rates have a start date', async () => {
+        await activate();
+        const tech = await readyTech('Sample Walkup', { hire_date: '2026-08-01' });
+        const { cust, estimateId } = await walkup(tech, { sale: { accepted_service_mode: 'one_time' } });
+        await payment(cust, await mintedInvoice(cust, estimateId, { subtotal: '200.00' }), '2026-09-16', '200.00');
+        await sync();
+        expect(await sales()).toHaveLength(0);
+        expect(await ledgerLines()).toHaveLength(0);
+        await verifyCommissionPlan(trx, { ...walkupTerms, estimateId, serviceCategory: 'one_time', isRecurring: false });
+        await sync();
+        expect(await sales()).toMatchObject([{ estimate_id: estimateId, rate_bps: 500 }]);
+        expect(await ledgerLines()).toMatchObject([{ technician_id: tech, amount_cents: 1000 }]);
+      });
+
+      it('pays a checked 2027 recurring walk-up through its plan row only, never the invoice ledger', async () => {
+        nowSpy.mockReturnValue(Date.parse('2027-02-01T16:00:00Z'));
+        const tech = await readyTech('Sample Walkup', { hire_date: '2027-01-04' });
+        const { cust, estimateId } = await walkup(tech, {
+          sale: { accepted_at: '2027-01-10T15:00:00Z', sold_by_set_at: '2027-01-09T10:00:00Z' },
+          intake: { created_at: '2027-01-09T09:55:00Z' },
+        });
+        await verifyCommissionPlan(trx, {
+          ...walkupTerms, estimateId, firstYearValueCents: 60000, firstCompletedOn: '2027-01-12', secondPaidOn: '2027-01-20',
+        });
+        await payment(cust, await mintedInvoice(cust, estimateId), '2027-01-20', '100.00');
+        await syncCommissionLines(trx, { weekEnd: '2027-01-24' });
+        expect(await sales()).toHaveLength(0);
+        // Half of 5% of $600.
+        expect(await ledgerLines()).toMatchObject([{ technician_id: tech, amount_cents: 1500 }]);
+      });
+
+      it.each([
+        ['the wrong origin word', { origin: 'logged_referral' }],
+        ["another technician's intake", { intake: async () => ({ technician_id: await readyTech('Sample Other') }) }],
+        ['an estimate that moved to another customer', { intake: async () => ({ customer_id: await customer('Other', 'Sample') }) }],
+        ['an existing customer match', { intake: async () => ({ had_existing_customer_match: true }) }],
+        ['an open lead match', { intake: async () => ({ had_open_lead_match: true }) }],
+        ['a customer the intake did not create', { intake: async () => ({ customer_was_created: false }) }],
+        ['a revoked intake', { intake: async () => ({ revoked_at: '2026-08-09T12:00Z' }) }],
+        ['an intake created after the sale', { intake: async () => ({ created_at: '2026-08-11T12:00Z' }) }],
+      ])('refuses %s', async (_name, { origin = 'field_walkup', intake = async () => ({}) }) => {
+        const tech = await readyTech('Sample Walkup', { hire_date: '2026-08-01' });
+        const { estimateId } = await walkup(tech, { intake: await intake() });
+        await expect(verifyCommissionPlan(trx, { ...walkupTerms, estimateId, origin })).rejects.toThrow(/origination/);
+        expect(await planRows(estimateId)).toHaveLength(0);
+      });
+    });
   });
 
   describe('a new customer', () => {

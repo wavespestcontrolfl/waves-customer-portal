@@ -112,6 +112,41 @@ describe('ReschedulePage load failures', () => {
   });
 });
 
+describe('ReschedulePage failed Confirm', () => {
+  const FAILED = "Something went wrong on our end, so we can't confirm that time. Please call or text us at (941) 297-5749 and we'll set it up.";
+  async function pickAndConfirm() {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /1:00 PM/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /confirm/i }));
+  }
+
+  it.each([
+    ['a 500', jsonResponse({ error: 'Internal server error' }, 500)],
+    ['a 503', jsonResponse({ error: 'Scheduling is unavailable right now. Please try again in a moment.', code: 'LIMIT_UNAVAILABLE' }, 503)],
+    ['an answer with no words', jsonResponse({}, 409)],
+    ['a 502 that is not JSON', { ok: false, status: 502, json: async () => { throw new SyntaxError('<html>'); } }],
+  ])('shows plain words and the phone number for %s, never the server text', async (_label, post) => {
+    stubFetch({ post });
+    await pickAndConfirm();
+    expect(await screen.findByText(FAILED)).toBeInTheDocument();
+    expect(screen.queryByText(/Internal server error|try again in a moment/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the server words of a refusal', async () => {
+    stubFetch({ post: jsonResponse({ error: 'This seasonal program runs February through October', code: 'OFF_SEASON' }, 409) });
+    await pickAndConfirm();
+    expect(await screen.findByText('This seasonal program runs February through October')).toBeInTheDocument();
+  });
+
+  it('gives the phone number when the connection drops', async () => {
+    const dropped = Promise.reject(new TypeError('Failed to fetch'));
+    dropped.catch(() => {});
+    stubFetch({ post: dropped });
+    await pickAndConfirm();
+    expect(await screen.findByText(/call or text us at \(941\) 297-5749/)).toBeInTheDocument();
+  });
+});
+
 describe('ReschedulePage arrival windows', () => {
   it('shows the current visit as a 2-hour arrival window, not the job block', async () => {
     stubFetch();

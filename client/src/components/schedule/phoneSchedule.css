@@ -70,6 +70,8 @@
   margin-bottom: 4px;
 }
 .phone-visit-time { margin-left: auto; color: var(--waves-ocean); font-size: 14px; font-weight: 600; }
+.phone-visit-facts { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.phone-visit-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 14px; margin-left: auto; }
 .phone-stop-actions {
   display: flex;
   align-items: stretch;
@@ -89,11 +91,13 @@
 .phone-stop-actions::-webkit-scrollbar { display: none; }
 .phone-stop-actions > :is(a, button) {
   box-sizing: border-box;
-  flex: 0 0 auto;
+  flex: 0 0 120px;
+  width: 120px;
+  justify-content: center;
   white-space: nowrap;
   scroll-snap-align: start;
   border-radius: 10px;
-  padding: 0 15px;
+  padding: 0 10px;
   flex-direction: row;
   column-gap: 6px;
   text-decoration: none;
@@ -114,6 +118,7 @@
 .stop-action-btn { transition-duration: 120ms; }
 @media (prefers-reduced-motion: reduce) { .stop-action-btn { transition: none; } }
 :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] {
+  flex: 0 0 46px;
   min-width: 46px;
   width: 46px;
   padding: 0;
@@ -125,8 +130,7 @@
   .phone-day-tools > span { flex-basis: 0; }
   .phone-day-tools button { padding-inline: 0; }
   .phone-stop-actions { gap: 6px; }
-  .phone-stop-actions > :is(a, button) { padding: 0 12px; }
-  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { min-width: 44px; width: 44px; padding: 0; }
+  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { flex: 0 0 44px; min-width: 44px; width: 44px; padding: 0; }
 }
 
 .schedule-status-header,
@@ -253,6 +257,7 @@ html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution .schedule
 .phone-day-stop[data-next-visit] .phone-visit-info > .text-ink-secondary { color: white; }
 .phone-day-stop[data-next-visit] .phone-visit-address { font-weight: 600; }
 .phone-day-stop[data-next-visit] .phone-visit-rain { color: white; }
+.phone-day-stop[data-next-visit] .phone-visit-tags > .ui-tag { color: white; }
 .phone-day-stop[data-next-visit] .phone-visit-rain .text-alert-fg { background: var(--surface-primary); padding-inline: 4px; border-radius: 4px; }
 .phone-next-note { display: block; margin-top: 7px; padding: 6px 9px; border-radius: 8px; font-size: 14px; background: #04395e; }
 .phone-next-warning { color: #78350f; background: #fef3c7; font-weight: 600; }
