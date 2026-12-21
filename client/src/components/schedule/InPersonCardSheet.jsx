@@ -39,7 +39,7 @@ const SURFACE_CARD_STYLE = {
 const HEADING_STYLE = { color: 'var(--waves-navy, #1b2c5b)' };
 const MUTED_TEXT_STYLE = { color: 'var(--text-secondary, #475569)' };
 // Keep the QR quiet zone white in both themes.
-const QR_QUIET_ZONE_STYLE = { backgroundColor: '#fff' };
+const QR_QUIET_ZONE_STYLE = { backgroundColor: 'white' };
 
 // "Tue, Nov 3" from a YYYY-MM-DD (noon-anchored so the weekday cannot slip).
 export function formatBookedDate(date) {
@@ -86,8 +86,8 @@ export function describeTextOutcome(result) {
 }
 
 const statusColor = (tone) => {
-  if (tone === 'bad') return 'var(--waves-ring-alert, #c8312f)';
-  if (tone === 'good') return 'var(--waves-tint-success-ink, #065f46)';
+  if (tone === 'bad') return 'var(--waves-ring-alert, var(--danger))';
+  if (tone === 'good') return 'var(--waves-tint-success-ink, var(--success))';
   return MUTED_TEXT_STYLE.color;
 };
 
