@@ -5,6 +5,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
+const { addETDays, etDateString } = require('../utils/datetime-et');
 const { STT_HINTS } = require('../config/transcription-vocabulary');
 const { isCommonEnglishWord } = require('../config/common-english-words');
 const curatedTermsConfig = require('../config/dictation-curated-terms.json');
@@ -146,7 +147,7 @@ async function loadProductUsageMap(knex, now = new Date()) {
   return map;
 }
 async function loadServiceUsageMap(knex, now = new Date()) {
-  const since = new Date(now.getTime() - USAGE_WINDOW_DAYS * 86400 * 1000).toISOString().slice(0, 10);
+  const since = etDateString(addETDays(now, -USAGE_WINDOW_DAYS));
   const rows = await knex('scheduled_services as ss')
     .where('ss.scheduled_date', '>=', since)
     .whereNot('ss.status', 'cancelled')
