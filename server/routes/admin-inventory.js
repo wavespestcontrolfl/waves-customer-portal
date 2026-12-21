@@ -2312,7 +2312,10 @@ function priceListing(existing, skuColumn, url, manualCosts) {
   const replaced = sku ? sku !== existing.vendor_sku : link && link !== cleanString(existing.vendor_product_url);
   if (replaced) {
     // Set the missing half to NULL. Knex otherwise keeps a stale link or order SKU.
-    return { columns: { vendor_sku: sku || null, vendor_product_url: link }, previous: null };
+    return {
+      columns: { vendor_sku: sku || null, vendor_product_url: link, hazmat_fee_estimate: null, rebate_estimate: null },
+      previous: null,
+    };
   }
   const priced = Number(existing.price_amount ?? existing.price) > 0;
   return { columns, previous: priced ? existing : null };
@@ -3442,13 +3445,20 @@ const STORED_UNIT_STEP = 0.0001;
 // including stated free shipping and a landed quote different from the sticker.
 function manualZeroTax(row) {
   if (row.source_type !== 'manual' || numberOrNull(row.tax_rate) !== 0 || row.shipping_estimate != null) return false;
+  if (!gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS')) return false;
   const sticker = numberOrNull(row.price_amount) ?? numberOrNull(row.price);
-  if (row.landed_cost != null && numberOrNull(row.landed_cost) !== sticker) return false;
-  return gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS');
+  if (sticker == null) return false;
+  // Manual saves round the pack to cents before computing its four-decimal unit cost.
+  const cents = calcLandedCost(sticker, 0, 0);
+  if (row.landed_cost != null && numberOrNull(row.landed_cost) !== cents) return false;
+  if (row.landed_unit_price == null) return true;
+  const oz = quantityToOz(row.quantity);
+  return row.unit_normalized === 'oz' && oz > 0
+    && numberOrNull(row.landed_unit_price) === Math.round(cents / oz * 10000) / 10000;
 }
 function deliveryShape(row) {
-  if (row.tax_rate != null && !manualZeroTax(row)) return 'stated';
   if (OTHER_DELIVERY_COLUMNS.some((column) => row[column] != null)) return 'stated';
+  if (row.tax_rate != null) return manualZeroTax(row) ? 'silent' : 'stated';
   if (row.shipping_estimate != null) {
     const estimate = numberOrNull(row.shipping_estimate);
     return row.landed_unit_price == null && estimate != null && estimate >= 0 ? 'estimate' : 'stated';

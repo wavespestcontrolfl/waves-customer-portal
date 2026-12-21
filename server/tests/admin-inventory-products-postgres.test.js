@@ -267,6 +267,33 @@ postgres('Inventory products (live Postgres)', () => {
       expect(next).toMatchObject({ quantity: null, price_per_oz: null });
     });
 
+    test.each([{ vendorSku: 'B' }, { url: 'https://example.com/new' }])('a replacement drops old rebates and fees before ranking (%j)', async (change) => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const price = await addPrice(product, {}, {
+        ...saved, vendor_product_url: 'https://example.com/old', rebate_estimate: 8, hazmat_fee_estimate: 4,
+      });
+      const cheaper = await addPrice(product, { name: 'Other Synthetic Supply' }, {
+        price: 110, quantity: '32 oz', shipping_cost: 0, approval_status: 'approved',
+      });
+      const row = await reprice(product, price.vendor_id, { ...change, quantity: '32 oz' });
+      expect(row).toMatchObject({ rebate_estimate: null, hazmat_fee_estimate: null, is_best_price: false });
+      const catalog = await trx('products_catalog').where({ id: product.id }).first();
+      expect(catalog.best_vendor_pricing_id).toBe(cheaper.id);
+    });
+
+    test.each([1, 32])('fractional cents never make a tax-exempt %i oz pack ship free', async (size) => {
+      const product = await addProduct({ unit_size_oz: size });
+      const quantity = String(size) + ' oz';
+      const price = await addPrice(product, {}, { price: 90, quantity });
+      const cheaper = await addPrice(product, { name: 'Other Synthetic Supply' }, {
+        price: 110, quantity, shipping_cost: 0, approval_status: 'approved',
+      });
+      const row = await reprice(product, price.vendor_id, { price: 100.001, taxRate: 0 });
+      expect(row).toMatchObject({ price_amount: '100.0010', landed_cost: '100.00', is_best_price: false });
+      const catalog = await trx('products_catalog').where({ id: product.id }).first();
+      expect(catalog.best_vendor_pricing_id).toBe(cheaper.id);
+    });
+
     test('a replacement item clears the old link before a later save by link', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
       const url = 'https://example.com/old';
