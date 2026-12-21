@@ -10,17 +10,18 @@ const PAGE = 25;
 const RETURNED_MAX = 200;
 const RETURN_LABEL = { call: "Called back", text: "Texted back", answered: "Answered their call", ai_answered: "AI answered their call" };
 
-// Open inbound voicemails a call back or text back answered: id -> { via, at }.
-// Re-read whenever the call list reloads (refreshKey), which it does on a poll.
+// Open inbound voicemails a return answered: id -> { via, at }, read in batches of the route's cap for every
+// loaded voicemail. Re-read whenever the list reloads (refreshKey), which it does each minute.
 function useReturned(voicemails, refreshKey) {
   const [returned, setReturned] = useState({});
-  const ids = voicemails.filter((c) => c.direction === "inbound" && !c.voicemail_done_at)
-    .slice(0, RETURNED_MAX).map((c) => c.id).join(",");
+  const ids = voicemails.filter((c) => c.direction === "inbound" && !c.voicemail_done_at).map((c) => c.id).join(",");
   useEffect(() => {
     if (!ids) return undefined;
     let live = true;
-    adminFetch(`/admin/voicemail/returned?ids=${ids}`)
-      .then((d) => { if (live) setReturned(Object.fromEntries((d?.returned || []).map((r) => [r.id, r]))); })
+    const all = ids.split(",");
+    const batches = Array.from({ length: Math.ceil(all.length / RETURNED_MAX) }, (_, i) => all.slice(i * RETURNED_MAX, (i + 1) * RETURNED_MAX));
+    Promise.all(batches.map((batch) => adminFetch(`/admin/voicemail/returned?ids=${batch.join(",")}`)))
+      .then((reads) => { if (live) setReturned(Object.fromEntries(reads.flatMap((d) => d?.returned || []).map((r) => [r.id, r]))); })
       .catch(() => { /* returns show on the next reload */ });
     return () => { live = false; };
   }, [ids, refreshKey]);
@@ -72,12 +73,8 @@ export default function VoicemailQueue({
   const open = voicemails.filter((c) => !doneAt(c));
   const done = voicemails.filter((c) => doneAt(c));
   const shown = showDone ? done : open;
-  const doneControl = (c) => (
-    <Button size="sm" className="min-h-[44px]" disabled={savingId === c.id}
-      onClick={() => setDone(c, !doneAt(c), displayName(c))}>
-      {savingId === c.id ? "Saving…" : doneAt(c) ? "Reopen" : "Mark done"}
-    </Button>
-  );
+  const doneAction = (c) => ({ key: "done", disabled: savingId === c.id, onClick: () => setDone(c, !doneAt(c), displayName(c)),
+    label: savingId === c.id ? "Saving…" : doneAt(c) ? "Reopen" : "Mark done" });
   if (!loadState.loaded) return loadState.error ? <ActionFeedback error onRetry={loadState.reload}>Could not load voicemail.</ActionFeedback>
     : <div className="p-10 text-center text-ink-tertiary text-14">Loading voicemail…</div>;
   return (
@@ -126,7 +123,7 @@ export default function VoicemailQueue({
           <div className="divide-y divide-zinc-200">
             {shown.slice(0, limit).map((c) => (
               <div key={c.id} className="py-3 first:pt-0 last:pb-0">
-                {renderRow(c, doneControl(c))}
+                {renderRow(c, doneAction(c))}
                 {returnLabel(c) && <div className="text-14 text-ink-tertiary">{returnLabel(c)}: counted as done</div>}
               </div>
             ))}

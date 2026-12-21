@@ -121,6 +121,7 @@ import CallTranscriptSync, {
   parseTranscriptSegments,
   segmentsMatchTranscript,
 } from "../../components/admin/CallTranscriptSync";
+import ActionSlider from "../../components/admin/ActionSlider";
 import CallIntelligencePanel from "../../components/admin/CallIntelligencePanel";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import SourceVisitLinks from "../../components/admin/SourceVisitLinks";
@@ -390,6 +391,7 @@ export function nextStepFor(call) {
 // SUMMARY_POLL_MS so it shows the early summary, then the recording pipeline's own summary. Bounded: a call stops
 // counting SUMMARY_WAIT_MS after its live text stopped.
 export const SUMMARY_POLL_MS = 20 * 1000;
+export const VOICEMAIL_POLL_MS = 60 * 1000;
 const SUMMARY_WAIT_MS = 10 * 60 * 1000;
 // The early summary is claimed about 3 s after the stop; a call with no claim by then gets none (gate off).
 const SUMMARY_CLAIM_WAIT_MS = 60 * 1000;
@@ -617,20 +619,26 @@ export function SandyTransferCard({ handoff }) {
 }
 
 // The Voicemail tab's own list (/ai/admin/calls?voicemail=1): every voicemail in the tab count's 30-day window
-// (voicemail-inbox.js WINDOW_DAYS), never the Calls search or page. Re-read with the call list (refreshKey).
+// (voicemail-inbox.js WINDOW_DAYS), never the Calls search or page. Re-read with the call list (refreshKey) and each
+// minute while shown, so a return made anywhere (a text delivered after Text back) moves its voicemail to Done.
 function useVoicemailList(view, active, refreshKey) {
-  const [list, setList] = useState({ rows: null, error: false });
+  const [list, setList] = useState({ rows: null, error: false, version: 0 });
   const [tick, setTick] = useState(0);
   const enabled = view === "voicemail" && active !== false;
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
     adminFetch("/ai/admin/calls?voicemail=1&days=30&limit=1000&include_month=0")
-      .then((d) => { if (live) setList({ rows: d?.calls || [], error: false }); })
+      .then((d) => { if (live) setList((prev) => ({ rows: d?.calls || [], error: false, version: prev.version + 1 })); })
       .catch(() => { if (live) setList((prev) => ({ ...prev, error: true })); });
     return () => { live = false; };
   }, [enabled, refreshKey, tick]);
-  return { rows: list.rows || [], loaded: list.rows !== null, error: list.error, reload: () => setTick((n) => n + 1) };
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const timer = setInterval(() => { if (document.visibilityState !== "hidden") setTick((n) => n + 1); }, VOICEMAIL_POLL_MS);
+    return () => clearInterval(timer);
+  }, [enabled]);
+  return { rows: list.rows || [], loaded: list.rows !== null, error: list.error, version: list.version, reload: () => setTick((n) => n + 1) };
 }
 
 function useRetainedCallsRefresh(active, loadCalls) {
@@ -1166,8 +1174,8 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
           displayName={getCallDisplayName}
           onChanged={onVoicemailChange}
           loadState={voicemailList}
-          refreshKey={voicemailList.rows}
-          renderRow={(c, doneControl) => {
+          refreshKey={voicemailList.version}
+          renderRow={(c, doneAction) => {
             const target = getCallBackTarget(c);
             const transcriptText = displayTranscript(c);
             const isProcessing = processingCallSid === c.twilio_call_sid;
@@ -1182,18 +1190,11 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                     </div>
                     <div className="text-14 text-ink-tertiary">{getCallPartyLine(c)} · {timeAgo(c.created_at)}</div>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 md:flex">
-                    {target && <>
-                      <Button variant="primary" size="sm" className="min-h-[44px]" onClick={() => handleCallBack(c, true)}
-                        disabled={!!callbackCallingId} title="Call via Waves: rings your phone first, press 1 to connect">
-                        {callbackCallingId === c.id ? "Calling…" : "Call back"}
-                      </Button>
-                      <Button variant="primary" size="sm" className="min-h-[44px]" onClick={() => handleTextBack(c)} title="Open SMS composer for this caller">
-                        Text back
-                      </Button>
-                    </>}
-                    {doneControl}
-                  </div>
+                  <ActionSlider label="Voicemail actions" actions={[...(target ? [
+                    { key: "call", label: callbackCallingId === c.id ? "Calling…" : "Call back", onClick: () => handleCallBack(c, true),
+                      disabled: !!callbackCallingId, title: "Call via Waves: rings your phone first, press 1 to connect" },
+                    { key: "text", label: "Text back", onClick: () => handleTextBack(c), title: "Open SMS composer for this caller" },
+                  ] : []), doneAction]} />
                 </div>
                 {c.recording_available && (
                   <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">

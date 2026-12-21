@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import CallLogTabV2 from "./CallLogTabV2";
+import CallLogTabV2, { VOICEMAIL_POLL_MS } from "./CallLogTabV2";
 
 const now = new Date().toISOString();
 const CALLS = [
@@ -129,6 +129,47 @@ describe("CallLogTabV2 voicemail view", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Reopen" }));
     expect(await screen.findByText("Called back: counted as done")).toBeInTheDocument();
     expect(screen.getByText("0 open · 1 done")).toBeInTheDocument();
+  });
+
+  it("keeps Call back, Text back and Mark done on one swipe row (phone-first contract)", async () => {
+    stubFetch([]);
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    const row = await screen.findByRole("group", { name: "Voicemail actions" });
+    expect(row).toHaveClass("u-mobile-slider");
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Call back", "Text back", "Mark done"]);
+  });
+
+  it("reads return evidence for every loaded voicemail, in batches of the route's 200", async () => {
+    const many = Array.from({ length: 201 }, (_, i) => ({ ...CALLS[0], id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}` }));
+    const last = many[200].id;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("/admin/voicemail/returned")) return ok({ returned: path.includes(last) ? [{ id: last, via: "text", at: now }] : [] });
+      return ok(path.includes("/ai/admin/calls?") ? { calls: many } : {});
+    }));
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    expect(await screen.findByText("200 open · 1 done")).toBeInTheDocument();
+    const reads = fetch.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/returned?ids="));
+    expect([...new Set(reads.map((u) => u.split("ids=")[1].split(",").length))].sort((a, b) => a - b)).toEqual([1, 200]);
+  });
+
+  it("re-reads the list each minute while shown, so a text delivered after Text back moves the voicemail to Done", async () => {
+    let returned = [];
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("/admin/voicemail/returned")) return ok({ returned });
+      return ok(path.includes("/ai/admin/calls?") ? { calls: CALLS } : {});
+    }));
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+      expect(await screen.findByText("1 open · 1 done")).toBeInTheDocument();
+      returned = [{ id: CALLS[0].id, via: "text", at: new Date(Date.now() + 1000).toISOString() }];
+      await act(async () => { await vi.advanceTimersByTimeAsync(VOICEMAIL_POLL_MS); });
+      expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps voicemail out of the Calls view: no voicemail card and no Voicemail filter", async () => {
