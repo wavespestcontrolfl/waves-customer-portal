@@ -83,6 +83,20 @@ describe('MonthViewV2 drag keeps the stored window', () => {
     vi.restoreAllMocks();
   });
 
+  it.each([
+    ['confirmed', '--visit-booked'],
+    ['on_site', '--visit-on-site'],
+    ['en_route', '--visit-en-route'],
+    ['skipped', '--visit-skipped'],
+    ['completed', null],
+  ])('uses the shared visit palette for %s', async (status, token) => {
+    fetch.mockResolvedValue({ ok: true, json: async () => monthPayload({ ...base, status }) });
+    render(<MonthViewV2 date="2026-07-01" onDateClick={vi.fn()} />);
+    const chip = await screen.findByTitle(/Sample Customer · Pest Control/);
+    if (token) expect(chip.style.background).toContain(token);
+    else expect(chip.classList.contains('line-through')).toBe(true);
+  });
+
   it('posts the full stored window when the feed fell back to duration 30', async () => {
     const { body, confirmDuration } = await dragToJuly7({ ...base, windowStart: '09:00:00', windowEnd: '10:30:00', duration: 30 });
     expect(body).toMatchObject({ newDate: '2026-07-07', newWindow: '09:00-10:30' });

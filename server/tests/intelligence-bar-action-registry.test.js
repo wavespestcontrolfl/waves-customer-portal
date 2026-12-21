@@ -389,6 +389,8 @@ const SCOPE_SNAPSHOT = {
     // read_admin_data returns whatever a catalog admin endpoint returns, which
     // can list any customer's rows (owner ruling 2026-10-12).
     'read_admin_data',
+    // list_field_dev_notes returns free-form owner notes and context IDs across customers.
+    'list_field_dev_notes',
   ],
   scoped: ['draft_email_reply', 'get_email_thread', 'get_schedule_view', 'get_stale_leads', 'match_existing_customer', 'query_customers', 'query_leads', 'search_emails'],
   actor_wide: ['search_ib_history'],

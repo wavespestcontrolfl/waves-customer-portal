@@ -23,12 +23,88 @@ final class WavesPayGlassesTests: XCTestCase {
     func testDrivingLockAndDurationClamps() {
         XCTAssertFalse(GlassesGuardrails.isVisualLocked(speedMps: 0))
         XCTAssertFalse(GlassesGuardrails.isVisualLocked(speedMps: 2.0))
+        XCTAssertTrue(GlassesGuardrails.isVisualLocked(speedMps: -1.0), "Invalid negative GPS speed must fail closed.")
+        XCTAssertTrue(GlassesGuardrails.isVisualLocked(speedMps: .nan), "NaN GPS speed must fail closed.")
         XCTAssertTrue(GlassesGuardrails.isVisualLocked(speedMps: 5.0))
+
+        let now = Date(timeIntervalSince1970: 1_798_050_000)
+        XCTAssertTrue(GlassesGuardrails.isVisualLocked(speedMps: nil, lastUpdatedAt: nil, now: now))
+        XCTAssertFalse(GlassesGuardrails.isVisualLocked(speedMps: 0.4, lastUpdatedAt: now.addingTimeInterval(-10), now: now))
+        XCTAssertTrue(GlassesGuardrails.isVisualLocked(speedMps: 0.4, lastUpdatedAt: now.addingTimeInterval(-60), now: now), "Stale stationary reading >45s must fail closed.")
+
+        // Moving / parked audio split (FL §316.304): silence while driving and right after GPS drop while moving.
+        XCTAssertTrue(GlassesGuardrails.isMovingForAudio(speedMps: 8.0, lastUpdatedAt: now, lastMovingAt: now, now: now))
+        XCTAssertTrue(GlassesGuardrails.isMovingForAudio(speedMps: nil, lastUpdatedAt: nil, lastMovingAt: now.addingTimeInterval(-20), now: now))
+        XCTAssertFalse(GlassesGuardrails.isMovingForAudio(speedMps: 0.0, lastUpdatedAt: now, lastMovingAt: now.addingTimeInterval(-20), now: now))
+        XCTAssertFalse(GlassesGuardrails.isMovingForAudio(speedMps: nil, lastUpdatedAt: nil, lastMovingAt: nil, now: now))
+
         XCTAssertEqual(GlassesGuardrails.clampedVoiceSeconds(120), 45)
         XCTAssertEqual(GlassesGuardrails.clampedVoiceSeconds(-3), 0)
         XCTAssertEqual(GlassesGuardrails.clampedClipSeconds(nil), 15)
         XCTAssertEqual(GlassesGuardrails.clampedClipSeconds(120), 120)
         XCTAssertEqual(GlassesGuardrails.clampedClipSeconds(999), 180)
+    }
+
+    func testAudioRouteGuardBlocksCarPlayAndEnforcesCommandAllowlist() async throws {
+        let carDecision = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
+            outputPorts: [.carAudio], glassesConnected: false, privateOnly: true
+        )
+        XCTAssertFalse(carDecision.allowed)
+        XCTAssertTrue(carDecision.reason?.contains("CarPlay") == true)
+
+        let speakerWhenGlassesOn = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
+            outputPorts: [.builtInSpeaker], glassesConnected: true, privateOnly: true
+        )
+        XCTAssertFalse(speakerWhenGlassesOn.allowed)
+
+        let hfpOk = GlassesAudioRouteGuard.evaluatePrivateSpeechRoute(
+            outputPorts: [.bluetoothHFP], glassesConnected: true, privateOnly: true
+        )
+        XCTAssertTrue(hfpOk.allowed)
+        XCTAssertTrue(GlassesAudioRouteGuard.isUnexpectedVoiceRouteChange(.oldDeviceUnavailable))
+        XCTAssertTrue(GlassesAudioRouteGuard.isUnexpectedVoiceRouteChange(.newDeviceAvailable))
+        XCTAssertFalse(GlassesAudioRouteGuard.isUnexpectedVoiceRouteChange(.categoryChange))
+
+        // Tier 1 voice commands: allow the 5 approved commands, hard-refuse En Route, SMS, and dropped gate_code.
+        for ok in ["close_stop", "what_remains", "what_did_we_promise", "need_office_help", "next_stop"] {
+            XCTAssertEqual(GlassesGuardrails.sanitizedVoiceCommand(ok), ok)
+        }
+        for blocked in ["en_route", "send_sms", "gate_code", "complete_and_send", ""] {
+            XCTAssertNil(GlassesGuardrails.sanitizedVoiceCommand(blocked))
+        }
+
+        let bridge = GlassesBridge()
+        XCTAssertTrue(bridge.queueVoiceCommand("what_remains"))
+        XCTAssertEqual(bridge.consumePendingVoiceCommand(), "what_remains")
+        XCTAssertNil(bridge.consumePendingVoiceCommand())
+        XCTAssertFalse(bridge.queueVoiceCommand("en_route"))
+        XCTAssertTrue(NativeBridge.messageTypes.contains("glassesConsumeVoiceCommand"))
+
+        // P2 fix: unrelated Bluetooth hands-free devices (e.g. truck CarPlay/Ford SYNC) must not match as glasses mic.
+        XCTAssertTrue(GlassesAudioRouteGuard.matchesGlassesPortName("Ray-Ban Meta 00L2", deviceName: "Ray-Ban Meta 00L2"))
+        XCTAssertTrue(GlassesAudioRouteGuard.matchesGlassesPortName("Oakley Meta HSTN", deviceName: nil))
+        XCTAssertFalse(GlassesAudioRouteGuard.matchesGlassesPortName("Ford SYNC Hands-Free", deviceName: "Ray-Ban Meta 00L2"))
+        XCTAssertFalse(GlassesAudioRouteGuard.matchesGlassesPortName("JBL Truck Speaker", deviceName: "No glasses paired"))
+
+        // P2 fix: mid-capture GPS expiration (>45s stale) stops an active clip via enforceStationaryExpiryNow.
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("test-stale-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+        if let writer = try? SilentVideoClipWriter(outputURL: outURL, width: 160, height: 160, maxSeconds: 5) {
+            bridge.applySpeed(0, at: Date().addingTimeInterval(-60))
+            bridge.beginSilentClipForTesting(writer: writer)
+            XCTAssertTrue(bridge.isCameraActive)
+            bridge.enforceStationaryExpiryNow()
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            XCTAssertFalse(bridge.isCameraActive, "Stale GPS (>45s) during active capture must stop the camera.")
+        }
+
+        // P2 fix: route switch to CarPlay mid-speech triggers private-route check and blocks playback.
+        bridge.applySpeed(0)
+        XCTAssertTrue(bridge.speak("Checking route change guard during speech playback"))
+        bridge.handleAudioRouteChange(outputPorts: [.carAudio], inputUID: nil, reason: .newDeviceAvailable)
+        if bridge.lastSpeechBlockReason != nil {
+            XCTAssertTrue(bridge.lastSpeechBlockReason?.contains("CarPlay") == true)
+        }
     }
 
     func testSilentVideoClipWriterHasZeroAudioTracks() async throws {
@@ -70,8 +146,12 @@ final class WavesPayGlassesTests: XCTestCase {
 
     func testDrivingLockBlocksNewCapturesAndSignOutCleansState() async throws {
         let bridge = GlassesBridge()
+        XCTAssertTrue(bridge.isVisualLocked, "Missing GPS speed must start locked (fail-closed).")
         bridge.applySpeed(8.0)
         XCTAssertTrue(bridge.isVisualLocked)
+        XCTAssertTrue(bridge.isMovingForAudio)
+        XCTAssertFalse(bridge.speak("Should stay silent while driving"), "FL §316.304: glasses must stay silent while moving.")
+        XCTAssertTrue(bridge.lastSpeechBlockReason?.contains("driving") == true)
         do {
             _ = try await bridge.capturePhoto()
             XCTFail("Expected capturePhoto to refuse while driving >5 mph.")
@@ -79,7 +159,13 @@ final class WavesPayGlassesTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("driving"))
         }
         XCTAssertFalse(bridge.isCameraActive)
+        // Invalid GPS drop right after driving stays locked for both visual capture and audio.
+        bridge.applySpeed(-1.0)
+        XCTAssertTrue(bridge.isVisualLocked)
+        XCTAssertTrue(bridge.isMovingForAudio)
         bridge.applySpeed(0)
+        XCTAssertFalse(bridge.isVisualLocked)
+        XCTAssertFalse(bridge.isMovingForAudio)
         XCTAssertTrue(bridge.speak("Gate code 4829"))
         XCTAssertEqual(bridge.lastSpokenText, "Gate code 4829")
         bridge.signOut()
@@ -88,6 +174,7 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(bridge.isRecordingVoice)
         XCTAssertFalse(bridge.isTrackingSpeed)
         XCTAssertEqual(bridge.speedMps, 0)
+        XCTAssertTrue(bridge.isVisualLocked)
     }
 
     func testHandoffLockBlocksGlassesSpeechAndBridgePreservesCoreMessages() {
@@ -117,6 +204,52 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertEqual(plist["com.apple.developer.networking.HotspotConfiguration"] as? Bool, true)
         XCTAssertEqual(plist["com.apple.developer.networking.wifi-info"] as? Bool, true)
         XCTAssertEqual(plist["com.apple.developer.wifi-aware"] as? [String], ["Subscribe"])
+    }
+
+    func testVoiceRecordingBlocksSpeechAndDeactivatesAudioSessionOnStopAndHandoff() {
+        let bridge = GlassesBridge()
+        bridge.setRecordingVoiceForTesting(true)
+        XCTAssertFalse(bridge.speak("Must not bleed into active mic"), "TTS must not speak while recording voice.")
+        let countBefore = bridge.audioSessionDeactivateCount
+        bridge.pauseForHandoff()
+        XCTAssertFalse(bridge.isRecordingVoice)
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Handoff must deactivate AVAudioSession so Bluetooth/WKWebView mic is released.")
+        XCTAssertTrue(bridge.speak("Gate code 4829"), "TTS should resume after recording stops.")
+        // Duplicate/idle stopSoloVoice() must NOT deactivate the shared audio session again.
+        XCTAssertThrowsError(try bridge.stopSoloVoice())
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Idle stopSoloVoice must not interrupt other audio sessions.")
+        // Handoff during permission prep (before setActive(true)) must NOT deactivate a session we never owned.
+        bridge.setPreparingVoiceForTesting(true)
+        XCTAssertFalse(bridge.speak("Blocked while preparing voice"))
+        bridge.pauseForHandoff()
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Handoff before audio activation must not deactivate another audio session.")
+
+        // Failed AVAudioSession deactivation must keep ownership so a subsequent teardown can recover.
+        var shouldFail = true
+        bridge.deactivateAudioSessionHandler = {
+            if shouldFail {
+                throw NSError(domain: "WavesAdminGlassesTest", code: 500)
+            }
+        }
+        bridge.setRecordingVoiceForTesting(true)
+        bridge.pauseForHandoff()
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 1, "Failed deactivation must not increment success count.")
+        XCTAssertEqual(bridge.audioSessionDeactivateFailureCount, 1, "Failed deactivation must be counted.")
+        shouldFail = false
+        bridge.pauseForHandoff()
+        XCTAssertEqual(bridge.audioSessionDeactivateCount, countBefore + 2, "Retained ownership must allow retry teardown to succeed.")
+
+        // AVAudioSession.ErrorCode.isBusy clears ownership so a subsequent teardown never interrupts another session.
+        var busyCalls = 0
+        bridge.deactivateAudioSessionHandler = {
+            busyCalls += 1
+            throw NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.isBusy.rawValue)
+        }
+        bridge.setRecordingVoiceForTesting(true)
+        bridge.pauseForHandoff()
+        XCTAssertEqual(busyCalls, 1)
+        bridge.pauseForHandoff()
+        XCTAssertEqual(busyCalls, 1, "isBusy must clear ownership so later idle teardowns do not retry.")
     }
 
     func testHealthMonitorPreservesZeroBatteryAndHonestAlerts() {

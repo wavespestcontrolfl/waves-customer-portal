@@ -13,11 +13,14 @@
  */
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 
-vi.mock('./StickyActionBar', () => ({ CustomerActionBar: () => null }));
+// The record's header links need a router.
+const render = (ui) => renderView(ui, { wrapper: MemoryRouter });
+
 vi.mock('./AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('./CustomerRequestsPanel', () => ({ default: () => null }));
 vi.mock('./CallBridgeLink', () => ({
@@ -888,5 +891,74 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     await save(3);
     expect(bodies[2]).toMatchObject({ irrigationControllerApp: 'unknown', controllerTimerSeen: ['hunter|x2|yes'] });
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+  });
+
+  it('accepts .25/10 and .13/15 irrigation inputs with 0.01/1 steps and decimal/numeric inputModes across save and reopen', async () => {
+    let prefsOverride = { irrigation_inches_per_week: null, irrigation_run_minutes: null };
+    const bodies = [];
+    vi.stubGlobal('fetch', vi.fn((url, options) => {
+      const path = String(url);
+      if (path.endsWith('/admin/payers')) return response({ payers: [] });
+      if (path.split('?')[0].endsWith('/timeline')) return response({ timeline: [] });
+      if (path.endsWith('/admin/customers/customer-a/property-preferences')) {
+        const body = JSON.parse(options.body);
+        bodies.push(body);
+        prefsOverride = {
+          ...prefsOverride,
+          ...(body.irrigationInchesPerWeek !== undefined ? { irrigation_inches_per_week: body.irrigationInchesPerWeek } : {}),
+          ...(body.irrigationRunMinutes !== undefined ? { irrigation_run_minutes: body.irrigationRunMinutes } : {}),
+        };
+        return response({ success: true, saved: true, preferences: { ...BASE_PREFS, ...prefsOverride } });
+      }
+      if (path.endsWith('/admin/customers/customer-a')) return response(customerDetail(prefsOverride));
+      return response({});
+    }));
+
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
+    await screen.findAllByText('Avery Customer');
+    await openPropertyTab();
+    await screen.findByText('Access & Preferences');
+
+    const inputByLabel = (label) => screen.getByText(label).closest('label').querySelector('input');
+
+    for (const [idx, [inches, minutes]] of [[0.25, 10], [0.13, 15]].entries()) {
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+      const inchesInput = await waitFor(() => inputByLabel('Inches / Week'));
+      const minutesInput = inputByLabel('Run Minutes / Zone');
+
+      expect(inchesInput).toHaveAttribute('step', '0.01');
+      expect(inchesInput).toHaveAttribute('inputMode', 'decimal');
+      expect(inchesInput).toHaveAttribute('min', '0');
+      expect(inchesInput).toHaveAttribute('max', '5');
+      expect(minutesInput).toHaveAttribute('step', '1');
+      expect(minutesInput).toHaveAttribute('inputMode', 'numeric');
+      expect(minutesInput).toHaveAttribute('min', '1');
+      expect(minutesInput).toHaveAttribute('max', '240');
+
+      fireEvent.change(inchesInput, { target: { value: String(inches) } });
+      fireEvent.change(minutesInput, { target: { value: String(minutes) } });
+      expect(inchesInput.checkValidity()).toBe(true);
+      expect(inchesInput.validity.stepMismatch).toBe(false);
+      expect(minutesInput.checkValidity()).toBe(true);
+      expect(minutesInput.validity.stepMismatch).toBe(false);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(bodies).toHaveLength(idx + 1));
+      expect(bodies[idx]).toMatchObject({
+        irrigationInchesPerWeek: inches,
+        irrigationRunMinutes: minutes,
+      });
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument());
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+      const reopenedInches = await waitFor(() => inputByLabel('Inches / Week'));
+      const reopenedMinutes = inputByLabel('Run Minutes / Zone');
+      expect(reopenedInches).toHaveValue(inches);
+      expect(reopenedMinutes).toHaveValue(minutes);
+      expect(reopenedInches.checkValidity()).toBe(true);
+      expect(reopenedMinutes.checkValidity()).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument());
+    }
   });
 });

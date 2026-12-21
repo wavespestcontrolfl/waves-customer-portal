@@ -58,6 +58,14 @@
 .customer-report-template .report-template-column { flex-direction: column; align-items: flex-start !important; }
 .customer-report-template .report-template-facts > strong { text-align: left !important; margin-bottom: 8px; }
 .customer-report-template .report-template-photos img { height: auto !important; aspect-ratio: 16 / 9; }
+@media (min-width: 560px) {
+  .customer-report-template .lawn-photo-set-grid.report-template-photos {
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)) !important;
+  }
+  .customer-report-template .lawn-photo-set-grid.report-template-photos img {
+    aspect-ratio: 4 / 3;
+  }
+}
 .customer-report-template .report-template-price { flex-direction: column; align-items: flex-start !important; }
 .customer-report-template .report-template-price > div { text-align: left !important; }
 .customer-report-template .plan-visit-row { flex-direction: column; align-items: flex-start; gap: 8px; }

@@ -36,6 +36,7 @@
 // gate is off, 409 when the visit is no longer a lawn re-service: this visit
 // then needs the full form).
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { CustomerContact } from './FastCompleteLawnSheet';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -44,7 +45,7 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { rowsShowSpray } from '../../lib/spray-evidence';
-import FastCompleteWrapUp, { WrapUpClock, useWrapUp } from './FastCompleteWrapUp';
+import FastCompleteWrapUp, { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import FastCompleteReserviceAsks, { useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import {
   UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
@@ -56,11 +57,12 @@ import {
 } from '../../lib/lawn-targets';
 import {
   AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, refusalWithoutContext, startMethodFor, submissionHolds, ProductTileButton, SavedView, useFastCompleteCloseGuard,
-  SheetHeader, VisitNote, isSendableRateUnit, toggleInSet, useProductPicker, visitChangedSinceSchedule, detailsHandler,
+  VisitBody, SheetHeader, VisitNote, isSendableRateUnit, toggleInSet, useProductPicker, visitChangedSinceSchedule, detailsHandler,
 } from './FastCompleteParts';
 import {
   NoteProductsFill, ProductHeardLines, VoiceFillReview, useLawnVoiceFill, useNoteClip,
 } from './FastCompleteVoiceFill';
+import { useDictationOutcome } from '../../lib/dictationOutcome';
 import {
   LastTechHandoffStrip, StagedSheetBody, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
@@ -526,13 +528,14 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
 
   return (
     <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={suspended} {...frameProps}>
-      <SheetHeader titleId={titleId} title={done ? 'Lawn re-service complete' : 'Complete lawn re-service'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} onViewDetails={detailsHandler(ctx, onViewDetails)} onClose={close} />
+      <SheetHeader bodyContact titleId={titleId} title={done ? 'Lawn re-service complete' : 'Complete lawn re-service'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} onViewDetails={detailsHandler(ctx, onViewDetails)} onClose={close} />
       <SheetBody service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled === true} onWrapChecking={setWrapChecking} />
     </FastCompleteFrame>
   );
 }
 
 function SheetBody({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onCompleted, onFullForm, isMobile, voiceFillEnabled, onWrapChecking }) {
+  const noteOutcome = useDictationOutcome('visit_note', { key: service?.id, submitted: submission.done, staged: submission.staged });
   if (submission.done) return <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)} />;
   if (submission.recovering) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Checking for an unfinished completion…</ActionFeedback>;
   if (submission.restored) return <RecoveredCompletion submission={submission} />;
@@ -552,12 +555,12 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
   if (ctx.blockedReason) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">{ctx.blockedReason}</ActionFeedback>;
   return (
     <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
-      <LawnForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} />
+      <LawnForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} noteOutcome={noteOutcome} />
     </StagedSheetBody>
   );
 }
 
-function LawnForm({ ctx, service, request, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled = false, onWrapChecking }) {
+function LawnForm({ ctx, service, request, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled = false, onWrapChecking, noteOutcome }) {
   const products = useProductRows(ctx);
   // Clearing a Treating-for chip also clears it as a target on every product
   // row, so picking it again never revives an old per-row choice.
@@ -582,7 +585,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   // note's mic goes to our own transcriber, and one tap reads the products out of
   // the note onto the rows, each to confirm. Off, the sheet is as it was.
   const setNoteValue = useCallback((value) => setField('note', value), [setField]);
-  const noteClip = useNoteClip({ enabled: voiceFillEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: onDictationPending });
+  const noteClip = useNoteClip({ enabled: voiceFillEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: onDictationPending, outcome: noteOutcome });
   // The one-tap report (GATE_ONE_TAP_REPORT, owner 2026-10-17): no AI read of the note for products, so no fill tap
   // and nothing to confirm; the note's mic stays.
   const voice = useLawnVoiceFill({ enabled: voiceFillEnabled && !ctx.oneTap, request, serviceId: service?.id, products, ctx });
@@ -638,14 +641,14 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
 
   return (
     <div className="tech-visit-form-area">
-      <div className="tech-visit-body" {...picker.coverProps}>
+      <VisitBody service={service} ctx={ctx} {...picker.coverProps} contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <LastTechHandoffStrip enabled={ctx.fastCompletePhase1 === true} handoff={ctx.lastTechHandoff} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           {/* The "They told us" block, when it shows items, already leads with the booking words. */}
           {!asks.shows && <CustomerRequest request={ctx.customerRequest} />}
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked || voice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked || voice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
           <ProductsSection ctx={ctx} form={form} products={products} locked={locked || voice.filling} other={picker.button} popover={picker.popover} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
@@ -668,11 +671,11 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
-      </div>
+      </VisitBody>
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        warn={!!stockRow}
+        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         label="Complete lawn re-service"
         onSubmit={submit}
         coverProps={picker.coverProps}

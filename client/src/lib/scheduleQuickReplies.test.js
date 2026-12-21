@@ -8,7 +8,7 @@ import {
 } from "./scheduleQuickReplies";
 
 describe("scheduleQuickReplies wording & merge rules", () => {
-  it("pins all 5 owner-approved verbatim texts with the customer record first name", () => {
+  it("pins all 16 owner-approved verbatim texts with the customer record first name", () => {
     const chips = buildScheduleQuickReplies("Avery");
     expect(chips.map(({ label, fullText }) => [label, fullText])).toEqual([
       [
@@ -31,17 +31,65 @@ describe("scheduleQuickReplies wording & merge rules", () => {
         "No one home",
         "Hi Avery, it's Waves. We're here for your inside service, but no one answered the door. Reply here if you'd like us to wait a few minutes.",
       ],
+      [
+        "Arrived",
+        "Hi Avery, it's Waves. We just arrived for your service today.",
+      ],
+      [
+        "Running early",
+        "Hi Avery, it's Waves. We're running ahead of schedule today. Would it be okay if we stop by a little early?",
+      ],
+      [
+        "Gate code needed",
+        "Hi Avery, it's Waves. We're at your gate and need an updated code or entry to get in. Could you reply with the code?",
+      ],
+      [
+        "Outside only",
+        "Hi Avery, it's Waves. We completed your exterior treatment today. Reply here if you need us inside too and our office will set up a visit.",
+      ],
+      [
+        "Sprinklers on",
+        "Hi Avery, it's Waves. Your sprinklers are running right now. Could you pause them for a few minutes so we can treat?",
+      ],
+      [
+        "Lawn crew here",
+        "Hi Avery, it's Waves. Your lawn crew is working in the yard right now, so we'll wait a few minutes. Reply here if you'd rather we come back later.",
+      ],
+      [
+        "Rain delay",
+        "Hi Avery, it's Waves. We're watching rain in your area and may need to shift today's visit so the treatment holds up. Our office will follow up.",
+      ],
+      [
+        "Need to reschedule",
+        "Hi Avery, it's Waves. We need to adjust today's visit time. Reply here with days or times that work for you and our office will get it updated.",
+      ],
+      [
+        "Missed you",
+        "Hi Avery, it's Waves. We stopped by for your visit today and missed you, so no service was completed. Reply here and our office will set a new time.",
+      ],
+      [
+        "Inside check-in",
+        "Hi Avery, it's Waves. Are you seeing any pest activity inside that you'd like us to focus on during today's visit?",
+      ],
+      [
+        "Tried calling",
+        "Hi Avery, it's Waves. We just tried calling you about today's visit. Reply here or give us a call when you have a moment.",
+      ],
     ]);
   });
 
-  it("uses plain ASCII apostrophes, Waves-only branding, and no signature", () => {
-    const chips = buildScheduleQuickReplies("Avery");
-    expect(SCHEDULE_QUICK_REPLY_TEMPLATES).toHaveLength(5);
+  it("keeps every template single-segment GSM-7 (<=160 chars with a 12-char name), Waves-only, unsigned, and unique", () => {
+    const chips = buildScheduleQuickReplies("Christopher");
+    expect(SCHEDULE_QUICK_REPLY_TEMPLATES).toHaveLength(16);
+    expect(new Set(SCHEDULE_QUICK_REPLY_TEMPLATES.map((t) => t.id)).size).toBe(16);
+    expect(new Set(SCHEDULE_QUICK_REPLY_TEMPLATES.map((t) => t.label)).size).toBe(16);
     for (const chip of chips) {
-      expect(chip.fullText).not.toMatch(/[\u2018\u2019\u201C\u201D]/);
+      expect(chip.fullText).toMatch(/^[A-Za-z0-9 .,?!'":;()/-]+$/);
+      expect(chip.fullText.length).toBeLessThanOrEqual(160);
       expect(chip.fullText).not.toMatch(/Waves Pest Control/i);
       expect(chip.fullText).not.toMatch(/Adam|Benetti/i);
-      expect(chip.fullText).toMatch(/^Hi Avery, it's Waves\. /);
+      expect(chip.fullText).not.toMatch(/\bsafe\b|EPA|non-toxic|organic/i);
+      expect(chip.fullText).toMatch(/^Hi Christopher, it's Waves\. /);
     }
   });
 

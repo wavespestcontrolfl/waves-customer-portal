@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useContext, useEffect, useRef, useState } from "react";
 import AdminSectionNav from "./AdminSectionNav";
 import { AdminMobileTitleContext } from "./AdminMobileTitleContext";
@@ -123,17 +124,32 @@ function withHeaderDefaults(rawProps) {
   return merged;
 }
 
-function usePhoneHeadingClass(title, headingLevel, subtitle, hasSections) {
+const PHONE_TITLE_ALIASES = {
+  Recovery: "Billing recovery",
+  Social: "Social media",
+  Matching: "Price match",
+};
+
+function usePhoneHeadingClass(title, headingLevel) {
   const phoneTitle = useContext(AdminMobileTitleContext);
-  return phoneTitle && phoneTitle === title && headingLevel === 1 && !subtitle && hasSections
+  if (!phoneTitle || !title || headingLevel !== 1) return "";
+  return phoneTitle === title || PHONE_TITLE_ALIASES[phoneTitle] === title
     ? "waves-repeat-heading"
     : "";
+}
+
+// Put primary actions first for phones and keyboard users. Desktop places them on the right.
+function orderHeaderActions(actions, action) {
+  const resolved = actions?.length ? actions : [action].filter(Boolean);
+  return [
+    ...resolved.filter((item) => !item.variant || item.variant === "primary"),
+    ...resolved.filter((item) => item.variant && item.variant !== "primary"),
+  ];
 }
 
 export default function AdminCommandHeader(rawProps) {
   const {
     title,
-    subtitle,
     icon: Icon,
     action,
     actions,
@@ -159,25 +175,22 @@ export default function AdminCommandHeader(rawProps) {
   } = withHeaderDefaults(rawProps);
   const density = useUiDensity();
   const presentation = PRESENTATIONS[variant];
-  const resolvedActions = actions?.length ? actions : [action].filter(Boolean);
-  // Primary first in reading/focus order and on mobile; the desktop row
-  // places it at the far right, with supporting actions beside it.
-  const orderedActions = [
-    ...resolvedActions.filter((item) => !item.variant || item.variant === "primary"),
-    ...resolvedActions.filter((item) => item.variant && item.variant !== "primary"),
-  ];
+  const orderedActions = orderHeaderActions(actions, action);
   const Heading = headingLevel === 2 ? "h2" : "h1";
-  const hasSections = Boolean(sections.length + overflowSections.length);
+  const sectionCount = sections.length + overflowSections.length;
+  const hasSections = sectionCount > 0;
   const hasSecondary = secondarySections.length > 0;
   const [overflowOpen, setOverflowOpen] = useState(false);
   const overflowTriggerRef = useRef(null);
   const overflowMenuRef = useRef(null);
   useDismissMenu(overflowOpen, setOverflowOpen, overflowTriggerRef, overflowMenuRef);
 
-  const phoneHeadingClass = usePhoneHeadingClass(title, headingLevel, subtitle, hasSections);
+  const phoneHeadingClass = usePhoneHeadingClass(title, headingLevel);
+  const controlCount = orderedActions.length + sectionCount + secondarySections.length;
+  if (phoneHeadingClass && controlCount === 0) return <h1 className="sr-only">{title}</h1>;
 
   const renderSections = (list, active, onChange) =>
-    list.map(({ key, label, Icon: SectionIcon, className: sectionClassName }) => {
+    list.map(({ key, label, className: sectionClassName }) => {
       const isActive = active === key;
       return (
         <button
@@ -193,7 +206,6 @@ export default function AdminCommandHeader(rawProps) {
             sectionClassName,
           )}
         >
-          {SectionIcon && <SectionIcon size={15} strokeWidth={1.8} aria-hidden />}
           {label}
         </button>
       );
@@ -230,7 +242,6 @@ export default function AdminCommandHeader(rawProps) {
             <div className="ui-command-icon h-8 w-8 md:h-9 md:w-9 rounded-sm bg-zinc-900 text-white flex items-center justify-center flex-shrink-0">
               {Icon && <Icon size={17} strokeWidth={1.9} aria-hidden />}
             </div>
-            <div className="min-w-0">
             <Heading
               className={cn(
                 "m-0 min-w-0 font-medium tracking-normal text-zinc-900",
@@ -243,22 +254,19 @@ export default function AdminCommandHeader(rawProps) {
             >
               {title}
             </Heading>
-            {subtitle && <p className="m-0 mt-1 text-14 font-normal text-ink-secondary">{subtitle}</p>}
-            </div>
           </div>
-          {resolvedActions.length > 0 && (
-            <div className="ui-command-actions">
+          {orderedActions.length > 0 && (
+            <div className={cn("ui-command-actions", orderedActions.every((item) => item.variant === "ghost") && "ui-command-way-out")}>
               {orderedActions.map((item) => {
                 const ActionIcon = item.icon;
                 return (
                   <Button
                     key={item.key || item.label}
                     density="comfortable"
-                    variant={item.variant || "primary"}
-                    className={cn(
-                      "ui-command-action",
-                      item.className,
-                    )}
+                    // Every header action is a yellow button; only a quiet
+                    // "ghost" way out differs (phone-first standard, rule 2).
+                    variant={item.variant === "ghost" ? "ghost" : "primary"}
+                    className={cn("ui-command-action", item.className)}
                     onClick={item.onClick}
                     disabled={item.disabled}
                     aria-disabled={item.disabled || undefined}
@@ -273,6 +281,7 @@ export default function AdminCommandHeader(rawProps) {
             </div>
           )}
         </div>
+        {rawProps.beforeSections}
         {hasSections && (
           <AdminSectionNav
             workspace={variant === "workspace"}
@@ -280,7 +289,6 @@ export default function AdminCommandHeader(rawProps) {
             className={cn(presentation.nav, navGridClassName)}
             active={activeKey}
             items={[...sections, ...overflowSections]}
-            onChange={onSectionChange}
           >
             {renderSections(sections, activeKey, onSectionChange)}
             <OverflowSectionsTrigger
@@ -299,11 +307,11 @@ export default function AdminCommandHeader(rawProps) {
             workspace={variant === "workspace"}
             active={secondaryActiveKey}
             items={secondarySections}
-            onChange={onSecondaryChange}
             label={secondaryAriaLabel || `${title} sub-section`}
             className={cn(
               presentation.nav,
-              "border-t border-hairline border-zinc-200",
+              // The second row is plain words, so it reads as part of the selected section.
+              "ui-workspace-subnav border-t border-hairline border-zinc-200",
               secondaryNavGridClassName,
             )}
           >

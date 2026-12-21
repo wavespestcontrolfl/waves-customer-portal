@@ -63,8 +63,25 @@ function isValidRateUnit(unit) {
   return VALID_RATE_UNITS.has(String(unit || '').trim().toLowerCase());
 }
 
-function conversionBasis(fromDef, toDef) {
+function positiveUnitWeightOz(options) {
+  const raw = options && typeof options === 'object' ? options.unitWeightOz : null;
+  if (raw == null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function unitWeightBasis(fromDef, toDef, options) {
+  if (positiveUnitWeightOz(options) == null) return null;
+  const isWeightLike = (dim) => dim === 'weight' || dim === 'ambiguous';
+  if (fromDef.dimension === 'count' && isWeightLike(toDef.dimension)) return 'count_to_weight';
+  if (isWeightLike(fromDef.dimension) && toDef.dimension === 'count') return 'weight_to_count';
+  return null;
+}
+
+function conversionBasis(fromDef, toDef, options) {
   if (!fromDef || !toDef) return null;
+  const byWeight = unitWeightBasis(fromDef, toDef, options);
+  if (byWeight) return byWeight;
   // Ambiguous 'oz' can only stand in for a measured dimension — never for
   // a count ('oz' of bait stations is not a number of stations).
   const measurable = (dim) => dim === 'volume' || dim === 'weight';
@@ -73,11 +90,10 @@ function conversionBasis(fromDef, toDef) {
   const fromDimension = fromDef.dimension === 'ambiguous' ? toDef.dimension : fromDef.dimension;
   const toDimension = toDef.dimension === 'ambiguous' ? fromDef.dimension : toDef.dimension;
   if (!fromDimension || !toDimension || fromDimension !== toDimension) return null;
-  if (fromDef.dimension === 'ambiguous' || toDef.dimension === 'ambiguous') return 'ambiguous_oz_dimension';
-  return 'dimension';
+  return fromDef.dimension === 'ambiguous' || toDef.dimension === 'ambiguous' ? 'ambiguous_oz_dimension' : 'dimension';
 }
 
-function convertInventoryQuantity(amount, fromUnit, toUnit) {
+function convertInventoryQuantity(amount, fromUnit, toUnit, options) {
   const n = Number(amount);
   if (!Number.isFinite(n) || n <= 0) return null;
   const from = normalizeInventoryUnit(fromUnit);
@@ -86,14 +102,23 @@ function convertInventoryQuantity(amount, fromUnit, toUnit) {
   if (from === to) return n;
   const fromDef = unitDefinition(from);
   const toDef = unitDefinition(to);
-  if (!conversionBasis(fromDef, toDef)) return null;
+  const basis = conversionBasis(fromDef, toDef, options);
+  if (!basis) return null;
+  if (basis === 'count_to_weight') {
+    const weightOz = positiveUnitWeightOz(options);
+    return Number(((n * weightOz) / toDef.factor).toPrecision(12));
+  }
+  if (basis === 'weight_to_count') {
+    const weightOz = positiveUnitWeightOz(options);
+    return Number(((n * fromDef.factor) / weightOz).toPrecision(12));
+  }
   // Twelve significant digits, not four decimals: 1 ml is 0.000264 gal, and
   // rounding each dose to 0.0003 gal overstated small-volume demand and cost
   // by 13.6% once summed. toPrecision only drops float noise.
   return Number(((n * fromDef.factor) / toDef.factor).toPrecision(12));
 }
 
-function describeInventoryConversion(amount, fromUnit, toUnit) {
+function describeInventoryConversion(amount, fromUnit, toUnit, options) {
   const from = normalizeInventoryUnit(fromUnit);
   const to = normalizeInventoryUnit(toUnit);
   if (!from || !to) {
@@ -111,11 +136,17 @@ function describeInventoryConversion(amount, fromUnit, toUnit) {
   }
   const fromDef = unitDefinition(from);
   const toDef = unitDefinition(to);
-  const basis = conversionBasis(fromDef, toDef);
-  const converted = basis ? convertInventoryQuantity(amount, fromUnit, toUnit) : null;
+  const basis = conversionBasis(fromDef, toDef, options);
+  const converted = basis ? convertInventoryQuantity(amount, fromUnit, toUnit, options) : null;
   return {
     convertible: converted != null,
-    confidence: converted == null ? 'needs_review' : basis === 'ambiguous_oz_dimension' ? 'converted_ambiguous_oz' : 'converted',
+    confidence: converted == null
+      ? 'needs_review'
+      : basis === 'ambiguous_oz_dimension'
+        ? 'converted_ambiguous_oz'
+        : basis === 'count_to_weight' || basis === 'weight_to_count'
+          ? 'converted_unit_weight'
+          : 'converted',
     reason: converted == null ? 'unsupported_unit_conversion' : null,
     amount: converted,
     unit: toUnit,

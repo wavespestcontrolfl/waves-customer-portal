@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
+import { formatPhone } from '../../lib/formatPhone';
 import { etDatetimeLocalToISO, formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
 
 const API = '/admin/call-recordings/proposals';
 const PAGE = 100;
 const DEFAULT_POLL_MS = 30000;
+const yes = async () => true;
 
 const nameFor = (row) => [row.first_name, row.last_name].filter(Boolean).join(' ') || 'Caller';
 const humanize = (value) => String(value || '').replace(/_/g, ' ');
@@ -193,7 +195,7 @@ function CancelProposalCard({ row, ui, busy, selection, onSelection, preview, on
   return <Card>
     <Text tone="title">Cancel request · {who}</Text>
     <Text>{quote ? `Transcript excerpt attributed to the caller (speaker attribution may be inferred): “${quote}”` : 'Caller requested to cancel an upcoming appointment.'}</Text>
-    <Text tone="muted">Verify the speaker attribution and call context before cancelling this visit. Call {callTime(row.call_at)}{row.phone ? ` · Customer primary phone: ${row.phone}` : ''}</Text>
+    <Text tone="muted">Verify the speaker attribution and call context before cancelling this visit. Call {callTime(row.call_at)}{row.phone ? ` · Customer primary phone: ${formatPhone(row.phone)}` : ''}</Text>
 
     <CandidateReview {...{ candidates, selected, selection, busy, who, ui, onSelection, row }} />
 
@@ -203,12 +205,12 @@ function CancelProposalCard({ row, ui, busy, selection, onSelection, preview, on
       <Text tone="muted">Visits with invoices, card fees, credits, or linked follow-ups stay protected and must be cancelled from the Schedule editor.</Text>
     </div>}
 
-    <div className="flex flex-wrap gap-2">
+    <div className="flex md:flex-wrap gap-2 u-mobile-slider">
       <Button secondary={ready} disabled={!canPreview} onClick={() => onStartConfirm(row, selected)}>{ready ? 'Refresh preview' : 'Review cancel'}</Button>
       {ready && <Button disabled={!!busy} onClick={() => onConfirmCancel(row, preview)}>Confirm cancel</Button>}
-      <Button secondary disabled={!!busy} onClick={() => onDismiss(row)}>Dismiss proposal</Button>
+      {openCall && <Link href={`/admin/communications#tab=calls&call=${row.call_log_id}`}>Open call</Link>}
+      <Button secondary quiet disabled={!!busy} onClick={() => onDismiss(row)}>Dismiss proposal</Button>
     </div>
-    {openCall && <Link href={`/admin/communications#tab=calls&call=${row.call_log_id}`}>Open call</Link>}
   </Card>;
 }
 
@@ -224,23 +226,24 @@ function ProposalCard({ row, ui, busy, selection, onSelection, preview, onPrevie
   return <Card>
     <Text tone="title">Reschedule request · {who}</Text>
     <RequestLines requested={requested} quote={quote} Text={Text} />
-    <Text tone="muted">Call {callTime(row.call_at)}{row.phone ? ` · Customer primary phone: ${row.phone}` : ''}</Text>
+    <Text tone="muted">Call {callTime(row.call_at)}{row.phone ? ` · Customer primary phone: ${formatPhone(row.phone)}` : ''}</Text>
 
     <CandidateReview {...{ candidates, selected, selection, busy, who, ui, onSelection, row }} />
 
     <PreviewReview preview={preview} who={who} Text={Text} />
 
-    <div className="flex flex-wrap gap-2">
+    <div className="flex md:flex-wrap gap-2 u-mobile-slider">
       <Button secondary={!!preview} disabled={!!busy || !selected?.display_address?.address_line1} onClick={() => onPreview(row, selected)}>{preview ? 'Refresh preview' : 'Preview change'}</Button>
       {preview && <Button disabled={!!busy} onClick={() => onApply(row, preview)}>Apply change</Button>}
-      <Button secondary disabled={!!busy} onClick={() => onDismiss(row)}>Dismiss proposal</Button>
+      {openCall && <Link href={`/admin/communications#tab=calls&call=${row.call_log_id}`}>Open call</Link>}
+      <Button secondary quiet disabled={!!busy} onClick={() => onDismiss(row)}>Dismiss proposal</Button>
     </div>
-    {openCall && <Link href={`/admin/communications#tab=calls&call=${row.call_log_id}`}>Open call</Link>}
   </Card>;
 }
 
 // `openCall` = the viewer may open the call behind a proposal (admin-only).
-export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, openCall = true }) {
+// `confirm` asks before a Dismiss; the field page dismisses in one tap.
+export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, openCall = true, onOpenCount, confirm = yes }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -264,6 +267,8 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
   }, []);
 
   useEffect(() => { selectionsRef.current = selections; }, [selections]);
+  const proposals = data?.proposals || [];
+  useEffect(() => { onOpenCount?.(proposals.length); return () => onOpenCount?.(0); }, [proposals.length, onOpenCount]);
 
   const reconcile = useCallback((rows, { invalidate = false } = {}) => {
     setSelections((old) => {
@@ -384,7 +389,7 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
         method: 'POST', body: JSON.stringify({ visit_id: selectedId }),
       });
       if (!mounted.current || selectionsRef.current[row.id] !== selectedId) return;
-      if (!validPreview(result, selectedId)) throw new Error('The preview was incomplete. Refresh and try again.');
+      if (!validPreview(result, selectedId)) throw new Error('The preview was incomplete. Try again.');
       replacePreviews((old) => ({ ...old, [row.id]: result }));
     } catch (err) {
       if (mounted.current) setError(err.message || 'Could not preview this change.');
@@ -422,7 +427,7 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
       });
       if (!mounted.current || selectionsRef.current[row.id] !== selectedId) return;
       if (!result || result.visit_id !== selectedId || !result.selected || !result.customer || !/^[a-f0-9]{64}$/.test(String(result.preview_hash || ''))) {
-        throw new Error('The cancellation preview was incomplete. Refresh and try again.');
+        throw new Error('The cancellation preview was incomplete. Try again.');
       }
       replacePreviews((old) => ({ ...old, [row.id]: { ...result, confirm_cancel: true } }));
     } catch (err) {
@@ -445,13 +450,15 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
     } finally { finish(); }
   };
   const dismiss = async (row) => {
+    const request = row.card_kind === 'cancel_proposal' ? 'cancellation' : 'reschedule';
+    if (!(await confirm(`Dismiss the ${request} request from ${nameFor(row)}? No appointment changes.`, { confirmLabel: 'Dismiss' }))) return;
     if (!begin(row.id)) return;
     try {
       await adminFetch(`${API}/${row.id}/dismiss`, {
         method: 'POST', body: JSON.stringify({ expected_at: row.updated_at }),
       });
       if (!mounted.current) return;
-      setNotice('Dismissed the reschedule proposal. No appointment changed.');
+      setNotice(`Dismissed the ${row.card_kind === 'cancel_proposal' ? 'cancellation request' : 'reschedule proposal'}. No appointment changed.`);
       await refreshRef.current();
     } catch (err) {
       await refreshAfterError(err.message || 'The proposal was not dismissed.');
@@ -459,15 +466,10 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
   };
 
   const { Button, Text } = ui;
-  const enabled = Boolean(data);
-  const proposals = data?.proposals || [];
-  if (!enabled && !error) return null;
+  if (!proposals.length && !error && !notice) return null;
 
   return <section aria-label="Reschedule proposals" className="space-y-3 mb-5">
-    <div className="flex items-center justify-between gap-2">
-      <Text tone="title">Reschedule proposals</Text>
-      <Button secondary disabled={!!busy} onClick={() => { if (!reading.current) refresh(); }}>Refresh</Button>
-    </div>
+    <Text tone="title">Reschedule proposals</Text>
     {error && <div role="alert"><Text tone="alert">{error}</Text></div>}
     {notice && <div role="status"><Text>{notice}</Text></div>}
     {proposals.map((row) => (row.card_kind === 'cancel_proposal'
@@ -497,7 +499,6 @@ export default function RescheduleProposalCards({ ui, pollMs = DEFAULT_POLL_MS, 
         onApply={apply}
         onDismiss={dismiss}
       />))}
-    {enabled && !proposals.length && <Text tone="muted">No reschedule proposals need review.</Text>}
     {data?.has_more && <Button secondary disabled={!!busy || loading} onClick={() => load({ page: pages.current, invalidate: false })}>Load more proposals</Button>}
   </section>;
 }

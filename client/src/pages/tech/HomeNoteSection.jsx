@@ -4,14 +4,16 @@
 // refusal body as .details or .body). In the Visit Brief the panel gives `services` + `byService`: the note rides the
 // visit-brief answer (first stop member that carried it), so the panel adds no request; the office page gives `path` and the
 // section reads it itself. The time a save is checked against is pinned when editing STARTS, so a brief that refreshes
-// under an open editor can never make a save overwrite a newer note. Tech portal style rule: inline styles, no Tailwind.
+// under an open editor can never make a save overwrite a newer note. Tech portal style rule: inline styles, no Tailwind; the
+// yellow and quiet buttons below are the shared look (STANDARD R2) drawn with its tokens, because this panel also sits in the
+// field workspace, which has its own button sizes.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatETDate } from '../../lib/timezone';
 import { DEAD_ASSIGNMENT_STATUSES } from './routeStops';
 import useSpeechDictation from '../../hooks/useSpeechDictation';
 import { setDictationPending } from '../../hooks/dictationPending';
 import { formatElapsed } from '../../hooks/useMicMeter';
-import { LiveWordsBubble } from '../../components/tech/DictationButton';
+import { LiveWordsBubble, MicGlyph } from '../../components/tech/DictationButton';
 
 const MAX = 1000;
 const PLACEHOLDER = 'Gate quirks, dogs, picky spots, personal details for the next tech…';
@@ -26,14 +28,13 @@ const C = {
   muted: 'var(--tfx-muted, #57534e)',
   onAccent: 'var(--tfx-on-accent, #ffffff)',
 };
-const MIC_PALETTE = { accent: C.accent, muted: C.muted, red: C.red, card: C.card };
 const labelStyle = { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: C.text, margin: '16px 0 6px' };
 const framedBoxStyle = { border: `1px solid ${C.border}`, borderRadius: 2, padding: '10px 12px', margin: '0 0 14px', background: C.bg };
 const lineStyle = { fontSize: 14, color: C.muted, margin: '3px 0 0' };
-const btnStyle = { minHeight: 44, padding: '8px 14px', borderRadius: 4, fontSize: 14, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 };
-const primaryBtn = { ...btnStyle, border: 'none', background: C.accent, color: C.onAccent, fontWeight: 500 };
-const quietBtn = { ...btnStyle, border: `1px solid ${C.border}`, background: C.card, color: C.text };
-const recordingBtn = { ...btnStyle, border: `1px solid ${C.red}`, background: C.red, color: C.onAccent, fontWeight: 500 };
+const btnStyle = { minHeight: 48, padding: '8px 16px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 };
+const primaryBtn = { ...btnStyle, border: '1px solid var(--waves-gold-border, #e0bd00)', background: 'var(--waves-gold, #ffd700)', color: 'var(--waves-gold-ink, #04395e)' };
+const quietBtn = { ...btnStyle, border: 'none', background: 'transparent', color: C.text };
+const recordingBtn = { ...btnStyle, border: `1px solid ${C.red}`, background: C.red, color: C.onAccent };
 
 export function appendHomeNoteText(current, spoken) {
   const chunk = String(spoken || '').trim();
@@ -42,16 +43,6 @@ export function appendHomeNoteText(current, spoken) {
   if (!base.trim()) return chunk;
   const sep = /\s$/.test(base) ? '' : ' ';
   return `${base}${sep}${chunk}`;
-}
-
-function MicGlyph() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="9" y="2" width="6" height="12" rx="3" />
-      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-      <line x1="12" y1="19" x2="12" y2="22" />
-    </svg>
-  );
 }
 
 function useEscapeCancelRecording(active, abandon) {
@@ -175,15 +166,15 @@ function NoteEditor({ draft, setDraft, state, onSave, onCancel, dictation, onTog
             disabled={state.busy || micBusy}
             aria-pressed={dictation.listening}
             aria-busy={micBusy || undefined}
-            style={dictation.listening ? recordingBtn : quietBtn}
+            style={dictation.listening ? recordingBtn : primaryBtn}
           >
-            <MicGlyph />
+            <MicGlyph size={16} />
             <span>{micLabel}</span>
           </button>
         )}
         <button type="button" onClick={onCancel} disabled={state.busy} style={quietBtn}>Cancel</button>
         {canCancelRecording && <InlineRecordingStatus elapsedSeconds={dictation.elapsedSeconds} onCancel={dictation.abandon} />}
-        {dictation.liveText && <LiveWordsBubble text={dictation.liveText} migrated={false} palette={MIC_PALETTE} />}
+        {dictation.liveText && <LiveWordsBubble text={dictation.liveText} />}
         <span style={{ ...lineStyle, margin: 0, marginLeft: 'auto', color: over ? C.red : C.muted }}>{draft.length}/{MAX}</span>
       </div>
       {over && <p role="status" style={{ ...lineStyle, color: C.red }}>Shorten the note to {MAX} characters to save it.</p>}
@@ -197,7 +188,7 @@ function Conflict({ note, onKeep, onCancel }) {
       <p style={{ ...lineStyle, color: C.amber, margin: 0 }}>Someone else changed this note.</p>
       <p style={{ fontSize: 14, color: C.text, margin: '6px 0 0', whiteSpace: 'pre-wrap' }}>{note ? note.body : 'The note was removed.'}</p>
       <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-        <button type="button" onClick={onKeep} style={quietBtn}>Keep editing</button>
+        <button type="button" onClick={onKeep} style={primaryBtn}>Keep editing</button>
         <button type="button" onClick={onCancel} style={quietBtn}>Cancel</button>
       </div>
     </div>
@@ -216,11 +207,11 @@ function NoteReadView({ note, onEdit, onSpeak, canSpeak, speakDisabled }) {
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
         {canSpeak && (
           <button type="button" onClick={onSpeak} disabled={speakDisabled} style={{ ...primaryBtn, opacity: speakDisabled ? 0.6 : 1 }}>
-            <MicGlyph />
+            <MicGlyph size={16} />
             <span>{speakDisabled ? 'Transcribing…' : 'Speak note'}</span>
           </button>
         )}
-        <button type="button" onClick={onEdit} style={quietBtn}>{note ? 'Edit' : 'Add note'}</button>
+        <button type="button" onClick={onEdit} style={primaryBtn}>{note ? 'Edit' : 'Add note'}</button>
       </div>
     </>
   );
@@ -314,7 +305,7 @@ function HomeNoteBody({ load, shownDraft, setDraft, state, read, startEdit, star
       {load.status === 'loading' && <p style={lineStyle}>Loading…</p>}
       {load.status === 'error' && (
         <p role="alert" style={{ ...lineStyle, color: C.amber }}>
-          Couldn&apos;t load the note. <button type="button" onClick={read} style={{ ...quietBtn, minHeight: 40, marginLeft: 8 }}>Retry</button>
+          Couldn&apos;t load the note. <button type="button" onClick={read} style={{ ...primaryBtn, marginLeft: 8 }}>Retry</button>
         </p>
       )}
       {load.status === 'ready' && shownDraft === null && (

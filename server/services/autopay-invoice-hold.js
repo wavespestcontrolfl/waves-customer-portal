@@ -13,6 +13,7 @@ const {
   SOFT_DECLINE_CODES, HARD_DECLINE_CODES, AUDIT_ACTION_RUNG, AUDIT_ACTION_PAY_LINK,
   failedCardSmartRetryConfigFromEnv, classifyFailedCardDecline, evaluateFailedInvoiceRetryState,
 } = require('./invoice-card-smart-retry');
+const { isInvoiceCardChargeSkippedAtCloseout } = require('./closeout-card-skip');
 
 const COLLECTIBLE_INVOICE_STATUSES = Object.freeze(['sent', 'viewed', 'overdue']);
 const FAILED_CARD_SOURCE = 'card_on_file_failed_attempt';
@@ -237,10 +238,29 @@ async function invoiceActiveSendBlocker(database, invoiceOrId, opts) {
   if (await hasReconciliationPending(database, invoice.id)) return 'reconciliation_pending';
   return attemptSendBlocker(database, invoice, probe, opts);
 }
+async function invoiceSkippedAtCloseoutWithoutLiveBlocker(database, invoiceOrId, { failClosed = true } = {}) {
+  try {
+    const invoice = await loadInvoiceIfNeeded(database, invoiceOrId);
+    if (!invoice || !isCollectibleStatus(invoice)) return false;
+    const skip = await isInvoiceCardChargeSkippedAtCloseout(database, invoice, { failClosed: true });
+    if (!skip.skipped) return false;
+    if (await hasReconciliationPending(database, invoice.id)) return false;
+    if (await hasOpenVisitOrActivePlan(database, invoice)) return false;
+    const { blocked } = await readPaymentSignals(database, invoice);
+    return !blocked;
+  } catch (err) {
+    if (failClosed) throw err;
+    return false;
+  }
+}
+
 async function applyTerminalDeclineHoldRule(trx, invoice, customer, onAutopay, adoption) {
   const run = (fn) => (adoption ? fn(trx) : savepointScope(trx, fn));
   try {
-    if (onAutopay) return !await run((k) => invoiceHasTerminalSavedCardDecline(k, invoice, { customer, failClosed: true }));
+    if (onAutopay) {
+      if (await run((k) => invoiceSkippedAtCloseoutWithoutLiveBlocker(k, invoice, { failClosed: true }))) return false;
+      return !await run((k) => invoiceHasTerminalSavedCardDecline(k, invoice, { customer, failClosed: true }));
+    }
     if (isTempPaused(customer)) {
       if (await run((k) => require('./bill-by-invoice').billByInvoiceInvoice(k, invoice))) return false;
       return await run((k) => invoiceHeldUnderTemporaryPause(k, invoice, { customer, failClosed: true }));
@@ -302,18 +322,24 @@ async function checkDeclineState(database, invoiceOrId, predicate, { customer = 
 const invoiceHasTerminalSavedCardDecline = (database, invoiceOrId, opts) => checkDeclineState(database, invoiceOrId, (s) => s === 'terminal', opts);
 const invoiceHeldUnderTemporaryPause = (database, invoiceOrId, opts) => checkDeclineState(database, invoiceOrId, (s) => s === 'smart_retry_pending' || s === 'blocked', opts);
 async function autopayHoldsInvoice(database, invoice, customer, { failClosed = true, now = new Date() } = {}) {
-  if (await customerOnAutopay(customer, { db: database, failClosed, now })) return !await invoiceHasTerminalSavedCardDecline(database, invoice, { customer, now, failClosed });
+  if (await customerOnAutopay(customer, { db: database, failClosed, now })) {
+    if (await invoiceSkippedAtCloseoutWithoutLiveBlocker(database, invoice, { failClosed })) return false;
+    return !await invoiceHasTerminalSavedCardDecline(database, invoice, { customer, now, failClosed });
+  }
   return isTempPaused(customer, now) ? invoiceHeldUnderTemporaryPause(database, invoice, { customer, now, failClosed }) : false;
 }
 async function autopayHoldsInvoiceSet(customer, invoiceIds, { database = defaultDb, now = new Date(), failClosed = true } = {}) {
   const onAutopay = await customerOnAutopay(customer, { failClosed, now, db: database });
-  if (!onAutopay && (!isTempPaused(customer, now) || !Array.isArray(invoiceIds) || !invoiceIds.length)) return false;
-  if (onAutopay && (!Array.isArray(invoiceIds) || !invoiceIds.length)) return true;
-  for (const invoiceId of invoiceIds) {
-    const holds = onAutopay
-      ? !await invoiceHasTerminalSavedCardDecline(database, invoiceId, { customer, now, failClosed })
-      : await invoiceHeldUnderTemporaryPause(database, invoiceId, { customer, now, failClosed });
-    if (holds) return true;
+  const ids = Array.isArray(invoiceIds) ? invoiceIds : [];
+  if (!ids.length) return onAutopay;
+  if (!onAutopay && !isTempPaused(customer, now)) return false;
+  for (const invoiceId of ids) {
+    if (onAutopay) {
+      if (await invoiceSkippedAtCloseoutWithoutLiveBlocker(database, invoiceId, { failClosed })) continue;
+      if (!await invoiceHasTerminalSavedCardDecline(database, invoiceId, { customer, now, failClosed })) return true;
+    } else if (await invoiceHeldUnderTemporaryPause(database, invoiceId, { customer, now, failClosed })) {
+      return true;
+    }
   }
   return false;
 }

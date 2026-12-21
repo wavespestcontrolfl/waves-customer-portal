@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import TechFieldHome from './TechFieldHome';
+import { AdminMobileTitleContext } from '../../components/admin/AdminMobileTitleContext';
 import { currentStopOf, groupServicesIntoStops, nextStopOf, serviceWindowLabel, stopStatusLabel } from './routeStops';
 afterEach(cleanup);
 const row = (id, status, visit) => ({ id, status, visit, customerName: 'Fixture Customer', address: '100 Example Lane', serviceType: 'Lawn care', windowStart: '09:00', windowEnd: '10:00' });
@@ -101,11 +102,31 @@ it('shows neither the count nor the list when nothing is on site', () => {
   expect(screen.queryByText(/still open/)).not.toBeInTheDocument();
 });
 
-it('shows planned arrival alongside the 2-hour window on Up next and route cards for shared-hour stops', () => {
+it('shows only the booked window on Up next and route cards even when plannedArrivalMin is present', () => {
   const stop1 = { ...row('s1', 'completed'), customerName: 'First Home' };
-  const stop2 = { ...row('s2', 'confirmed'), customerName: 'Second Home', plannedArrivalMin: 9 * 60 + 50 };
+  const stop2 = { ...row('s2', 'confirmed'), customerName: 'Second Home', windowStart: '07:00', windowEnd: '10:00', plannedArrivalMin: 7 * 60 + 54 };
   const stops = groupServicesIntoStops([stop1, stop2]);
   render(<TechFieldHome section="today" stops={stops} nextStop={currentStopOf(stops)} onOpen={vi.fn()} />);
-  // Featured Up Next card + route list row both show planned arrival + 2-hr window
-  expect(screen.getAllByText(/~9:50 AM · 9:00–11:00 AM/)).toHaveLength(2);
+  // Featured Up Next card + route list row both show the booked window with no guessed arrival time
+  expect(screen.getAllByText(/7:00 AM–10:00 AM/)).toHaveLength(2);
+  expect(screen.queryByText(/~7:54 AM/)).not.toBeInTheDocument();
+});
+
+it('keeps route details and refresh when the phone bar already says Today', () => {
+  const stops = groupServicesIntoStops([row('one', 'confirmed')]);
+  const onRetry = vi.fn();
+  const today = <TechFieldHome section="today" stops={stops} nextStop={nextStopOf(stops)} onOpen={vi.fn()} onRetry={onRetry} />;
+  const { rerender } = render(
+    <AdminMobileTitleContext.Provider value="Today">{today}</AdminMobileTitleContext.Provider>,
+  );
+  const heading = () => screen.getByRole('heading', { level: 1, name: 'Today' });
+  expect(heading()).toHaveClass('sr-only');
+  expect(screen.getByText(/0 of 1 stops complete/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh route' }));
+  expect(onRetry).toHaveBeenCalledOnce();
+
+  rerender(<AdminMobileTitleContext.Provider value="Schedule">{today}</AdminMobileTitleContext.Provider>);
+  expect(heading()).not.toHaveClass('sr-only');
+  rerender(today);
+  expect(heading()).not.toHaveClass('sr-only');
 });

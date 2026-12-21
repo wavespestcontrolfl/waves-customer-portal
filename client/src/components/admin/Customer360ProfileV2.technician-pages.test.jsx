@@ -4,16 +4,12 @@
 // the SMS log (texts only), and no block that states a stripped field as a fact. Admins keep every one of them.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2 from './Customer360ProfileV2';
 import { CustomerSmsProvider } from './customer360/CustomerSmsPanel';
 
-vi.mock('./StickyActionBar', async (importOriginal) => ({
-  ...await importOriginal(),
-  CustomerActionBar: () => null,
-}));
 vi.mock('./AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('./CustomerRequestsPanel', () => ({ default: () => null }));
 vi.mock('./CallBridgeLink', () => ({
@@ -91,109 +87,97 @@ function mount(role, props) {
 
 const urls = () => fetch.mock.calls.map(([url]) => String(url));
 
-describe('overlay tabs', () => {
-  it('gives a technician no Billing or Contracts tab', async () => {
+describe('popup tabs', () => {
+  const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent);
+
+  it('gives a technician no Billing or Documents tab, and an admin both', async () => {
     mount('technician');
-    await screen.findAllByText(/Avery/);
-    expect(screen.getByRole('tab', { name: 'Services' })).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Billing' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Contracts' })).not.toBeInTheDocument();
-  });
-
-  it('keeps Billing and Contracts for an admin', async () => {
+    await screen.findByRole('heading', { name: /Avery/ });
+    expect(tabs()).toEqual(['Summary', 'Activity', 'Property', 'Contacts']);
+    cleanup();
     mount('admin');
-    await screen.findAllByText(/Avery/);
-    expect(screen.getByRole('tab', { name: 'Billing' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Contracts' })).toBeInTheDocument();
+    await screen.findByRole('heading', { name: /Avery/ });
+    expect(tabs()).toEqual(['Summary', 'Activity', 'Billing', 'Property', 'Contacts', 'Documents']);
   });
 
-  it('opens a technician on Overview when it asks for Billing', async () => {
-    mount('technician', { initialTab: 'billing' });
-    await screen.findAllByText(/Avery/);
-    expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeInTheDocument();
+  it.each(['billing', 'contracts', 'compliance'])('opens a technician on Summary when a link asks for %s', async (initialTab) => {
+    mount('technician', { initialTab });
+    await screen.findByRole('heading', { name: /Avery/ });
+    expect(screen.getByRole('tab', { name: 'Summary', selected: true })).toBeInTheDocument();
+  });
+
+  it('opens the service records on Activity when Schedule asks for services', async () => {
+    mount('admin', { initialTab: 'services' });
+    await screen.findByRole('heading', { name: /Avery/ });
+    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeInTheDocument();
+    expect(document.querySelector('.c360-service-records')).toHaveAttribute('open');
   });
 });
 
-describe('overlay header links', () => {
-  it('gives a technician no Book or Invoice link, and Text opens the in-place SMS panel scoped by customerId without marking read', async () => {
+describe('popup actions', () => {
+  it('gives a technician only Message, and reads the thread from the SMS log without marking it read', async () => {
     mount('technician');
-    await screen.findAllByText(/Avery/);
-    expect(screen.queryByRole('link', { name: 'Book Appt' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Invoice' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Text' })[0]);
-    expect(await screen.findByText('Please use the side door')).toBeInTheDocument();
+    await screen.findByRole('heading', { name: /Avery/ });
+    expect(screen.queryByRole('link', { name: 'Book appointment' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Invoices' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
+    expect(await within(await screen.findByRole('dialog', { name: /^Conversation with/ })).findByText('Please use the side door')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Filter communication history' })).not.toBeInTheDocument();
     expect(urls().some((url) => url.includes('/admin/communications/log?customerId=customer-a'))).toBe(true);
     expect(urls().some((url) => url.includes('phone='))).toBe(false);
+    expect(urls().some((url) => url.includes('/customer-a/comms'))).toBe(false);
     expect(urls().some((url) => url.includes('/admin/communications/messages/read'))).toBe(false);
   });
 
-  it('keeps Book and Invoice for an admin and opens the in-place SMS panel via /comms', async () => {
+  it('keeps booking and invoices for an admin, whose thread comes from the customer route with a channel filter', async () => {
     mount('admin');
-    await screen.findAllByText(/Avery/);
-    expect(screen.getByRole('link', { name: 'Book Appt' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Invoice' })).toBeInTheDocument();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Text' })[0]);
-    expect(await screen.findByRole('dialog', { name: 'Messages with Avery Customer' })).toBeInTheDocument();
-    await waitFor(() => expect(urls().some((url) => url.includes('/admin/customers/customer-a/comms'))).toBe(true));
-  });
-});
-
-describe('overview facts', () => {
-  it('shows a technician no gate code alert and no stripped-field claim', async () => {
-    mount('technician');
-    await screen.findAllByText(/Avery/);
-    expect(screen.getByText(/Pet: Small dog/)).toBeInTheDocument();
-    expect(screen.queryByText(/Property gate/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Neighborhood gate/)).not.toBeInTheDocument();
-    expect(screen.queryByText('No card on file')).not.toBeInTheDocument();
-    expect(screen.queryByText('No transactions yet')).not.toBeInTheDocument();
-    expect(screen.queryByText('Already left a Google review')).not.toBeInTheDocument();
-    expect(screen.getAllByText(/Not shown to technicians/).length).toBeGreaterThan(0);
-  });
-
-  it('keeps the gate alerts and the billing blocks for an admin', async () => {
-    mount('admin');
-    await screen.findAllByText(/Avery/);
-    expect(await screen.findByText(/Property gate: 0000/)).toBeInTheDocument();
-    expect(screen.getByText('No card on file')).toBeInTheDocument();
-    expect(screen.getByText('No transactions yet')).toBeInTheDocument();
-    expect(screen.getByText('Already left a Google review')).toBeInTheDocument();
-  });
-});
-
-describe('conversation', () => {
-  it('reads a technician\'s thread from the SMS log and offers no Calls filter', async () => {
-    mount('technician', { initialTab: 'comms' });
-    expect(await screen.findByText('Please use the side door')).toBeInTheDocument();
-    expect(urls().some((url) => url.includes('/admin/communications/log?customerId=customer-a'))).toBe(true);
-    expect(urls().some((url) => url.includes('/customer-a/comms'))).toBe(false);
-    expect(screen.queryByRole('combobox', { name: 'Filter communication history' })).not.toBeInTheDocument();
-  });
-
-  it('keeps the admin thread on the customer comms route, with the channel filter', async () => {
-    mount('admin', { initialTab: 'comms' });
+    await screen.findByRole('heading', { name: /Avery/ });
+    expect(screen.getByRole('link', { name: 'Book appointment' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Invoices' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
     expect(await screen.findByRole('combobox', { name: 'Filter communication history' })).toBeInTheDocument();
     await waitFor(() => expect(urls().some((url) => url.includes('/customer-a/comms'))).toBe(true));
     expect(urls().some((url) => url.includes('/admin/communications/log'))).toBe(false);
   });
 });
 
+describe('summary facts', () => {
+  it('shows a technician the pet warning and no gate code, balance or review switch', async () => {
+    mount('technician');
+    await screen.findByRole('heading', { name: /Avery/ });
+    expect(screen.getByText(/Pet: Small dog/)).toBeInTheDocument();
+    expect(screen.queryByText(/Property gate/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Neighborhood gate/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Balance')).not.toBeInTheDocument();
+    expect(screen.queryByText('Already left a Google review')).not.toBeInTheDocument();
+  });
+
+  it('keeps the gate code, the balance and the review switch for an admin', async () => {
+    mount('admin');
+    await screen.findByRole('heading', { name: /Avery/ });
+    expect(await screen.findByText(/Property gate: 0000/)).toBeInTheDocument();
+    expect(screen.getByText('Balance')).toBeInTheDocument();
+    expect(screen.getByText('Already left a Google review')).toBeInTheDocument();
+  });
+});
+
 describe('embedded workspace', () => {
-  async function openDetails() {
+  async function openTab(name) {
     await screen.findAllByText(/Avery/);
-    fireEvent.click(await screen.findByRole('tab', { name: 'Details' }));
+    fireEvent.click(await screen.findByRole('tab', { name }));
   }
 
   it('renders no Contracts section for a technician', async () => {
     mount('technician', { embedded: true });
-    await openDetails();
+    await openTab('Property');
     await screen.findByText(/Access & Preferences/);
+    expect(screen.queryByRole('tab', { name: 'Documents' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Contract history/)).not.toBeInTheDocument();
   });
 
   it('renders the Contracts section for an admin', async () => {
     mount('admin', { embedded: true });
-    await openDetails();
+    await openTab('Documents');
     expect(await screen.findByText(/Contract history/)).toBeInTheDocument();
   });
 
@@ -202,4 +186,16 @@ describe('embedded workspace', () => {
     await screen.findAllByText(/Avery/);
     expect(await screen.findByText(/show on the visit card on the day of service/)).toBeInTheDocument();
   });
+});
+
+it('shows no empty stage badge to a technician, whose record carries no stage', async () => {
+  const detail = customerDetail();
+  delete detail.customer.pipelineStage;
+  fetch.mockImplementation((url) => response(String(url).split('?')[0].endsWith('/customer-a')
+    ? detail : { comms: [], commitments: [], timeline: [], enabled: true, has_more: false }));
+  mount('technician', { embedded: true });
+  await screen.findByRole('button', { name: 'Message' });
+  const facts = [...document.querySelector('.c360-workspace-meta').children].map((fact) => fact.textContent);
+  expect(facts.length).toBeGreaterThan(0);
+  expect(facts).not.toContain('');
 });

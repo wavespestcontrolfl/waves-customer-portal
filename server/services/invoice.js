@@ -2,6 +2,17 @@ const crypto = require("crypto");
 const { isDeepStrictEqual } = require("node:util");
 const db = require("../models/db");
 const { applyListSearch } = require("./list-search-sql");
+
+// The list is searched word by word, so a typed "Dec 19" becomes "12/19": its 19 alone would match phones and invoice numbers.
+// The day is matched whole, between "=" signs, or "Jan 2" would also find 11/20 and 10/1/2026.
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH_DAY_RE =
+  /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? (\d{1,2})\b/gi;
+const DAY_RE = /(?<![\d/])(\d{1,2})\/(\d{1,2})(\/\d{4}|\/\d{2})?(?![\d/])/g;
+const datesAsNumbers = (term) =>
+  term
+    .replace(MONTH_DAY_RE, (typed, month, day) => `${MONTHS.indexOf(month.slice(0, 3).toLowerCase()) + 1}/${day}`)
+    .replace(DAY_RE, (typed, month, day, year = "") => `=${Number(month)}/${Number(day)}${year}=`);
 const logger = require("./logger");
 const TaxCalculator = require("./tax-calculator");
 const { REPLAY_HOLD_CODES, isReplayHold, billingLegDeliveryState, billingLegContactTime, previouslySettledBillingLegs } = require("./messaging/billing-channel-routing");
@@ -3424,6 +3435,7 @@ async function calculateUpdateFinancials({
 const {
   INVOICE_UPDATE_ALLOWED_FIELDS,
   INVOICE_UNCOLLECTIBLE_STATUSES,
+  OWN_COLLECTIBLE_INVOICE_STATUSES,
   assertInvoiceVoidable,
   invoiceAmountDue,
   formatCardLine,
@@ -9681,7 +9693,7 @@ const InvoiceService = {
           // An office send: the payer text that follows an accepted payer email (payer-invoice-sms.js) may go outside the send window.
           ...(operatorInitiated ? { operatorInitiated: true } : {}),
         });
-        if (r?.ok) email.ok = true;
+        if (r?.ok) Object.assign(email, { ok: true, payerText: r.payerText });
         if (r?.deduped) email.deduped = true;
         if (r?.sentAt) email.sentAt = r.sentAt;
         if (r?.error) email.error = r.error;
@@ -11212,6 +11224,7 @@ const InvoiceService = {
       // guess at the error text — isStaleClaimReviewHold is the one source
       // of truth for both.
       review_hold: isStaleClaimReviewHold(invoice),
+      chemical_review_hold: require('./invoice-helpers').invoiceHeldForChemicalReview(invoice),
     };
   },
 
@@ -11271,7 +11284,10 @@ const InvoiceService = {
       if (customerId) q.where("invoices.customer_id", customerId);
 
       if (normalizedStatus === "overdue") {
-        q.whereNotIn("invoices.status", INVOICE_UNCOLLECTIBLE_STATUSES).andWhere(function () {
+        // Only a delivered invoice can be overdue: nobody has been asked to
+        // pay a draft, scheduled or mid-send one yet (open-balance.js,
+        // owner ruling 2026-08-08).
+        q.whereIn("invoices.status", OWN_COLLECTIBLE_INVOICE_STATUSES).andWhere(function () {
           this.where("invoices.status", "overdue").orWhere(
             "invoices.due_date",
             "<",
@@ -11314,14 +11330,13 @@ const InvoiceService = {
 
       const term = String(search || "").trim();
       if (term) {
-        applyListSearch(q, term, {
-          nameExprs: [
-            "customers.first_name",
-            "customers.last_name",
-            "customers.company_name",
-          ],
+        applyListSearch(q, datesAsNumbers(term), {
+          nameExprs: ["customers.first_name", "customers.last_name", "customers.company_name"],
           textExprs: [
-            "invoices.invoice_number",
+            // The number, amount and date a row shows, in the ways people type them.
+            "'#' || invoices.invoice_number",
+            "to_char(invoices.total, 'FM$999,999,990.00 ') || to_char(invoices.total, 'FM$999999990.00')",
+            `to_char(${dateColumn}, '=FMMM/FMDD=FMMM/FMDD/YYYY=FMMM/FMDD/YY= YYYY-MM-DD')`,
             "invoices.title",
             "customers.first_name",
             "customers.last_name",
@@ -11427,7 +11442,7 @@ const InvoiceService = {
     // from the SAME predicate (isStaleClaimReviewHold) — one source of
     // truth for the list AND detail rows the Send modal reads.
     return {
-      invoices: invoices.map((invoice) => ({ ...invoice, review_hold: isStaleClaimReviewHold(invoice) })),
+      invoices: invoices.map((invoice) => ({ ...invoice, review_hold: isStaleClaimReviewHold(invoice), chemical_review_hold: require('./invoice-helpers').invoiceHeldForChemicalReview(invoice) })),
       total: parseInt(count, 10),
     };
   },
@@ -14375,16 +14390,17 @@ const InvoiceService = {
     const notAwaitingFirstVisit = (await annualPrepayInvoiceTableExists())
       ? ` AND invoices.id NOT IN (${require("./paf-prepay-release").AWAITING_FIRST_VISIT_INVOICE_IDS_SQL})`
       : "";
+    // Owed = delivered and unpaid, the same statuses the list's overdue filter,
+    // the dashboard and Billing Recovery use. An unsent draft is not owed yet.
+    const delivered = `status IN (${OWN_COLLECTIBLE_INVOICE_STATUSES.map(() => "?").join(", ")})`;
     const [totals] = await db("invoices")
       .select(
         db.raw("COUNT(*) as total"),
         db.raw("COUNT(*) FILTER (WHERE status = 'paid') as paid"),
+        db.raw(`COUNT(*) FILTER (WHERE ${delivered}) as outstanding`, [...OWN_COLLECTIBLE_INVOICE_STATUSES]),
         db.raw(
-          "COUNT(*) FILTER (WHERE status NOT IN ('paid', 'prepaid', 'processing', 'void', 'refunded', 'canceled', 'cancelled')) as outstanding",
-        ),
-        db.raw(
-          `COUNT(*) FILTER (WHERE status NOT IN ('paid', 'prepaid', 'processing', 'void', 'refunded', 'canceled', 'cancelled') AND (status = 'overdue' OR due_date < ?)${notAwaitingFirstVisit}) as overdue`,
-          [today],
+          `COUNT(*) FILTER (WHERE ${delivered} AND (status = 'overdue' OR due_date < ?)${notAwaitingFirstVisit}) as overdue`,
+          [...OWN_COLLECTIBLE_INVOICE_STATUSES, today],
         ),
         db.raw(
           // Cash collected, not invoiced value: a partial-credit paid invoice keeps
@@ -14393,7 +14409,8 @@ const InvoiceService = {
           "COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0), 0)) FILTER (WHERE status = 'paid'), 0) as total_collected",
         ),
         db.raw(
-          "COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) FILTER (WHERE status NOT IN ('paid', 'prepaid', 'processing', 'void', 'refunded', 'canceled', 'cancelled')), 0) as total_outstanding",
+          `COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)) FILTER (WHERE ${delivered}), 0) as total_outstanding`,
+          [...OWN_COLLECTIBLE_INVOICE_STATUSES],
         ),
       )
       .whereNull("archived_at");

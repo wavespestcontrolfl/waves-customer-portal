@@ -2,6 +2,7 @@ import {
   useCustomerSms,
   openEstimateMessages,
 } from "../../components/admin/customer360/CustomerSmsPanel";
+import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 // client/src/pages/admin/EstimatesPageV2.jsx
 // Monochrome V2 of EstimatePage. Strict 1:1 on data, endpoints, behavior:
 //   - GET   /admin/estimates
@@ -28,6 +29,7 @@ import React, {
 import { lazyPanel } from "../../components/LazyPanel";
 import { Link, useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
+import SectionChips from "../../components/admin/SectionChips";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
 import {
@@ -39,15 +41,15 @@ import {
   detectCompetitor,
   isBookedOtherWayEstimate,
 } from "./EstimatePage";
-import { LeadsSection } from "./LeadsTabs";
+import { LEADS_PARTS, LeadsSection, leadsPartFromParams } from "./LeadsTabs";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
 import {
   EstimateSendProvider,
   useEstimateSend,
 } from "../../components/admin/EstimateSendDialog";
 import CustomerEstimatesPanel from "./CustomerEstimatesPanel";
-import AcceptedUnscheduledBanner from "../../components/admin/AcceptedUnscheduledBanner";
 import ServiceOutlineComposerModal from "../../components/admin/ServiceOutlineComposerModal";
 import WinLossSlicesCard from "./WinLossSlicesCard";
 import SourcePerformanceCard from "./SourcePerformanceCard";
@@ -83,7 +85,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
-  Input,
+  SearchInput,
   Select,
   TablePagination,
   TableToolbar,
@@ -122,7 +124,6 @@ const CreateAppointmentModal = lazyPanel(
   { dialog: "New appointment" },
 );
 import EstimateSoldByRow from "../../components/admin/EstimateSoldByRow";
-import EstimateSecondLookPanel from "../../components/admin/EstimateSecondLookPanel";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -159,8 +160,14 @@ function mergeEstimateRows(...lists) {
   }
   return Array.from(byId.values());
 }
+function isPipelineVisibleQuote(e) {
+  if (!e) return false;
+  if (e.status !== "expired") return true;
+  return Boolean(e.sentAt || e.viewedAt);
+}
+
 function estimatePipelineFetchPaths(filter, selectedQuote) {
-  if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&limit=1&pricingRisk=1`];
+  if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&archived=all&limit=1&pricingRisk=1`];
   // limit=all → server-side ESTIMATE_LIST_LIMIT cap. PipelineAnalytics
   // computes all-time KPIs from this list, so a numeric page-size here would
   // silently truncate the funnel once the table outgrows it.
@@ -171,15 +178,22 @@ function estimatePipelineFetchPaths(filter, selectedQuote) {
   return [
     `/admin/estimates?sentOnly=1&${base}`,
     `/admin/estimates?status=draft&${base}`,
+    `/admin/estimates?status=viewed&${base}`,
+    `/admin/estimates?status=expired&${base}`,
   ];
 }
 async function fetchEstimatePipelineRows(filter, selectedQuote) {
   const responses = await Promise.all(
     estimatePipelineFetchPaths(filter, selectedQuote).map((path) => adminFetch(path)),
   );
-  const rows = mergeEstimateRows(...responses.map((d) => d.estimates || []));
+  const merged = mergeEstimateRows(...responses.map((d) => d.estimates || []));
+  const rows = selectedQuote
+    ? merged.filter((e) => String(e.id) === selectedQuote)
+    : filter === "archived"
+      ? merged
+      : merged.filter(isPipelineVisibleQuote);
   return {
-    rows: selectedQuote ? rows.filter((e) => String(e.id) === selectedQuote) : rows,
+    rows,
     // Any capped page means the pipeline list (and its KPIs) is incomplete.
     truncated: responses.some((d) => d?.truncated),
   };
@@ -275,25 +289,20 @@ const V3_CHIPS = [
     label: "Archived",
   },
 ];
-// The call-list & scheduling filters, added to whichever chip set is showing (V3_CHIPS
+// The call-list filters, added to whichever chip set is showing (V3_CHIPS
 // when estimates_v2_status_pills is on, PIPELINE_AND_RISK_FILTERS otherwise).
 const CALL_LIST_CHIPS = [
   { key: "call_today", label: "Call today" },
   { key: "awaiting_approval", label: "Awaiting approval" },
-  { key: "needs_scheduling", label: "Needs visit" },
   { key: "pick_reason", label: "Pick reason" },
 ];
 const CALL_LIST_MATCHERS = {
   call_today: (e) => isCallTodayEstimate(e),
   awaiting_approval: (e) => isAwaitingApprovalEstimate(e),
-  needs_scheduling: (e) => !e.archivedAt && e.status === "accepted" && e.needsScheduling === true,
   pick_reason: (e) => isPickReasonEstimate(e),
 };
 function readLinkedEstimateFilter(searchParams) {
   if (searchParams.get("view") === "call_today") return "call_today";
-  if (searchParams.get("view") === "needs_scheduling" || searchParams.get("filter") === "needs_scheduling") {
-    return "needs_scheduling";
-  }
   if (searchParams.get("filter") === "awaiting_approval") return "awaiting_approval";
   if (searchParams.get("filter") === "drafts") return "drafts";
   return null;
@@ -306,8 +315,7 @@ function AwaitingApprovalFilterButton({ estimates, filter, setFilter, setPage })
       <Button
         type="button"
         size="sm"
-        variant={active ? "primary" : "secondary"}
-        aria-pressed={active}
+        variant="secondary" aria-pressed={active}
         onClick={() => {
           setFilter(active ? "all" : "awaiting_approval");
           setPage?.(1);
@@ -561,7 +569,7 @@ export function CallOutcomeButtons({ estimate, onPick, saving = false, className
     <div
       role="group"
       aria-label={`Call outcome for ${estimate.customerName || "customer"}`}
-      className={cn("flex flex-wrap items-center gap-1.5", className)}
+      className={cn("flex md:flex-wrap items-center gap-1.5 u-mobile-slider", className)}
     >
       {CALL_OUTCOMES.map((o) => (
         <Button
@@ -1255,28 +1263,6 @@ function fmtDateTime(value) {
   }
 }
 
-// Stat card — label, big value, sub. Single alert accent reserved for
-// Follow-Up Overdue when >0. Conversion% no longer color-codes; the
-// number alone tells the story. Centered both axes per spec.
-function StatCard({ label, value, sub, alert }) {
-  return (
-    <Card className="flex-1 min-w-[140px] p-4 min-h-[104px] flex flex-col items-center justify-center text-center">
-      {" "}
-      <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-1">
-        {label}
-      </div>{" "}
-      <div
-        className={cn(
-          "text-22 font-medium u-nums",
-          alert ? "text-alert-fg" : "text-zinc-900",
-        )}
-      >
-        {value}
-      </div>
-      {sub && <div className="text-ui-body text-ink-tertiary mt-1">{sub}</div>}
-    </Card>
-  );
-}
 const WORK_QUEUE_GROUPS = [
   {
     label: "Work Queue",
@@ -1307,7 +1293,7 @@ function WorkQueueRail({ value, onChange, counts }) {
       {" "}
       <Button
         type="button"
-        variant={value === "all" ? "primary" : "ghost"}
+        variant="secondary" aria-pressed={value === "all"}
         onClick={() => onChange("all")}
         className="w-full justify-between gap-2 text-left"
       >
@@ -1332,7 +1318,7 @@ function WorkQueueRail({ value, onChange, counts }) {
                 <Button
                   key={key}
                   type="button"
-                  variant={active ? "primary" : "ghost"}
+                  variant="secondary" aria-pressed={active}
                   onClick={() => onChange(key)}
                   className="w-full justify-between gap-2 text-left"
                 >
@@ -1350,51 +1336,35 @@ function WorkQueueRail({ value, onChange, counts }) {
     </Card>
   );
 }
+// The page's one tab row. Follow-Up, Sources and Analytics are parts of Leads (`leadsTab` in the address).
+const PIPELINE_SECTIONS = [
+  { key: "leads", label: "Leads" },
+  { key: "followup", label: "Follow-Up" },
+  { key: "estimates", label: "Estimates" },
+  { key: "sources", label: "Sources" },
+  { key: "analytics", label: "Analytics" },
+];
 function PipelineCommandHeader({
   activeTab,
+  leadsPart,
   onTabChange,
   onNewLead,
-  showSecondLook,
-  onToggleSecondLook,
 }) {
   if (activeTab === "new") return null;
-  const sections = TABS.filter((item) => item.key !== "new");
+  const onLeads = activeTab === "leads";
   const actions = [
-    activeTab === "estimates"
-      ? {
-          key: "second-look",
-          label: showSecondLook ? "Back to estimates" : "Second-Look",
-          icon: RotateCw,
-          onClick: onToggleSecondLook,
-          variant: showSecondLook ? "primary" : "secondary",
-        }
-      : null,
-    {
-      key: "create-estimate",
-      label: "Create estimate",
-      icon: FilePlus2,
-      onClick: () => onTabChange("new"),
-      variant: activeTab === "leads" ? "secondary" : "primary",
-    },
-    activeTab === "leads"
-      ? {
-          key: "new-lead",
-          label: "New lead",
-          icon: Plus,
-          onClick: onNewLead,
-        }
-      : null,
+    onLeads && { key: "new-lead", label: "New lead", icon: Plus, onClick: onNewLead },
+    { key: "create-estimate", label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new") },
   ].filter(Boolean);
   return (
     <AdminCommandHeader
       variant="workspace"
-      title="Pipeline"
+      title="Quotes"
       icon={Users}
-      sections={sections}
-      activeKey={activeTab}
+      sections={PIPELINE_SECTIONS}
+      activeKey={(onLeads && leadsPart) || activeTab}
       onSectionChange={onTabChange}
-      ariaLabel="Pipeline section"
-      navGridClassName="grid-cols-2"
+      ariaLabel="Quotes section"
       actions={actions}
     />
   );
@@ -1503,19 +1473,19 @@ function EstimatePricingAuditModal({
         {audit && (
           <div className="space-y-4">
             {" "}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <CompactStatSummary columns={4}>
               {" "}
-              <StatCard
+              <CompactStatItem
                 label="Annual + 1x Revenue"
                 value={fmtMoney(audit.totals.revenue)}
                 sub="stored estimate"
               />{" "}
-              <StatCard
+              <CompactStatItem
                 label="Inventory COGS"
                 value={fmtMoney(audit.totals.estimatedCost)}
                 sub="current products"
               />{" "}
-              <StatCard
+              <CompactStatItem
                 label="Gross Profit"
                 value={fmtMoney(audit.totals.grossProfit)}
                 sub={fmtPct(audit.totals.margin)}
@@ -1523,12 +1493,12 @@ function EstimatePricingAuditModal({
                   audit.totals.margin != null && audit.totals.margin < 0.35
                 }
               />{" "}
-              <StatCard
+              <CompactStatItem
                 label="WaveGuard"
                 value={audit.estimate.waveguardTier || "—"}
                 sub={audit.estimate.pricingVersion || "saved result"}
               />{" "}
-            </div>
+            </CompactStatSummary>
             {audit.snapshot && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                 {" "}
@@ -1618,7 +1588,7 @@ function EstimatePricingAuditModal({
                   ? ` (${visibleLines.length} of ${audit.lines.length})`
                   : ""}
               </div>{" "}
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex md:flex-wrap gap-1.5 u-mobile-slider">
                 {[
                   {
                     key: "all",
@@ -1636,7 +1606,7 @@ function EstimatePricingAuditModal({
                   <Button
                     key={item.key}
                     type="button"
-                    variant={focus === item.key ? "primary" : "secondary"}
+                    variant="secondary" aria-pressed={focus === item.key}
                     size="sm"
                     onClick={() => setFocus(item.key)}
                   >
@@ -2126,8 +2096,9 @@ export function EngineReviewModal({ estimate, onClose }) {
 // one-shotted by the page) so clicking the same notification again re-arms the
 // cue. `rows` is the rendered list — passed only so the effect re-checks as the
 // list loads. Returns the id to highlight while active.
-function useEstimateDeepLinkHighlight({ targetId, token, rows }) {
+function useEstimateDeepLinkHighlight({ targetId, token, rows, allRows, loading, filter, setFilter }) {
   const [activeId, setActiveId] = useState(null);
+  useArchivedDeepLinkReveal({ targetId, token, loading, rows: allRows, filter, setFilter });
   // The nav token we've already highlighted — guards against re-scrolling on
   // every later render, while a new token (repeat click) re-arms.
   const doneTokenRef = useRef(null);
@@ -2153,7 +2124,29 @@ function useEstimateDeepLinkHighlight({ targetId, token, rows }) {
   return activeId;
 }
 
+function useArchivedDeepLinkReveal({ targetId, token, loading, rows, filter, setFilter }) {
+  const probedTokenRef = useRef(null);
+  useEffect(() => {
+    if (!targetId || loading || filter === "archived" || probedTokenRef.current === token) return;
+    if ((rows || []).some((e) => String(e?.id) === String(targetId))) {
+      probedTokenRef.current = token;
+      return;
+    }
+    probedTokenRef.current = token;
+    let active = true;
+    fetchEstimatePipelineRows("all", String(targetId))
+      .then((res) => {
+        if (active && res?.rows?.[0]?.archivedAt) setFilter("archived");
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [targetId, token, loading, rows, filter, setFilter]);
+}
+
 const ESTIMATE_TABLE_PAGE_SIZES = [25, 50, 100, 500];
+
+// The words the pipeline funnel uses for a closed estimate.
+const ESTIMATE_STATUS_SEARCH_WORDS = { accepted: "won", declined: "lost" };
 
 function estimateMatchesTableSearch(estimate, query) {
   const cleaned = cleanSearchInput(query);
@@ -2163,6 +2156,9 @@ function estimateMatchesTableSearch(estimate, query) {
     estimate.address,
     estimate.customerEmail,
     shortEstimateRef(estimate.id),
+    // Status words, so a typed "sent" or "won" finds what a filter used to.
+    STATUS_CONFIG[estimate.status]?.label,
+    ESTIMATE_STATUS_SEARCH_WORDS[estimate.status],
   ];
   if (tokenizeSearch(cleaned).length) {
     return matchesRecordQuery(fields, cleaned, { phones: [estimate.customerPhone] });
@@ -2698,9 +2694,7 @@ function EstimatePipelineViewV2({
     setPage: paging.setPage,
   });
   const highlightId = useEstimateDeepLinkHighlight({
-    targetId: deepLinkEstimateId,
-    token: deepLinkToken,
-    rows: paging.displayedRows,
+    targetId: deepLinkEstimateId, token: deepLinkToken, rows: paging.displayedRows, allRows: estimates, loading, filter, setFilter,
   });
   if (loading) {
     return (
@@ -2875,21 +2869,11 @@ function EstimatePipelineViewV2({
           />
           <div hidden={tableControlsEnabled} className="mb-3 relative">
             {" "}
-            <Input
-              type="search"
+            <SearchInput
               value={search}
               onChange={(ev) => setSearch(ev.target.value)}
-              placeholder="Search by customer name, address, phone, email, or #ref"
               aria-label="Search estimates"
-              className="w-full pl-10 pr-10"
             />{" "}
-            <span
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none"
-              aria-hidden
-            >
-              {" "}
-              <SlidersHorizontal size={16} strokeWidth={1.75} />{" "}
-            </span>
             {search && (
               <Button
                 type="button"
@@ -2906,7 +2890,6 @@ function EstimatePipelineViewV2({
           <ViewErrorNote message={callOutcomesUnreadNote(estimates, filter)} className="mb-2" />
           {/* Estimates list */}
           <AwaitingApprovalFilterButton estimates={estimates} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
-          <AcceptedUnscheduledBanner estimates={estimates} filter={filter} onSelectFilter={setFilter} />
           <DraftsTriageBanner filter={filter} rows={filtered} />
           {filtered.length === 0 ? (
             <div className="p-10 text-center text-ui-body text-ink-secondary">
@@ -3711,17 +3694,14 @@ const TABS = [
   {
     key: "leads",
     label: "Leads",
-    Icon: Users,
   },
   {
     key: "estimates",
     label: "Estimates",
-    Icon: ClipboardList,
   },
   {
     key: "new",
     label: "Create",
-    Icon: FilePlus2,
   },
 ];
 const PREFILL_PARAM_KEYS = [
@@ -4986,9 +4966,7 @@ function EstimatesMobileListView({
     setPage: paging.setPage,
   });
   const highlightId = useEstimateDeepLinkHighlight({
-    targetId: deepLinkEstimateId,
-    token: deepLinkToken,
-    rows: paging.displayedRows,
+    targetId: deepLinkEstimateId, token: deepLinkToken, rows: paging.displayedRows, allRows: estimates, loading, filter, setFilter,
   });
   return (
     // Mirrors CustomersPageV2: page padding comes from AdminLayout, no
@@ -5050,24 +5028,20 @@ function EstimatesMobileListView({
       </EstimateTableControls>
       <div hidden={tableControlsEnabled} className="mb-3">
         {" "}
-        <Input
-          type="search"
-          inputMode="search"
+        <SearchInput
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by customer name or reference"
           aria-label="Search estimates"
-          className="block w-full text-14 h-12"
         />{" "}
-        <div className="mt-3 flex items-center gap-2 flex-wrap">
+        <SectionChips
+          label="Estimate list"
+          className="mt-3"
+          value={filter}
+          options={filterOptions.map((option) => ({ value: option.key, label: option.label }))}
+          onChange={setFilter}
+        />
+        <div className="mt-3 flex items-center gap-2 md:flex-wrap u-mobile-slider">
           {" "}
-          <MobileChipSheet
-            label="Filter"
-            value={filter}
-            onChange={setFilter}
-            options={filterOptions}
-            title="Filter estimates"
-          />{" "}
           <MobileChipSheet
             label="Date"
             value={dateFilter}
@@ -5124,7 +5098,6 @@ function EstimatesMobileListView({
         message={callOutcomesUnreadNote(estimates, filter)}
         className="mb-3"
       />
-      <AcceptedUnscheduledBanner estimates={estimates} filter={filter} onSelectFilter={setFilter} />
       <DraftsTriageBanner filter={filter} rows={flat} />
       </div>
       {/* List */}
@@ -5292,6 +5265,15 @@ function useActionLocks() {
   return useMemo(() => ({ enter, leave, isBusy }), [enter, leave, isBusy]);
 }
 
+function useReturnPipelineTab(activeTab, initialTab, editEstimateId) {
+  const ref = useRef(editEstimateId ? "estimates" : (initialTab === "estimates" ? "estimates" : "leads"));
+  useEffect(() => {
+    if (activeTab === "leads" || activeTab === "estimates") ref.current = activeTab;
+    else if (editEstimateId) ref.current = "estimates";
+  }, [activeTab, editEstimateId]);
+  return ref;
+}
+
 function EstimatesWorkspace() {
   const isMobile = useIsMobile(768);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -5361,12 +5343,8 @@ function EstimatesWorkspace() {
   // very first effects pass — the builder then opens blank. The URL-watcher
   // effect resolves incoming prefill to the "new" tab anyway; starting there
   // keeps the initial state consistent with it.
-  const [activeTab, setActiveTab] = useState(
-    hasPrefill ? "new" : initialTab || "leads",
-  );
-  const [showSecondLook, setShowSecondLook] = useState(
-    () => searchParams.get("secondLook") === "1",
-  );
+  const [activeTab, setActiveTab] = useState(hasPrefill ? "new" : initialTab || "leads");
+  const returnTabRef = useReturnPipelineTab(activeTab, initialTab, incoming.editEstimateId);
 
   // Usage beacon for the tab that actually RENDERS. The URL only SEEDS
   // this state (prefill/estimateId deep links resolve to a tab and the
@@ -5394,31 +5372,25 @@ function EstimatesWorkspace() {
 
   // A same-route action can supply new builder details without remounting the workspace.
   useEffect(() => {
-    const secondLookParam = searchParams.get("secondLook") === "1";
     const justStrippedEstimateId = strippedEstimateIdRef.current;
     strippedEstimateIdRef.current = false;
-    if (!hasIncoming && !initialTab && !secondLookParam) {
+    if (!hasIncoming && !initialTab) {
       if (!justStrippedEstimateId) setActiveTab("leads");
       return;
     }
-    if (hasIncoming) setPrefill(incoming);
+    // "New estimate" without details means a blank one, also while a saved quote is open.
+    if (hasIncoming || initialTab === "new") setPrefill(incoming);
     setActiveTab(hasIncoming ? "new" : initialTab || "estimates");
     if (linkedFilterParam && !hasTabParam) {
       strippedEstimateIdRef.current = true;
     }
-    if (secondLookParam) {
-      setShowSecondLook(true);
-    }
     // Keep editor identity in the URL so refresh reopens the saved draft.
-    // Notification highlights and Second-Look jump remain one-shot; selectTab clears editor keys.
-    if (estimateId || secondLookParam) {
+    // Notification highlights remain one-shot; selectTab clears editor keys.
+    if (estimateId) {
       strippedEstimateIdRef.current = true;
       const next = new URLSearchParams(searchParams);
-      if (estimateId) {
-        setDeepLink((prev) => ({ id: estimateId, token: prev.token + 1 }));
-        next.delete("estimateId");
-      }
-      if (secondLookParam) next.delete("secondLook");
+      setDeepLink((prev) => ({ id: estimateId, token: prev.token + 1 }));
+      next.delete("estimateId");
       setSearchParams(next, {
         replace: true,
       });
@@ -5459,34 +5431,30 @@ function EstimatesWorkspace() {
       moveId: "",
     });
   }, [activeTab, hasPrefill]);
-  const selectTab = useCallback(
-    (key) => {
-      setNewLeadRequest(0);
-      setShowSecondLook(false);
-      setActiveTab(key);
-      const next = new URLSearchParams(searchParams);
-      PREFILL_PARAM_KEYS.forEach((k) => next.delete(k));
-      next.delete("secondLook");
-      if (key === "leads") next.delete("tab");
-      else next.set("tab", key);
-      setSearchParams(next, {
-        replace: false,
-      });
-    },
-    [searchParams, setSearchParams],
-  );
+  const selectTab = useCallback((key) => {
+    const leadsPart = LEADS_PARTS.includes(key) ? key : "";
+    const tab = leadsPart ? "leads" : key;
+    setNewLeadRequest(0);
+    setActiveTab(tab);
+    const next = new URLSearchParams(searchParams);
+    [...PREFILL_PARAM_KEYS, "leadsTab", "followup"].forEach((k) => next.delete(k));
+    // A bell link to Follow-Up also names its lead. The Leads tab then opens on the whole list, not on that one lead.
+    if (leadsPartFromParams(searchParams)) next.delete("lead");
+    if (key === "leads") next.delete("tab");
+    else next.set("tab", tab);
+    if (leadsPart) next.set("leadsTab", leadsPart);
+    setSearchParams(next, { replace: false });
+  }, [searchParams, setSearchParams]);
   return (
     <UiSurface
       density={activeTab === "new" ? "legacy" : "comfortable"}
       className="mx-auto max-w-[1400px] text-ui-body text-ink-primary"
     >
-      {" "}
+      <MobileActionScope>
       <PipelineCommandHeader
-        activeTab={activeTab}
+        activeTab={activeTab} leadsPart={leadsPartFromParams(searchParams)}
         onTabChange={selectTab}
         onNewLead={() => setNewLeadRequest((value) => value + 1)}
-        showSecondLook={showSecondLook}
-        onToggleSecondLook={() => setShowSecondLook((prev) => !prev)}
       />
       {/* Unmount immediately on prefill. Otherwise the queue consumes the builder's
           leadId as a legacy notification before the tab effect can run. */}
@@ -5494,9 +5462,7 @@ function EstimatesWorkspace() {
         <LeadsSection newLeadRequest={newLeadRequest} />
       )}
       {activeTab === "estimates" &&
-        (showSecondLook ? (
-          <EstimateSecondLookPanel onClose={() => setShowSecondLook(false)} />
-        ) : isMobile ? (
+        (isMobile ? (
           <EstimatesMobileListView
             deepLinkEstimateId={deepLink.id}
             deepLinkToken={deepLink.token}
@@ -5535,7 +5501,7 @@ function EstimatesWorkspace() {
             initialServiceInterest={prefill.serviceInterest}
             editEstimateId={prefill.editEstimateId}
             moveId={prefill.moveId}
-            onBack={() => selectTab("leads")}
+            onBack={() => selectTab(returnTabRef.current || "leads")}
             onStartNew={() => {
               setPrefill(readLeadPrefill(new URLSearchParams()));
               selectTab("new");
@@ -5552,7 +5518,7 @@ function EstimatesWorkspace() {
           />
         </Suspense>
       )}
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }
 export default function EstimatesPageV2() {

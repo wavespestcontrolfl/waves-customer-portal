@@ -1,19 +1,42 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Bell,
-  FileClock,
   Link2,
   Mail,
   MessageSquare,
   PenLine,
   RotateCcw,
+  X,
   XCircle,
 } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, ActionFeedback, Badge, Button, Card, CardBody, Field, Input, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../components/ui";
+import {
+  ActionFeedback,
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Field,
+  Input,
+  SearchInput,
+  Table,
+  TBody,
+  TD,
+  TH,
+  THead,
+  TR,
+  UiSurface,
+  cn,
+} from "../../components/ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
+import { thirdPartyRoleLabel } from "./contractSendFields";
 
 const STATUS_TABS = [
   { key: "open", label: "Open" },
@@ -65,14 +88,8 @@ function canAct(request) {
   return request?.contractType === "document_template" && !["signed", "cancelled", "voided"].includes(request.status);
 }
 
-// Waves Subterranean Termite Protection — annual agreement template key
-// (server/services/termite-program-agreement.js ANNUAL_TEMPLATE_KEY). Owner
-// ruling 2026-09-25 (A-14): a certified-operator countersignature is a
-// RECORD step after the customer signs — never a gate on activation/billing.
 const TERMITE_ANNUAL_TEMPLATE_KEY = "service_agreement.termite_annual_protection";
 
-// Executed = the customer signed (signedAt) and it is signed or was
-// cancelled afterwards — mirrors admin-contracts.js isExecutedAgreement.
 function isExecutedAgreement(request) {
   return !!request?.signedAt && ["signed", "cancelled"].includes(request?.status);
 }
@@ -84,16 +101,91 @@ function canCountersign(request) {
     && !request?.countersignedAt;
 }
 
+function recipientSubtitle(request, isThirdParty, isLegacyUnverified) {
+  if (isThirdParty) {
+    const summary = [request.recipientName, thirdPartyRoleLabel(request.recipientRole), request.recipientEmail].filter(Boolean).join(" · ");
+    return `Sent to: ${summary || "Third-party recipient"}`;
+  }
+  if (isLegacyUnverified) {
+    const sentTo = request.recipientEmail ? ` (${request.recipientEmail})` : "";
+    return `Quarantined alternate email${sentTo} — cancel and resend`;
+  }
+  return [request.customer?.phone, request.customer?.email].filter(Boolean).join(" · ");
+}
+
+function RequestRecipientCell({ request }) {
+  const isThirdParty = request?.recipientType === "third_party";
+  const isLegacyUnverified = request?.recipientType === "legacy_unverified";
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Link
+          to={`/admin/customers?customerId=${encodeURIComponent(request.customerId || "")}`}
+          className="break-words text-ui-body font-medium text-zinc-900 underline-offset-2 hover:underline"
+        >
+          {customerName(request)}
+        </Link>
+        {isThirdParty ? <Badge tone="neutral">Third party</Badge> : null}
+        {isLegacyUnverified ? <Badge tone="alert">Unverified recipient</Badge> : null}
+      </div>
+      <div className="break-words text-ui-body text-ink-secondary">
+        {recipientSubtitle(request, isThirdParty, isLegacyUnverified)}
+      </div>
+    </div>
+  );
+}
+
+function RequestRowActions({ request, acting, thirdPartyEnabled, onDelivery, onReissue, onCancel, onCountersign, onError }) {
+  const isThirdParty = request?.recipientType === "third_party";
+  const isLegacyUnverified = request?.recipientType === "legacy_unverified";
+  const isNonCustomer = isThirdParty || isLegacyUnverified;
+  const allowDelivery = !isNonCustomer || (isThirdParty && thirdPartyEnabled);
+  return (
+    <div className="u-mobile-slider flex md:flex-wrap gap-1.5">
+      {canAct(request) && (
+        <>
+          {allowDelivery && (
+            <Button size="sm" variant="primary" disabled={acting} onClick={() => onDelivery(request, "email")}>
+              <Mail size={13} className="mr-1" />
+              Email
+            </Button>
+          )}
+          {!isNonCustomer && (
+            <Button size="sm" variant="primary" disabled={acting} onClick={() => onDelivery(request, "sms")}>
+              <MessageSquare size={13} className="mr-1" />
+              SMS
+            </Button>
+          )}
+          {allowDelivery && (
+            <Button size="sm" variant="primary" disabled={acting} onClick={() => onDelivery(request, "email", "reminder")}>
+              <Bell size={13} className="mr-1" />
+              Remind
+            </Button>
+          )}
+          {allowDelivery && (
+            <Button size="sm" variant="primary" disabled={acting} onClick={() => onReissue(request)} title="Creates a replacement link and invalidates any earlier link">
+              <RotateCcw size={13} className="mr-1" />
+              New link
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" disabled={acting} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onCancel(request); }}>
+            <XCircle size={13} className="mr-1" />
+            Cancel
+          </Button>
+        </>
+      )}
+      <CountersignButton request={request} disabled={acting} onClick={onCountersign} />
+      <SignedPdfButton request={request} disabled={acting} onError={onError} />
+    </div>
+  );
+}
+
 function CountersignBadge({ request }) {
   if (request.countersignedAt) return <Badge tone="strong" className="ml-1">Countersigned</Badge>;
   if (canCountersign(request)) return <Badge tone="alert" className="ml-1">Needs countersignature</Badge>;
   return null;
 }
 
-// Staff download of any signed agreement's executed copy (the countersignature
-// stamp is included when there is one). The customer's signing link is burned
-// at signing, so this is the only place to get it. Countersigning is a
-// separate action (CountersignButton).
 function SignedPdfButton({ request, disabled, onError }) {
   if (request?.contractType !== "document_template" || !isExecutedAgreement(request)) return null;
   const openPdf = async () => {
@@ -111,13 +203,12 @@ function SignedPdfButton({ request, disabled, onError }) {
     }
   };
   return (
-    <Button size="sm" variant="secondary" disabled={disabled} onClick={openPdf}>
+    <Button size="sm" variant="primary" disabled={disabled} onClick={openPdf}>
       Signed PDF
     </Button>
   );
 }
 
-// The displayed range and Previous/Next for the server's 1-based pages.
 function RequestsPager({ meta, shown, loading, onPage }) {
   if (meta.total <= 0) return null;
   const first = (meta.page - 1) * PAGE_SIZE + 1;
@@ -128,10 +219,10 @@ function RequestsPager({ meta, shown, loading, onPage }) {
       </div>
       {meta.totalPages > 1 && (
         <div className="flex gap-2">
-          <Button size="sm" variant="secondary" disabled={loading || meta.page <= 1} onClick={() => onPage(meta.page - 1)}>
+          <Button size="sm" variant="primary" disabled={loading || meta.page <= 1} onClick={() => onPage(meta.page - 1)}>
             Previous
           </Button>
-          <Button size="sm" variant="secondary" disabled={loading || meta.page >= meta.totalPages} onClick={() => onPage(meta.page + 1)}>
+          <Button size="sm" variant="primary" disabled={loading || meta.page >= meta.totalPages} onClick={() => onPage(meta.page + 1)}>
             Next
           </Button>
         </div>
@@ -150,8 +241,6 @@ function CountersignButton({ request, disabled, onClick }) {
   );
 }
 
-// The certified operator types their own name — evidence mirroring the
-// customer's typed e-signature; never pre-filled from the logged-in account.
 function CountersignDialog({ request, onClose, onConfirm }) {
   const [name, setName] = useState("");
   useEffect(() => { setName(""); }, [request]);
@@ -169,40 +258,28 @@ function CountersignDialog({ request, onClose, onConfirm }) {
         </Field>
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose}>Not yet</Button>
+        <Button variant="ghost" onClick={onClose}>Not yet</Button>
         <Button variant="primary" disabled={!ready} onClick={() => onConfirm(request, name)}>Countersign</Button>
       </DialogFooter>
     </Dialog>
   );
 }
 
-// `embedded` (under ContractsPage): the hub owns the header card, so this
-// page hands its status tabs up via `onSecondaryNav` instead of rendering its
-// own header. Standalone rendering is unchanged.
-export default function DocumentRequestsPage({ embedded = false, onSecondaryNav } = {}) {
+export default function DocumentRequestsPage() {
   const [cancelTarget, setCancelTarget] = useState(null);
   const [countersignTarget, setCountersignTarget] = useState(null);
-  // ?status=<tab> preselects a tab (the countersign-needed bell links to
-  // ?tab=requests&status=signed); anything unrecognised falls back to Open.
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedStatus = searchParams.get("status");
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState(() => (
     STATUS_TABS.some((tab) => tab.key === requestedStatus) ? requestedStatus : "open"
   ));
-  // The page stays mounted when the bell link navigates to it again, so the
-  // initializer alone would keep the old tab — follow the URL whenever its
-  // ?status= changes (tab clicks don't touch the URL, so they're unaffected).
-  // A missing or unknown ?status= means Open, same as the initializer — so
-  // Back from a bell link (?status=signed → none) returns to Open.
+
   useEffect(() => {
     setStatus(STATUS_TABS.some((tab) => tab.key === requestedStatus) ? requestedStatus : "open");
     setPage(1);
   }, [requestedStatus]);
-  // A tab click mirrors itself into ?status= (other params kept, history
-  // replaced), so the URL never holds a stale status. Otherwise a later bell
-  // link to the SAME ?status=signed would be no change and the effect above
-  // wouldn't fire (codex #4842 r2 P2).
+
   const selectStatus = useCallback((key) => {
     setStatus(key);
     setPage(1);
@@ -213,11 +290,11 @@ export default function DocumentRequestsPage({ embedded = false, onSecondaryNav 
       return next;
     }, { replace: true });
   }, [setSearchParams]);
+
   const [search, setSearch] = useState("");
   const [requests, setRequests] = useState([]);
-  // Server pages are 1-based; `meta` describes the page currently on screen.
+  const [thirdPartyEnabled, setThirdPartyEnabled] = useState(false);
   const [meta, setMeta] = useState({ page: 1, total: 0, totalPages: 1 });
-  const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
@@ -243,20 +320,16 @@ export default function DocumentRequestsPage({ embedded = false, onSecondaryNav 
       setLoadError("");
     }
     try {
-      const [data, statsData] = await Promise.all([
-        api(`/admin/contracts/requests?${query}`),
-        api("/admin/contracts/requests/stats").catch(() => ({ stats: null })),
-      ]);
+      const data = await api(`/admin/contracts/requests?${query}`);
       if (request !== listRequestRef.current) return;
       const totalPages = Math.max(1, Number(data.totalPages) || 1);
       if (page > totalPages) {
-        // The last page emptied (e.g. its only row was cancelled): reload the new last page.
         setPage(totalPages);
         return;
       }
       setRequests(data.requests || []);
+      setThirdPartyEnabled(Boolean(data.thirdPartyEnabled));
       setMeta({ page, total: Number(data.total) || 0, totalPages });
-      if (statsData.stats) setStats(statsData.stats);
       setLoadError("");
     } catch (err) {
       if (request === listRequestRef.current) {
@@ -264,24 +337,17 @@ export default function DocumentRequestsPage({ embedded = false, onSecondaryNav 
       }
     } finally {
       if (listPendingRef.current === request) listPendingRef.current = null;
-      if (request === listRequestRef.current) {
-        setLoading(false);
-      }
+      if (request === listRequestRef.current) setLoading(false);
     }
   }, [query, page]);
 
   useEffect(() => {
     loadRequests();
-    return () => {
-      listRequestRef.current += 1;
-    };
+    return () => { listRequestRef.current += 1; };
   }, [loadRequests]);
 
   useVisiblePageRefresh(() => loadRequests({ background: true }));
 
-  // A row action reloads after its POST resolves. By then staff may have
-  // changed page, tab or search, so the reload goes through the latest
-  // loadRequests (the current query), never the one captured at the click.
   const loadRequestsRef = useRef(loadRequests);
   loadRequestsRef.current = loadRequests;
 
@@ -319,7 +385,7 @@ export default function DocumentRequestsPage({ embedded = false, onSecondaryNav 
     try {
       const result = await api(`/admin/contracts/${request.id}/share-link`, { method: "POST" });
       setLatestLink(result.signingUrl || result.contract?.signingUrl || "");
-      setToast("Fresh signing link created");
+      setToast("Replacement signing link created (previous link replaced)");
       await loadRequestsRef.current();
     } catch (err) {
       setError(err.message || "Could not create signing link");
@@ -378,57 +444,51 @@ export default function DocumentRequestsPage({ embedded = false, onSecondaryNav 
     }
   };
 
-  const hubNavRef = useRef({});
-  hubNavRef.current = { setStatus: selectStatus };
-  useEffect(() => {
-    if (!embedded || !onSecondaryNav) return undefined;
-    onSecondaryNav({
-      sections: STATUS_TABS,
-      activeKey: status,
-      onChange: (key) => hubNavRef.current.setStatus(key),
-      ariaLabel: "Request status",
-      navGridClassName: "grid-cols-2 md:grid-cols-6",
-      actions: [],
-    });
-    return () => onSecondaryNav(null);
-  }, [embedded, onSecondaryNav, status]);
-
   return (
     <UiSurface density="comfortable" className="mx-auto min-w-0 max-w-[1500px] text-ui-body">
-      {!embedded && (
-      <AdminCommandHeader
-        variant="workspace"
-        title="Document requests"
-        icon={FileClock}
-        sections={STATUS_TABS}
-        activeKey={status}
-        onSectionChange={selectStatus}
-        navGridClassName="grid-cols-2 md:grid-cols-6"
-      />
-      )}
+      <div className="mb-3 space-y-2.5">
+        <div className="relative min-w-0">
+          <SearchInput
+            className="[&_input]:!pr-12 [&_input::-webkit-search-cancel-button]:hidden"
+            value={search}
+            onChange={(event) => { setSearch(event.target.value); setPage(1); }}
+            aria-label="Search requests"
+          />
+          {search && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Clear"
+              onClick={() => { setSearch(""); setPage(1); }}
+              className="absolute right-0 top-1/2 min-h-11 min-w-11 -translate-y-1/2 px-2 text-ink-secondary hover:text-zinc-900"
+            >
+              <X size={16} />
+            </Button>
+          )}
+        </div>
 
-      <div className="mb-5 flex flex-wrap items-end gap-3">
-        <Field label="Search requests" className="min-w-0 flex-1">
-          <Input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Search customer, document, phone, or email" />
-        </Field>
-        <Button variant="secondary" onClick={() => { setSearch(""); setPage(1); }} disabled={!search}>
-          Clear
-        </Button>
-      </div>
-
-      <div className="mb-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-        {[
-          ["Open", stats?.open],
-          ["Viewed unsigned", stats?.viewedUnsigned],
-          ["Expiring soon", stats?.expiringSoon],
-          ["Failed delivery", stats?.failedDelivery],
-          ["Signed this week", stats?.signedThisWeek],
-        ].map(([label, value]) => (
-          <Card key={label}><CardBody>
-            <div className="ui-label text-ink-secondary">{label}</div>
-            <div className="u-nums mt-1 text-20 font-medium text-zinc-900">{value ?? "—"}</div>
-          </CardBody></Card>
-        ))}
+        <nav aria-label="Request status" className="u-scroll-strip flex gap-1.5 overflow-x-auto pb-0.5">
+          {STATUS_TABS.map(({ key, label }) => {
+            const active = key === status;
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => selectStatus(key)}
+                className={cn(
+                  "inline-flex min-h-[44px] shrink-0 items-center rounded-sm border-hairline px-3.5 text-ui-body font-medium u-focus-ring",
+                  active
+                    ? "border-[var(--waves-ice-border,#b8e3fa)] bg-[var(--waves-ice,#e3f5fd)] font-semibold text-[var(--waves-ocean,#065a8c)]"
+                    : "border-zinc-200 bg-white text-ink-secondary hover:bg-zinc-50 hover:text-zinc-900",
+                )}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </nav>
       </div>
 
       {loadError && (
@@ -444,10 +504,10 @@ export default function DocumentRequestsPage({ embedded = false, onSecondaryNav 
         <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
           <div className="mb-1 flex items-center gap-2 text-ui-body font-medium text-zinc-900">
             <Link2 size={14} />
-            Fresh link ready
+            Replacement link ready
           </div>
           <div className="break-all text-ui-body text-ink-secondary">{latestLink}</div>
-          <Button size="sm" variant="secondary" className="mt-2" onClick={copyLatestLink}>
+          <Button size="sm" variant="primary" className="mt-2" onClick={copyLatestLink}>
             Copy
           </Button>
         </div>
@@ -478,72 +538,46 @@ export default function DocumentRequestsPage({ embedded = false, onSecondaryNav 
                         <Badge tone={statusTone(request.requestStatus || request.status)}>
                           {statusLabel(request.requestStatus || request.status)}
                         </Badge>
+                        {delivery.deliveryFailures ? (
+                          <Badge tone="alert" className="ml-1">Failed</Badge>
+                        ) : null}
                         <CountersignBadge request={request} />
                       </TD>
                       <TD data-label="Document">
-                        <div className="min-w-0">
-                          <div className="break-words text-ui-body font-medium text-zinc-900">
-                            {request.title || "Document request"}
-                          </div>
-                          <div className="break-words text-ui-body text-ink-secondary">
-                            {request.documentTemplateKey || "template"}
-                          </div>
+                        <div className="min-w-0 break-words text-ui-body font-medium text-zinc-900">
+                          {request.title || "Document request"}
                         </div>
                       </TD>
                       <TD data-label="Customer">
-                        <div className="min-w-0">
-                          <Link
-                            to={`/admin/customers?customerId=${encodeURIComponent(request.customerId || "")}`}
-                            className="break-words text-ui-body font-medium text-zinc-900 underline-offset-2 hover:underline"
-                          >
-                            {customerName(request)}
-                          </Link>
-                          <div className="break-words text-ui-body text-ink-secondary">
-                            {[request.customer?.phone, request.customer?.email].filter(Boolean).join(" · ")}
-                          </div>
-                        </div>
+                        <RequestRecipientCell request={request} />
                       </TD>
                       <TD data-label="Created" className="u-nums">{fmtDate(request.createdAt)}</TD>
                       <TD data-label="Expires" className="u-nums">{fmtDate(request.shareTokenExpiresAt)}</TD>
                       <TD data-label="Delivery">
                         <div className="flex flex-wrap gap-1">
                           <Badge tone={delivery.emailSent ? "strong" : "neutral"}>Email {delivery.emailSent || 0}</Badge>
-                          <Badge tone={delivery.smsSent ? "strong" : "neutral"}>SMS {delivery.smsSent || 0}</Badge>
-                          <Badge tone={delivery.remindersSent ? "strong" : "neutral"}>Remind {delivery.remindersSent || 0}</Badge>
+                          {(!request.recipientType || request.recipientType === "customer" || delivery.smsSent > 0) ? (
+                            <Badge tone={delivery.smsSent ? "strong" : "neutral"}>SMS {delivery.smsSent || 0}</Badge>
+                          ) : null}
+                          {delivery.remindersSent ? (
+                            <Badge tone="strong">Remind {delivery.remindersSent}</Badge>
+                          ) : null}
                           {delivery.deliveryFailures ? (
                             <Badge tone="alert">Failed {delivery.deliveryFailures}</Badge>
                           ) : null}
                         </div>
                       </TD>
-                      <TD data-label="Actions">
-                        <div className="flex flex-wrap gap-1.5">
-                          {canAct(request) && (
-                            <>
-                              <Button size="sm" variant="secondary" disabled={acting} onClick={() => runDeliveryAction(request, "email")}>
-                                <Mail size={13} className="mr-1" />
-                                Email
-                              </Button>
-                              <Button size="sm" variant="secondary" disabled={acting} onClick={() => runDeliveryAction(request, "sms")}>
-                                <MessageSquare size={13} className="mr-1" />
-                                SMS
-                              </Button>
-                              <Button size="sm" variant="secondary" disabled={acting} onClick={() => runDeliveryAction(request, "email", "reminder")}>
-                                <Bell size={13} className="mr-1" />
-                                Remind
-                              </Button>
-                              <Button size="sm" variant="secondary" disabled={acting} onClick={() => reissueLink(request)}>
-                                <RotateCcw size={13} className="mr-1" />
-                                Link
-                              </Button>
-                              <Button size="sm" variant="danger" disabled={acting} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setCancelTarget(request); }}>
-                                <XCircle size={13} className="mr-1" />
-                                Cancel
-                              </Button>
-                            </>
-                          )}
-                          <CountersignButton request={request} disabled={acting} onClick={setCountersignTarget} />
-                          <SignedPdfButton request={request} disabled={acting} onError={setError} />
-                        </div>
+                      <TD>
+                        <RequestRowActions
+                          request={request}
+                          acting={acting}
+                          thirdPartyEnabled={thirdPartyEnabled}
+                          onDelivery={runDeliveryAction}
+                          onReissue={reissueLink}
+                          onCancel={setCancelTarget}
+                          onCountersign={setCountersignTarget}
+                          onError={setError}
+                        />
                       </TD>
                     </TR>
                   );
@@ -564,14 +598,16 @@ export default function DocumentRequestsPage({ embedded = false, onSecondaryNav 
           <RequestsPager meta={meta} shown={requests.length} loading={loading} onPage={setPage} />
         </CardBody>
       </Card>
+
       <Dialog open={Boolean(cancelTarget)} onClose={() => setCancelTarget(null)} size="sm">
         <DialogHeader><DialogTitle>Cancel document request</DialogTitle></DialogHeader>
         <DialogBody>Cancel {cancelTarget?.title || "this document request"}?</DialogBody>
         <DialogFooter>
-          <Button variant="secondary" onClick={() => setCancelTarget(null)}>Keep request</Button>
-          <Button variant="danger" onClick={() => cancelRequest(cancelTarget)}>Cancel request</Button>
+          <Button variant="ghost" onClick={() => setCancelTarget(null)}>Keep request</Button>
+          <Button variant="primary" onClick={() => cancelRequest(cancelTarget)}>Cancel request</Button>
         </DialogFooter>
       </Dialog>
+
       <CountersignDialog
         request={countersignTarget}
         onClose={() => setCountersignTarget(null)}

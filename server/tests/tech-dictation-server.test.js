@@ -86,10 +86,13 @@ function clip(baseUrl, { token = 'tech', type = 'audio/webm;codecs=opus', fields
 
 describe('technician reach (GATE_STAFF_DEFAULT_DENY allow-list)', () => {
   const { technicianMayReach } = jest.requireActual('../middleware/technician-scope');
-  test('a technician login reaches exactly the two dictation routes', () => {
+  test('a technician login reaches exactly the four dictation routes', () => {
     expect(technicianMayReach('POST', '/api/tech/dictation')).toBe(true);
+    expect(technicianMayReach('POST', '/api/tech/dictation/tidy')).toBe(true);
+    expect(technicianMayReach('POST', '/api/tech/dictation/outcome')).toBe(true);
     expect(technicianMayReach('GET', '/api/tech/dictation/availability')).toBe(true);
     expect(technicianMayReach('GET', '/api/tech/dictation')).toBe(false);
+    expect(technicianMayReach('GET', '/api/tech/dictation/outcome')).toBe(false);
     expect(technicianMayReach('DELETE', '/api/tech/dictation')).toBe(false);
   });
 });
@@ -138,7 +141,7 @@ describe('server dictation endpoint', () => {
     delete process.env.GATE_SERVER_DICTATION;
     await withServer(async (baseUrl) => {
       const avail = await fetch(`${baseUrl}/api/tech/dictation/availability`, { headers: { Authorization: 'Bearer tech' } });
-      expect(await avail.json()).toEqual({ available: false, everyBox: false, liveWords: false });
+      expect(await avail.json()).toEqual({ available: false, everyBox: false, liveWords: false, tidyAvailable: false });
       const res = await clip(baseUrl);
       expect(res.status).toBe(404);
       expect(mockHints).not.toHaveBeenCalled();
@@ -153,16 +156,17 @@ describe('server dictation endpoint', () => {
     });
   });
 
-  test('availability needs the transcriber key', async () => {
+  test('availability needs the transcriber key and reports liveWords and tidyAvailable gates', async () => {
     await withServer(async (baseUrl) => {
       const on = await fetch(`${baseUrl}/api/tech/dictation/availability`, { headers: { Authorization: 'Bearer tech' } });
-      expect(await on.json()).toEqual({ available: true, everyBox: true, liveWords: false });
+      expect(await on.json()).toEqual({ available: true, everyBox: true, liveWords: false, tidyAvailable: false });
       process.env.GATE_DICTATION_LIVE_WORDS = 'true';
+      process.env.GATE_DICTATION_CLEANUP = 'true';
       const live = await fetch(`${baseUrl}/api/tech/dictation/availability`, { headers: { Authorization: 'Bearer tech' } });
-      expect(await live.json()).toEqual({ available: true, everyBox: true, liveWords: true });
+      expect(await live.json()).toEqual({ available: true, everyBox: true, liveWords: true, tidyAvailable: true });
       delete process.env.OPENAI_API_KEY;
       const noKey = await fetch(`${baseUrl}/api/tech/dictation/availability`, { headers: { Authorization: 'Bearer tech' } });
-      expect(await noKey.json()).toEqual({ available: false, everyBox: false, liveWords: false });
+      expect(await noKey.json()).toEqual({ available: false, everyBox: false, liveWords: false, tidyAvailable: false });
     });
   });
 
@@ -372,37 +376,205 @@ describe('server dictation endpoint', () => {
       });
     });
 
-    test('GATE_DICTATION_CLEANUP runs smart cleanup before respellRecordName when on, and never when off', async () => {
+    test('POST / stays as spoken even with GATE_DICTATION_CLEANUP on, keeps "send now" literal, and POST /tidy cleans on explicit tap', async () => {
       mockHints.mockResolvedValue({ prompt: 'SERVER-BUILT WORD LIST', keywords: [], recordName: { firstName: 'Sara', lastName: 'Miller' } });
       await withServer(async (baseUrl) => {
-        await say(baseUrl, 'Um hi Sarah, move it to Tuesday no wait Wednesday.');
-        expect(mockCleanup).not.toHaveBeenCalled();
-
         process.env.GATE_DICTATION_CLEANUP = 'true';
+        const asSpoken = await say(baseUrl, 'Hi Sarah, two thirds done, space or break. Gate code zero zero four seven, send now.');
+        // Automatic cleanup NEVER runs on POST / anymore; deterministic formatting + record name respelling run immediately.
+        expect(mockCleanup).not.toHaveBeenCalled();
+        expect(asSpoken.text).toBe('Hi Sara, 2/3 done.\n\nGate code 0047, send now.');
+        expect(asSpoken.commands).toBeUndefined();
+
+        // Decimal measurements formatted by dictation-format never produce "at 1 AM / at 1 PM" suggestions.
+        const rateClip = await say(baseUrl, 'I sprayed at one point five ounces per gallon.');
+        expect(rateClip.text).toBe('I sprayed at 1.5 ounces per gallon.');
+        expect(rateClip.suggestions).toBeUndefined();
+
+        // Explicit 1-tap Tidy runs cleanupDictationTranscript + respellRecordName behind GATE_DICTATION_CLEANUP.
         mockCleanup.mockResolvedValueOnce({ text: 'Hi Sarah, move it to Wednesday.', cleaned: true });
-        const body = await say(baseUrl, 'Um hi Sarah, move it to Tuesday no wait Wednesday.');
+        const tidyRes = await fetch(`${baseUrl}/api/tech/dictation/tidy?channel=sms&customer_id=${CUSTOMER_ID}`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Um hi Sarah, move it to Tuesday no wait Wednesday.' }),
+        });
+        expect(tidyRes.status).toBe(200);
+        const tidyBody = await tidyRes.json();
         expect(mockCleanup).toHaveBeenCalledWith(
           'Um hi Sarah, move it to Tuesday no wait Wednesday.',
-          expect.objectContaining({ channel: 'general' }),
+          expect.objectContaining({ channel: 'sms' }),
         );
-        expect(body.text).toBe('Hi Sara, move it to Wednesday.');
-        expect(body.cleaned).toBe(true);
-        expect(body.rawText).toBe('Um hi Sarah, move it to Tuesday no wait Wednesday.');
+        expect(tidyBody).toEqual({
+          text: 'Hi Sara, move it to Wednesday.',
+          cleaned: true,
+          rawText: 'Um hi Sarah, move it to Tuesday no wait Wednesday.',
+          money: { changes: [], ambiguous: [] },
+        });
 
-        // Spoken money warnings remain intact even when smart cleanup runs, and word-price mutations are rejected.
-        mockCleanup.mockResolvedValueOnce({ text: 'The price is 6133 a month.', cleaned: true });
-        const moneyBody = await say(baseUrl, 'The price is 6133 a month');
-        expect(moneyBody.money.ambiguous).toEqual([{ heard: '6133', candidates: ['$61.33', '$6,133'] }]);
+        // Tidy returns refreshed money warnings matching updated casing on the tidied text.
+        mockCleanup.mockResolvedValueOnce({ text: 'Sixty dollars per application.', cleaned: true });
+        const moneyRefresh = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'um sixty dollars per application' }),
+        });
+        expect(await moneyRefresh.json()).toEqual({
+          text: 'Sixty dollars per application.',
+          cleaned: true,
+          rawText: 'um sixty dollars per application',
+          money: { changes: [{ from: 'Sixty dollars', to: '$60', kind: 'words' }], ambiguous: [] },
+        });
 
+        // Tidy rejects spoken-money mutations and returns original text unchanged.
         mockCleanup.mockResolvedValueOnce({ text: 'The price is seventy dollars.', cleaned: true });
-        const mutatedWordPrice = await say(baseUrl, 'The price is sixty dollars.');
-        expect(mutatedWordPrice.text).toBe('The price is sixty dollars.');
+        const moneyMut = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'The price is sixty dollars.' }),
+        });
+        expect(await moneyMut.json()).toEqual({
+          text: 'The price is sixty dollars.',
+          cleaned: false,
+          money: { changes: [{ from: 'sixty dollars', to: '$60', kind: 'words' }], ambiguous: [] },
+        });
 
-        // Deterministic spoken commands ("space or break", "send now") work even when cleanup is off.
+        // Tidy scrubs payment card numbers BEFORE calling the cleanup provider and never returns raw card digits.
+        mockCleanup.mockClear();
+        mockCleanup.mockImplementationOnce(async (text) => ({ text, cleaned: false }));
+        const panRes = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Card 4111 1111 1111 1111 on file for Friday.' }),
+        });
+        expect(panRes.status).toBe(200);
+        expect(mockCleanup.mock.calls[0][0]).not.toContain('4111 1111 1111 1111');
+        const panBody = await panRes.json();
+        expect(JSON.stringify(panBody)).not.toContain('4111 1111 1111 1111');
+
+        // Gate off -> POST /tidy returns 404.
         delete process.env.GATE_DICTATION_CLEANUP;
-        const cmdBody = await say(baseUrl, 'Two thirds done, space or break. Gate code zero zero four seven, send now.');
-        expect(cmdBody.text).toBe('2/3 done.\n\nGate code 0047');
-        expect(cmdBody.commands).toEqual({ sendNow: true });
+        const offRes = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Um hello there.' }),
+        });
+        expect(offRes.status).toBe(404);
+      });
+    });
+  });
+
+  test('logs bounded privacy-safe capture telemetry headers and drops invalid values', async () => {
+    const logger = require('../services/logger');
+    await withServer(async (baseUrl) => {
+      const form1 = new FormData();
+      form1.append('audio', new Blob(['opus-bytes'], { type: 'audio/webm' }), 'dictation.webm');
+      const res1 = await fetch(`${baseUrl}/api/tech/dictation`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer tech',
+          'X-Dictation-Tap-Start-Ms': '142',
+          'X-Dictation-Sample-Rate': '48000',
+          'X-Dictation-Audio-Ec': '1',
+          'X-Dictation-Audio-Ns': '1',
+          'X-Dictation-Audio-Agc': '0',
+          'X-Dictation-Audio-Route': 'builtin',
+          'X-Dictation-Peak-Level': '74',
+          'X-Dictation-First-Audio-Ms': '310',
+        },
+        body: form1,
+      });
+      expect(res1.status).toBe(200);
+      const okLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.includes('ok=true'));
+      expect(okLine).toContain('tapStartMs=142 sampleRate=48000 ec=1 ns=1 agc=0 route=builtin peak=74 firstAudioMs=310');
+
+      logger.info.mockClear();
+      const form2 = new FormData();
+      form2.append('audio', new Blob(['opus-bytes'], { type: 'audio/webm' }), 'dictation.webm');
+      const res2 = await fetch(`${baseUrl}/api/tech/dictation`, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer tech',
+          'X-Dictation-Tap-Start-Ms': 'bad-value',
+          'X-Dictation-Sample-Rate': '9999999',
+          'X-Dictation-Audio-Ec': 'Adam-iPhone',
+          'X-Dictation-Audio-Ns': 'yes',
+          'X-Dictation-Audio-Route': 'Adams-AirPods',
+          'X-Dictation-Peak-Level': '500',
+          'X-Dictation-First-Audio-Ms': '-10',
+        },
+        body: form2,
+      });
+      expect(res2.status).toBe(200);
+      const badLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.includes('ok=true'));
+      expect(badLine).not.toMatch(/\btapStartMs=|\bsampleRate=|\bec=|\bns=|\bagc=|\broute=|\bpeak=|\bfirstAudioMs=|Adam|AirPods/);
+    });
+  });
+
+  describe('POST /api/tech/dictation/outcome (zero-PII edit telemetry)', () => {
+    const validPayload = {
+      surface: 'sms',
+      action: 'submitted',
+      clips: 2,
+      dictatedChars: 95,
+      finalChars: 102,
+      editDistance: 7,
+      tidyCount: 1,
+      undoCount: 0,
+      rawCount: 0,
+      retryCount: 1,
+      msToSubmit: 8400,
+    };
+
+    test('accepts technician and admin tokens (204), rejects anon/customer, and logs numeric counts only', async () => {
+      const logger = require('../services/logger');
+      await withServer(async (baseUrl) => {
+        const post = (token, body) => fetch(`${baseUrl}/api/tech/dictation/outcome`, {
+          method: 'POST',
+          headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+        expect((await post(null, validPayload)).status).toBe(401);
+        expect((await post('customer', validPayload)).status).toBe(403);
+
+        // Technician login succeeds with 204 and logs one [dictation-outcome] line.
+        const techRes = await post('tech', validPayload);
+        expect(techRes.status).toBe(204);
+        const techLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.startsWith('[dictation-outcome]'));
+        expect(techLine).toBe(
+          '[dictation-outcome] tech=tech-1 surface=sms action=submitted clips=2 dictatedChars=95 finalChars=102 editDistance=7 tidy=1 undo=0 raw=0 retries=1 msToSubmit=8400',
+        );
+
+        // Admin login + null editDistance (>2000 char draft) also succeeds with 204.
+        logger.info.mockClear();
+        const adminRes = await post('admin', { ...validPayload, surface: 'visit_note', action: 'discarded', editDistance: null });
+        expect(adminRes.status).toBe(204);
+        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('surface=visit_note action=discarded'));
+        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('editDistance=null'));
+      });
+    });
+
+    test('rejects unknown keys and invalid values with 400 and NEVER logs the rejected payload', async () => {
+      const logger = require('../services/logger');
+      await withServer(async (baseUrl) => {
+        const post = (body) => fetch(`${baseUrl}/api/tech/dictation/outcome`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+        const withSecretText = await post({ ...validPayload, text: 'CONFIDENTIAL_CUSTOMER_NOTE_DO_NOT_LOG' });
+        expect(withSecretText.status).toBe(400);
+        expect((await post({ ...validPayload, surface: 'ib' })).status).toBe(400);
+        expect((await post({ ...validPayload, clips: 0 })).status).toBe(400);
+        expect((await post({ ...validPayload, editDistance: -1 })).status).toBe(400);
+
+        const allLogs = [
+          ...logger.info.mock.calls.flat(),
+          ...logger.warn.mock.calls.flat(),
+          ...logger.error.mock.calls.flat(),
+        ].join('\n');
+        expect(allLogs).not.toContain('CONFIDENTIAL_CUSTOMER_NOTE_DO_NOT_LOG');
       });
     });
   });

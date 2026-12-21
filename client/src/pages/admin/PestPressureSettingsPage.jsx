@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { Link } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { handleAdminUnauthorized } from "../../lib/adminAuth";
-import { registerLeaveGuard } from "../../lib/navigation-guard";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import {
   ClipboardList,
   Eye,
@@ -260,24 +261,6 @@ function formatPestPressureError(err) {
   return err?.message || "Something went wrong. Please try again.";
 }
 
-function useUnsavedLeaveGuard(isDirty) {
-  useEffect(() => {
-    if (!isDirty) return undefined;
-    const unregister = registerLeaveGuard(() =>
-      window.confirm("You have unsaved changes. Leave without saving?"),
-    );
-    const handleBeforeUnload = (event) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => {
-      unregister();
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-    };
-  }, [isDirty]);
-}
-
 function labelsCoverageError(labels) {
   if (!Array.isArray(labels) || labels.length === 0) return "Add at least one label.";
   const sorted = labels.slice().sort((a, b) => a.min - b.min);
@@ -311,6 +294,7 @@ export default function PestPressureSettingsPage() {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const [recentScores, setRecentScores] = useState([]);
+  const { ask, dialog } = useAdminDialogs(recentScores);
   const [auditEvents, setAuditEvents] = useState([]);
   const [scoresLoading, setScoresLoading] = useState(false);
   const [scoresError, setScoresError] = useState(null);
@@ -372,10 +356,7 @@ export default function PestPressureSettingsPage() {
     () => (config ? frequencyWindowsError(config.serviceFrequencyWindows) : null),
     [config],
   );
-  const trendInvalid = useMemo(
-    () => (config ? trendThresholdsInvalid(config.trendThresholds) : false),
-    [config],
-  );
+  const trendInvalid = useMemo(() => (config ? trendThresholdsInvalid(config.trendThresholds) : false), [config]);
 
   const enabledLinesValid = config && Array.isArray(config.enabledServiceLines) && config.enabledServiceLines.length > 0;
   const canSave = config && weightValid && !labelError && !trendInvalid && !frequencyWindowError && enabledLinesValid;
@@ -404,9 +385,9 @@ export default function PestPressureSettingsPage() {
     }
   };
 
-  const handleRestoreDefaults = () => {
+  const handleRestoreDefaults = async () => {
     if (!defaults) return;
-    if (!window.confirm("Restore all Pest Pressure settings to defaults? Unsaved changes will be lost. You will still need to click Save to commit.")) return;
+    if (!(await ask("Restore all Pest Pressure defaults? Unsaved changes will be lost. Click Save to keep the defaults.", { confirmLabel: "Restore defaults" }))) return;
     setConfig({ ...defaults });
     setSaveMessage(null);
   };
@@ -436,7 +417,7 @@ export default function PestPressureSettingsPage() {
   useEffect(() => { refreshScores(); }, [refreshScores]);
 
   const handleRecalculate = async (row, clearOverride) => {
-    if (clearOverride && !window.confirm("Recalculate AND drop the existing override?")) return;
+    if (clearOverride && !(await ask("Recalculate and remove the existing override?", { confirmLabel: "Recalculate" }))) return;
     setBusyRowId(row.service_record_id);
     try {
       await adminFetch(`/admin/pest-pressure/scores/${row.service_record_id}/recalculate`, {
@@ -494,7 +475,7 @@ export default function PestPressureSettingsPage() {
   };
 
   const handleRemoveOverride = async (row) => {
-    if (!window.confirm(`Remove override and restore the calculated score (${row.calculated_score})?`)) return;
+    if (!(await ask(`Remove override and restore the calculated score (${row.calculated_score})?`, { confirmLabel: "Restore score" }))) return;
     setBusyRowId(row.service_record_id);
     try {
       await adminFetch(`/admin/pest-pressure/scores/${row.service_record_id}/override`, {
@@ -544,6 +525,7 @@ export default function PestPressureSettingsPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary">
+      {dialog}
       <div className="space-y-5">
         <AdminCommandHeader
           variant="workspace"
@@ -825,7 +807,6 @@ export default function PestPressureSettingsPage() {
           </div>
           <div className="mt-4">
             <Button
-              variant="secondary"
               onClick={runPreview}
               loading={previewLoading}
               className="gap-2"
@@ -933,7 +914,6 @@ export default function PestPressureSettingsPage() {
                         <TD>
                           <div className="flex flex-wrap gap-2">
                           <Button
-                            variant="secondary"
                             disabled={busy}
                             onClick={() => handleRecalculate(row, false)}
                             title="Re-run the engine with current source data"
@@ -942,7 +922,7 @@ export default function PestPressureSettingsPage() {
                           </Button>
                           {row.is_overridden ? (
                             <Button
-                              variant="secondary"
+                              variant="ghost"
                               disabled={busy}
                               onClick={() => handleRemoveOverride(row)}
                             >
@@ -950,7 +930,6 @@ export default function PestPressureSettingsPage() {
                             </Button>
                           ) : (
                             <Button
-                              variant="secondary"
                               disabled={busy || !config.allowManualOverride}
                               onClick={() => openOverrideModal(row)}
                               title={!config.allowManualOverride ? "Overrides disabled in General settings" : ""}
@@ -1037,7 +1016,7 @@ export default function PestPressureSettingsPage() {
               ) : null}
             </DialogBody>
             <DialogFooter>
-              <Button variant="secondary" onClick={closeOverrideModal}>
+              <Button variant="ghost" onClick={closeOverrideModal}>
                 Cancel
               </Button>
               <Button onClick={submitOverride} loading={overrideSaving}>

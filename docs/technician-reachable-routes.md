@@ -240,6 +240,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/protocols/programs/:track/visit/:num` | admin-protocols |
 | GET | `/api/admin/protocols/scripts` | admin-protocols |
 | GET | `/api/admin/protocols/seasonal-index` | admin-protocols |
+| GET | `/api/admin/protocols/truck-cards` | admin-protocols |
 | POST | `/api/admin/push/native-subscribe` | admin-push |
 | POST | `/api/admin/push/native-unsubscribe` | admin-push |
 | GET | `/api/admin/push/preferences` | admin-push |
@@ -315,6 +316,8 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/answers/:kind` | tech-answers |
 | POST | `/api/tech/dictation` | tech-dictation |
 | GET | `/api/tech/dictation/availability` | tech-dictation |
+| POST | `/api/tech/dictation/outcome` | tech-dictation |
+| POST | `/api/tech/dictation/tidy` | tech-dictation |
 | GET | `/api/tech/estimates` | tech-estimates |
 | POST | `/api/tech/estimates` | tech-estimates |
 | GET | `/api/tech/estimates/:id` | tech-estimates |
@@ -397,6 +400,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/timetracking/history` | tech-timetracking |
 | GET | `/api/tech/timetracking/my-hours` | tech-timetracking |
 | GET | `/api/tech/timetracking/pending-signoff` | tech-timetracking |
+| POST | `/api/tech/timetracking/report-missed-time` | tech-timetracking |
 | POST | `/api/tech/timetracking/sign-week` | tech-timetracking |
 | POST | `/api/tech/timetracking/start-break` | tech-timetracking |
 | POST | `/api/tech/timetracking/start-job/:jobId` | tech-timetracking |
@@ -493,7 +497,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/inventory/:productId/adjust` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/:productId/movements` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | PUT | `/api/admin/inventory/:productId/pricing` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/:productId/pricing/refresh` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/ai-price-lookup` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/ai-price-lookup/bulk` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/aliases` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -508,8 +511,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/inventory/price-history/:productId` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/auto-map` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/hermes-login-discovery` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| GET | `/api/admin/inventory/price-sync/manual-seed-template` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/price-sync/manual-seed/import` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-sync/mappings/export` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/mappings/import` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-sync/needs-mapping` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -523,8 +524,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/inventory/restock-requests/:id/action` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/restock-requests/:id/order-evidence` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/restock-requests/:id/vendor-cancellation` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| GET | `/api/admin/inventory/scrape-jobs` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/scrape-jobs/:vendorId/trigger` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/service-usage` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/service-usage` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | DELETE | `/api/admin/inventory/service-usage/:id` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -561,6 +560,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/lookup/property` | admin-property-lookup |
 | GET | `/api/admin/needs-me` | admin-needs-me |
 | GET | `/api/admin/notification-events` | admin-notification-events |
+| GET | `/api/admin/report-archive` | admin-report-archive |
 | GET | `/api/admin/review-requests` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/review-requests/stats` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/review-requests/tech-voice-drafts` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |

@@ -1,23 +1,17 @@
+// admin-ui-standard: v1
+import { hasLeaveGuards } from "../../lib/navigation-guard";
 import React, { useState, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Activity,
-  Building2,
-  CalendarOff,
   ChevronRight,
-  Clock,
-  DollarSign,
   KeyRound,
-  Link2,
-  MapPinned,
-  Plug,
   RotateCcw,
   Save,
   Server,
   Settings as SettingsIcon,
   ShieldCheck,
   Target,
-  ToggleLeft,
   X,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -28,7 +22,8 @@ import CostCardsSection from "./CostCardsSection";
 import TokensTab from "./knowledge-base/TokensTab";
 import { trackAdminPageView } from "../../lib/adminUsage";
 import { handleAdminUnauthorized } from "../../lib/adminAuth";
-import { confirmLeaveIfGuarded, registerLeaveGuard } from "../../lib/navigation-guard";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { formatETDate, formatETDateTime } from "../../lib/timezone";
 import { DEFAULT_KPI_TARGETS } from "@kpi-targets";
 import { KPI_METRIC_LABELS } from "./dashboard/kpi-targets";
@@ -47,7 +42,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
-  Input,
+  Input, SearchInput,
   Select,
   Switch,
   Table,
@@ -88,24 +83,6 @@ function adminFetch(path, options = {}) {
   });
 }
 
-function useUnsavedLeaveGuard(isDirty) {
-  useEffect(() => {
-    if (!isDirty) return undefined;
-    const unregister = registerLeaveGuard(() =>
-      window.confirm("You have unsaved changes. Leave without saving?"),
-    );
-    const handleBeforeUnload = (event) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => {
-      unregister();
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-    };
-  }, [isDirty]);
-}
-
 function useSnapshotLeaveGuard(value, savedSnapshot) {
   const isDirty = Boolean(value && savedSnapshot !== null && JSON.stringify(value) !== savedSnapshot);
   useUnsavedLeaveGuard(isDirty);
@@ -118,23 +95,23 @@ function AccountProfileCard({ user }) {
       <CardHeader><CardTitle>Logged In As</CardTitle></CardHeader>
       <CardBody>
         <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-20 font-medium text-white">
+          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[var(--waves-ice)] text-20 font-medium text-[color:var(--waves-ocean)]">
             {(user?.name || "A")[0]}
           </div>
           <div className="min-w-0">
-            <div className="font-medium text-zinc-900">{user?.name || "Unknown"}</div>
+            <div className="font-medium text-ink-primary">{user?.name || "Unknown"}</div>
             <div className="break-words text-ui-caption text-ink-secondary">{user?.email} · {user?.role}</div>
           </div>
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           {showPasswordLink && (
-            <Link to="/admin/change-password" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "gap-2" })}>
+            <Link to="/admin/change-password" className={buttonStyles({ variant: "primary", density: "comfortable", className: "gap-2" })}>
               <KeyRound size={16} aria-hidden /> Change password
             </Link>
           )}
           {/* Present only while GATE_ADMIN_MFA is on (/auth/me twoStep). */}
           {user?.twoStep && (
-            <Link to="/admin/two-step" className={buttonStyles({ variant: "secondary", density: "comfortable", className: "gap-2" })}>
+            <Link to="/admin/two-step" className={buttonStyles({ variant: "primary", density: "comfortable", className: "gap-2" })}>
               <ShieldCheck size={16} aria-hidden /> Two-step sign-in: {user.twoStep.enabled ? "On" : "Off"}
             </Link>
           )}
@@ -163,7 +140,7 @@ function Toggle({ checked, onChange, label, description }) {
   return (
     <div className="flex min-h-14 items-center justify-between gap-4 border-b border-hairline border-zinc-200 py-3 last:border-b-0">
       <div className="min-w-0">
-        <div className="font-medium text-zinc-900">{label}</div>
+        <div className="font-medium text-ink-primary">{label}</div>
         {description && <div className="mt-1 text-ui-caption text-ink-secondary">{description}</div>}
       </div>
       <Switch checked={checked} onChange={onChange} aria-label={label} />
@@ -189,27 +166,27 @@ const VALID_TABS = [
 // Tab state still holds the LEAF key (one of VALID_TABS); these groups only drive
 // which parent button is active and which leaf the parent jumps to.
 const SETTINGS_TAB_GROUPS = [
-  { key: "general", label: "General", Icon: Building2, tabs: ["general", "link-library"] },
-  { key: "integrations", label: "Integrations", Icon: Plug, tabs: ["integrations"] },
-  { key: "service-reports", label: "Reports", Icon: MapPinned, tabs: ["service-reports"] },
-  { key: "scheduling", label: "Scheduling", Icon: CalendarOff, tabs: ["blackout-days", "day-start"] },
-  { key: "financials", label: "Financials", Icon: Target, tabs: ["kpi-targets", "operating-costs"] },
-  { key: "advanced", label: "Advanced", Icon: ToggleLeft, tabs: ["gates", "system", "usage"] },
+  { key: "general", label: "General", tabs: ["general", "link-library"] },
+  { key: "integrations", label: "Integrations", tabs: ["integrations"] },
+  { key: "service-reports", label: "Reports", tabs: ["service-reports"] },
+  { key: "scheduling", label: "Scheduling", tabs: ["blackout-days", "day-start"] },
+  { key: "financials", label: "Financials", tabs: ["kpi-targets", "operating-costs"] },
+  { key: "advanced", label: "Advanced", tabs: ["gates", "system", "usage"] },
 ];
 
 // Per-leaf nav metadata for the sub-tab pill row.
 const SETTINGS_LEAF_META = {
-  general: { label: "General", Icon: Building2 },
-  "link-library": { label: "Links", Icon: Link2 },
-  integrations: { label: "Integrations", Icon: Plug },
-  "service-reports": { label: "Reporting", Icon: MapPinned },
-  "blackout-days": { label: "Blackouts", Icon: CalendarOff },
-  "day-start": { label: "Day start", Icon: Clock },
-  "kpi-targets": { label: "Targets", Icon: Target },
-  "operating-costs": { label: "Costs", Icon: DollarSign },
-  gates: { label: "Features", Icon: ToggleLeft },
-  system: { label: "System", Icon: Server },
-  usage: { label: "Usage", Icon: Activity },
+  general: { label: "General" },
+  "link-library": { label: "Links" },
+  integrations: { label: "Integrations" },
+  "service-reports": { label: "Reporting" },
+  "blackout-days": { label: "Blackouts" },
+  "day-start": { label: "Day start" },
+  "kpi-targets": { label: "Targets" },
+  "operating-costs": { label: "Costs" },
+  gates: { label: "Features" },
+  system: { label: "System" },
+  usage: { label: "Usage" },
 };
 
 // Owner-only leaves. Service Reports, Scheduling, KPI targets, Operating
@@ -236,22 +213,16 @@ function trackSettingsTab(leafKey) {
   });
 }
 
-function PhoneSettingsPicker({ groups, active, onSelect }) {
-  return (
-    <div className="mb-4 md:hidden">
-      <Select aria-label="Go to setting" className="w-full min-h-11 text-16" value={active}
-        onChange={(event) => onSelect(event.target.value)}>
-        {groups.map((group) => (
-          <optgroup key={group.key} label={group.label}>
-            {group.tabs.map((key) => (
-              <option key={key} value={key}>{SETTINGS_LEAF_META[key].label}</option>
-            ))}
-          </optgroup>
-        ))}
-      </Select>
-    </div>
-  );
-}
+const SETTINGS_PANELS = {
+  "link-library": LinkLibraryTab,
+  "integrations": IntegrationsTab,
+  "gates": FeatureGatesTab,
+  "service-reports": ServiceCoverageSettingsTab,
+  "blackout-days": BlackoutDaysTab,
+  "day-start": DayStartTab,
+  "kpi-targets": KpiTargetsSettingsTab,
+  "operating-costs": OperatingCostsSettingsTab,
+};
 
 export default function SettingsPage() {
   const [searchParams] = useSearchParams();
@@ -261,10 +232,9 @@ export default function SettingsPage() {
   // Bumped by "Try again" when the profile read failed; reruns the reads below.
   const [profileAttempt, setProfileAttempt] = useState(0);
   // ?tab=X deep-links from the mobile Settings surface land on the right tab.
-  const initialTab = VALID_TABS.includes(searchParams.get("tab"))
-    ? searchParams.get("tab")
-    : "general";
+  const initialTab = VALID_TABS.includes(searchParams.get("tab")) ? searchParams.get("tab") : "general";
   const [tab, setTab] = useState(initialTab);
+  const { ask, dialog } = useAdminDialogs(tab);
 
   // Desktop sub-tab switches are state-only (no URL change), so the
   // AdminLayoutV2 route beacon can't see them — record the leaf visit
@@ -275,12 +245,12 @@ export default function SettingsPage() {
   // RENDERED leaf without depending on `tab` state.
   const tabRef = useRef(initialTab);
 
-  const selectTab = (leafKey, { force = false } = {}) => {
+  const selectTab = async (leafKey, { force = false } = {}) => {
     // Clicking the already-active leaf (or its parent group) changes
     // nothing rendered — record nothing, matching the shell's no-op
     // guards, or idle re-clicks inflate the leaf counts.
     if (leafKey === tab) return;
-    if (!force && !confirmLeaveIfGuarded()) return;
+    if (!force && hasLeaveGuards() && !(await ask("You have unsaved changes. Leave without saving?", { confirmLabel: "Discard changes" }))) return;
     setTab(leafKey);
     tabRef.current = leafKey;
     trackSettingsTab(leafKey);
@@ -371,14 +341,13 @@ export default function SettingsPage() {
   // General at once: the redirect effect above runs only after this render,
   // and by then the leaf would have mounted and fired its owner-only read.
   const shownTab = !isAdminRole && OWNER_ONLY_SETTINGS_LEAVES.includes(tab) ? "general" : tab;
-  const activeGroup =
-    visibleGroups.find((g) => g.tabs.includes(shownTab)) || visibleGroups[0];
+  const Panel = SETTINGS_PANELS[shownTab];
+  const activeGroup = visibleGroups.find((g) => g.tabs.includes(shownTab)) || visibleGroups[0];
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary staff-settings">
-      <PhoneSettingsPicker groups={visibleGroups} active={shownTab} onSelect={selectTab} />
+      {dialog}
       <AdminCommandHeader
-        className="hidden md:block"
         variant="workspace"
         title="Settings"
         icon={SettingsIcon}
@@ -394,7 +363,6 @@ export default function SettingsPage() {
             ? activeGroup.tabs.map((leafKey) => ({
                 key: leafKey,
                 label: SETTINGS_LEAF_META[leafKey]?.label || leafKey,
-                Icon: SETTINGS_LEAF_META[leafKey]?.Icon,
               }))
             : []
         }
@@ -432,41 +400,43 @@ export default function SettingsPage() {
                   { label: "Website", value: "wavespestcontrol.com" },
                   { label: "Service area", value: "Bradenton, Sarasota, Venice, Parrish, LWR, North Port, Port Charlotte" },
                 ].map((field) => (
-                  <div key={field.label} className="rounded-md bg-zinc-50 p-3">
+                  <div key={field.label} className="rounded-md bg-[var(--surface-hover)] p-3">
                     <dt className="text-ui-caption text-ink-secondary">{field.label}</dt>
-                    <dd className="mt-1 font-medium text-zinc-900">{field.value}</dd>
+                    <dd className="mt-1 font-medium text-ink-primary">{field.value}</dd>
                   </div>
                 ))}
               </dl>
             </CardBody>
           </Card>
           <AccountProfileCard user={user} />
-          <Card>
-            <CardHeader><CardTitle>WaveGuard tiers</CardTitle></CardHeader>
-            <CardBody className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {[
-                { tier: "Bronze", discount: "0%" },
-                { tier: "Silver", discount: "10%" },
-                { tier: "Gold", discount: "15%" },
-                { tier: "Platinum", discount: "20%" },
-              ].map((t) => (
-                <div key={t.tier} className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-center">
-                  <div className="font-medium text-zinc-900">{t.tier}</div>
-                  <div className="mt-1 text-ui-caption text-ink-secondary">{t.discount} discount</div>
-                </div>
-              ))}
-            </CardBody>
-          </Card>
-          {user?.role === "admin" && (
+          {isAdminRole && (
+            <Card>
+              <CardHeader><CardTitle>WaveGuard tiers</CardTitle></CardHeader>
+              <CardBody className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                {[
+                  { tier: "Bronze", discount: "0%" },
+                  { tier: "Silver", discount: "10%" },
+                  { tier: "Gold", discount: "15%" },
+                  { tier: "Platinum", discount: "20%" },
+                ].map((t) => (
+                  <div key={t.tier} className="rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-hover)] p-3 text-center">
+                    <div className="font-medium text-ink-primary">{t.tier}</div>
+                    <div className="mt-1 text-ui-caption text-ink-secondary">{t.discount} discount</div>
+                  </div>
+                ))}
+              </CardBody>
+            </Card>
+          )}
+          {isAdminRole && (
             <Card>
               <CardBody>
                 <Link to="/admin/settings/pest-pressure" className="flex min-h-11 items-center justify-between gap-3 rounded-sm no-underline u-focus-ring">
                   <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm bg-zinc-100 text-zinc-900">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-sm bg-[var(--waves-ice)] text-[color:var(--waves-ocean)]">
                       <Activity size={18} aria-hidden />
                     </div>
                     <div className="min-w-0">
-                      <div className="font-medium text-zinc-900">Pest pressure</div>
+                      <div className="font-medium text-ink-primary">Pest pressure</div>
                       <div className="mt-1 text-ui-caption text-ink-secondary">
                         Configure the 0–5 score on customer service reports — service-line scope, weights, labels, trend thresholds, overrides, audit log.
                       </div>
@@ -479,16 +449,9 @@ export default function SettingsPage() {
           )}
         </div>
       )}
-      {shownTab === "link-library" && <LinkLibraryTab />}
-      {shownTab === "integrations" && <IntegrationsTab />}
-      {shownTab === "gates" && <FeatureGatesTab />}
-      {shownTab === "service-reports" && <ServiceCoverageSettingsTab />}
-      {shownTab === "blackout-days" && <BlackoutDaysTab />}
-      {shownTab === "day-start" && <DayStartTab />}
-      {shownTab === "kpi-targets" && <KpiTargetsSettingsTab />}
-      {shownTab === "operating-costs" && <OperatingCostsSettingsTab />}
+      {Panel && <Panel />}
       {shownTab === "system" && <SystemTab health={health} />}
-      {shownTab === "usage" && <PortalUsageTab canAdmin={user?.role === "admin"} />}
+      {shownTab === "usage" && <PortalUsageTab canAdmin={isAdminRole} />}
     </UiSurface>
   );
 }
@@ -519,7 +482,7 @@ function GateListError({ error, onRetry }) {
   return (
     <ActionFeedback className="flex flex-wrap items-center justify-between gap-3">
       <span>Could not load gates: {error}</span>
-      <Button variant="secondary" onClick={onRetry}>Retry</Button>
+      <Button onClick={onRetry}>Retry</Button>
     </ActionFeedback>
   );
 }
@@ -556,7 +519,7 @@ function GateBlackoutOverride({ blackoutWindow, ready, checked, onCheckedChange,
       </ActionFeedback>
       {ready && (
         <>
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-ui-body text-zinc-900">
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-ui-body text-ink-primary">
             <Checkbox checked={checked} onChange={(e) => onCheckedChange(e.target.checked)} />
             <span>Override blackout window</span>
           </label>
@@ -647,7 +610,7 @@ function GateFlipDialog({ request, onClose, onDone }) {
       <DialogBody className="space-y-3">
         {preview && (
           <>
-            <p className="text-ui-body text-zinc-900 u-nums">
+            <p className="text-ui-body text-ink-primary u-nums">
               {preview.gate}: <span className="font-medium">{preview.currentValue}</span> → <span className="font-medium">{preview.newValue}</span>
             </p>
             <p className="text-ui-body text-ink-secondary">{preview.description}</p>
@@ -684,7 +647,7 @@ function GateFlipDialog({ request, onClose, onDone }) {
         {state.message && <ActionFeedback error={state.isError === true}>{state.message}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose} disabled={busy}>{state.step === "done" ? "Close" : "Cancel"}</Button>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>{state.step === "done" ? "Close" : "Cancel"}</Button>
         {ready && (
           <Button onClick={commit} disabled={submitDisabled}>
             {busy ? "Saving..." : turnOn ? "Turn on" : "Turn off"}
@@ -732,7 +695,7 @@ function FeatureGatesTab() {
             {gates.map((g) => (
               <div key={g.name} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
                 <div className="min-w-0 flex-1">
-                  <div className="break-all font-medium text-zinc-900 u-nums">{g.name}</div>
+                  <div className="break-all font-medium text-ink-primary u-nums">{g.name}</div>
                   {g.description && <div className="mt-1 text-ui-caption text-ink-secondary">{g.description}</div>}
                   {!g.readByCode && <div className="mt-1 text-ui-caption text-ink-secondary">Set in Railway, but no code reads it.</div>}
                   {g.value !== null && g.value !== g.value.trim() && (
@@ -759,7 +722,7 @@ function FeatureGatesTab() {
             ))}
           </div>
         )}
-        <p className="mt-4 rounded-md bg-zinc-50 p-3 text-ui-body text-ink-secondary">
+        <p className="mt-4 rounded-md bg-[var(--surface-hover)] p-3 text-ui-body text-ink-secondary">
           This shows each setting, not whether its feature runs: many features also need
           other gates or checks. Look a gate up in docs/gates-and-env.md before you change it.
           {flipAvailable
@@ -806,12 +769,15 @@ function SystemTab({ health }) {
               { label: "Database", value: health?.database || "—" },
               { label: "Server time", value: health?.timestamp ? formatETDateTime(health.timestamp) : "—" },
             ].map((field) => (
-              <div key={field.label} className="rounded-md bg-zinc-50 p-3">
+              <div key={field.label} className="rounded-md bg-[var(--surface-hover)] p-3">
                 <dt className="text-ui-caption text-ink-secondary">{field.label}</dt>
-                <dd className="mt-1 break-words font-medium text-zinc-900 u-nums">{field.value}</dd>
+                <dd className="mt-1 break-words font-medium text-ink-primary u-nums">{field.value}</dd>
               </div>
             ))}
           </dl>
+          <Link to="/admin/tool-health" className={buttonStyles({ variant: "primary", density: "comfortable", className: "mt-4 w-full sm:w-auto" })}>
+            Tool Health
+          </Link>
         </CardBody>
       </Card>
       <Card>
@@ -821,7 +787,7 @@ function SystemTab({ health }) {
           {SCHEDULING_GATES.map((row) => (
             <div key={row.env} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0">
-                <div className="font-medium text-zinc-900">{row.label}</div>
+                <div className="font-medium text-ink-primary">{row.label}</div>
                 <div className="break-all text-ui-caption text-ink-secondary u-nums">{row.env}</div>
               </div>
               {gates ? <GateSettingBadge gate={byName.get(row.env)} /> : <Badge tone="neutral">{error ? "Unknown" : "Loading"}</Badge>}
@@ -961,7 +927,7 @@ function VisitTimelineSettingsCard() {
           </p>
         </div>
         <div className="ui-record-actions">
-          <Button variant="secondary" onClick={reset} disabled={saving}>
+          <Button variant="ghost" onClick={reset} disabled={saving}>
             <RotateCcw size={15} aria-hidden /> Restore defaults
           </Button>
           <Button onClick={save} loading={saving}>
@@ -977,8 +943,8 @@ function VisitTimelineSettingsCard() {
         <Toggle checked={config.showOnCustomerReports !== false} onChange={(value) => update({ showOnCustomerReports: value })} label="Show on customer reports" />
         <Toggle checked={config.showTechnicianEnRoute !== false} onChange={(value) => update({ showTechnicianEnRoute: value })} label="Show technician en route" description="Source: Bouncie." />
         <Toggle checked={config.showTechnicianOnSite !== false} onChange={(value) => update({ showTechnicianOnSite: value })} label="Show technician on site" description="Source: Bouncie." />
-        <div className="my-3 rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3">
-          <div className="font-medium text-zinc-900">Service completed is required</div>
+        <div className="my-3 rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-hover)] p-3">
+          <div className="font-medium text-ink-primary">Service completed is required</div>
           <div className="mt-1 text-ui-caption text-ink-secondary">
             Completed reports always show Service completed from Waves report finalization.
           </div>
@@ -1182,7 +1148,7 @@ function OperatingCostsSettingsTab() {
           ))}
           <div className="flex justify-between gap-3 pt-4">
             <span className="text-ink-secondary">Monthly overhead total</span>
-            <span className="font-medium text-zinc-900 u-nums">
+            <span className="font-medium text-ink-primary u-nums">
               ${monthlyTotal.toLocaleString("en-US", { maximumFractionDigits: 2 })}
             </span>
           </div>
@@ -1220,7 +1186,7 @@ function OperatingCostsSettingsTab() {
           ))}
           <div className="flex justify-between gap-3 pt-4">
             <span className="text-ink-secondary">Monthly office allowance counted</span>
-            <span className="font-medium text-zinc-900 u-nums">
+            <span className="font-medium text-ink-primary u-nums">
               ${ownerAllowance.toLocaleString("en-US", { maximumFractionDigits: 2 })}
             </span>
           </div>
@@ -1467,6 +1433,7 @@ const LINK_LIBRARY_CATEGORIES = [
 const LINK_LIBRARY_CATEGORY_LABELS = Object.fromEntries(LINK_LIBRARY_CATEGORIES);
 
 function LinkLibraryTab() {
+  const { ask, dialog } = useAdminDialogs();
   const [links, setLinks] = useState(null);
   const [partnerData, setPartnerData] = useState({ partners: [], notifyEnabled: false });
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -1500,14 +1467,10 @@ function LinkLibraryTab() {
     // A sync that would delete more than the shrinkage cap is refused (a
     // truncated sitemap must not erase the library). After a REAL site
     // restructure the owner confirms once and re-runs with force.
-    if (
-      force &&
-      !window.confirm(
-        "The sitemap now has far fewer pages than the library. Force-sync and delete every stored page no longer in it?",
-      )
-    ) {
-      return;
-    }
+    if (force && !(await ask(
+      "The sitemap now has far fewer pages than the library. Force-sync and delete every stored page no longer in it?",
+      { confirmLabel: "Force sync" },
+    ))) return;
     setSyncing(true);
     setNotice(null);
     try {
@@ -1572,10 +1535,11 @@ function LinkLibraryTab() {
 
   return (
     <div className="space-y-5">
+      {dialog}
       <Card>
         <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle>Link library</CardTitle>
-          <Button variant="secondary" onClick={() => handleSync()} loading={syncing}>
+          <Button onClick={() => handleSync()} loading={syncing}>
             {syncing ? "Syncing…" : "Sync website pages now"}
           </Button>
         </CardHeader>
@@ -1594,7 +1558,7 @@ function LinkLibraryTab() {
           <ActionFeedback error={!notice.ok}>
             <span>{notice.text}</span>
             {notice.shrinkage && (
-              <Button variant="danger" onClick={() => handleSync(true)} loading={syncing}>
+              <Button variant="ghost" onClick={() => handleSync(true)} loading={syncing}>
                 Force full reconcile…
               </Button>
             )}
@@ -1606,9 +1570,7 @@ function LinkLibraryTab() {
       <Card>
         <CardHeader><CardTitle>Saved links</CardTitle></CardHeader>
         <CardBody>
-        <Field label="Search links" className="mb-3">
-          <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={`Search all ${all.length || ""} links — try 'termite', 'review', 'app'…`} />
-        </Field>
+        <SearchInput className="mb-3" aria-label="Search links" value={search} onChange={(e) => setSearch(e.target.value)} />
         {!q && sitemapCount > 0 && (
           <p className="mb-2 text-ui-caption text-ink-secondary">
             Plus {sitemapCount} website pages synced from the sitemap — search to find one.
@@ -1620,7 +1582,7 @@ function LinkLibraryTab() {
             return (
               <div key={row.key || row.id} className="flex min-h-14 items-center gap-3 py-3">
                 <div className="min-w-0 flex-1">
-                  <div className="font-medium text-zinc-900">{row.name}</div>
+                  <div className="font-medium text-ink-primary">{row.name}</div>
                   <div className="truncate text-ui-caption text-ink-secondary">
                     {String(row.url).replace(/^https?:\/\//, "")}
                   </div>
@@ -1850,7 +1812,7 @@ function BlackoutDaysTab() {
     <Card>
       {header}
       <CardBody>
-      <h4 className="text-ui-body font-medium text-zinc-900">Weekly days off</h4>
+      <h4 className="text-ui-body font-medium text-ink-primary">Weekly days off</h4>
       <p className="mt-1 text-ui-body text-ink-secondary">
         Highlighted days are closed every week — removed from all the same
         customer-facing surfaces as the one-off dates below.
@@ -1861,7 +1823,6 @@ function BlackoutDaysTab() {
           return (
             <Button
               key={label}
-              variant={off ? "primary" : "secondary"}
               onClick={() => toggleWeeklyDay(dow)}
               disabled={weeklySaving}
               aria-pressed={off}
@@ -1873,7 +1834,7 @@ function BlackoutDaysTab() {
         })}
       </div>
 
-      <h4 className="text-ui-body font-medium text-zinc-900">Holidays</h4>
+      <h4 className="text-ui-body font-medium text-ink-primary">Holidays</h4>
       <p className="mt-1 text-ui-body text-ink-secondary">
         The days Google asks Florida businesses about. Each one stays open
         until you close it here, and a closed holiday is closed every year.
@@ -1884,7 +1845,7 @@ function BlackoutDaysTab() {
         {holidays.map((h) => (
           <div key={h.key} className="flex min-h-12 flex-wrap items-center justify-between gap-3 py-2">
             <div>
-              <div className="font-medium text-zinc-900">{h.name}</div>
+              <div className="font-medium text-ink-primary">{h.name}</div>
               <div className="text-ui-caption text-ink-secondary u-nums">
                 Next: {fmtDay(h.date)}
                 {h.observed ? " (observed)" : ""}
@@ -1892,7 +1853,6 @@ function BlackoutDaysTab() {
               </div>
             </div>
             <Button
-              variant={h.closed ? "primary" : "secondary"}
               onClick={() => toggleHoliday(h.key)}
               disabled={holidaySaving}
               aria-pressed={h.closed}
@@ -1928,10 +1888,10 @@ function BlackoutDaysTab() {
           {blackouts.map((b) => (
             <div key={b.id} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
               <div>
-                <div className="font-medium text-zinc-900 u-nums">{fmtDay(b.date)}</div>
+                <div className="font-medium text-ink-primary u-nums">{fmtDay(b.date)}</div>
                 {b.reason && <div className="text-ui-caption text-ink-secondary">{b.reason}</div>}
               </div>
-              <Button variant="secondary" onClick={() => remove(b.id)} disabled={removingId !== null}>Unblock</Button>
+              <Button onClick={() => remove(b.id)} disabled={removingId !== null}>Unblock</Button>
             </div>
           ))}
         </div>
@@ -2141,7 +2101,7 @@ function ServiceCoverageSettingsTab() {
             </p>
           </div>
           <div className="ui-record-actions">
-            <Button variant="secondary" onClick={reset} disabled={saving}>
+            <Button variant="ghost" onClick={reset} disabled={saving}>
               <RotateCcw size={15} aria-hidden /> Restore defaults
             </Button>
             <Button onClick={save} loading={saving}>
@@ -2176,7 +2136,6 @@ function ServiceCoverageSettingsTab() {
               {SERVICE_COVERAGE_SERVICE_LINES.map((line) => (
                 <Button
                   key={line.key}
-                  variant={serviceLine === line.key ? "primary" : "secondary"}
                   aria-pressed={serviceLine === line.key}
                   onClick={() => setServiceLine(line.key)}
                 >
@@ -2285,8 +2244,8 @@ function ServiceCoverageAdminPreview({ title, intro, disclaimer, showMap, showLi
     <Card className="lg:sticky lg:top-4">
       <CardHeader><CardTitle>Preview</CardTitle></CardHeader>
       <CardBody>
-      <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4">
-        <h4 className="text-22 leading-[1.3] font-medium text-zinc-900">{title || "Service Coverage"}</h4>
+      <div className="rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-hover)] p-4">
+        <h4 className="text-22 leading-[1.3] font-medium text-ink-primary">{title || "Service Coverage"}</h4>
         <p className="mt-1 text-ui-body text-ink-secondary">{intro}</p>
         <div className="mt-3 text-ui-caption text-ink-secondary u-nums">
           <div>12312 Cedar Pass Trl, Parrish, FL 34219</div>
@@ -2300,12 +2259,12 @@ function ServiceCoverageAdminPreview({ title, intro, disclaimer, showMap, showLi
           </div>
         )}
         {showMap && (
-          <div className="relative mt-3 h-[150px] overflow-hidden rounded-md border-hairline border-zinc-200 bg-zinc-100">
+          <div className="relative mt-3 h-[150px] overflow-hidden rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-active)]">
             {sampleItems.map((item, index) => (
               <span
                 key={item.label}
                 className={cn(
-                  "absolute flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900 font-medium text-white",
+                  "absolute flex h-8 w-8 items-center justify-center rounded-full bg-[var(--waves-ocean)] font-medium text-[color:var(--surface-primary)]",
                   index === 0 ? "left-[28%] top-[42%]" : "left-[60%] top-[54%]",
                 )}
               >
@@ -2317,13 +2276,13 @@ function ServiceCoverageAdminPreview({ title, intro, disclaimer, showMap, showLi
         {showList && (
           <div className="mt-3 grid gap-2">
             {sampleItems.map((item) => (
-              <div key={item.label} className="flex flex-wrap items-center justify-between gap-3 rounded-md border-hairline border-zinc-200 bg-white p-3">
+              <div key={item.label} className="flex flex-wrap items-center justify-between gap-3 rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-primary)] p-3">
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-900 font-medium text-white">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--waves-ocean)] font-medium text-[color:var(--surface-primary)]">
                     {item.label}
                   </span>
                   <div className="min-w-0">
-                    <div className="font-medium text-zinc-900">{item.area}</div>
+                    <div className="font-medium text-ink-primary">{item.area}</div>
                     <div className="text-ui-caption text-ink-secondary">{item.description}</div>
                   </div>
                 </div>
@@ -2428,14 +2387,14 @@ function GbpConnectSection() {
           {locations.map((loc) => (
             <div key={loc.id} className="flex min-h-16 flex-wrap items-center gap-3 py-3">
               <div className="min-w-0 flex-1">
-                <div className="font-medium text-zinc-900">{loc.name}</div>
+                <div className="font-medium text-ink-primary">{loc.name}</div>
                 <div className="mt-1" title={loc.authError || ""}>
                   <Badge tone={loc.authError ? "alert" : loc.hasCredentials ? "strong" : "neutral"} dot>
                     {loc.hasCredentials ? "Connected" : loc.authError ? "Auth error — reconnect" : "Not connected"}
                   </Badge>
                 </div>
               </div>
-              <Button variant={loc.hasCredentials ? "secondary" : "primary"} onClick={() => connect(loc.id)} loading={busy === loc.id}>
+              <Button onClick={() => connect(loc.id)} loading={busy === loc.id}>
                 {busy === loc.id ? "Opening…" : loc.hasCredentials ? "Reconnect" : "Connect"}
               </Button>
             </div>
@@ -2538,7 +2497,7 @@ function LinkedInConnectSection() {
       ) : (
         <div className="flex min-h-16 flex-wrap items-center gap-3 py-2">
           <div className="min-w-0 flex-1">
-            <div className="font-medium text-zinc-900">Waves Pest Control</div>
+            <div className="font-medium text-ink-primary">Waves Pest Control</div>
             <div className={cn("mt-1 text-ui-caption", orgMismatch ? "text-alert-fg" : "text-ink-secondary")}>
               {orgMismatch
                 ? "Connected, but this account doesn't administer the configured company page — Reconnect as a page admin"
@@ -2553,7 +2512,7 @@ function LinkedInConnectSection() {
                 : ""}
             </div>
           </div>
-          <Button variant={connected ? "secondary" : "primary"} onClick={connect} loading={busy}>
+          <Button onClick={connect} loading={busy}>
             {busy ? "Opening…" : connected ? "Reconnect" : "Connect"}
           </Button>
         </div>

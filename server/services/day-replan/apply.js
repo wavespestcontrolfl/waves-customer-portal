@@ -433,61 +433,84 @@ function effectiveSharedReturnByMin(fresh) {
   });
 }
 
+function routeRowsForVerification(rows, techKey, orderIdx, beyondHorizon) {
+  return rows
+    .filter((r) => String(r.technician_id ?? '') === techKey)
+    .map((r) => ({ ...r, route_order: beyondHorizon ? null : (orderIdx.get(String(r.id)) ?? r.route_order) }));
+}
+
 /** Verify the post-write tech-day rows in `route.order` satisfy every shared-window invariant inside `trx`. */
-async function verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env }) {
-  const { routeFitsSharedHour } = require('../scheduling/shared-arrival-windows');
-  const rows = await deps.loadDayRows(trx, dateStr);
-  const orderIdx = new Map((route.order || []).map((id, idx) => [String(id), idx + 1]));
-  const techRows = (rows || [])
-    .filter((r) => r.technician_id != null && String(r.technician_id) === String(techId))
-    .map((r) => ({ ...r, route_order: orderIdx.get(String(r.id)) ?? r.route_order }));
+async function verifyPostWriteSharedRoute(trx, deps, opts) {
+  const { dateStr, techId, route, fresh, env, written, includeBookedExpiredHolds, now } = opts;
+  const { verifyPlannedSharedDay } = require('../scheduling/shared-arrival-windows');
+  const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
+  const rows = (await (includeBookedExpiredHolds ? deps.loadDayRows(trx, dateStr, true) : deps.loadDayRows(trx, dateStr))) || [];
+  const orderIdx = new Map(route.order.map((id, idx) => [String(id), idx + 1]));
+  const beyondHorizon = isBeyondRouteOrderHorizon(dateStr, now || deps.now?.() || new Date());
+  const techRows = routeRowsForVerification(rows, String(techId), orderIdx, beyondHorizon);
   if (techRows.length !== orderIdx.size || techRows.some((r) => !orderIdx.has(String(r.id)))) return false;
-  const check = routeFitsSharedHour({
+  const touchedHours = [...new Set((written || []).map((w) => Math.floor(toMinutes(w.start) / 60)))];
+  const freshMeta = fresh || {};
+  return verifyPlannedSharedDay({
     stops: techRows,
-    origin: fresh?.origin,
+    origin: freshMeta.origin,
     departureMin: env?.departureMin ?? 8 * 60,
-    blockedIntervals: fresh?.effectiveBlocks || fresh?.blocks || [],
+    blockedIntervals: freshMeta.effectiveBlocks || freshMeta.blocks || [],
     returnByMin: effectiveSharedReturnByMin(fresh),
-    allowEqualHourPermutations: false,
-  });
-  return check.fits === true;
+    touchedHours,
+  }).ok;
+}
+
+function excludeIdsForWrittenRow(w, callerExcluded) {
+  const ownExcluded = w.coVisitIds && w.coVisitIds.length > 1 ? w.coVisitIds : [w.id];
+  return callerExcluded.length
+    ? [...new Set([...ownExcluded.map(String), ...callerExcluded])]
+    : ownExcluded;
 }
 
 /** The final state, in this transaction, must pass the app's occupancy predicate for every moved visit (the others at their new hours too). */
-async function assertNoClash(trx, deps, { dateStr, techId, written, route = null, fresh = null, env = null, excludeServiceIds = [] }) {
+async function assertNoClash(trx, deps, opts) {
+  const { dateStr, techId, written, route, fresh, env, excludeServiceIds, verifyReturnCutoff, includeBookedExpiredHolds, includeInterviews, now } = opts;
   const { sharedArrivalWindowsLive, isHardConflictRow } = require('../scheduling/shared-arrival-windows');
   const sharedLive = sharedArrivalWindowsLive() && Boolean(route);
   const allowedIds = sharedLive ? new Set((route.order || []).map(String)) : null;
   const callerExcluded = Array.isArray(excludeServiceIds) ? excludeServiceIds.map(String).filter(Boolean) : [];
   let sharedClashSeen = false;
   for (const w of written) {
-    const ownExcluded = w.coVisitIds && w.coVisitIds.length > 1 ? w.coVisitIds : [w.id];
-    const rowExcludeIds = callerExcluded.length
-      ? [...new Set([...ownExcluded.map(String), ...callerExcluded])]
-      : ownExcluded;
     const clashes = await deps.findConflicts({
-      db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end, excludeServiceIds: rowExcludeIds, technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
+      db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end,
+      excludeServiceIds: excludeIdsForWrittenRow(w, callerExcluded),
+      technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
+      ...(includeInterviews === true ? { includeInterviews: true } : {}),
     });
     if (!clashes.length) continue;
-    if (!sharedLive) throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
-    if (clashes.some((c) => isHardConflictRow(c, techId) || !allowedIds.has(String(c.id)))) {
+    if (!sharedLive || clashes.some((c) => isHardConflictRow(c, techId) || !allowedIds.has(String(c.id)))) {
       throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
     }
     sharedClashSeen = true;
   }
-  if (sharedClashSeen && !(await verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env }))) {
+  const mustVerifySharedDay = sharedLive && verifyReturnCutoff === true;
+  if ((sharedClashSeen || mustVerifySharedDay) && !(await verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env, written, includeBookedExpiredHolds, now }))) {
     throw coded('SLOT_TAKEN', 'shared arrival window failed route verification');
   }
 }
 
+function applyRouteOrderHoldFilter(query, includeBookedExpiredHolds) {
+  if (includeBookedExpiredHolds) {
+    return query.where(require('../scheduling/reservation-occupancy').bookedVisitOrLiveHold);
+  }
+  return query.whereRaw('(reservation_expires_at IS NULL OR reservation_expires_at > NOW())');
+}
+
 /** Writes route_order = position for the technician's live stops (or NULL beyond the 14-day horizon), and reads back. */
-async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts, now = null }) {
+async function writeRouteOrder(trx, deps, { dateStr, techId, order, finalStarts, now = null, includeBookedExpiredHolds = false }) {
   const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
-  const rows = await require('../visit-hold').excludeHeld(trx('scheduled_services')
-    .where({ scheduled_date: dateStr, technician_id: techId })
-    .whereNotIn('status', deps.excludedStatuses), 'scheduled_services')
-    .whereRaw('(reservation_expires_at IS NULL OR reservation_expires_at > NOW())')
-    .select('id', 'window_start');
+  const rows = await applyRouteOrderHoldFilter(
+    require('../visit-hold').excludeHeld(trx('scheduled_services')
+      .where({ scheduled_date: dateStr, technician_id: techId })
+      .whereNotIn('status', deps.excludedStatuses), 'scheduled_services'),
+    includeBookedExpiredHolds,
+  ).select('id', 'window_start');
   const want = new Set(order.map(String));
   if (rows.length !== want.size || rows.some((r) => !want.has(String(r.id)))) throw coded('ROUTE_CHANGED', 'the technician\'s stops are not the planned ones');
   for (const r of rows) {

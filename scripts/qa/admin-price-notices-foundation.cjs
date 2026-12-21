@@ -44,7 +44,7 @@ async function main() {
       await page.goto(`${server.baseUrl}/admin/pricing-logic?area=notices&source=qa`);
       const change = page.getByLabel('Change ($ / month)', { exact: true });
       await change.fill('3');
-      await page.getByRole('button', { name: 'Preview affected customers' }).click();
+      await page.getByRole('button', { name: 'Preview customers' }).click();
       await page.getByText('Avery Example', { exact: true }).waitFor();
       await waitForFonts(page);
       await page.screenshot({ path: path.join(output, `notices-${width}.png`), fullPage: true });
@@ -55,17 +55,19 @@ async function main() {
       }
       // Editing invalidates the preview and cannot submit a stale notice batch.
       await change.fill('4');
-      await page.getByRole('button', { name: 'Preview affected customers' }).waitFor();
-      assert.equal(await page.getByRole('button', { name: 'Send 1 notices' }).count(), 0);
-      await page.getByRole('button', { name: 'Preview affected customers' }).click();
+      await page.getByRole('button', { name: 'Preview customers' }).waitFor();
+      assert.equal(await page.getByRole('button', { name: 'Send 1 price notice' }).count(), 0);
+      await page.getByRole('button', { name: 'Preview customers' }).click();
       const date = await page.getByLabel('Effective date').inputValue();
-      await page.getByRole('button', { name: 'Send 1 notices' }).click();
+      await page.getByRole('button', { name: 'Send 1 price notice' }).click();
+      await page.getByRole('button', { name: 'Send notices' }).click();
       await page.getByRole('alert').filter({ hasText: 'Synthetic preview drift' }).waitFor();
       assert.equal(await change.inputValue(), '4');
-      assert.equal(await page.getByRole('button', { name: 'Send 1 notices' }).count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Send 1 price notice' }).count(), 0);
       failSend = false;
-      await page.getByRole('button', { name: 'Preview affected customers' }).click();
-      await page.getByRole('button', { name: 'Send 1 notices' }).click();
+      await page.getByRole('button', { name: 'Preview customers' }).click();
+      await page.getByRole('button', { name: 'Send 1 price notice' }).click();
+      await page.getByRole('button', { name: 'Send notices' }).click();
       await page.getByRole('status').filter({ hasText: 'Notices sent.' }).waitFor();
       const sent = report.requests.filter(r => r.width === width && r.key.endsWith('/send')).at(-1);
       assert.deepEqual(sent.body, { increase: { type: 'amount', value: 4 }, effectiveDate: date, cadenceLabel: 'month', expectedCount: 1, expectedDigest: 'fixture-digest' });

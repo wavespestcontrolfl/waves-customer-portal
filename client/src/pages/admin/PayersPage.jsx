@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * Payers (Bill-To accounts) management.
  *
@@ -9,28 +10,25 @@
  * Tier 1 V2 surface — components/ui + Tailwind zinc.
  */
 
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Building2 } from "lucide-react";
+import { BarChart3, Building2, ChevronRight, Plus, Search } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import {
+  MoneyHeader,
+  MoneyHelpNote,
+  MoneySectionCard,
+} from "../../components/admin/MoneyLayout";
 import {
   Button,
   Input,
   Select,
   Textarea,
   Badge,
-  Card,
-  CardBody,
   ActionFeedback,
   Checkbox,
   Field,
   UiSurface,
-  Table,
-  THead,
-  TBody,
-  TR,
-  TH,
-  TD,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -79,6 +77,81 @@ function termLabel(value) {
   return TERMS.find((t) => t.value === value)?.label || value || "—";
 }
 
+function PayerList({ payers, loading, loadError, load, search, openStatements, openEdit }) {
+  return (
+    <MoneySectionCard
+      title="Third-party payers"
+      right={
+        !loadError && (!loading || payers.length > 0)
+          ? `${payers.length} ${payers.length === 1 ? "result" : "results"}`
+          : undefined
+      }
+    >
+      {loading && payers.length === 0 ? (
+        <div role="status" className="money-card-section-pad text-center text-ink-secondary min-h-[160px] flex items-center justify-center">
+          Loading…
+        </div>
+      ) : loadError ? (
+        <div className="money-card-section-pad">
+          <ActionFeedback error onRetry={load}>{loadError}</ActionFeedback>
+        </div>
+      ) : payers.length === 0 ? (
+        <div className="money-card-section-pad text-center text-ink-secondary py-6">
+          {search.trim() ? "No payers match your search." : "No payers yet. Create one to bill a third party."}
+        </div>
+      ) : (
+        payers.map((p) => (
+          <article key={p.id} className="money-payer-row">
+            <div className="money-identity">
+              <div className="money-payer-head">
+                <button
+                  type="button"
+                  className="money-payer-name u-focus-ring"
+                  onClick={(event) => openStatements(p, event)}
+                >
+                  {p.display_name}
+                </button>
+                {p.active ? (
+                  <span className="money-status-active">Active</span>
+                ) : (
+                  <Badge tone="neutral">Inactive</Badge>
+                )}
+              </div>
+              {p.company_name && p.company_name !== p.display_name && (
+                <div className="money-subline">{p.company_name}</div>
+              )}
+              <div className="money-subline">{p.ap_email || "—"}</div>
+            </div>
+            <div className="money-payer-terms">
+              {termLabel(p.payment_terms)} · {p.requires_po ? "PO required" : "PO optional"}
+            </div>
+            <div className="money-row-actions">
+              <button
+                type="button"
+                className="money-link-btn u-focus-ring"
+                aria-label={`Statements for ${p.display_name}`}
+                onClick={(event) => openStatements(p, event)}
+              >
+                <span>Statements</span>
+                <ChevronRight size={15} strokeWidth={1.9} aria-hidden="true" />
+              </button>
+              <Button
+                aria-label={`Edit ${p.display_name}`}
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  openEdit(p);
+                }}
+              >
+                Edit
+              </Button>
+            </div>
+          </article>
+        ))
+      )}
+    </MoneySectionCard>
+  );
+}
+
 export default function PayersPage() {
   const [payers, setPayers] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -88,6 +161,7 @@ export default function PayersPage() {
   const [includeInactive, setIncludeInactive] = useState(false);
   const [editing, setEditing] = useState(null); // payer object, {} for new, or null
   const [form, setForm] = useState(EMPTY);
+  const { ask, dialog } = useAdminDialogs(form);
   const initialFormRef = useRef(EMPTY);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -154,6 +228,21 @@ export default function PayersPage() {
     setForm(initial);
     setEditing(p);
     setError("");
+  }
+
+  function openStatements(p, event) {
+    event.currentTarget.focus({ preventScroll: true });
+    detailVersion.current += 1;
+    setDetailError("");
+    setDetailPayer(p);
+  }
+
+  function openUnpaidStatements(event) {
+    arTriggerRef.current = event.currentTarget;
+    event.currentTarget.focus({ preventScroll: true });
+    detailVersion.current += 1;
+    setDetailError("");
+    setArOpen(true);
   }
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
@@ -232,138 +321,56 @@ export default function PayersPage() {
     }
   }
 
-  const closeEditor = () => {
+  const closeEditor = async () => {
     if (savingRef.current) return;
-    if (isPayerFormDirty(form, initialFormRef.current) && !window.confirm("Discard unsaved payer changes?")) {
+    if (isPayerFormDirty(form, initialFormRef.current) && !(await ask("Discard unsaved payer changes?", { confirmLabel: "Discard changes" }))) {
       return;
     }
     setEditing(null);
   };
 
   return (
-    <UiSurface density="comfortable" className="max-w-[1300px] mx-auto">
-      <AdminCommandHeader
+    <UiSurface density="comfortable" className="money-page max-w-[1300px] mx-auto">
+      {dialog}
+      <MoneyHeader
         title="Payers"
         icon={Building2}
-        variant="workspace"
-        actions={[
-          { key: "ar", label: "AR aging", size: "sm", variant: "ghost", onClick: (event) => {
-            arTriggerRef.current = event.currentTarget;
-            event.currentTarget.focus({ preventScroll: true });
-            detailVersion.current += 1;
-            setDetailError("");
-            setArOpen(true);
-          } },
-          { key: "new", label: "New payer", size: "sm", onClick: openNew },
-        ]}
+        right={
+          <Button variant="primary" onClick={openNew}>
+            <Plus size={17} strokeWidth={2} aria-hidden="true" />
+            New payer
+          </Button>
+        }
       />
-      <p className="text-ui-body text-ink-secondary mb-5">
-        Third-party Bill-To accounts — builders, property managers,
-        realtors, HOAs. Assign one to a customer or a single job to route
-        that invoice to them.
-      </p>
 
-      <div className="flex items-end gap-3 mb-5 flex-wrap">
-        <Field label="Search payers" className="w-full sm:max-w-sm">
-        <Input
-          placeholder="Search name, company, or AP email…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
+      <div className="money-payers-tools">
+        <label className="money-search-wrap">
+          <span className="sr-only">Search payers</span>
+          <Search size={17} strokeWidth={1.9} className="money-search-icon" aria-hidden="true" />
+          <Input className="money-search-input" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </label>
+        <Checkbox
+          label="Show inactive"
+          checked={includeInactive}
+          onChange={(e) => setIncludeInactive(e.target.checked)}
         />
-        </Field>
-          <Checkbox
-            label="Show inactive"
-            checked={includeInactive}
-            onChange={(e) => setIncludeInactive(e.target.checked)}
-          />
+        <Button
+          className="money-payers-unpaid"
+          onClick={openUnpaidStatements}
+        >
+          Unpaid statements
+          <BarChart3 size={16} strokeWidth={1.9} aria-hidden="true" />
+        </Button>
       </div>
-      {detailError && <ActionFeedback error className="mb-5">{detailError}</ActionFeedback>}
+      {detailError && <ActionFeedback error className="mb-4">{detailError}</ActionFeedback>}
       {loading && payers.length > 0 && <ActionFeedback className="mb-3">Refreshing payers…</ActionFeedback>}
 
-      <Card>
-        <CardBody className="p-0">
-          <Table layout="records" aria-label="Payers">
-            <THead>
-              <TR>
-                <TH>Name</TH>
-                <TH>AP email</TH>
-                <TH>Terms</TH>
-                <TH>PO</TH>
-                <TH>Status</TH>
-                <TH className="text-right">Edit</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {loading && payers.length === 0 ? (
-                <TR>
-                  <TD colSpan={6} className="text-center text-ink-secondary py-6">
-                    <div role="status" className="min-h-[160px]">Loading…</div>
-                  </TD>
-                </TR>
-              ) : loadError ? (
-                <TR><TD colSpan={6}><ActionFeedback error onRetry={load}>{loadError}</ActionFeedback></TD></TR>
-              ) : payers.length === 0 ? (
-                <TR>
-                  <TD colSpan={6} className="text-center text-ink-secondary py-6">
-                    No payers yet. Create one to bill a third party.
-                  </TD>
-                </TR>
-              ) : (
-                payers.map((p) => (
-                  <TR key={p.id}>
-                    <TD>
-                      <Button
-                        variant="ghost"
-                        onClick={(event) => {
-                          event.currentTarget.focus({ preventScroll: true });
-                          detailVersion.current += 1;
-                          setDetailError("");
-                          setDetailPayer(p);
-                        }}
-                        className="text-left justify-start max-w-full"
-                      >
-                        {p.display_name}
-                      </Button>
-                      {p.company_name && p.company_name !== p.display_name && (
-                        <div className="text-ui-caption text-ink-secondary">
-                          {p.company_name}
-                        </div>
-                      )}
-                    </TD>
-                    <TD data-label="AP email" className="text-zinc-600">{p.ap_email || "—"}</TD>
-                    <TD data-label="Terms" className="text-zinc-600">
-                      {termLabel(p.payment_terms)}
-                    </TD>
-                    <TD data-label="PO">{p.requires_po ? "Required" : "—"}</TD>
-                    <TD data-label="Status">
-                      <span>
-                      {p.active ? (
-                        <Badge tone="strong">Active</Badge>
-                      ) : (
-                        <Badge tone="neutral">Inactive</Badge>
-                      )}
-                      </span>
-                    </TD>
-                    <TD data-label="Actions" className="text-right">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Edit ${p.display_name}`}
-                        onClick={(event) => {
-                          event.currentTarget.focus({ preventScroll: true });
-                          openEdit(p);
-                        }}
-                      >
-                        Edit
-                      </Button>
-                    </TD>
-                  </TR>
-                ))
-              )}
-            </TBody>
-          </Table>
-        </CardBody>
-      </Card>
+      <PayerList payers={payers} loading={loading} loadError={loadError} load={load}
+        search={search} openStatements={openStatements} openEdit={openEdit} />
+
+      <MoneyHelpNote>
+        Assign a payer on the customer profile or on a single job.
+      </MoneyHelpNote>
 
       {editing && (
         <Dialog open onClose={closeEditor}>

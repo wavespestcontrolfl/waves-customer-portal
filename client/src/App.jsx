@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { Component, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { reportError } from './lib/reportError';
@@ -5,7 +6,10 @@ import {
   CHUNK_RELOAD_FLAG, isChunkError, isStaleChunkReloadPending, markStaleChunkReloadPending, missingCodeIsNewVersion,
   noteChunkLoaded, reloadForMissingCode, reloadFromNetwork, staffTab, takeChunkReload, trackStaffImport, usedOnPageInView,
 } from './lib/staleChunkReload';
-import { PortalUpdateBar, PortalUpdateGate, useBrowserOffline, useHoldAwareReload, useNewerBuild, usePageUse } from './components/PortalUpdate';
+import {
+  PORTAL_RELOAD_CARD_CLASS, PortalReloadButton, PortalUpdateBar, PortalUpdateGate,
+  useBrowserOffline, useHoldAwareReload, useNewerBuild, usePageUse,
+} from './components/PortalUpdate';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { COLORS, FONTS } from './theme-brand';
 import { CUSTOMER_SURFACE } from './theme-customer';
@@ -14,10 +18,24 @@ import Icon from './components/Icon';
 import CustomerDialogHost from './components/brand/CustomerDialogHost';
 import TechPortalRedirect from './components/tech/TechPortalRedirect';
 
+const TODAY_ESTIMATE_PREFILL_KEYS = [
+  'customerId', 'customerName', 'customerPhone', 'customerEmail',
+  'address', 'serviceType', 'serviceInterest', 'leadId', 'estimateId', 'editEstimateId',
+];
+
 function TodayEstimateRedirect() {
   const outlet = useOutletContext() || {};
+  const location = useLocation();
   const isAdmin = outlet.techRole === 'admin';
-  return <Navigate to={isAdmin ? '/admin/pipeline?tab=new' : '/admin/today'} replace />;
+  if (!isAdmin) return <Navigate to="/admin/today" replace />;
+  const incoming = new URLSearchParams(location.search);
+  const forwarded = new URLSearchParams();
+  forwarded.set('tab', incoming.get('estimateId') && !incoming.get('editEstimateId') ? 'estimates' : 'new');
+  for (const key of TODAY_ESTIMATE_PREFILL_KEYS) {
+    const val = incoming.get(key);
+    if (val) forwarded.set(key, val);
+  }
+  return <Navigate to={`/admin/pipeline?${forwarded.toString()}`} replace />;
 }
 
 function CustomerFailureScreen({ title, message, onRetry }) {
@@ -339,30 +357,19 @@ function ChunkLoadFallback({ newVersion = false, staff = false }) {
     ? { text: 'The portal has a new version.', button: 'Reload' }
     : { text: 'Check your connection and try again.', button: 'Retry' };
   return (
-    <div style={{
-      minHeight: '100vh', background: '#FAF8F3', display: 'flex', alignItems: 'center',
-      justifyContent: 'center', padding: 24, fontFamily: FONTS.body, boxSizing: 'border-box',
-    }}>
-      <div data-portal-reload-prompt="" style={{
-        width: 'min(420px, 100%)', background: '#fff', border: '1px solid #E7E2D7',
-        borderRadius: 8, padding: 24, textAlign: 'center', boxShadow: '0 1px 2px rgba(15,23,42,0.04)',
-      }}>
-        <div style={{ fontSize: 18, fontWeight: 700, color: COLORS.glassNavy, marginBottom: 8, fontFamily: FONTS.heading }}>
+    <div className="box-border flex min-h-[100dvh] items-center justify-center bg-[var(--surface-page,#f3f7fa)]
+      pt-[calc(1.5rem_+_env(safe-area-inset-top,0px))] pb-[calc(1.5rem_+_env(safe-area-inset-bottom,0px))]
+      pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))]">
+      <div data-portal-reload-prompt="page" className={`${PORTAL_RELOAD_CARD_CLASS} w-full max-w-[420px] p-6 text-center shadow-sm`}>
+        <div className="mb-2 text-lg font-bold">
           Couldn&rsquo;t load this page
         </div>
-        <div style={{ fontSize: 14, color: '#64748B', marginBottom: 20, lineHeight: 1.5 }}>
+        <div role="status" className="mb-5 max-h-[40vh] overflow-y-auto break-words leading-relaxed text-[color:var(--text-secondary,#475569)]">
           {named ? heldText : idle.text}
         </div>
-        <button
-          onClick={() => tryReload(usedOnPageInView())}
-          style={{
-            minHeight: 42, padding: '0 18px', background: COLORS.glassNavy, color: '#fff',
-            border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 700,
-            fontFamily: FONTS.heading, cursor: 'pointer',
-          }}
-        >
+        <PortalReloadButton onClick={() => tryReload(usedOnPageInView())}>
           {named ? 'Reload anyway' : idle.button}
-        </button>
+        </PortalReloadButton>
       </div>
     </div>
   );
@@ -484,6 +491,7 @@ const AdminCommunicationsPage = lazyWithRetry(() => import('./pages/admin/Commun
 const AdminCustomersPage = lazyWithRetry(() => import('./pages/admin/CustomersPageV2'));
 const AdminReferralsPage = lazyWithRetry(() => import('./pages/admin/ReferralsPageV2'));
 const AdminDashboardPage = lazyWithRetry(() => import('./pages/admin/DashboardPageV2'));
+const AdminAlertsPage = lazyWithRetry(() => import('./pages/admin/AdminAlertsPage'));
 const AdminPipelinePage = lazyWithRetry(() => import('./pages/admin/EstimatesPageV2'));
 const AdminAgentEstimatePage = lazyWithRetry(() => import('./pages/admin/AgentEstimatePage'));
 const AdminCommercialProposalPage = lazyWithRetry(() => import('./pages/admin/CommercialProposalPage'));
@@ -515,7 +523,6 @@ const AdminAccountingPage = lazyWithRetry(() => import('./pages/admin/Accounting
 const AdminToolHealthPage = lazyWithRetry(() => import('./pages/admin/ToolHealthPage'));
 const AdminPriceMatchPage = lazyWithRetry(() => import('./pages/admin/PriceMatchPage'));
 const AdminDuplicateCustomersPage = lazyWithRetry(() => import('./pages/admin/DuplicateCustomersPage'));
-const AdminNeighborhoodGateCodesPage = lazyWithRetry(() => import('./pages/admin/NeighborhoodGateCodesPage'));
 const AdminBidsPage = lazyWithRetry(() => import('./pages/admin/BidsPage'));
 const AdminEquipmentPage = lazyWithRetry(() => import('./pages/admin/EquipmentPage'));
 const AdminInvoicesPage = lazyWithRetry(() => import('./pages/admin/AdminInvoicesPage'));
@@ -816,10 +823,11 @@ export default function App() {
           <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <PageErrorBoundary><Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout /></AdminFieldViewEntry></Suspense></PageErrorBoundary>}>
             <Route index element={<AdminIndexRedirect />} />
             <Route path="dashboard" element={<Suspense fallback={<RouteFallback label="Loading dashboard..." />}><AdminDashboardPage /></Suspense>} />
+            <Route path="alerts" element={<Suspense fallback={<RouteFallback label="Loading alerts..." />}><AdminAlertsPage /></Suspense>} />
             <Route path="customers" element={<Suspense fallback={<RouteFallback label="Loading customers..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/new" element={<Suspense fallback={<RouteFallback label="Loading customer form..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/duplicates" element={<Suspense fallback={<RouteFallback label="Loading duplicates..." />}><AdminDuplicateCustomersPage /></Suspense>} />
-            <Route path="customers/gate-codes" element={<Suspense fallback={<RouteFallback label="Loading gate codes..." />}><AdminNeighborhoodGateCodesPage /></Suspense>} />
+            <Route path="customers/gate-codes" element={<AdminTabRedirect to="/admin/dispatch" tab="gate-codes" /* a Schedule tab now; keeps ?view= / ?neighborhood= */ />} />
             <Route path="customers/:id" element={<AdminDetailRedirect to="/admin/customers" queryKey="customerId" />} />
             <Route path="pipeline" element={<Suspense fallback={<RouteFallback label="Loading pipeline..." />}><AdminPipelinePage /></Suspense>} />
             {/* Legacy Pipeline entry routes preserve notifications/bookmarks but
@@ -950,16 +958,7 @@ export default function App() {
               <Route path="truck-check" element={<Suspense fallback={<RouteFallback label="Loading truck check…" />}><TechTruckCheckPage /></Suspense>} />
             </Route>
           </Route>
-          <Route
-            path="/*"
-            element={
-              <ProtectedRoute>
-                <Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}>
-                  <PortalPage />
-                </Suspense>
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/*" element={<ProtectedRoute><Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><PortalPage /></Suspense></ProtectedRoute>} />
         </Routes>
         </RoutesErrorBoundary>
         </PortalUpdateGate>

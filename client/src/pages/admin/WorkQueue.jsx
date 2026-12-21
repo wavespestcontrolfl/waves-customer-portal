@@ -1,11 +1,13 @@
+// admin-ui-standard: v1
 // Read-only admin triage queue: unresolved SMS, active lead follow-ups,
 // and recent missed inbound calls (kept distinct from confirmed open work).
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronRight, MessageSquare, PhoneMissed, RefreshCw, UserCheck } from "lucide-react";
-import { Badge, Button, Card } from "../../components/ui";
+import { ChevronRight } from "lucide-react";
+import { ActionFeedback, Badge, Button, buttonStyles, Card, UiSurface } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { etDateString, formatETDateTime } from "../../lib/timezone";
+import { formatPhone } from "../../lib/formatPhone";
 import { isReallyMissed } from "./callClassification";
 
 const PREVIEW = 3;
@@ -33,11 +35,14 @@ function rows(value) {
 
 const FEEDS = {
   sms: {
-    load: (signal) => adminFetch("/admin/communications/log?needsResponse=true&limit=25", { signal }),
+    // excludeHandled: a conversation marked Done on the phone is not open work here either.
+    load: (signal) => adminFetch("/admin/communications/log?needsResponse=true&excludeHandled=true&limit=25", { signal }),
     fallbackErr: "Could not load unresolved texts.",
     parse: (d) => {
-      const items = rows(d?.messages).filter((m) => m?.responseNeedsResponse === true);
-      return { items, total: items.length, hasMore: Boolean(d?.hasMore) };
+      const page = rows(d?.messages);
+      const items = page.filter((m) => m?.responseNeedsResponse === true);
+      // The server lists every waiting text before any history, so a page that reached history has them all.
+      return { items, total: items.length, hasMore: Boolean(d?.hasMore) && items.length === page.length };
     },
   },
   leads: {
@@ -62,11 +67,11 @@ const FEEDS = {
 function QueueRow({ to, primary, badge, secondary, when }) {
   return (
     <li>
-      <Link to={to} state={{ fromWorkQueue: true }} className="flex min-h-[48px] items-center justify-between gap-3 px-3 py-2.5 text-14 text-ink-primary no-underline transition-colors hover:bg-zinc-50 u-focus-ring md:px-4">
+      <Link to={to} state={{ fromWorkQueue: true }} className="flex min-h-[48px] items-center justify-between gap-3 px-3 py-2 text-14 text-ink-primary no-underline transition-colors hover:bg-zinc-50 u-focus-ring md:px-4">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="truncate font-medium text-ink-primary">{primary}</span>
-            {badge && <Badge tone="neutral" className="text-14">{badge}</Badge>}
+            {badge && <Badge tone="neutral">{badge}</Badge>}
           </div>
           <div className="truncate text-14 text-ink-secondary">{secondary}</div>
         </div>
@@ -76,46 +81,25 @@ function QueueRow({ to, primary, badge, secondary, when }) {
   );
 }
 
-function QueueGroup({ icon: Icon, title, subtitle, state, emptyText, viewAllTo, viewAllLabel, renderRow, onRetry }) {
+function QueueGroup({ title, subtitle, state, emptyText, viewAllTo, viewAllLabel, renderRow, onRetry }) {
   const preview = state.items.slice(0, PREVIEW);
   const countLabel = state.status === "ready" ? `${state.total}${state.hasMore ? "+" : ""}` : "—";
-  const trimmed = state.status === "ready" && (state.total > preview.length || state.hasMore);
   return (
     <Card className="min-w-0 overflow-hidden bg-white">
       <div className="flex flex-wrap items-center justify-between gap-1 bg-[var(--waves-ice)] px-3 py-1 md:px-4">
-        <div className="flex min-w-0 items-start gap-2.5">
-          <span className="flex shrink-0 items-center justify-center text-[var(--waves-ocean)]" aria-hidden="true">
-            <Icon size={16} strokeWidth={1.9} />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="m-0 text-16 font-semibold text-[var(--waves-navy)]">{title}</h3>
-              <Badge tone="neutral" className="text-14">{countLabel}</Badge>
-            </div>
-          </div>
-        </div>
+        <h3 className="m-0 min-w-0 text-16 font-semibold text-[var(--waves-navy)]">{title} <span className="u-nums font-medium text-ink-secondary">{countLabel}</span></h3>
         <Link to={viewAllTo} className="inline-flex min-h-[44px] items-center gap-1 text-14 font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">
-          {viewAllLabel}<ChevronRight size={15} aria-hidden="true" />
+          {viewAllLabel}<ChevronRight size={16} aria-hidden="true" />
         </Link>
       </div>
       {subtitle && <p className="m-0 px-3 py-2 text-14 text-ink-secondary">{subtitle}</p>}
       {state.status === "loading" && <div role="status" aria-live="polite" className="border-t border-hairline border-zinc-200 px-3 py-4 text-14 text-ink-secondary md:px-4">Loading {title.toLowerCase()}…</div>}
       {state.status === "error" && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline border-zinc-200 px-3 py-3 text-14 text-alert-fg md:px-4">
-          <span className="min-w-0 break-words">{state.error}</span>
-          <Button size="sm" variant="ghost" onClick={onRetry} className="min-h-[44px] text-14 md:min-h-0">Retry</Button>
-        </div>
+        <ActionFeedback error onRetry={onRetry} className="border-t border-hairline border-zinc-200 px-3 py-3 md:px-4">{state.error}</ActionFeedback>
       )}
       {state.status === "ready" && preview.length === 0 && <div className="border-t border-hairline border-zinc-200 px-3 py-4 text-14 text-ink-secondary md:px-4">{state.hasMore ? "No matches in the latest results. Check the full list for more." : emptyText}</div>}
       {state.status === "ready" && preview.length > 0 && (
-        <>
-          <ul className="m-0 list-none divide-y divide-zinc-200 border-t border-hairline border-zinc-200 p-0">{preview.map(renderRow)}</ul>
-          {trimmed && (
-            <div className="border-t border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-ink-secondary md:px-4">
-              Showing {preview.length} of {state.total}{state.hasMore ? "+" : ""}.
-            </div>
-          )}
-        </>
+        <ul className="m-0 list-none divide-y divide-zinc-200 border-t border-hairline border-zinc-200 p-0">{preview.map(renderRow)}</ul>
       )}
     </Card>
   );
@@ -150,33 +134,26 @@ export default function WorkQueue() {
     return () => { for (const k of Object.keys(FEEDS)) { seqRef.current[k] += 1; abortRef.current[k]?.abort(); } };
   }, [loadAll]);
 
-  const refreshing = Object.values(feeds).some((f) => f.status === "loading");
-
   return (
-    <div className="min-w-0 max-w-full space-y-5 overflow-x-hidden pb-6">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <div className="min-w-0">
-          <h2 className="m-0 text-16 font-semibold text-[var(--waves-navy)]">Work queue</h2>
-        </div>
-        <Link className="u-focus-ring order-last flex w-full min-h-11 items-center justify-between gap-1 rounded-md bg-[var(--waves-ice)] px-3 text-14 font-medium text-[var(--waves-navy)] no-underline hover:underline md:order-none md:ml-auto md:w-auto" to="/admin/pipeline?tab=estimates&filter=awaiting_approval">
-          Quotes awaiting approval <ChevronRight size={16} aria-hidden="true" />
+    <UiSurface className="min-w-0 max-w-full space-y-4 overflow-x-hidden pb-6">
+      <div className="grid grid-cols-2 gap-2 md:flex md:justify-end">
+        <Link className={buttonStyles({ density: "comfortable", className: "w-full whitespace-normal text-center no-underline md:w-auto" })} to="/admin/pipeline?tab=estimates&filter=awaiting_approval">
+          Quotes awaiting approval
         </Link>
-        <Button size="sm" variant="secondary" onClick={loadAll} className="min-h-[44px] gap-1.5 text-14 md:min-h-0">
-          <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} aria-hidden="true" />Refresh
-        </Button>
+        <Button onClick={loadAll} className="w-full md:w-auto">Refresh</Button>
       </div>
-      <section aria-label="Confirmed open work" className="space-y-2">
+      <section aria-label="Confirmed open work">
         <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
-          <QueueGroup icon={MessageSquare} title="Needs a reply" state={feeds.sms} emptyText="No unresolved texts right now." viewAllTo={SMS_ALL} viewAllLabel="View texts" onRetry={() => loadFeed("sms")}
-            renderRow={(m) => <QueueRow key={m.id || m.twilioSid} to={smsHref(m)} primary={m.customerName || m.from || "Unknown sender"} secondary={(m.body || "").trim() || (m.media?.length ? "Media attachment" : "No text")} when={fmtWhen(m.createdAt)} />} />
-          <QueueGroup icon={UserCheck} title="Lead follow-ups" state={feeds.leads} emptyText="No lead follow-ups waiting right now." viewAllTo={LEADS_ALL} viewAllLabel="View leads" onRetry={() => loadFeed("leads")}
-            renderRow={(x) => <QueueRow key={`${x.bucket || x._bucketLabel}-${x.leadId || x.estimateId || x.hotClickId}`} to={leadHref(x)} primary={x.name || "Lead"} badge={x._bucketLabel} secondary={[x.serviceLabel, x.city].filter(Boolean).join(" · ") || "Open lead"} when={fmtWhen(x.sortAt || x.clickedAt || x.draftCreatedAt || x.createdAt)} />} />
+          <QueueGroup title="Needs a reply" state={feeds.sms} emptyText="No unresolved texts right now." viewAllTo={SMS_ALL} viewAllLabel="View texts" onRetry={() => loadFeed("sms")}
+            renderRow={(m) => <QueueRow key={m.id || m.twilioSid} to={smsHref(m)} primary={m.customerName || formatPhone(m.from) || "Unknown sender"} secondary={(m.body || "").trim() || (m.media?.length ? "Media attachment" : "No text")} when={fmtWhen(m.createdAt)} />} />
+          <QueueGroup title="Lead follow-ups" state={feeds.leads} emptyText="No lead follow-ups waiting right now." viewAllTo={LEADS_ALL} viewAllLabel="View leads" onRetry={() => loadFeed("leads")}
+            renderRow={(x) => <QueueRow key={`${x.bucket || x._bucketLabel}-${x.hotClickId || x.leadId || x.estimateId}`} to={leadHref(x)} primary={x.name || "Lead"} badge={x._bucketLabel} secondary={[x.serviceLabel, x.city].filter(Boolean).join(" · ") || "Open lead"} when={fmtWhen(x.sortAt || x.clickedAt || x.draftCreatedAt || x.createdAt)} />} />
         </div>
       </section>
-      <section aria-label="Missed calls for review" className="space-y-2">
-        <QueueGroup icon={PhoneMissed} title="Missed calls" subtitle="Last 7 days. Staff may have returned these calls." state={feeds.calls} emptyText="No missed calls in recent activity." viewAllTo={CALLS_ALL} viewAllLabel="All calls" onRetry={() => loadFeed("calls")}
-          renderRow={(c) => <QueueRow key={c.id} to={callHref(c)} primary={[c.first_name, c.last_name].filter(Boolean).join(" ").trim() || c.from_phone || "Unknown caller"} secondary="Missed inbound call" when={fmtWhen(c.created_at)} />} />
+      <section aria-label="Missed calls for review">
+        <QueueGroup title="Missed calls" subtitle="Last 7 days. Staff may have returned these calls." state={feeds.calls} emptyText="No missed calls in recent activity." viewAllTo={CALLS_ALL} viewAllLabel="All calls" onRetry={() => loadFeed("calls")}
+          renderRow={(c) => <QueueRow key={c.id} to={callHref(c)} primary={[c.first_name, c.last_name].filter(Boolean).join(" ").trim() || formatPhone(c.from_phone) || "Unknown caller"} secondary="Missed inbound call" when={fmtWhen(c.created_at)} />} />
       </section>
-    </div>
+    </UiSurface>
   );
 }

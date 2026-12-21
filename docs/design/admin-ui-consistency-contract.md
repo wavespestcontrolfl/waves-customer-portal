@@ -1,14 +1,49 @@
 # Admin UI consistency contract
 
-**Status:** Active for new and migrated `/admin/*` work
+**Current standard • December 20, 2026**
 
-**Scope:** Admin shell and admin pages. Customer and technician surfaces keep their own tokens and workflow layouts; sharing primitive behavior does not adopt the admin layout.
+Use this guide for every new, refreshed or audited staff admin page, including its dialogs, sheets and drawers. It governs layout and appearance when older design notes, acceptance records or the original redesign spec disagree. Update the relevant section here when a shared pattern changes. Record the reason in [the decision log](DECISIONS.md).
 
-**Migration rule:** Apply this contract one page or shared component at a time. Do not run repository-wide style rewrites.
+Migrate one page or shared component at a time. Leave the surrounding style intact during unrelated fixes. Customer-facing pages keep their own design. Preserve Customers status colors and Autopilot green.
 
-This contract records the admin UI that is actually shipped and supported. Where the older `waves-portal-ui-redesign-spec.md` conflicts with this document, this document governs new admin work. In particular, the shipped admin font is Roboto rather than Inter.
+## Phone-first standard
 
-The September 8, 2026 foundation revision promotes the accepted Customer workspace presentation for new and deliberately migrated work. Start those surfaces with `<UiSurface density="comfortable">`. The existing catalog at `/admin/_design-system` demonstrates the controls, behavior, and implementation source. This revision does not globally restyle existing pages. See [the acceptance record](admin-foundation-acceptance-2026-09-08.md) for the original local implementation evidence and its verification limits.
+1. **Start on the phone.** Check 390 × 844 in light and dark, then 1440px desktop. Use 44px minimum phone targets. Keep essential controls clear of the bottom 140px covered by browser and tab bars. Allow scrolling inside a row without moving the whole page sideways.
+2. **Use one action style.** Use yellow `Button variant="primary"` with navy text. Several actions can appear together. Keep labels readable on hover and press. Use `ghost` for Back, Close and Cancel. For destructive actions, use a quiet trigger and await `useConfirmDialog` with a yellow button naming the action. Omit red and white fills, `secondary`, `danger` and browser popups. Blue identifies navigation, selection and disclosure.
+3. **Put creation above the sections.** Show one full-width create action for the active phone view. Two actions share the available width equally with an 8px gap. A lone way out can share the title row. See [header placement](#header-placement).
+4. **Give three or more actions one swipe row.** Keep action labels on one line and all actions directly reachable. Keep payment methods, safety choices and answer sets fully visible in grids. See [sliders](#sliders).
+5. **Show one page title.** Remove the duplicate blue heading, introductory paragraphs and redundant clock or date. Keep field labels, amounts, deadlines, safety instructions, warnings, errors and helpful empty states.
+6. **Show a magnifying glass in an empty search box.** Use `SearchInput` without visible label or placeholder. Keep an accessible name, specific when there are multiple searches. See [search and dictation](#search-and-dictation).
+7. **Put search first.** Replace redundant filters only after proving search finds the same records. Show work queues as sections. Put any remaining phone list filters behind one Filters button beside search. Keep a useful sort order and preserve typed queries.
+8. **Use shared typography and spacing.** Follow [Typography](#typography) and [Page geometry and spacing](#page-geometry-and-spacing). Use the shared Waves theme and 14px card corners.
+9. **Show sections directly.** Use one text-only swipe row per level. Add the smaller second row only for genuine subsections of the selected section. Preserve deep links, keyboard access and the current selection.
+10. **Prove a control is unused before retiring it.** Check callers, routes, history and available usage evidence. Preserve data.
+11. **Verify the workflow.** Trace every changed action through its handler, route, service, storage and response where applicable. Exercise the result with synthetic data, including secondary screens and errors.
+12. **Reduce taps.** Prefer safe defaults, prefilled values and direct actions. Keep permissions, confirmations and existing safeguards.
+
+## Header placement
+
+Use `AdminCommandHeader`. When the phone shell already shows the same title, preserve the accessible heading and hide the visual duplicate. Keep distinct record names and dialog titles. Preserve the desktop heading.
+
+Place the active create action before navigation, then show sections, search and results. For a tab-owned action, use `AdminMobileActionSlot` with `AdminMobileAction` or the existing `MobileActionScope` and `MobileCreateAction`. Keep permissions, disabled state, handlers and dialog state with the owning tab. Switching tabs must remove any stale action. Keep just one entry point for that action on the phone. Examples include Add Appointment in Schedule and New Assessment on the Field tab.
+
+## Sliders
+
+| Row | When it fits on a phone | When it overflows |
+| --- | --- | --- |
+| Main sections | Spread 16px text across the width. Underline the current section in blue at 3px. | Scroll horizontally within the row. Keep the labels at 16px. |
+| Subsections | Center plain 14px text. Underline the current subsection at 2px. Keep the background clear. | Scroll this row independently. Keep both ends reachable. |
+| Three or more actions | Keep the buttons together on one line. Use yellow for actions and quiet text for exits or destructive triggers. | Swipe to the remaining buttons. Keep labels intact. Desktop actions may wrap. |
+
+- Supply `sections` and, when needed, `secondarySections` to `AdminCommandHeader`. Use words only in both rows. Omit icons, the section picker, More menus and hidden overflow sections. On phones keep selected tabs free of a filled box in both themes. Desktop keeps the 14px main tray and the plain 14px subrow. Money pages use the same hierarchy.
+- Give each row an accessible name. Mark its current section with `aria-current="page"`. Reveal the selection on direct load, change and resize without scrolling the document. Allow manual scrolling to other options. Preserve existing query parameters and back/forward behavior.
+- Use `ActionSlider` for record actions or `u-mobile-slider` for a custom phone action row. Use `u-scroll-strip` for horizontal scrolling at all widths. Never hide actions behind a Tools dropdown. Keep the existing record-level `Tabs` keyboard behavior.
+
+## Search and dictation
+
+- Use the shared search control for lists and pickers. On a legacy inline-style screen use `InlineSearchInput` with a magnifier, an accessible name and no placeholder. Keep meaningful disabled or loading feedback. Preserve the user's input while opening, closing or clearing filters.
+- Use `MobileListFilters` when criteria remain. Expose the expanded state and active count. Clear filters without clearing search or changing sort. Omit the trigger when sections and search cover every criterion. Keep the list's existing query scope and paging.
+- Use `DictationButton` or the existing `button.ui-mic` with `MicGlyph` for staff talk-to-text. Use a yellow button with a navy mic in both themes and light blue while recording. Keep the accessible name and recording state. Keep compact in-field controls clear of typed text.
 
 ## Explicitly promoted admin scopes
 
@@ -22,7 +57,7 @@ These promotions cover presentation and component structure only. Existing data,
 
 ## Safety rules
 
-1. Keep information-architecture, visual, content, and endpoint changes in separate pull requests.
+1. Keep information-architecture, visual, content, and endpoint changes in separate pull requests. One exception: a phone-first standard pass on one section (rules 2 to 9 above) is a single visual change and ships as one pull request. Endpoint, data and behavior changes still ship separately.
 2. A visual migration must preserve data, requests, actions, permissions, URL state, and responsive behavior.
 3. Do not mix the Tier-1 component system with a page-local `D` palette in the same file.
 4. Do not replace legacy inline styles globally. Move a page only when that page is the declared scope.
@@ -32,12 +67,12 @@ These promotions cover presentation and component structure only. Existing data,
 ## Typography
 
 - **Admin family:** `Roboto, system-ui, sans-serif`.
-- **New Tier-1 weights:** 400 for body copy and 500 for emphasis. Existing 600/700 legacy text may remain until its page is migrated.
+- **Weights:** Use 400 for body copy, 500 for labels and 600 or 700 for emphasis where the shared component calls for it.
 - **Page title:** 22px / 1.3 / 500; 18px under 768px (`#4714`, 2026-09-24, `client/src/styles/ui-workspace.css`).
 - **Section title:** 18px / 1.35 / 500.
 - **Card title:** 14px / 1.4 / 500.
 - **Record identity:** `ui-record-title`: 29px / 1.25 / 500 on desktop, 23px on phones. This is the Customer workspace's large identity treatment; ordinary page titles remain 22px (18px under 768px).
-- **Body:** `text-ui-body`, 14px / 1.55 / 400 minimum. Long operational copy may use 15–16px.
+- **Body:** `text-ui-body`, 14px / 1.55 / 400 minimum. Use 16px for longer operational copy.
 - **Caption:** `text-ui-caption`, 14px / 1.55 / 400. Compact density does not reduce the readable-text floor.
 - **Form label:** `Field` / `ui-label`, 14px / 1.55 / 500; input, select, and textarea text is 16px.
 - **Buttons, table headers, overlines, and status chips:** sentence case, 14px / 500, normal tracking. Do not apply uppercase utilities and reverse them with page CSS.
@@ -46,7 +81,7 @@ These promotions cover presentation and component structure only. Existing data,
 
 The admin font is scoped by `.admin-shell-v2` in `client/src/index.css`. Do not add another global font override.
 
-Named preservation exception: unconverted Tier-1 pages and the `customer360=overlay` presentation retain the earlier scale while their migration is out of scope. Shared primitives have a `legacy` fallback for those existing callers; it is not a density choice for new work. The old numeric type utilities remain for those callers. Use semantic `text-ui-*` utilities on migrated content, including content reused inside portals.
+Unconverted Tier-1 pages retain the earlier scale. Reserve the `legacy` fallback and old numeric type utilities for those existing callers. Use semantic `text-ui-*` utilities on migrated content, including content reused inside portals.
 
 ## Page geometry and spacing
 
@@ -69,37 +104,34 @@ Avoid negative margins and page-specific viewport-width calculations unless the 
 
 ## Surfaces, borders, radius, and color
 
-- The admin shell uses the CSS variables in `theme-square.css` for page chrome.
-- Tier-1 page content uses the zinc/ink/surface tokens from Tailwind and `components/ui`.
-- Card and panel backgrounds are white on the neutral page surface.
-- Default borders are the existing hairline border token.
-- Controls use 4px radius; cards, menus, dialogs, and sheets use 6px; 8px is reserved for large hero surfaces.
-- Shadows are not decorative. Use borders for separation and focus rings for focus.
-- Red is reserved for errors, destructive actions, overdue states, and genuine attention-required alerts.
-- The named Customers exception retains health-score green/amber/red, metal-colored tier badges, and the existing stage colors. Other admin surfaces use zinc and alert red for genuine alerts.
-- One primary action per view; other actions use secondary or ghost treatment.
+- Use `components/ui` inside `UiSurface` with `comfortable` density by default. Use `touch` for field work. The catalog at `/admin/_design-system` shows the primitives.
+- Apply `admin-waves.css` and `admin-dark.css` through the shared shell. Use semantic `--surface-*`, `--border-*`, `--text-*` and `--waves-*` variables, including in overlays. Theme custom portals explicitly. Tailwind `darkMode: false` disables `dark:` utilities. Use `data-admin-theme="dark"`.
+- Use Waves blues for navigation, selection and progress. Use gold (`--waves-gold`, #FFD700) with navy (`--waves-gold-ink`, #04395E) for actions. Reserve alert red for warnings, errors and status. Use `currentColor` or theme variables in SVGs.
+- Use 14px corners on shared cards and panels. Let each shared control own its radius and focus ring. Avoid page-specific overrides, hardcoded light backgrounds and decorative borders or shadows.
+- Keep Customers health, tier and stage indicators, Autopilot green, Schedule route colors and the Messages unread badge.
 
 ## Shared component contract
 
 Use the existing Tier-1 primitives instead of restyling local copies:
 
 - Page command header and first-level sections: `AdminCommandHeader`.
-- Admin command headers default to the workspace presentation across all admin sections. Primary and secondary section rows are centered on separate full-width strips; overflowing rows remain scrollable from their first tab. This shared header scope includes pages whose body content retains its previous migration scope. The framed variant requires an explicit selection.
+- Use the workspace header and the [slider rules](#sliders) even when the page body still awaits migration. Select the framed variant only for an explicit legacy need.
+
 - Surface density: `UiSurface`. Context carries the density through React portals; `Dialog` and `Sheet` also carry its CSS tokens on their portal roots. A custom portal must carry `data-ui-density={useUiDensity()}` on its root.
 - Buttons: `Button`; navigation links with the same treatment use `buttonStyles` and keep their native `href` behavior. `ui-record-actions` wraps and spaces header/footer actions; `ui-action-menu` and `ui-menu-action` present existing disclosures without changing their interaction ownership.
-- Inputs, selects, and textareas: existing form controls inside `Field` for a visible label and help/error associations. An existing native-input owner such as address autocomplete may use `inputStyles`; it keeps its existing ref, events, and provider behavior.
+- Inputs, selects, and textareas: existing form controls inside `Field` for a visible label and help/error associations. Search inputs are the exception: no visible label and no placeholder (phone-first standard, rule 6). An existing native-input owner such as address autocomplete may use `inputStyles`; it keeps its existing ref, events, and provider behavior.
 - Cards: `Card`, `CardHeader`, `CardBody`, and `CardFooter`.
 - Tables: `Table`, `THead`, `TBody`, `TR`, `TH`, and `TD`. `Table layout="records"` presents the same semantic rows with visible `TD data-label` captions at widths of 1100px and below. Use the default scrolling layout when columns must remain aligned; sorting, data, permissions, and row actions stay with the caller.
 - Keep money, short dates, counts, and short status labels intact. Scrolling tables must retain readable column widths; do not use `overflow-wrap: anywhere` to force every column into the viewport. Long descriptions may wrap at word boundaries. Each nested table chooses its own scrolling or record layout.
 - An overflowing table exposes a named, focusable scroll region with horizontal arrow-key access. Tables that fit their container do not add a scroll-region tab stop.
-- List controls use `TableToolbar`, `TablePagination`, and `TableColumnPicker`. Keep search, filter, and sort values in the existing page controller; changing the query or page size returns to page 1. Filters and sort controls use visible `Field` labels. Pagination shows the result range, total, current page, and Previous/Next actions, with unavailable actions disabled.
-- Customer workspace Directory and Bid Desk use these controls by default. `?tableControls=0` restores their legacy controls; existing `?tableControls=1` links still work. Customer Map and explicit overlay mode retain their existing controls and 500-row requests.
+- List controls use `TableToolbar`, `TablePagination`, and `TableColumnPicker`. Keep search, filter, and sort values in the existing page controller; changing the query or page size returns to page 1. Filters and sort controls that remain after rule 7 of the phone-first standard use visible `Field` labels. Pagination shows the result range and total. Page number and Previous/Next actions appear only when there is more than one page, with the unavailable one disabled; the rows-per-page choice shows from 768px up.
+- The [customer directory](customer-360-workspace-notes.md) uses one set of list controls for all links. Customer Map loads 500 records per request. Bid Desk still supports `?tableControls=0` for its legacy controls and `?tableControls=1` for the default controls.
 - Column selection always retains record identity and row actions. Hidden columns must disappear from both headings and cells, including mobile records; expanded rows span the visible columns. Column choices apply within the current page session until a separate persistence workflow is adopted.
 - A server-paged list uses server totals and sorting. A capped local list describes its results as loaded records and calls out the cap when reached; it must not imply that search or sorting covers records the API did not return.
 - Record lists prioritize the record identity and next action on phones. Banking payouts use a compact amount/date/status summary; Bid Desk gives the project action the full record width. Supporting values remain labeled and expanded details retain their existing actions.
 - Secondary in-page tabs: `Tabs`; record sections use `variant="section"` and `TabList scrollable`. Section tabs have 54px targets and reveal the active tab on keyboard selection and resize.
 - Overlays: `Dialog` or `Sheet`.
-- Feedback: `ActionFeedback` for status, errors, and safe retry. `Button loading` retains its accessible name and reserves spinner space. The caller must guard the action itself against duplicate invocation; a disabled button does not replace that guard.
+- Feedback: `ActionFeedback` for status, errors, and safe retry. `Button loading` retains its accessible name and shows a small spinner beside the label while busy. The button and its label do not move. The caller must guard the action itself against duplicate invocation; a disabled button does not replace that guard.
 
 | Density | Control minimum | Intended use |
 | --- | --- | --- |
@@ -111,26 +143,15 @@ These are Waves usability targets. A touch-capable tablet keeps the larger minim
 
 Component classes own presentation. Customer styles may position record sections, contacts, contracts, and domain indicators; they must not resize generic buttons/fields/tables or repair `.text-11`, `.u-label`, `.rounded-sm`, or `.grid` descendants.
 
-## Anti-slop rules for new and refreshed admin UI (owner 2026-12-01)
+## Content and visual hierarchy
 
-Apply these rules to every new or refreshed `/admin/*` screen and component. Existing untouched screens keep their current layout until scoped.
-
-- **Type and weight:** Roboto only (`400` regular and `700` bold). Scale: `14px`, `16px`, `20px`, `28px`. Never ship Inter, Instrument Serif, Geist, monospace UI fonts, serif/sans mixing, or micro-text under `14px`.
-- **Palette:** `#065A8C` (Waves Blue Dark) for primary actions, `#C8312F` (Alert Red) for errors and destructive actions, plus three neutrals (`#FFFFFF`, `#F4F4F5`, `#111827` / `#52525B`). Never use purple gradients or CSS color tokens named `"ink"`, `"paper"`, or `"ember"` in new code.
-- **Shape and chrome:** Use `4px` radius (`rounded-xs` / `rounded-sm`). No `rounded-full` pill buttons or status pills, no decorative card borders or shadows where whitespace separates rows, no section dividers/separators, no decorative line art, no animations/spinners, no pulse icons, and no glowing text.
-- **Copy and chrome discipline:** No eyebrow text, no decorative section naming, no emojis, no decorative Lucide icons on new or refreshed controls, no em-dashes (`—`) in new UI copy, no walls of text, no three-feature-card grids, no fake hero dashboards, and never use `"Sarah Chen"` or `"Marcus Chen"` as sample data.
-- **Five approved field exceptions:**
-  1. Thin input outlines with visible keyboard focus rings.
-  2. Red unread-count badge on Messages navigation.
-  3. Static `"Loading"` text while data fetches.
-  4. `14px` red inline form error text.
-  5. Existing dispatch route colors on Schedule stops.
+Keep labels short, specific and in sentence case. Omit decorative icons, emojis, eyebrows, em dashes, pill clutter, decorative animation and summary cards without a useful action or decision. Use functional symbols such as search and dictation where specified. Use synthetic examples without customer details. Keep visible focus, inline errors, loading feedback and action progress.
 
 ## Navigation and accessibility
 
 - Desktop, mobile tabs, and mobile Menu navigation must derive from one registry.
 - Every destination has one canonical ID, label, route, group, icon, role policy, and search keywords. Surface-specific overrides must be explicit.
-- Desktop sidebar (`AdminWorkspaceNavigation`) organizes destinations into five flat groups: Daily, Customers, Marketing, Money, and Settings.
+- The [desktop sidebar](../admin-sidebar-navigation.md#desktop) keeps Daily open. Under Manage, use Money, Field, Growth and Team & System. Follow the [phone directory](../admin-sidebar-navigation.md#phone) for grouping outside the five tabs.
 - Owner phones open on the last active `/admin/*` screen (4-hour TTL) or `/admin/schedule`, with five primary bottom tabs: Schedule, Messages, Quotes, Customers, and Menu (`/admin/more`, compact grouped list). Field View and technician logins keep Today as their primary field tab. Mobile `/admin/settings` opens directly rather than redirecting back to `/admin/more`.
 - A destination cannot be removed from either surface until usage and replacement-route checks are documented. Retired URLs must redirect during their deprecation window.
 - Active navigation uses both a visible state and `aria-current="page"`.
@@ -144,11 +165,19 @@ Apply these rules to every new or refreshed `/admin/*` screen and component. Exi
 - Dialog and Sheet own their internal and backdrop clicks. Portaled clicks must not activate a React ancestor. Nested overlays close only the top layer on Escape and restore focus to their opener.
 - An overlay trigger focuses itself before opening on click (`event.currentTarget.focus({ preventScroll: true })`), as shown in the catalog. WebKit does not always focus a clicked button; the focus hook otherwise remembers the previously active field instead of the opener. Nested overlays use an explicit higher `layer`.
 
+## Saving and switching records
+
+- **Prevent conflicting changes.** While a save is pending, block repeat submissions and conflicting actions on that record in both the controls and handlers. Show progress. Keep independent work available. On failure, keep the draft, show the error and allow retry.
+- **Cancel stale questions.** Mount the shared confirmation with its owning editor. Close it when that editor, tab or record changes. For a question tied to a record version, pass that identity to [`useAdminDialogs`](../../client/src/hooks/useAdminDialogs.js). Its `ask` ignores an answer for a replaced subject. Treat dismissal and stale answers as cancellation. Only an explicit valid answer can start the operation.
+- **Keep selection in the URL.** Read `customerId` on `/admin/customers` and `projectId` on `/admin/projects` on initial load, refresh and Back/Forward. Change only the relevant parameters. When selection clears, close the detail and retain the list context. Ignore late responses for a previous selection. Test missing and inaccessible records.
+
 ## Draft and role ownership
 
 `TabPanel` unmounts inactive content by default. Opt a draft form into `keepMounted` only when its workflow needs it; inactive panels are hidden, inert, and outside the keyboard/accessibility flow. Alternatively, lift the draft to its existing controller. Keeping DOM mounted does not provide refresh persistence.
 
 Customer 360 continues to own its recipient, editor, and composer state in the existing controllers. New form workflows must specify their customer/job key, reset boundary, failed-save behavior, and any persistence/recovery promise. Customer or staff/role changes must not expose another record's draft. Restricted panels must not render for the disallowed role; hiding them is not authorization.
+
+Technicians use the same layout, hierarchy and shared controls as admins, with outdoor contrast and 48px field targets. Limit records to the technician’s assignments. Keep office pricing, monthly rates, costs, margins, revenue, payroll and private coworker data out of technician responses and screens. Preserve the existing visit balance due for collection and the technician’s own permitted quote amounts in the estimate tool. Check with an actual technician role. Admin Field view only changes navigation.
 
 ## Required states
 
@@ -160,6 +189,14 @@ Every migrated page must deliberately render:
 - Disabled actions with a reason when the reason is not obvious.
 - Partial data without presenting stale or missing metrics as zero.
 - Mobile layouts without clipped tabs, off-screen actions, or nested page padding.
+
+## Regression checks
+
+Use the [admin QA commands and evidence paths](../development.md#admin-ui-checks) for the shell, shared controls and catalog.
+
+- Add `// admin-ui-standard: v1` within the first 15 lines of each converted JS or JSX file. `client/src/__tests__/admin-ui-standard-guard.test.js` checks marked files for retired variants, red fills, native popups and search patterns.
+- Add migrated files to `MIGRATED_ADMIN_FILES` in `client/src/__tests__/admin-waves-theme-guard.test.js` for color, SVG, text size and dark-mode checks. These tests cover their listed files and patterns. Verify rendered behavior separately.
+- Run `node scripts/qa/admin-header-actions.cjs` for shared header or slider changes. Check short and overflowing rows, selection at both ends, one/two/many actions and both themes. Inspect the affected page as well.
 
 ## Per-page migration checklist
 

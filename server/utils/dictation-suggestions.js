@@ -21,7 +21,7 @@ const COMMON_CAP_WORDS = new Set([
   'need', 'want', 'check', 'price', 'quote', 'invoice', 'waves', 'pest', 'lawn',
 ]);
 
-const BARE_TIME_RE = /\b(at|around|by|before|after)\s+((?:1[0-2]|[1-9])(?::[0-5]\d)?)\b(?!:|\s*(?:a\.?m\.?|p\.?m\.?|o'?clock|-\d|\/|%|\$|dollars?|bucks?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|gallons?|gals?|oz|ounces?|lbs?|pounds?|ft|feet|inches?|visits?|stops?|coats?|bags?|traps?|stations?))/gi;
+const BARE_TIME_RE = /\b(at|around|by|before|after)\s+((?:1[0-2]|[1-9])(?::[0-5]\d)?)\b(?!:|\.\d|\s*(?:a\.?m\.?|p\.?m\.?|o'?clock|-\d|\/|%|\$|dollars?|bucks?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?|gallons?|gals?|oz|ounces?|lbs?|pounds?|ft|feet|inches?|visits?|stops?|coats?|bags?|traps?|stations?))/gi;
 
 function editDistance(a, b) {
   const m = a.length;

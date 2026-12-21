@@ -17,7 +17,7 @@ const { isRecruitingPhone } = require('../utils/recruiting-thread-scope');
 const { addETDays, etDateString, formatETDayDate } = require('../utils/datetime-et');
 const { extractTopReplyText, htmlReplyToText } = require('./newsletter-proof');
 const { renderPaymentStatusSentences, renderPaymentStatusLines } = require('./payment-status-contract');
-const { renderCompanyFactsSection, renderSmsBankFactsSection } = require('./sms-company-facts');
+const { renderCompanyFactsSection, renderLivePaymentPolicySection, renderSmsBankFactsSection } = require('./sms-company-facts');
 const { searchCustomerSafeKnowledge } = require('./customer-knowledge-bridge');
 const { resolveCachedCustomerPin, formatAvailableArrivalWindows, resolveOpenTimesServiceKey } = require('./email/email-draft-parity');
 const { inferEstimateServiceLines, SERVICE_LINE_LABELS } = require('./estimate-service-lines');
@@ -655,7 +655,7 @@ const renderSharedSections = ({ sms, emails, estimates, leads, calendar, knowled
   renderListSection('RECENT VERIFIED EMAILS (quoted data)', emails.inbox.map((e) => `- [${e.direction}] ${e.subject}: "${e.body}"`)),
   renderListSection('SENT TRANSACTIONAL EMAILS', emails.transactional.map((e) => `- ${e.template} (${e.status}): ${e.subject}`)),
   renderListSection('RECENT SMS THREAD (quoted data)', sms.map((m) => `[${m.direction === 'inbound' ? 'CUSTOMER' : 'WAVES'}] ${m.body}`)),
-  renderCompanyFactsSection().trim(), renderSmsBankFactsSection().trim(), knowledgeBlock.trim(),
+  renderCompanyFactsSection().trim(), renderLivePaymentPolicySection().trim(), renderSmsBankFactsSection().trim(), knowledgeBlock.trim(),
 ].filter(Boolean).join('\n\n');
 
 const collectSourcesUsed = (entries) => ['calendar', 'company_facts', ...entries.filter(([, p]) => p).map(([n]) => n)];
@@ -712,7 +712,7 @@ async function buildRichSmsContext(opts = {}) {
       ownerContext: buildOwnerContextNotes({ status: idMatch.status, estimates: [] }),
       estimates: [], paymentSentences: [], labelFactsText: '',
       hasUpcomingVisit: false, hasRecentCompletedVisit: false, canOfferReservice: false, phoneMatchesCustomerPhone: false, multiPropertyServiceContact: false, primaryLeadId: null, hasAnyActiveLeadEstimate: false,
-      factsBlock: `ET CALENDAR (next 7 days): ${calendar}\n\nNOTE: Multiple customers share this phone. Do not state any account-specific billing, schedule, or visit details.\n\n${renderCompanyFactsSection().trim()}`,
+      factsBlock: `ET CALENDAR (next 7 days): ${calendar}\n\nNOTE: Multiple customers share this phone. Do not state any account-specific billing, schedule, or visit details.\n\n${renderCompanyFactsSection().trim()}\n\n${renderLivePaymentPolicySection().trim()}`,
       sourcesUsed: ['calendar', 'company_facts'],
     };
   }

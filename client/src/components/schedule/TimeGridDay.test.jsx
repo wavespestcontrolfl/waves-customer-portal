@@ -3,6 +3,8 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { showScheduleSaveNotice } from './ScheduleSaveNotice';
+vi.mock('./ScheduleSaveNotice', () => ({ showScheduleSaveNotice: vi.fn() }));
 import TimeGridDay from './TimeGridDay';
 
 let mockActive = null;
@@ -43,7 +45,7 @@ beforeEach(() => {
   global.fetch = vi.fn()
     .mockResolvedValueOnce({ ok: true, json: async () => ({}) })
     .mockResolvedValueOnce({ ok: false, status: 409, statusText: 'Conflict', text: async () => 'conflict' });
-  window.alert = vi.fn();
+  showScheduleSaveNotice.mockClear();
 });
 
 afterEach(() => {
@@ -69,7 +71,7 @@ describe('TimeGridDay bulk reconciliation', () => {
     fireEvent.click(screen.getByTitle(/Second Customer/), { shiftKey: true });
     fireEvent.click(screen.getByRole('button', { name: 'Unassign all' }));
 
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
+    await waitFor(() => expect(showScheduleSaveNotice).toHaveBeenCalledWith(
       'Bulk unassign partially completed: 1 unassigned, 1 failed. The schedule has been refreshed.',
     ));
     expect(onChange).toHaveBeenCalledTimes(1);
@@ -200,7 +202,7 @@ describe('TimeGridDay bulk move (date-only)', () => {
     const byId = Object.fromEntries(calls.map((c) => [c.url.split('/').slice(-2)[0], c.body]));
     expect(byId['svc-anytime']).toMatchObject({ newDate: '2026-07-20', newWindow: null });
     expect(byId['svc-1']).toMatchObject({ newDate: '2026-07-20', newWindow: '08:00-09:00' });
-    expect(window.alert).not.toHaveBeenCalled();
+    expect(showScheduleSaveNotice).not.toHaveBeenCalled();
   });
 });
 
@@ -617,4 +619,21 @@ describe('TimeGridDay drive labels', () => {
     );
     expect(screen.queryByText(/min drive in/)).toBeNull();
   });
+});
+
+it('keeps the selected date readable and selects a neighboring day from the week strip', () => {
+  const onDateChange = vi.fn();
+  render(
+    <TimeGridDay date="2026-07-15" services={SERVICES} technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
+      onDateChange={onDateChange} />,
+  );
+
+  const current = screen.getByRole('button', { pressed: true, name: /W\s*15/ });
+  expect(current).toHaveClass('waves-pill-selected');
+  expect(current).not.toHaveClass('text-zinc-900');
+  expect(within(current).getByText('W')).not.toHaveClass('text-zinc-300');
+  const next = screen.getByRole('button', { pressed: false, name: /T\s*16/ });
+  expect(next).not.toHaveClass('waves-pill-selected');
+  fireEvent.click(next);
+  expect(onDateChange).toHaveBeenCalledWith('2026-07-16');
 });

@@ -19,7 +19,7 @@
 // detector / customer-track view downstream.
 import { useCallback, useEffect, useRef, useState, useId } from 'react';
 import { Camera } from 'lucide-react';
-import { useFieldPortalClass } from './fieldPortal';
+import { useTechSurfacePortal } from './fieldPortal';
 import { createPortal } from 'react-dom';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -141,10 +141,9 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitSnapshot, v
 function initialPhotoTypeOf(value) {
   return PHOTO_TYPES.includes(value) ? value : 'after';
 }
-const darkSurfaceClass = (on) => (on ? 'tech-visit-surface--dark' : '');
 
 export default function TechServicePhotosModal({ serviceId, customerName, onClose, darkSurface, defaultPhotoType }) {
-  const fieldPortalClass = useFieldPortalClass();
+  const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
   const isMobile = useIsMobile();
   const [photos, setPhotos] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -286,8 +285,8 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   // inline layout object.
   return createPortal(
     <UiSurface
-      density="touch"
-      className={cn('tech-visit-surface tech-visit-overlay', isMobile && 'tech-visit-overlay--fullscreen', darkSurfaceClass(darkSurface), fieldPortalClass)}
+      density="touch" data-inspection-mode={inspectionAttr}
+      className={cn('tech-visit-surface tech-visit-overlay tech-service-photos', isMobile && 'tech-visit-overlay--fullscreen', ...portalClasses)}
       style={{ '--tech-vh': `1${DVH}` }}
       onClick={(event) => {
         event.stopPropagation();
@@ -357,7 +356,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
           )}
         </div>
       </section>
-      {markTarget && <TechPhotoMarksModal serviceId={serviceId} photo={markTarget} onClose={() => setMarkTarget(null)} />}
+      {markTarget && <TechPhotoMarksModal serviceId={serviceId} photo={markTarget} darkSurface={darkSurface} onClose={() => setMarkTarget(null)} />}
     </UiSurface>, document.body,
   );
 }

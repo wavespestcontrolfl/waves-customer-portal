@@ -1,10 +1,11 @@
+// admin-ui-standard: v1
 // Customer 360 uses the existing commitment reader and correction route for
 // call promises and SMS/email follow-up. The "sms" source is explicitly
 // scoped to one customer and now carries both text and email-sourced rows
 // (comms-promises plan PR 1, coordinator correction #4, 2026-09-29); it
 // never joins the global call Owed queue.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Badge, Button } from "../ui";
+import { ActionFeedback, Badge, Button } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 
 function fmtWhen(value) {
@@ -80,7 +81,7 @@ export default function OwedCommitmentsSummary({ customerId, source = "call" }) 
   if (!error && rows.length === 0) return null;
   return (
     <div className="mb-3 border-hairline rounded-md bg-zinc-50 p-3 space-y-2" data-testid={source === "sms" ? "sms-followup-summary" : "owed-summary"}>
-      <div className="text-14 text-ink-tertiary font-medium">
+      <div className="text-16 font-semibold text-ink-primary">
         {/* This collection now carries both channels — email asks/staff
             promises share the "sms" source with text follow-ups (comms-
             promises plan PR 1) — so the header and each row's own channel
@@ -88,8 +89,7 @@ export default function OwedCommitmentsSummary({ customerId, source = "call" }) 
             prop, which only chooses WHICH collection to fetch. */}
         {source === "sms" ? "SMS + email follow-up" : "Owed to this customer"}{rows.length ? ` (${rows.length}${nextOffset !== null ? "+" : ""})` : ""}
       </div>
-      {source === "sms" && enabled && <p className="text-14 text-ink-secondary">Mark done after verifying completion. Dismiss requests that no longer apply.</p>}
-      {error && <div className="text-14 text-alert-fg" role="alert">{error}</div>}
+      {error && <ActionFeedback error onRetry={rows.length ? undefined : () => load()}>{error}</ActionFeedback>}
       {rows.map((row) => (
         <div key={row.id} className="border-t border-zinc-200 pt-2 text-14">
           <div className="flex flex-wrap items-center gap-2">
@@ -101,18 +101,18 @@ export default function OwedCommitmentsSummary({ customerId, source = "call" }) 
               still left at a visit (visit-promises.js). */}
           {row.human_note && <p className="mt-1 text-ink-secondary whitespace-pre-line break-words">{row.human_note}</p>}
           <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <span className="text-ink-tertiary">{source === "sms" ? (row.channel === "email" ? "Email" : "SMS") : "Call"} {fmtWhen(row.sms_started_at || row.call_started_at)}</span>
+            <span className="text-ink-secondary">{source === "sms" ? (row.channel === "email" ? "Email" : "SMS") : "Call"} {fmtWhen(row.sms_started_at || row.call_started_at)}</span>
             {enabled && (
-              <div className="flex gap-2">
-                <Button className="!text-14" size="sm" variant="secondary" disabled={!!busyId || loading} onClick={() => act(row, "fulfill")}>Mark done</Button>
-                <Button className="!text-14" size="sm" variant="ghost" disabled={!!busyId || loading} onClick={() => act(row, "dismiss")}>Dismiss</Button>
+              <div className="grid grid-cols-2 gap-2">
+                <Button className="w-full" variant="primary" disabled={!!busyId || loading} onClick={() => act(row, "fulfill")}>Mark done</Button>
+                <Button className="w-full" variant="ghost" disabled={!!busyId || loading} onClick={() => act(row, "dismiss")}>Dismiss</Button>
               </div>
             )}
           </div>
         </div>
       ))}
       {nextOffset !== null && (
-        <Button className="!text-14" size="sm" variant="ghost" disabled={loading || !!busyId} onClick={() => load(nextOffset)}>
+        <Button className="w-full sm:w-auto" variant="primary" disabled={loading || !!busyId} onClick={() => load(nextOffset)}>
           {loading ? "Loading…" : "Show more"}
         </Button>
       )}

@@ -1,8 +1,10 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Calendar, ChevronRight, FileText, User } from 'lucide-react';
 import { Button } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
+import { formatPhone } from '../../lib/formatPhone';
 import { formatETDate, formatETDateOnly } from '../../lib/timezone';
 import { formatTimeWindow } from '../schedule/timeWindow';
 import { appointmentUrl } from '../schedule/visitActions';
@@ -10,13 +12,6 @@ import { appointmentUrl } from '../schedule/visitActions';
 const DEBOUNCE_MS = 110;
 const REUSE_MS = 15_000;
 const IDLE = { status: 'idle', items: [], total: 0 };
-
-function formatPhone(raw) {
-  const text = String(raw || '').trim();
-  const digits = text.replace(/\D/g, '');
-  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits;
-  return ten.length === 10 ? `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}` : text;
-}
 
 function customerTitle(customer) {
   const name = [customer.firstName, customer.lastName].filter(Boolean).join(' ').trim();
@@ -124,7 +119,7 @@ export default function AdminCustomerFinder({ query, onSelect, recent, scope = '
     {status === 'loading' && <p role="status" className="px-2 py-1 text-14 text-zinc-500">Searching {noun}…</p>}
     {status === 'error' && <div role="alert" className="flex items-center justify-between gap-2 px-2 py-1 text-14 text-zinc-600">
       <span>Couldn’t search {noun}.</span>
-      <Button variant="ghost" className="shrink-0 !px-3" onClick={() => setRetryNonce((n) => n + 1)}>Retry</Button>
+      <Button variant="primary" className="min-h-11 shrink-0 !px-3" onClick={() => setRetryNonce((n) => n + 1)}>Retry</Button>
     </div>}
     {status === 'ready' && items.length === 0 && <p role="status" className="px-2 py-1 text-14 text-zinc-500">No matching {noun}.</p>}
     {status === 'ready' && items.length > 0 && <>

@@ -21,34 +21,25 @@ function formatSnapshotMonth(isoMonth) {
   return `${month} \u2019${yr}`;
 }
 
-function prepaidDraftsSub(prepaid, monthLabel, draftCount, draftTotal, hasDrafts) {
-  if (prepaid != null) {
-    const basis = monthLabel ? `${monthLabel} snapshot` : "monthly snapshot";
-    if (draftCount == null) return `${basis} · draft count unavailable`;
-    if (hasDrafts) {
-      return `${basis} · ${draftCount} live unsent draft${draftCount === 1 ? "" : "s"} (${fmtMoneyCompact(draftTotal)}) 3d+`;
-    }
-    return `${basis} · 0 live stale drafts`;
-  }
-  return draftCount != null
-    ? `${draftCount} unsent 3+ days · invisible to dunning`
-    : "unavailable";
-}
-
-function PrepaidAndDraftsTile({ staleDrafts, buyerView }) {
-  const prepaid = buyerView?.prepaidOwed?.value;
-  const monthLabel = formatSnapshotMonth(buyerView?.prepaidOwed?.month);
-  const draftCount = staleDrafts?.count ?? null;
-  const draftTotal = staleDrafts?.total ?? 0;
-  const hasDrafts = draftCount != null && draftCount > 0;
-  const value = prepaid != null
-    ? fmtMoneyCompact(prepaid)
-    : draftCount != null
-      ? fmtMoneyCompact(draftTotal)
-      : "—";
-  const label = prepaid != null ? "Prepaid Owed" : "Stale Draft Invoices";
-  const sub = prepaidDraftsSub(prepaid, monthLabel, draftCount, draftTotal, hasDrafts);
-  return <KpiTile label={label} value={value} sub={sub} alert={hasDrafts} />;
+// Two separate facts: work customers already paid for, and invoices nobody sent.
+function PrepaidAndDraftTiles({ staleDrafts, buyerView }) {
+  const owed = buyerView?.prepaidOwed?.value;
+  const month = formatSnapshotMonth(buyerView?.prepaidOwed?.month);
+  return (
+    <>
+      <KpiTile
+        label="Prepaid Owed"
+        value={owed != null ? fmtMoneyCompact(owed) : "—"}
+        sub={owed == null ? "unavailable" : month ? `${month} snapshot` : "monthly snapshot"}
+      />
+      <KpiTile
+        label="Unsent Drafts"
+        value={staleDrafts ? fmtMoneyCompact(staleDrafts.total) : "—"}
+        sub={staleDrafts ? `${staleDrafts.count} invoice${staleDrafts.count === 1 ? "" : "s"}, 3+ days old` : "unavailable"}
+        alert={staleDrafts?.count > 0}
+      />
+    </>
+  );
 }
 
 function CashRunwaySection({ cashForecast, forbidden, pending, onRetry }) {
@@ -69,8 +60,15 @@ function CashRunwaySection({ cashForecast, forbidden, pending, onRetry }) {
 const AUTOPAY_UNIT = { recurring_plans: "recurring plans" };
 
 function autopaySub(billing) {
-  const unit = AUTOPAY_UNIT[billing?.autopayScope] || "customers";
-  return billing?.customerBase ? `${billing.autopayCount} of ${billing.customerBase} ${unit}` : `no ${unit}`;
+  if (billing?.customerBase == null) return "unavailable";
+  const unit = AUTOPAY_UNIT[billing.autopayScope] || "customers";
+  return billing.customerBase ? `${billing.autopayCount} of ${billing.customerBase} ${unit}` : `no ${unit}`;
+}
+
+function collectionSub(billing) {
+  if (!billing || billing.collectionFailed) return "unavailable";
+  if (!billing.issuedCount) return "no invoices issued";
+  return `${fmtMoneyCompact(billing.collected)} / ${fmtMoneyCompact(billing.billed)} · ${billing.collectedCount}/${billing.issuedCount} paid`;
 }
 
 export default function CashSection({
@@ -92,8 +90,6 @@ export default function CashSection({
     <DashboardSection
       id="cash"
       title="Cash"
-      caption="Are we collecting what we earned?"
-      about="Earned revenue isn't cash until it's collected. Collection rate shows how much billed work actually got paid, AR aging shows what's outstanding and for how long (chase the 90+ buckets first — collectability falls off a cliff), and Billing Health shows the autopay coverage that prevents AR from forming at all."
     >
       <div className="mb-4 md:mb-5">
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
@@ -113,11 +109,7 @@ export default function CashSection({
                     ? `${kpis.billing.collectionRate}%`
                     : "—"
                 }
-                sub={
-                  kpis.billing?.issuedCount
-                    ? `${fmtMoneyCompact(kpis.billing.collected)} / ${fmtMoneyCompact(kpis.billing.billed)} · ${kpis.billing.collectedCount}/${kpis.billing.issuedCount} paid`
-                    : "no invoices issued"
-                }
+                sub={collectionSub(kpis.billing)}
                 chart={{ kind: "gauge", value: kpis.billing?.collectionRate, max: 100 }}
               />
               <KpiTile
@@ -126,7 +118,7 @@ export default function CashSection({
                 targets={kpiTargets}
                 history={kpiHistory}
                 value={kpis.ar.days != null ? `${kpis.ar.days}d` : "—"}
-                sub={`${fmtMoneyCompact(kpis.ar.open)} open · ${kpis.ar.overdueCount} overdue`}
+                sub={kpis.ar.open == null ? "unavailable" : `${fmtMoneyCompact(kpis.ar.open)} open · ${kpis.ar.overdueCount} overdue`}
                 chart={{ kind: "bullet", value: kpis.ar.days }}
               />
               <KpiTile
@@ -142,7 +134,7 @@ export default function CashSection({
                 sub={autopaySub(kpis.billing)}
                 chart={{ kind: "gauge", value: kpis.billing?.autopayPct, max: 100 }}
               />
-              <PrepaidAndDraftsTile staleDrafts={kpis.billing?.staleDrafts} buyerView={buyerView} />
+              <PrepaidAndDraftTiles staleDrafts={kpis.billing?.staleDrafts} buyerView={buyerView} />
             </>
           )}
         </KpiStrip>

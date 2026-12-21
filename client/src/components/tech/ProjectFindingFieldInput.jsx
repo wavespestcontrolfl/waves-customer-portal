@@ -1,8 +1,11 @@
+// admin-ui-standard: v1
 import { renderWithDidYouMean } from '../admin/DidYouMean';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import AddressAutocomplete from '../AddressAutocomplete';
-import { adminFetch } from '../../lib/adminFetch';
+import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
 import { computePretreatChemistry } from '../../lib/termitePretreatRates';
+import { Button, Input, Select, Textarea, cn } from '../ui';
+import { inputStyles } from '../ui/Input';
 import DictationButton from './DictationButton';
 
 // Append a dictated chunk to an existing field value with a single space.
@@ -11,77 +14,36 @@ function appendDictation(current, chunk) {
   return base.trim() ? `${base.replace(/\s+$/, '')} ${chunk}` : chunk;
 }
 
-/**
- * C3 — the field renderer is shared by four surfaces (admin Jobs page,
- * CreateProjectModal in both themes, and the typed CompletionPanel), so its
- * colors come from a resolved theme instead of hardcoded hexes. Light is the
- * V2 zinc monochrome (the admin default); dark derives from the caller's
- * palette (the tech-portal CreateProjectModal) so dark hosts no longer get
- * light inputs dropped into a dark card. Callers that pass nothing get
- * light — identical treatment for the Jobs page and CompletionPanel.
- */
-function resolveFieldTheme(appearance, palette) {
-  if (appearance === 'dark' && palette) {
-    return {
-      inputBg: palette.bg,
-      inputBorder: palette.border,
-      ink: palette.text,
-      muted: palette.muted,
-      hairline: palette.border,
-      wash: palette.card,
-      washSelected: palette.card,
-      selectedBg: palette.accent,
-      selectedFg: palette.accentText || '#fff',
-      popoverBg: palette.card,
-      popoverBorder: palette.border,
-      popoverShadow: '0 12px 28px rgba(0, 0, 0, 0.45)',
-    };
-  }
-  return {
-    inputBg: '#FFFFFF',
-    inputBorder: '#D4D4D8',
-    ink: '#09090B',
-    muted: '#71717A',
-    hairline: '#E4E4E7',
-    wash: '#FAFAFA',
-    washSelected: '#F4F4F5',
-    selectedBg: '#09090B',
-    selectedFg: '#FFFFFF',
-    popoverBg: '#FFFFFF',
-    popoverBorder: '#E4E4E7',
-    popoverShadow: '0 12px 28px rgba(9, 9, 11, 0.12)',
-  };
+const MENU = 'absolute inset-x-0 top-full z-30 mt-1 max-h-[260px] overflow-y-auto rounded-[10px] border border-solid border-zinc-300 bg-white shadow-lg';
+const MENU_ROW = 'w-full min-h-[48px] cursor-pointer border-0 border-b border-solid border-zinc-200 bg-white px-3 py-2 text-left text-14 text-zinc-900 last:border-b-0 hover:bg-zinc-50';
+const CHIP = 'u-focus-ring min-h-[44px] cursor-pointer rounded-full border border-solid px-4 text-14 font-medium [overflow-wrap:anywhere]';
+// Waves blue in the admin pages. The technician screens load no Waves colours: there it is their text colour, reversed.
+const CHIP_ON = 'border-[var(--waves-ice-border,var(--text-primary,#18181b))] bg-[var(--waves-ice,var(--text-primary,#18181b))] text-[var(--waves-ocean,var(--surface-primary,#fff))]';
+const CHIP_OFF = 'border-zinc-300 bg-white text-zinc-900';
+// Compact yellow talk-to-text mic inside inputs (owner ruling 2026-12-20, #9968).
+const MIC_SPOT = 'absolute right-2 flex items-center';
+const MIC = { size: 30 };
+
+// A text box with the microphone inside it. `micDisabled` stops the microphone, not the typing.
+export function DictationTextarea({ dictationContext, micDisabled, onDictate, ...rest }) {
+  return (
+    <div className="relative">
+      <Textarea density="touch" data-own-mic="true" className="!pr-12" {...rest} />
+      <div className={cn(MIC_SPOT, 'bottom-2')}>
+        <DictationButton {...MIC} dictationContext={dictationContext} disabled={micDisabled} onAppend={onDictate} />
+      </div>
+    </div>
+  );
 }
 
-// Same geometry as before (48px touch targets, mobile-first); colors themed.
-function themedInputStyle(T) {
-  return {
-    minHeight: 48,
-    border: `1px solid ${T.inputBorder}`,
-    borderRadius: 10,
-    padding: '12px 14px',
-    fontSize: 15,
-    fontWeight: 500,
-    color: T.ink,
-    background: T.inputBg,
-    outline: 'none',
-  };
-}
-
-function themedPopoverStyle(T) {
-  return {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: 'calc(100% + 6px)',
-    zIndex: 30,
-    background: T.popoverBg,
-    border: `1px solid ${T.popoverBorder}`,
-    borderRadius: 12,
-    boxShadow: T.popoverShadow,
-    maxHeight: 220,
-    overflowY: 'auto',
-  };
+// Picked on mousedown: the field's blur closes the list before a click lands.
+function SuggestionRow({ label, meta, onPick }) {
+  return (
+    <button type="button" className={cn('block', MENU_ROW)} onMouseDown={(event) => { event.preventDefault(); onPick(); }}>
+      <span className="block font-medium">{label}</span>
+      {meta && <span className="block text-zinc-500">{meta}</span>}
+    </button>
+  );
 }
 
 function formatAddress(parts) {
@@ -127,17 +89,20 @@ function buildProductOptions(products = [], fallbackOptions = []) {
   return options;
 }
 
+function optionNamed(options, text) {
+  const label = String(text || '').trim().toLowerCase();
+  return options.find((option) => option.label.toLowerCase() === label);
+}
+
 function SearchableProductInput({
   id,
   name,
   value,
   onChange,
   placeholder,
-  inputStyle,
   products,
   fallbackOptions,
   onProductSelect,
-  T,
 }) {
   const [focused, setFocused] = useState(false);
   const options = useMemo(
@@ -150,55 +115,37 @@ function SearchableProductInput({
     .slice(0, 8);
   const showOptions = focused && filtered.length > 0;
   const handleValueChange = (nextValue) => {
-    onChange(nextValue);
-    const exactMatch = options.find((option) => option.label.toLowerCase() === String(nextValue || '').trim().toLowerCase());
-    if (exactMatch?.product) onProductSelect?.(exactMatch.product);
+    const picked = optionNamed(options, nextValue);
+    const product = picked?.product || null;
+    const previous = optionNamed(options, value)?.product || null;
+    // The catalog's spelling, unless a space shows that a longer name is being typed.
+    const name = picked && !/\s$/.test(nextValue) ? picked.label : nextValue;
+    onChange(name);
+    if (product !== previous) onProductSelect?.({ name, product, previous });
   };
 
   return (
-    <div style={{ position: 'relative' }} data-own-mic="true">
-      <input
+    <div className="relative" data-own-mic="true">
+      <Input
+        density="touch"
         id={id}
         name={name}
-        type="text"
         value={value || ''}
         onChange={(event) => handleValueChange(event.target.value)}
         onFocus={() => setFocused(true)}
         onBlur={() => setTimeout(() => setFocused(false), 120)}
-        placeholder={placeholder || 'Search products...'}
+        placeholder={placeholder}
         autoComplete="off"
-        style={{ ...inputStyle, ...themedInputStyle(T) }}
       />
       {showOptions && (
-        <div style={themedPopoverStyle(T)}>
-          {filtered.map((option, index) => (
-            <button
+        <div className={MENU}>
+          {filtered.map((option) => (
+            <SuggestionRow
               key={option.value}
-              type="button"
-              onMouseDown={(event) => {
-                event.preventDefault();
-                handleValueChange(option.value);
-                setFocused(false);
-              }}
-              style={{
-                width: '100%',
-                display: 'block',
-                textAlign: 'left',
-                border: 0,
-                borderBottom: index === filtered.length - 1 ? 'none' : `1px solid ${T.hairline}`,
-                background: T.popoverBg,
-                color: T.ink,
-                padding: '11px 14px',
-                cursor: 'pointer',
-              }}
-            >
-              <span style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>{option.label}</span>
-              {option.meta && (
-                <span style={{ display: 'block', marginTop: 2, fontSize: 12, color: T.muted }}>
-                  {option.meta}
-                </span>
-              )}
-            </button>
+              label={option.label}
+              meta={option.meta}
+              onPick={() => { handleValueChange(option.value); setFocused(false); }}
+            />
           ))}
         </div>
       )}
@@ -222,7 +169,7 @@ function formatMultiSelectValue(values) {
 
 // Always-visible multi-toggle chips (no dropdown) — built for one-thumb
 // field completion. Same comma-joined storage as multi_select.
-function InlineChipsInput({ id, name, value, onChange, options = [], T }) {
+function InlineChipsInput({ id, name, label, value, onChange, options = [] }) {
   const selected = useMemo(() => parseMultiSelectValue(value), [value]);
   const selectedSet = useMemo(() => new Set(selected.map((item) => item.toLowerCase())), [selected]);
   const optionSet = useMemo(() => new Set(options.map((item) => String(item).toLowerCase())), [options]);
@@ -238,7 +185,7 @@ function InlineChipsInput({ id, name, value, onChange, options = [], T }) {
   };
 
   return (
-    <div id={id} style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+    <div id={id} role="group" aria-label={label} className="flex flex-wrap gap-2">
       <input type="hidden" name={name} value={formatMultiSelectValue(selected)} />
       {legacySelections.map((legacy) => (
         <button
@@ -247,17 +194,7 @@ function InlineChipsInput({ id, name, value, onChange, options = [], T }) {
           onClick={() => toggleOption(legacy)}
           aria-label={`Remove legacy value ${legacy}`}
           aria-pressed="true"
-          style={{
-            minHeight: 38,
-            padding: '8px 14px',
-            borderRadius: 999,
-            border: `1px solid ${T.selectedBg}`,
-            background: T.selectedBg,
-            color: T.selectedFg,
-            fontSize: 14,
-            fontWeight: 500,
-            cursor: 'pointer',
-          }}
+          className={cn(CHIP, CHIP_ON)}
         >
           {legacy} ×
         </button>
@@ -270,18 +207,7 @@ function InlineChipsInput({ id, name, value, onChange, options = [], T }) {
             type="button"
             onClick={() => toggleOption(option)}
             aria-pressed={isSelected}
-            style={{
-              minHeight: 38,
-              padding: '8px 14px',
-              borderRadius: 999,
-              border: `1px solid ${isSelected ? T.selectedBg : T.inputBorder}`,
-              background: isSelected ? T.selectedBg : T.wash,
-              color: isSelected ? T.selectedFg : T.ink,
-              fontSize: 14,
-              fontWeight: 500,
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
+            className={cn(CHIP, isSelected ? CHIP_ON : CHIP_OFF)}
           >
             {option}
           </button>
@@ -293,28 +219,19 @@ function InlineChipsInput({ id, name, value, onChange, options = [], T }) {
 
 // Integer stepper for quick counts (traps checked, captures). Stores the
 // number as a string; empty string = not recorded (distinct from 0).
-function CountStepperInput({ id, name, value, onChange, T }) {
+function CountStepperInput({ id, name, value, onChange }) {
   const current = String(value ?? '').trim();
   const n = current === '' ? null : Number(current);
   const setCount = (next) => {
     if (next == null || next < 0) return onChange('');
     onChange(String(Math.min(9999, next)));
   };
-  const buttonStyle = {
-    width: 48,
-    height: 48,
-    borderRadius: 10,
-    border: `1px solid ${T.inputBorder}`,
-    background: T.wash,
-    color: T.ink,
-    fontSize: 20,
-    fontWeight: 500,
-    cursor: 'pointer',
-  };
+  const step = 'u-focus-ring h-12 w-12 cursor-pointer rounded-[10px] border border-solid border-zinc-300 bg-white text-18 font-medium text-zinc-900';
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <button type="button" aria-label="Decrease" style={buttonStyle} onClick={() => setCount(n == null ? null : n - 1)}>−</button>
-      <input
+    <div className="flex items-center gap-2">
+      <button type="button" aria-label="Decrease" className={step} onClick={() => setCount(n == null ? null : n - 1)}>−</button>
+      <Input
+        density="touch"
         id={id}
         name={name}
         type="number"
@@ -329,17 +246,14 @@ function CountStepperInput({ id, name, value, onChange, T }) {
           const parsed = Number(raw);
           if (Number.isInteger(parsed) && parsed >= 0) setCount(parsed);
         }}
-        style={{ ...themedInputStyle(T), width: 88, textAlign: 'center' }}
+        className="!w-[88px] text-center"
       />
-      <button type="button" aria-label="Increase" style={buttonStyle} onClick={() => setCount(n == null ? 1 : n + 1)}>+</button>
+      <button type="button" aria-label="Increase" className={step} onClick={() => setCount(n == null ? 1 : n + 1)}>+</button>
     </div>
   );
 }
 
-// optionDisabledReason(option) → string | null: a non-null reason renders the
-// unchecked option disabled with the reason as its tooltip (already-checked
-// options stay tappable so a stale selection can always be removed).
-function MultiSelectInput({ id, name, value, onChange, inputStyle, options = [], T, optionDisabledReason = null }) {
+function MultiSelectInput({ id, name, value, onChange, options = [] }) {
   const [open, setOpen] = useState(false);
   const selected = useMemo(() => parseMultiSelectValue(value), [value]);
   const selectedSet = useMemo(() => new Set(selected.map((item) => item.toLowerCase())), [selected]);
@@ -354,113 +268,49 @@ function MultiSelectInput({ id, name, value, onChange, inputStyle, options = [],
   };
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div className="relative">
       <input type="hidden" name={name} value={formatMultiSelectValue(selected)} />
       <button
         id={id}
         type="button"
         onClick={() => setOpen((current) => !current)}
         onBlur={() => setTimeout(() => setOpen(false), 120)}
-        style={{
-          ...inputStyle,
-          ...themedInputStyle(T),
-          width: '100%',
-          minHeight: 48,
-          textAlign: 'left',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          cursor: 'pointer',
-        }}
+        className="u-focus-ring flex min-h-[48px] w-full cursor-pointer items-center justify-between gap-3 rounded-[10px] border border-solid border-zinc-300 bg-white px-3 py-2 text-left text-16 text-zinc-900"
       >
-        <span style={{ flex: 1, color: selected.length ? T.ink : T.muted, lineHeight: 1.35 }}>
+        <span className={cn('min-w-0 flex-1 [overflow-wrap:anywhere]', !selected.length && 'text-zinc-500')}>
           {selected.length ? selected.join(', ') : 'Select one or more...'}
         </span>
-        <span style={{ color: T.muted, fontSize: 12, fontWeight: 500 }}>Select</span>
+        <span className="text-14 font-medium text-zinc-500">Select</span>
       </button>
       {open && (
-        <div style={{ ...themedPopoverStyle(T), maxHeight: 260, padding: 6 }}>
+        <div className={MENU}>
           {options.map((option) => {
             const checked = selectedSet.has(String(option || '').toLowerCase());
-            const disabledReason = !checked && optionDisabledReason
-              ? optionDisabledReason(option)
-              : null;
             return (
               <button
                 key={option}
                 type="button"
-                disabled={!!disabledReason}
-                title={disabledReason || undefined}
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={disabledReason ? undefined : () => toggleOption(option)}
-                style={{
-                  width: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  textAlign: 'left',
-                  border: 0,
-                  borderRadius: 8,
-                  background: checked ? T.washSelected : T.popoverBg,
-                  color: T.ink,
-                  padding: '10px 10px',
-                  cursor: disabledReason ? 'not-allowed' : 'pointer',
-                  opacity: disabledReason ? 0.45 : 1,
-                  fontSize: 14,
-                  fontWeight: checked ? 500 : 400,
-                }}
+                onClick={() => toggleOption(option)}
+                className={cn(MENU_ROW, 'flex items-center gap-3', checked && 'font-medium')}
               >
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: 16,
-                    height: 16,
-                    borderRadius: 4,
-                    border: `1px solid ${checked ? T.selectedBg : T.inputBorder}`,
-                    background: T.popoverBg,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flex: '0 0 auto',
-                  }}
-                >
-                  {checked && (
-                    <span
-                      style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: 2,
-                        background: T.selectedBg,
-                        display: 'block',
-                      }}
-                    />
-                  )}
+                <span aria-hidden="true" className={cn('flex h-5 w-5 shrink-0 items-center justify-center rounded-xs border border-solid', checked ? CHIP_ON : CHIP_OFF)}>
+                  {checked && '✓'}
                 </span>
                 <span>{option}</span>
               </button>
             );
           })}
           {selected.length > 0 && (
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              density="touch"
+              className="w-full"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onChange('')}
-              style={{
-                width: '100%',
-                marginTop: 4,
-                border: `1px solid ${T.hairline}`,
-                borderRadius: 8,
-                background: T.popoverBg,
-                color: T.muted,
-                padding: '9px 10px',
-                cursor: 'pointer',
-                fontSize: 13,
-                fontWeight: 500,
-              }}
             >
               Clear selections
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -527,76 +377,37 @@ function noDictationInputProps(field = {}) {
   };
 }
 
-function CustomerSearchInput({ id, name, value, onChange, placeholder, inputStyle, field, T }) {
+function CustomerSearchInput({ id, name, value, onChange, placeholder, field }) {
   const [focused, setFocused] = useState(false);
-  const [results, setResults] = useState([]);
-  const query = String(value || '').trim();
-
-  useEffect(() => {
-    if (!focused || query.length < 2) {
-      setResults([]);
-      return undefined;
-    }
-    const timeout = setTimeout(async () => {
-      try {
-        const response = await adminFetch(`/admin/customers?search=${encodeURIComponent(query)}&limit=8&suggest=1`);
-        const body = await response.json();
-        setResults((body.customers || body || []).slice(0, 8));
-      } catch {
-        setResults([]);
-      }
-    }, 220);
-    return () => clearTimeout(timeout);
-  }, [focused, query]);
+  const { results, failed } = useCustomerSuggestions(value, focused);
 
   return (
-    <div style={{ position: 'relative' }} data-own-mic="true">
-      <input
+    <div className="relative" data-own-mic="true">
+      <Input
+        density="touch"
         id={id}
         name={name}
-        type="text"
         value={value || ''}
         onChange={(event) => onChange(event.target.value)}
         onFocus={() => setFocused(true)}
         onBlur={() => setTimeout(() => setFocused(false), 120)}
-        placeholder={placeholder || 'Search customers or type contractor name'}
+        placeholder={placeholder}
         autoComplete="off"
         {...noDictationInputProps(field)}
-        style={{ ...inputStyle, ...themedInputStyle(T) }}
       />
+      {focused && failed && (
+        <div role="status" className="mt-1 text-14 text-zinc-500">Couldn't search customers. Try again.</div>
+      )}
       {focused && results.length > 0 && (
-        <div style={themedPopoverStyle(T)}>
-          {renderWithDidYouMean(results, (customer, index) => {
+        <div className={MENU}>
+          {renderWithDidYouMean(results, (customer) => {
             const label = customerDisplayName(customer) || 'Customer';
-            const meta = customerSearchMeta(customer, field);
             return (
-              <button
-                key={customer.id || `${label}-${index}`}
-                type="button"
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  onChange(customerSearchValue(customer, field) || label);
-                  setFocused(false);
-                }}
-                style={{
-                  width: '100%',
-                  display: 'block',
-                  textAlign: 'left',
-                  border: 0,
-                  borderBottom: index === results.length - 1 ? 'none' : `1px solid ${T.hairline}`,
-                  background: T.popoverBg,
-                  color: T.ink,
-                  padding: '11px 14px',
-                  cursor: 'pointer',
-                }}
-              >
-                <span style={{ display: 'block', fontSize: 14, fontWeight: 500 }}>{label}</span>
-                {meta && (
-                  <span style={{ display: 'block', marginTop: 2, fontSize: 12, color: T.muted }}>
-                    {meta}
-                  </span>
-                )}
-              </button>
+              <SuggestionRow
+                label={label}
+                meta={customerSearchMeta(customer, field)}
+                onPick={() => { onChange(customerSearchValue(customer, field) || label); setFocused(false); }}
+              />
             );
           })}
         </div>
@@ -613,6 +424,24 @@ export function hasCatalogBackedProjectFields(fields = []) {
 export function normalizeApplicationRows(value) {
   if (!Array.isArray(value)) return [];
   return value.filter((row) => row && typeof row === 'object' && !Array.isArray(row));
+}
+
+const PRODUCT_FACTS = [
+  ['epa_registration', (product) => product?.epa_reg_number || product?.epaRegNumber || ''],
+  ['active_ingredient', (product) => product?.active_ingredient || product?.activeIngredient || ''],
+];
+
+// The EPA number and active ingredient print beside the product on a state certificate, so they
+// follow it. A catalog product sets both, blank when none is on file (the applicator's ID follows
+// the same rule). A typed name that is not in the catalog takes back what the last product filled in.
+export function productFacts(fields, values, { product, previous }) {
+  const facts = {};
+  for (const [key, read] of PRODUCT_FACTS) {
+    if (!fields?.some((field) => field.key === key)) continue;
+    if (product) facts[key] = read(product);
+    else if (read(previous) && values[key] === read(previous)) facts[key] = '';
+  }
+  return facts;
 }
 
 function rowChemistryInputs(row = {}) {
@@ -652,12 +481,23 @@ function applyRowChemistry(prevRow, nextRow) {
   return out;
 }
 
+const CHEMISTRY_INPUTS = ['product_name', 'square_footage', 'linear_feet', 'trench_depth_ft', 'concentration_pct'];
+
+// One edit of the findings. A certificate's first application keeps these same keys at the top
+// level. Only an edit of one of the inputs recalculates: the numbers of a saved certificate do
+// not move because another field was corrected.
+export function editedFindings(fields, findings, key, value) {
+  const next = { ...findings, [key]: value };
+  const recalculates = CHEMISTRY_INPUTS.includes(key) && fields?.some((field) => field.key === 'gallons_applied');
+  return recalculates ? applyRowChemistry(findings, next) : next;
+}
+
 // Repeatable per-product application block (pre-treatment certificate):
 // each row carries its own method + product + EPA/A.I./concentration +
 // coverage so a combined job (soil barrier + wood treatment) records one
 // FDACS 5E-14.106 entry per product. Rows live in the findings as an array
 // of objects; the primary application stays in the flat top-level keys.
-function ApplicationsRepeaterInput({ field, id, name, value, onChange, inputStyle, products, palette, appearance, T }) {
+function ApplicationsRepeaterInput({ field, id, name, value, onChange, products }) {
   const rows = normalizeApplicationRows(value);
   const subFields = Array.isArray(field.fields) ? field.fields : [];
   const indexOffset = Number(field.itemIndexOffset) || 1;
@@ -671,133 +511,55 @@ function ApplicationsRepeaterInput({ field, id, name, value, onChange, inputStyl
     onChange(next);
   };
 
-  const handleRowProductSelect = (index, product) => {
-    const productName = productLabel(product);
-    const epaRegistration = product?.epa_reg_number || product?.epaRegNumber || '';
-    const activeIngredient = product?.active_ingredient || product?.activeIngredient || '';
-    const next = rows.map((row, i) => {
-      if (i !== index) return row;
-      const picked = {
-        ...row,
-        product_name: productName || row.product_name || '',
-        ...(epaRegistration ? { epa_registration: epaRegistration } : {}),
-        ...(activeIngredient ? { active_ingredient: activeIngredient } : {}),
-      };
-      return applyRowChemistry(row, picked);
-    });
-    onChange(next);
+  const handleRowProductSelect = (index, change) => {
+    onChange(rows.map((row, i) => (i === index
+      ? applyRowChemistry(row, { ...row, product_name: change.name, ...productFacts(subFields, row, change) })
+      : row)));
   };
 
   const addRow = () => onChange([...rows, {}]);
   const removeRow = (index) => onChange(rows.filter((_, i) => i !== index));
 
   return (
-    <div id={id} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {field.description && (
-        <div style={{ fontSize: 12, color: T.muted, lineHeight: 1.5 }}>{field.description}</div>
-      )}
+    <div id={id} className="grid gap-3">
       {rows.map((row, index) => {
         const chem = computePretreatChemistry(rowChemistryInputs(row));
+        const note = (key) => {
+          if (key === 'product_name') return chem.status === 'not_applicable' && chem.note;
+          if (!['concentration_pct', 'gallons_applied'].includes(key)) return '';
+          if (chem.status === 'not_applicable') return 'Not applicable for this product — kept blank on the certificate.';
+          if (chem.status !== 'ok') return '';
+          if (key === 'gallons_applied') return chem.note && `Auto-calculated: ${chem.note}.`;
+          return "Auto-filled with the label's standard pre-construction dilution — overtype to record a different labeled rate.";
+        };
         return (
-          <div
-            key={index}
-            style={{
-              border: `1px solid ${T.hairline}`,
-              borderRadius: 12,
-              background: T.wash,
-              padding: '12px 14px',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
-              <div style={{ fontSize: 13, fontWeight: 500, color: T.ink }}>
+          <div key={index} className="grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3">
+            <div className="flex items-center justify-between gap-2 text-14 font-medium text-zinc-900">
+              <span>
                 {itemLabel} {index + indexOffset}
-                {row._scheduled_service_label ? (
-                  <span style={{ marginLeft: 7, color: T.muted, fontSize: 11, fontWeight: 500 }}>
-                    Scheduled · {row._scheduled_service_label}
-                  </span>
-                ) : null}
+                {row._scheduled_service_label && <span className="ml-2 text-zinc-500">Scheduled · {row._scheduled_service_label}</span>}
+              </span>
+              <Button variant="ghost" density="touch" onClick={() => removeRow(index)}>Remove</Button>
+            </div>
+            {subFields.map((subField) => (
+              <div key={subField.key} className="grid gap-1.5">
+                <label htmlFor={`${id}-${index}-${subField.key}`} className="ui-label">{subField.label}</label>
+                <ProjectFindingFieldInput
+                  field={subField}
+                  id={`${id}-${index}-${subField.key}`}
+                  name={`${name}[${index}].${subField.key}`}
+                  value={row[subField.key] || ''}
+                  onChange={(nextValue) => updateRow(index, subField.key, nextValue)}
+                  products={products}
+                  onProductSelect={(change) => handleRowProductSelect(index, change)}
+                />
+                {note(subField.key) && <div className="text-14 text-zinc-500">{note(subField.key)}</div>}
               </div>
-              <button
-                type="button"
-                onClick={() => removeRow(index)}
-                style={{
-                  border: `1px solid ${T.hairline}`,
-                  borderRadius: 8,
-                  background: T.popoverBg,
-                  color: T.muted,
-                  fontSize: 12,
-                  fontWeight: 500,
-                  padding: '6px 10px',
-                  cursor: 'pointer',
-                }}
-              >
-                Remove
-              </button>
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {subFields.map((subField) => {
-                return (
-                  <div key={subField.key}>
-                    <label
-                      htmlFor={`${id}-${index}-${subField.key}`}
-                      style={{ display: 'block', fontSize: 12, fontWeight: 500, color: T.ink, marginBottom: 6 }}
-                    >
-                      {subField.label}
-                    </label>
-                    <ProjectFindingFieldInput
-                      field={subField}
-                      id={`${id}-${index}-${subField.key}`}
-                      name={`${name}[${index}].${subField.key}`}
-                      value={row[subField.key] || ''}
-                      onChange={(nextValue) => updateRow(index, subField.key, nextValue)}
-                      inputStyle={inputStyle}
-                      products={products}
-                      onProductSelect={(product) => handleRowProductSelect(index, product)}
-                      palette={palette}
-                      appearance={appearance}
-                    />
-                    {subField.key === 'product_name' && chem.status === 'not_applicable' && chem.note && (
-                      <div style={{ fontSize: 11, color: T.muted, marginTop: 6 }}>{chem.note}</div>
-                    )}
-                    {subField.key === 'concentration_pct' && chem.status === 'ok' && (
-                      <div style={{ fontSize: 11, color: T.muted, marginTop: 6 }}>
-                        Auto-filled with the label&apos;s standard pre-construction dilution — overtype to record a different labeled rate.
-                      </div>
-                    )}
-                    {subField.key === 'gallons_applied' && chem.status === 'ok' && chem.note && (
-                      <div style={{ fontSize: 11, color: T.muted, marginTop: 6 }}>
-                        Auto-calculated: {chem.note}.
-                      </div>
-                    )}
-                    {(subField.key === 'concentration_pct' || subField.key === 'gallons_applied') && chem.status === 'not_applicable' && (
-                      <div style={{ fontSize: 11, color: T.muted, marginTop: 6 }}>
-                        Not applicable for this product — kept blank on the certificate.
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            ))}
           </div>
         );
       })}
-      <button
-        type="button"
-        onClick={addRow}
-        style={{
-          border: `1px dashed ${T.inputBorder}`,
-          borderRadius: 10,
-          background: T.popoverBg,
-          color: T.ink,
-          fontSize: 14,
-          fontWeight: 500,
-          padding: '12px 14px',
-          cursor: 'pointer',
-          textAlign: 'center',
-        }}
-      >
-        + {field.addLabel || `Add ${itemLabel.toLowerCase()}`}
-      </button>
+      <Button density="touch" className="w-full" onClick={addRow}>+ {field.addLabel || `Add ${itemLabel.toLowerCase()}`}</Button>
     </div>
   );
 }
@@ -808,17 +570,12 @@ export default function ProjectFindingFieldInput({
   name,
   value,
   onChange,
-  inputStyle,
   products = [],
   onProductSelect,
-  palette,
-  appearance = 'light',
-  optionDisabledReason = null,
   // { customerId, serviceId } of the record these findings belong to: the
   // field's mic sends it so server dictation spells that customer's name.
   dictationContext,
 }) {
-  const T = resolveFieldTheme(appearance, palette);
   if (field.type === 'applications') {
     return (
       <ApplicationsRepeaterInput
@@ -827,11 +584,7 @@ export default function ProjectFindingFieldInput({
         name={name}
         value={value}
         onChange={onChange}
-        inputStyle={inputStyle}
         products={products}
-        palette={palette}
-        appearance={appearance}
-        T={T}
       />
     );
   }
@@ -845,7 +598,8 @@ export default function ProjectFindingFieldInput({
         onChange={onChange}
         onSelect={(parts) => onChange(formatAddress(parts))}
         placeholder={field.placeholder || 'Start typing the treatment address'}
-        style={{ ...inputStyle, ...themedInputStyle(T) }}
+        appearance="admin"
+        className={inputStyles({ density: 'touch' })}
       />
     );
   }
@@ -858,11 +612,9 @@ export default function ProjectFindingFieldInput({
         value={value || ''}
         onChange={onChange}
         placeholder={field.placeholder}
-        inputStyle={inputStyle}
         products={products}
         fallbackOptions={field.options || []}
         onProductSelect={onProductSelect}
-        T={T}
       />
     );
   }
@@ -875,9 +627,7 @@ export default function ProjectFindingFieldInput({
         value={value || ''}
         onChange={onChange}
         placeholder={field.placeholder}
-        inputStyle={inputStyle}
         field={field}
-        T={T}
       />
     );
   }
@@ -894,13 +644,7 @@ export default function ProjectFindingFieldInput({
     const currentValue = String(value || '').trim();
     const hasCurrentOption = !currentValue || options.some((option) => option.value === currentValue);
     return (
-      <select
-        id={id}
-        name={name}
-        value={value || ''}
-        onChange={(event) => onChange(event.target.value)}
-        style={{ ...inputStyle, ...themedInputStyle(T) }}
-      >
+      <Select density="touch" id={id} name={name} value={value || ''} onChange={(event) => onChange(event.target.value)}>
         <option value="">Select...</option>
         {!hasCurrentOption && (
           <option value={currentValue}>{currentValue}</option>
@@ -910,7 +654,7 @@ export default function ProjectFindingFieldInput({
             {option.label}
           </option>
         ))}
-      </select>
+      </Select>
     );
   }
 
@@ -921,10 +665,7 @@ export default function ProjectFindingFieldInput({
         name={name}
         value={value || ''}
         onChange={onChange}
-        inputStyle={inputStyle}
         options={field.options || []}
-        T={T}
-        optionDisabledReason={optionDisabledReason}
       />
     );
   }
@@ -934,10 +675,10 @@ export default function ProjectFindingFieldInput({
       <InlineChipsInput
         id={id}
         name={name}
+        label={field.label}
         value={value || ''}
         onChange={onChange}
         options={field.options || []}
-        T={T}
       />
     );
   }
@@ -949,55 +690,26 @@ export default function ProjectFindingFieldInput({
         name={name}
         value={value}
         onChange={onChange}
-        T={T}
       />
     );
   }
 
   if (field.type === 'textarea') {
+    const box = {
+      id, name, rows: 3, value: value || '', placeholder: field.placeholder || '', onChange: (event) => onChange(event.target.value),
+    };
     const noDictationProps = noDictationInputProps(field);
-    const suppressDictation = Boolean(noDictationProps['data-no-dictation']);
-    return (
-      <div style={{ position: 'relative' }}>
-        <textarea
-          id={id}
-          name={name}
-          value={value || ''}
-          onChange={(event) => onChange(event.target.value)}
-          placeholder={field.placeholder || ''}
-          rows={3}
-          data-own-mic={suppressDictation ? undefined : 'true'}
-          {...noDictationProps}
-          style={{
-            ...inputStyle,
-            ...themedInputStyle(T),
-            resize: 'vertical',
-            minHeight: 92,
-            ...(suppressDictation ? {} : { paddingRight: 44 }),
-          }}
-        />
-        {!suppressDictation && (
-          <div style={{ position: 'absolute', right: 8, bottom: 8 }}>
-            <DictationButton palette={palette} dictationContext={dictationContext} onAppend={(text) => onChange(appendDictation(value, text))} />
-          </div>
-        )}
-      </div>
-    );
+    if (noDictationProps['data-no-dictation']) return <Textarea density="touch" {...box} {...noDictationProps} />;
+    return <DictationTextarea {...box} dictationContext={dictationContext} onDictate={(text) => onChange(appendDictation(value, text))} />;
   }
 
   const isDateOrTime = field.type === 'date' || field.type === 'time';
   const noDictationProps = noDictationInputProps(field);
   const suppressDictation = Boolean(noDictationProps['data-no-dictation']);
-  // iOS WebKit gives date/time inputs an intrinsic shadow-DOM width that can
-  // exceed width:100% — clamp it and drop the native appearance so the field
-  // tracks the container like the sibling text inputs (same treatment the
-  // project-date input in CreateProjectModal already carries).
-  const dateOrTimeClamp = isDateOrTime
-    ? { WebkitAppearance: 'none', appearance: 'none', minWidth: 0, maxWidth: '100%' }
-    : {};
   return (
-    <div style={{ position: 'relative' }} data-own-mic="true">
-      <input
+    <div className="relative" data-own-mic="true">
+      <Input
+        density="touch"
         id={id}
         name={name}
         type={isDateOrTime ? field.type : 'text'}
@@ -1005,18 +717,34 @@ export default function ProjectFindingFieldInput({
         onChange={(event) => onChange(event.target.value)}
         placeholder={field.placeholder || ''}
         {...noDictationProps}
-        style={{
-          ...inputStyle,
-          ...themedInputStyle(T),
-          ...dateOrTimeClamp,
-          ...((isDateOrTime || suppressDictation) ? {} : { paddingRight: 44 }),
-        }}
+        // iOS WebKit gives date/time inputs an intrinsic width that can exceed 100%: without the
+        // native appearance the field tracks its container like the text inputs.
+        className={cn(isDateOrTime ? 'max-w-full appearance-none' : !suppressDictation && '!pr-12')}
       />
       {!isDateOrTime && !suppressDictation && (
-        <div style={{ position: 'absolute', right: 7, top: '50%', transform: 'translateY(-50%)' }}>
-          <DictationButton palette={palette} dictationContext={dictationContext} onAppend={(text) => onChange(appendDictation(value, text))} />
+        <div className={cn(MIC_SPOT, 'inset-y-0')}>
+          <DictationButton {...MIC} dictationContext={dictationContext} onAppend={(text) => onChange(appendDictation(value, text))} />
         </div>
       )}
+    </div>
+  );
+}
+
+// One field of a report form: the heading when a new section starts, the label with an optional button
+// beside it, the control, and an optional line below it.
+export function ProjectFindingRow({ field, previous, id, action, note, noteError = false, ...control }) {
+  return (
+    <div className="grid gap-1.5">
+      {field.section && field.section !== previous?.section && (
+        <h3 className="m-0 mb-1 mt-4 border-0 border-b border-solid border-[var(--border-default,theme(colors.zinc.200))] pb-2 text-16 font-semibold">{field.section}</h3>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* A field named after its section would say it twice. */}
+        {field.label !== field.section && <label className="ui-label" htmlFor={id}>{field.label}</label>}
+        {action}
+      </div>
+      <ProjectFindingFieldInput field={field} id={id} name={`findings.${field.key}`} {...control} />
+      {note && <p className={cn('m-0', noteError ? 'text-alert-fg' : 'text-ink-secondary')}>{note}</p>}
     </div>
   );
 }

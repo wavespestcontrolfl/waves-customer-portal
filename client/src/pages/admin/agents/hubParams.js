@@ -34,6 +34,9 @@ export function useHubParams() {
   return {
     tab: searchParams.get("tab"),
     area: searchParams.get("area") || PARAM_DEFAULTS.area,
+    // One-shot: a lane card's "Change model" link; the Models tab opens that
+    // lane's picker and drops the param.
+    lane: searchParams.get("lane"),
     window: WINDOWS.includes(windowParam) ? windowParam : PARAM_DEFAULTS.window,
     status: STATUSES.includes(statusParam) ? statusParam : PARAM_DEFAULTS.status,
     set,

@@ -83,7 +83,7 @@ export default function MigrationSetDialog({ data, catalog, onClose, onDraft }) 
     <Dialog open onClose={onClose} size="md">
       <DialogHeader>
         <DialogTitle>Move a model</DialogTitle>
-        <p className="m-0 mt-1 text-13 text-ink-secondary">
+        <p className="m-0 mt-1 text-14 text-ink-secondary">
           {!fromId ? "Which model is moving?" : !target ? `Everything on ${modelLabel(catalog, fromId)} — now pick where it moves to.` : `${modelLabel(catalog, fromId)} → ${target.label || target.id}`}
         </p>
       </DialogHeader>
@@ -93,9 +93,9 @@ export default function MigrationSetDialog({ data, catalog, onClose, onDraft }) 
             {inUse.map(([id, n]) => (
               <li key={id} className="flex items-center justify-between gap-2 px-3 py-2">
                 <span className="text-14 text-zinc-900">
-                  {modelLabel(catalog, id)} <span className="text-13 text-ink-tertiary u-nums">{n} lane{n === 1 ? "" : "s"}</span>
+                  {modelLabel(catalog, id)} <span className="text-14 text-ink-tertiary u-nums">{n} lane{n === 1 ? "" : "s"}</span>
                 </span>
-                <Button size="sm" variant="secondary" onClick={() => setFromId(id)}>
+                <Button size="sm" onClick={() => setFromId(id)}>
                   Move
                 </Button>
               </li>
@@ -106,27 +106,27 @@ export default function MigrationSetDialog({ data, catalog, onClose, onDraft }) 
             <Button size="sm" onClick={() => setPicking(true)} className="self-start">
               Pick the target model
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => setFromId(null)} className="self-start">
+            <Button size="sm" variant="ghost" onClick={() => setFromId(null)} className="self-start">
               Back
             </Button>
           </div>
         ) : (
           <div className="flex flex-col gap-3">
             {target.unverified && (
-              <div className="text-13 text-alert-fg" role="alert">
+              <div className="text-14 text-alert-fg" role="alert">
                 {target.label || target.id} could not be checked with the provider on this server. Confirm the id is enabled for the prod account before applying.
               </div>
             )}
             {GROUPS.map((g) => (
               <section key={g.key} aria-labelledby={`migration-${g.key}`} className="flex flex-col gap-1">
                 <h3 id={`migration-${g.key}`} className="m-0 text-14 font-medium text-zinc-900">
-                  {g.label} <span className="text-13 font-normal text-ink-tertiary u-nums">{laneCount(g.key)} lane{laneCount(g.key) === 1 ? "" : "s"}</span>
+                  {g.label} <span className="text-14 font-normal text-ink-tertiary u-nums">{laneCount(g.key)} lane{laneCount(g.key) === 1 ? "" : "s"}</span>
                 </h3>
-                <p className="m-0 text-13 text-ink-secondary">{g.help}</p>
+                <p className="m-0 text-14 text-ink-secondary">{g.help}</p>
                 {envCount(g.key) > 0 && (
                   <ul className="m-0 flex list-none flex-col divide-y divide-zinc-200 border-hairline border-zinc-200 p-0">
                     {set[g.key].map((e) => (
-                      <li key={e.env || `fixed:${e.label}`} className="flex flex-col gap-0.5 px-3 py-2 text-13">
+                      <li key={e.env || `fixed:${e.label}`} className="flex flex-col gap-0.5 px-3 py-2 text-14">
                         <span className="text-zinc-900">
                           {e.lanes.length === 1 ? e.lanes[0].name : `${e.lanes.length} lanes`}
                           {e.kind === "selector" && e.lanes.length > 1 ? " sharing one setting" : ""}
@@ -143,12 +143,12 @@ export default function MigrationSetDialog({ data, catalog, onClose, onDraft }) 
         )}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           Close
         </Button>
         {target && (
           <>
-            <Button variant="secondary" onClick={() => draft(["eligible", "shadow"])} disabled={envCount("eligible") + envCount("shadow") === 0}>
+            <Button onClick={() => draft(["eligible", "shadow"])} disabled={envCount("eligible") + envCount("shadow") === 0}>
               Draft eligible + shadow
             </Button>
             <Button onClick={() => draft(["eligible"])} disabled={envCount("eligible") === 0}>

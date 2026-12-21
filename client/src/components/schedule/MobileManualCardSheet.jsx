@@ -1,7 +1,7 @@
+// admin-ui-standard: v1
 // In-app manual credit card entry sheet. Opened from MobilePaymentSheet's
 // "Manual Credit Card Entry" row so the tech doesn't have to kick the
-// customer to an external browser tab. Mirrors the Square-style layout
-// per IMG_3861: large amount header, Stripe card fields, Charge button.
+// customer to an external browser tab.
 //
 // Uses the invoice token surcharge flow:
 //   GET  /api/pay/:token                             -> invoice.saveRequired
@@ -18,7 +18,9 @@
 // /finalize (codex #5434 r1 P1) — the same contract as the customer pay
 // page. A one-off invoice saves nothing, shows nothing, attests nothing.
 
-import { ArrowLeft } from 'lucide-react';
+import { PaymentSheet, PaymentTotal } from './PaymentSheet';
+import { Button } from '../ui/Button';
+import useModalFocus from '../../hooks/useModalFocus';
 import { useEffect, useRef, useState } from 'react';
 import { getStripe } from '../../lib/stripeLoader';
 import SaveCardConsent from '../billing/SaveCardConsent';
@@ -26,6 +28,14 @@ import { consentAttestation } from '../../lib/paymentMethodConsentText';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+
+function cardAppearance() {
+  return {
+    theme: document.documentElement.dataset.adminTheme === 'dark' ? 'night' : 'stripe',
+    variables: { fontFamily: 'Roboto, system-ui, sans-serif', fontSizeBase: '16px' },
+    rules: { '.Input': { padding: '14px 16px' } },
+  };
+}
 
 export default function MobileManualCardSheet({
   desktopVisible = false,
@@ -100,30 +110,7 @@ export default function MobileManualCardSheet({
         const elements = stripe.elements({
           clientSecret: setup.clientSecret,
           paymentMethodCreation: 'manual',
-          appearance: {
-            theme: 'stripe',
-            variables: {
-              colorPrimary: '#111111',
-              colorBackground: '#FFFFFF',
-              colorText: '#111111',
-              colorDanger: '#C2410C',
-              fontFamily: "'DM Sans', system-ui, sans-serif",
-              borderRadius: '10px',
-            },
-            rules: {
-              '.Input': {
-                border: '1px solid #E5E5E5',
-                boxShadow: 'none',
-                padding: '14px 16px',
-                fontSize: '16px',
-              },
-              '.Input:focus': {
-                border: '1px solid #111111',
-                boxShadow: '0 0 0 3px rgba(17,17,17,0.12)',
-              },
-              '.Label': { display: 'none' },
-            },
-          },
+          appearance: cardAppearance(),
         });
         elementsRef.current = elements;
 
@@ -240,93 +227,62 @@ export default function MobileManualCardSheet({
   // until it settles (lib/reloadHolds.js).
   const chargeWhileHeld = () => holdReloadWhileSending('card-payment', handleCharge);
 
+  const back = () => { if (!processing) onClose?.(); };
+  const dialogRef = useModalFocus(true, back);
   const canCharge = ready && complete && !processing && !initError;
   const displayedTotal = quoteData?.total ?? amount;
 
   return (
-    <div className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
-      {/* Header */}
-      <div
-        className="sticky top-0 bg-white flex items-center px-3"
-        style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
-      >
-        <button
-          type="button"
-          onClick={() => { if (!processing) onClose?.(); }}
-          disabled={processing}
-          aria-label="Back"
-          className="flex items-center justify-center h-11 w-11 rounded-full u-focus-ring text-zinc-900 disabled:opacity-50"
-          style={{ background: '#F4F4F5' }}
-        >
-          <ArrowLeft size={20} strokeWidth={2} />
-        </button>
-        <div className="flex-1" />
-      </div>
+    <PaymentSheet
+      ref={dialogRef}
+      title="Manual card payment"
+      back
+      onClose={back}
+      busy={processing}
+      desktopVisible={desktopVisible}
+      stackedOverSheet={stackedOverSheet}
+    >
+      <PaymentTotal label={quoteData ? 'Total charge' : 'Invoice total'} amount={`$${displayedTotal.toFixed(2)}`}>
+        {quoteData
+          ? `$${quoteData.base.toFixed(2)} invoice + $${quoteData.surcharge.toFixed(2)} card fee`
+          : 'Credit card fee shown before charging'}
+      </PaymentTotal>
 
-      <div className="px-5 pt-2 pb-10 mx-auto" style={{ maxWidth: 560 }}>
-        {/* Amount */}
-        <div
-          className="text-zinc-900"
-          style={{ fontSize: 56, fontWeight: 500, letterSpacing: '-0.02em', lineHeight: 1.05 }}
-        >
-          ${displayedTotal.toFixed(2)}
-        </div>
-        <div
-          className="text-ink-secondary"
-          style={{ fontSize: 15, marginTop: 8 }}
-        >
-          {quoteData
-            ? `$${quoteData.base.toFixed(2)} invoice + $${quoteData.surcharge.toFixed(2)} card fee`
-            : 'Credit card fee shown before charging'}
-        </div>
-
-        {/* Card form — Stripe Payment Element restricted to card tender */}
-        <div style={{ marginTop: 24 }}>
-          <div ref={mountRef} style={{ minHeight: 180 }} />
-          {initError && (
-            <div className="text-alert-fg" style={{ fontSize: 13, marginTop: 10 }}>
-              {initError}
-            </div>
-          )}
-          {formError && !initError && (
-            <div className="text-alert-fg" style={{ fontSize: 13, marginTop: 10 }}>
-              {formError}
-            </div>
-          )}
-        </div>
-
-        {/* Required-save invoices keep this card on file for Auto Pay: the
-            locked authorization the customer reads before the charge — the
-            text whose version the sheet attests. */}
-        {saveRequired && !initError && (
-          <SaveCardConsent
-            locked
-            onChange={() => {}}
-            methodType="card"
-            headline="This card will be kept on file for Auto Pay — please read before charging"
-            style={{ marginTop: 16 }}
-          />
+      {/* Card form — Stripe Payment Element restricted to card tender */}
+      <div className="visit-sheet-panel p-4">
+        <div ref={mountRef} style={{ minHeight: 180 }} />
+        {initError && (
+          <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }}>
+            {initError}
+          </div>
         )}
-
-        {/* Charge */}
-        <button
-          type="button"
-          onClick={chargeWhileHeld}
-          disabled={!canCharge}
-          className="w-full rounded-full u-focus-ring"
-          style={{
-            marginTop: 20,
-            padding: '18px 24px',
-            fontSize: 17,
-            fontWeight: 500,
-            background: canCharge ? '#111111' : '#E5E5E5',
-            color: canCharge ? '#FFFFFF' : '#A3A3A3',
-            border: 'none',
-          }}
-        >
-          {processing ? 'Charging…' : awaitingConfirm ? `Confirm & charge $${displayedTotal.toFixed(2)}` : 'Continue'}
-        </button>
+        {formError && !initError && (
+          <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }}>
+            {formError}
+          </div>
+        )}
       </div>
-    </div>
+
+      {/* Required-save invoices keep this card on file for Auto Pay: the
+          locked authorization the customer reads before the charge — the
+          text whose version the sheet attests. */}
+      {saveRequired && !initError && (
+        <SaveCardConsent
+          locked
+          onChange={() => {}}
+          methodType="card"
+          headline="This card will be kept on file for Auto Pay — please read before charging"
+          style={{ marginTop: 16 }}
+        />
+      )}
+
+      {/* Charge */}
+      <Button density="touch" className="w-full !min-h-12"
+        onClick={chargeWhileHeld}
+        disabled={!canCharge}
+      >
+        {processing ? 'Charging…' : awaitingConfirm ? `Confirm & charge $${displayedTotal.toFixed(2)}` : 'Continue'}
+      </Button>
+    </PaymentSheet>
   );
 }

@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+// Mail templates: a reload after a save, a preview or a link must not replace what
+// staff typed. Synthetic templates only; every request is answered here.
+import "@testing-library/jest-dom/vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import EmailTemplatesPanelV2 from "./EmailTemplatesPanelV2";
+
+const template = (letter, over = {}) => ({ id: `t-${letter}`, template_key: `tpl_${letter}`, name: `Template ${letter.toUpperCase()}`, mode: "service", status: "active", allowed_variables: [], ...over });
+const templates = [template("a"), template("b"), template("m", { mode: "marketing" })];
+const blocks = [{ type: "list", items: ["First example point", "Second example point"] }];
+let versionStatus;
+let requests;
+let hold; // an answer that waits, by request
+
+beforeEach(() => {
+  versionStatus = "draft";
+  requests = [];
+  hold = {};
+  Element.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+    const path = String(url).replace(/^.*\/admin\/email-templates/, "");
+    requests.push(`${options.method || "GET"} ${path}`);
+    await hold[requests.at(-1)];
+    const answer = () => {
+      if (path === "") return { templates };
+      if (path.startsWith("/preference-groups")) return { groups: [] };
+      if (path.startsWith("/issues")) return { issues: [{ id: "issue-1", reason: "Example issue", template_key: "tpl_m", metadata: { template_key: "tpl_m" } }] };
+      if (path.startsWith("/suppressions")) return { suppressions: [], stats: [] };
+      if (path.endsWith("/preview")) return { html: "<p>Example</p>", missingPayload: [] };
+      if (path.startsWith("/versions/")) return { version: {} };
+      const letter = path.slice(-1);
+      return {
+        template: templates.find((t) => t.template_key === `tpl_${letter}`),
+        versions: [{ id: `v-${letter}`, version_number: 1, status: versionStatus, subject: `Subject ${letter.toUpperCase()}`, blocks }],
+        fixtures: [{ id: `f-${letter}`, name: "Example data", payload: { first_name: "Pat" }, is_default: true }],
+      };
+    };
+    return { ok: true, status: 200, json: async () => answer() };
+  }));
+});
+afterEach(() => { cleanup(); window.location.hash = ""; vi.unstubAllGlobals(); });
+
+const previewData = () => screen.getByDisplayValue(/first_name/);
+
+it("keeps the typed preview data after Preview", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  fireEvent.change(previewData(), { target: { value: '{ "first_name": "Sam" }' } });
+  fireEvent.click(screen.getByRole("button", { name: /^Preview/ }));
+  await waitFor(() => expect(requests).toContain("POST /versions/v-a/preview"));
+  await waitFor(() => expect(previewData()).toHaveValue('{ "first_name": "Sam" }'));
+});
+
+it("keeps the words typed while a draft save runs", async () => {
+  let finish;
+  hold["PUT /versions/v-a"] = new Promise((resolve) => { finish = resolve; });
+  render(<EmailTemplatesPanelV2 />);
+  fireEvent.change(await screen.findByDisplayValue("Subject A"), { target: { value: "Saved words" } });
+  // The first Save belongs to the draft, the second to the preview data.
+  fireEvent.click(screen.getAllByRole("button", { name: /^Save$/ })[0]);
+  await waitFor(() => expect(requests).toContain("PUT /versions/v-a"));
+  fireEvent.change(screen.getByDisplayValue("Saved words"), { target: { value: "Saved words and more" } });
+  await act(async () => finish());
+  await waitFor(() => expect(requests.filter((r) => r === "GET /tpl_a")).toHaveLength(2));
+  expect(await screen.findByDisplayValue("Saved words and more")).toBeInTheDocument();
+});
+
+it("keeps unsaved draft text when the template settings are saved", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  fireEvent.change(await screen.findByDisplayValue("Subject A"), { target: { value: "Subject typed but not saved" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  expect(await screen.findByText("Template settings saved")).toBeInTheDocument();
+  expect(screen.getByDisplayValue("Subject typed but not saved")).toBeInTheDocument();
+});
+
+it("opens a linked template once, and a later reload keeps the one staff chose", async () => {
+  window.location.hash = "#tab=email_templates&key=tpl_b";
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject B");
+  fireEvent.click(screen.getByText("Template A"));
+  await screen.findByDisplayValue("Subject A");
+  fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+  expect(await screen.findByText("Template settings saved")).toBeInTheDocument();
+  expect(screen.getByDisplayValue("Subject A")).toBeInTheDocument();
+});
+
+it("opens the template of a second link while the panel stays on screen", async () => {
+  window.location.hash = "#tab=email_templates&key=tpl_b";
+  const view = render(<EmailTemplatesPanelV2 routeHash={window.location.hash} />);
+  await screen.findByDisplayValue("Subject B");
+  window.location.hash = "#tab=email_templates&key=tpl_a";
+  view.rerender(<EmailTemplatesPanelV2 routeHash={window.location.hash} />);
+  expect(await screen.findByDisplayValue("Subject A")).toBeInTheDocument();
+});
+
+it("scrolls only to the last of two quick links, and leaves no timer behind when it closes", async () => {
+  const view = render(<EmailTemplatesPanelV2 />);
+  const follow = (key) => {
+    window.location.hash = `#tab=email_templates&key=${key}`;
+    view.rerender(<EmailTemplatesPanelV2 routeHash={window.location.hash} />);
+  };
+  await screen.findByDisplayValue("Subject A");
+  vi.useFakeTimers();
+  try {
+    follow("tpl_b");
+    follow("tpl_a");
+    vi.advanceTimersByTime(80);
+    expect(Element.prototype.scrollIntoView.mock.contexts.map((row) => row.id)).toEqual(["email-template-row-tpl_a"]);
+    follow("tpl_b");
+    const waiting = vi.getTimerCount();
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(waiting - 1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shows the list items of a version that cannot be edited", async () => {
+  versionStatus = "active";
+  render(<EmailTemplatesPanelV2 />);
+  expect(await screen.findByText(/First example point/)).toHaveTextContent("Second example point");
+});

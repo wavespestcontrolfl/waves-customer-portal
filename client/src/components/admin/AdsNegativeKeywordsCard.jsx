@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useInRouterContext, useSearchParams } from "react-router-dom";
 import {
@@ -7,12 +8,6 @@ import {
   Card,
   Field,
   Input,
-  Table,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
 } from "../ui";
 import { formatETDateTime } from "../../lib/timezone";
 
@@ -109,7 +104,7 @@ function PendingItem({ item, highlighted, itemRef, busy, message, onDecide }) {
       </div>
       {item.reason && <div className="text-ui-body text-ink-secondary">{item.reason}</div>}
       {line && <div className="text-ui-body text-zinc-900">{line}</div>}
-      <div className="flex flex-wrap items-center [gap:8px]">
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
         <Button
           disabled={busy}
           aria-label={`Add “${item.text}”`}
@@ -118,14 +113,14 @@ function PendingItem({ item, highlighted, itemRef, busy, message, onDecide }) {
           Add
         </Button>
         <Button
-          variant="secondary"
+          variant="ghost"
           disabled={busy}
           aria-label={`Decline “${item.text}”`}
           onClick={() => onDecide(item, "decline")}
         >
           Decline
         </Button>
-        {message && <ActionFeedback error>{message}</ActionFeedback>}
+        {message && <div className="col-span-2"><ActionFeedback error>{message}</ActionFeedback></div>}
       </div>
     </div>
   );
@@ -316,7 +311,6 @@ function NegativeKeywordsCard({ highlightId }) {
                     <Badge tone={state.tone}>{state.label}</Badge>
                     <Button
                       variant="ghost"
-                      size="sm"
                       disabled={isBusy(key)}
                       aria-label={`Remove “${word.text}”`}
                       onClick={() => removeWord(word)}
@@ -329,8 +323,8 @@ function NegativeKeywordsCard({ highlightId }) {
               })}
             </ul>
           )}
-          <form onSubmit={addWord} className="flex flex-wrap items-end [gap:8px]">
-            <Field label="Add a word" error={wordError} className="[min-width:200px]">
+          <form onSubmit={addWord} className="flex flex-col sm:flex-row sm:items-end gap-2">
+            <Field label="Add a word" error={wordError} className="w-full sm:max-w-[260px]">
               <Input
                 value={wordText}
                 onChange={(e) => setWordText(e.target.value)}
@@ -338,7 +332,7 @@ function NegativeKeywordsCard({ highlightId }) {
                 maxLength={80}
               />
             </Field>
-            <Button type="submit" disabled={isBusy("new-word") || !wordText.trim()}>
+            <Button type="submit" className="w-full sm:w-auto" disabled={isBusy("new-word") || !wordText.trim()}>
               Add
             </Button>
           </form>
@@ -349,7 +343,6 @@ function NegativeKeywordsCard({ highlightId }) {
             <div className="text-ui-body font-medium text-zinc-900">History</div>
             <Button
               variant="ghost"
-              size="sm"
               aria-expanded={showHistory}
               onClick={() => setShowHistory((v) => !v)}
             >
@@ -360,45 +353,32 @@ function NegativeKeywordsCard({ highlightId }) {
             (log.length === 0 ? (
               <div className="text-ui-body text-ink-secondary">Nothing here yet.</div>
             ) : (
-              <Table aria-label="Blocked word history">
-                <THead>
-                  <TR>
-                    <TH>Word</TH>
-                    <TH>Campaign</TH>
-                    <TH>From</TH>
-                    <TH>Result</TH>
-                    <TH>Date</TH>
-                    <TH>
-                      <span className="sr-only">Undo</span>
-                    </TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {log.map((row) => (
-                    <TR key={row.id}>
-                      <TD>{row.text}</TD>
-                      <TD>{row.campaignName}</TD>
-                      <TD>{SOURCE_LABEL[row.source] || "Other"}</TD>
-                      <TD>{STATE_LABEL[row.state] || "Other"}</TD>
-                      <TD>{whenET(historyDate(row))}</TD>
-                      <TD>
-                        {row.canUndo && (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            disabled={isBusy(row.id)}
-                            aria-label={`Undo “${row.text}”`}
-                            onClick={() => undo(row)}
-                          >
-                            Undo
-                          </Button>
-                        )}
-                        {messages[row.id] && <ActionFeedback error>{messages[row.id]}</ActionFeedback>}
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
+              <ul aria-label="Blocked word history" className="list-none m-0 p-0">
+                {log.map((row) => (
+                  <li key={row.id} className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-1 text-ui-body">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-ink-primary">{row.text}</span>
+                      <Badge tone="neutral">{STATE_LABEL[row.state] || "Other"}</Badge>
+                    </div>
+                    <div className="text-ink-secondary">
+                      {[row.campaignName, SOURCE_LABEL[row.source] || "Other", whenET(historyDate(row))].filter(Boolean).join(" · ")}
+                    </div>
+                    {row.canUndo && (
+                      <div>
+                        <Button
+                          variant="ghost"
+                          disabled={isBusy(row.id)}
+                          aria-label={`Undo “${row.text}”`}
+                          onClick={() => undo(row)}
+                        >
+                          Undo
+                        </Button>
+                      </div>
+                    )}
+                    {messages[row.id] && <ActionFeedback error>{messages[row.id]}</ActionFeedback>}
+                  </li>
+                ))}
+              </ul>
             ))}
         </section>
       </div>

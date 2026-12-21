@@ -35,6 +35,43 @@ export const postJson = (path, body) => accountingFetch(path, { method: "POST", 
 export const patchJson = (path, body) => accountingFetch(path, { method: "PATCH", body: JSON.stringify(body) });
 export const deleteJson = (path, body) => accountingFetch(path, { method: "DELETE", ...(body ? { body: JSON.stringify(body) } : {}) });
 
+export async function downloadCsv(path, fallbackFilename) {
+  const response = await fetch(`${API_BASE}${BASE}${path}`, {
+    headers: {
+      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
+    },
+  });
+  if (!response.ok) {
+    let detail = "";
+    try {
+      const body = await response.json();
+      detail = body?.error || "";
+    } catch {
+      /* non-JSON response */
+    }
+    const err = new Error(detail || `HTTP ${response.status}`);
+    err.status = response.status;
+    throw err;
+  }
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("text/csv")) {
+    throw new Error("Server did not return a CSV file.");
+  }
+  const disp = response.headers.get("content-disposition") || "";
+  const match = /filename="?([^";\n]+)"?/i.exec(disp);
+  const filename = match?.[1] || fallbackFilename || "waves-gl-export.csv";
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
+}
+
 export function formatCents(cents) {
   const n = Math.trunc(Number(cents) || 0);
   const abs = (Math.abs(n) / 100).toLocaleString("en-US", {

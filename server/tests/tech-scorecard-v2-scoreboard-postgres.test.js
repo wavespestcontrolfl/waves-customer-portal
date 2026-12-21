@@ -47,6 +47,7 @@ const { etDateString } = require('../utils/datetime-et');
 const v2Calc = require('../services/tech-scorecard-v2-calc');
 const v2Monthly = require('../services/tech-scorecard-v2-monthly');
 const reviewIncentives = require('../services/review-incentives');
+const { readSignedPlanEligibility, SIGNED_PLAN_SETTING_KEY } = require('../services/tech-rewards-plan');
 const scoreboardV2 = require('../services/tech-scorecard-v2-scoreboard');
 const adminRouter = require('../routes/admin-tech-rewards-scoreboard');
 const techRouter = require('../routes/tech-rewards-scoreboard');
@@ -141,6 +142,64 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     if (database) await database.destroy();
   });
 
+  async function signPlan(techId, changes = {}) {
+    const templateId = randomUUID();
+    const versionId = randomUUID();
+    const statement = 'I acknowledge this rewards plan.';
+    await trx('document_templates').insert({
+      id: templateId, template_key: templateId, name: 'Test rewards', status: 'active', audience: 'staff',
+      staff_kind: 'policy', staff_access: 'staff', requires_signature: true,
+    });
+    const version = {
+      template_id: templateId, version_number: 1, title: 'Rewards', body: 'Test policy', approved_by: ADMIN_ID,
+      content_snapshot: JSON.stringify({ acknowledgment_statement: statement }), content_hash: 'a'.repeat(64),
+      published_at: '2026-12-01T13:00Z', effective_at: '2026-12-01T14:00Z',
+    };
+    await trx('document_template_versions').insert({ ...version, id: versionId });
+    await trx('staff_document_acknowledgments').insert({
+      technician_id: techId, version_id: versionId, content_hash: version.content_hash,
+      signed_name: 'Test signature', statement, acknowledged_at: '2026-12-02T15:00Z', ...changes,
+    });
+    const value = JSON.stringify({ versionId });
+    await trx('system_settings').insert({ key: SIGNED_PLAN_SETTING_KEY, value }).onConflict('key').merge({ value });
+    return version;
+  }
+
+  it('withholds unpaid estimates and prize choices until this technician signs the designated, current issue', async () => {
+    const techId = randomUUID();
+    const now = new Date('2027-08-20T16:00:00Z');
+    await trx('technicians').insert({
+      id: techId, name: 'Test technician', role: 'technician', employment_type: 'w2', employment_status: 'active',
+      active: true, field_dispatchable: true, hire_date: '2026-08-15',
+    });
+    const read = () => readSignedPlanEligibility(trx, techId, { now });
+    await signPlan(ADMIN_ID);
+    const board = await scoreboardV2.getScoreboardV2(techId, { now });
+    expect(board.moneyThisMonth).toMatchObject({
+      monthlyBonusEligible: false, planPending: true, monthlyBonusCents: 0, monthlyBonusPayDate: null,
+    });
+    expect(board.streak).toMatchObject({ currentGoldStreak: 8, streakBonusUnlocked: false });
+    expect(board.busySeason).toMatchObject({ goldMonths: 6, eligible: false, qualified: false, planPending: true, prizeCents: 0, payDate: null });
+    expect((await scoreboardV2.getWaitingOnYou({ now })).topPrizeChoices).toEqual([]);
+    for (const bad of [{ signed_name: '  ' }, { content_hash: 'b'.repeat(64) },
+      { acknowledged_at: '2027-08-20T16:01Z' }, { acknowledged_at: '2026-11-01T12:00Z' }]) {
+      await signPlan(techId, bad);
+      expect((await read()).coversMonth('2027-08')).toBe(false);
+    }
+    const version = await signPlan(techId, { acknowledged_at: '2027-07-02T15:00Z' });
+    expect((await read()).coversMonth('2027-06')).toBe(false);
+    expect((await read()).coversMonth('2027-07')).toBe(true);
+    const late = await scoreboardV2.getScoreboardV2(techId, { now });
+    expect(late.moneyThisMonth.monthlyBonusCents).toBe(20000);
+    expect(late.streak.streakBonusUnlocked).toBe(false);
+    expect(late.busySeason.qualified).toBe(false);
+    expect(JSON.stringify(late)).not.toMatch(/Test signature|acknowledgment_statement|versionId/);
+    await trx('document_template_versions').insert({ ...version, version_number: 2, effective_at: '2027-08-01T15:00Z' });
+    expect((await read()).coversMonth('2027-08')).toBe(false);
+    await trx('system_settings').where({ key: SIGNED_PLAN_SETTING_KEY }).update({ value: JSON.stringify({ versionId: 'wrong' }) });
+    expect((await read()).coversMonth('2027-08')).toBe(false);
+  });
+
   it('builds a full Scoreboard v2 snapshot (3rd Gold streak $300, $20 review step, 5/6 busy season, flat stay bonus, zero PII)', async () => {
     const techId = randomUUID();
     await trx('technicians').insert({
@@ -148,6 +207,7 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       active: true, field_dispatchable: true, hire_date: '2026-08-15',
     });
 
+    await signPlan(techId);
     // Configure $15 -> $20 step at 8+ reviews, cap 15/mo
     await reviewIncentives.savePolicy({
       enabled: true, amountCents: 1500, minRating: 5, monthlyCapCount: 15, stepThresholdCount: 8, stepAmountCents: 2000,
@@ -223,6 +283,19 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(afterPaid.reviews).toMatchObject({ count: 8, paidCount: 8, earnedCents: 16000, stepReached: true });
     expect(afterPaid.moneyThisMonth).toMatchObject({ monthlyBonusCents: 30000, reviewBonusCents: 16000, totalCents: 46000 });
 
+    // Historical payouts remain visible even when the current plan is no longer designated.
+    const { SOURCE_TYPE, sourceIdOf } = require('../services/tech-rewards-pay-lines');
+    await trx('system_settings').where({ key: SIGNED_PLAN_SETTING_KEY }).update({ value: '{}' });
+    for (const [kind, period, amount] of [['monthly_score_bonus', '2027-07', 20000], ['season_top_prize', '2027', 50000]]) {
+      await trx('payroll_pay_lines').insert({
+        technician_id: techId, kind, status: 'paid', check_id: checkId, amount_cents: amount,
+        earned_week_start: '2027-07-05', source_type: SOURCE_TYPE, source_id: sourceIdOf(kind, techId, period),
+      });
+    }
+    const history = await scoreboardV2.getScoreboardV2(techId, { month: '2027-07', now: new Date('2027-10-01T14:00Z') });
+    expect(history.moneyThisMonth).toMatchObject({ monthlyBonusPaid: true, planPending: false, monthlyBonusCents: 20000 });
+    expect(history.busySeason).toMatchObject({ paidCents: 50000, planPending: false });
+
     // Pre-2027 month (before FIRST_MONTHLY_BONUS_MONTH = '2027-01' and FIRST_SEASON_YEAR = 2027)
     // never estimates a monthly bonus or 2026 busy-season top prize
     const pre2027 = await scoreboardV2.getScoreboardV2(techId, {
@@ -284,6 +357,7 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
         active: true, field_dispatchable: true, hire_date: null,
       },
     ]);
+    await signPlan(techId);
     await trx('equipment').insert({
       id: vehicleId, name: 'Truck 2', category: 'vehicle', asset_tag: 'WPC-02', status: 'active',
     });

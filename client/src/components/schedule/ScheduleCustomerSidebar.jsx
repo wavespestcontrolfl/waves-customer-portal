@@ -1,6 +1,10 @@
+// admin-ui-standard: v1
+import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { MoreHorizontal, X } from 'lucide-react';
+import { Link, useInRouterContext } from 'react-router-dom';
+import { X } from 'lucide-react';
+import { Button, buttonStyles } from '../ui';
 import { adminFetch } from '../../lib/adminFetch';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { confirmCardHoldFeeChoice } from '../../lib/cardHoldCancel';
@@ -13,6 +17,49 @@ import { canRescheduleVisit } from './visitActions';
 import { siblingCoverageCopy } from '../../lib/siblingInvoiceCoverage';
 import { ScheduleAccessSection } from './ScheduleAccess';
 import { OnSiteContactSection } from './OnSiteContactRow';
+import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './ScheduleAppointmentNoteField';
+
+function SidebarContactActions({ phone, customerId, officeActions, onOpenCustomer360 }) {
+  const inRouter = useInRouterContext();
+  const c360Href = customerId ? `/admin/customers?customerId=${encodeURIComponent(customerId)}` : '';
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {phone && (
+        <a
+          href={sidebarMessagesHref(phone, customerId, officeActions)}
+          className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-14 font-medium text-zinc-900 no-underline u-focus-ring"
+        >
+          View messages
+        </a>
+      )}
+      {officeActions && customerId && (
+        typeof onOpenCustomer360 === 'function' ? (
+          <button
+            type="button"
+            onClick={() => onOpenCustomer360(customerId)}
+            className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-14 font-medium text-zinc-900 u-focus-ring"
+          >
+            Customer 360
+          </button>
+        ) : inRouter ? (
+          <Link
+            to={c360Href}
+            className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-14 font-medium text-zinc-900 no-underline u-focus-ring"
+          >
+            Customer 360
+          </Link>
+        ) : (
+          <a
+            href={c360Href}
+            className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-14 font-medium text-zinc-900 no-underline u-focus-ring"
+          >
+            Customer 360
+          </a>
+        )
+      )}
+    </div>
+  );
+}
 
 function money(value) {
   const n = Number(value || 0);
@@ -106,7 +153,7 @@ function SidebarPaymentOnFileSection({ show, cards }) {
       ) : cards.map((card) => (
         <div key={card.id} className="flex items-center justify-between py-2 border-b border-hairline border-zinc-100 last:border-b-0">
           <span className="text-14 text-zinc-900">{card.card_brand || 'Card'} ending {card.last_four}</span>
-          {card.is_default && <span className="text-12 text-ink-tertiary">Default</span>}
+          {card.is_default && <span className="text-14 text-ink-tertiary">Default</span>}
         </div>
       ))}
     </Section>
@@ -129,17 +176,17 @@ export default function ScheduleCustomerSidebar({
   onBookNext,
   onSavedNote,
   onCancel,
+  onOpenCustomer360,
   // Optional: opens the smart-slot Reschedule modal (suggested on-route
-  // dates). Menu item renders only when the host page wires it.
+  // dates). Button renders only when the host page wires it.
   onReschedule, onMessageOnSite,
 }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [note, setNote] = useState(service?.notes || '');
+  const { note, updateNote, noteSavedAt, setNoteSavedAt, noteDirty } = useSyncedAppointmentNote(service);
   const [savingNote, setSavingNote] = useState(false);
-  const [savedNote, setSavedNote] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const savedNote = Boolean(noteSavedAt);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelScope, setCancelScope] = useState('this_only');
   const [notificationType, setNotificationType] = useState('text');
@@ -149,11 +196,6 @@ export default function ScheduleCustomerSidebar({
   // are office-only: their routes refuse a technician, and /admin/invoices
   // bounces one to Today.
   const officeActions = useIsStaffAdmin();
-
-  useEffect(() => {
-    setNote(service?.notes || '');
-    setSavedNote(false);
-  }, [service?.id, service?.notes]);
 
   useEffect(() => {
     if (!service?.customerId) return;
@@ -254,7 +296,6 @@ export default function ScheduleCustomerSidebar({
   const address = addressText(c, service?.address);
   const phone = service?.customerPhone || c.phone || '';
   const email = c.email || '';
-  const noteDirty = (service?.notes || '') !== note;
   const customerFirstName = (service?.customerName || `${c.firstName || ''} ${c.lastName || ''}`.trim() || 'customer').split(' ')[0];
   const customerDisplayName = service?.customerName || `${c.firstName || ''} ${c.lastName || ''}`.trim() || 'Customer';
   // Legacy series rows carry recurring_pattern without is_recurring; the
@@ -262,7 +303,7 @@ export default function ScheduleCustomerSidebar({
   const canCancelSeries = !!(service?.isRecurring || service?.recurringPattern);
   const canCancelAppointment = !['completed', 'skipped', 'cancelled'].includes(String(service?.status || '').toLowerCase());
   // Stricter than the cancel gate: SmartRebooker.reschedule 409s a no_show
-  // (terminal) — the menu must not offer a reschedule that can never work.
+  // (terminal) — the sidebar must not offer a reschedule that can never work.
   const canRescheduleAppointment = canRescheduleVisit(service);
 
   const appointmentHistory = useMemo(() => {
@@ -283,10 +324,10 @@ export default function ScheduleCustomerSidebar({
         const json = await r.json().catch(() => ({}));
         throw new Error(json?.error || `HTTP ${r.status}`);
       }
-      setSavedNote(true);
+      setNoteSavedAt(Date.now());
       onSavedNote?.(service, note);
     } catch (err) {
-      window.alert('Failed to save note: ' + err.message);
+      showScheduleSaveNotice('Failed to save note: ' + err.message);
     } finally {
       setSavingNote(false);
     }
@@ -324,7 +365,7 @@ export default function ScheduleCustomerSidebar({
       }
       onCancel?.(service);
     } catch (err) {
-      window.alert('Failed to cancel appointment: ' + err.message);
+      showScheduleSaveNotice('Failed to cancel appointment: ' + err.message);
     } finally {
       setCancelling(false);
     }
@@ -334,78 +375,29 @@ export default function ScheduleCustomerSidebar({
 
   return createPortal(
     <div className="fixed inset-0 z-[1000] pointer-events-none font-sans">
+      <div aria-hidden="true" onClick={onClose} className="pointer-events-auto fixed inset-0 bg-black/10" />
       <aside
         className="pointer-events-auto fixed right-0 top-0 h-[100dvh] max-h-[100dvh] w-full max-w-[430px] bg-white shadow-2xl border-l border-hairline border-zinc-200 overflow-y-auto box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
         aria-label="Appointment details"
       >
-        <div className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 px-5 py-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+        <div className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 p-3 flex items-center gap-2">
+          <div className="u-scroll-strip flex min-w-0 flex-1 gap-2 [&>button]:shrink-0 [&>button]:min-h-11">
             {officeActions && (
               <>
-                <button
-                  type="button"
-                  onClick={() => onBookNext?.(service)}
-                  className="h-9 px-3 rounded-sm bg-zinc-900 text-white text-12 font-medium uppercase tracking-label u-focus-ring"
-                >
-                  Book next
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onEdit?.(service)}
-                  className="h-9 px-3 rounded-sm bg-white border-hairline border-zinc-300 text-zinc-900 text-12 font-medium uppercase tracking-label u-focus-ring"
-                >
-                  Edit
-                </button>
+                <Button density="comfortable" onClick={() => onBookNext?.(service)}>Book next</Button>
+                <Button density="comfortable" onClick={() => onEdit?.(service)}>Edit</Button>
               </>
             )}
-          </div>
-          <div className="relative flex items-center gap-2">
+            {canCancelAppointment && canRescheduleAppointment && typeof onReschedule === 'function' && (
+              <Button density="comfortable" onClick={() => onReschedule(service)}>Reschedule appointment</Button>
+            )}
             {canCancelAppointment && (
-              <button
-                type="button"
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-label="More appointment actions"
-                aria-expanded={menuOpen}
-                className="h-9 w-9 inline-flex items-center justify-center rounded-sm bg-white border-hairline border-zinc-300 text-zinc-900 u-focus-ring"
-              >
-                <MoreHorizontal size={18} strokeWidth={1.75} />
-              </button>
+              <Button density="comfortable" variant="ghost" onClick={() => setShowCancelModal(true)}>Cancel appointment</Button>
             )}
-            {canCancelAppointment && menuOpen && (
-              <div className="absolute right-11 top-10 z-20 w-56 rounded-sm border-hairline border-zinc-200 bg-white py-1 shadow-xl">
-                {typeof onReschedule === 'function' && canRescheduleAppointment && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onReschedule(service);
-                    }}
-                    className="w-full px-3 py-2 text-left text-13 font-medium text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-                  >
-                    Reschedule appointment
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    setShowCancelModal(true);
-                  }}
-                  className="w-full px-3 py-2 text-left text-13 font-medium text-alert-fg hover:bg-zinc-50 u-focus-ring"
-                >
-                  Cancel appointment
-                </button>
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close"
-              className="h-9 w-9 inline-flex items-center justify-center rounded-sm bg-white border-hairline border-zinc-300 text-zinc-900 u-focus-ring"
-            >
-              <X size={17} strokeWidth={1.75} />
-            </button>
           </div>
+          <Button variant="ghost" className="shrink-0 min-h-11 min-w-11" onClick={onClose} aria-label="Close">
+            <X size={17} strokeWidth={1.75} />
+          </Button>
         </div>
 
         <div className="px-6 py-5">
@@ -413,8 +405,8 @@ export default function ScheduleCustomerSidebar({
             {service.customerName || `${c.firstName || ''} ${c.lastName || ''}`.trim() || 'Customer'}
           </h1>
 
-          {loading && <div className="text-13 text-ink-secondary py-2">Loading customer details...</div>}
-          {error && <div className="text-13 text-alert-fg py-2">{error}</div>}<OnSiteContactSection service={service} canMessage={officeActions} onMessage={onMessageOnSite} className="mb-5" />
+          {loading && <div className="text-14 text-ink-secondary py-2">Loading customer details...</div>}
+          {error && <div className="text-14 text-alert-fg py-2">{error}</div>}<OnSiteContactSection service={service} canMessage={officeActions} onMessage={onMessageOnSite} className="mb-5" />
 
           <div className="space-y-3 mb-5">
             {phone && (
@@ -431,19 +423,12 @@ export default function ScheduleCustomerSidebar({
                 <a href={`mailto:${email}`} className="text-14 text-zinc-900 hover:underline break-words">{email}</a>
               </div>
             )}
-            {phone && (
-              <a
-                href={sidebarMessagesHref(phone, service.customerId, officeActions)}
-                className="inline-flex h-9 items-center rounded-sm border-hairline border-zinc-300 bg-white px-3 text-12 font-medium uppercase tracking-label text-zinc-900 no-underline u-focus-ring"
-              >
-                View messages
-              </a>
-            )}
+            <SidebarContactActions phone={phone} customerId={service.customerId} officeActions={officeActions} onOpenCustomer360={onOpenCustomer360} />
           </div>
 
           <Section title="Appointment">
             <div className="text-14 text-zinc-900">{timeWindow}{duration ? ` (${duration})` : ''}</div>
-            <div className="text-13 text-ink-secondary mt-1">{fmtDateLong(service.scheduledDate)}</div>
+            <div className="text-14 text-ink-secondary mt-1">{fmtDateLong(service.scheduledDate)}</div>
             {address && (
               <div className="mt-4">
                 <div className="u-label text-ink-tertiary mb-1">Location</div>
@@ -471,7 +456,7 @@ export default function ScheduleCustomerSidebar({
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-hairline border-zinc-100">
               <div className="min-w-0">
                 <div className="text-14 text-zinc-900">{baseServiceLabel}</div>
-                <div className="text-13 text-ink-secondary mt-1">{[fmtTime(service.windowStart), duration].filter(Boolean).join(' · ')}</div>
+                <div className="text-14 text-ink-secondary mt-1">{[fmtTime(service.windowStart), duration].filter(Boolean).join(' · ')}</div>
               </div>
               <div className="u-nums text-14 text-zinc-900">{money(baseServicePrice)}</div>
             </div>
@@ -479,7 +464,7 @@ export default function ScheduleCustomerSidebar({
               <div key={addon.id || addon.serviceId || addon.serviceName} className="flex items-start justify-between gap-3 py-3 border-b border-hairline border-zinc-100">
                 <div className="min-w-0">
                   <div className="text-14 text-zinc-900">{addon.serviceName || 'Service add-on'}</div>
-                  <div className="text-13 text-ink-secondary mt-1">Add-on service</div>
+                  <div className="text-14 text-ink-secondary mt-1">Add-on service</div>
                 </div>
                 <div className="u-nums text-14 text-zinc-900">{money(Number(addon.estimatedPrice || 0))}</div>
               </div>
@@ -489,17 +474,17 @@ export default function ScheduleCustomerSidebar({
               <div className="u-nums text-14 font-medium text-zinc-900">{money(total)}</div>
             </div>
             {siblingNeedsReview && (
-              <div className="text-14 mt-1" style={{ color: '#92400E' }}>
+              <div className="text-14 text-alert-fg mt-1">
                 Combined-trip invoice needs review — resolve on Customer 360 before charging.
               </div>
             )}
             {siblingCoverage && siblingCoverage.collectible && (
-              <div className="text-14 mt-1" style={{ color: '#92400E' }}>
+              <div className="text-14 text-ink-primary mt-1">
                 {siblingCoverage.detail}
                 {siblingCoverage.invoiceHref && (
                   <>
                     {' '}
-                    <a href={siblingCoverage.invoiceHref} style={{ color: '#92400E', textDecoration: 'underline' }}>
+                    <a href={siblingCoverage.invoiceHref} className="text-ink-primary underline">
                       Open invoice
                     </a>
                   </>
@@ -512,7 +497,7 @@ export default function ScheduleCustomerSidebar({
             {officeActions && (
               <a
                 href={`/admin/invoices?customer=${encodeURIComponent(service.customerId)}`}
-                className="mt-4 inline-flex h-10 w-full items-center justify-center rounded-sm bg-zinc-900 px-4 text-13 font-medium uppercase tracking-label text-white no-underline u-focus-ring"
+                className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'mt-4 w-full min-h-11 no-underline' })}
               >
                 Take payment
               </a>
@@ -520,25 +505,27 @@ export default function ScheduleCustomerSidebar({
           </Section>
 
           <Section title="Client notes">
-            <textarea
+            <ScheduleAppointmentNoteField
               value={note}
-              onChange={(e) => { setNote(e.target.value); setSavedNote(false); }}
+              service={service}
+              onChange={updateNote}
               placeholder="Add a note"
               rows={4}
-              className="w-full rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2 text-14 text-zinc-900 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
+              className="w-full rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2 text-14 text-zinc-900 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900 disabled:opacity-60"
+              hintClassName="mt-1 text-14 text-ink-tertiary"
             />
             <div className="mt-2 flex items-center justify-between gap-3">
-              <span className="text-12 text-ink-tertiary">
+              <span className="text-14 text-ink-tertiary">
                 {savedNote ? 'Saved' : noteDirty ? 'Unsaved changes' : ''}
               </span>
-              <button
+              <Button
                 type="button"
                 onClick={saveNote}
                 disabled={!noteDirty || savingNote}
-                className="h-8 px-3 rounded-sm border-hairline border-zinc-300 bg-white text-12 font-medium uppercase tracking-label text-zinc-900 disabled:opacity-40 u-focus-ring"
+                variant="primary" density="comfortable" className="min-h-11"
               >
                 {savingNote ? 'Saving...' : 'Save note'}
-              </button>
+              </Button>
             </div>
           </Section>
 
@@ -550,7 +537,7 @@ export default function ScheduleCustomerSidebar({
                 <div key={payment.id} className="flex items-start justify-between gap-3 py-2 border-b border-hairline border-zinc-100 last:border-b-0">
                   <div>
                     <div className="text-14 text-zinc-900">{payment.status || 'payment'}</div>
-                    <div className="text-12 text-ink-secondary">{fmtDateLong(payment.payment_date || payment.created_at)}</div>
+                    <div className="text-14 text-ink-secondary">{fmtDateLong(payment.payment_date || payment.created_at)}</div>
                   </div>
                   <div className="u-nums text-14 text-zinc-900">{money(payment.amount)}</div>
                 </div>
@@ -568,10 +555,10 @@ export default function ScheduleCustomerSidebar({
                     <div className="text-14 font-medium text-zinc-900">
                       {fmtApptDate(item.scheduled_date, item.window_start)}
                     </div>
-                    <div className="text-13 text-ink-secondary mt-1 truncate">{item.service_type || 'Service'}</div>
-                    {item.tech_name && <div className="text-12 text-ink-tertiary mt-1">Staff: {item.tech_name}</div>}
+                    <div className="text-14 text-ink-secondary mt-1 truncate">{item.service_type || 'Service'}</div>
+                    {item.tech_name && <div className="text-14 text-ink-tertiary mt-1">Staff: {item.tech_name}</div>}
                   </div>
-                  <span className="text-11 uppercase tracking-label text-ink-tertiary">
+                  <span className="text-14 text-ink-tertiary">
                     {item.isCurrent ? 'Current' : item.status || ''}
                   </span>
                 </div>
@@ -597,7 +584,7 @@ export default function ScheduleCustomerSidebar({
                 type="button"
                 onClick={() => setShowCancelModal(false)}
                 aria-label="Close cancel appointment dialog"
-                className="h-9 w-9 inline-flex items-center justify-center rounded-sm bg-white border-hairline border-zinc-300 text-zinc-900 u-focus-ring"
+                className="min-h-11 min-w-11 inline-flex items-center justify-center text-ink-primary u-focus-ring"
               >
                 <X size={17} strokeWidth={1.75} />
               </button>
@@ -612,7 +599,7 @@ export default function ScheduleCustomerSidebar({
               </p>
 
               <div className="mt-6">
-                <div className="text-13 font-medium text-zinc-900 mb-3">Apply changes to</div>
+                <div className="text-14 font-medium text-zinc-900 mb-3">Apply changes to</div>
                 <div className="space-y-2">
                   {sidebarCancelScopes(officeActions).map(([value, label]) => {
                     const disabled = value !== 'this_only' && !canCancelSeries;
@@ -628,7 +615,7 @@ export default function ScheduleCustomerSidebar({
                           checked={cancelScope === value}
                           disabled={disabled}
                           onChange={() => setCancelScope(value)}
-                          className="h-4 w-4 accent-zinc-900"
+                          className="h-5 w-5"
                         />
                         <span>{label}</span>
                       </label>
@@ -636,14 +623,14 @@ export default function ScheduleCustomerSidebar({
                   })}
                 </div>
                 {officeActions && !canCancelSeries && (
-                  <div className="mt-2 text-12 text-ink-tertiary">Series options are available for recurring appointments.</div>
+                  <div className="mt-2 text-14 text-ink-tertiary">Series options are available for recurring appointments.</div>
                 )}
                 <SkipVisitOption key={service.id} service={service} enabled={officeActions} origin="appointment sidebar" onSkipped={onCancel} />
               </div>
 
               <div className="mt-6">
-                <div className="text-13 font-medium text-zinc-900 mb-3">Client booking notifications</div>
-                <div className="text-12 font-medium uppercase tracking-label text-ink-tertiary mb-2">Notification type</div>
+                <div className="text-14 font-medium text-zinc-900 mb-3">Client booking notifications</div>
+                <div className="text-14 font-medium text-ink-tertiary mb-2">Notification type</div>
                 <div className="space-y-2">
                   {[
                     ['text', 'Text message (preferred)'],
@@ -656,7 +643,7 @@ export default function ScheduleCustomerSidebar({
                         value={value}
                         checked={notificationType === value}
                         onChange={() => setNotificationType(value)}
-                        className="h-4 w-4 accent-zinc-900"
+                        className="h-5 w-5"
                       />
                       <span>{label}</span>
                     </label>
@@ -665,7 +652,7 @@ export default function ScheduleCustomerSidebar({
               </div>
 
               <div className="mt-6">
-                <label className="block text-13 font-medium text-zinc-900 mb-2" htmlFor="cancel-notification-message">
+                <label className="block text-14 font-medium text-zinc-900 mb-2" htmlFor="cancel-notification-message">
                   Notification message
                 </label>
                 <textarea
@@ -675,29 +662,29 @@ export default function ScheduleCustomerSidebar({
                   rows={4}
                   className="w-full rounded-sm border-hairline border-zinc-300 bg-white px-3 py-2 text-14 text-zinc-900 focus:border-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-900"
                 />
-                <div className="mt-2 text-12 leading-5 text-ink-tertiary">
+                <div className="mt-2 text-14 leading-5 text-ink-tertiary">
                   This message is saved with the cancellation note. A cancellation text is sent when a reminder record exists.
                 </div>
               </div>
               <CancelFeeNotice serviceId={service.id} scope={cancelScope} />
             </div>
 
-            <div className="border-t border-hairline border-zinc-200 px-6 py-4 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-              <button
+            <div className="border-t border-hairline border-zinc-200 p-3 grid grid-cols-2 gap-2">
+              <Button
                 type="button"
                 onClick={() => setShowCancelModal(false)}
-                className="h-10 px-4 rounded-sm border-hairline border-zinc-300 bg-white text-13 font-medium uppercase tracking-label text-zinc-900 u-focus-ring"
+                variant="ghost" density="comfortable" className="w-full min-h-11 whitespace-normal"
               >
                 Return to editing
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 onClick={cancelAppointment}
                 disabled={cancelling || (cancelScope !== 'this_only' && !canCancelSeries)}
-                className="h-10 px-4 rounded-sm bg-red-600 text-13 font-medium uppercase tracking-label text-white disabled:opacity-50 u-focus-ring"
+                variant="primary" density="comfortable" className="w-full min-h-11 whitespace-normal"
               >
                 {cancelling ? 'Cancelling...' : 'Cancel appointment(s)'}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

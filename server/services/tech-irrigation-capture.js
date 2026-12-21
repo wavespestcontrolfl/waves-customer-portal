@@ -2,12 +2,17 @@
 
 /**
  * Tech sprinkler-settings capture during lawn visits (owner ruling 2026-12-07).
- * Allows techs to record minutes/zone and head type in 10 seconds inside
+ * Allows techs to record weekly inches and minutes/zone in 10 seconds inside
  * FastCompleteLawnSheet without overwriting existing customer entries when left
  * blank or overwriting the primary home from a secondary-property visit.
+ * Legacy head-type payloads remain supported for older clients.
  */
 
 const { MAX_RUN_MINUTES } = require('@waves/irrigation-runtime');
+const {
+  PREFS_FIELD_SCHEMAS,
+  customerQualifiesForLawnInches,
+} = require('./property-preferences-schema');
 const { confirmIrrigationFields } = require('./irrigation-schedule-confirmation');
 const {
   visitMatchesPrimaryHomeForTechAccess,
@@ -22,8 +27,27 @@ const HEAD_PRESETS = Object.freeze({
   spray_rotor: ['spray', 'rotor'],
 });
 
+const INCHES_INELIGIBLE_ERROR = 'This customer is not eligible for weekly-inches tracking (no WaveGuard lawn tier and no recent lawn-service evidence on file).';
+const INCHES_ELIGIBILITY_LOOKUP_ERROR = "Couldn't verify this customer's lawn service just now — please try again.";
+
+function parseInchesPerWeek(raw) {
+  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+    return { value: null, error: null };
+  }
+  if (typeof raw !== 'number' && typeof raw !== 'string') {
+    return { value: null, error: 'irrigation_inches_per_week must be a number between 0 and 5' };
+  }
+  const { value, error } = PREFS_FIELD_SCHEMAS.irrigationInchesPerWeek
+    .label('irrigation_inches_per_week')
+    .validate(raw);
+  if (error) {
+    return { value: null, error: error.message };
+  }
+  return { value, error: null };
+}
+
 function parseRunMinutes(raw) {
-  if (raw === undefined || raw === null || raw === '') return { value: null, error: null };
+  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) return { value: null, error: null };
   let n = null;
   if (typeof raw === 'number') n = raw;
   else if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) n = Number(raw.trim());
@@ -52,16 +76,19 @@ function parseSystemType(raw) {
 
 function parseTechIrrigationCapture(source = {}, { requireAny = false } = {}) {
   const errors = [];
+  const inches = parseInchesPerWeek(source.irrigation_inches_per_week ?? source.irrigationInchesPerWeek);
+  if (inches.error) errors.push(inches.error);
   const mins = parseRunMinutes(source.irrigation_run_minutes ?? source.irrigationRunMinutes);
   if (mins.error) errors.push(mins.error);
   const heads = parseSystemType(source.irrigation_system_type ?? source.irrigationSystemType);
   if (heads.error) errors.push(heads.error);
-  if (requireAny && !errors.length && mins.value == null && !heads.value) {
-    errors.push('Provide minutes per zone or head type');
+  if (requireAny && !errors.length && inches.value == null && mins.value == null && !heads.value) {
+    errors.push('Provide weekly inches or minutes per zone');
   }
   return {
     errors,
     fields: {
+      irrigation_inches_per_week: inches.value,
       irrigation_run_minutes: mins.value,
       irrigation_system_type: heads.value,
     },
@@ -88,29 +115,51 @@ async function verifyVisitMatchesPrimaryHome(trx, customerId, serviceId) {
   }
   const customer = await trx('customers')
     .where({ id: customerId })
-    .first('address_line1', 'address_line2', 'city', 'state', 'zip');
+    .first('id', 'waveguard_tier', 'lawn_type', 'address_line1', 'address_line2', 'city', 'state', 'zip');
   const homesByCustomer = await loadActiveHomesByCustomerIds(trx, [customerId]);
   const homes = homesByCustomer.get(String(customerId)) || [];
   const matches = await visitMatchesPrimaryHomeForTechAccess(trx, visit, homes, customer || null);
   if (!matches) {
     return { ok: false, status: 409, error: 'Sprinkler settings only apply to the customer primary home' };
   }
+  return { ok: true, customer: customer || null };
+}
+
+async function checkInchesEligibility(customerId, customer) {
+  let eligible;
+  try {
+    eligible = await customerQualifiesForLawnInches(customer || { id: customerId });
+  } catch {
+    return { ok: false, status: 503, error: INCHES_ELIGIBILITY_LOOKUP_ERROR };
+  }
+  if (!eligible) {
+    return { ok: false, status: 400, error: INCHES_INELIGIBLE_ERROR };
+  }
   return { ok: true };
+}
+
+function buildCapturePatch(checks) {
+  const patch = {};
+  const updated = [];
+  if (checks.irrigation_inches_per_week != null) {
+    patch.irrigation_inches_per_week = checks.irrigation_inches_per_week;
+    updated.push('irrigation_inches_per_week');
+  }
+  if (checks.irrigation_run_minutes != null) {
+    patch.irrigation_run_minutes = checks.irrigation_run_minutes;
+    updated.push('irrigation_run_minutes');
+  }
+  if (Array.isArray(checks.irrigation_system_type) && checks.irrigation_system_type.length > 0) {
+    patch.irrigation_system_type = JSON.stringify(checks.irrigation_system_type);
+    updated.push('irrigation_system_type');
+  }
+  return { patch, updated };
 }
 
 async function applyTechIrrigationCaptureToPrefs({ trx, customerId, serviceId, checks }) {
   if (!trx || !customerId || !checks) return null;
-  const patch = {};
-  const confirmed = [];
-  if (checks.irrigation_run_minutes != null) {
-    patch.irrigation_run_minutes = checks.irrigation_run_minutes;
-    confirmed.push('irrigation_run_minutes');
-  }
-  if (Array.isArray(checks.irrigation_system_type) && checks.irrigation_system_type.length > 0) {
-    patch.irrigation_system_type = JSON.stringify(checks.irrigation_system_type);
-    confirmed.push('irrigation_system_type');
-  }
-  if (!confirmed.length) return null;
+  const { patch, updated } = buildCapturePatch(checks);
+  if (!updated.length) return null;
 
   await trx.raw(
     'SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))',
@@ -118,6 +167,11 @@ async function applyTechIrrigationCaptureToPrefs({ trx, customerId, serviceId, c
   );
   const homeCheck = await verifyVisitMatchesPrimaryHome(trx, customerId, serviceId);
   if (!homeCheck.ok) return homeCheck;
+
+  if (checks.irrigation_inches_per_week != null) {
+    const eligibility = await checkInchesEligibility(customerId, homeCheck.customer);
+    if (!eligibility.ok) return eligibility;
+  }
 
   const existing = await trx('property_preferences').where({ customer_id: customerId }).first('id');
   const now = new Date();
@@ -134,8 +188,8 @@ async function applyTechIrrigationCaptureToPrefs({ trx, customerId, serviceId, c
       updated_at: now,
     });
   }
-  await confirmIrrigationFields(trx, customerId, confirmed);
-  return { ok: true, updated: confirmed };
+  await confirmIrrigationFields(trx, customerId, updated);
+  return { ok: true, updated };
 }
 
 module.exports = {

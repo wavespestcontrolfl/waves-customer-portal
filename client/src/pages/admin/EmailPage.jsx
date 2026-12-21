@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import { Ban, Inbox, Mail, Plus, Send } from "lucide-react";
+import { Inbox, Mail, Plus, Send } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { UiSurface } from "../../components/ui/UiSurface";
 import { Button } from "../../components/ui/Button";
@@ -13,8 +13,8 @@ import { useScheduledSection } from "./email/useScheduledEmails";
 import ScheduledEmails from "./email/ScheduledEmails";
 
 const EMAIL_SECTIONS = [
-  { key: "inbox", label: "Inbox", Icon: Inbox },
-  { key: "blocked", label: "Blocked", Icon: Ban },
+  { key: "inbox", label: "Inbox" },
+  { key: "blocked", label: "Blocked" },
 ];
 const NAV_GRID = { 2: "grid-cols-2", 3: "grid-cols-3" };
 

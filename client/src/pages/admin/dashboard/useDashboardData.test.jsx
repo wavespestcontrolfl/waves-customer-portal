@@ -396,6 +396,24 @@ describe('dashboard request recovery', () => {
     expect(result.current.refreshing).toBe(false);
   });
 
+  it('asks for a fresh read on "Try again", since the cached answer can hold the failed part, and not on the minute refresh', async () => {
+    vi.useFakeTimers();
+    const { result, rerender } = renderHook((period) => useDashboardData('today', period), { initialProps: 'period=mtd' });
+    await settle();
+    const modes = () => [...new Set(adminFetch.mock.calls.map(([, options]) => options.cache === 'reload'))];
+    expect(modes()).toEqual([false]);
+    adminFetch.mockClear();
+    await act(async () => result.current.refresh());
+    expect(modes()).toEqual([true]);
+    adminFetch.mockClear();
+    rerender('period=ytd'); // one fresh read per press: a period change right after it may use the cache again
+    await settle();
+    expect(modes()).toEqual([false]);
+    adminFetch.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(modes()).toEqual([false]);
+  });
+
   it('treats malformed operational feeds as unavailable rather than empty', async () => {
     adminFetch.mockResolvedValue({});
     const { result } = renderHook(() => useDashboardData('today', 'period=mtd'));
@@ -509,5 +527,27 @@ describe('dashboard request recovery', () => {
     localStorage.removeItem('waves_admin_token');
     const loggedOut = renderHook(() => useDashboardData('cash', 'period=mtd'));
     expect(loggedOut.result.current.values.aging).toBeNull();
+  });
+
+  it('revalidates retained feeds on a mobile section switch when a mutation bumped adminReadCache version', async () => {
+    let kpiVersion = 1;
+    adminFetch.mockImplementation(async (path) => {
+      if (path.includes('/core-kpis')) return { path, version: kpiVersion };
+      return response(path);
+    });
+    const { result, rerender } = renderHook(({ tab }) => useDashboardData(tab, 'period=mtd'), {
+      initialProps: { tab: 'today' },
+    });
+    await waitFor(() => expect(result.current.refreshing).toBe(false));
+    expect(result.current.values.kpis.version).toBe(1);
+
+    // An admin mutation invalidates adminReadCache while Dashboard stays mounted.
+    kpiVersion = 2;
+    beginAdminWrite();
+    endAdminWrite();
+
+    rerender({ tab: 'profit' });
+    await waitFor(() => expect(result.current.refreshing).toBe(false));
+    expect(result.current.values.kpis.version).toBe(2);
   });
 });

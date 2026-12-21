@@ -15,7 +15,7 @@ function candidateActionUrl(item, block) {
   if (item.kind === "lapsed_customer") {
     return `/admin/customers?customerId=${encodeURIComponent(item.customerId || item.id)}`;
   }
-  return `/admin/estimates?estimateId=${encodeURIComponent(item.id)}`;
+  return `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(item.id)}`;
 }
 
 function candidateActionLabel(kind) {
@@ -80,20 +80,19 @@ export default function FillOpenHoursPanel() {
   const toggle = () => {
     const next = !open;
     setOpen(next);
-    if (next && !board && !loading) {
-      void loadBoard("GET");
-    }
+    if (next && !board && !loading) void loadBoard("GET");
   };
 
-  const blocks = Array.isArray(board?.blocks) ? board.blocks : [];
+  const { blocks = [], fillError, winbackFailed } = board || {};
   const winbackAll = blocks.flatMap((b) => (Array.isArray(b.winbackCandidates) ? b.winbackCandidates : []));
   const expiredCount = winbackAll.filter((item) => item.kind === "expired_quote").length;
   const lapsedCount = winbackAll.filter((item) => item.kind === "lapsed_customer").length;
+  const count = (n) => (winbackFailed ? "" : ` (${n})`); // a failed check is not "(0)"
   const filterOptions = [
     { key: "all", label: "All" },
     { key: "open", label: "Open fits" },
-    { key: "expired_quote", label: `Viewed expired (${expiredCount})` },
-    { key: "lapsed_customer", label: `Lapsed / one-time (${lapsedCount})` },
+    { key: "expired_quote", label: `Viewed expired${count(expiredCount)}` },
+    { key: "lapsed_customer", label: `Lapsed / one-time${count(lapsedCount)}` },
   ];
 
   return (
@@ -137,18 +136,19 @@ export default function FillOpenHoursPanel() {
               {error}
             </ActionFeedback>
           ) : null}
-          {board?.fillError ? (
-            <ActionFeedback error onRetry={() => void loadBoard("POST")} className="mb-3">
-              Could not match nearby quotes, leads, or visits right now ({board.fillError}).
-            </ActionFeedback>
-          ) : null}
+          {[
+            fillError && `Could not match nearby quotes, leads, or visits right now (${fillError}).`,
+            winbackFailed && "Expired quotes and lapsed customers could not be checked.",
+          ].filter(Boolean).map((text) => (
+            <ActionFeedback key={text} error onRetry={() => void loadBoard("POST")} className="mb-3">{text}</ActionFeedback>
+          ))}
           {loading && !board ? <ActionFeedback>Checking open route hours and nearby matches…</ActionFeedback> : null}
           {board && blocks.length === 0 ? (
             <p className="text-sm text-ink-secondary m-0">No open route blocks of 1+ hour in the next 7 days.</p>
           ) : null}
           {blocks.length > 0 ? (
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Open hours fill filters">
+              <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Open hours fill filters">
                 {filterOptions.map((opt) => {
                   const active = filter === opt.key;
                   return (
@@ -177,7 +177,7 @@ export default function FillOpenHoursPanel() {
                     <Badge tone="neutral">{block.openSpan} open</Badge>
                   </div>
                   {items.length === 0 ? (
-                    board?.fillError && filter === "open" || (board?.fillError && filter === "all" && block.candidates.length === 0 && items.length === 0) ? null : (
+                    fillError || winbackFailed ? null : (
                       <p className="text-sm text-ink-secondary m-0">No close fit matched this block yet.</p>
                     )
                   ) : (

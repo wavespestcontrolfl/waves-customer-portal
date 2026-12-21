@@ -10,24 +10,26 @@ const STAT_ITEMS = [
 
 export default function KnowledgeBaseStats({ stats, loading, error, onRetry }) {
   return (
-    <section aria-label="Knowledge base totals" className="mb-5">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        {STAT_ITEMS.map(({ key, label }) => (
-          <Card key={key}>
-            <CardBody className="min-h-[82px] text-center">
-              <div className="u-nums text-22 leading-[1.3] font-medium text-zinc-900">
-                {stats?.[key] ?? "—"}
+    <section aria-label="Knowledge base totals" className="mb-3">
+      <Card>
+        <CardBody className="px-3.5 py-2.5">
+          <dl className="m-0 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-ui-caption">
+            {STAT_ITEMS.map(({ key, label }) => (
+              <div key={key} className="inline-flex items-baseline gap-1.5">
+                <dt className="text-ink-secondary">{label}</dt>
+                <dd className="m-0 u-nums font-medium text-ink-primary">
+                  {stats?.[key] ?? "—"}
+                </dd>
               </div>
-              <div className="mt-1 text-ui-caption text-ink-secondary">{label}</div>
-            </CardBody>
-          </Card>
-        ))}
-      </div>
+            ))}
+          </dl>
+        </CardBody>
+      </Card>
       {loading && (
-        <ActionFeedback className="mt-3">Loading knowledge base totals…</ActionFeedback>
+        <ActionFeedback className="mt-2">Loading knowledge base totals…</ActionFeedback>
       )}
       {error && (
-        <ActionFeedback error onRetry={onRetry} className="mt-3">
+        <ActionFeedback error onRetry={onRetry} className="mt-2">
           {error}
         </ActionFeedback>
       )}

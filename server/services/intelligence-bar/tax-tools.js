@@ -9,6 +9,10 @@
 
 const db = require('../../models/db');
 const logger = require('../logger');
+const { WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport } = require('../tax-advisor-records');
+const { pnlPayRunWagesLive } = require('../../config/feature-gates');
+const { PAY_RUN_CATEGORY_NAME, payRunTotals, leaveOutPayRunCategory } = require('../pay-run-books');
+const { dateOnlyString, diffDateOnlyDays, validDateOnly } = require('../../utils/date-only');
 const { computeQuarterlyEstimate } = require('../pnl-report');
 const { etDateString, etParts, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 
@@ -20,9 +24,7 @@ function todayET() {
 // Calendar-day diff (dueDate - today) using ET calendar dates; same-day = 0.
 function daysUntil(due) {
   if (!due) return 0;
-  const dueStr = (due instanceof Date ? etDateString(due) : String(due)).slice(0, 10);
-  const todayStr = etDateString();
-  return Math.floor((new Date(dueStr + 'T00:00:00Z') - new Date(todayStr + 'T00:00:00Z')) / 86400000);
+  return diffDateOnlyDays(etDateString(), dateOnlyString(due));
 }
 
 const TAX_TOOLS = [
@@ -39,7 +41,7 @@ Use for: "tax overview", "how's our tax situation?", "what's the tax picture?"`,
   },
   {
     name: 'get_expenses',
-    description: `Query expenses by category, date range, or deductibility. Shows amounts, vendors, payment methods.
+    description: `Current-year expenses through yesterday by default. Category totals include matching finalized payroll. Payroll appears separately from expense rows. Do not add it twice.
 Use for: "what did we spend this month?", "show me vehicle expenses YTD", "categorize this month's expenses", "total deductible expenses"`,
     input_schema: {
       type: 'object',
@@ -173,102 +175,99 @@ async function executeTaxTool(toolName, input) {
 
 async function getTaxDashboard(yearInput) {
   const year = yearInput || todayET().slice(0, 4);
-  const yearStart = `${year}-01-01`;
   const today = todayET();
-
-  const [expenses, equipment, deadlines, alertCounts, latestReport] = await Promise.all([
-    db('expenses').where('tax_year', year).select(
-      db.raw('COALESCE(SUM(amount), 0) as total'),
-      db.raw('COALESCE(SUM(tax_deductible_amount), 0) as deductible'),
-      db.raw('COUNT(*) as count'),
-    ).first().catch(() => ({ total: 0, deductible: 0, count: 0 })),
-
+  const gaps = [];
+  const [snapshot, equipment, deadlines, alerts, latestReport] = await Promise.all([
+    require('../tax-advisor').gatherFinancialSnapshot(gaps, year),
     db('equipment_register').where('active', true).select(
       db.raw('COUNT(*) as count'),
       db.raw('COALESCE(SUM(purchase_cost), 0) as total_cost'),
       db.raw('COALESCE(SUM(current_book_value), 0) as book_value'),
       db.raw('COALESCE(SUM(accumulated_depreciation), 0) as depreciation'),
       db.raw("COUNT(*) FILTER (WHERE current_book_value <= 0) as fully_depreciated"),
-    ).first().catch(() => ({ count: 0, total_cost: 0, book_value: 0, depreciation: 0, fully_depreciated: 0 })),
+    ).first().catch(() => { gaps.push('equipment'); return null; }),
 
     db('tax_filing_calendar').where('due_date', '>=', today).whereNotIn('status', ['filed', 'paid', 'skipped'])
-      .orderBy('due_date').limit(5).catch(() => []),
+      .orderBy('due_date').limit(5).catch(() => { gaps.push('filing deadlines'); return null; }),
 
-    db('tax_advisor_alerts').where('status', 'new')
-      .count('* as count').first().catch(() => ({ count: 0 })),
-
-    db('tax_advisor_reports').orderBy('report_date', 'desc').first().catch(() => null),
+    loadAdvisorAlerts('new').catch(() => { gaps.push('advisor alerts'); return null; }),
+    db('tax_advisor_reports').orderBy('report_date', 'desc').orderBy('created_at', 'desc').first().catch(() => { gaps.push('report history'); return null; }),
   ]);
 
-  // Estimated tax collected + gross revenue
-  let taxCollected = 0;
-  let ytdRevenue = 0;
-  try {
-    const rev = await db('revenue_daily')
-      .where('date', '>=', yearStart)
-      .select(db.raw('COALESCE(SUM(tax_collected), 0) as tax'), db.raw('COALESCE(SUM(total_revenue), 0) as revenue'))
-      .first();
-    taxCollected = parseFloat(rev?.tax || 0);
-    ytdRevenue = parseFloat(rev?.revenue || 0);
-  } catch (err) {
-    logger.warn(`[intelligence-bar:tax] revenue_daily unavailable: ${err.message}`);
-  }
-
   return {
-    year,
-    tax_collected_ytd: taxCollected,
-    ytd_revenue: ytdRevenue,
-    expenses: { total: parseFloat(expenses.total), deductible: parseFloat(expenses.deductible), count: parseInt(expenses.count) },
-    equipment: {
+    year, through: snapshot.windowEnd, provisional: snapshot.provisional, unavailable_sections: gaps,
+    tax_collected_ytd: snapshot.ytdTaxCollected,
+    ytd_revenue: snapshot.ytdRevenue,
+    expenses: { total: snapshot.ytdExpenses, deductible: snapshot.ytdDeductibleExpenses, count: snapshot.expenseCount },
+    equipment: equipment && {
       count: parseInt(equipment.count), total_cost: parseFloat(equipment.total_cost),
       book_value: parseFloat(equipment.book_value), depreciation: parseFloat(equipment.depreciation),
       fully_depreciated: parseInt(equipment.fully_depreciated || 0),
     },
-    upcoming_deadlines: deadlines.map(d => ({
+    upcoming_deadlines: deadlines && deadlines.map(d => ({
       type: d.filing_type, title: d.title, due_date: d.due_date, status: d.status,
       amount_due: d.amount_due ? parseFloat(d.amount_due) : null,
       days_until: daysUntil(d.due_date),
     })),
-    pending_alerts: parseInt(alertCounts?.count || 0),
-    latest_report: latestReport ? { date: latestReport.report_date, grade: latestReport.grade, summary: latestReport.executive_summary } : null,
+    pending_alerts: alerts && alerts.length,
+    latest_report: formatAdvisorReport(latestReport, true),
   };
 }
 
 
+async function matchingPayroll({ vendor, category }, from, through) {
+  if (vendor) return null;
+  const key = (category || 'payroll').trim().toLowerCase();
+  const components = new Map([
+    [PAY_RUN_CATEGORY_NAME.toLowerCase(), 'total'], ['payroll', 'total'], [WAGE_CATEGORY.toLowerCase(), 'total'], ['wages', 'wages'],
+    ['employer taxes', 'employerTaxes'], ['payroll taxes', 'employerTaxes'],
+    ['employee benefits', 'employeeBenefits'], ['retirement contributions', 'retirementContributions'],
+  ]);
+  const field = components.get(key) || [...components].find(([label]) => label.includes(key))?.[1];
+  if (!field) return null;
+  const payroll = await payRunTotals(db, from, through), total = payroll[field];
+  return { category: field === 'total' ? WAGE_CATEGORY : key, total, deductible: total, count: payroll.checks };
+}
+
 async function getExpenses(input) {
   const { category, date_from, date_to, deductible_only, vendor, sort = 'date', limit: rawLimit } = input;
   const limit = Math.min(rawLimit || 30, 200);
-  const year = String(etParts().year);
+  const today = etDateString();
+  const { year, startDate, endDate } = require('../tax-advisor').reportWindow([date_from, date_to, today].find(Boolean).slice(0, 4));
+  const from = date_from || startDate, through = date_to || endDate;
+  if (![from, through].every(d => validDateOnly(d) && d.startsWith(year) && d <= today) || from > through)
+    return { error: 'Choose dates in order within one tax year, through today at the latest.' };
+  const wages = pnlPayRunWagesLive();
 
   let query = db('expenses').leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
-    .select('expenses.*', 'expense_categories.name as category_name', 'expense_categories.tax_category')
+    .whereBetween('expenses.expense_date', [from, through])
     .where('expenses.tax_year', year);
 
+  if (wages) leaveOutPayRunCategory(query);
   if (category) query = query.whereILike('expense_categories.name', `%${category}%`);
-  if (date_from) query = query.where('expenses.expense_date', '>=', date_from);
-  if (date_to) query = query.where('expenses.expense_date', '<=', date_to);
-  if (deductible_only) query = query.where('expenses.tax_deductible_amount', '>', 0);
+  if (deductible_only) query = query.whereRaw(`${DEDUCTIBLE_SQL} > 0`);
   if (vendor) query = query.whereILike('expenses.vendor_name', `%${vendor}%`);
 
   const sortCol = { date: 'expense_date', amount: 'amount', category: 'category_name' }[sort] || 'expense_date';
-  query = query.orderBy(sortCol, sort === 'amount' ? 'desc' : 'desc');
-
-  const expenses = await query.limit(limit);
+  const expenses = await query.clone()
+    .select('expenses.*', 'expense_categories.name as category_name', db.raw(`${DEDUCTIBLE_SQL} AS bounded_deductible`))
+    .orderBy(sortCol, 'desc').limit(limit);
 
   // Category summary
-  const byCat = await db('expenses').where('tax_year', year)
-    .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
-    .select('expense_categories.name', db.raw('SUM(amount) as total'), db.raw('COUNT(*) as count'))
-    .groupBy('expense_categories.name').orderByRaw('SUM(amount) DESC');
-
+  const byCat = await query.select('expense_categories.name', db.raw('SUM(expenses.amount) as total'),
+    db.raw(`SUM(${DEDUCTIBLE_SQL}) as deductible`), db.raw('COUNT(*) as count'))
+    .groupBy('expense_categories.name').orderByRaw('SUM(expenses.amount) DESC');
+  const categories = byCat.map(c => ({ category: c.name || 'Uncategorized', total: Number(c.total), deductible: Number(c.deductible), count: Number(c.count) }));
+  const payroll = wages ? await matchingPayroll(input, from, through) : null;
+  if (payroll?.count) categories.push(payroll);
   return {
+    from, through, finalized_payroll: payroll,
     expenses: expenses.map(e => ({
       id: e.id, description: e.description, amount: parseFloat(e.amount || 0),
-      deductible: parseFloat(e.tax_deductible_amount || 0), category: e.category_name,
+      deductible: Number(e.bounded_deductible), category: e.category_name,
       vendor: e.vendor_name, date: e.expense_date, payment_method: e.payment_method,
     })),
-    total: expenses.length,
-    by_category: byCat.map(c => ({ category: c.name || 'Uncategorized', total: parseFloat(c.total || 0), count: parseInt(c.count) })),
+    total: expenses.length, by_category: categories,
   };
 }
 
@@ -311,9 +310,8 @@ async function getFilingDeadlines(input) {
 
   const filings = await query;
 
-  const toDateStr = (v) => (v instanceof Date ? etDateString(v) : String(v).slice(0, 10));
   const isDone = (f) => ['filed', 'paid', 'skipped'].includes(f.status);
-  const overdue = filings.filter(f => toDateStr(f.due_date) < today && !isDone(f));
+  const overdue = filings.filter(f => dateOnlyString(f.due_date) < today && !isDone(f));
 
   const nextOpen = filings.find(f => !isDone(f)) || null;
   return {
@@ -322,7 +320,7 @@ async function getFilingDeadlines(input) {
       due_date: f.due_date, status: f.status,
       amount_due: f.amount_due ? parseFloat(f.amount_due) : null,
       days_until: daysUntil(f.due_date),
-      overdue: toDateStr(f.due_date) < today && !isDone(f),
+      overdue: dateOnlyString(f.due_date) < today && !isDone(f),
     })),
     overdue_count: overdue.length,
     next_due: nextOpen ? { title: nextOpen.title, date: nextOpen.due_date, days: daysUntil(nextOpen.due_date) } : null,
@@ -445,18 +443,15 @@ async function runTaxAdvisor() {
 
 
 async function getAdvisorAlerts(status) {
-  let query = db('tax_advisor_alerts').orderBy('created_at', 'desc');
-  if (status !== 'all') query = query.where('status', status);
-
-  const alerts = await query.limit(20).catch(() => []);
-
-  const counts = await db('tax_advisor_alerts').select('status').count('* as count').groupBy('status').catch(() => []);
+  const visible = await loadAdvisorAlerts();
+  const alerts = visible.filter((a) => status === 'all' || a.status === status)
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 20);
   const countMap = {};
-  counts.forEach(c => { countMap[c.status] = parseInt(c.count); });
+  for (const a of visible) countMap[a.status] = (countMap[a.status] || 0) + 1;
 
   return {
     alerts: alerts.map(a => ({
-      id: a.id, type: a.type, priority: a.priority, title: a.title,
+      id: a.id, type: a.alert_type, priority: a.priority, title: a.title,
       description: a.description, estimated_savings: a.estimated_savings ? parseFloat(a.estimated_savings) : null,
       status: a.status, created: a.created_at,
     })),

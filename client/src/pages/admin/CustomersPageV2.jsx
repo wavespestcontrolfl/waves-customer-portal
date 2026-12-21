@@ -1,44 +1,12 @@
+// admin-ui-standard: v1
 import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
-// client/src/pages/admin/CustomersPageV2.jsx
-// Monochrome V2 of CustomersPage. Strict 1:1 on data, endpoints, behavior:
-//   - GET  /admin/customers?search=&stage=&tier=&city=&page=&limit=
-//   - POST /admin/customers
-//   - PUT  /admin/customers/:id
-//   - DELETE /admin/customers/:id
-//   - GET  /admin/customers/pipeline/view
-// Scope: Directory view + header chrome + QuickAddModal redesigned.
-// Map and AI Advisor lazy-load CustomerMap and CustomerIntelligenceTab from
-// client/src/components/admin/ (extracted when V1 CustomersPage.jsx retired).
-// Recorded health and retention segments compose with Directory filters.
-//
-// Daily driver: Virginia (CSR) + the owner. ~700 active customers + ~70
-// new leads. The workspace Directory starts at 100 with selectable page sizes;
-// ?tableControls=0 restores the legacy 500-row controls. Search + stage + tier + city
-// filters compose into the query string. Mobile uses a stage-picker UX
-// instead of the desktop Kanban.
-//
-// Audit focus:
-// - Search debounce + abort: on a fast typer, do we cancel inflight
-//   /admin/customers requests so results don't render out of order?
-// - Filter composability: search + stage + tier + city all hit the
-//   same endpoint. Confirm changing one filter clears stale rows
-//   instead of mixing old + new pages.
-// - Pagination at scale: default limit=100 with ~700 customers = 7 pages.
-//   Verify the page state resets when filters change (otherwise
-//   a filter that returns 50 results but page=4 will show empty).
-// - Customer360 panel open/close: clicking a row opens the V2
-//   Customer360ProfileV2 sheet. State management for which customer
-//   is selected — does navigating away (back button) close it?
-// - Inline edit (PUT /admin/customers/:id): optimistic UI vs API
-//   confirmation. If the PUT fails, do we roll back the row?
-// - Quick-add (POST /admin/customers) — phone duplicate check returns
-//   409. Confirm the modal surfaces the conflict cleanly with a
-//   "merge with existing?" path or a clear error.
+// The Customers page: the directory, the open record, and the hidden map and signals views.
+// Reads GET /admin/customers (the server searches, filters, sorts and pages); deletes with DELETE /admin/customers/:id.
 import { Suspense, useState, useEffect, useRef, useId } from "react";
-import { useLocation, useSearchParams, useNavigate, useOutletContext } from "react-router-dom";
+import { Link, useLocation, useSearchParams, useNavigate, useOutletContext } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
@@ -48,53 +16,27 @@ import {
   ChevronDown,
   Filter,
   MapPinned,
-  MessageSquare,
-  Phone,
-  Search,
+  Plus,
   Sparkles,
-  Trash2,
   UserPlus,
   Users,
 } from "lucide-react";
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
 import CustomerDirectoryTable from "../../components/admin/CustomerDirectoryTable";
-import { canMessageCustomer, useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
-import { confirmDiscardDraft } from "../../components/admin/CustomerGeocodeReviewPanel";
-import { registerLeaveGuard } from "../../lib/navigation-guard";
+import { DISCARD_DRAFT_MESSAGE } from "../../components/admin/CustomerGeocodeReviewPanel";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import AddressAutocomplete from "../../components/AddressAutocomplete";
 
-const Customer360Profile = lazyPanel(
-  () => import("../../components/admin/Customer360ProfileV2"),
-  { dialog: "Customer profile" },
-);
-const MobileNewCustomerSheetLazy = lazyPanel(
-  () => import("../../components/admin/MobileNewCustomerSheet"),
+const NewCustomerDialog = lazyPanel(
+  () => import("../../components/admin/NewCustomerDialog"),
   { dialog: "New customer" },
 );
-
-function MobileNewCustomerSheet({ open, ...props }) {
-  if (!open) return null;
-  return (
-    <Suspense fallback={null}>
-      <MobileNewCustomerSheetLazy open {...props} />
-    </Suspense>
-  );
-}
 import useIsMobile from "../../hooks/useIsMobile";
-import useCustomerEditor from "./useCustomerEditor";
-import {
-  CUSTOMER_TAG_OPTIONS,
-  LEAD_SOURCE_OPTIONS,
-  PROPERTY_LABEL_OPTIONS,
-  normalizeCustomerTag,
-} from "../../lib/customerFormOptions";
-import CustomerHealthGrade from "../../components/admin/CustomerHealthGrade";
 import CustomerHealthFilters from "../../components/admin/CustomerHealthFilters";
-import DidYouMean, { isApproximateRow, splitApproximate } from "../../components/admin/DidYouMean";
-import { Select, Textarea,
+import { splitApproximate } from "../../components/admin/DidYouMean";
+import {
+  Select,
   Button,
-  Badge,
   Card,
   CardBody,
   Field,
@@ -103,22 +45,25 @@ import { Select, Textarea,
   DialogTitle,
   DialogBody,
   DialogFooter,
-  Input,
+  SearchInput,
+  ActionFeedback,
+  buttonStyles,
+  useConfirmDialog,
   TableColumnPicker,
   TablePagination,
   TableSavedViews,
   TableToolbar,
-  inputStyles,
+  Tabs,
+  TabList,
+  Tab,
   UiSurface,
   useUiDensity,
   cn,
 } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
-import { formatETDateOnly } from "../../lib/timezone";
-import { ARCHIVE_BILLING_NOTE, archiveConfirmMessage } from "../../lib/customerArchiveCopy";
+import { archiveConfirmMessage } from "../../lib/customerArchiveCopy";
 import {
-  ALL_CUSTOMER_TABLE_COLUMNS,
-  CUSTOMER_HEALTH_RISKS,
+  CUSTOMER_SECTIONS,
   CUSTOMER_TABLE_COLUMNS,
   CUSTOMER_TABLE_VIEW_DEFAULTS,
   normalizeCustomerTableViewState,
@@ -132,30 +77,15 @@ const STAGES = [
   { key: "estimate_sent", label: "Est. Sent" },
   { key: "estimate_viewed", label: "Est. Viewed" },
   { key: "follow_up", label: "Follow Up" },
+  { key: "negotiating", label: "Negotiating" },
   { key: "won", label: "Won" },
   { key: "active_customer", label: "Active" },
   { key: "at_risk", label: "At Risk" },
   { key: "churned", label: "Churned" },
   { key: "past_customer", label: "Past Customer" },
   { key: "lost", label: "Lost" },
+  { key: "dormant", label: "Dormant" },
 ];
-
-const STAGE_MAP = {};
-STAGES.forEach((stage) => {
-  STAGE_MAP[stage.key] = stage;
-});
-
-const KANBAN_STAGES = [
-  "new_lead",
-  "contacted",
-  "estimate_sent",
-  "estimate_viewed",
-  "follow_up",
-  "won",
-  "active_customer",
-  "at_risk",
-];
-const LEAD_SOURCES = LEAD_SOURCE_OPTIONS;
 
 // The Map plots every row matching the directory's current search and
 // filters, in 500-row server pages, up to MAP_MAX_PAGES pages. Pages load one
@@ -252,14 +182,6 @@ function LegacyCustomersPanel({ exportName, props = {} }) {
   return <Component {...props} />;
 }
 
-// Tier badge tone mapping. V2 drops all colored tier palette — all tiers
-// render neutral. No-plan ("Bronze" default with no services) renders as
-// plain text to de-emphasize.
-function TierBadgeV2({ tier }) {
-  if (!tier) return <span className="text-ui-caption text-ink-tertiary">—</span>;
-  return <Badge tone="neutral">{tier}</Badge>;
-}
-
 function formatCustomerAddress(address) {
   if (!address) return "";
   if (typeof address === "string")
@@ -282,206 +204,6 @@ function directoryAddress(customer) {
   return formatCustomerAddress(customer.matchedHomeAddress || customer.address);
 }
 
-// --- Pipeline card (V2) ---
-// Monochrome card. alert-fg is reserved for the delete-confirm state.
-function PipelineCardV2({ customer, onDelete, canDelete = false }) {
-  const [confirming, setConfirming] = useState(false);
-  const daysInStage = customer.stageEnteredAt
-    ? Math.floor((Date.now() - new Date(customer.stageEnteredAt)) / 86400000)
-    : null;
-  const addressLine =
-    formatCustomerAddress(customer.address).split(",")[0] || "";
-  const tier =
-    customer.tier && customer.tier !== "Bronze" ? customer.tier : null;
-
-  return (
-    <div className="bg-white border border-hairline border-zinc-200 rounded-md p-3 mb-2 last:mb-0">
-      {" "}
-      <div className="flex justify-between items-start mb-1">
-        {" "}
-        <div className="text-ui-body font-medium text-ink-primary tracking-tight">
-          {customer.firstName} {customer.lastName}
-        </div>
-        {canDelete && (
-          <button data-ui-text-action
-            onClick={(e) => {
-              e.stopPropagation();
-              setConfirming(!confirming);
-            }}
-            className="text-ink-tertiary hover:text-ink-primary text-14 leading-none u-focus-ring px-1"
-            aria-label="Remove"
-          >
-            ×
-          </button>
-        )}
-      </div>
-      {confirming && (
-        <div className="bg-alert-bg border border-hairline border-alert-fg/30 rounded p-2 mb-2">
-          {" "}
-          <div className="text-ui-label text-alert-fg mb-2">
-            Delete {customer.firstName} {customer.lastName}?
-          </div>
-          <div className="text-ui-caption text-ink-secondary mb-2">{ARCHIVE_BILLING_NOTE}</div>{" "}
-          <div className="flex gap-1.5">
-            {" "}
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={async () => {
-                try {
-                  const r = await fetch(
-                    `${API_BASE}/admin/customers/${customer.id}`,
-                    {
-                      method: "DELETE",
-                      headers: {
-                        Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-                      },
-                    },
-                  );
-                  if (!r.ok) {
-                    const err = await r.json().catch(() => ({}));
-                    throw new Error(err.message || err.error || `HTTP ${r.status}`);
-                  }
-                  onDelete?.(customer.id);
-                } catch (e) {
-                  alert("Delete failed: " + e.message);
-                }
-              }}
-            >
-              Delete
-            </Button>{" "}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setConfirming(false)}
-            >
-              Cancel
-            </Button>{" "}
-          </div>{" "}
-        </div>
-      )}
-      {addressLine && (
-        <div className="text-ui-label text-ink-tertiary mb-2 truncate">
-          {addressLine}
-        </div>
-      )}
-      <div className="flex items-center gap-2 flex-wrap">
-        {" "}
-        <CustomerHealthGrade score={customer.leadScore} label="Lead score" />
-        {tier && <TierBadgeV2 tier={tier} />}
-        {customer.monthlyRate > 0 && (
-          <span className="font-mono u-nums text-ui-label text-ink-primary">
-            ${customer.monthlyRate}/mo
-          </span>
-        )}
-      </div>
-      {daysInStage != null && (
-        <div className="text-ui-caption text-ink-tertiary ui-label mt-1.5">
-          {daysInStage === 0 ? "Today" : `${daysInStage}d in stage`}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// --- Pipeline column (V2) ---
-function PipelineColumnV2({
-  stage,
-  customers,
-  onDeleteCustomer,
-  fullWidth = false,
-  canDelete = false,
-}) {
-  const monthlyTotal = customers.reduce(
-    (sum, c) => sum + (c.monthlyRate || 0),
-    0,
-  );
-  const isAlertStage = stage.key === "at_risk" || stage.key === "churned";
-  return (
-    <div
-      className={cn(
-        "bg-white border border-hairline border-zinc-200 rounded-md flex flex-col",
-        fullWidth ? "w-full" : "flex-shrink-0 w-[260px]",
-      )}
-      style={{ maxHeight: "calc(100vh - 220px)" }}
-    >
-      {" "}
-      <div className="px-3.5 py-3 border-b border-hairline border-zinc-200 flex justify-between items-center">
-        {" "}
-        <div>
-          {" "}
-          <div className="flex items-center gap-2">
-            {" "}
-            <span className="text-ui-body font-medium text-ink-primary">
-              {stage.label}
-            </span>
-            {isAlertStage && (
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-alert-fg" />
-            )}
-          </div>{" "}
-          <div className="text-ui-caption font-mono u-nums text-ink-tertiary mt-0.5">
-            {customers.length}{" "}
-            {customers.length === 1 ? "customer" : "customers"}
-          </div>{" "}
-        </div>
-        {monthlyTotal > 0 && (
-          <span className="font-mono u-nums text-ui-label text-ink-primary font-medium">
-            ${monthlyTotal.toLocaleString()}/mo
-          </span>
-        )}
-      </div>{" "}
-      <div className="p-2 overflow-y-auto flex-1">
-        {customers.length === 0 ? (
-          <div className="text-ink-tertiary text-ui-label text-center py-5">
-            No customers
-          </div>
-        ) : (
-          customers.map((c) => (
-            <PipelineCardV2
-              key={c.id}
-              customer={c}
-              onDelete={onDeleteCustomer}
-              canDelete={canDelete}
-            />
-          ))
-        )}
-      </div>{" "}
-    </div>
-  );
-}
-
-// --- Quick Add Modal (V2) ---
-const EMPTY_QUICK_ADD_FORM = {
-  firstName: "",
-  lastName: "",
-  phone: "",
-  email: "",
-  address: "",
-  addressLine2: "",
-  city: "",
-  state: "FL",
-  zip: "",
-  profileLabel: "Primary",
-  customProfileLabel: "",
-  leadSource: "manual_entry",
-  pipelineStage: "new_lead",
-  tags: [],
-  customTag: "",
-  notes: "",
-};
-
-function normalizeQuickAddInitialValues(initialValues = {}) {
-  const values = initialValues || {};
-  return {
-    ...EMPTY_QUICK_ADD_FORM,
-    ...values,
-    state: values.state || EMPTY_QUICK_ADD_FORM.state,
-    tags: Array.isArray(values.tags) ? values.tags : EMPTY_QUICK_ADD_FORM.tags,
-    customTag: "",
-    customProfileLabel: values.customProfileLabel || "",
-  };
-}
-
 function quickAddPresetFromSearchParams(searchParams) {
   const preset = {};
   for (const key of [
@@ -500,495 +222,6 @@ function quickAddPresetFromSearchParams(searchParams) {
   return preset;
 }
 
-// Fields whose edit invalidates a pending phone-match confirmation.
-const PHONE_MATCH_SENSITIVE_FIELDS = new Set([
-  "phone",
-  "address",
-  "addressLine2",
-  "city",
-  "state",
-  "zip",
-]);
-
-function QuickAddModalV2({
-  open,
-  onClose,
-  onCreated,
-  initialValues = null,
-  title = "Add customer",
-}) {
-  const density = useUiDensity();
-  const formId = useId();
-  const [form, setForm] = useState(() =>
-    normalizeQuickAddInitialValues(initialValues),
-  );
-  useEffect(() => {
-    if (open) {
-      setForm(normalizeQuickAddInitialValues(initialValues));
-      setPhoneMatch(null);
-    }
-  }, [open, initialValues]);
-  const [submitting, setSubmitting] = useState(false);
-  // 409 phone-match conflict from POST /admin/customers ({ code, match }) —
-  // the admin picks attach / duplicate / separate account, and we resubmit
-  // with the matching confirm flag.
-  const [phoneMatch, setPhoneMatch] = useState(null);
-
-  const set = (k, v) => {
-    // A pending phone-match confirmation is only valid for the phone/address
-    // the admin saw it for — editing either invalidates it.
-    if (PHONE_MATCH_SENSITIVE_FIELDS.has(k)) setPhoneMatch(null);
-    setForm((p) => ({ ...p, [k]: v }));
-  };
-  const selectedTags = Array.isArray(form.tags) ? form.tags : [];
-  const resolvedProfileLabel =
-    form.profileLabel === "__custom__"
-      ? form.customProfileLabel.trim()
-      : form.profileLabel;
-
-  const addTag = (value) => {
-    const normalized = normalizeCustomerTag(value);
-    if (!normalized) return;
-    setForm((p) => {
-      const tags = Array.isArray(p.tags) ? p.tags : [];
-      return tags.includes(normalized)
-        ? p
-        : { ...p, tags: [...tags, normalized] };
-    });
-  };
-
-  const removeTag = (value) => {
-    setForm((p) => ({
-      ...p,
-      tags: (Array.isArray(p.tags) ? p.tags : []).filter(
-        (tag) => tag !== value,
-      ),
-    }));
-  };
-
-  const addCustomTag = () => {
-    const tag = normalizeCustomerTag(form.customTag);
-    if (!tag) return;
-    addTag(tag);
-    set("customTag", "");
-  };
-
-  const submitCustomer = async (extraFlags = {}) => {
-    setSubmitting(true);
-    try {
-      const body = {
-        ...form,
-        addressLine1: form.address,
-        profileLabel: resolvedProfileLabel || undefined,
-        tags: selectedTags,
-        ...extraFlags,
-      };
-      delete body.customProfileLabel;
-      delete body.customTag;
-      const r = await fetch(`${API_BASE}/admin/customers`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-      });
-      if (!r.ok) {
-        const errorBody = await r.json().catch(() => ({}));
-        // Live phone match (server confirm gate): surface the choice instead
-        // of a failure — the admin resubmits with the chosen confirm flag.
-        if (
-          r.status === 409 &&
-          (errorBody.code === "DUPLICATE_PROFILE" ||
-            errorBody.code === "PHONE_MATCH_CONFIRM")
-        ) {
-          setPhoneMatch(errorBody);
-          return;
-        }
-        throw new Error(errorBody.message || errorBody.error || `HTTP ${r.status}`);
-      }
-      const data = await r.json().catch(() => ({}));
-      setPhoneMatch(null);
-      onCreated(data);
-      onClose();
-    } catch (err) {
-      window.alert("Failed to create customer: " + err.message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!form.firstName.trim() || !form.phone.trim()) return;
-    await submitCustomer();
-  };
-
-  const INPUT_CLS =
-    "block w-full bg-white text-ui-body text-zinc-900 border-hairline border-zinc-300 rounded-sm h-9 px-3 " +
-    "focus:outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900";
-  const LABEL_CLS = "block ui-label text-zinc-900 mb-1";
-  const FORM_FONT = { fontFamily: "Roboto, Arial, sans-serif" };
-
-  return (
-    <Dialog open={open} onClose={onClose} size="md">
-      {" "}
-      <DialogHeader>
-        {" "}
-        <DialogTitle>{title}</DialogTitle>{" "}
-      </DialogHeader>{" "}
-      <form onSubmit={handleSubmit} style={FORM_FONT}>
-        {" "}
-        <DialogBody className="flex flex-col gap-3">
-          {" "}
-          {phoneMatch && (
-            <div
-              className="rounded-sm border-hairline border-zinc-300 bg-zinc-50 p-3 flex flex-col gap-2"
-              role="status"
-            >
-              <div className="text-ui-body text-zinc-900">
-                This phone belongs to{" "}
-                <strong>{phoneMatch.match?.name || "an existing customer"}</strong>
-                {phoneMatch.match?.address
-                  ? ` at ${phoneMatch.match.address}`
-                  : ""}
-                .{" "}
-                {phoneMatch.code === "DUPLICATE_PROFILE"
-                  ? "They already have a profile at this address — submitting again would create a duplicate."
-                  : "Attach this address to their account as an additional property, or create a separate account."}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="primary"
-                  type="button"
-                  disabled={submitting}
-                  onClick={() =>
-                    submitCustomer(
-                      phoneMatch.code === "DUPLICATE_PROFILE"
-                        ? {
-                            confirmDuplicate: true,
-                            confirmMatchedAccountId: phoneMatch.match?.accountId,
-                          }
-                        : {
-                            confirmAttach: true,
-                            confirmMatchedAccountId: phoneMatch.match?.accountId,
-                          },
-                    )
-                  }
-                >
-                  {phoneMatch.code === "DUPLICATE_PROFILE"
-                    ? "Create duplicate profile"
-                    : "Attach as additional property"}
-                </Button>
-                <Button
-                  variant="ghost"
-                  type="button"
-                  disabled={submitting}
-                  onClick={() =>
-                    submitCustomer({ forceNewAccount: true, ignorePhoneMatch: true })
-                  }
-                >
-                  Create separate account
-                </Button>
-                <Button
-                  variant="ghost"
-                  type="button"
-                  onClick={() => setPhoneMatch(null)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-3">
-            {" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-firstName`} className={LABEL_CLS}>First name *</label>{" "}
-              <Input
-                id={`${formId}-firstName`}
-                value={form.firstName}
-                onChange={(e) => set("firstName", e.target.value)}
-                className={INPUT_CLS}
-                required
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-lastName`} className={LABEL_CLS}>Last name</label>{" "}
-              <Input
-                id={`${formId}-lastName`}
-                value={form.lastName}
-                onChange={(e) => set("lastName", e.target.value)}
-                className={INPUT_CLS}
-              />{" "}
-            </div>{" "}
-          </div>{" "}
-          <div className="grid grid-cols-2 gap-3">
-            {" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-phone`} className={LABEL_CLS}>Phone *</label>{" "}
-              <Input
-                id={`${formId}-phone`}
-                value={form.phone}
-                onChange={(e) => set("phone", e.target.value)}
-                className={INPUT_CLS}
-                placeholder="+1…"
-                required
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-email`} className={LABEL_CLS}>Email</label>{" "}
-              <Input
-                type="email"
-                id={`${formId}-email`}
-                value={form.email}
-                onChange={(e) => set("email", e.target.value)}
-                className={INPUT_CLS}
-              />{" "}
-            </div>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label htmlFor={`${formId}-address`} className={LABEL_CLS}>Address</label>{" "}
-            <AddressAutocomplete
-              id={`${formId}-address`}
-              value={form.address}
-              onChange={(value) => set("address", value)}
-              onSelect={(parts) => {
-                setPhoneMatch(null);
-                setForm((p) => ({
-                  ...p,
-                  address: parts.line1 || parts.formatted || p.address,
-                  addressLine2: parts.line2 || "",
-                  city: parts.city || p.city,
-                  state: parts.state || p.state || "FL",
-                  zip: parts.zip || p.zip,
-                }));
-              }}
-              className={inputStyles({ density, className: INPUT_CLS })}
-              style={{ height: 36 }}
-            />{" "}
-          </div>{" "}
-          <div>
-            <label htmlFor={`${formId}-addressLine2`} className={LABEL_CLS}>Address line 2</label>
-            <Input
-              id={`${formId}-addressLine2`}
-              value={form.addressLine2}
-              onChange={(e) => set("addressLine2", e.target.value)}
-              className={INPUT_CLS}
-              autoComplete="address-line2"
-              placeholder="Unit, suite, apartment"
-            />
-          </div>
-          <div className="grid grid-cols-[1fr_80px_120px] gap-3">
-            {" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-city`} className={LABEL_CLS}>City</label>{" "}
-              <Input
-                id={`${formId}-city`}
-                value={form.city}
-                onChange={(e) => set("city", e.target.value)}
-                className={INPUT_CLS}
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-state`} className={LABEL_CLS}>State</label>{" "}
-              <Input
-                id={`${formId}-state`}
-                value={form.state}
-                onChange={(e) =>
-                  set("state", e.target.value.toUpperCase().slice(0, 2))
-                }
-                className={INPUT_CLS}
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-zip`} className={LABEL_CLS}>ZIP</label>{" "}
-              <Input
-                id={`${formId}-zip`}
-                value={form.zip}
-                onChange={(e) => set("zip", e.target.value)}
-                className={INPUT_CLS}
-                inputMode="numeric"
-              />{" "}
-            </div>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label htmlFor={`${formId}-profileLabel`} className={LABEL_CLS}>Property label</label>{" "}
-            <Select
-              id={`${formId}-profileLabel`}
-              value={form.profileLabel}
-              onChange={(e) => set("profileLabel", e.target.value)}
-              className={cn(INPUT_CLS, "cursor-pointer")}
-            >
-              {PROPERTY_LABEL_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
-            {form.profileLabel === "__custom__" && (
-              <Input
-                aria-label="Custom property label"
-                value={form.customProfileLabel}
-                onChange={(e) => set("customProfileLabel", e.target.value)}
-                className={cn(INPUT_CLS, "mt-2")}
-                placeholder="Rental - Cape Coral"
-              />
-            )}
-          </div>{" "}
-          <div className="grid grid-cols-2 gap-3">
-            {" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-leadSource`} className={LABEL_CLS}>Lead source</label>{" "}
-              <Select
-                id={`${formId}-leadSource`}
-                value={form.leadSource}
-                onChange={(e) => set("leadSource", e.target.value)}
-                className={cn(INPUT_CLS, "cursor-pointer")}
-              >
-                {LEAD_SOURCES.map((s) => (
-                  <option key={s} value={s}>
-                    {s.replace(/_/g, " ")}
-                  </option>
-                ))}
-              </Select>{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-pipelineStage`} className={LABEL_CLS}>Pipeline stage</label>{" "}
-              <Select
-                id={`${formId}-pipelineStage`}
-                value={form.pipelineStage}
-                onChange={(e) => set("pipelineStage", e.target.value)}
-                className={cn(INPUT_CLS, "cursor-pointer")}
-              >
-                {STAGES.map((s) => (
-                  <option key={s.key} value={s.key}>
-                    {s.label}
-                  </option>
-                ))}
-              </Select>{" "}
-            </div>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label htmlFor={`${formId}-tags`} className={LABEL_CLS}>Tags</label>{" "}
-            <div className="flex gap-2">
-              {" "}
-              <Select
-                id={`${formId}-tags`}
-                value=""
-                onChange={(e) => addTag(e.target.value)}
-                className={cn(INPUT_CLS, "cursor-pointer flex-1")}
-              >
-                {" "}
-                <option value="">Add a tag...</option>
-                {CUSTOMER_TAG_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>{" "}
-              <Input
-                aria-label="Custom tag"
-                value={form.customTag}
-                onChange={(e) => set("customTag", e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === ",") {
-                    e.preventDefault();
-                    addCustomTag();
-                  }
-                }}
-                onBlur={addCustomTag}
-                className={cn(INPUT_CLS, "flex-1")}
-                placeholder="Custom tag"
-              />{" "}
-            </div>
-            {selectedTags.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {selectedTags.map((tag) => (
-                  <button data-ui-text-action
-                    key={tag}
-                    type="button"
-                    onClick={() => removeTag(tag)}
-                    className="inline-flex items-center h-6 px-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50 text-ui-caption text-ink-secondary hover:bg-zinc-100"
-                    title="Remove tag"
-                  >
-                    {tag.replace(/_/g, " ")} ×
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>{" "}
-          <div>
-            {" "}
-            <label htmlFor={`${formId}-notes`} className={LABEL_CLS}>Notes</label>{" "}
-            <Textarea
-              rows={3}
-              id={`${formId}-notes`}
-              value={form.notes}
-              onChange={(e) => set("notes", e.target.value)}
-              className={cn(INPUT_CLS, "h-auto py-2 resize-y")}
-            />{" "}
-          </div>{" "}
-        </DialogBody>{" "}
-        <DialogFooter>
-          {" "}
-          <Button variant="ghost" onClick={onClose} type="button">
-            Cancel
-          </Button>{" "}
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={submitting}
-            className="font-bold"
-          >
-            {submitting ? "Submitting…" : "Submit"}
-          </Button>{" "}
-        </DialogFooter>{" "}
-      </form>{" "}
-    </Dialog>
-  );
-}
-
-// Sortable header cell
-function SortHeaderV2({
-  label,
-  sortKey,
-  currentSort,
-  currentDir,
-  onSort,
-  className,
-}) {
-  const active = currentSort === sortKey;
-  return (
-    <button data-ui-text-action
-      type="button"
-      onClick={() => onSort(sortKey)}
-      style={{ fontWeight: 700 }}
-      className={cn(
-        "inline-flex items-center gap-1 text-ui-caption ui-label text-zinc-900 bg-transparent border-0 p-0 focus:outline-none",
-        className,
-      )}
-    >
-      {label}
-      {active && (
-        <span className="text-ui-caption">{currentDir === "asc" ? "↑" : "↓"}</span>
-      )}
-    </button>
-  );
-}
-
-// --- Command header ---
 const VIEWS = [
   { key: "directory", label: "Directory", Icon: Users },
   { key: "map", label: "Map", Icon: MapPinned },
@@ -1019,7 +252,7 @@ function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, co
       action={
         isAdmin
           ? {
-              label: "Add Customer",
+              label: "New customer",
               icon: UserPlus,
               onClick: onAddCustomer,
             }
@@ -1032,45 +265,39 @@ function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, co
 function PhoneListOptions({ children }) {
   return (
     <details className="customer-list-options">
-      <summary className="u-focus-ring">List options</summary>
+      <summary className="ui-btn-secondary u-focus-ring">List options <ChevronDown size={16} aria-hidden /></summary>
       <div className="flex flex-wrap items-end gap-2 py-2">{children}</div>
     </details>
   );
 }
 
 function PhoneDirectoryControls({
-  search, onSearchChange, filterButton, onAdd, onReset, count, children,
+  search, onSearchChange, filterButton, onAdd, onClearFilters, count,
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const optionsId = useId();
-  const results = <span className="u-nums">{count}</span>;
   return (
     <section aria-label="Customers controls" className="directory-phone-controls">
+      {onAdd && (
+        <Button onClick={onAdd} className="w-full gap-2">
+          <Plus size={16} aria-hidden />
+          New customer
+        </Button>
+      )}
       <div className="flex items-center gap-2">
-        <label className="c360-search-field min-w-0 flex-1">
-          <Search size={18} aria-hidden />
-          <Input type="search" aria-label="Customers search" placeholder="Search"
-            value={search} onChange={(event) => onSearchChange(event.target.value)} />
-        </label>
+        <SearchInput className="flex-1" value={search} onChange={(event) => onSearchChange(event.target.value)} />
         {filterButton}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {!onReset && results}
-        <Button variant="ghost" aria-expanded={expanded} aria-controls={optionsId}
-          onClick={() => setExpanded(!expanded)}>
-          List options <ChevronDown size={16} aria-hidden />
-        </Button>
-        <Button onClick={onAdd}><UserPlus size={16} aria-hidden /> Add Customer</Button>
+      <div className="flex items-center justify-between gap-2">
+        <span className="u-nums">{count}</span>
+        {onClearFilters && <Button variant="primary" onClick={onClearFilters}>Clear filters</Button>}
+        {onAdd && <DuplicatesLink />}
       </div>
-      <div id={optionsId} hidden={!expanded}>
-        <div className="directory-phone-options flex flex-wrap items-end gap-2">{children}</div>
-      </div>
-      {onReset && <div className="flex items-center justify-between gap-2">
-        {results}
-        <Button variant="secondary" onClick={onReset}>Reset filters</Button>
-      </div>}
     </section>
   );
+}
+
+// The dashboard names this page only while a pair waits for review. Undo merge has to stay within reach.
+function DuplicatesLink() {
+  return <Link to="/admin/customers/duplicates" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>Duplicates</Link>;
 }
 
 function DirectoryListOptions({
@@ -1107,122 +334,57 @@ function DirectoryListOptions({
 }
 
 function CustomerDirectoryToolbar({
-  view, isMobile, enabled, compact, count, onAdd,
-  search, onSearchChange, activeFilterCount, onFilter, onReset,
+  view, isMobile, compact, count, onAdd,
+  search, onSearchChange, activeFilterCount, filtersOpen, onFilter, onReset, onClearFilters,
   ...listOptions
 }) {
   if (view !== "directory") return null;
   const filterButton = (
     <Button
-      variant="secondary"
+      aria-expanded={filtersOpen}
       onClick={onFilter}
       aria-label="Filter customers"
       className="shrink-0 gap-2"
+      data-active={activeFilterCount > 0}
     >
       <Filter size={16} strokeWidth={1.75} />
-      Filter
+      {compact ? "Filters" : "Filter"}
       {activeFilterCount > 0 && (
-        <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1 rounded-full bg-zinc-900 text-white font-mono text-14">
+        <span className="customer-filter-count u-nums inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-14 font-semibold">
           {activeFilterCount}
         </span>
       )}
     </Button>
   );
 
-  if (!enabled) {
-    return (
-      <div className="customer-directory-tools flex items-center gap-2 mb-4">
-        <label className="c360-search-field min-w-0 flex-1 sm:max-w-md">
-          <Search size={17} aria-hidden />
-          <Input
-            id="customers-search"
-            name="customerSearch"
-            type="search"
-            aria-label="Search customers"
-            value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="Search customers..."
-            className="pl-10"
-          />
-        </label>
-        {filterButton}
-      </div>
-    );
-  }
-
   const canReset = Boolean(search.trim()) || activeFilterCount > 0;
-  const options = <DirectoryListOptions {...listOptions} />;
   if (compact) {
     return (
-      <PhoneDirectoryControls search={search} onSearchChange={onSearchChange} filterButton={filterButton}
-        onAdd={onAdd} onReset={canReset ? onReset : null} count={count}>
-        {options}
-      </PhoneDirectoryControls>
+      <PhoneDirectoryControls
+        search={search}
+        onSearchChange={onSearchChange}
+        filterButton={filterButton}
+        onAdd={onAdd}
+        onClearFilters={activeFilterCount > 0 ? onClearFilters : null}
+        count={count}
+      />
     );
   }
+  const options = <DirectoryListOptions {...listOptions} />;
   return (
     <div className="mb-4">
       <TableToolbar
         label="Customers"
         search={search}
         onSearchChange={onSearchChange}
-        searchPlaceholder="Search customers..."
         onReset={onReset}
         canReset={canReset}
       >
         {filterButton}
         {isMobile ? <PhoneListOptions>{options}</PhoneListOptions> : options}
+        {onAdd && <DuplicatesLink />}
       </TableToolbar>
     </div>
-  );
-}
-
-// --- Filter pill ---
-function FilterPill({ active, onClick, alert = false, children }) {
-  return (
-    <button data-ui-text-action
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={cn(
-        "text-14 px-3 h-11 rounded-full border-hairline whitespace-nowrap transition-colors",
-        active
-          ? alert
-            ? "bg-alert-bg text-alert-fg border-alert-fg"
-            : "bg-zinc-900 text-white border-zinc-900"
-          : "bg-white text-ink-secondary border-zinc-200 hover:bg-zinc-50",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-function pipelineCustomersFrom(data) {
-  if (Array.isArray(data?.customers)) return data.customers;
-  if (!data?.pipeline) return [];
-  return Object.entries(data.pipeline).flatMap(([stage, group]) =>
-    (group?.customers || []).map((customer) => {
-      const nameParts = (customer.name || "")
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean);
-      return {
-        ...customer,
-        firstName:
-          customer.firstName || customer.first_name || nameParts[0] || "",
-        lastName:
-          customer.lastName ||
-          customer.last_name ||
-          nameParts.slice(1).join(" "),
-        pipelineStage:
-          customer.pipelineStage || customer.pipeline_stage || stage,
-        stageEnteredAt:
-          customer.stageEnteredAt ||
-          customer.pipelineStageChangedAt ||
-          customer.pipeline_stage_changed_at,
-      };
-    }),
   );
 }
 
@@ -1231,26 +393,10 @@ function pipelineCustomersFrom(data) {
 // panel, so there is no leaf to report).
 const CUSTOMER_VIEW_KEYS = new Set([
   "directory",
-  "pipeline",
   "map",
   "intelligence",
 ]);
 
-// Same call action as the existing directory. Its confirmation, endpoint,
-// and request body remain unchanged when the action moves into the menu.
-async function callCustomer(customer) {
-  if (!window.confirm(`Call ${customer.firstName || ""} ${customer.lastName || ""} at ${customer.phone}?\n\nWaves will call your phone first — press 1 to connect.`)) return;
-  try {
-    const result = await adminFetch("/admin/communications/call", {
-      method: "POST", body: JSON.stringify({ to: customer.phone, customerIdHint: customer.id }),
-    });
-    if (!result?.success) window.alert("Call failed: " + (result?.error || "unknown error"));
-  } catch (err) {
-    window.alert("Call failed: " + err.message);
-  }
-}
-
-const TABLE_COLS = "1.6fr 2fr 0.3fr 0.6fr 0.9fr";
 const NAME_SORT_KEYS = new Set(["name", "lastName", "firstName"]);
 const NUMBER_SORT_KEYS = new Set([
   "leadScore",
@@ -1266,32 +412,37 @@ const SERVER_SORT_KEYS = {
   monthlyRate: "rate",
   lastContactDate: "last_contact",
 };
-function customerDirectoryPageSize(tableControlsActive, selectedPageSize) {
-  return tableControlsActive ? selectedPageSize : 500;
+function customerTableMode(searchParams, { view, isAdmin, isMobile }) {
+  const directory = view === "directory";
+  return {
+    compactDirectory: directory && isMobile && isAdmin,
+    savedViewsEnabled: searchParams.get("savedViews") === "1",
+    showSections: isAdmin,
+    linkedSection: isAdmin ? customerSectionFromLink(searchParams) : null,
+  };
 }
 
-function customerTableMode(searchParams, { view, workspaceMode, isAdmin, isMobile }) {
-  const tableControlsRequested = searchParams.get("tableControls") !== "0";
-  const workspaceTableControls = tableControlsRequested && workspaceMode;
-  const healthRisk = searchParams.get("healthRisk");
-  const homeNotes = searchParams.get("homeNotes");
-  const tableControlsEnabled = workspaceTableControls && view === "directory";
-  return {
-    tableControlsEnabled,
-    compactDirectory: tableControlsEnabled && isMobile && isAdmin,
-    savedViewsEnabled: searchParams.get("savedViews") === "1" && workspaceTableControls,
-    explicitHealthRisk: CUSTOMER_HEALTH_RISKS.has(healthRisk) ? healthRisk : null,
-    explicitHomeNotes: homeNotes === "missing" || homeNotes === "has" ? homeNotes : null,
-  };
+// A link from an alert names one list by its old filter.
+function customerSectionFromLink(params) {
+  if (params.get("healthRisk") === "at_risk") return "at_risk";
+  return params.get("homeNotes") === "missing" ? "no_house_note" : null;
+}
+
+function CustomerSections({ value, onChange }) {
+  return (
+    <Tabs value={value} onValueChange={onChange} className="mb-3">
+      <TabList scrollable aria-label="Customer lists">
+        {CUSTOMER_SECTIONS.map(({ key, label }) => <Tab key={key} value={key}>{label}</Tab>)}
+      </TabList>
+    </Tabs>
+  );
 }
 
 function customerDirectoryPath(customerId, currentParams) {
   const params = new URLSearchParams();
   if (customerId) params.set("customerId", customerId);
-  for (const key of ["tableControls", "savedViews"]) {
-    const value = currentParams.get(key);
-    if (value !== null) params.set(key, value);
-  }
+  const savedViews = currentParams.get("savedViews");
+  if (savedViews !== null) params.set("savedViews", savedViews);
   const query = params.toString();
   return `/admin/customers${query ? `?${query}` : ""}`;
 }
@@ -1338,7 +489,7 @@ function DirectoryPreview({ place, customers, search, onOpen }) {
           <span className="block text-16 font-medium text-ink-primary">{[c.firstName, c.lastName].join(" ").trim() || c.companyName || "Customer"}</span>
           <span className="block text-14 text-ink-secondary">{directoryAddress(c) || c.phone}</span>
         </span>
-        <span className="shrink-0 rounded-full bg-[#ffd700] px-3 py-2 text-14 font-medium text-[#04395e]">View profile</span>
+        <span className="shrink-0 text-14 font-medium text-[color:var(--waves-ocean)]">View profile</span>
       </button>
     ))}
   </section>;
@@ -1360,65 +511,29 @@ function directoryCounts(exact, suggested, compact, preview, error) {
 function CustomerDirectoryView({
   preview, view, compact, count,
   totalCustomers,
-  workspaceMode,
-  isMobile,
   sortBy,
   sortDir,
   handleSort,
   error,
   loadCustomers,
   filteredSorted,
-  openCustomerProfile,
   onOpenCustomerProfile,
-  startEdit,
   handleDeleteCustomer,
   isAdmin,
-  editingId,
-  customerEditor,
   totalPages,
   page,
   setPage,
   pageSize,
   setPageSize,
-  tableControlsEnabled,
   visibleColumns,
   loading,
   searchActive,
 }) {
-  const openMessages = useCustomerSms();
-  const openCustomerMessages = (customer) => {
-    openMessages?.(
-      { id: customer.id, firstName: customer.firstName, lastName: customer.lastName, phone: customer.phone },
-      { layout: "sheet" },
-    );
-  };
   return (
     view === "directory" && (
       <>
         {preview || <>
         {count}
-        {/* Desktop table header */}
-        {!workspaceMode && !isMobile && (
-          <div
-            className="grid gap-1.5 px-4 py-2.5 mb-1 text-ui-caption ui-label text-zinc-900"
-            style={{ gridTemplateColumns: TABLE_COLS, fontWeight: 700 }}
-          >
-            {" "}
-            <div className="flex justify-center">
-              {" "}
-              <SortHeaderV2
-                label="Name"
-                sortKey="lastName"
-                currentSort={sortBy}
-                currentDir={sortDir}
-                onSort={handleSort}
-              />{" "}
-            </div>{" "}
-            <div className="text-center">Address</div>{" "}
-            <div className="text-center">Score</div>{" "}
-            <div className="text-center">Next Svc</div> <div />{" "}
-          </div>
-        )}
         {/* Rows */}
         {error ? (
           <Card>
@@ -1453,7 +568,7 @@ function CustomerDirectoryView({
               </div>{" "}
             </CardBody>{" "}
           </Card>
-        ) : workspaceMode ? (
+        ) : (
           <CustomerDirectoryTable
             compact={compact}
             customers={filteredSorted.map((customer) => ({
@@ -1461,222 +576,15 @@ function CustomerDirectoryView({
               address: directoryAddress(customer),
             }))}
             onOpen={onOpenCustomerProfile}
-            onEdit={startEdit}
             onDelete={handleDeleteCustomer}
-            // The call bridge is owner-only: no "Call via Waves" menu item for a technician.
-            onCall={isAdmin ? callCustomer : undefined}
-            onMessage={openCustomerMessages}
             canEdit={isAdmin}
             sortBy={sortBy}
             sortDir={sortDir}
             onSort={handleSort}
-            editingId={editingId}
-            editor={customerEditor}
-            visibleColumns={tableControlsEnabled ? visibleColumns : ALL_CUSTOMER_TABLE_COLUMNS}
+            visibleColumns={visibleColumns}
           />
-        ) : (
-          filteredSorted.map((c, at) => {
-            return (
-              <div key={c.id} className="mb-2">
-                {isApproximateRow(c) && !isApproximateRow(filteredSorted[at - 1]) && <DidYouMean className="mb-2" />}
-                {isMobile ? (
-                  (() => {
-                    const addr = directoryAddress(c);
-                    return (
-                      <div
-                        data-customer-id={c.id}
-                        data-place-id={c.id} data-place-name={[c.firstName, c.lastName].filter(Boolean).join(" ")}
-                        className="bg-white border-hairline border-zinc-200 rounded-sm px-3 flex items-center gap-3"
-                        style={{ height: 64 }}
-                      >
-                        {" "}
-                        <CustomerHealthGrade score={c.healthScore} />{" "}
-                        <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-                          {" "}
-                          <button data-ui-text-action
-                            type="button"
-                            onClick={() => onOpenCustomerProfile(c.id)}
-                            aria-label={`Open ${c.firstName || ""} ${c.lastName || ""} customer profile`.trim()}
-                            className="text-14 font-medium text-zinc-900 hover:underline truncate text-left bg-transparent border-0 p-0 cursor-pointer u-focus-ring rounded-xs"
-                          >
-                            {c.firstName} {c.lastName}
-                          </button>
-                          {addr ? (
-                            <a
-                              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="text-ui-caption text-ink-tertiary truncate no-underline hover:text-ink-primary"
-                            >
-                              {addr}
-                            </a>
-                          ) : (
-                            <div className="text-ui-caption text-ink-tertiary">—</div>
-                          )}
-                        </div>
-                        {isAdmin && c.phone && (
-                          <button data-ui-text-action
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void callCustomer(c);
-                            }}
-                            aria-label="Call via Waves"
-                            title="Call via Waves — rings your phone first, press 1 to connect"
-                            className="inline-flex items-center justify-center h-11 w-11 sm:h-9 sm:w-9 border-hairline border-zinc-900 rounded-xs text-white bg-zinc-900 hover:bg-zinc-800"
-                          >
-                            {" "}
-                            <Phone size={16} strokeWidth={1.75} />{" "}
-                          </button>
-                        )}
-                        {canMessageCustomer(c, isAdmin) && (
-                          <button
-                            type="button"
-                            data-ui-text-action
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openCustomerMessages(c);
-                            }}
-                            aria-label="SMS"
-                            className="inline-flex items-center justify-center h-11 w-11 sm:h-9 sm:w-9 border-hairline border-zinc-900 rounded-xs text-white bg-zinc-900 hover:bg-zinc-800"
-                          >
-                            {" "}
-                            <MessageSquare size={16} strokeWidth={1.75} />{" "}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })()
-                ) : (
-                  <div
-                    onClick={() => onOpenCustomerProfile(c.id)}
-                    onKeyDown={(event) => {
-                      if (event.target !== event.currentTarget) return;
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        onOpenCustomerProfile(c.id);
-                      }
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Open ${c.firstName || ""} ${c.lastName || ""} customer profile`.trim()}
-                    className="grid gap-1.5 px-4 py-3 items-center bg-white border-hairline border-zinc-200 rounded-sm cursor-pointer hover:bg-zinc-50 transition-colors"
-                    style={{ gridTemplateColumns: TABLE_COLS }}
-                  >
-                    {" "}
-                    <div className="text-ui-body font-medium text-ink-primary text-center">
-                      {c.firstName} {c.lastName}
-                      {c.profileLabel && c.profileLabel !== "Primary" && (
-                        <span className="ml-1 text-ui-caption font-normal text-ink-tertiary">
-                          · {c.profileLabel}
-                        </span>
-                      )}
-                    </div>{" "}
-                    <div className="text-ui-label text-ink-secondary truncate text-center">
-                      {(() => {
-                        const full = directoryAddress(c);
-                        if (!full)
-                          return <span className="text-ink-tertiary">—</span>;
-                        return (
-                          <a
-                            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(full)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="text-zinc-900 hover:underline"
-                          >
-                            {full}
-                          </a>
-                        );
-                      })()}
-                    </div>{" "}
-                    <div className="flex items-center justify-center">
-                      {" "}
-                      <CustomerHealthGrade score={c.healthScore} />{" "}
-                    </div>{" "}
-                    <div className="u-nums text-ui-caption text-ink-secondary text-center">
-                      {c.nextServiceDate ? (
-                        formatETDateOnly(c.nextServiceDate, {
-                          month: "short",
-                          day: "numeric",
-                        })
-                      ) : (
-                        <span className="text-ink-tertiary">—</span>
-                      )}
-                    </div>{" "}
-                    <div className="flex gap-1 justify-end">
-                      {isAdmin && c.phone && (
-                        <button data-ui-text-action
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void callCustomer(c);
-                          }}
-                          aria-label="Call via Waves"
-                          title="Call via Waves — rings your phone first, press 1 to connect"
-                          className="inline-flex items-center justify-center h-6 w-6 border-hairline border-zinc-300 rounded-xs text-ink-secondary bg-white hover:bg-zinc-50"
-                        >
-                          {" "}
-                          <Phone size={12} strokeWidth={1.75} />{" "}
-                        </button>
-                      )}
-                      {canMessageCustomer(c, isAdmin) && (
-                        <button
-                          type="button"
-                          data-ui-text-action
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openCustomerMessages(c);
-                          }}
-                          aria-label="SMS"
-                          title={`SMS ${c.phone}`}
-                          className="inline-flex items-center justify-center h-6 w-6 border-hairline border-zinc-300 rounded-xs text-ink-secondary bg-white hover:bg-zinc-50"
-                        >
-                          {" "}
-                          <MessageSquare size={12} strokeWidth={1.75} />{" "}
-                        </button>
-                      )}
-                      {isAdmin && (
-                        <button data-ui-text-action
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            startEdit(c);
-                          }}
-                          className="h-6 px-2 ui-label border-hairline border-zinc-300 rounded-xs text-ink-secondary bg-white hover:bg-zinc-50"
-                        >
-                          Edit
-                        </button>
-                      )}
-                      {isAdmin && (
-                        <button data-ui-text-action
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteCustomer(
-                              c.id,
-                              `${c.firstName} ${c.lastName}`,
-                            );
-                          }}
-                          aria-label="Delete customer"
-                          className="inline-flex items-center justify-center h-6 w-6 border-hairline border-alert-fg/30 rounded-xs text-alert-fg bg-white hover:bg-alert-bg"
-                        >
-                          {" "}
-                          <Trash2 size={12} strokeWidth={1.75} />{" "}
-                        </button>
-                      )}
-                    </div>{" "}
-                  </div>
-                )}
-
-                {editingId === c.id && customerEditor}
-              </div>
-            );
-          })
         )}
         {/* Pagination */}
-        {tableControlsEnabled ? (
           <TablePagination
             label="Customers"
             page={page}
@@ -1688,36 +596,6 @@ function CustomerDirectoryView({
             onPageChange={setPage}
             onPageSizeChange={setPageSize}
           />
-        ) : totalPages > 1 && (
-          <div className="flex items-center justify-center gap-3 mt-5 py-3">
-            {" "}
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => {
-                const p = Math.max(1, page - 1);
-                setPage(p);
-              }}
-            >
-              ← Previous
-            </Button>{" "}
-            <span className="u-nums text-ui-body text-ink-secondary">
-              Page {page} of {totalPages} ({totalCustomers} total)
-            </span>{" "}
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page >= totalPages}
-              onClick={() => {
-                const p = Math.min(totalPages, page + 1);
-                setPage(p);
-              }}
-            >
-              Next →
-            </Button>{" "}
-          </div>
-        )}
         </>}
       </>
     )
@@ -1789,79 +667,49 @@ function CustomerMapView({
   );
 }
 
-function CustomerPipelineView({
-  view,
-  pipelineLoading,
-  pipelineError,
-  loadPipeline,
-  pipelineStageMobile,
-  pipelineGroups,
-  loadCustomers,
-  isAdmin,
-}) {
+function FiltersViewSection({ compact, viewOptions }) {
+  const [open, setOpen] = useState(false);
+  const sectionId = useId();
+  if (!compact) return null;
   return (
-    view === "pipeline" && (
-      <>
-        {pipelineLoading && (
-          <div className="p-6 text-center text-ui-body text-ink-secondary">
-            Loading pipeline…
-          </div>
-        )}
-        {pipelineError && !pipelineLoading && (
-          <div className="p-6 text-center">
-            {" "}
-            <div className="text-14 text-alert-fg mb-3">
-              Failed to load pipeline
-            </div>{" "}
-            <div className="text-ui-body text-ink-tertiary mb-4">
-              {pipelineError.message || String(pipelineError)}
-            </div>{" "}
-            <Button variant="primary" onClick={() => loadPipeline()}>
-              Retry
-            </Button>{" "}
-          </div>
-        )}
-        {/* Mobile: single selected stage, full-width */}
-        {!pipelineError && (
-          <div className="sm:hidden mt-4">
-            {" "}
-            <PipelineColumnV2
-              stage={STAGE_MAP[pipelineStageMobile]}
-              customers={pipelineGroups[pipelineStageMobile] || []}
-              onDeleteCustomer={() => {
-                loadPipeline();
-                loadCustomers();
-              }}
-              canDelete={isAdmin}
-              fullWidth
-            />{" "}
-          </div>
-        )}
-        {/* Desktop: horizontal scrolling board */}
-        {!pipelineError && (
-          <div
-            className="hidden sm:flex gap-3 overflow-x-auto pb-3 mt-4"
-            style={{ WebkitOverflowScrolling: "touch" }}
-          >
-            {KANBAN_STAGES.map((key) => {
-              const stage = STAGE_MAP[key];
-              return (
-                <PipelineColumnV2
-                  key={key}
-                  stage={stage}
-                  customers={pipelineGroups[key] || []}
-                  onDeleteCustomer={() => {
-                    loadPipeline();
-                    loadCustomers();
-                  }}
-                  canDelete={isAdmin}
-                />
-              );
-            })}
-          </div>
-        )}
-      </>
-    )
+    <div className="mt-4 border-t border-hairline border-zinc-200 pt-4">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={sectionId}
+        onClick={() => setOpen((current) => !current)}
+        className="customer-filters-view-toggle u-focus-ring flex min-h-11 w-full items-center justify-between gap-2 rounded-sm border-0 bg-transparent px-0 text-left text-14 font-medium text-ink-primary"
+      >
+        <span>View</span>
+        <ChevronDown
+          size={16}
+          aria-hidden="true"
+          className={cn("transition-transform", open && "rotate-180")}
+        />
+      </button>
+      <div id={sectionId} hidden={!open} className="pt-2">
+        <div className="directory-phone-options flex flex-wrap items-end gap-2">
+          <DirectoryListOptions {...viewOptions} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const VISITED_CHOICES = [["all", "Any"], ["30", "≤ 30 days"], ["90", "≤ 90 days"], ["180", "≤ 180 days"], ["never", "Never"]];
+const CARD_CHOICES = [["all", "Any"], ["has", "Has card"], ["none", "No card"]];
+const TIER_CHOICES = [["all", "Any"], ["Platinum", "Platinum"], ["Gold", "Gold"], ["Silver", "Silver"], ["Bronze", "Bronze"], ["One-Time", "One-Time"], ["none", "No plan"]];
+
+function FilterChoices({ label, choices, value, onChange }) {
+  return (
+    <div>
+      <div className="mb-2 text-14 font-medium text-ink-secondary">{label}</div>
+      <div className="u-mobile-slider flex gap-2 md:flex-wrap" role="group" aria-label={label}>
+        {choices.map(([key, name]) => (
+          <Button key={key} className="shrink-0" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</Button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -1875,15 +723,11 @@ function CustomerFiltersDialog({
   setFilterLastVisited,
   filterCards,
   setFilterCards,
-  filterHomeNotes,
-  setFilterHomeNotes,
-  filterStage,
-  setFilterStage,
-  filterHasBalance,
-  setFilterHasBalance,
   filterTier,
   setFilterTier,
-  setSearchParams,
+  onClearFilters,
+  compact,
+  viewOptions,
 }) {
   return (
     <Dialog open={showFilters} onClose={() => setShowFilters(false)}>
@@ -1899,155 +743,17 @@ function CustomerFiltersDialog({
             onChange={setHealthFilters}
           />
         )}
-        <div className="mb-4">
-          {" "}
-          <div className="text-14 font-medium text-ink-secondary mb-1.5">
-            Last visited
-          </div>{" "}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {[
-              { v: "all", l: "Any" },
-              { v: "30", l: "≤ 30 days" },
-              { v: "90", l: "≤ 90 days" },
-              { v: "180", l: "≤ 180 days" },
-              { v: "never", l: "Never" },
-            ].map((o) => (
-              <FilterPill
-                key={o.v}
-                active={filterLastVisited === o.v}
-                onClick={() => setFilterLastVisited(o.v)}
-              >
-                {o.l}
-              </FilterPill>
-            ))}
-          </div>{" "}
-        </div>{" "}
-        {/* Cards on file, Status and Has Balance read fields the server withholds from a technician: they would count as active and change nothing. */}
-        {isAdmin && (
-          <>
-        <div className="mb-4">
-          {" "}
-          <div className="text-14 font-medium text-ink-secondary mb-1.5">
-            Cards on file
-          </div>{" "}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {[
-              { v: "all", l: "Any" },
-              { v: "has", l: "Has card" },
-              { v: "none", l: "No card" },
-            ].map((o) => (
-              <FilterPill
-                key={o.v}
-                active={filterCards === o.v}
-                onClick={() => setFilterCards(o.v)}
-              >
-                {o.l}
-              </FilterPill>
-            ))}
-          </div>{" "}
-        </div>{" "}
-        <div className="mb-4">
-          {" "}
-          <div className="text-14 font-medium text-ink-secondary mb-1.5">
-            Status
-          </div>{" "}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {[
-              { v: "all", l: "All" },
-              { v: "active_customer", l: "Active" },
-              { v: "new_lead", l: "New Lead" },
-              { v: "at_risk", l: "At Risk", alert: true },
-            ].map((s) => (
-              <FilterPill
-                key={s.v}
-                active={filterStage === s.v}
-                alert={s.alert}
-                onClick={() => setFilterStage(s.v)}
-              >
-                {s.l}
-              </FilterPill>
-            ))}
-            <FilterPill
-              active={filterHasBalance}
-              alert
-              onClick={() => setFilterHasBalance(!filterHasBalance)}
-            >
-              Has Balance
-            </FilterPill>{" "}
-          </div>{" "}
-        </div>{" "}
-        <div className="mb-4">
-          {" "}
-          <div className="text-14 font-medium text-ink-secondary mb-1.5">
-            House notes
-          </div>{" "}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {[
-              { v: "all", l: "Any" },
-              { v: "missing", l: "Missing note" },
-              { v: "has", l: "Has note" },
-            ].map((o) => (
-              <FilterPill
-                key={o.v}
-                active={filterHomeNotes === o.v}
-                onClick={() => setFilterHomeNotes(o.v)}
-              >
-                {o.l}
-              </FilterPill>
-            ))}
-          </div>{" "}
-        </div>{" "}
-          </>
-        )}
-        <div>
-          {" "}
-          <div className="text-14 font-medium text-ink-secondary mb-1.5">
-            Tier
-          </div>{" "}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {[
-              { v: "all", l: "All Tiers" },
-              { v: "Platinum", l: "Platinum" },
-              { v: "Gold", l: "Gold" },
-              { v: "Silver", l: "Silver" },
-              { v: "Bronze", l: "Bronze" },
-              { v: "One-Time", l: "One-Time" },
-              { v: "none", l: "No Plan" },
-            ].map((t) => (
-              <FilterPill
-                key={t.v}
-                active={filterTier === t.v}
-                onClick={() => setFilterTier(t.v)}
-              >
-                {t.l}
-              </FilterPill>
-            ))}
-          </div>{" "}
-        </div>{" "}
+        <div className="grid grid-cols-1 gap-4">
+          <FilterChoices label="Last visited" choices={VISITED_CHOICES} value={filterLastVisited} onChange={setFilterLastVisited} />
+          {/* Cards on file reads a field the server withholds from a technician: it would count as active and change nothing. */}
+          {isAdmin && <FilterChoices label="Cards on file" choices={CARD_CHOICES} value={filterCards} onChange={setFilterCards} />}
+          <FilterChoices label="Tier" choices={TIER_CHOICES} value={filterTier} onChange={setFilterTier} />
+        </div>
+        <FiltersViewSection compact={compact} viewOptions={viewOptions} />
       </DialogBody>{" "}
       <DialogFooter>
         {" "}
-        <Button
-          variant="secondary"
-          onClick={() => {
-            setHealthFilters({});
-            setSearchParams(
-              (current) => {
-                const next = new URLSearchParams(current);
-                next.delete("healthRisk");
-                next.delete("homeNotes");
-                return next;
-              },
-              { replace: true },
-            );
-            setFilterTier("all");
-            setFilterStage("all");
-            setFilterLastVisited("all");
-            setFilterCards("all");
-            setFilterHomeNotes("all");
-            setFilterHasBalance(false);
-          }}
-        >
+        <Button variant="primary" onClick={onClearFilters}>
           Clear all
         </Button>{" "}
         <Button variant="primary" onClick={() => setShowFilters(false)}>
@@ -2062,7 +768,6 @@ function CustomerFiltersDialog({
 // editor drafts survive opening a workspace or switching the selected record.
 function CustomersWorkspacePage({
   selectedId,
-  feedbackEnabled,
   onSelect,
   onClose,
   onCustomerMutation,
@@ -2083,7 +788,6 @@ function CustomersWorkspacePage({
           onClose={onClose}
           onCustomerMutation={onCustomerMutation}
           onDraftActiveChange={onDraftActiveChange}
-          feedbackEnabled={feedbackEnabled}
         />
       ) : (
         children
@@ -2093,149 +797,33 @@ function CustomersWorkspacePage({
   );
 }
 
-function CustomersOverlayPage({
-  selectedId,
-  feedbackEnabled,
-  onSelect,
-  onClose,
-  onCustomerMutation,
-  onDraftActiveChange,
-  initialTab,
-  tabKey,
-  children,
-  overlays,
-}) {
-  return (
-    <UiSurface density="legacy">
-      {children}
-      {overlays}
-      {selectedId && (
-        <Suspense fallback={null}>
-          <Customer360Profile
-            key={`${selectedId}:${tabKey}`}
-            initialTab={initialTab}
-            customerId={selectedId}
-            onSelectCustomer={onSelect}
-            onClose={onClose}
-            onCustomerMutation={onCustomerMutation}
-            onDraftActiveChange={onDraftActiveChange}
-            feedbackEnabled={feedbackEnabled}
-          />
-        </Suspense>
-      )}
-    </UiSurface>
-  );
-}
-
-const CUSTOMER_PAGE_PRESENTATIONS = { true: CustomersWorkspacePage, false: CustomersOverlayPage };
-
-// App.jsx gives /admin/customers and /admin/customers/new sibling <Route>
-// elements that render the same AdminCustomersPage element, so React keeps
-// this page (and its panels) mounted across a move between them; those two
-// paths get the query-param analysis below instead of counting as an exit.
-const CUSTOMER_ROUTE_PATHS = new Set(["/admin/customers", "/admin/customers/new"]);
 const CUSTOMER_OVERVIEW_ROUTE = { initialTab: "overview", tabKey: "overview" };
 
-// The query params that select which draft-bearing panel is mounted here:
-// `view` (normalised exactly like the `view` this component derives, a few
-// lines down — health/intelligence aliasing needs isAdmin), `customerId`,
-// and the customer360 workspace/overlay mode. Every other param (healthRisk,
-// tab, search/filter/sort/page, …) only changes what's rendered INSIDE an
-// already-mounted panel, so it's deliberately excluded — e.g. the sidebar's
-// "Customers" link from ?healthRisk=at_risk to the bare directory keeps the
-// same queue panel mounted underneath, filters and all.
+// What the URL opens. Every other param only changes what shows inside.
 function customerRouteSignature(searchParams, isAdmin) {
   const rawView = searchParams.get("view");
   const view = new Map([
     ["health", "directory"],
-    ["pipeline", isAdmin ? "pipeline" : "directory"],
+    ["pipeline", "directory"],
     ["intelligence", isAdmin ? "intelligence" : "directory"],
     ["map", isAdmin ? "map" : "directory"],
   ]).get(rawView) || rawView || "directory";
   return {
     view,
     customerId: searchParams.get("customerId") || null,
-    workspaceMode: searchParams.get("customer360") !== "overlay",
     // The profile is keyed on tabKey, which is location.key while
     // tab=comms: every navigation to, from, or within Comms remounts it.
     comms: searchParams.get("tab") === "comms",
   };
 }
 
-// Mirrors CustomerDirectoryView's own mount condition (the queue only
-// renders under view === "directory", and only outside a workspace-mode
-// profile — CustomersWorkspacePage swaps it for Customer360Workspace once a
-// customerId is set) and CustomersWorkspacePage/CustomersOverlayPage's own
-// (a profile is mounted whenever a customerId is set, in either mode).
-function customerPanelsMounted(pathname, sig) {
-  if (!CUSTOMER_ROUTE_PATHS.has(pathname)) return { queue: false, profile: false };
-  return {
-    queue: false,
-    profile: Boolean(sig.customerId),
-  };
-}
-
-// The single predicate every navigation guard below asks: would moving from
-// `current` to `target` (each `{ pathname, params }`) unmount a panel that
-// presently holds an open draft? `draftActive` is this page's own
-// draftActiveRef.current snapshot ({ profile, queue }).
-//
-// Leaving the two customers routes always remounts this whole page, so no
-// query comparison is needed, just "is anything open at all"; a move
-// between those two routes keeps it mounted and is compared like any other
-// same-page change. On the same pathname, a customer360 mode
-// flip swaps CUSTOMER_PAGE_PRESENTATIONS to a different component type
-// (CustomersWorkspacePage <-> CustomersOverlayPage), which unmounts both
-// panels regardless of view/customerId. Otherwise: the queue is lost only
-// when it stops being mounted (customerPanelsMounted above), and the
-// profile is lost when it stops being mounted OR its customerId changes —
-// Customer360Workspace/Customer360Profile are keyed by selectedId
-// (~1665/1698), so switching to a DIFFERENT customer remounts it even
-// though "a profile" stays open in the boolean sense.
-function navigationDiscardsDraft(current, target, { draftActive, isAdmin }) {
-  const hasAnyDraft = Boolean(draftActive.queue || draftActive.profile);
-  const bothCustomerRoutes = CUSTOMER_ROUTE_PATHS.has(current.pathname) && CUSTOMER_ROUTE_PATHS.has(target.pathname);
-  if (target.pathname !== current.pathname && !bothCustomerRoutes) return hasAnyDraft;
-  const sigNow = customerRouteSignature(current.params, isAdmin);
-  const sigNext = customerRouteSignature(target.params, isAdmin);
-  if (sigNow.workspaceMode !== sigNext.workspaceMode) return hasAnyDraft;
-  const mountedNow = customerPanelsMounted(current.pathname, sigNow);
-  const mountedNext = customerPanelsMounted(target.pathname, sigNext);
-  const queueDiscarded = draftActive.queue && mountedNow.queue && !mountedNext.queue;
-  const profileDiscarded = draftActive.profile && mountedNow.profile
-    && (!mountedNext.profile || sigNow.customerId !== sigNext.customerId || sigNow.comms || sigNext.comms);
-  return queueDiscarded || profileDiscarded;
-}
-
-// Any pathname other than the two customers routes is "a different page" as
-// far as navigationDiscardsDraft is concerned — a marker guaranteed never to
-// match a real pathname (those always start with "/") stands in for one
-// without needing to know or guess it (an external origin, a route this
-// page has never heard of, …).
-const ELSEWHERE_PATHNAME = "elsewhere";
-
 function useDirectoryState(options, {
-  outlet, savedList, tableState, query, settledQuery, view, loading, editingId, customers, onOpen,
-  isMobile, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
+  outlet, savedList, tableState, query, settledQuery, view, loading, customers, onOpen,
+  isMobile, loadCustomers, page, loadAbortRef, loadSeqRef,
 }) {
-  const previousCustomerViewRef = useRef(view);
-
   // Start the first Directory read next tick. StrictMode can cancel the
   // throwaway mount, and search and filter edits still share one debounce.
   useEffect(() => {
-    const previousView = previousCustomerViewRef.current;
-    previousCustomerViewRef.current = view;
-    if (view === "pipeline") {
-      loadPipeline();
-      return undefined;
-    }
-    // Legacy and overlay Directory reset to page one after a non-directory
-    // view. Do the state transition first so the effect owns the one request.
-    if (view === "directory" && previousView !== "directory"
-      && !tableControlsEnabled && page !== 1) {
-      setPage(1);
-      return undefined;
-    }
     const t = setTimeout(() => {
       // Restored Directory state owns its first requested page. Non-directory
       // views keep their existing single-batch page-one contract.
@@ -2259,10 +847,27 @@ function useDirectoryState(options, {
   const place = savedList?.options.query === query ? savedList : null;
   usePhoneListPosition(outlet, "customers", place, options.active && ready, { query, tableState });
   return {
-    initialLoad: !pending && view !== "pipeline" && loading,
-    preview: pending && !editingId && <DirectoryPreview place={place} onOpen={onOpen}
+    initialLoad: !pending && loading,
+    preview: pending && <DirectoryPreview place={place} onOpen={onOpen}
       customers={sameDirectory(settledQuery, query) ? customers : []} search={tableState.search} />,
   };
+}
+
+// The list (section) is not a filter: a reset leaves it, and the link that opened it, alone.
+const NO_FILTERS = { healthFilters: {}, filterTier: "all", filterLastVisited: "all", filterCards: "all", page: 1, scrollTop: 0 };
+
+function clearCustomerDirectoryFilters(setTableState, clearSearch = false) {
+  setTableState((current) => ({ ...current, ...NO_FILTERS, search: clearSearch ? "" : current.search }));
+}
+
+// An alert counts its whole list: no earlier search or filter may hide one of those customers.
+const openLinkedList = (state, section) => ({ ...state, ...NO_FILTERS, search: "", section });
+
+function withoutFilterLinks(current) {
+  const next = new URLSearchParams(current);
+  next.delete("healthRisk");
+  next.delete("homeNotes");
+  return next;
 }
 
 export default function CustomersPageV2() {
@@ -2271,20 +876,16 @@ export default function CustomersPageV2() {
   const location = useLocation();
   const isAdmin = useIsStaffAdmin();
   const [customers, setCustomers] = useState([]);
-  const [pipelineData, setPipelineData] = useState(null);
-  const [pipelineLoading, setPipelineLoading] = useState(false);
-  const [pipelineError, setPipelineError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [settledQuery, setSettledQuery] = useState(null);
   const [error, setError] = useState(null);
   // Map only: a page after the first failed; the rows read so far stay shown.
   const [mapPartialError, setMapPartialError] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const feedbackEnabled = searchParams.get("feedback") === "1";
   // Default is Directory on both mobile and desktop (list-first).
   // Explicit ?view=… URLs win — deep-links still work.
   const customerRoute = customerRouteSignature(searchParams, isAdmin);
-  const { view, customerId: selected360Id, workspaceMode } = customerRoute;
+  const { view, customerId: selected360Id } = customerRoute;
 
   // Usage beacon for the view that actually RENDERS. `view` is taken from
   // the URL unvalidated, and an unknown value matches none of the render
@@ -2310,17 +911,15 @@ export default function CustomersPageV2() {
   const [quickAddPreset, setQuickAddPreset] = useState(() =>
     isNewCustomerRoute ? quickAddPresetFromSearchParams(searchParams) : null,
   );
-  const [pipelineStageMobile, setPipelineStageMobile] = useState("new_lead");
   const [showFilters, setShowFilters] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const [actionError, setActionError] = useState("");
   const [savedViewApplication, setSavedViewApplication] = useState(0);
-  // Customers defaults to the workspace; ?customer360=overlay is the rollback.
-  // Profile sheets on other surfaces keep their current presentation.
   const {
-    tableControlsEnabled,
     compactDirectory,
     savedViewsEnabled,
-    explicitHealthRisk,
-    explicitHomeNotes,
+    showSections,
+    linkedSection,
   } = customerTableMode(searchParams, { ...customerRoute, isMobile, isAdmin });
   const directoryActive = view === "directory" && !selected360Id && !isNewCustomerRoute;
   const context = useOutletContext();
@@ -2335,40 +934,20 @@ export default function CustomersPageV2() {
     defaults: CUSTOMER_TABLE_VIEW_DEFAULTS,
     normalize: normalizeCustomerTableViewState,
     initialState: (loaded) => {
-      let next = savedList?.options.tableState ?? loaded;
-      if (explicitHealthRisk) {
-        const changed = next.healthFilters.healthRisk !== explicitHealthRisk;
-        next = {
-          ...next,
-          healthFilters: { ...next.healthFilters, healthRisk: explicitHealthRisk },
-          page: changed ? 1 : next.page,
-          scrollTop: changed ? 0 : next.scrollTop,
-        };
-      }
-      if (isAdmin && explicitHomeNotes) {
-        const changed = next.filterHomeNotes !== explicitHomeNotes;
-        next = {
-          ...next,
-          filterHomeNotes: explicitHomeNotes,
-          page: changed ? 1 : next.page,
-          scrollTop: changed ? 0 : next.scrollTop,
-        };
-      }
-      return next;
+      const next = savedList?.options.tableState ?? loaded;
+      return linkedSection ? openLinkedList(next, linkedSection) : next;
     },
   });
   const { state: tableState, setState: setTableState } = savedViewController;
   const {
     search,
-    filterStage,
+    section,
     filterTier,
     healthFilters,
     sortBy,
     sortDir,
-    filterHasBalance,
     filterLastVisited,
     filterCards,
-    filterHomeNotes,
     page,
     pageSize: selectedPageSize,
     visibleColumns,
@@ -2381,13 +960,20 @@ export default function CustomersPageV2() {
     }));
   };
   const setSearch = (value) => setTableField("search", value);
-  const setFilterStage = (value) => setTableField("filterStage", value);
   const setFilterTier = (value) => setTableField("filterTier", value);
   const setHealthFilters = (value) => setTableField("healthFilters", value);
-  const setFilterHasBalance = (value) => setTableField("filterHasBalance", value);
   const setFilterLastVisited = (value) => setTableField("filterLastVisited", value);
   const setFilterCards = (value) => setTableField("filterCards", value);
-  const setFilterHomeNotes = (value) => setTableField("filterHomeNotes", value);
+  // Staff's own choice drops the link that opened a list, so the list they chose stays.
+  const leaveLinkedList = () => {
+    if (!linkedSection) return;
+    linkedSectionRef.current = null;
+    setSearchParams(withoutFilterLinks, { replace: true });
+  };
+  const chooseSection = (key) => {
+    setTableField("section", key);
+    leaveLinkedList();
+  };
   const setVisibleColumns = (value) => setTableField("visibleColumns", value, { resetPage: false });
   const setPage = (value) => setTableState((current) => ({
     ...current,
@@ -2395,17 +981,11 @@ export default function CustomersPageV2() {
     scrollTop: 0,
   }));
   const setSelectedPageSize = (value) => setTableField("pageSize", value);
-  const PagePresentation = CUSTOMER_PAGE_PRESENTATIONS[workspaceMode];
   usePublishIntelligenceBarPageData({ customer_id: selected360Id });
-  const pageSize = customerDirectoryPageSize(tableControlsEnabled, selectedPageSize);
+  const pageSize = view === "directory" ? selectedPageSize : MAP_PAGE_SIZE;
   const [totalCustomers, setTotalCustomers] = useState(0);
   const [approximateCount, setApproximateCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const {
-    editingId,
-    startEdit,
-    editor: customerEditor,
-  } = useCustomerEditor(() => loadCustomers(), STAGES, feedbackEnabled);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef(null);
 
@@ -2424,28 +1004,18 @@ export default function CustomersPageV2() {
   };
 
   const changeView = (nextView) => {
-    // Switching away from "directory" unmounts the queue panel below
-    // (CustomerDirectoryView only renders it there) exactly like a route
-    // change would — same guardNavigateAway choke point, asked about the
-    // params THIS change actually produces (navigationDiscardsDraft already
-    // says no when nextView === view, so no separate check is needed for it).
     const nextParams = new URLSearchParams(searchParams);
     if (nextView === "directory") nextParams.delete("view");
     else nextParams.set("view", nextView);
-    if (!guardNavigateAway({ pathname: location.pathname, params: nextParams })) return;
     setSearchParams(nextParams);
   };
 
   // A refetch must never unmount the search field, even after zero results.
   const hasLoadedRef = useRef(false);
 
-  const openAddCustomer = (preset = null) => {
-    setQuickAddPreset(preset);
-    setShowAddModal(true);
-  };
+  const openAddCustomer = () => setShowAddModal(true);
 
-  // Quick-add success handler (desktop modal + mobile sheet). Both call
-  // onCreated then onClose; on the /admin/customers/new deep-link route the
+  // The New customer form calls onCreated, then onClose. On the /admin/customers/new deep-link route the
   // close handler must not clobber the just-created profile's URL, so the
   // created ID rides a ref for closeAddCustomer to preserve.
   const createdCustomerIdRef = useRef(null);
@@ -2456,7 +1026,6 @@ export default function CustomersPageV2() {
   useEffect(() => () => clearTimeout(attachNoticeTimerRef.current), []);
   const handleQuickAddCreated = (customer) => {
     loadCustomers();
-    if (view === "pipeline") loadPipeline();
     if (customer?.attachedToExistingAccount) {
       setAttachNotice(
         customer.existingCustomerName
@@ -2471,18 +1040,11 @@ export default function CustomersPageV2() {
     }
     if (customer?.id) {
       createdCustomerIdRef.current = String(customer.id);
-      // Deep-link into the newly created profile. The queue panel underneath
-      // the (now-closing) Add Customer modal can still hold an open draft —
-      // route through the same guard as any other directory-level open.
-      guardedOpenCustomerProfile(customer.id);
+      selectCustomer(customer.id);
     }
   };
 
   const closeAddCustomer = () => {
-    // Only the /new route actually changes the page's pathname below —
-    // an ordinary modal dismiss touches no route param and needs no guard.
-    if (isNewCustomerRoute
-      && !guardNavigateAway({ pathname: "/admin/customers", params: new URLSearchParams() })) return;
     const createdId = createdCustomerIdRef.current;
     createdCustomerIdRef.current = null;
     setShowAddModal(false);
@@ -2499,147 +1061,9 @@ export default function CustomersPageV2() {
     }
   };
 
-  const openCustomerProfile = (customerId) => {
-    selectCustomer(customerId);
-  };
-
-  const closeCustomerProfile = () => {
-    selectCustomer(null, { replace: true });
-  };
-
-  // "draft active" reported up from EITHER address-review panel this page
-  // can have open: the embedded profile's own choke point
-  // (Customer360ProfileV2's useCustomerProfileNavigation / Customer360Workspace,
-  // customerId set) or the directory-level queue panel (CustomerDirectoryView,
-  // no customerId — the two never render at once in workspace mode, and in
-  // overlay mode a live draft in either is enough to warn). A ref, not
-  // state, so the guards below read it synchronously with no re-render
-  // dependency, same reasoning as that hook's own draftActiveRef. Neither
-  // browser Back/Forward (changes ?customerId= without ever firing
-  // beforeunload — same-document navigation) nor an in-app link push (the
-  // sidebar/tab bar in AdminLayoutV2, or any other <a href> — also never
-  // fires beforeunload) goes through that hook's own tab/close/switch
-  // guards, so this page needs its own.
-  // Tracked per panel: in overlay mode both can hold a draft at once, and
-  // closing one must not clear the other's warning.
-  const draftActiveRef = useRef({ profile: false, queue: false });
-  const hasOpenDraft = () => draftActiveRef.current.profile;
-  const handleProfileDraftActiveChange = (active) => { draftActiveRef.current.profile = active; };
-  // Sign-out (AdminLayoutV2's handleLogout) navigates from a plain button —
-  // no popstate, no <a href> click — so it reaches none of this page's own
-  // guards below. Register with the shared cross-page registry
-  // (client/src/lib/navigation-guard.js) for the life of this page instead.
-  useEffect(() => registerLeaveGuard(() => !hasOpenDraft() || confirmDiscardDraft()), []);
-  // Single choke point for every OTHER control on this page that can
-  // programmatically change pathname/customerId/view and unmount a
-  // draft-bearing panel with no popstate and no <a> click of its own to
-  // catch (guardHistory/guardLink below cover those) — changeView,
-  // closeAddCustomer's /new → /customers navigate, and opening a profile
-  // straight from the directory (table row, "Open profile" menu item, the
-  // mobile/legacy list, a fresh quick-add). Same shape as this page's own
-  // popstate/link guards and Customer360ProfileV2's guardNavigateAway.
-  // Takes the target location the caller is about to move to and asks the
-  // shared navigationDiscardsDraft predicate (module scope, above) whether
-  // that specific move would lose an open draft — not a blanket
-  // hasOpenDraft(), so switching between two params that mount the SAME
-  // panel (e.g. a filter-only change, or a same-view re-select) never
-  // prompts. NOT used for openCustomerProfile/selectCustomer generally —
-  // the calls that reach it through an already-guarded control (the queue's
-  // own row links, the profile's account-properties customer-switch links,
-  // Customer360Workspace's "All customers") have already resolved their own
-  // confirm before calling it, and this ref only clears once the panel that
-  // owned the draft actually unmounts, not the instant the confirm dialog
-  // closes — checking the predicate again here would double-prompt on the
-  // same navigation.
-  const guardNavigateAway = (target) => {
-    const current = { pathname: location.pathname, params: searchParams };
-    const discards = navigationDiscardsDraft(current, target, { draftActive: draftActiveRef.current, isAdmin });
-    return !discards || confirmDiscardDraft();
-  };
-  // Opening a profile sets customerId — navigationDiscardsDraft's own
-  // per-mode logic (customerPanelsMounted, module scope above) already knows
-  // that replaces the directory (and its queue) only in workspace mode; the
-  // overlay keeps the directory mounted, so there only an open profile
-  // draft would be at stake, and there isn't one yet (no profile is mounted
-  // before this call), so nothing prompts.
-  const guardedOpenCustomerProfile = (customerId) => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete("tab");
-    if (customerId) nextParams.set("customerId", String(customerId));
-    else nextParams.delete("customerId");
-    if (guardNavigateAway({ pathname: location.pathname, params: nextParams })) openCustomerProfile(customerId);
-  };
-  // BrowserRouter stamps an index on each history entry. Kept in sync on
-  // every settled render so a declined Back/Forward can step back to the
-  // draft's own entry instead of overwriting the one it popped to.
-  // lastLocationRef is the companion for navigationDiscardsDraft: by the
-  // time a popstate's capture-phase listener runs, window.location already
-  // reflects the POPPED-TO url (the browser applied it before dispatching
-  // the event), so "where we're navigating FROM" has to come from a ref
-  // updated on the previous settled render, exactly like entryIndexRef.
-  const entryIndexRef = useRef(window.history.state?.idx);
-  const lastLocationRef = useRef({ pathname: location.pathname, search: location.search });
-  useEffect(() => {
-    entryIndexRef.current = window.history.state?.idx;
-    lastLocationRef.current = { pathname: location.pathname, search: location.search };
-  }, [location.key]);
-  useEffect(() => {
-    // Same index-restore pattern as EstimateToolViewV2's unsaved-draft guard:
-    // a capture-phase listener runs before the router's own popstate
-    // handler, so a declined pop is undone before the draft can unmount.
-    let restoring = false;
-    const guardHistory = (event) => {
-      if (restoring) { restoring = false; event.stopImmediatePropagation(); return; }
-      const entryIndex = entryIndexRef.current;
-      const nextIndex = event.state?.idx;
-      if (!Number.isInteger(entryIndex) || !Number.isInteger(nextIndex) || entryIndex === nextIndex) return;
-      const current = {
-        pathname: lastLocationRef.current.pathname,
-        params: new URLSearchParams(lastLocationRef.current.search),
-      };
-      const target = { pathname: window.location.pathname, params: new URLSearchParams(window.location.search) };
-      if (!navigationDiscardsDraft(current, target, { draftActive: draftActiveRef.current, isAdmin })) return;
-      if (confirmDiscardDraft()) return;
-      event.stopImmediatePropagation();
-      restoring = true;
-      window.history.go(entryIndex - nextIndex);
-    };
-    // Same-document navigation via a real <a href> (react-router's <Link>,
-    // e.g. AdminLayoutV2's sidebar/tab bar) never fires 'popstate' at all —
-    // it's a push, not a pop — so guardHistory alone misses it. Same
-    // capture-phase anchor-click pattern as EstimateToolViewV2 (guardLink).
-    const guardLink = (event) => {
-      if (!hasOpenDraft()) return;
-      const link = event.target.closest?.("a[href]");
-      // shiftKey/altKey open a new window or trigger a download, same as
-      // _blank/meta/ctrl — none of those unmount this page, so none discard
-      // the draft (no shared modifier-click helper exists in the repo;
-      // AdminLayoutV2/AdminWorkspaceNavigation each inline this same check).
-      if (!link || link.target === "_blank" || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      // tel:/sms:/mailto: hand off to another app and a download link stays
-      // on this page — only a real http(s) page change can unmount a draft.
-      if (link.hasAttribute("download") || !/^https?:$/.test(link.protocol)) return;
-      // A link to another origin is definitely "a different page" —
-      // ELSEWHERE_PATHNAME forces navigationDiscardsDraft's pathname-changed
-      // branch without needing to know that origin's actual route shape.
-      // The router's own settled location, same source as guardHistory.
-      const current = { pathname: lastLocationRef.current.pathname, params: new URLSearchParams(lastLocationRef.current.search) };
-      const target = link.origin === window.location.origin
-        ? { pathname: link.pathname, params: new URLSearchParams(link.search) }
-        : { pathname: ELSEWHERE_PATHNAME, params: new URLSearchParams() };
-      if (!navigationDiscardsDraft(current, target, { draftActive: draftActiveRef.current, isAdmin })) return;
-      if (!confirmDiscardDraft()) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener("popstate", guardHistory, true);
-    document.addEventListener("click", guardLink, true);
-    return () => {
-      window.removeEventListener("popstate", guardHistory, true);
-      document.removeEventListener("click", guardLink, true);
-    };
-  }, [isAdmin]);
+  // An address correction in the open record that is not saved yet.
+  const [recordDraft, setRecordDraft] = useState(false);
+  useUnsavedLeaveGuard(recordDraft, DISCARD_DRAFT_MESSAGE);
 
   function loadCustomers(requestedPage) {
     const pg = view === "directory" ? (requestedPage ?? page) : 1;
@@ -2653,15 +1077,14 @@ export default function CustomersPageV2() {
     setMapPartialError(null);
     const params = new URLSearchParams();
     if (search.trim()) params.set("search", search.trim());
-    if (filterStage !== "all") params.set("stage", filterStage);
     if (filterTier !== "all") params.set("tier", filterTier);
     if (filterCards !== "all") params.set("cards", filterCards);
-    if (filterHasBalance) params.set("hasBalance", "true");
     if (filterLastVisited !== "all")
       params.set("lastVisited", filterLastVisited);
-    if (isAdmin && filterHomeNotes !== "all")
-      params.set("homeNotes", filterHomeNotes);
     if (isAdmin) {
+      // "gold", "owes" or "no card" in the search finds those customers, not only a name.
+      params.set("searchStatus", "1");
+      if (section !== "all") params.set("section", section);
       for (const [key, value] of Object.entries(healthFilters)) {
         if (value !== "") params.set(key, value);
       }
@@ -2669,8 +1092,7 @@ export default function CustomersPageV2() {
     params.set("sort", SERVER_SORT_KEYS[sortBy] || "name");
     params.set("order", sortDir);
     params.set("page", String(pg));
-    // Legacy, Map and overlay mode keep the single-scroll limit=500 contract.
-    // The workspace Directory uses the selected size (server max: 500).
+    // The Directory uses the selected size, the Map the server's most (500).
     params.set("limit", String(pageSize));
     const isMapLoad = view === "map";
     // Ask for "Did you mean" rows: this page marks them (server gate decides).
@@ -2715,20 +1137,6 @@ export default function CustomersPageV2() {
       });
   }
 
-  function loadPipeline() {
-    setPipelineLoading(true);
-    setPipelineError(null);
-    adminFetch("/admin/customers/pipeline/view")
-      .then((data) => {
-        setPipelineData(data);
-        setPipelineLoading(false);
-      })
-      .catch((e) => {
-        setPipelineError(e);
-        setPipelineLoading(false);
-      });
-  }
-
   useEffect(
     () => () => {
       if (loadAbortRef.current) loadAbortRef.current.abort();
@@ -2736,53 +1144,26 @@ export default function CustomersPageV2() {
     [],
   );
 
-  // A recognized URL risk is an explicit deep-link instruction. It overlays
-  // the remembered risk on entry (initialState above) and on later browser
-  // history changes. Initial URL absence leaves the remembered setting alone.
-  const explicitHealthRiskRef = useRef(explicitHealthRisk);
+  // A link opens its list on entry (initialState above) and on a later history move. A history move from the
+  // link to the bare page shows all again; leaveLinkedList does not.
+  const linkedSectionRef = useRef(linkedSection);
   useEffect(() => {
-    const previous = explicitHealthRiskRef.current;
-    explicitHealthRiskRef.current = explicitHealthRisk;
-    // Initial absence leaves remembered state intact. Once a recognized URL
-    // risk has been present, navigating to a bare URL explicitly clears it.
-    if (explicitHealthRisk === previous) return;
-    const nextRisk = explicitHealthRisk || "";
-    if (tableState.healthFilters.healthRisk === nextRisk) return;
-    setTableState((current) => ({
-      ...current,
-      healthFilters: { ...current.healthFilters, healthRisk: nextRisk },
-      page: 1,
-      scrollTop: 0,
-    }));
-  }, [explicitHealthRisk, setTableState, tableState.healthFilters.healthRisk]);
-
-  const activeUrlHomeNotes = isAdmin ? explicitHomeNotes : null;
-  const explicitHomeNotesRef = useRef(activeUrlHomeNotes);
-  useEffect(() => {
-    const previous = explicitHomeNotesRef.current;
-    explicitHomeNotesRef.current = activeUrlHomeNotes;
-    if (activeUrlHomeNotes === previous) return;
-    const nextHomeNotes = activeUrlHomeNotes || "all";
-    if (tableState.filterHomeNotes === nextHomeNotes) return;
-    setTableState((current) => ({
-      ...current,
-      filterHomeNotes: nextHomeNotes,
-      page: 1,
-      scrollTop: 0,
-    }));
-  }, [activeUrlHomeNotes, setTableState, tableState.filterHomeNotes]);
+    const previous = linkedSectionRef.current;
+    linkedSectionRef.current = linkedSection;
+    if (linkedSection === previous) return;
+    if (linkedSection) setTableState((current) => openLinkedList(current, linkedSection));
+    else setTableField("section", "all");
+  }, [linkedSection]);
 
   // The shared controller normalizes every write into fresh object/array
   // identities. Only request-bearing values belong in this stable key, so a
   // scroll or column write cannot refetch or reset pagination.
   const customerQueryKey = JSON.stringify([
     search,
-    filterStage,
+    section,
     filterTier,
     filterCards,
-    filterHasBalance,
     filterLastVisited,
-    filterHomeNotes,
     healthFilters.healthGrade,
     healthFilters.healthRisk,
     healthFilters.minHealthScore,
@@ -2793,7 +1174,6 @@ export default function CustomersPageV2() {
     sortDir,
     pageSize,
     page,
-    tableControlsEnabled,
     view,
     savedViewController.storageKey,
     savedViewApplication,
@@ -2818,15 +1198,16 @@ export default function CustomersPageV2() {
     onScroll: (value) => setTableState((current) => ({ ...current, scrollTop: value })),
     resetKey: JSON.stringify([customerQueryKey, page]),
   }, {
-    outlet, savedList, tableState, query: customerQueryKey, view, editingId, customers, onOpen: guardedOpenCustomerProfile,
-    isMobile, settledQuery, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
+    outlet, savedList, tableState, query: customerQueryKey, view, customers, onOpen: selectCustomer,
+    isMobile, settledQuery, loadCustomers, page, loadAbortRef, loadSeqRef,
     loading: loading && !hasLoadedRef.current,
   });
 
   const counts = directoryCounts(totalCustomers, approximateCount, compactDirectory, directory.preview, error);
 
   const handleDeleteCustomer = async (customerId, customerName) => {
-    if (!window.confirm(archiveConfirmMessage(customerName))) return;
+    if (!(await confirm(archiveConfirmMessage(customerName), { title: "Delete customer", confirmLabel: "Delete customer" }))) return;
+    setActionError("");
     try {
       const r = await fetch(`${API_BASE}/admin/customers/${customerId}`, {
         method: "DELETE",
@@ -2840,7 +1221,7 @@ export default function CustomersPageV2() {
       }
       loadCustomers();
     } catch (e) {
-      window.alert("Delete failed: " + e.message);
+      setActionError(`Delete failed: ${e.message}`);
     }
   };
 
@@ -2866,19 +1247,6 @@ export default function CustomersPageV2() {
   // counts and pages, so the sorted page is exactly what the count describes.
   const filteredSorted = sorted;
 
-  // Pipeline groups (for rendering V1 PipelineColumn)
-  const pipelineGroups = {};
-  KANBAN_STAGES.forEach((k) => {
-    pipelineGroups[k] = [];
-  });
-  if (view === "pipeline") {
-    const pipelineCustomers = pipelineCustomersFrom(pipelineData);
-    (pipelineData ? pipelineCustomers : customers).forEach((c) => {
-      const key = c.pipelineStage || "new_lead";
-      if (pipelineGroups[key]) pipelineGroups[key].push(c);
-    });
-  }
-
   if (directory.initialLoad) {
     return (
       <div className="p-16 text-center text-ui-body text-ink-secondary">
@@ -2890,74 +1258,42 @@ export default function CustomersPageV2() {
   const activeFilterCount =
     [filterTier, filterLastVisited].filter((value) => value !== "all").length +
     (isAdmin
-      ? [filterStage, filterCards, filterHomeNotes].filter((value) => value !== "all").length +
-        Number(filterHasBalance) +
+      ? Number(filterCards !== "all") +
         Object.values(healthFilters).filter((value) => value !== "").length
       : 0);
 
-  const resetTableFilters = () => {
-    setTableState((current) => ({
-      ...current,
-      search: "",
-      healthFilters: {},
-      filterTier: "all",
-      filterStage: "all",
-      filterLastVisited: "all",
-      filterCards: "all",
-      filterHomeNotes: "all",
-      filterHasBalance: false,
-      page: 1,
-      scrollTop: 0,
-    }));
-    setSearchParams(
-      (current) => {
-        const next = new URLSearchParams(current);
-        next.delete("healthRisk");
-        next.delete("homeNotes");
-        return next;
-      },
-      { replace: true },
-    );
-  };
-
+  const resetTableFilters = () => clearCustomerDirectoryFilters(setTableState, true);
+  const clearDirectoryFilters = () => clearCustomerDirectoryFilters(setTableState);
   const applySavedView = async (id) => {
     const applied = await savedViewController.applyView(id);
     if (!applied) return null;
     setSavedViewApplication((current) => current + 1);
-    const nextRisk = applied.healthFilters.healthRisk || null;
-    if (searchParams.get("healthRisk") !== nextRisk) {
-      setSearchParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          if (nextRisk) next.set("healthRisk", nextRisk);
-          else next.delete("healthRisk");
-          return next;
-        },
-        { replace: true },
-      );
-    }
+    leaveLinkedList();
     return applied;
   };
 
+  const directoryOptions = {
+    sortDir,
+    onSortDirChange: (direction) => handleSort("lastName", direction),
+    visibleColumns,
+    onVisibleColumnsChange: setVisibleColumns,
+    savedViewController,
+    onApplySavedView: applySavedView,
+  };
+
   return (
-    <PagePresentation
+    <CustomersWorkspacePage
       selectedId={selected360Id}
-      feedbackEnabled={feedbackEnabled}
-      // Raw, not guardedOpenCustomerProfile: Customer360ProfileV2's own
-      // guardedSelectCustomer already confirms its local draft before this
-      // ever fires (account-properties/address-neighbor customer switches),
-      // and neither presentation unmounts the queue on a customerId change
-      // in flight from there — workspace mode already dropped it opening
-      // the FIRST profile, overlay mode never unmounts it on customerId at
-      // all. A second check here would double-prompt that same click.
-      onSelect={openCustomerProfile}
-      onClose={closeCustomerProfile}
+      // The open record asks about its own draft before it calls either of these.
+      onSelect={selectCustomer}
+      onClose={() => selectCustomer(null, { replace: true })}
       onCustomerMutation={() => loadCustomers()}
-      onDraftActiveChange={handleProfileDraftActiveChange}
+      onDraftActiveChange={setRecordDraft}
       initialTab={customerProfileRoute.initialTab}
       tabKey={customerProfileRoute.tabKey}
       overlays={
         <>
+          {confirmDialog}
           {/* Filters dialog */}
           <CustomerFiltersDialog
             showFilters={showFilters}
@@ -2969,38 +1305,27 @@ export default function CustomersPageV2() {
             setFilterLastVisited={setFilterLastVisited}
             filterCards={filterCards}
             setFilterCards={setFilterCards}
-            filterHomeNotes={filterHomeNotes}
-            setFilterHomeNotes={setFilterHomeNotes}
-            filterStage={filterStage}
-            setFilterStage={setFilterStage}
-            filterHasBalance={filterHasBalance}
-            setFilterHasBalance={setFilterHasBalance}
             filterTier={filterTier}
             setFilterTier={setFilterTier}
-            setSearchParams={setSearchParams}
+            onClearFilters={clearDirectoryFilters}
+            compact={compactDirectory}
+            viewOptions={directoryOptions}
           />
 
-          {/* ======================= QUICK ADD (desktop modal / mobile sheet) ======================= */}
-          {isMobile ? (
-            <MobileNewCustomerSheet
-              open={showAddModal}
-              onClose={closeAddCustomer}
-              initialValues={quickAddPreset}
-              onCreated={handleQuickAddCreated}
-            />
-          ) : (
-            <QuickAddModalV2
-              open={showAddModal}
-              onClose={closeAddCustomer}
-              initialValues={quickAddPreset}
-              title="Add customer"
-              onCreated={handleQuickAddCreated}
-            />
+          {showAddModal && (
+            <Suspense fallback={null}>
+              <NewCustomerDialog
+                onClose={closeAddCustomer}
+                onCreated={handleQuickAddCreated}
+                initialValues={quickAddPreset}
+                stages={STAGES}
+              />
+            </Suspense>
           )}
           {attachNotice && (
             <div
               role="status"
-              className="fixed left-1/2 -translate-x-1/2 z-[130] rounded-sm bg-zinc-900 text-white text-ui-body px-4 py-2 shadow-lg" style={{ bottom: "var(--admin-float-bottom, 16px)" }}
+              className="admin-waves-panel fixed left-1/2 z-[130] w-max max-w-[calc(100vw-32px)] -translate-x-1/2 px-4 py-3 text-14 text-ink-primary" style={{ bottom: "var(--admin-float-bottom, 16px)" }}
             >
               {attachNotice}
             </div>
@@ -3013,71 +1338,27 @@ export default function CustomersPageV2() {
         compact={compactDirectory}
         view={view}
         onViewChange={changeView}
-        onAddCustomer={() => openAddCustomer()}
+        onAddCustomer={openAddCustomer}
         isAdmin={isAdmin}
       />
       <CustomerDirectoryToolbar
         view={view}
         compact={compactDirectory}
-        onAdd={() => openAddCustomer()}
+        onAdd={isAdmin ? openAddCustomer : null}
         count={counts.toolbar}
         isMobile={isMobile}
-        enabled={tableControlsEnabled}
         search={search}
         onSearchChange={setSearch}
         activeFilterCount={activeFilterCount}
+        filtersOpen={showFilters}
         onFilter={() => setShowFilters(true)}
-        sortDir={sortDir}
-        onSortDirChange={(direction) => handleSort("lastName", direction)}
-        visibleColumns={visibleColumns}
-        onVisibleColumnsChange={setVisibleColumns}
-        savedViewController={savedViewController}
-        onApplySavedView={applySavedView}
+        {...directoryOptions}
         onReset={resetTableFilters}
+        onClearFilters={clearDirectoryFilters}
       />
+      {actionError && <ActionFeedback error className="mb-3">{actionError}</ActionFeedback>}
+      {showSections && <CustomerSections value={section} onChange={chooseSection} />}
 
-      {/* Context-specific mobile stage picker */}
-      <div className="sm:hidden">
-        {view === "pipeline" && (
-          <>
-            {" "}
-            <h2 className="text-ui-label font-medium text-ink-primary mb-1.5">
-              Stage
-            </h2>{" "}
-            <div className="grid grid-cols-2 gap-1.5">
-              {KANBAN_STAGES.map((key) => {
-                const stage = STAGE_MAP[key];
-                const count = (pipelineGroups[key] || []).length;
-                const active = pipelineStageMobile === key;
-                return (
-                  <button data-ui-text-action
-                    key={key}
-                    type="button"
-                    onClick={() => setPipelineStageMobile(key)}
-                    className={cn(
-                      "inline-flex items-center justify-between gap-2 ui-label px-3 h-11 rounded-sm border-hairline transition-colors u-focus-ring",
-                      active
-                        ? "bg-zinc-900 text-white border-zinc-900"
-                        : "bg-white text-ink-secondary border-zinc-300",
-                    )}
-                  >
-                    {" "}
-                    <span className="truncate">{stage.label}</span>{" "}
-                    <span
-                      className={cn(
-                        "u-nums text-ui-caption flex-shrink-0",
-                        active ? "text-white/80" : "text-ink-tertiary",
-                      )}
-                    >
-                      {count}
-                    </span>{" "}
-                  </button>
-                );
-              })}
-            </div>{" "}
-          </>
-        )}
-      </div>
       {/* ======================= DIRECTORY ======================= */}
       <CustomerDirectoryView
         compact={compactDirectory}
@@ -3085,27 +1366,20 @@ export default function CustomersPageV2() {
         preview={directory.preview}
         view={view}
         totalCustomers={totalCustomers}
-        workspaceMode={workspaceMode}
-        isMobile={isMobile}
         sortBy={sortBy}
         sortDir={sortDir}
         handleSort={handleSort}
         error={error}
         loadCustomers={loadCustomers}
         filteredSorted={filteredSorted}
-        openCustomerProfile={openCustomerProfile}
-        onOpenCustomerProfile={guardedOpenCustomerProfile}
-        startEdit={startEdit}
+        onOpenCustomerProfile={selectCustomer}
         handleDeleteCustomer={handleDeleteCustomer}
         isAdmin={isAdmin}
-        editingId={editingId}
-        customerEditor={customerEditor}
         totalPages={totalPages}
         page={page}
         setPage={setPage}
         pageSize={pageSize}
         setPageSize={setSelectedPageSize}
-        tableControlsEnabled={tableControlsEnabled}
         visibleColumns={visibleColumns}
         loading={loading}
         searchActive={Boolean(search.trim())}
@@ -3120,19 +1394,7 @@ export default function CustomersPageV2() {
         totalCustomers={totalCustomers}
         loading={loading}
         partialError={mapPartialError}
-        openCustomerProfile={guardedOpenCustomerProfile}
-      />
-
-      {/* ======================= PIPELINE (V2 monochrome) ======================= */}
-      <CustomerPipelineView
-        view={view}
-        pipelineLoading={pipelineLoading}
-        pipelineError={pipelineError}
-        loadPipeline={loadPipeline}
-        pipelineStageMobile={pipelineStageMobile}
-        pipelineGroups={pipelineGroups}
-        loadCustomers={loadCustomers}
-        isAdmin={isAdmin}
+        openCustomerProfile={selectCustomer}
       />
 
       {/* ======================= AI ADVISOR ======================= */}
@@ -3142,6 +1404,6 @@ export default function CustomersPageV2() {
           <LegacyCustomersPanel exportName="CustomerIntelligenceTab" />{" "}
         </div>
       )}
-    </PagePresentation>
+    </CustomersWorkspacePage>
   );
 }

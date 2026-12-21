@@ -22,59 +22,23 @@ const FIRST_DELIVERY_NOOP_CODES = new Set(['already_delivered', 'queued_pay_link
 // code is a no-op success ONLY for a genuine first delivery — the same
 // code on an explicit Resend is a real conflict the caller must still
 // treat as a failure (returns null).
+const ALWAYS_HELD_REASONS = {
+  stale_claim_review_hold: () =>
+    'Invoice is parked under a stale-claim review hold (delivery unverified) — not sent; use Resend to confirm and clear it',
+  INVOICE_CHEMICAL_ADDON_HOLD: (err) => err.message || 'Invoice is held for office chemical add-on review',
+  deposit_settlement_pending: (err) => err.message,
+  INVOICE_VISIT_TERMINAL_UNVOIDED: (err) => err.message,
+  // A leg timed out after the provider had it: the send keeps its claim until an operator has checked.
+  INVOICE_DELIVERY_OUTCOME_UNCERTAIN: () => 'No confirmation came back, so the invoice may have gone out. Check before you send it again',
+};
+
 function firstDeliveryOutcome(err, firstDeliveryOnly) {
-  if (err?.code === 'stale_claim_review_hold') {
-    return {
-      type: 'held',
-      code: 'stale_claim_review_hold',
-      reason: 'Invoice is parked under a stale-claim review hold (delivery unverified) — not sent; use Resend to confirm and clear it',
-    };
+  const code = err?.code;
+  const heldReason = code && Object.prototype.hasOwnProperty.call(ALWAYS_HELD_REASONS, code) ? ALWAYS_HELD_REASONS[code] : null;
+  if (heldReason) {
+    return { type: 'held', code, reason: heldReason(err) };
   }
-  // Pre-push audit P1 (#4131 slice 4): a thrown deposit_settlement_pending
-  // (the claim-path race re-check) reports the SAME retryable refusal the
-  // RESOLVED chokepoint outcome already does — without this branch the
-  // thrown form fell through to the generic failure handling below (a 500
-  // on /:id/send) for the SAME underlying condition. NOT gated on
-  // firstDeliveryOnly: an explicit Resend can hit this exact race too.
-  // Unlike zero_due below, this branch stays live even though no current
-  // caller still THROWS this code (Codex round-5 audit #4131 slice 4) —
-  // resolvedSendOutcome forwards a RESOLVED deposit_settlement_pending
-  // refusal through this exact branch too (see below).
-  if (err?.code === 'deposit_settlement_pending') {
-    return {
-      type: 'held',
-      code: 'deposit_settlement_pending',
-      reason: err.message,
-    };
-  }
-  // Codex round-6 audit P1 (#4131 slice 4): a terminal-visit zero-due
-  // invoice the void sweep safety-refused to touch (a live PaymentIntent,
-  // money in flight, an unverifiable Stripe lookup) is distinct from a
-  // COMPLETED void (INVOICE_VISIT_TERMINAL, a genuine no-op success below)
-  // — this one is un-voided and must surface as held for an operator, not
-  // silently reported handled. Reachable only as a RESOLVED result (see
-  // resolvedSendOutcome) — zeroDueDirectSendOutcome/zeroDueWrapperOutcome
-  // never throw it.
-  if (err?.code === 'INVOICE_VISIT_TERMINAL_UNVOIDED') {
-    return {
-      type: 'held',
-      code: 'INVOICE_VISIT_TERMINAL_UNVOIDED',
-      reason: err.message,
-    };
-  }
-  // Codex round-9 audit P2 (#4131 slice 4): the COMPLETED terminal-visit
-  // void (INVOICE_VISIT_TERMINAL — the sweep DID void it, distinct from
-  // the un-voided refusal just above) is a genuine no-op success:
-  // zeroDueDirectSendOutcome/zeroDueWrapperOutcome's own comment calls it
-  // exactly that. Before this branch nothing here recognized this code at
-  // all, so a resolved result fell through every check below (never
-  // matching the held/noop/409 branches) straight into the callers'
-  // generic-failure handling — /batch/send counted a completed void as a
-  // batch failure and /:id/send returned a bare 400, even though the
-  // sweep had already committed and nothing was left for the operator to
-  // fix. Not gated on firstDeliveryOnly — the void already committed
-  // regardless of whether this call was a first delivery or a resend.
-  if (err?.code === 'INVOICE_VISIT_TERMINAL') {
+  if (code === 'INVOICE_VISIT_TERMINAL') {
     return {
       type: 'noop',
       code: 'INVOICE_VISIT_TERMINAL',

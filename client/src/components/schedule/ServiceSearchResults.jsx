@@ -26,10 +26,10 @@ export function TermiteInspectionHint({ query, loading = false, error = null, cl
       style={{
         marginTop: 6,
         padding: '8px 12px',
-        borderRadius: 8,
-        border: '1px solid #E4E4E7',
-        background: '#FAFAFA',
-        color: '#71717A',
+        borderRadius: 14,
+        border: '1px solid var(--border-default, #d7e4ef)',
+        background: 'var(--surface-hover, #edf5fb)',
+        color: 'var(--text-secondary, #475569)',
         fontSize: 14,
         lineHeight: 1.4,
         ...style,
@@ -48,11 +48,11 @@ export default function ServiceSearchResults({
   colors,
   priceFontStack = DEFAULT_FONT_STACK,
 }) {
-  const border = colors?.border || '#E4E4E7';
-  const card = colors?.card || '#FFFFFF';
-  const bg = colors?.bg || '#FAFAFA';
-  const text = colors?.text || '#18181B';
-  const muted = colors?.muted || '#71717A';
+  const border = colors?.border || 'var(--border-default, #d7e4ef)';
+  const card = colors?.card || 'var(--surface-primary, #fff)';
+  const bg = colors?.bg || 'var(--surface-hover, #edf5fb)';
+  const text = colors?.text || 'var(--text-primary, #1b2c5b)';
+  const muted = colors?.muted || 'var(--text-secondary, #475569)';
 
   return (
     <>
@@ -61,8 +61,9 @@ export default function ServiceSearchResults({
           marginTop: 8,
           background: card,
           border: `1px solid ${border}`,
-          borderRadius: 8,
+          borderRadius: 14,
           maxHeight: 280,
+          overflowWrap: 'anywhere',
           overflowY: 'auto',
           WebkitOverflowScrolling: 'touch',
         }}
@@ -75,18 +76,17 @@ export default function ServiceSearchResults({
               key={`${svc.id || svc.name}-${i}`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onSelect(svc)}
-              className="waves-sq-row u-focus-ring"
+              className="appointment-result-row bg-transparent u-focus-ring"
               style={{
                 width: '100%',
                 textAlign: 'left',
                 font: 'inherit',
-                background: 'transparent',
                 border: 'none',
                 padding: '12px 14px',
                 cursor: 'pointer',
                 borderBottom: `1px solid ${border}`,
                 fontSize: 14,
-                color: '#18181B',
+                color: text,
                 minHeight: 48,
                 display: 'flex',
                 alignItems: 'center',
@@ -95,13 +95,11 @@ export default function ServiceSearchResults({
               }}
             >
               <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {svc.name}
-                </span>
+                <span style={{ fontWeight: 500 }}>{svc.name}</span>
                 <ServicePickerSubtitle service={svc} style={{ color: muted }} />
               </span>
               {price != null && (
-                <span style={{ color: text, fontFamily: priceFontStack, fontSize: 12, whiteSpace: 'nowrap' }}>
+                <span style={{ color: text, fontFamily: priceFontStack, fontSize: 14, whiteSpace: 'nowrap' }}>
                   ${Number(price).toFixed(2)}
                 </span>
               )}

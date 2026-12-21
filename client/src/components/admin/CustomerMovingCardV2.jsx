@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/components/admin/CustomerMovingCardV2.jsx
 // Customer 360 "Moving" card (owner 2026-11-02).
 //
@@ -11,7 +12,7 @@
 // change, and only the office's confirm applies it (new home primary, old
 // house's plans stopped after move-out with no customer text and no fee).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Button, buttonStyles, useUiDensity } from "../ui";
+import { Button, Input, buttonStyles, useUiDensity } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -125,7 +126,7 @@ function BlockedNote({ reason, steps, testId }) {
     <div className="text-14 text-ink-secondary mt-2" data-testid={testId}>
       <div>{reason}</div>
       {Array.isArray(steps) && steps.length > 0 && (
-        <ol className="list-decimal pl-5 mt-1 space-y-0.5" data-testid={`${testId}-steps`}>
+        <ol className="list-decimal pl-6 mt-1 space-y-1" data-testid={`${testId}-steps`}>
           {steps.map((step) => <li key={step}>{step}</li>)}
         </ol>
       )}
@@ -141,14 +142,14 @@ function NewHomeAction({ move, customerId }) {
     const href = `/admin/estimates?tab=new&moveId=${encodeURIComponent(move.id)}&customerId=${encodeURIComponent(customerId)}`;
     return (
       <div className="mt-2" data-testid="new-home-action">
-        <a className={buttonStyles({ variant: "secondary", size: "sm", density, className: "no-underline" })} href={href}>Estimate for new home</a>
+        <a className={buttonStyles({ variant: "primary", density, className: "no-underline w-full sm:w-auto" })} href={href}>Estimate for new home</a>
       </div>
     );
   }
   if (action === "open" && estimateId) {
     return (
       <div className="mt-2" data-testid="new-home-action">
-        <a className={buttonStyles({ variant: "secondary", size: "sm", density, className: "no-underline" })} href={`/admin/estimates?editEstimateId=${encodeURIComponent(estimateId)}`}>Open new-home estimate</a>
+        <a className={buttonStyles({ variant: "primary", density, className: "no-underline w-full sm:w-auto" })} href={`/admin/estimates?editEstimateId=${encodeURIComponent(estimateId)}`}>Open new-home estimate</a>
       </div>
     );
   }
@@ -232,8 +233,9 @@ function ApplyMoveAction({ move, customerId, onDone }) {
         return;
       }
       await onDone(`Move applied. ${data.summary || ""}`.trim());
-    } catch (e) {
-      setNote(e?.message || "Apply move did not finish. Refresh the card before you try again.");
+    } catch {
+      // No answer from the server: nobody knows yet if the move was applied.
+      setNote("Apply move did not finish. Refresh the card before you try again.");
     } finally {
       setBusy("");
     }
@@ -246,30 +248,30 @@ function ApplyMoveAction({ move, customerId, onDone }) {
   return (
     <div className="mt-2" data-testid="apply-move-action">
       {!preview && (
-        <Button variant="secondary" size="sm" onClick={review} disabled={!!busy}>
+        <Button variant="primary" className="w-full sm:w-auto" onClick={review} disabled={!!busy}>
           {busy === "preview" ? "Loading" : "Apply move"}
         </Button>
       )}
       {preview && (
         <div className="border-hairline border-zinc-200 rounded-sm px-3 py-2 mt-1" data-testid="apply-move-preview">
-          <div className="text-14 font-medium text-zinc-900">Apply move</div>
-          <ul className="list-disc pl-5 mt-1 text-14 text-zinc-900">
+          <div className="text-16 font-semibold text-zinc-900">Apply move</div>
+          <ul className="list-disc pl-6 mt-1 text-14 text-zinc-900">
             {applyPreviewLines(preview).map((line) => <li key={line}>{line}</li>)}
           </ul>
-          <div className="flex flex-wrap gap-1.5 mt-2">
-            <Button variant="primary" size="sm" onClick={confirm} disabled={!!busy}>
+          <div className="grid grid-cols-2 gap-2 mt-2">
+            <Button variant="ghost" className="w-full" onClick={() => setPreview(null)} disabled={!!busy}>Cancel</Button>
+            <Button variant="primary" className="w-full" onClick={confirm} disabled={!!busy}>
               {busy === "apply" ? "Applying" : "Confirm Apply move"}
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setPreview(null)} disabled={!!busy}>Cancel</Button>
           </div>
         </div>
       )}
-      {note && <div className="text-14 text-ink-secondary mt-1.5" role="status">{note}</div>}
+      {note && <div className="text-14 text-ink-secondary mt-2" role="status">{note}</div>}
     </div>
   );
 }
 
-export default function CustomerMovingCardV2({ customerId }) {
+export default function CustomerMovingCardV2({ customerId, onChanged }) {
   const [loaded, setLoaded] = useState(false);
   const [moves, setMoves] = useState([]);
   const [text, setText] = useState(null);
@@ -374,22 +376,22 @@ export default function CustomerMovingCardV2({ customerId }) {
   const applyMoves = moves.filter((m) => m?.apply && m.apply.action !== "applied");
 
   return (
-    <div className="mt-5" data-testid="customer-moving-card">
-      <div className="text-11 uppercase tracking-label font-medium text-ink-tertiary mb-1.5">Moving</div>
-      <div className="border-hairline border-zinc-200 rounded-sm px-3 py-2 text-13">
+    <div className="mt-6" data-testid="customer-moving-card">
+      <div className="text-16 font-semibold text-ink-primary mb-2">Moving</div>
+      <div className="border-hairline border-zinc-200 rounded-sm px-3 py-2 text-14">
         <div className="text-zinc-900" data-testid="moving-status">{moveStatusText(moves[0])}</div>
         {movePauseText(moves[0]) && <div className="text-14 text-ink-secondary mt-1" data-testid="moving-pause">{movePauseText(moves[0])}</div>}
-        <div className="flex flex-wrap gap-1.5 mt-2">
-          <Button variant="secondary" size="sm" onClick={emailLink} disabled={!!busy}>
-            {busy === "email" ? "Sending" : "Email moving link"}
+        <div className="flex gap-2 mt-2 u-mobile-slider">
+          <Button variant="primary" className="shrink-0" onClick={emailLink} disabled={!!busy}>
+            {busy === "email" ? "Sending" : "Email link"}
           </Button>
-          <Button variant="secondary" size="sm" onClick={copyLink} disabled={!!busy}>
-            {busy === "copy" ? "Making link" : "Copy moving link"}
+          <Button variant="primary" className="shrink-0" onClick={copyLink} disabled={!!busy}>
+            {busy === "copy" ? "Making link" : "Copy link"}
           </Button>
           {textLink ? (
-            <a className={buttonStyles({ variant: "secondary", size: "sm", density, className: "no-underline" })} href={textLink}>Text moving link</a>
+            <a className={buttonStyles({ variant: "primary", density, className: "no-underline shrink-0" })} href={textLink}>Text link</a>
           ) : (
-            <Button variant="secondary" size="sm" disabled title="No phone on file">Text moving link</Button>
+            <Button variant="primary" className="shrink-0" disabled title="No phone on file">Text link</Button>
           )}
         </div>
         {newHomeMoves.map((move) => (
@@ -400,17 +402,18 @@ export default function CustomerMovingCardV2({ customerId }) {
             key={move.id}
             move={move}
             customerId={customerId}
-            onDone={async (message) => { setNote(message || ""); setManualUrl(""); await load(); }}
+            // The move also changed the address, homes and visits around this card.
+            onDone={async (message) => { setNote(message || ""); setManualUrl(""); await load(); Promise.resolve(onChanged?.()).catch(() => {}); }}
           />
         ))}
-        {note && <div className="text-14 text-ink-secondary mt-1.5" role="status">{note}</div>}
+        {note && <div className="text-14 text-ink-secondary mt-2" role="status">{note}</div>}
         {manualUrl && (
-          <input
+          <Input
             ref={manualRef}
             readOnly
             aria-label="Moving link"
             value={manualUrl}
-            className="mt-1.5 w-full border-hairline border-zinc-300 rounded-sm px-2 py-1 text-16 md:text-14"
+            className="mt-2"
             onFocus={(e) => e.target.select()}
           />
         )}

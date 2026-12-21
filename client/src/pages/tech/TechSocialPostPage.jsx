@@ -20,20 +20,6 @@ import { useTechBasePath } from '../../components/tech/techBasePath';
 
 const API = import.meta.env.VITE_API_URL || '';
 
-// Inside the field workspace (.tech-field, tech-field.css) these resolve to the
-// Waves Admin look; the fallbacks are the same light values, for a render
-// outside it. `white` is text on an accent fill, `head` is a
-// heading, `sunk` is a field or sub-card sitting on a card.
-const D = {
-  bg: 'var(--tfx-bg, #fafaf9)', card: 'var(--tfx-card, #ffffff)', border: 'var(--tfx-border, #d6d3d1)',
-  teal: 'var(--tfx-accent, #1c1917)', green: 'var(--tfx-ok, #1c1917)', amber: 'var(--tfx-amber, #854d0e)', red: 'var(--tfx-red, #a32d2d)',
-  text: 'var(--tfx-text, #1c1917)', muted: 'var(--tfx-muted, #57534e)',
-  white: 'var(--tfx-on-accent, #ffffff)', head: 'var(--tfx-text, #1c1917)',
-  sunk: 'var(--tfx-bg, #fafaf9)', redBg: 'var(--tfx-red-bg, #fcebeb)', okBg: 'var(--tfx-card, #ffffff)',
-};
-const HEAD = "var(--tfx-font, 'Roboto', system-ui, sans-serif)";
-const BODY = "var(--tfx-font, 'Roboto', system-ui, sans-serif)";
-
 // Mirrors the server's PUBLISHABLE + PLATFORM_LIMITS. TikTok = copy-only (no API).
 const PLATFORMS = [
   { key: 'instagram', label: 'Instagram', limit: 2200, publish: true },
@@ -85,23 +71,6 @@ function resizeImage(dataUrl, maxEdge = 1600, quality = 0.85) {
 function mimeFromDataUrl(dataUrl, fallback = 'image/jpeg') {
   const m = /^data:([^;,]+)[;,]/.exec(String(dataUrl || ''));
   return m ? m[1] : fallback;
-}
-
-function btn(bg, fg = D.white, disabled = false) {
-  return {
-    minHeight: 46, padding: '0 16px', border: 'none', borderRadius: 4,
-    background: bg, color: fg, fontFamily: HEAD, fontWeight: 500, fontSize: 15,
-    cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.55 : 1,
-  };
-}
-const inputStyle = {
-  width: '100%', boxSizing: 'border-box', minHeight: 44, padding: '8px 12px',
-  background: D.sunk, border: `1px solid ${D.border}`, borderRadius: 4,
-  color: D.text, fontSize: 15, fontFamily: BODY, outline: 'none',
-};
-
-function Card({ children, style }) {
-  return <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 6, padding: 16, marginBottom: 14, ...style }}>{children}</div>;
 }
 
 export default function TechSocialPostPage() {
@@ -257,73 +226,72 @@ export default function TechSocialPostPage() {
   const nativeRemaining = PLATFORMS.filter((p) => p.publish && selected.has(p.key)).length;
 
   return (
-    <div style={{ maxWidth: 480, margin: '0 auto', color: D.text, fontFamily: BODY }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
-        <button type="button" onClick={() => navigate(visit ? `${techBase}?visit=${encodeURIComponent(visit)}` : techBase)} style={{ background: 'transparent', border: `1px solid ${D.border}`, color: D.text, padding: '8px 12px', borderRadius: 4, fontSize: 14, cursor: 'pointer' }}>
+    <div className="tf-page tf-tool-page">
+      <div className="tf-page-heading">
+        <h1>Field Social Post</h1>
+        <button type="button" className="tf-button" onClick={() => navigate(visit ? `${techBase}?visit=${encodeURIComponent(visit)}` : techBase)}>
           ← Back
         </button>
-        <h1 style={{ fontFamily: HEAD, fontSize: 20, fontWeight: 500, color: D.head, margin: 0 }}>Field Social Post</h1>
       </div>
 
-      {error ? <Card style={{ borderColor: D.red, background: D.redBg }}><span style={{ color: D.red }}>{error}</span></Card> : null}
-      {notice ? <Card style={{ borderColor: D.green, background: D.okBg }}><span style={{ color: D.green }}>{notice}</span></Card> : null}
+      {error ? <div role="alert" className="tf-alert tf-error">{error}</div> : null}
+      {notice ? <div role="status" className="tf-alert tf-signoff-ok">{notice}</div> : null}
 
       {enabled === false ? (
-        <Card style={{ borderColor: D.amber }}>
-          <span style={{ color: D.amber }}>Field social posting isn’t turned on yet. Ask an admin to enable it.</span>
-        </Card>
+        <div className="tf-alert">
+          Field social posting isn’t turned on yet. Ask an admin to enable it.
+        </div>
       ) : step === 'capture' ? (
-        <>
-          <Card>
-            <div style={{ fontFamily: HEAD, fontWeight: 500, fontSize: 16, color: D.head, marginBottom: 10 }}>Photo</div>
+        <div className="tf-stack">
+          <section className="tf-card tf-card-main">
+            <h2 className="tf-lawn-section-title">Photo</h2>
             {photo ? (
-              <div style={{ position: 'relative', marginBottom: 12 }}>
-                <img src={photo.dataUrl} alt="field" style={{ width: '100%', maxHeight: 280, objectFit: 'cover', borderRadius: 4, border: `1px solid ${D.border}` }} />
-                <button onClick={() => setPhoto(null)} aria-label="Remove photo"
-                  style={{ position: 'absolute', top: 0, right: 0, width: 44, height: 44, display: 'inline-flex', alignItems: 'flex-start', justifyContent: 'flex-end', padding: 8, border: 'none', background: 'transparent', cursor: 'pointer' }}>
-                  <span style={{ width: 28, height: 28, borderRadius: 999, background: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 16, lineHeight: '28px', textAlign: 'center' }}>×</span>
+              <div className="tf-social-photo-wrap">
+                <img src={photo.dataUrl} alt="field" className="tf-social-photo-img" />
+                <button type="button" onClick={() => setPhoto(null)} aria-label="Remove photo" className="tf-lawn-photo-remove">
+                  <span aria-hidden="true">×</span>
                 </button>
               </div>
             ) : null}
             <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={(e) => addPhoto(e.target.files)} style={{ display: 'none' }} />
-            <button onClick={() => fileRef.current?.click()} style={btn(D.sunk, D.teal)}>{photo ? 'Retake photo' : '+ Take photo'}</button>
-          </Card>
+            <button type="button" onClick={() => fileRef.current?.click()} className="tf-button tf-btn-outline tf-lawn-add">{photo ? 'Retake photo' : '+ Take photo'}</button>
+          </section>
 
-          <Card>
-            <div style={{ fontFamily: HEAD, fontWeight: 500, fontSize: 16, color: D.head, marginBottom: 8 }}>A couple words</div>
+          <section className="tf-card tf-card-main">
+            <h2 className="tf-lawn-section-title">A couple words</h2>
             <textarea
-              style={{ ...inputStyle, minHeight: 70, resize: 'vertical', fontFamily: BODY }}
+              aria-label="A couple words" className="tf-input tf-social-textarea"
               placeholder="e.g. german roach behind the dishwasher — sealed it up"
               value={techNote}
               onChange={(e) => setTechNote(e.target.value)}
               maxLength={500}
             />
-            <div style={{ color: D.muted, fontSize: 12, marginTop: 6 }}>Optional — the AI reads the photo, your words steer the angle.</div>
-          </Card>
+            <p className="tf-muted">Optional — the AI reads the photo, your words steer the angle.</p>
+          </section>
 
-          <Card>
-            <div style={{ fontFamily: HEAD, fontWeight: 500, fontSize: 16, color: D.head, marginBottom: 8 }}>Location (for Google Business)</div>
-            <select style={{ ...inputStyle, appearance: 'auto' }} value={locationId} onChange={(e) => setLocationId(e.target.value)}>
+          <section className="tf-card tf-card-main">
+            <h2 className="tf-lawn-section-title">Location (for Google Business)</h2>
+            <select aria-label="Location (for Google Business)" className="tf-input" value={locationId} onChange={(e) => setLocationId(e.target.value)}>
               <option value="">Auto — nearest to me</option>
               {locations.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.area})</option>)}
             </select>
-          </Card>
+          </section>
 
-          <button onClick={generate} disabled={busy === 'generate' || !photo} style={{ ...btn(D.teal), width: '100%' }}>
+          <button type="button" onClick={generate} disabled={busy === 'generate' || !photo} className="tf-button tf-primary tf-lawn-submit">
             {busy === 'generate' ? 'Generating…' : 'Generate captions'}
           </button>
-        </>
+        </div>
       ) : (
-        <>
-          <Card>
-            <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-              {photo ? <img src={photo.dataUrl} alt="field" style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 4, border: `1px solid ${D.border}` }} /> : null}
-              <div style={{ fontSize: 13, color: D.muted }}>
-                Google Business posts to <span style={{ color: D.text, fontWeight: 500 }}>{resolvedLocation?.name || '—'}</span>.
-                <button onClick={reset} disabled={!!busy} style={{ ...btn('transparent', D.teal, !!busy), padding: 0, minHeight: 0, fontSize: 13, marginLeft: 6 }}>Change</button>
+        <div className="tf-stack">
+          <section className="tf-card tf-card-main">
+            <div className="tf-social-summary">
+              {photo ? <img src={photo.dataUrl} alt="field" className="tf-social-thumb" /> : null}
+              <div className="tf-muted tf-social-summary-copy">
+                Google Business posts to <strong className="tf-social-loc">{resolvedLocation?.name || '—'}</strong>.
+                <button type="button" onClick={reset} disabled={!!busy} className="tf-button tf-ghost tf-social-change">Change</button>
               </div>
             </div>
-          </Card>
+          </section>
 
           {PLATFORMS.map((p) => {
             const text = captions?.[p.key] || '';
@@ -331,46 +299,46 @@ export default function TechSocialPostPage() {
             const over = text.length > p.limit;
             const res = resultFor(p.key);
             return (
-              <Card key={p.key}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: HEAD, fontWeight: 500, color: D.head, fontSize: 15 }}>
+              <section key={p.key} className="tf-card tf-card-main">
+                <div className="tf-social-plat-head">
+                  <label className="tf-social-plat-label">
                     {p.publish ? (
-                      <input type="checkbox" checked={selected.has(p.key)} disabled={posted.has(p.key)} onChange={() => toggle(p.key)} style={{ width: 18, height: 18 }} />
+                      <input type="checkbox" checked={selected.has(p.key)} disabled={posted.has(p.key)} onChange={() => toggle(p.key)} className="tf-social-check" />
                     ) : null}
-                    {p.label}
-                    {!p.publish ? <span style={{ color: D.amber, fontSize: 11, fontWeight: 500 }}>{p.note}</span> : null}
+                    <span>{p.label}</span>
+                    {!p.publish ? <span className="tf-social-note">{p.note}</span> : null}
                   </label>
-                  <span style={{ color: over ? D.amber : D.muted, fontSize: 12, fontFamily: BODY }}>{text.length}/{p.limit}</span>
+                  <span className={over ? 'tf-social-over' : 'tf-muted'}>{text.length}/{p.limit}</span>
                 </div>
                 <textarea
-                  style={{ ...inputStyle, minHeight: 96, resize: 'vertical', fontFamily: BODY, lineHeight: 1.5 }}
+                  aria-label={`${p.label} caption`} className="tf-input tf-social-textarea tf-social-caption"
                   value={text}
                   onChange={(e) => setCaptions({ ...captions, [p.key]: e.target.value })}
                 />
-                {issues.length ? <div style={{ color: D.amber, fontSize: 12, marginTop: 6 }}>⚠ {issues.join('; ')}</div> : null}
-                <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                  <button onClick={() => copyCaption(p.key)} disabled={!!busy} style={{ ...btn(D.sunk, D.teal, !!busy), minHeight: 44, fontSize: 14 }}>
+                {issues.length ? <div className="tf-alert tf-social-issues">⚠ {issues.join('; ')}</div> : null}
+                <div className="tf-social-plat-actions">
+                  <button type="button" onClick={() => copyCaption(p.key)} disabled={!!busy} aria-label={`Copy ${p.label} caption`} className="tf-button tf-btn-outline">
                     {busy === `copy-${p.key}` ? 'Copying…' : 'Copy'}
                   </button>
                   {posted.has(p.key) ? (
-                    <span style={{ alignSelf: 'center', fontSize: 13, color: D.green }}>✓ posted</span>
+                    <span className="tf-social-status tf-social-status--ok">✓ posted</span>
                   ) : res ? (
-                    <span style={{ alignSelf: 'center', fontSize: 13, color: res.success ? D.green : res.skipped ? D.muted : res.dryRun ? D.amber : D.red }}>
+                    <span className={`tf-social-status ${res.success ? 'tf-social-status--ok' : res.skipped ? 'tf-muted' : res.dryRun ? 'tf-social-status--warn' : 'tf-social-status--err'}`}>
                       {res.success ? '✓ posted' : res.dryRun ? 'dry run' : res.skipped ? `skipped: ${res.skipped}` : `✗ ${res.error || 'failed'}`}
                     </span>
                   ) : null}
                 </div>
-              </Card>
+              </section>
             );
           })}
 
-          <div style={{ display: 'grid', gap: 8 }}>
-            <button onClick={publish} disabled={!!busy || nativeRemaining === 0} style={btn(D.teal, D.white, !!busy || nativeRemaining === 0)}>
+          <div className="tf-lawn-actions">
+            <button type="button" onClick={publish} disabled={!!busy || nativeRemaining === 0} className="tf-button tf-primary tf-lawn-submit">
               {busy === 'publish' ? 'Publishing…' : posted.size > 0 ? 'Publish remaining' : 'Publish selected'}
             </button>
-            <button onClick={reset} disabled={!!busy} style={btn('transparent', D.muted, !!busy)}>Start over</button>
+            <button type="button" onClick={reset} disabled={!!busy} className="tf-button tf-ghost tf-lawn-submit">Start over</button>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

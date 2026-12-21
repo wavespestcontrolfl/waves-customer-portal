@@ -15,9 +15,14 @@ export function knownServerDictation(token) {
   return answered && answered.token === token ? answered.value : undefined;
 }
 
-/** True when the server said it will show live words (GATE_DICTATION_LIVE_WORDS) for this login. */
+/** True when the server will show live words (GATE_DICTATION_LIVE_WORDS) for this login. */
 export function knownLiveWords(token) {
   return answered && answered.token === token ? answered.liveWords === true : false;
+}
+
+/** True when the server offers optional 1-tap Tidy (GATE_DICTATION_CLEANUP) for this login. */
+export function knownTidyAvailable(token) {
+  return answered && answered.token === token ? answered.tidyAvailable === true : false;
 }
 
 /** True when the server will transcribe clips (gate on and a transcriber key set). Never rejects. */
@@ -34,7 +39,7 @@ export function checkServerDictation(token) {
     .then((d) => {
       if (!d) return false;
       const value = d.available === true;
-      answered = { token, value, liveWords: value && d.liveWords === true };
+      answered = { token, value, liveWords: value && d.liveWords === true, tidyAvailable: value && d.tidyAvailable === true };
       return value;
     })
     .catch(() => false)
@@ -150,20 +155,91 @@ function parseClipAnswer(data) {
   return out;
 }
 
+export const TIDY_TIMEOUT_MS = 15000;
+
+/** Optional 1-tap Tidy cleanup via POST /api/tech/dictation/tidy (behind GATE_DICTATION_CLEANUP). */
+export async function tidyDictationText(text, { customerId, serviceId, phone, channel } = {}, token, signal) {
+  if (!token || !String(text || "").trim()) return null;
+  const ids = new URLSearchParams();
+  if (customerId) ids.set("customer_id", String(customerId));
+  if (serviceId) ids.set("service_id", String(serviceId));
+  if (channel) ids.set("channel", String(channel));
+  const query = ids.toString();
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(phone ? { "X-Dictation-Phone": String(phone) } : {}) };
+  const abort = createClipAbort(signal, TIDY_TIMEOUT_MS);
+  try {
+    const r = await fetch(`${API_BASE}/tech/dictation/tidy${query ? `?${query}` : ""}`, { method: "POST", headers, body: JSON.stringify({ text: String(text) }), signal: abort.signal });
+    if (!r.ok) return null;
+    const data = await r.json().catch(() => null);
+    return data && typeof data.text === "string" ? data : null;
+  } catch { return null; } finally { abort.cleanup(); }
+}
+
+const BLUETOOTH_ROUTE_RE = /\b(?:airpods?|bluetooth|hands[- ]?free|hfp|headset|earbuds?|meta|glasses|carplay|speakerphone)\b/i;
+const BUILTIN_ROUTE_RE = /\b(?:built[- ]?in|iphone|ipad|macbook|internal|default|microphone\s+array)\b/i;
+const ALLOWED_ROUTES = new Set(["builtin", "bluetooth", "other"]);
+
+/** Maps a MediaStreamTrack label to a privacy-safe route enum; never returns or transmits raw device names. */
+export function classifyAudioRoute(label) {
+  const text = String(label || "").trim();
+  if (!text) return null;
+  if (BLUETOOTH_ROUTE_RE.test(text)) return "bluetooth";
+  if (BUILTIN_ROUTE_RE.test(text)) return "builtin";
+  return "other";
+}
+
+function setBoundedIntHeader(headers, name, value, min, max) {
+  if (Number.isFinite(value) && value >= min) {
+    headers[name] = String(Math.min(max, Math.round(value)));
+  }
+}
+
+function setBoolHeader(headers, name, value) {
+  if (typeof value === "boolean") headers[name] = value ? "1" : "0";
+}
+
+/** Privacy-safe numeric/boolean/enum capture diagnostics sent as optional HTTP headers (never FormData fields or device labels). */
+export function captureTelemetryHeaders(meta) {
+  if (!meta || typeof meta !== "object") return {};
+  const headers = {};
+  setBoundedIntHeader(headers, "X-Dictation-Tap-Start-Ms", meta.tapToStartMs, 0, 600000);
+  setBoundedIntHeader(headers, "X-Dictation-Sample-Rate", meta.sampleRate, 1, 192000);
+  setBoolHeader(headers, "X-Dictation-Audio-Ec", meta.echoCancellation);
+  setBoolHeader(headers, "X-Dictation-Audio-Ns", meta.noiseSuppression);
+  setBoolHeader(headers, "X-Dictation-Audio-Agc", meta.autoGainControl);
+  if (typeof meta.audioRoute === "string" && ALLOWED_ROUTES.has(meta.audioRoute)) {
+    headers["X-Dictation-Audio-Route"] = meta.audioRoute;
+  }
+  setBoundedIntHeader(headers, "X-Dictation-Peak-Level", meta.peakLevel, 0, 100);
+  setBoundedIntHeader(headers, "X-Dictation-First-Audio-Ms", meta.firstAudioMs, 0, 600000);
+  return headers;
+}
+
+/** Returns `{ headers }` for clip POST requests only when capture telemetry headers are present. */
+export function captureTelemetryOption(captureMeta) {
+  const headers = captureTelemetryHeaders(captureMeta);
+  return Object.keys(headers).length ? { headers } : {};
+}
+
 /**
  * Sends one clip and returns { text, money, rawText?, cleaned?, commands? }. Only ids/phone/channel go with it, in the query string
  * (the server checks them before it reads the clip, and builds the transcriber's
  * word list from its own records). Throws an Error carrying `status` when the
  * server refuses.
  */
-export function transcribeOnServer(blob, durationSeconds, { customerId, serviceId, phone, channel } = {}, token, options) {
+export function transcribeOnServer(blob, durationSeconds, { customerId, serviceId, phone, channel, captureMeta } = {}, token, options) {
   const ids = new URLSearchParams();
   if (customerId) ids.set("customer_id", String(customerId));
   if (serviceId) ids.set("service_id", String(serviceId));
   if (channel) ids.set("channel", String(channel));
   const query = ids.toString();
-  // Phone travels in a header (never the URL query) so Morgan request logs never record customer phone numbers.
-  const headers = phone ? { "X-Dictation-Phone": String(phone) } : undefined;
+  // Phone and numeric capture telemetry travel in headers (never the URL query or FormData).
+  const mergedHeaders = {
+    ...(phone ? { "X-Dictation-Phone": String(phone) } : {}),
+    ...captureTelemetryHeaders(captureMeta),
+    ...(options?.headers || {}),
+  };
+  const headers = Object.keys(mergedHeaders).length ? mergedHeaders : undefined;
   return postClip(`${API_BASE}/tech/dictation${query ? `?${query}` : ""}`, blob, durationSeconds, token, { ...options, headers });
 }
 

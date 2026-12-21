@@ -44,8 +44,13 @@ jest.mock('../services/invoice-manual-payment', () => ({
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => undefined) }));
 jest.mock('../services/open-balance', () => ({
   openSelfPayInvoicesByAmountDue: jest.fn(async () => []),
+  openSelfPayInvoicesByIds: jest.fn(async () => []),
+  openBalanceSummary: jest.fn(async () => ({ total: 0, count: 0, complete: true })),
   rowIsSelfPayDue: jest.fn(async () => true),
   MAX_AMOUNT_CANDIDATES: 25,
+}));
+jest.mock('../services/zelle-parked-review', () => ({
+  enrichParkedNotices: jest.fn(async (rows) => rows),
 }));
 jest.mock('../services/admin-alert-episodes', () => ({ closeAdminAlertKeys: jest.fn(async () => 1) }));
 
@@ -55,6 +60,7 @@ const { requireAdmin } = require('../middleware/admin-auth');
 const { recordManualPayment } = require('../services/invoice-manual-payment');
 const NotificationService = require('../services/notification-service');
 const OpenBalance = require('../services/open-balance');
+const ZelleParkedReview = require('../services/zelle-parked-review');
 const { closeAdminAlertKeys } = require('../services/admin-alert-episodes');
 const router = require('../routes/admin-invoices');
 // The apply handler lazy-requires the reconciler on its first call. Loading its
@@ -129,6 +135,31 @@ describe('GET /payment-notices', () => {
     tables.inbound_payment_notices = { firsts: [], selects: [[]], updates: [], calls: [] };
     await withServer(async (call) => { expect((await call('GET', '/payment-notices?status=all')).status).toBe(200); });
     expect(tables.inbound_payment_notices.calls.some(([m, a]) => m === 'where' && a && a.status)).toBe(false);
+  });
+
+  test('returns live-filtered candidates and recent_paid_zelle hints from enrichParkedNotices, and fails closed if enrichment throws', async () => {
+    const raw = parked({ id: 'notice-enriched' });
+    tables.inbound_payment_notices = { firsts: [], selects: [[raw]], updates: [], calls: [] };
+    ZelleParkedReview.enrichParkedNotices.mockResolvedValueOnce([
+      { ...raw, candidates: [], stale_candidates_filtered: 1, recent_paid_zelle: { customer_name: 'Pat Doe', total_paid_cents: 11700, overage_cents: 0 } },
+    ]);
+    await withServer(async (call) => {
+      const r = await call('GET', '/payment-notices');
+      expect(r.status).toBe(200);
+      expect(r.body.notices[0]).toMatchObject({
+        id: 'notice-enriched',
+        candidates: [],
+        stale_candidates_filtered: 1,
+        recent_paid_zelle: { customer_name: 'Pat Doe', total_paid_cents: 11700, overage_cents: 0 },
+      });
+    });
+
+    tables.inbound_payment_notices = { firsts: [], selects: [[raw]], updates: [], calls: [] };
+    ZelleParkedReview.enrichParkedNotices.mockRejectedValueOnce(new Error('candidate live filter failed'));
+    await withServer(async (call) => {
+      const r = await call('GET', '/payment-notices');
+      expect(r.status).toBe(500);
+    });
   });
 });
 

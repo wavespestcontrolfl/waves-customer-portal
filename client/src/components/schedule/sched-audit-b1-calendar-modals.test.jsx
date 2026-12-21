@@ -113,7 +113,7 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     expect(screen.queryByText(/\$135/)).not.toBeInTheDocument();
   });
 
-  it('P1-9: MobileCustomerDetailSheet hides admin-only links and payment details when adminActions is false', async () => {
+  it('P1-9: The technician customer sheet hides admin-only links and payment details', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -135,8 +135,6 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     render(
       <MemoryRouter>
         <MobileCustomerDetailSheet
-          desktopVisible
-          adminActions={false}
           customerId="cust-300"
           onClose={() => {}}
         />
@@ -197,8 +195,7 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     );
   });
 
-  it('P1-10 & P2: MobileServiceEditModal confirms before discarding dirty edits on Close', () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  it('P1-10 & P2: MobileServiceEditModal confirms before discarding dirty edits on Close', async () => {
     const onClose = vi.fn();
     render(
       <MobileServiceEditModal
@@ -214,12 +211,16 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     fireEvent.change(priceInput, { target: { value: '145' } });
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
     expect(onClose).not.toHaveBeenCalled();
-
+    expect(screen.getByDisplayValue('145')).toBe(priceInput);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(confirmSpy).toHaveBeenCalledTimes(2);
-    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByText('Discard changes')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
   it('P1-10: MobileDispatchList disables technician reassignment pill when canAssign is false', () => {

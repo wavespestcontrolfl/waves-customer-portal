@@ -129,6 +129,56 @@ describe('MobilePaymentSheet Invoice tender request contract (fourth round-1 P2 
     });
   }
 
+
+  it.each([
+    ['Cash', 'Cash payment'],
+    ['Check', 'Check payment'],
+    ['Manual Credit Card Entry', 'Manual card payment'],
+    ['Card on File', 'Charge card on file'],
+  ])('shows a visible title for %s and returns to the same chooser with Back', (method, title) => {
+    stubAdmin();
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+    renderSheet({ invoiceToken: 'fixture-token', stackedOverSheet: true });
+    const chooser = screen.getByRole('dialog', { name: 'Take payment' });
+    fireEvent.click(screen.getByText(method));
+    const form = screen.getByRole('dialog', { name: title });
+    expect(screen.getByRole('heading', { name: title })).toBeVisible();
+    expect(form).toHaveAttribute('data-ui-density', 'touch');
+    expect(chooser).toHaveAttribute('inert');
+    expect(chooser).toHaveAttribute('aria-hidden', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('dialog')).toBe(chooser);
+    expect(screen.getByRole('heading', { name: 'Take payment' })).toBeVisible();
+    expect(chooser).not.toHaveAttribute('inert');
+  });
+
+  it.each([['Cash', 'Tender'], ['Check', 'Record Payment']])(
+    '%s keeps focus and a pending payment inside the form until acknowledgement',
+    async (method, action) => {
+      stubAdmin();
+      let answer;
+      vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { answer = resolve; })));
+      const onPrepaidRecorded = vi.fn();
+      renderSheet({ onPrepaidRecorded });
+      fireEvent.click(screen.getByText(method));
+      fireEvent.click(screen.getByText(action));
+      const entry = method === 'Cash' ? screen.getByText('1') : screen.getByRole('textbox', { name: 'Optional Note' });
+      expect(entry).toBeDisabled();
+      expect(screen.getByLabelText('Back')).toBeDisabled();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.queryByLabelText('Back')).toBeInTheDocument();
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(screen.getByRole('dialog')).toContainElement(document.activeElement);
+
+      answer({ ok: true, json: async () => ({ invoice: { id: 'inv-1' }, receipt: { manual: true } }) });
+      await screen.findByText('Done');
+      expect(entry).toBeDisabled();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(onPrepaidRecorded).toHaveBeenCalledTimes(1);
+      expect(screen.queryByLabelText('Back')).not.toBeInTheDocument();
+    },
+  );
+
   it('a fresh invoice send states firstDelivery: true — no internal legacy no-body request', async () => {
     stubAdmin();
     let capturedBody = null;
@@ -148,7 +198,7 @@ describe('MobilePaymentSheet Invoice tender request contract (fourth round-1 P2 
     );
     fireEvent.click(screen.getByText('Invoice'));
     await waitFor(() => expect(onInvoiceSent).toHaveBeenCalled());
-    expect(capturedBody).toEqual({ firstDelivery: true });
+    expect(capturedBody).toEqual({ firstDelivery: true, checkoutSendInvoice: true });
   });
 
   it('a no-op already_delivered outcome (ok:true) proceeds exactly like a normal send', async () => {

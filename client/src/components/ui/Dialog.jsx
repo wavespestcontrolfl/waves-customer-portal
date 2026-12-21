@@ -7,6 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useModalFocus from '../../hooks/useModalFocus';
 import { cn } from './cn';
 import { useUiDensity } from './UiSurface';
@@ -39,12 +40,7 @@ export function Dialog({
     return () => setRegisteredTitleId((current) => current === id ? undefined : current);
   }, []);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = previousOverflow; };
-  }, [open]);
+  useLockBodyScroll(Boolean(open));
 
   if (!open) return null;
 
@@ -56,7 +52,7 @@ export function Dialog({
   // preview's `h-[calc(100dvh-2rem)] max-w-6xl`) still wins on desktop.
   const isCompact = size === 'sm';
   const sizeClass =
-    size === 'sm' ? 'max-w-md' : size === 'lg' ? 'max-w-3xl' : 'max-w-xl';
+    size === 'sm' ? 'ui-dialog-compact max-w-md' : size === 'lg' ? 'max-w-3xl' : 'max-w-xl';
   const mobileFullScreenClass = isCompact
     ? ''
     : cn(
@@ -75,10 +71,10 @@ export function Dialog({
         // (100) — and above the C360 estimates panel (110). At the old z-[100]
         // the overlay TIED the sidebar and only won by portal DOM order.
         // Palette/notification popovers (9998/9999) still deliberately beat
-        // modals. A dialog opened from INSIDE a higher fixed overlay (the
-        // Customer 360 profile is z-[1000]) passes `layer`, mirroring Sheet —
-        // otherwise it paints beneath the overlay that opened it.
-        'fixed inset-0 flex items-center justify-center p-4',
+        // modals. A dialog opened from INSIDE a higher fixed overlay passes
+        // `layer`, mirroring Sheet — otherwise it paints beneath the overlay
+        // that opened it.
+        'ui-dialog fixed inset-0 flex items-center justify-center p-4',
         // `!` beats the inline safe-area padding below; that padding stays for
         // every card layout (compact dialogs, and content dialogs from `md` up).
         !isCompact && 'max-md:!p-0',
@@ -158,7 +154,7 @@ export function DialogTitle({ id, className, children, ...rest }) {
   return (
     <h2
       id={resolvedId}
-      className={cn('text-18 font-medium tracking-tight text-zinc-900', className)}
+      className={cn('ui-dialog-title text-18 font-medium tracking-tight text-zinc-900', className)}
       {...rest}
     >
       {children}
@@ -178,7 +174,7 @@ export function DialogFooter({ className, children, ...rest }) {
   return (
     <div
       className={cn(
-        'px-5 py-3 border-t border-hairline border-zinc-200 flex flex-wrap justify-end gap-2 shrink-0',
+        'ui-dialog-footer px-5 py-3 border-t border-hairline border-zinc-200 flex flex-wrap justify-end gap-2 shrink-0',
         className
       )}
       {...rest}

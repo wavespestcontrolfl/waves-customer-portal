@@ -20,10 +20,11 @@ const { requiredFactMarkers, forbiddenFactMarkers, itemCompatibleWith } = requir
 
 const GATE = 'GATE_SMS_REAL_ANSWERS';
 const HEADER = 'VISIT STATUS & OPEN LOOPS:';
-// The PORTAL SELF-CANCEL line every gate-on block carries since key n (2026-10-09); these tests
-// pass no verdict, so it reads "not available". beforePortalLine = the block an older identity froze.
+// The PORTAL SELF-CANCEL line (key n) and PAYMENT POLICY section (key o) every gate-on block carries;
+// beforePortalLine = the block an older (pre-n / 7_m) identity froze.
+const { renderLivePaymentPolicySection } = require('../services/sms-company-facts');
 const PORTAL_LINE = 'PORTAL SELF-CANCEL: not available\n';
-const beforePortalLine = (block) => block.replace(PORTAL_LINE, '');
+const beforePortalLine = (block) => block.replace(PORTAL_LINE, '').replace(renderLivePaymentPolicySection(), '');
 const { MISSED_VISIT_SCOPE_LINE } = require('../services/visit-loops-facts');
 const NOW = new Date('2026-06-10T15:00:00Z');
 const baseContext = { summary: 'Test customer', upcomingServices: [{ type: 'Quarterly Pest', date: '2026-06-19', window: '8-10am' }] };
@@ -386,7 +387,7 @@ describe('visitLoopStatus', () => {
 
 describe('identity + sealed-eval marker', () => {
   test('the identity carries the cumulative set (compact key m: cflvp + the MISSED VISIT scope line) and fits the column', () => {
-    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers117n');
+    expect(REAL_ANSWERS_PROMPT_VERSION).toBe('house_voice_v12_real_answers121o');
     expect(`${REAL_ANSWERS_PROMPT_VERSION}+e`.length).toBeLessThanOrEqual(40);
     process.env[GATE] = 'true';
     expect(currentPromptVersion()).toBe(`${REAL_ANSWERS_PROMPT_VERSION}+e`);

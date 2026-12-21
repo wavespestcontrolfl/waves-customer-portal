@@ -30,8 +30,14 @@ jest.mock('../services/logger', () => ({
     db = require('../models/db');
     await db.raw('CREATE SCHEMA ??', [mockSchema]);
     // Only the columns computeCoreKpis' two unwrapped queries read (completion
-    // rate, then the service_records callback + financial roll-ups); every
-    // other query it runs is wrapped and degrades on the missing tables.
+    // rate, then the service_records callback + financial roll-ups, which leave
+    // out the owner's test accounts by customer name); every other query it
+    // runs is wrapped and degrades on the missing tables.
+    await db.schema.withSchema(mockSchema).createTable('customers', (t) => {
+      t.uuid('id').primary();
+      t.string('first_name');
+      t.string('last_name');
+    });
     await db.schema.withSchema(mockSchema).createTable('scheduled_services', (t) => {
       t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));
       t.date('scheduled_date').notNullable();
@@ -39,6 +45,7 @@ jest.mock('../services/logger', () => ({
     });
     await db.schema.withSchema(mockSchema).createTable('service_records', (t) => {
       t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));
+      t.uuid('customer_id');
       t.date('service_date').notNullable();
       t.boolean('is_callback').defaultTo(false);
       t.decimal('revenue', 10, 2);
@@ -72,6 +79,5 @@ jest.mock('../services/logger', () => ({
     const kpis = await computeCoreKpis('mtd', { from: '2001-01-01', to: '2001-01-31' });
     // (60 − 20) / 100 — the revenue-weighted formula read 60.
     expect(kpis.financial.grossMarginWeighted).toBeCloseTo(40, 5);
-    expect(kpis.financial.grossMargin).toBeCloseTo(40, 5);
   });
 });

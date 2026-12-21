@@ -72,8 +72,110 @@ function customerLabel(service) {
   return service?.customerName || service?.customer_name || 'next stop';
 }
 
-export default function TechTimeTrackingCard({ nextStop }) {
+function statusSubtitle(clockedIn, onBreak, currentJob) {
+  if (!clockedIn) return 'Clocked out';
+  if (onBreak) return 'Clocked in · on break';
+  return currentJob ? 'Clocked in · job running' : 'Clocked in';
+}
 
+function gpsClockGuidance(status) {
+  if (!status?.truckClockInActive) return null;
+  if (status.truckClockOutActive) {
+    return 'Truck GPS handles normal route shifts. Use this for ride-alongs, shop/supplier starts, or extra work.';
+  }
+  return 'Truck GPS clocks you in at your first stop. Tap Clock out when your day ends, or Clock in for ride-alongs and shop starts.';
+}
+
+function primaryClockAction(clockedIn) {
+  return clockedIn
+    ? { key: 'Clock out', path: '/clock-out', busyLabel: 'Clocking out…', label: 'Clock out' }
+    : { key: 'Clock in', path: '/clock-in', busyLabel: 'Clocking in…', label: 'Clock in' };
+}
+
+function LegacyActiveTimers({ clockedIn, onBreak, currentJob, nextStop, disabled, style, act }) {
+  const nextStopIsCurrent = Boolean(currentJob && nextStop && String(currentJob.jobId) === String(nextStop.id));
+  const showEndJob = clockedIn && !onBreak && Boolean(currentJob);
+  return (
+    <>
+      {clockedIn && onBreak && (
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <button type="button" disabled={disabled} onClick={() => act('Break ended', '/end-break')} style={style}>
+            End break
+          </button>
+        </div>
+      )}
+      {showEndJob && (
+        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+          <button type="button" disabled={disabled} onClick={() => act('Job ended', '/end-job', { location: true })} style={style}>
+            End {nextStopIsCurrent ? customerLabel(nextStop) : 'current job'}
+          </button>
+        </div>
+      )}
+      {currentJob && !nextStopIsCurrent && (
+        <div style={{ color: P.amber, fontSize: 14, marginTop: 8 }}>
+          A different job timer is running. End it before closing out.
+        </div>
+      )}
+    </>
+  );
+}
+
+function ClockCardBody({ status, nextStop, busy, feedback, act }) {
+  const clockedIn = status.clockedIn === true;
+  const currentJob = status.currentJob || null;
+  const onBreak = status.onBreak === true;
+  const jobCount = Number(status.todaySummary?.jobCount || 0);
+  const gpsNote = gpsClockGuidance(status);
+  const action = primaryClockAction(clockedIn);
+  const disabled = Boolean(busy);
+  const style = actionStyle(disabled);
+  const subtitle = statusSubtitle(clockedIn, onBreak, currentJob);
+  const shiftMinutes = Math.round(Number(status.todaySummary?.shiftMinutes || 0));
+
+  return (
+    <section style={SECTION_STYLE}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: gpsNote ? 6 : 10 }}>
+        <div>
+          <div style={TITLE_STYLE}>Time Clock</div>
+          <div style={{ color: clockedIn ? P.green : P.muted, fontSize: 14, marginTop: 2 }}>{subtitle}</div>
+        </div>
+        <div style={{ color: P.muted, fontSize: 14, textAlign: 'right' }}>
+          {shiftMinutes} shift min
+          {jobCount > 0 && <><br />{jobCount} jobs</>}
+        </div>
+      </div>
+
+      {gpsNote && (
+        <div style={{ color: P.muted, fontSize: 14, lineHeight: 1.4, marginBottom: 10 }}>
+          {gpsNote}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" disabled={disabled} onClick={() => act(action.key, action.path, { location: true })} style={style}>
+          {busy === action.key ? action.busyLabel : action.label}
+        </button>
+      </div>
+
+      <LegacyActiveTimers
+        clockedIn={clockedIn}
+        onBreak={onBreak}
+        currentJob={currentJob}
+        nextStop={nextStop}
+        disabled={disabled}
+        style={style}
+        act={act}
+      />
+      {feedback && (
+        <div role={feedback.isError ? 'alert' : 'status'} style={{ color: feedback.isError ? P.red : P.green, fontSize: 14, marginTop: 8 }}>
+          {feedback.text}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function TechTimeTrackingCard({ nextStop }) {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -89,7 +191,7 @@ export default function TechTimeTrackingCard({ nextStop }) {
       const next = await request('/status');
       if (latest.current !== mine) return;
       setStatus(next);
-      setFeedback((value) => value?.isError ? null : value);
+      setFeedback((value) => (value?.isError ? null : value));
     } catch (error) {
       if (latest.current !== mine) return;
       setFeedback({ text: error.message, isError: true });
@@ -115,7 +217,8 @@ export default function TechTimeTrackingCard({ nextStop }) {
       const body = location ? await currentPosition() : {};
       await request(path, { method: 'POST', body: JSON.stringify(body) });
       setFeedback({ text: `${key} recorded`, isError: false });
-      await load(); window.dispatchEvent(new CustomEvent('waves:time-clock-changed'));
+      await load();
+      window.dispatchEvent(new CustomEvent('waves:time-clock-changed'));
     } catch (error) {
       setFeedback({ text: error.message, isError: true });
     } finally {
@@ -149,85 +252,5 @@ export default function TechTimeTrackingCard({ nextStop }) {
       </section>
     );
   }
-  const clockedIn = status?.clockedIn === true;
-  const currentJob = status?.currentJob || null;
-  const onBreak = status?.onBreak === true;
-  const nextStopIsOnSite = nextStop?.status === 'on_site';
-  // Each disabled state decided once for its button's disabled + style.
-  const breakBlocked = !!busy || !!currentJob;
-  const startBlocked = !!busy || !nextStop?.id || !nextStopIsOnSite;
-  const nextStopIsCurrent = currentJob && nextStop
-    && String(currentJob.jobId) === String(nextStop.id);
-
-  return (
-    <section style={SECTION_STYLE}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
-        <div>
-          <div style={TITLE_STYLE}>Time Clock</div>
-          <div style={{ color: clockedIn ? P.green : P.muted, fontSize: 14, marginTop: 2 }}>
-            {clockedIn ? (onBreak ? 'Clocked in · on break' : currentJob ? 'Clocked in · job running' : 'Clocked in') : 'Clocked out'}
-          </div>
-        </div>
-        <div style={{ color: P.muted, fontSize: 14, textAlign: 'right' }}>
-          {Math.round(Number(status?.todaySummary?.shiftMinutes || 0))} shift min<br />
-          {status?.todaySummary?.jobCount || 0} jobs
-        </div>
-      </div>
-
-      <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-        {!clockedIn ? (
-          <button type="button" disabled={!!busy} onClick={() => act('Clock in', '/clock-in', { location: true })} style={actionStyle(!!busy)}>
-            {busy === 'Clock in' ? 'Clocking in…' : 'Clock in'}
-          </button>
-        ) : (
-          <button type="button" disabled={!!busy} onClick={() => act('Clock out', '/clock-out', { location: true })} style={actionStyle(!!busy)}>
-            {busy === 'Clock out' ? 'Clocking out…' : 'Clock out'}
-          </button>
-        )}
-        {clockedIn && (onBreak ? (
-          <button type="button" disabled={!!busy} onClick={() => act('Break ended', '/end-break')} style={actionStyle(!!busy)}>
-            End break
-          </button>
-        ) : (
-          <button type="button" disabled={breakBlocked} onClick={() => act('Break started', '/start-break')} style={actionStyle(breakBlocked)}>
-            Start break
-          </button>
-        ))}
-      </div>
-
-      {clockedIn && !onBreak && (
-        <div style={{ display: 'flex', gap: 8 }}>
-          {currentJob ? (
-            <button type="button" disabled={!!busy} onClick={() => act('Job ended', '/end-job', { location: true })} style={actionStyle(!!busy)}>
-              End {nextStopIsCurrent ? customerLabel(nextStop) : 'current job'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={startBlocked}
-              onClick={() => act('Job started', `/start-job/${encodeURIComponent(nextStop.id)}`, { location: true })}
-              style={actionStyle(startBlocked)}
-            >
-              {!nextStop?.id
-                ? 'No open job to start'
-                : nextStopIsOnSite
-                  ? `Start job · ${customerLabel(nextStop)}`
-                  : 'Mark on site before starting timer'}
-            </button>
-          )}
-        </div>
-      )}
-
-      {currentJob && !nextStopIsCurrent && (
-        <div style={{ color: P.amber, fontSize: 14, marginTop: 8 }}>
-          A different job timer is running. End it before starting the next stop.
-        </div>
-      )}
-      {feedback && (
-        <div role={feedback.isError ? 'alert' : 'status'} style={{ color: feedback.isError ? P.red : P.green, fontSize: 14, marginTop: 8 }}>
-          {feedback.text}
-        </div>
-      )}
-    </section>
-  );
+  return <ClockCardBody status={status} nextStop={nextStop} busy={busy} feedback={feedback} act={act} />;
 }

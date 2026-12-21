@@ -64,7 +64,7 @@ describe('truck check in the field workspace', () => {
   it('keeps both away until the kit is read, and the card away when nothing is due', async () => {
     mocks.truckKit = { loading: false, error: '', data: null };
     mount('/admin/today/tools');
-    expect(await screen.findByRole('button', { name: /Protocols & SOPs/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /ID guide and scripts/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Truck check/ })).not.toBeInTheDocument();
     cleanup();
     mocks.truckKit = { loading: false, error: '', data: { enabled: true, truck: { id: 'v1', name: 'Synthetic truck' }, kit: [{ id: 'e1' }], lastCheck: { checked_at: '2026-10-22T12:00:00Z' }, due: false } };

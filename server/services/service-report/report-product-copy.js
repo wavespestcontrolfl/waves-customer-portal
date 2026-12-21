@@ -5,6 +5,7 @@
  * matching rules, and fail-closed posture.
  */
 const { reportProductCopyFor } = require('../../config/report-product-copy');
+const { isBoraCareProduct } = require('./boracare-report');
 const { validateCustomerCopy } = require('./premium-experience');
 const { stripFixedReentryTiming, complianceLanguageIssues, REENTRY_SAFE_COPY } = require('../social-media');
 
@@ -14,6 +15,14 @@ const { stripFixedReentryTiming, complianceLanguageIssues, REENTRY_SAFE_COPY } =
 // one canonical CALL-TIME reader every caller must use.
 function reportProductCopyGateOn() {
   return process.env.GATE_REPORT_PRODUCT_COPY === 'true';
+}
+
+// Most reviewed product copy is pest-line wording (ant/roach/spider) and is
+// wrong on termite liquid/trench/bait visits that share products like Taurus SC.
+// Bora-Care's approved copy (EPA 64405-1, owner ruling 2026-12-19) is written
+// specifically for borate wood treatment, so it is allowed on termite visits.
+function allowsReportProductCopy(serviceLine, product = {}) {
+  return serviceLine !== 'termite' || isBoraCareProduct(product);
 }
 
 // Every line accompanies an applied product, so product context is implicit.
@@ -74,6 +83,7 @@ function reportProductCopyForApplicationProduct(product = {}, city) {
 
 module.exports = {
   reportProductCopyGateOn,
+  allowsReportProductCopy,
   reportProductCopyForApplicationProduct,
   passesReportCopyScreen,
 };

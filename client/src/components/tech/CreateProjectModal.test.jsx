@@ -48,6 +48,12 @@ vi.mock('./WdoSignaturePad', () => ({
   ),
 }));
 
+// The shared confirm popup, answered by the stubbed `confirm` below. The send-safety suite taps the real one.
+vi.mock('../ui', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useConfirmDialog: () => [async (question) => confirm(question), null],
+}));
+
 import CreateProjectModal, { wdoFeeSeedFromVisit } from './CreateProjectModal';
 import * as projectTypesModule from '../../../../server/services/project-types.js';
 
@@ -119,6 +125,7 @@ function renderWdoSheet(overrides = {}) {
 
 const field = (key) => document.querySelector(`#create-project-wdo_inspection-${key}`);
 const dateInput = () => document.querySelector('input[type="date"]');
+const scrim = () => screen.getByRole('dialog').firstChild;
 
 async function queueReportPhoto(name = 'evidence.jpg') {
   await waitFor(() => expect(field('inspection_fee')).toBeTruthy());
@@ -132,9 +139,7 @@ async function queueReportPhoto(name = 'evidence.jpg') {
 describe('CreateProjectModal WDO inspection date', () => {
   it('exposes a named Complete Service dialog', async () => {
     renderWdoSheet();
-    const dialog = await screen.findByRole('dialog', { name: 'Complete Service Report' });
-    expect(dialog).toBeTruthy();
-    expect(Array.from(dialog.children).find((child) => child.tagName === 'DIV').style.boxSizing).toBe('border-box');
+    expect(await screen.findByRole('dialog', { name: 'Complete Service Report' })).toBeTruthy();
   });
 
   it('shows the visit date passed as YYYY-MM-DD', async () => {
@@ -253,7 +258,7 @@ describe('CreateProjectModal queued-photo exits', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    fireEvent.click(screen.getByRole('dialog'));
+    fireEvent.click(scrim());
     fireEvent.keyDown(document, { key: 'Escape' });
 
     expect(confirmClose).toHaveBeenCalledTimes(4);
@@ -274,7 +279,7 @@ describe('CreateProjectModal dictation vs AI draft', () => {
       return jsonResponse({});
     });
     renderWdoSheet({ allowAiDraft: true });
-    const notes = await screen.findByPlaceholderText(/Write raw notes/);
+    const notes = await screen.findByLabelText('Recommendations / notes');
     const notesMic = () => notes.parentElement.querySelector('[data-testid="dictation-mock"]');
     fireEvent.change(notes, { target: { value: 'mud tubes on the east wall' } });
     expect(notesMic().dataset.disabled).toBe('false');
@@ -456,8 +461,8 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(confirm).toHaveBeenCalledWith('Discard unsaved report edits?');
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('preserves a photo selected while an earlier upload is in flight', async () => {
@@ -558,9 +563,9 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
 
     expect(confirm).toHaveBeenCalledWith('1 queued photo will be discarded if you open appointment details before saving. Continue?');
+    await waitFor(() => expect(onViewDetails).toHaveBeenCalledTimes(1));
     expect(onCreated).toHaveBeenCalledTimes(1);
     expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
-    expect(onViewDetails).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -586,8 +591,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     fireEvent.click(screen.getByText('mock-sign-saved'));
 
     const saveForLater = await screen.findByRole('button', { name: 'Save for later' });
-    const finish = screen.getByRole('button', { name: 'Send invoice & report' });
-    expect(finish.style.width).toBe('100%');
+    expect(screen.getByRole('button', { name: 'Send invoice & report' })).toBeTruthy();
     expect(screen.queryByText("Unsigned reports can’t be sent yet.")).toBeNull();
     fireEvent.click(saveForLater);
     expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
@@ -826,7 +830,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     fireEvent.click(screen.getByText('mock-sign-saved'));
     fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
 
-    expect(await screen.findByText(/Connection dropped while sending\. Open the report on the Reports page to verify status before retrying\. Tap Save for later\./i)).toBeTruthy();
+    expect(await screen.findByText(/Connection dropped while sending\. Open the report on the Forms page to verify status before retrying\. Tap Save for later\./i)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Invoice now, report after payment' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Send invoice & report' })).toBeNull();
     expect(onCreated).not.toHaveBeenCalled();
@@ -957,7 +961,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     await saveIntoSignStep({ onCreated, onClose });
 
     // The overlay only closes on a DIRECT scrim click (target === currentTarget).
-    fireEvent.click(screen.getByRole('dialog'));
+    fireEvent.click(scrim());
 
     expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-1' }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -975,7 +979,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     expect(exit.disabled).toBe(true);
     fireEvent.click(exit);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    fireEvent.click(screen.getByRole('dialog'));
+    fireEvent.click(scrim());
     expect(onCreated).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
 
@@ -1147,7 +1151,6 @@ describe('CreateProjectModal pre-treatment invoice-first completion', () => {
 
     await screen.findByText('✓ Certificate saved');
     expect(screen.queryByTestId('sign-pad')).toBeNull();
-    expect(screen.getByText(/Applicator attestation saved/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send invoice & certificate' }));
 
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(

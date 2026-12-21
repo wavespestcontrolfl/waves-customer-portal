@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import { useState } from "react";
-import { Badge, Card, CardBody, CardHeader, CardTitle, UiSurface, cn } from "../../../components/ui";
+import { Badge, Button, Card, CardBody, CardHeader, CardTitle, UiSurface, cn } from "../../../components/ui";
 import { ArrowRight, CheckCircle2, ChevronDown, ChevronRight } from "lucide-react";
 import { RowLink } from "./RowLink";
 import { fmtMoneyCompact } from "../../../components/dashboard/chartPrimitives";
@@ -35,6 +36,10 @@ const CHECK_NAMES = new Map([
   ["leads_unattributed_7d", "leads missing a source"],
   ["builder_warranty_expiring", "builder termite warranties expiring"],
   ["customer_duplicates_review", "possible duplicate customers"],
+  ["specialty_unsent_drafts_4h", "specialty quotes not sent"],
+  ["specialty_viewed_unaccepted_24h", "specialty quotes viewed, not accepted"],
+  ["ai_escalations_pending", "portal chat escalations"],
+  ["service_requests_new", "customer service requests"],
 ]);
 
 // "2 checks couldn't run: failed payments today and 1 more." — null when every
@@ -64,17 +69,17 @@ function AlertRow({ item }) {
   return (
     <RowLink
       href={item.href}
-      className="flex min-h-11 items-center justify-between gap-2 rounded-[10px] no-underline border-hairline border-zinc-200 bg-surface-sunken px-3 py-2 text-ui-body text-zinc-900 hover:bg-white u-focus-ring"
+      className="flex min-h-11 items-center justify-between gap-2 rounded-[10px] border border-solid border-[var(--border-default)] bg-[var(--surface-primary)] px-3 py-2 text-ui-body text-zinc-900 no-underline hover:bg-[var(--surface-hover)] u-focus-ring"
     >
       <span className="flex items-center gap-2 min-w-0">
         <span
           className={cn(
             "h-2 w-2 rounded-full flex-shrink-0",
             item.severity === "critical"
-              ? "bg-alert-fg"
+              ? "bg-[var(--waves-ring-alert)]"
               : item.tier === "standing"
-                ? "bg-zinc-400"
-                : "bg-amber-500",
+                ? "bg-[var(--text-tertiary)]"
+                : "bg-warn-fg",
           )}
         />
         <span className="[overflow-wrap:anywhere] md:truncate">{item.label}</span>
@@ -112,19 +117,14 @@ function unavailableState(loaded, stale, failedNote) {
 function StandingHealthGroup({ items, open, hasUrgent, onToggle }) {
   if (items.length === 0) return null;
   return (
-    <div className={cn(hasUrgent && "pt-2.5 border-t border-hairline border-zinc-200")}>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 py-1 text-left text-ui-body text-ink-secondary hover:text-zinc-900 u-focus-ring rounded-xs"
-      >
-        <span className="flex items-center gap-1.5 font-medium">
+    <div className={cn(hasUrgent && "border-0 border-t border-solid border-[var(--border-default)] pt-2")}>
+      <Button variant="ghost" aria-expanded={open} className="w-full justify-between !px-0" onClick={onToggle}>
+        <span className="flex items-center gap-2">
           {open ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
           Standing health
         </span>
         <Badge tone="neutral">{items.length}</Badge>
-      </button>
+      </Button>
       {open && (
         <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2">
           {items.map((item) => <AlertRow key={item.id} item={item} />)}

@@ -1,50 +1,9 @@
+// admin-ui-standard: v1
 import { useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
- * Customer360ProfileV2.jsx
- * client/src/components/admin/Customer360ProfileV2.jsx
- *
- * Monochrome rewrite of Customer360Profile (PR #4c).
- * Strict 1:1 with V1 on:
- *   - endpoints (GET /admin/customers/:id, /timeline, /autopay-state;
- *     POST /admin/communications/sms, /admin/customers/:id/refund,
- *     /admin/customers/:id/charge-now)
- *   - state (data, loading, activeTab, timelineFilter, smsReply, sendingSms)
- *   - tabs (overview / services / billing / contracts / comms / property / compliance)
- *   - slide-out overlay structure + ESC handler
- *   - mobile sticky-bottom CustomerActionBar (standalone)
- *
- * Visual changes vs V1:
- *   - Tailwind zinc ramp + components/ui primitives (Card, Badge, Button)
- *   - Hairline borders, no colored tinted backgrounds
- *   - alert-fg reserved for: overdue balance, expiring card, refund/failed
- *     payments, at_risk/churned stage, health score < 40
- *   - Tier collapses to neutral Badge (no purple/gold/teal)
- *   - Operational summary uses recorded billing and communication facts
- *
- * Audit focus:
- * - Six tabs each fetch their own data on mount/switch — confirm we
- *   don't re-fetch on every re-render (useEffect deps), and that
- *   switching tabs back doesn't re-flicker if data is already cached
- *   in component state.
- * - Slide-out lifecycle: ESC handler should detach on unmount, clicks
- *   on the overlay should close cleanly, focus should return to the
- *   row that opened the panel.
- * - SMS reply submit (POST /communications/sms): must be
- *   debounced or single-flight so a double-click doesn't double-send.
- *   Also: empty / whitespace-only message should not submit.
- * - Refund / charge-now (POST /:id/refund, /:id/charge-now): these
- *   are real money operations. Confirm they require explicit
- *   confirmation before fire and that error states surface clearly
- *   (e.g. Stripe declined → not silently swallowed).
- * - alert-fg coverage: the spec reserves red for overdue balance,
- *   expiring card, refund/failed payments, at_risk/churned stage,
- *   health < 40. Verify nothing else in the V2 paint accidentally
- *   uses alert-fg as decoration.
- * - Mobile sticky CustomerActionBar: when an action sheet opens
- *   (call, SMS, follow-up), confirm the ActionBar doesn't double-
- *   stack with the underlying sheet's own buttons.
- * - Timeline filter: SMS / calls / notes filter on the timeline tab.
- *   Switching filter should clear stale rows / not mix categories.
+ * The customer record. One layout (`CustomerRecordLayout`) in two frames (`CustomerRecordFrame`):
+ * the page /admin/customers?customerId= (`embedded`), and the popup that Messages, Calls and Schedule open.
+ * Charge, refund, prepay and credit here move real money: each asks first, and a refusal stays on the screen.
  */
 
 import useCustomerHistory from "../../hooks/useCustomerHistory";
@@ -54,40 +13,30 @@ import { Fragment, useState, useEffect, useRef, useId, useCallback, useMemo, Sus
 import { lazyPanel } from "../LazyPanel";
 import { useIntelligenceBarActions, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
 import "./customer360-workspace.css";
 import AddressAutocomplete, { sameAutocompleteAddress } from "../AddressAutocomplete";
 import {
-  ArrowUpRight,
   ChevronDown,
-  Bell,
-  CheckCircle2,
   ChevronLeft,
-  Copy,
   CreditCard,
   Droplets,
   FileText,
   Link2,
   Mail,
-  MessageSquare,
-  MoreHorizontal,
   MapPin,
   Phone,
   PenLine,
-  RotateCcw,
   ShieldCheck,
-  Sparkles,
-  Trash2,
-  XCircle,
 } from "lucide-react";
-import { CustomerActionBar, customerEstimateHref } from "./StickyActionBar";
-import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
-import { ActiveCodeRow, AddCodeForm, FoundCodeCard } from "./AccessCodePanels";
+import { customerEstimateHref } from "./StickyActionBar";
+import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
-import Customer360Sections, { CUSTOMER_360_SECTIONS, CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
+import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
-import Customer360Summary from "./Customer360Summary";
+import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
 import useUnreadConversations, { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
@@ -103,6 +52,7 @@ import { Textarea,
   CardBody,
   Badge,
   Button,
+  Checkbox,
   buttonStyles,
   UiSurface,
   useUiDensity,
@@ -121,6 +71,13 @@ import { Textarea,
   TH,
   TD,
   cn,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  useConfirmDialog,
+  SearchInput,
 } from "../ui";
 
 // Invoice status tone, shared by the Overview list and the Billing table.
@@ -132,7 +89,7 @@ import { Textarea,
 const OVERDUE_GRACE_MS = 7 * 86400000;
 export function invoiceStatusTone(inv, now = Date.now()) {
   const status = inv?.status;
-  if (status === "paid" || status === "prepaid") return "strong";
+  if (status === "paid" || status === "prepaid") return "accent";
   if (status === "overdue") return "alert";
   if (status === "sent" || status === "viewed") {
     const ref = inv.due_date || inv.created_at;
@@ -141,14 +98,11 @@ export function invoiceStatusTone(inv, now = Date.now()) {
   }
   return "neutral";
 }
-const INVOICE_STATUS_TEXT = {
-  alert: "text-alert-fg",
-  strong: "text-zinc-900",
-  neutral: "text-ink-secondary",
-};
+import ActionSlider from "./ActionSlider";
 import CallBridgeLink, { callViaBridge } from "./CallBridgeLink";
 import CustomerRequestsPanel from "./CustomerRequestsPanel";
 import CustomerMovingCardV2 from "./CustomerMovingCardV2";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "./CustomerGeocodeReviewPanel";
 import CustomerPropertiesPanelV2 from "./CustomerPropertiesPanelV2";
 import CancelPlanDialog from "./CancelPlanDialog";
@@ -165,6 +119,7 @@ const ZoneMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage")
 import Customer360OutlinesSection from "./Customer360OutlinesSection";
 const StationMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.StationMarkingStep })));
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
+import { cardBrandLabel } from "../../lib/cardBrand";
 import { describeAutopaySetupLinkResult } from "../schedule/cardLinkStatus";
 import {
   CONSENT_TEXT,
@@ -652,6 +607,7 @@ const STAGE_LABELS = {
   estimate_sent: "Est. Sent",
   estimate_viewed: "Est. Viewed",
   follow_up: "Follow Up",
+  negotiating: "Negotiating",
   won: "Won",
   active_customer: "Active",
   at_risk: "At Risk",
@@ -660,53 +616,6 @@ const STAGE_LABELS = {
   lost: "Lost",
   dormant: "Dormant",
 };
-
-// ─── Health Score Circle (monochrome) ────────────────────────────
-function HealthCircle({ score }) {
-  if (score == null) return null;
-  const stroke = score >= 70 ? "#10B981" : score >= 40 ? "#F59E0B" : "#C8312F";
-  const r = 18,
-    circ = 2 * Math.PI * r,
-    offset = circ - (score / 100) * circ;
-  return (
-    <svg width={44} height={44} viewBox="0 0 44 44" className="flex-shrink-0">
-      {" "}
-      <circle
-        cx={22}
-        cy={22}
-        r={r}
-        fill="none"
-        stroke="#E4E4E7"
-        strokeWidth={3}
-      />{" "}
-      <circle
-        cx={22}
-        cy={22}
-        r={r}
-        fill="none"
-        stroke={stroke}
-        strokeWidth={3}
-        strokeDasharray={circ}
-        strokeDashoffset={offset}
-        strokeLinecap="round"
-        transform="rotate(-90 22 22)"
-      />{" "}
-      <text
-        x={22}
-        y={26}
-        textAnchor="middle"
-        fill={stroke}
-        fontSize={12}
-        fontWeight={500}
-        className="u-nums"
-        fontFamily="ui-monospace, monospace"
-      >
-        {score}
-      </text>{" "}
-    </svg>
-  );
-}
-
 
 const TIER_STYLES = {
   Platinum: { backgroundColor: "#E5E7EB", color: "#1F2937" },
@@ -727,6 +636,7 @@ function TierBadgeV2({ tier }) {
 
 // ─── Stage badge — green for active customers, red for everything else ───
 function StageBadgeV2({ stage }) {
+  if (!stage) return null; // A technician's record carries no stage.
   const label = STAGE_LABELS[stage] || stage;
   const isActive = stage === "active_customer" || stage === "won";
   const style = isActive
@@ -742,7 +652,7 @@ function StageBadgeV2({ stage }) {
 // ─── Section title ───────────────────────────────────────────────
 function SectionTitle({ children, className }) {
   return (
-    <div className={cn("c360-section-heading ui-label text-ink-secondary mb-2", className)}>
+    <div className={cn("c360-section-heading text-16 font-semibold text-ink-primary mb-2", className)}>
       {children}
     </div>
   );
@@ -751,13 +661,13 @@ function SectionTitle({ children, className }) {
 // ─── Stat card (alert color only for overdue balances) ───────────
 function StatCardV2({ label, value, alert }) {
   return (
-    <div className="bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-3 text-center">
+    <div className="bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3 text-center">
       {" "}
-      <div className="ui-label text-ink-secondary mb-1">{label}</div>{" "}
+      <div className="text-14 text-ink-secondary mb-1">{label}</div>{" "}
       <div
         className={cn(
-          "u-nums text-16 font-medium tracking-tight",
-          alert ? "text-alert-fg" : "text-zinc-900",
+          "u-nums text-16 font-semibold",
+          alert ? "text-alert-fg" : "text-ink-primary",
         )}
       >
         {value}
@@ -808,20 +718,26 @@ const FLORIDA_COMPLIANCE_ITEMS = [
 function paymentMethodLabel(method) {
   if (!method) return "No payment method selected";
   const methodType = method.methodType || method.method_type;
-  if (methodType === "ach" || methodType === "us_bank_account") {
-    return `${method.bankName || method.bank_name || "Bank account"} ending ${method.lastFour || method.bank_last_four || "—"}`;
-  }
-  const brand = method.cardBrand || method.card_brand || "Card";
-  const lastFour = method.lastFour || method.last_four || "—";
-  return `${brand} ending ${lastFour}`;
+  const bank = methodType === "ach" || methodType === "us_bank_account";
+  const name = bank
+    ? method.bankName || method.bank_name || "Bank account"
+    : cardBrandLabel(method.cardBrand || method.card_brand);
+  const lastFour = method.lastFour || (bank ? method.bank_last_four : method.last_four);
+  return lastFour ? `${name} ending ${lastFour}` : name;
+}
+
+// A payment row keeps the last four digits of a card and of a bank account in one field.
+function paymentSourceLabel(payment) {
+  if (!payment.last_four) return payment.description;
+  return paymentMethodLabel({ ...payment, method_type: payment.payment_method_type, bank_last_four: payment.last_four });
 }
 
 function ContractMeta({ label, value }) {
   return (
-    <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
+    <div className="rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-2">
       {" "}
-      <div className="ui-label text-ink-tertiary mb-1">{label}</div>{" "}
-      <div className="text-ui-body text-zinc-900 break-words">
+      <div className="text-14 text-ink-secondary mb-1">{label}</div>{" "}
+      <div className="text-14 text-ink-primary break-words">
         {value || "—"}
       </div>{" "}
     </div>
@@ -829,12 +745,12 @@ function ContractMeta({ label, value }) {
 }
 
 function contractStatusTone(status) {
-  if (status === "signed") return "strong";
+  if (status === "signed") return "accent";
   if (status === "cancelled" || status === "voided") return "alert";
   return "neutral";
 }
 
-function contractStatusLabel(status) {
+function statusLabel(status) {
   return String(status || "draft")
     .replace(/_/g, " ")
     .replace(/\b\w/g, (char) => char.toUpperCase());
@@ -854,7 +770,7 @@ function contractEventLabel(eventType) {
     cancelled: "Cancelled",
     auto_renewal_notice_marked_sent: "Renewal notice",
   };
-  return labels[eventType] || contractStatusLabel(eventType || "event");
+  return labels[eventType] || statusLabel(eventType || "event");
 }
 
 function isContractExpired(contract) {
@@ -882,9 +798,48 @@ function contractDeliverySteps(contract) {
   return steps;
 }
 
+function isNonCustomerContractRow(contract) {
+  return Boolean(contract?.recipientType && contract.recipientType !== "customer");
+}
+
 function canDeliverDocumentContract(contract) {
-  return contract?.contractType === "document_template" &&
-    !["signed", "cancelled", "voided"].includes(contract.status);
+  return contract?.contractType === "document_template"
+    && !isNonCustomerContractRow(contract)
+    && !["signed", "cancelled", "voided"].includes(contract.status);
+}
+
+function canRegenerateContractLink(contract) {
+  return !isNonCustomerContractRow(contract)
+    && !["signed", "cancelled", "voided"].includes(contract.status);
+}
+
+const THIRD_PARTY_ROLE_LABELS_360 = {
+  property_manager: "Property manager",
+  landlord: "Landlord",
+  spouse: "Spouse",
+  authorized_agent: "Authorized agent",
+  other: "Other recipient",
+};
+
+function ThirdPartyContractRecipientNote({ contract }) {
+  if (contract?.recipientType === "legacy_unverified") {
+    const sentTo = contract.recipientEmail ? ` (${contract.recipientEmail})` : "";
+    return (
+      <div className="mt-1 flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
+        <Badge tone="alert">Unverified recipient</Badge>
+        <span className="break-words">Quarantined alternate email{sentTo} · Cancel and resend in Contracts</span>
+      </div>
+    );
+  }
+  if (contract?.recipientType !== "third_party") return null;
+  const roleLabel = THIRD_PARTY_ROLE_LABELS_360[String(contract.recipientRole || "").toLowerCase()] || "Authorized representative";
+  const summary = [contract.recipientName, roleLabel, contract.recipientEmail].filter(Boolean).join(" · ");
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
+      <Badge tone="neutral">Third party</Badge>
+      <span className="break-words">Sent to: {summary || "Third-party recipient"} · Manage delivery in Contracts</span>
+    </div>
+  );
 }
 
 function ContractSection({ title, description, defaultOpen = false, children }) {
@@ -895,6 +850,18 @@ function ContractSection({ title, description, defaultOpen = false, children }) 
     </summary>
     <div className="c360-contract-section-body">{children}</div>
   </details>;
+}
+
+// The answer to a contract button, in the card or form where it was tapped.
+function ContractAnswer({ action, err, url, onCopy }) {
+  return (
+    <div className="col-span-full flex flex-col items-start gap-2 text-14">
+      {url && <div className="break-all text-ink-primary">{url}</div>}
+      {url && <Button className="w-full sm:w-auto" onClick={onCopy}>Copy link</Button>}
+      {action && <div role="status" className="text-ink-primary">{action}</div>}
+      {err && <div role="alert" className="text-alert-fg">{err}</div>}
+    </div>
+  );
 }
 
 function ElectronicAuthorizationContractV2({
@@ -958,10 +925,12 @@ function ElectronicAuthorizationContractV2({
     renewalDate: "",
     cancellationDeadline: "",
   });
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [creatingContract, setCreatingContract] = useState(false);
-  const [contractAction, setContractAction] = useState("");
-  const [contractErr, setContractErr] = useState("");
-  const [signingUrl, setSigningUrl] = useState("");
+  // The answer to the last contract button: { card, action, err, url }. `card`
+  // says where it shows: a history contract's id, "document" for the document
+  // form, or nothing for the Auto Pay form.
+  const [answer, setAnswer] = useState({});
   // Standalone Auto Pay setup link (GATE_AUTOPAY_SETUP_LINK): copy the
   // tokenized /secure link or text it — outcome reported verbatim.
   const [setupLinkBusy, setSetupLinkBusy] = useState(false);
@@ -984,8 +953,6 @@ function ElectronicAuthorizationContractV2({
   useEffect(() => {
     setDocumentPropertyAddress("");
   }, [customer?.id]);
-  const [documentSigningUrl, setDocumentSigningUrl] = useState("");
-  const [documentAction, setDocumentAction] = useState("");
   const [documentErr, setDocumentErr] = useState("");
   const [creatingDocument, setCreatingDocument] = useState(false);
   const [auditContractId, setAuditContractId] = useState("");
@@ -1039,8 +1006,8 @@ function ElectronicAuthorizationContractV2({
 
   const requestAutopaySetupLink = async (delivery) => {
     if (setupLinkBusy) return;
-    if (delivery === "sms" && !window.confirm("Text this customer an Auto Pay setup link now?")) return;
-    if (delivery === "email" && !window.confirm("Email this customer an Auto Pay setup link now?")) return;
+    const how = { sms: "Text", email: "Email" }[delivery];
+    if (how && !(await confirm(`${how} this customer an Auto Pay setup link now?`, { title: `${how} Auto Pay link`, confirmLabel: `${how} the link` }))) return;
     setSetupLinkBusy(true);
     setSetupLinkResult(null);
     try {
@@ -1066,8 +1033,7 @@ function ElectronicAuthorizationContractV2({
   const createContract = async () => {
     if (!canCreateContract || creatingContract) return;
     setCreatingContract(true);
-    setContractErr("");
-    setContractAction("");
+    setAnswer({});
     try {
       const result = await adminFetch(
         `/admin/contracts/customer/${customer.id}/autopay-authorization`,
@@ -1081,33 +1047,31 @@ function ElectronicAuthorizationContractV2({
           }),
         },
       );
-      setSigningUrl(result.signingUrl || result.contract?.signingUrl || "");
-      setContractAction(
-        "Signing link created. The template remains off until you send this manually or wire an automation.",
-      );
+      setAnswer({
+        url: result.signingUrl || result.contract?.signingUrl || "",
+        action: "Signing link created. The template remains off until you send this manually or wire an automation.",
+      });
       await onRefresh?.();
     } catch (err) {
-      setContractErr(err.message || "Could not create contract link");
+      setAnswer({ err: err.message || "Could not create contract link" });
     } finally {
       setCreatingContract(false);
     }
   };
 
-  const regenerateLink = async (contract) => {
+  const regenerateLink = async (contract, card) => {
     if (!contract?.id || creatingContract) return;
     setCreatingContract(true);
-    setContractErr("");
-    setContractAction("");
+    setAnswer({ card });
     try {
       const result = await adminFetch(
         `/admin/contracts/${contract.id}/share-link`,
         { method: "POST" },
       );
-      setSigningUrl(result.signingUrl || result.contract?.signingUrl || "");
-      setContractAction("New signing link created.");
+      setAnswer({ card, url: result.signingUrl || result.contract?.signingUrl || "", action: "New signing link created." });
       await onRefresh?.();
     } catch (err) {
-      setContractErr(err.message || "Could not create signing link");
+      setAnswer({ card, err: err.message || "Could not create signing link" });
     } finally {
       setCreatingContract(false);
     }
@@ -1116,15 +1080,15 @@ function ElectronicAuthorizationContractV2({
   const cancelContract = async (contract) => {
     if (!contract?.id) return;
     const revokeAutopay = contract.status === "signed";
-    const ok = window.confirm(
+    const ok = await confirm(
       revokeAutopay
         ? "Cancel this signed authorization and revoke future automatic payment authorization for this customer?"
         : "Cancel this signing request? This will invalidate the link and keep any existing AutoPay authorization in place.",
+      { title: revokeAutopay ? "Cancel contract" : "Cancel signing request", confirmLabel: revokeAutopay ? "Cancel contract" : "Cancel request", cancelLabel: "Keep it" },
     );
     if (!ok) return;
     setCreatingContract(true);
-    setContractErr("");
-    setContractAction("");
+    setAnswer({ card: contract.id });
     try {
       const result = await adminFetch(
         `/admin/contracts/${contract.id}/cancel`,
@@ -1136,17 +1100,17 @@ function ElectronicAuthorizationContractV2({
           }),
         },
       );
-      setSigningUrl("");
-      setContractAction(
-        revokeAutopay
+      setAnswer({
+        card: contract.id,
+        action: revokeAutopay
           ? result.autopayRevoked
             ? "Contract cancelled and future autopay authorization revoked."
             : "Contract cancelled. Current AutoPay was not changed."
           : "Signing request cancelled.",
-      );
+      });
       await onRefresh?.();
     } catch (err) {
-      setContractErr(err.message || "Could not cancel contract");
+      setAnswer({ card: contract.id, err: err.message || "Could not cancel contract" });
     } finally {
       setCreatingContract(false);
     }
@@ -1155,37 +1119,36 @@ function ElectronicAuthorizationContractV2({
   const markRenewalNoticeSent = async (contract) => {
     if (!contract?.id) return;
     setCreatingContract(true);
-    setContractErr("");
-    setContractAction("");
+    setAnswer({ card: contract.id });
     try {
       await adminFetch(`/admin/contracts/${contract.id}/renewal-notice`, {
         method: "POST",
       });
-      setContractAction("Renewal notice marked as sent for this contract.");
+      setAnswer({ card: contract.id, action: "Renewal notice marked as sent for this contract." });
       await onRefresh?.();
     } catch (err) {
-      setContractErr(err.message || "Could not mark renewal notice");
+      setAnswer({ card: contract.id, err: err.message || "Could not mark renewal notice" });
     } finally {
       setCreatingContract(false);
     }
   };
 
-  const copySigningUrl = async () => {
-    if (!signingUrl) return;
+  // Never claim "copied" when the clipboard is missing or refuses.
+  const copyAnswerLink = async () => {
+    let action = "Link copied.";
     try {
-      await navigator.clipboard?.writeText(signingUrl);
-      setContractAction("Signing link copied.");
+      await navigator.clipboard.writeText(answer.url);
     } catch {
-      setContractAction("Signing link is ready.");
+      action = "Could not copy. Select the link above and copy it.";
     }
+    setAnswer((prev) => ({ ...prev, action }));
   };
 
   const deliverDocumentContract = async (contract, channel, action = "send") => {
     if (!contract?.id || !canDeliverDocumentContract(contract)) return;
     const actionKey = `${contract.id}:${channel}:${action}`;
     setContractDeliveryActionKey(actionKey);
-    setContractErr("");
-    setContractAction("");
+    setAnswer({ card: contract.id });
     try {
       const endpoint =
         action === "reminder"
@@ -1199,19 +1162,19 @@ function ElectronicAuthorizationContractV2({
         throw new Error(result?.error || "Delivery failed");
       }
       const label = channel === "email" ? "Email" : "SMS";
-      setSigningUrl(result.signingUrl || result.contract?.signingUrl || "");
-      setDocumentSigningUrl(result.signingUrl || result.contract?.signingUrl || "");
-      setContractAction(
-        action === "reminder"
+      setAnswer({
+        card: contract.id,
+        url: result.signingUrl || result.contract?.signingUrl || "",
+        action: action === "reminder"
           ? `${label} reminder sent with a fresh document link.`
           : `${label} sent with a fresh document link.`,
-      );
+      });
       await onRefresh?.();
       if (auditContractId === contract.id) {
         await loadContractAudit(contract);
       }
     } catch (err) {
-      setContractErr(err.message || "Could not deliver document request");
+      setAnswer({ card: contract.id, err: err.message || "Could not deliver document request" });
     } finally {
       setContractDeliveryActionKey("");
     }
@@ -1223,9 +1186,7 @@ function ElectronicAuthorizationContractV2({
   const createDocumentLink = async () => {
     if (!canCreateDocument || !selectedDocumentTemplate?.templateKey) return;
     setCreatingDocument(true);
-    setDocumentErr("");
-    setDocumentAction("");
-    setDocumentSigningUrl("");
+    setAnswer({ card: "document" });
     try {
       const result = await adminFetch(
         `/admin/document-templates/${encodeURIComponent(selectedDocumentTemplate.templateKey)}/contracts`,
@@ -1241,23 +1202,12 @@ function ElectronicAuthorizationContractV2({
           }),
         },
       );
-      setDocumentSigningUrl(result.signingUrl || result.contract?.signingUrl || "");
-      setDocumentAction("Document link created.");
+      setAnswer({ card: "document", url: result.signingUrl || result.contract?.signingUrl || "", action: "Document link created." });
       await onRefresh?.();
     } catch (err) {
-      setDocumentErr(err.message || "Could not create document link");
+      setAnswer({ card: "document", err: err.message || "Could not create document link" });
     } finally {
       setCreatingDocument(false);
-    }
-  };
-
-  const copyDocumentSigningUrl = async () => {
-    if (!documentSigningUrl) return;
-    try {
-      await navigator.clipboard?.writeText(documentSigningUrl);
-      setDocumentAction("Document link copied.");
-    } catch {
-      setDocumentAction("Document link is ready.");
     }
   };
 
@@ -1282,15 +1232,14 @@ function ElectronicAuthorizationContractV2({
   return (
     <div className="c360-contracts-content">
       <div className="c360-contracts-heading">
-        <h2 className="text-18 font-medium">Contracts &amp; authorizations</h2>
-        <p className="text-14 text-ink-secondary">Review existing records or prepare a document for signing.</p>
+        <h2 className="text-18 font-semibold">Contracts &amp; authorizations</h2>
       </div>
-      <ContractSection title={`Contract history (${contracts.length})`} description="Status, delivery, and actions for existing agreements." defaultOpen>
-      <div className="mt-5">
+      <ContractSection title={`Contract history (${contracts.length})`} defaultOpen>
+      <div className="mt-4">
         {" "}
 
         {contracts.length > 0 ? (
-          <div className="overflow-x-auto mb-5">
+          <div className="overflow-x-auto mb-4">
             {" "}
             <div className="c360-contract-records">
               {contracts.map((contract) => (
@@ -1298,12 +1247,13 @@ function ElectronicAuthorizationContractV2({
                     <div className="c360-contract-record-document">
                       {contract.contractType === "document_template"
                         ? contract.title || contract.documentTemplateKey || "Document"
-                        : paymentMethodLabel(contract)}
+                        : contract.lastFour ? `Auto Pay · ${paymentMethodLabel(contract)}` : "Auto Pay authorization"}
+                      <ThirdPartyContractRecipientNote contract={contract} />
                     </div>
                     <div className="c360-contract-record-status">
                       {" "}
                       <Badge tone={contractStatusTone(contract.status)}>
-                        {contractStatusLabel(contract.status)}
+                        {statusLabel(contract.status)}
                       </Badge>{" "}
                     </div>
                     <div className="c360-contract-record-created"><span className="c360-contract-field-label">Created</span>{fmtDate(contract.createdAt)}</div>
@@ -1315,12 +1265,7 @@ function ElectronicAuthorizationContractV2({
                         {contractDeliverySteps(contract).filter((step) => step.done).map((step) => (
                           <span
                             key={step.key}
-                            className={cn(
-                              "h-5 px-1.5 inline-flex items-center rounded-xs border-hairline text-ui-caption ui-label",
-                              step.done
-                                ? "bg-zinc-50 border-zinc-200 text-zinc-900"
-                                : "bg-zinc-50 border-zinc-200 text-ink-secondary",
-                            )}
+                            className="px-2 py-1 inline-flex items-center rounded-md border-hairline text-14 bg-surface-sunken border-zinc-200 text-ink-primary"
                             title={step.at ? fmtDate(step.at) : ""}
                           >
                             {step.label}{step.at ? ` · ${fmtDate(step.at)}` : " · Date not recorded"}
@@ -1329,116 +1274,95 @@ function ElectronicAuthorizationContractV2({
                       </div>
                     </div>
                     <div className="c360-contract-record-actions">
-                      {" "}
-                      <div className="flex flex-wrap gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => loadContractAudit(contract)}
-                          disabled={auditLoading && auditContractId === contract.id}
-                        >
-                          {" "}
-                          <FileText size={13} className="mr-1" />
-                          Audit
-                        </Button>
-                        {canDeliverDocumentContract(contract) && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => deliverDocumentContract(contract, "email")}
-                              disabled={!!contractDeliveryActionKey}
-                            >
-                              {" "}
-                              <Mail size={13} className="mr-1" />
-                              Email
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => deliverDocumentContract(contract, "sms")}
-                              disabled={!!contractDeliveryActionKey}
-                            >
-                              {" "}
-                              <MessageSquare size={13} className="mr-1" />
-                              SMS
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => deliverDocumentContract(contract, "email", "reminder")}
-                              disabled={!!contractDeliveryActionKey}
-                            >
-                              {" "}
-                              <Bell size={13} className="mr-1" />
-                              Remind
-                            </Button>
-                          </>
-                        )}
-                        {!["signed", "cancelled", "voided"].includes(
-                          contract.status,
-                        ) && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => regenerateLink(contract)}
-                            disabled={creatingContract}
-                          >
-                            {" "}
-                            <RotateCcw size={13} className="mr-1" />
-                            Link
-                          </Button>
-                        )}
-                        {contract.autoRenewalNoticeRequired &&
-                          !contract.autoRenewalNoticeSentAt && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => markRenewalNoticeSent(contract)}
-                              disabled={creatingContract}
-                            >
-                              {" "}
-                              <CheckCircle2 size={13} className="mr-1" />
-                              Notice
-                            </Button>
-                          )}
-                        {contract.status !== "cancelled" && (
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() => cancelContract(contract)}
-                            disabled={creatingContract}
-                          >
-                            {" "}
-                            <XCircle size={13} className="mr-1" />
-                            Cancel
-                          </Button>
-                        )}
-                      </div>{" "}
+                      <ActionSlider
+                        label="Contract actions"
+                        actions={[
+                          {
+                            key: "audit",
+                            label: "Audit",
+                            onClick: () => loadContractAudit(contract),
+                            disabled: auditLoading && auditContractId === contract.id,
+                          },
+                          ...(canDeliverDocumentContract(contract)
+                            ? [
+                                {
+                                  key: "email",
+                                  label: "Email",
+                                  onClick: () => deliverDocumentContract(contract, "email"),
+                                  disabled: !!contractDeliveryActionKey,
+                                },
+                                {
+                                  key: "sms",
+                                  label: "SMS",
+                                  onClick: () => deliverDocumentContract(contract, "sms"),
+                                  disabled: !!contractDeliveryActionKey,
+                                },
+                                {
+                                  key: "remind",
+                                  label: "Remind",
+                                  onClick: () => deliverDocumentContract(contract, "email", "reminder"),
+                                  disabled: !!contractDeliveryActionKey,
+                                },
+                              ]
+                            : []),
+                          ...(canRegenerateContractLink(contract)
+                            ? [
+                                {
+                                  key: "link",
+                                  label: "Link",
+                                  onClick: () => regenerateLink(contract, contract.id),
+                                  disabled: creatingContract,
+                                },
+                              ]
+                            : []),
+                          ...(contract.autoRenewalNoticeRequired &&
+                          !contract.autoRenewalNoticeSentAt
+                            ? [
+                                {
+                                  key: "notice",
+                                  label: "Notice",
+                                  onClick: () => markRenewalNoticeSent(contract),
+                                  disabled: creatingContract,
+                                },
+                              ]
+                            : []),
+                          ...(!["cancelled", "voided"].includes(contract.status)
+                            ? [
+                                {
+                                  key: "cancel",
+                                  label: contract.status === "signed" ? "Cancel contract" : "Cancel request",
+                                  quiet: true,
+                                  onClick: () => cancelContract(contract),
+                                  disabled: creatingContract,
+                                },
+                              ]
+                            : []),
+                        ]}
+                      />
                     </div>
+                    {answer.card === contract.id && <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
                 </article>
               ))}
             </div>{" "}
           </div>
         ) : (
-          <div className="mb-5 text-ui-body text-ink-secondary">
+          <div className="mb-4 text-14 text-ink-secondary">
             No contract records created yet.
           </div>
         )}
         {auditContractId && (
-          <div className="mb-5 rounded-sm border-hairline border-zinc-200 bg-white p-4">
+          <div className="mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card p-4">
             <div className="flex items-start justify-between gap-3 mb-3">
               <div>
                 <SectionTitle>
                   Delivery Audit
                 </SectionTitle>
-                <div className="text-ui-label text-ink-secondary">
+                <div className="text-14 text-ink-secondary">
                   {auditContract?.title || "Contract"} · {auditLoading ? "Loading events" : `${auditEvents.length} event${auditEvents.length === 1 ? "" : "s"}`}
                 </div>
               </div>
               <Button
-                size="sm"
-                variant="secondary"
+                variant="ghost"
                 onClick={() => {
                   setAuditContractId("");
                   setAuditContract(null);
@@ -1450,50 +1374,50 @@ function ElectronicAuthorizationContractV2({
               </Button>
             </div>
             {auditErr && (
-              <div className="mb-3 rounded-sm border-hairline border-red-200 bg-red-50 px-3 py-2 text-ui-label text-red-900">
+              <div className="mb-3 rounded-md border-hairline border-zinc-200 bg-alert-bg px-3 py-2 text-14 text-alert-fg">
                 {auditErr}
               </div>
             )}
-            <div className="mb-3 flex flex-wrap gap-1.5">
+            <div className="mb-3 flex flex-wrap gap-2">
               {contractDeliverySteps(auditContract || contracts.find((contract) => contract.id === auditContractId)).map((step) => (
                 <span
                   key={step.key}
                   className={cn(
-                    "h-6 px-2 inline-flex items-center rounded-xs border-hairline text-ui-caption ui-label",
+                    "px-2 py-1 inline-flex items-center rounded-md border-hairline text-14",
                     step.done
-                      ? "bg-zinc-900 border-zinc-900 text-white"
-                      : "bg-zinc-50 border-zinc-200 text-ink-secondary",
+                      ? "bg-surface-card border-zinc-200 font-medium text-ink-primary"
+                      : "bg-surface-sunken border-zinc-200 text-ink-secondary",
                   )}
                 >
                   {step.label}
-                  {step.at ? <span className="u-nums ml-1 opacity-80">{fmtDate(step.at)}</span> : null}
+                  {step.at ? <span className="u-nums ml-1 text-ink-secondary">{fmtDate(step.at)}</span> : null}
                 </span>
               ))}
             </div>
-            <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
+            <div className="divide-y divide-zinc-200 rounded-md border-hairline border-zinc-200">
               {auditEvents.map((event) => (
                 <div key={event.id} className="c360-contract-grid grid gap-2 px-3 py-2 md:grid-cols-[180px_1fr_160px]">
-                  <div className="text-ui-label font-medium text-zinc-900">
+                  <div className="text-14 font-medium text-ink-primary">
                     {contractEventLabel(event.eventType)}
                   </div>
-                  <div className="min-w-0 text-ui-label text-ink-secondary">
+                  <div className="min-w-0 text-14 text-ink-secondary">
                     {event.actorType || "system"}
                     {event.ip ? ` · ${event.ip}` : ""}
                     {event.metadata?.templateKey ? ` · ${event.metadata.templateKey}` : ""}
                     {event.metadata?.reason ? ` · ${event.metadata.reason}` : ""}
                   </div>
-                  <div className="u-nums text-ui-caption text-ink-secondary md:text-right">
+                  <div className="u-nums text-14 text-ink-secondary md:text-right">
                     {fmtDate(event.createdAt)}
                   </div>
                 </div>
               ))}
               {!auditLoading && auditEvents.length === 0 && (
-                <div className="px-3 py-4 text-ui-label text-ink-secondary">
+                <div className="px-3 py-4 text-14 text-ink-secondary">
                   No audit events recorded for this contract.
                 </div>
               )}
               {auditLoading && (
-                <div className="px-3 py-4 text-ui-label text-ink-secondary">
+                <div className="px-3 py-4 text-14 text-ink-secondary">
                   Loading audit events...
                 </div>
               )}
@@ -1502,70 +1426,58 @@ function ElectronicAuthorizationContractV2({
         )}
       </div>
       </ContractSection>
-      <ContractSection title={"Auto Pay authorization"} description="Payment authorization and signing links.">
-      <div className="c360-contract-form mb-5 rounded-sm border-hairline border-zinc-200 bg-white">
+      <ContractSection title={"Auto Pay authorization"}>
+      <div className="c360-contract-form mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card">
         {" "}
         <div className="c360-contract-form-header flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline border-zinc-200">
           {" "}
           <div className="c360-contract-form-duplicate-title">
             {" "}
-            <div className="text-16 font-medium text-zinc-900">
+            <div className="text-16 font-semibold text-ink-primary">
               AutoPay Authorization
             </div>{" "}
-            <div className="text-ui-label text-ink-secondary mt-1">
-              Create, share, sign, and audit saved-payment authorization
-              contracts.
             </div>{" "}
-          </div>{" "}
-          <div className="c360-contract-form-actions flex flex-wrap items-center justify-end gap-2">
-            {" "}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => requestAutopaySetupLink("inline")}
-              disabled={setupLinkBusy}
-              title="Copy a 30-day Auto Pay setup link (card or bank account) for this customer"
-            >
-              Copy Auto Pay link
-            </Button>{" "}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => requestAutopaySetupLink("sms")}
-              disabled={setupLinkBusy}
-              title="Text this customer an Auto Pay setup link"
-            >
-              Text Auto Pay link
-            </Button>{" "}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => requestAutopaySetupLink("email")}
-              disabled={setupLinkBusy}
-              title="Email this customer an Auto Pay setup link"
-            >
-              Email Auto Pay link
-            </Button>{" "}
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={
-                activeContract
+          <div className="c360-contract-form-actions min-w-0">
+            <ActionSlider
+              label="Auto Pay actions"
+              actions={[
+                {
+                  key: "copy",
+                  label: "Copy Auto Pay link",
+                  onClick: () => requestAutopaySetupLink("inline"),
+                  disabled: setupLinkBusy,
+                  title: "Copy a 30-day Auto Pay setup link (card or bank account) for this customer",
+                },
+                {
+                  key: "sms",
+                  label: "Text Auto Pay link",
+                  onClick: () => requestAutopaySetupLink("sms"),
+                  disabled: setupLinkBusy,
+                  title: "Text this customer an Auto Pay setup link",
+                },
+                {
+                  key: "email",
+                  label: "Email Auto Pay link",
+                  onClick: () => requestAutopaySetupLink("email"),
+                  disabled: setupLinkBusy,
+                  title: "Email this customer an Auto Pay setup link",
+                },
+                {
+                  key: "link",
+                  label: activeContract ? "New Link" : "Create Link",
+                  onClick: activeContract
                   ? () => regenerateLink(activeContract)
-                  : createContract
-              }
-              disabled={creatingContract || !canCreateContract}
-            >
-              {" "}
-              <Link2 size={13} className="mr-1" />
-              {activeContract ? "New Link" : "Create Link"}
-            </Button>{" "}
+                    : createContract,
+                  disabled: creatingContract || !canCreateContract,
+                },
+              ]}
+            />
           </div>{" "}
         </div>{" "}
         {setupLinkResult ? (
           <div
             className={cn(
-              "px-4 py-2 text-ui-label border-b border-hairline border-zinc-200",
+              "px-4 py-2 text-14 border-b border-hairline border-zinc-200",
               describeAutopaySetupLinkResult(setupLinkResult).tone === "bad"
                 ? "text-alert-fg"
                 : "text-ink-secondary",
@@ -1573,7 +1485,7 @@ function ElectronicAuthorizationContractV2({
           >
             {describeAutopaySetupLinkResult(setupLinkResult).text}
             {setupLinkResult.secureUrl ? (
-              <span className="ml-2 break-all u-nums text-zinc-900">{setupLinkResult.secureUrl}</span>
+              <span className="ml-2 break-all u-nums text-ink-primary">{setupLinkResult.secureUrl}</span>
             ) : null}
           </div>
         ) : null}
@@ -1585,7 +1497,7 @@ function ElectronicAuthorizationContractV2({
             label="Status"
             value={
               latestContract
-                ? contractStatusLabel(latestContract.status)
+                ? statusLabel(latestContract.status)
                 : "No contract created"
             }
           />{" "}
@@ -1600,15 +1512,16 @@ function ElectronicAuthorizationContractV2({
             {" "}
             <label className="block">
               {" "}
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Payment method
               </div>{" "}
               <Select
                 value={selectedPaymentMethodId}
+                disabled={!!activeContract}
                 onChange={(e) =>
                   updateContractForm("paymentMethodId", e.target.value)
                 }
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               >
                 {cards.length === 0 && (
                   <option value="">No saved payment method</option>
@@ -1622,96 +1535,78 @@ function ElectronicAuthorizationContractV2({
             </label>{" "}
             <label className="block">
               {" "}
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Service name
               </div>{" "}
               <Input
                 value={contractForm.serviceName}
+                disabled={!!activeContract}
                 onChange={(e) =>
                   updateContractForm("serviceName", e.target.value)
                 }
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />{" "}
             </label>{" "}
             <label className="block">
               {" "}
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Renewal date
               </div>{" "}
               <Input
                 type="date"
                 value={contractForm.renewalDate}
+                disabled={!!activeContract}
                 onChange={(e) =>
                   updateContractForm("renewalDate", e.target.value)
                 }
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />{" "}
             </label>{" "}
             <label className="block">
               {" "}
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Cancellation deadline
               </div>{" "}
               <Input
                 type="date"
                 value={contractForm.cancellationDeadline}
+                disabled={!!activeContract}
                 onChange={(e) =>
                   updateContractForm("cancellationDeadline", e.target.value)
                 }
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />{" "}
             </label>{" "}
           </div>{" "}
-          <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3">
+          <div className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3">
             {" "}
-            <div className="ui-label text-ink-secondary mb-2">Signing Link</div>
-            {signingUrl ? (
-              <div className="space-y-2">
-                {" "}
-                <div className="break-all text-ui-label text-zinc-900 leading-5">
-                  {signingUrl}
-                </div>{" "}
-                <Button size="sm" variant="secondary" onClick={copySigningUrl}>
-                  {" "}
-                  <Copy size={13} className="mr-1" />
-                  Copy
-                </Button>{" "}
-              </div>
-            ) : (
-              <div className="text-ui-label text-ink-secondary leading-5">
-                Create a link to send manually. SMS templates are seeded but
-                inactive, so this will not send automatically.
+            <div className="text-14 text-ink-secondary mb-2">Signing Link</div>
+            {answer.card ? null : <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
+            {activeContract && (
+              <div className="mt-2 text-14 text-ink-secondary">
+                An unsigned request is open. Cancel it in Contract history to change these details.
               </div>
             )}
             {!canCreateContract && (
-              <div className="mt-2 text-ui-caption text-alert-fg">
+              <div className="mt-2 text-14 text-alert-fg">
                 Add a saved payment method before creating an authorization
                 contract.
               </div>
-            )}
-            {contractAction && (
-              <div className="mt-2 text-ui-caption text-zinc-900">{contractAction}</div>
-            )}
-            {contractErr && (
-              <div className="mt-2 text-ui-caption text-alert-fg">{contractErr}</div>
             )}
           </div>{" "}
         </div>{" "}
       </div>{" "}
       </ContractSection>
-      <ContractSection title={"Create a document"} description="Service agreements, notices, and reusable templates.">
-      <div className="c360-contract-form mb-5 rounded-sm border-hairline border-zinc-200 bg-white">
+      <ContractSection title={"Create a document"}>
+      <div className="c360-contract-form mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card">
         <div className="c360-contract-form-header flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline border-zinc-200">
           <div className="c360-contract-form-duplicate-title">
-            <div className="text-16 font-medium text-zinc-900">
+            <div className="text-16 font-semibold text-ink-primary">
               Reusable documents
             </div>
-            <div className="text-ui-label text-ink-secondary mt-1">
-              Send service agreements, notices, prep forms, and WDO acknowledgements through the e-sign workflow.
             </div>
-          </div>
-          <Button className="c360-contract-form-actions"
-            size="sm"
+          <Button
+            className="c360-contract-form-actions w-full sm:w-auto"
             onClick={createDocumentLink}
             disabled={!canCreateDocument || documentTemplatesLoading}
           >
@@ -1722,13 +1617,13 @@ function ElectronicAuthorizationContractV2({
         <div className="c360-contract-grid grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-3 p-4">
           <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Template
               </div>
               <Select
                 value={selectedDocumentTemplateKey}
                 onChange={(e) => setSelectedDocumentTemplateKey(e.target.value)}
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
                 disabled={documentTemplatesLoading}
               >
                 {documentTemplates.length === 0 && (
@@ -1742,28 +1637,28 @@ function ElectronicAuthorizationContractV2({
               </Select>
             </label>
             <label className="block">
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Service name
               </div>
               <Input
                 value={documentValues.serviceName}
                 onChange={(e) => updateDocumentValue("serviceName", e.target.value)}
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />
             </label>
             <label className="block">
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Agreement start
               </div>
               <Input
                 type="date"
                 value={documentValues.agreementStartDate}
                 onChange={(e) => updateDocumentValue("agreementStartDate", e.target.value)}
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />
             </label>
             <label className="block">
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Service / inspection date
               </div>
               <Input
@@ -1773,79 +1668,66 @@ function ElectronicAuthorizationContractV2({
                   updateDocumentValue("serviceDate", e.target.value);
                   updateDocumentValue("inspectionDate", e.target.value);
                 }}
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />
             </label>
             <label className="block sm:col-span-2">
-              <div className="ui-label text-ink-secondary mb-1">
+              <div className="text-14 text-ink-secondary mb-1">
                 Property address (optional)
               </div>
               <Input
                 value={documentPropertyAddress}
                 onChange={(e) => setDocumentPropertyAddress(e.target.value)}
                 placeholder="Overrides the customer's primary address on the document"
-                className="w-full h-9 rounded-sm border-hairline border-zinc-300 bg-white px-3 text-ui-body text-zinc-900"
+                className="w-full"
               />
             </label>
-            <label className="sm:col-span-2 inline-flex min-h-8 items-center gap-2 text-ui-label font-medium text-zinc-900">
+            <label className="sm:col-span-2 inline-flex min-h-11 items-center gap-2 text-14 font-medium text-ink-primary">
               <input
                 type="checkbox"
                 checked={documentAllowUnresolved}
                 onChange={(e) => setDocumentAllowUnresolved(e.target.checked)}
-                className="h-4 w-4 rounded-xs border-zinc-300 text-zinc-900 u-focus-ring"
+                className="h-4 w-4 u-focus-ring"
               />
               Allow unresolved merge fields
             </label>
           </div>
-          <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3">
-            <div className="ui-label text-ink-secondary mb-2">Document link</div>
-            <div className="text-ui-label text-ink-secondary leading-5">
+          <div className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3">
+            <div className="text-14 text-ink-secondary mb-2">Document link</div>
+            <div className="text-14 text-ink-secondary leading-5">
               {selectedDocumentTemplate
                 ? `${selectedDocumentTemplate.name} will be rendered with this customer's name, address, and the values entered here.`
                 : "Select an active template to create a document link."}
             </div>
-            {documentSigningUrl && (
-              <div className="mt-3 space-y-2">
-                <div className="break-all text-ui-label text-zinc-900 leading-5">
-                  {documentSigningUrl}
-                </div>
-                <Button size="sm" variant="secondary" onClick={copyDocumentSigningUrl}>
-                  <Copy size={13} className="mr-1" />
-                  Copy
-                </Button>
-              </div>
-            )}
-            {documentAction && (
-              <div className="mt-2 text-ui-caption text-zinc-900">{documentAction}</div>
-            )}
+            {answer.card === "document" && <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
             {documentErr && (
-              <div className="mt-2 text-ui-caption text-alert-fg">{documentErr}</div>
+              <div className="mt-2 text-14 text-alert-fg">{documentErr}</div>
             )}
           </div>
         </div>
       </div>
       </ContractSection>
-      <ContractSection title={"Authorization preview & signature"} description="Full terms, selected clauses, and signing evidence.">
-      <div className="c360-contract-grid grid grid-cols-1 md:grid-cols-[1.2fr_0.8fr] gap-5">
+      <ContractSection title={"Authorization preview & signature"}>
+      <div className="c360-contract-grid grid grid-cols-1 md:grid-cols-[1.2fr_0.8fr] gap-4">
         {" "}
         <Card>
           {" "}
           <CardBody className="p-0">
             {" "}
-            <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4 border-b border-hairline border-zinc-200">
+            <div className="flex flex-wrap items-start justify-between gap-3 p-4 border-b border-hairline border-zinc-200">
               {" "}
               <div className="flex items-start gap-3">
                 {" "}
-                <div className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-sm border-hairline border-zinc-200 bg-zinc-50 text-zinc-900">
+                <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border-hairline border-zinc-200 bg-surface-sunken text-ink-primary">
                   {" "}
                   <FileText size={18} strokeWidth={1.75} />{" "}
                 </div>{" "}
                 <div>
                   {" "}
-                  <div className="text-18 font-medium tracking-tight text-zinc-900">
+                  <div className="text-18 font-semibold text-ink-primary">
                     Electronic Payment Authorization
                   </div>{" "}
-                  <div className="text-ui-label text-ink-secondary mt-1">
+                  <div className="text-14 text-ink-secondary mt-1">
                     Waves Pest Control, LLC
                   </div>{" "}
                 </div>{" "}
@@ -1855,37 +1737,37 @@ function ElectronicAuthorizationContractV2({
                   latestContract
                     ? contractStatusTone(latestContract.status)
                     : hasSignedAuthorization
-                      ? "strong"
+                      ? "accent"
                       : "neutral"
                 }
               >
                 {latestContract
-                  ? contractStatusLabel(latestContract.status)
+                  ? statusLabel(latestContract.status)
                   : hasSignedAuthorization
                     ? "Signed"
                     : "Template"}
               </Badge>{" "}
             </div>{" "}
-            <div className="px-5 py-5">
+            <div className="p-4">
               {" "}
               <SectionTitle>Selected Clauses</SectionTitle>{" "}
-              <div className="mb-5 rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-4">
+              <div className="mb-4 rounded-md border-hairline border-zinc-200 bg-surface-sunken p-4">
                 {" "}
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   {" "}
                   <div>
                     {" "}
-                    <div className="text-ui-body font-medium text-zinc-900">
+                    <div className="text-14 font-medium text-ink-primary">
                       AutoPay Authorization - Initials required
                     </div>{" "}
-                    <div className="text-ui-label leading-5 text-ink-secondary mt-2">
+                    <div className="text-14 leading-5 text-ink-secondary mt-2">
                       {displayedText}
                     </div>{" "}
                   </div>{" "}
                   <Badge tone="neutral">Clause</Badge>{" "}
                 </div>{" "}
               </div>{" "}
-              <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
+              <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                 {" "}
                 <ContractMeta label="Customer" value={signerName} />{" "}
                 <ContractMeta
@@ -1899,16 +1781,16 @@ function ElectronicAuthorizationContractV2({
                 <ContractMeta label="Signed" value={signedAt} />{" "}
               </div>{" "}
               <SectionTitle>Contract Preview</SectionTitle>{" "}
-              <div className="rounded-sm border-hairline border-zinc-200 bg-white p-5">
+              <div className="rounded-md border-hairline border-zinc-200 bg-surface-card p-4">
                 {" "}
                 <div className="flex items-start justify-between gap-4 pb-4 border-b border-hairline border-zinc-200">
                   {" "}
                   <div>
                     {" "}
-                    <div className="text-15 font-medium text-zinc-900">
+                    <div className="text-14 font-medium text-ink-primary">
                       Waves Pest Control
                     </div>{" "}
-                    <div className="text-ui-label text-ink-secondary mt-1">
+                    <div className="text-14 text-ink-secondary mt-1">
                       Signature requested on {requestedLabel}
                     </div>{" "}
                   </div>{" "}
@@ -1917,12 +1799,12 @@ function ElectronicAuthorizationContractV2({
                       latestContract
                         ? contractStatusTone(latestContract.status)
                         : hasSignedAuthorization
-                          ? "strong"
+                          ? "accent"
                           : "neutral"
                     }
                   >
                     {latestContract
-                      ? contractStatusLabel(latestContract.status)
+                      ? statusLabel(latestContract.status)
                       : hasSignedAuthorization
                         ? "Signed"
                         : "Draft"}
@@ -1930,17 +1812,17 @@ function ElectronicAuthorizationContractV2({
                 </div>{" "}
                 <div className="py-4 border-b border-hairline border-zinc-200">
                   {" "}
-                  <div className="text-18 font-medium text-zinc-900 mb-3">
+                  <div className="text-18 font-semibold text-ink-primary mb-3">
                     AutoPay Authorization
                   </div>{" "}
-                  <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3 text-ui-label">
+                  <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3 text-14">
                     {" "}
                     <div>
                       {" "}
-                      <div className="ui-label text-ink-secondary mb-1">
+                      <div className="text-14 text-ink-secondary mb-1">
                         Business
                       </div>{" "}
-                      <div className="text-zinc-900">Waves Pest Control</div>{" "}
+                      <div className="text-ink-primary">Waves Pest Control</div>{" "}
                       <div className="text-ink-secondary mt-1">
                         contact@wavespestcontrol.com
                       </div>{" "}
@@ -1950,10 +1832,10 @@ function ElectronicAuthorizationContractV2({
                     </div>{" "}
                     <div>
                       {" "}
-                      <div className="ui-label text-ink-secondary mb-1">
+                      <div className="text-14 text-ink-secondary mb-1">
                         Recipient
                       </div>{" "}
-                      <div className="text-zinc-900">{signerName}</div>{" "}
+                      <div className="text-ink-primary">{signerName}</div>{" "}
                       <div className="text-ink-secondary mt-1">
                         {customer.email || "No email on file"}
                       </div>{" "}
@@ -1962,36 +1844,36 @@ function ElectronicAuthorizationContractV2({
                       </div>{" "}
                     </div>{" "}
                   </div>{" "}
-                  <div className="mt-4 text-ui-label leading-5 text-zinc-900">
+                  <div className="mt-4 text-14 leading-5 text-ink-primary">
                     This contract is between Waves Pest Control (the Business)
                     and {signerName} (the Client) dated {contractDate}.
                   </div>{" "}
                 </div>{" "}
                 <div className="py-4 border-b border-hairline border-zinc-200">
                   {" "}
-                  <div className="ui-label text-ink-secondary mb-2">
+                  <div className="text-14 text-ink-secondary mb-2">
                     Terms
                   </div>{" "}
-                  <div className="text-ui-body font-medium text-zinc-900 mb-2">
+                  <div className="text-14 font-medium text-ink-primary mb-2">
                     AutoPay Authorization
                   </div>{" "}
-                  <p className="text-ui-body leading-6 text-zinc-900 m-0 whitespace-pre-line">
+                  <p className="text-14 leading-6 text-ink-primary m-0 whitespace-pre-line">
                     {displayedContractText}
                   </p>{" "}
-                  <div className="mt-4 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
+                  <div className="mt-4 rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-2">
                     {" "}
-                    <div className="ui-label text-ink-secondary mb-1">
+                    <div className="text-14 text-ink-secondary mb-1">
                       Recipient Initial
                     </div>{" "}
-                    <div className="h-7 rounded-sm border-hairline border-zinc-300 bg-white" />{" "}
+                    <div className="h-7 rounded-md border-hairline border-zinc-200 bg-surface-card" />{" "}
                   </div>{" "}
                 </div>{" "}
                 <div className="pt-4">
                   {" "}
-                  <div className="ui-label text-ink-secondary mb-2">
+                  <div className="text-14 text-ink-secondary mb-2">
                     Signatures
                   </div>{" "}
-                  <div className="text-ui-label text-ink-secondary leading-5 mb-4">
+                  <div className="text-14 text-ink-secondary leading-5 mb-4">
                     Electronic signatures count as original for all purposes. By
                     typing their names as signatures below, both parties agree
                     to the terms and provisions of this agreement.
@@ -2020,40 +1902,40 @@ function ElectronicAuthorizationContractV2({
                   </div>{" "}
                 </div>{" "}
               </div>{" "}
-              <div className="mt-4 rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-ui-label text-ink-secondary leading-5">
+              <div className="mt-4 rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3 text-14 text-ink-secondary leading-5">
                 This authorization covers saved-payment use only. Service scope,
                 visit frequency, renewal terms, and cancellation policy remain
                 controlled by the customer&apos;s service agreement and account
                 record.
               </div>{" "}
-              <div className="mt-5">
+              <div className="mt-4">
                 {" "}
                 <SectionTitle>Florida Compliance Reference</SectionTitle>{" "}
                 <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {FLORIDA_COMPLIANCE_ITEMS.map((item) => (
                     <div
                       key={item.title}
-                      className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3"
+                      className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3"
                     >
                       {" "}
-                      <div className="text-ui-label font-medium text-zinc-900">
+                      <div className="text-14 font-medium text-ink-primary">
                         {item.title}
                       </div>{" "}
-                      <div className="text-ui-label text-ink-secondary leading-5 mt-1">
+                      <div className="text-14 text-ink-secondary leading-5 mt-1">
                         {item.body}
                       </div>{" "}
                       <a
                         href={item.href}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex mt-2 text-ui-caption ui-label text-zinc-900 hover:underline"
+                        className="inline-flex mt-2 text-14 text-ink-primary hover:underline"
                       >
                         {item.citation}
                       </a>{" "}
                     </div>
                   ))}
                 </div>{" "}
-                <div className="mt-2 text-ui-caption text-ink-tertiary leading-5">
+                <div className="mt-2 text-14 text-ink-secondary leading-5">
                   Internal compliance reference only. Final customer-facing
                   contract language should be reviewed by counsel before use.
                 </div>{" "}
@@ -2068,114 +1950,114 @@ function ElectronicAuthorizationContractV2({
             <div className="flex items-center gap-2 mb-3">
               {" "}
               <PenLine size={16} strokeWidth={1.75} />{" "}
-              <div className="text-14 font-medium text-zinc-900">
+              <div className="text-16 font-semibold text-ink-primary">
                 Signature record
               </div>{" "}
             </div>
             {latestContract?.signedAt ? (
-              <div className="space-y-2 text-ui-label">
+              <div className="space-y-2 text-14">
                 {" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Signer</span>{" "}
-                  <span className="text-zinc-900 text-right">
+                  <span className="text-ink-primary text-right">
                     {latestContract.signedName || signerName}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Source</span>{" "}
-                  <span className="text-zinc-900 text-right">
+                  <span className="text-ink-primary text-right">
                     Contract signing
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Accepted</span>{" "}
-                  <span className="u-nums text-zinc-900 text-right">
+                  <span className="u-nums text-ink-primary text-right">
                     {signedAt}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Initials</span>{" "}
-                  <span className="u-nums text-zinc-900 text-right">
+                  <span className="u-nums text-ink-primary text-right">
                     {latestContract.recipientInitials || "—"}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">IP</span>{" "}
-                  <span className="u-nums text-zinc-900 text-right">
+                  <span className="u-nums text-ink-primary text-right">
                     {latestContract.signerIp || "—"}
                   </span>{" "}
                 </div>{" "}
                 <div>
                   {" "}
                   <div className="text-ink-secondary mb-1">User agent</div>{" "}
-                  <div className="text-zinc-900 break-words leading-5">
+                  <div className="text-ink-primary break-words leading-5">
                     {latestContract.signerUserAgent || "—"}
                   </div>{" "}
                 </div>{" "}
               </div>
             ) : latest ? (
-              <div className="space-y-2 text-ui-label">
+              <div className="space-y-2 text-14">
                 {" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Signer</span>{" "}
-                  <span className="text-zinc-900 text-right">
+                  <span className="text-ink-primary text-right">
                     {signerName}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Source</span>{" "}
-                  <span className="text-zinc-900 text-right">
+                  <span className="text-ink-primary text-right">
                     {sourceLabel(latest.source)}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">Accepted</span>{" "}
-                  <span className="u-nums text-zinc-900 text-right">
+                  <span className="u-nums text-ink-primary text-right">
                     {signedAt}
                   </span>{" "}
                 </div>{" "}
                 <div className="flex justify-between gap-3 border-b border-hairline border-zinc-200 pb-2">
                   {" "}
                   <span className="text-ink-secondary">IP</span>{" "}
-                  <span className="u-nums text-zinc-900 text-right">
+                  <span className="u-nums text-ink-primary text-right">
                     {latest.ip || "—"}
                   </span>{" "}
                 </div>{" "}
                 <div>
                   {" "}
                   <div className="text-ink-secondary mb-1">User agent</div>{" "}
-                  <div className="text-zinc-900 break-words leading-5">
+                  <div className="text-ink-primary break-words leading-5">
                     {latest.userAgent || "—"}
                   </div>{" "}
                 </div>{" "}
               </div>
             ) : (
-              <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-ui-label text-ink-secondary leading-5">
+              <div className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3 text-14 text-ink-secondary leading-5">
                 No signed saved-payment authorization is recorded for this
                 customer yet.
               </div>
             )}
-            <div className="mt-4 flex items-start gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3">
+            <div className="mt-4 flex items-start gap-2 rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3">
               {" "}
               <CreditCard
                 size={15}
                 strokeWidth={1.75}
-                className="mt-0.5 flex-shrink-0"
+                className="mt-1 flex-shrink-0"
               />{" "}
               <div>
                 {" "}
-                <div className="text-ui-label font-medium text-zinc-900">
+                <div className="text-14 font-medium text-ink-primary">
                   {paymentMethodLabel(methodForSummary)}
                 </div>{" "}
-                <div className="text-ui-caption text-ink-secondary mt-0.5">
+                <div className="text-14 text-ink-secondary mt-1">
                   {latest?.isDefault || defaultCard?.is_default
                     ? "Default payment method"
                     : "Saved payment method"}
@@ -2189,7 +2071,7 @@ function ElectronicAuthorizationContractV2({
         </Card>{" "}
       </div>{" "}
       </ContractSection>
-      <ContractSection title={`Authorization history (${consents.length})`} description="Previously recorded payment-method consents.">
+      <ContractSection title={`Authorization history (${consents.length})`}>
       <div>
 
         {consents.length > 0 ? (
@@ -2225,12 +2107,13 @@ function ElectronicAuthorizationContractV2({
             </Table>{" "}
           </div>
         ) : (
-          <div className="text-ui-body text-ink-secondary">
+          <div className="text-14 text-ink-secondary">
             No saved-payment authorizations recorded.
           </div>
         )}
       </div>
       </ContractSection>
+      {confirmDialog}
     </div>
   );
 }
@@ -2257,27 +2140,27 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
     !!tankCleanout ||
     inventoryDeductions.length > 0;
   return (
-    <div className="bg-zinc-50 border-hairline border-zinc-200 rounded-sm overflow-hidden mb-1.5">
+    <div className="bg-surface-sunken border-hairline border-zinc-200 rounded-md overflow-hidden mb-2">
       {" "}
       <button data-ui-text-action
         type="button"
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex justify-between items-center px-3.5 py-2.5 text-ui-body u-focus-ring hover:bg-zinc-100 transition-colors"
+        className="w-full flex justify-between items-center px-4 py-3 text-14 u-focus-ring hover:bg-surface-card transition-colors"
       >
         {" "}
-        <span className="font-medium text-zinc-900 text-left">
+        <span className="font-medium text-ink-primary text-left">
           {s.service_type}
         </span>{" "}
         <span className="flex items-center gap-3">
           {isProjectCompletion && <Badge tone="neutral">Project</Badge>}
           {s.total_cost > 0 && (
-            <span className="u-nums text-zinc-900">
+            <span className="u-nums text-ink-primary">
               {fmtCurrency(s.total_cost)}
             </span>
           )}
           <span className="text-ink-secondary">{fmtDateOnly(s.service_date)}</span>{" "}
           <span
-            className="text-ink-secondary text-ui-label transition-transform"
+            className="text-ink-secondary text-14 transition-transform"
             style={{ transform: expanded ? "rotate(0deg)" : "rotate(-90deg)" }}
           >
             ▾
@@ -2285,11 +2168,11 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
         </span>{" "}
       </button>
       {expanded && (
-        <div className="px-3.5 py-2.5 border-t border-hairline border-zinc-200 text-ui-label space-y-1">
+        <div className="px-4 py-3 border-t border-hairline border-zinc-200 text-14 space-y-1">
           {isProjectCompletion && (
-            <div className="mb-2 rounded-sm border-hairline border-zinc-200 bg-white p-2.5">
+            <div className="mb-2 rounded-md border-hairline border-zinc-200 bg-surface-card p-3">
               {" "}
-              <div className="flex items-center gap-2 text-zinc-900 font-medium mb-1">
+              <div className="flex items-center gap-2 text-ink-primary font-medium mb-1">
                 {" "}
                 <FileText size={14} strokeWidth={1.75} />{" "}
                 <span>Project Completion</span>{" "}
@@ -2298,13 +2181,13 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
                 {" "}
                 <div>
                   Type:{" "}
-                  <span className="text-zinc-900">
+                  <span className="text-ink-primary">
                     {labelFromKey(structuredNotes.projectType) || "Project"}
                   </span>
                 </div>{" "}
                 <div>
                   Portal:{" "}
-                  <span className="text-zinc-900">
+                  <span className="text-ink-primary">
                     {structuredNotes.portalAttached
                       ? "Attached"
                       : "Token-only"}
@@ -2316,7 +2199,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
                   href={projectReportUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 mt-2 text-zinc-900 underline underline-offset-2"
+                  className="inline-flex items-center gap-1 mt-2 text-ink-primary underline underline-offset-2"
                 >
                   <Link2 size={13} strokeWidth={1.75} />
                   Open project report
@@ -2324,7 +2207,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
               )}
             </div>
           )}
-          {s.notes && <div className="text-zinc-900">{s.notes}</div>}
+          {s.notes && <div className="text-ink-primary">{s.notes}</div>}
           {s.products_used && (
             <div className="text-ink-secondary">
               Products: {s.products_used}
@@ -2337,9 +2220,9 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
             <div className="text-ink-secondary">Tech: {s.technician_name}</div>
           )}
           {managerApproval && (
-            <div className="mt-2 rounded-sm border-hairline border-zinc-200 bg-white p-2.5">
+            <div className="mt-2 rounded-md border-hairline border-zinc-200 bg-surface-card p-3">
               {" "}
-              <div className="flex items-center gap-2 text-zinc-900 font-medium mb-1">
+              <div className="flex items-center gap-2 text-ink-primary font-medium mb-1">
                 {" "}
                 <ShieldCheck size={14} strokeWidth={1.75} />{" "}
                 {/* Advisory records (no approval ceremony — PR #3022) must
@@ -2368,7 +2251,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
                     }`}
               </div>
               {managerApproval.note && (
-                <div className="text-zinc-900 mt-1">{managerApproval.note}</div>
+                <div className="text-ink-primary mt-1">{managerApproval.note}</div>
               )}
               {Array.isArray(managerApproval.blocks) &&
                 managerApproval.blocks.length > 0 && (
@@ -2376,7 +2259,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
                     {managerApproval.blocks.map((block, idx) => (
                       <div key={idx} className="text-ink-secondary">
                         {" "}
-                        <span className="font-medium text-zinc-900">
+                        <span className="font-medium text-ink-primary">
                           {approvalCodeLabel(block.code)}
                         </span>
                         {/* A label limit (a third Velista in a row): recorded with the visit, never covered by the approval above. */}
@@ -2397,10 +2280,10 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
             record ? (
               <div
                 key={label}
-                className="mt-2 rounded-sm border-hairline border-zinc-200 bg-white p-2.5 text-14"
+                className="mt-2 rounded-md border-hairline border-zinc-200 bg-surface-card p-3 text-14"
               >
                 {" "}
-                <div className="flex items-center gap-2 text-zinc-900 font-medium mb-1">
+                <div className="flex items-center gap-2 text-ink-primary font-medium mb-1">
                   {" "}
                   <ShieldCheck size={14} strokeWidth={1.75} />{" "}
                   <span>
@@ -2427,7 +2310,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
                       }`}
                 </div>
                 {record.note && (
-                  <div className="text-zinc-900 mt-1">{record.note}</div>
+                  <div className="text-ink-primary mt-1">{record.note}</div>
                 )}
                 {Array.isArray(record.blocks) && record.blocks.length > 0 && (
                   <div className="mt-2 space-y-1">
@@ -2442,9 +2325,9 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
             ) : null,
           )}
           {tankCleanout && (
-            <div className="mt-2 rounded-sm border-hairline border-zinc-200 bg-white p-2.5">
+            <div className="mt-2 rounded-md border-hairline border-zinc-200 bg-surface-card p-3">
               {" "}
-              <div className="flex items-center gap-2 text-zinc-900 font-medium mb-1">
+              <div className="flex items-center gap-2 text-ink-primary font-medium mb-1">
                 {" "}
                 <Droplets size={14} strokeWidth={1.75} />{" "}
                 <span>Tank Cleanout Audit</span>{" "}
@@ -2453,13 +2336,13 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
                 {" "}
                 <div>
                   Last product:{" "}
-                  <span className="text-zinc-900">
+                  <span className="text-ink-primary">
                     {tankCleanout.lastProductInTank || "None recorded"}
                   </span>
                 </div>{" "}
                 <div>
                   Cleanout:{" "}
-                  <span className="text-zinc-900">
+                  <span className="text-ink-primary">
                     {/* Advisory-only records (no equipment step in the
                         closeout) carry no attestation — "Not completed"
                         would turn an uncollected answer into an affirmative
@@ -2473,13 +2356,13 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
                 </div>{" "}
                 <div>
                   Method:{" "}
-                  <span className="text-zinc-900">
+                  <span className="text-ink-primary">
                     {tankCleanout.cleanoutMethod || "—"}
                   </span>
                 </div>{" "}
                 <div>
                   Recorded:{" "}
-                  <span className="text-zinc-900">
+                  <span className="text-ink-primary">
                     {tankCleanout.recordedAt
                       ? fmtDate(tankCleanout.recordedAt)
                       : "—"}
@@ -2487,7 +2370,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
                 </div>{" "}
               </div>
               {tankCleanout.note && (
-                <div className="text-zinc-900 mt-1">{tankCleanout.note}</div>
+                <div className="text-ink-primary mt-1">{tankCleanout.note}</div>
               )}
               {Array.isArray(tankCleanout.warnings) &&
                 tankCleanout.warnings.length > 0 && (
@@ -2502,9 +2385,9 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
             </div>
           )}
           {inventoryDeductions.length > 0 && (
-            <div className="mt-2 rounded-sm border-hairline border-zinc-200 bg-white p-2.5">
+            <div className="mt-2 rounded-md border-hairline border-zinc-200 bg-surface-card p-3">
               {" "}
-              <div className="font-medium text-zinc-900 mb-1">
+              <div className="font-medium text-ink-primary mb-1">
                 Inventory Audit
               </div>{" "}
               <div className="space-y-1">
@@ -2513,7 +2396,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
                     {" "}
                     <div className="flex justify-between gap-3">
                       {" "}
-                      <span className="text-zinc-900">
+                      <span className="text-ink-primary">
                         {item.productName || item.product_name || "Product"}
                       </span>{" "}
                       <span className="u-nums">
@@ -2524,7 +2407,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
                       </span>{" "}
                     </div>
                     {item.warning && (
-                      <div className="mt-0.5">{item.warning}</div>
+                      <div className="mt-1">{item.warning}</div>
                     )}
                   </div>
                 ))}
@@ -2849,31 +2732,25 @@ function PropertyZonesPanel({ customerId }) {
         <SectionTitle className="mb-0">
           Satellite Coverage Zones
         </SectionTitle>
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => setOpen((v) => !v)}
-        >
-          {open ? "Hide" : "Mark treated areas"}
-        </Button>
+        {open
+          ? <Button variant="ghost" onClick={() => setOpen(false)}>Hide</Button>
+          : <Button onClick={() => setOpen(true)}>Mark treated areas</Button>}
       </div>
-      {!open && <p className="text-14 text-ink-secondary mt-2">Open the map to review saved coverage or mark treated areas.</p>}
       {open && (
         <div className="mt-3">
           {loading && (
-            <div className="text-ui-body text-ink-secondary">Loading the satellite view…</div>
+            <div className="text-14 text-ink-secondary">Loading the satellite view…</div>
           )}
           {!loading && map && !map.available && (
-            <div className="flex items-center gap-3">
-              <span className={cn("text-ui-body", map.reason === "load_failed" ? "text-alert-fg" : "text-ink-secondary")}>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className={cn("text-14", map.reason === "load_failed" ? "text-alert-fg" : "text-ink-secondary")}>
                 {map.reason === "load_failed"
                   ? err || "Failed to load the property map"
                   : `Satellite view unavailable (${map.reason || "unknown"}).`}
               </span>
               {map.reason === "load_failed" && (
                 <Button
-                  size="sm"
-                  variant="secondary"
+                  className="w-full sm:w-auto"
                   onClick={() => {
                     setMap(null);
                     setErr("");
@@ -2886,7 +2763,7 @@ function PropertyZonesPanel({ customerId }) {
             </div>
           )}
           {!loading && map?.available && !zones.length && (
-            <div className="text-ui-body text-ink-secondary">
+            <div className="text-14 text-ink-secondary">
               No zones yet — zones are created when a visit is completed with
               treated areas.
             </div>
@@ -2894,27 +2771,17 @@ function PropertyZonesPanel({ customerId }) {
           {!loading && map?.available && zones.length > 0 && (
             <div>
               {lineOptions.length > 1 && (
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="text-ui-label text-ink-secondary">Service line</span>
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                  <span className="text-14 text-ink-secondary">Service line</span>
                   {lineOptions.map((opt) => (
-                    <button data-ui-text-action
-                      key={opt}
-                      type="button"
-                      onClick={() => setLine(opt)}
-                      className={cn(
-                        "text-ui-label px-2 py-0.5 rounded-sm border-hairline u-focus-ring",
-                        opt === line
-                          ? "border-zinc-900 bg-zinc-900 text-white"
-                          : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100",
-                      )}
-                    >
+                    <Button key={opt} aria-pressed={opt === line} onClick={() => setLine(opt)}>
                       {opt.replace(/_/g, " ")}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}
               {areas.some((label) => staleKeys.has(normalizeZoneKey(label))) && (
-                <div className="text-ui-label text-zinc-700 mb-2">
+                <div className="text-14 text-ink-primary mb-2">
                   Some zones have marks that no longer match the current
                   satellite image (the property was re-geocoded) — they show
                   as unmarked below. Redraw them, or clear everything to
@@ -2925,7 +2792,7 @@ function PropertyZonesPanel({ customerId }) {
                   .
                 </div>
               )}
-              <Suspense fallback={<div className="py-4 text-ui-label text-ink-secondary">Loading map tools…</div>}>
+              <Suspense fallback={<div className="py-4 text-14 text-ink-secondary">Loading map tools…</div>}>
                 <ZoneMarkingStep
                   map={map}
                   areas={areas}
@@ -2935,8 +2802,8 @@ function PropertyZonesPanel({ customerId }) {
                   disabled={saving}
                 />
               </Suspense>
-              <div className="flex items-center gap-3 mt-2">
-                <Button size="sm" onClick={save} disabled={!saveable || saving}>
+              <div className="flex flex-wrap items-center gap-3 mt-2">
+                <Button className="w-full sm:w-auto" onClick={save} disabled={!saveable || saving}>
                   {saving
                     ? "Saving…"
                     : clearingStaleOnly
@@ -2944,13 +2811,13 @@ function PropertyZonesPanel({ customerId }) {
                       : "Save zone marks"}
                 </Button>
                 {!saveable && dirtyCount > 0 && (
-                  <span className="text-ui-label text-ink-secondary">
+                  <span className="text-14 text-ink-secondary">
                     Mark every zone on this line (or clear them all) to save.
                   </span>
                 )}
-                {msg && <span className="text-ui-label text-zinc-700">{msg}</span>}
+                {msg && <span className="text-14 text-ink-primary">{msg}</span>}
                 {err && map && (
-                  <span className="text-ui-label text-alert-fg">{err}</span>
+                  <span className="text-14 text-alert-fg">{err}</span>
                 )}
               </div>
             </div>
@@ -3031,22 +2898,19 @@ function TermiteStationsPanel({ customerId }) {
     adminFetch(`/admin/dispatch/customers/${customerId}/property-map`)
       .then((res) => {
         if (cancelled) return;
+        // The server could not read the saved stations. An empty map here would
+        // let the office draw a second set over the ones it cannot see.
+        if (res?.stationsLoaded === false) throw new Error("Saved stations could not be loaded");
         setMap(res || { available: false, reason: "empty_response" });
         setAllStations((Array.isArray(res?.stations) ? res.stations : []).map((station) => ({
           id: String(station.id),
           number: station.number,
           program: station.program || "termite",
           label: station.label || null,
-          shape: station.geometryImage && station.geometryImage.type === "circle"
-            ? station.geometryImage
-            : null,
+          shape: station.geometryImage?.type === "circle" ? station.geometryImage : null,
           stale: Boolean(station.staleMark),
         })));
-        setNumberBases({
-          termite: Number(res?.nextStationNumberByProgram?.termite) || Number(res?.nextStationNumber) || 1,
-          rodent: Number(res?.nextStationNumberByProgram?.rodent) || 1,
-          trapping: Number(res?.nextStationNumberByProgram?.trapping) || 1,
-        });
+        setNumberBases({ termite: 1, rodent: 1, trapping: 1, ...res?.nextStationNumberByProgram });
       })
       .catch((e) => {
         if (cancelled) return;
@@ -3192,30 +3056,25 @@ function TermiteStationsPanel({ customerId }) {
     <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
       <div className="flex items-center justify-between gap-2">
         <SectionTitle className="mb-0">Bait Stations</SectionTitle>
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => setOpen((v) => !v)}
-        >
-          {open ? "Hide" : "Mark stations"}
-        </Button>
+        {open
+          ? <Button variant="ghost" onClick={() => setOpen(false)}>Hide</Button>
+          : <Button onClick={() => setOpen(true)}>Mark stations</Button>}
       </div>
       {open && (
         <div className="mt-3">
           {loading && (
-            <div className="text-ui-body text-ink-secondary">Loading the satellite view…</div>
+            <div className="text-14 text-ink-secondary">Loading the satellite view…</div>
           )}
           {!loading && map && !map.available && (
-            <div className="flex items-center gap-3">
-              <span className={cn("text-ui-body", map.reason === "load_failed" ? "text-alert-fg" : "text-ink-secondary")}>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className={cn("text-14", map.reason === "load_failed" ? "text-alert-fg" : "text-ink-secondary")}>
                 {map.reason === "load_failed"
                   ? err || "Failed to load the property map"
                   : `Satellite view unavailable (${map.reason || "unknown"}).`}
               </span>
               {map.reason === "load_failed" && (
                 <Button
-                  size="sm"
-                  variant="secondary"
+                  className="w-full sm:w-auto"
                   onClick={() => {
                     setMap(null);
                     setErr("");
@@ -3229,28 +3088,21 @@ function TermiteStationsPanel({ customerId }) {
           )}
           {!loading && map?.available && (
             <div>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-ui-label text-ink-secondary">Program</span>
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                <span className="text-14 text-ink-secondary">Program</span>
                 {["termite", "rodent", "trapping"].map((opt) => (
-                  <button data-ui-text-action
+                  <Button
                     key={opt}
-                    type="button"
+                    aria-pressed={opt === program}
                     disabled={saving || (dirtyCount > 0 && opt !== program)}
                     title={dirtyCount > 0 && opt !== program ? "Save or discard this program's edits first" : undefined}
                     onClick={() => switchProgram(opt)}
-                    className={cn(
-                      "text-ui-label px-2 py-0.5 rounded-sm border-hairline u-focus-ring",
-                      opt === program
-                        ? "border-zinc-900 bg-zinc-900 text-white"
-                        : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:bg-zinc-100",
-                      dirtyCount > 0 && opt !== program ? "opacity-50" : "",
-                    )}
                   >
                     {opt === "termite" ? "Termite" : opt === "rodent" ? "Rodent" : "Traps"}
-                  </button>
+                  </Button>
                 ))}
               </div>
-              <Suspense fallback={<div className="py-4 text-ui-label text-ink-secondary">Loading map tools…</div>}>
+              <Suspense fallback={<div className="py-4 text-14 text-ink-secondary">Loading map tools…</div>}>
                 <StationMarkingStep
                   map={map}
                   stations={display}
@@ -3260,18 +3112,18 @@ function TermiteStationsPanel({ customerId }) {
                   onSetStatus={() => {}}
                   onRemoveStation={removePin}
                   showStatuses={false}
-                  maxStations={Number(map?.stationCap) || 80}
+                  maxStations={Number(map.stationCap) || 80}
                   program={program}
                   disabled={saving}
                 />
               </Suspense>
-              <div className="flex items-center gap-3 mt-2">
-                <Button size="sm" onClick={save} disabled={!dirtyCount || saving}>
+              <div className="flex flex-wrap items-center gap-3 mt-2">
+                <Button className="w-full sm:w-auto" onClick={save} disabled={!dirtyCount || saving}>
                   {saving ? "Saving…" : "Save stations"}
                 </Button>
-                {msg && <span className="text-ui-label text-zinc-700">{msg}</span>}
-                {err && map && (
-                  <span className="text-ui-label text-alert-fg">{err}</span>
+                {msg && <span className="text-14 text-ink-primary">{msg}</span>}
+                {err && (
+                  <span className="text-14 text-alert-fg">{err}</span>
                 )}
               </div>
             </div>
@@ -3299,7 +3151,7 @@ const SAVED_REFRESH_FAILED_MESSAGE = "The change was saved. Refresh this record 
 // stamps, the schedule sheet's prediction — reads this instead of inferring
 // from tier/rate field combinations, so a customer can never sit in two
 // lanes at once. Named export for component tests/harnesses.
-export function BillingLanePanelV2({ customerId, billingMode, tier, monthlyRate, canEdit, onSaved }) {
+function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onSaved }) {
   const [mode, setMode] = useState(billingMode || "");
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
@@ -3307,8 +3159,7 @@ export function BillingLanePanelV2({ customerId, billingMode, tier, monthlyRate,
   useEffect(() => {
     setMode(billingMode || "");
   }, [customerId, billingMode]);
-  const inferred =
-    tier && parseFloat(monthlyRate || 0) > 0 ? "Monthly membership" : "Per visit";
+  const inferred = billingLane === "monthly_membership" ? "Monthly membership" : "Per visit";
   const save = async (next) => {
     setSaving(true);
     setErr("");
@@ -3343,11 +3194,11 @@ export function BillingLanePanelV2({ customerId, billingMode, tier, monthlyRate,
     setSaving(false);
   };
   return (
-    <Card className="mb-5">
+    <Card className="mb-4">
       {" "}
       <CardBody className="p-4">
         {" "}
-        <label htmlFor={`billing-mode-${customerId}`} className="block ui-label text-ink-secondary mb-1">
+        <label htmlFor={`billing-mode-${customerId}`} className="block text-14 text-ink-secondary mb-1">
           How this customer pays
         </label>{" "}
         <div className="flex items-center gap-2 flex-wrap">
@@ -3365,28 +3216,28 @@ export function BillingLanePanelV2({ customerId, billingMode, tier, monthlyRate,
               </option>
             ))}
           </Select>{" "}
-          {saving && <span className="text-ui-label text-ink-secondary">Saving…</span>}{" "}
+          {saving && <span className="text-14 text-ink-secondary">Saving…</span>}{" "}
         </div>
         {!mode && (
-          <div className="text-ui-label text-ink-secondary mt-1.5">
+          <div className="text-14 text-ink-secondary mt-2">
             Unset — currently behaves as{" "}
-            <span className="text-zinc-900">{inferred}</span> (inferred from
+            <span className="text-ink-primary">{inferred}</span> (inferred from
             tier + monthly rate).
           </div>
         )}
         {mode === "monthly_membership" && (
-          <div className="text-ui-label text-ink-secondary mt-1.5">
+          <div className="text-14 text-ink-secondary mt-2">
             Dues on the 1st cover recurring plan visits — completions never
             invoice them.
           </div>
         )}
         {msg && (
-          <div className="mt-2.5 px-2 py-1.5 bg-zinc-100 text-zinc-900 rounded-xs text-ui-label">
+          <div className="mt-3 px-2 py-2 bg-surface-sunken text-ink-primary rounded-md text-14">
             {msg}
           </div>
         )}
         {err && (
-          <div className="mt-2.5 px-2 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+          <div className="mt-3 px-2 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {err}
           </div>
         )}
@@ -3402,12 +3253,14 @@ function AdminAutopayPanelV2({
   canCharge = false,
   collectionHold = null,
   onRateChanged,
+  onCharged,
 }) {
   const [state, setState] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [charging, setCharging] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
+  const [confirm, confirmDialog] = useConfirmDialog();
   // The dues month Charge now collects: this ET month (the default) or one of
   // the 2 before it, e.g. a month whose bank payment was canceled (owner
   // 2026-10-30). Keep the window in step with PAST_DUES_MONTHS in
@@ -3462,31 +3315,29 @@ function AdminAutopayPanelV2({
 
   const chargeNow = async () => {
     const amt = parseFloat(monthlyRate || 0);
-    if (!amt || amt <= 0) {
+    if (!(amt > 0)) {
       setErr("Customer has no monthly_rate set");
       return;
     }
     // Charge now goes PAST a collections dispute hold (operatorOverride), so
     // the confirm says so, and an unknown hold state needs its own explicit
     // yes rather than reading as "no hold".
-    const holdStatus = collectionHold?.status;
-    const forMonth = ` for ${monthLabel(duesMonth)} dues`;
-    if (collectionHold && holdStatus !== "ready" && holdStatus !== "idle") {
-      if (
-        !window.confirm(
-          `${HOLD_UNKNOWN_MESSAGE}.\n\nThis customer may have a billing hold from a disputed bill, and Charge now goes past it. Charge ${customerName} $${amt.toFixed(2)}${forMonth} anyway?`,
-        )
-      )
-        return;
+    const holdUnknown = collectionHold && !["ready", "idle"].includes(collectionHold.status);
+    const sum = `$${amt.toFixed(2)}`;
+    const ask = `Charge ${customerName} ${sum} for ${monthLabel(duesMonth)} dues`;
+    let question = [`${ask} now?`, { title: "Charge now?", confirmLabel: `Charge ${sum}` }];
+    if (holdUnknown) {
+      question = [
+        `${HOLD_UNKNOWN_MESSAGE}.\n\nThis customer may have a billing hold from a disputed bill, and Charge now goes past it. ${ask} anyway?`,
+        { title: "Charge with unknown billing hold?", confirmLabel: `Charge ${sum} anyway` },
+      ];
     } else if (collectionHold?.dispute) {
-      if (
-        !window.confirm(
-          `This customer has a billing hold (they disputed a bill on a collections call). Charge now goes past the hold.\n\nCharge ${customerName} $${amt.toFixed(2)}${forMonth} anyway?`,
-        )
-      )
-        return;
-    } else if (!window.confirm(`Charge ${customerName} $${amt.toFixed(2)}${forMonth} now?`))
-      return;
+      question = [
+        `This customer has a billing hold (they disputed a bill on a collections call). Charge now goes past the hold.\n\n${ask} anyway?`,
+        { title: "Charge past billing hold?", confirmLabel: `Charge ${sum} anyway` },
+      ];
+    }
+    if (!(await confirm(...question))) return;
     setCharging(true);
     setErr("");
     setMsg("");
@@ -3508,6 +3359,7 @@ function AdminAutopayPanelV2({
         setMsg("Payment status is not confirmed. Check payment history before trying again.");
       }
       load();
+      onCharged();
     } catch (e) {
       setErr(e.message || "Charge failed");
       // Nothing was charged. Re-read the profile so the button and the next
@@ -3530,7 +3382,7 @@ function AdminAutopayPanelV2({
   const isAlertState = stateLabel === "paused" || stateLabel === "failed";
 
   return (
-    <Card className="mb-5">
+      <Card className="mb-4">
       {" "}
       <CardBody className="p-4">
         {" "}
@@ -3538,47 +3390,43 @@ function AdminAutopayPanelV2({
           {" "}
           <div>
             {" "}
-            <div className="ui-label text-ink-secondary mb-1">Auto-pay</div>{" "}
+              <div className="text-14 text-ink-secondary mb-1">Auto-pay</div>{" "}
             <div className="flex items-center gap-2">
               {" "}
               <span
                 className={cn(
-                  "w-2 h-2 rounded-full inline-block",
+                  "w-2 h-2 rounded-full inline-block bg-current",
                   isAlertState
-                    ? "bg-alert-fg"
+                    ? "text-alert-fg"
                     : stateLabel === "active"
-                      ? "bg-zinc-900"
-                      : "bg-zinc-400",
+                        ? "text-[color:var(--waves-ocean)]"
+                        : "text-ink-secondary",
                 )}
               />{" "}
-              <span className="text-14 font-medium text-zinc-900 capitalize">
+                <span className="text-14 font-medium text-ink-primary capitalize">
                 {stateLabel}
               </span>{" "}
             </div>
             {loadError && (
-              <div role="alert" className="text-ui-label text-alert-fg mt-1.5 flex items-center gap-2 flex-wrap">
+                <div role="alert" className="text-14 text-alert-fg mt-2 flex items-center gap-2 flex-wrap">
                 <span>
                   {state
                     ? "Couldn't refresh the auto-pay status. It may be out of date."
                     : "Couldn't read the auto-pay status."}
                 </span>
-                <button data-ui-text-action
-                  type="button"
-                  className="underline"
-                  onClick={load}
-                >
+                  <Button type="button" onClick={load}>
                   Retry
-                </button>
+                  </Button>
               </div>
             )}
             {state && (
-              <div className="text-ui-label text-ink-secondary mt-1.5 leading-relaxed">
+                <div className="text-14 text-ink-secondary mt-2 leading-relaxed">
                 Next charge:{" "}
-                <span className="u-nums text-zinc-900">
+                  <span className="u-nums text-ink-primary">
                   {state.next_charge_date || "—"}
                 </span>
                 {" · "}Day:{" "}
-                <span className="u-nums text-zinc-900">
+                  <span className="u-nums text-ink-primary">
                   {state.billing_day || 1}
                 </span>
                 {state.paused_until && (
@@ -3590,13 +3438,14 @@ function AdminAutopayPanelV2({
             )}
           </div>
           {canCharge && (
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="w-40">
+              <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">
+                <div className="w-full sm:w-40">
                 <Select
                   aria-label="Dues month"
                   value={duesMonth}
                   disabled={charging}
                   onChange={(e) => setDuesMonth(e.target.value)}
+                    className="w-full"
                 >
                   {duesMonths.map((m) => (
                     <option key={m.value} value={m.value}>
@@ -3605,7 +3454,7 @@ function AdminAutopayPanelV2({
                   ))}
                 </Select>
               </div>
-              <Button onClick={chargeNow} disabled={charging} size="md">
+                <Button onClick={chargeNow} disabled={charging} className="w-full sm:w-auto">
                 {charging
                   ? "Charging…"
                   : `Charge now${monthlyRate ? ` ($${parseFloat(monthlyRate).toFixed(2)})` : ""}`}
@@ -3614,33 +3463,30 @@ function AdminAutopayPanelV2({
           )}
         </div>
         {canCharge && (
-          <CollectionHoldStatus hold={collectionHold} variant="charge" className="mt-2.5" />
+            <CollectionHoldStatus hold={collectionHold} variant="charge" className="mt-3" />
         )}
         {msg && (
-          <div ref={outcomeRef} role="status" className="mt-2.5 px-2 py-1.5 bg-zinc-100 text-zinc-900 rounded-xs text-14">
+            <div ref={outcomeRef} role="status" className="mt-3 px-2 py-2 bg-surface-sunken text-ink-primary rounded-md text-14">
             {msg}
           </div>
         )}
         {err && (
-          <div ref={outcomeRef} role="alert" className="mt-2.5 px-2 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-14">
+            <div ref={outcomeRef} role="alert" className="mt-3 px-2 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {err}
           </div>
         )}
         {state?.recent_events?.length > 0 && (
-          <div className="mt-3 border-t border-hairline border-zinc-200 pt-2.5">
+            <div className="mt-3 border-t border-hairline border-zinc-200 pt-3">
             {" "}
-            <div className="ui-label text-ink-secondary mb-1.5">
+              <div className="text-14 text-ink-secondary mb-2">
               Recent events
             </div>
             {state.recent_events.slice(0, 5).map((ev) => (
               <div
                 key={ev.id}
-                className="text-ui-caption text-ink-secondary py-0.5 flex justify-between gap-2"
+                  className="text-14 text-ink-secondary py-1 flex justify-between gap-2"
               >
-                {" "}
-                <span className="u-nums text-zinc-900">
-                  {ev.event_type}
-                </span>{" "}
+                  <span className="u-nums text-ink-primary">{ev.event_type}</span>{" "}
                 <span>
                   {ev.amount_cents != null
                     ? `$${(ev.amount_cents / 100).toFixed(2)}`
@@ -3652,6 +3498,7 @@ function AdminAutopayPanelV2({
           </div>
         )}
       </CardBody>{" "}
+      {confirmDialog}
     </Card>
   );
 }
@@ -3758,65 +3605,51 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
     }
   };
 
-  const inputClass =
-    "block w-full bg-white text-ui-body text-ink-primary border-hairline border-zinc-300 rounded-sm h-9 px-2.5 focus:outline-none focus:border-zinc-900";
-
   return (
-    <Card className="mb-5">
+    <Card className="mb-4">
       <CardBody className="p-4">
         <div className="flex justify-between items-start gap-3 flex-wrap mb-3">
           <div>
-            <div className="ui-label text-ink-secondary mb-1">Account credit</div>
-            <div className="text-22 text-zinc-900 u-nums leading-none">
+            <div className="text-14 text-ink-secondary mb-1">Account credit</div>
+            <div className="text-22 text-ink-primary u-nums leading-none">
               {loaded ? fmtCurrency(balance) : loadError ? "—" : "…"}
             </div>
-            <div className="text-ui-label text-ink-tertiary mt-1">
+            <div className="text-14 text-ink-secondary mt-1">
               {loadError && !loaded
                 ? "Balance unavailable"
                 : "Available to apply to invoices"}
             </div>
           </div>
-          {canEdit && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={!loaded}
-              onClick={() => setOpen((v) => !v)}
-            >
-              {open ? "Cancel" : "Issue credit"}
-            </Button>
+          {canEdit && !open && (
+            <Button className="w-full sm:w-auto" disabled={!loaded} onClick={() => setOpen(true)}>Issue credit</Button>
           )}
         </div>
 
         {loadError && !loaded && (
-          <div className="text-ui-label text-alert-fg mb-3 flex items-center gap-2">
+          <div className="text-14 text-alert-fg mb-3 flex items-center gap-2 flex-wrap">
             <span>Couldn't load the credit balance.</span>
-            <button data-ui-text-action
-              type="button"
-              className="underline"
-              onClick={load}
-            >
+            <Button type="button" onClick={load}>
               Retry
-            </button>
+            </Button>
           </div>
         )}
 
         {open && (
-          <div className="border-hairline border-zinc-200 rounded-sm p-3 mb-3 bg-zinc-50">
+          <div className="border-hairline border-zinc-200 rounded-md p-3 mb-3 bg-surface-sunken">
             <div className="grid grid-cols-2 gap-2 mb-2">
               <label className="block">
-                <span className="ui-label text-ink-tertiary block mb-1">Direction</span>
+                <span className="text-14 text-ink-secondary block mb-1">Direction</span>
                 <Select
                   value={direction}
                   onChange={(e) => setDirection(e.target.value)}
-                  className={inputClass}
+                  className="w-full"
                 >
                   <option value="add">Add credit</option>
                   <option value="deduct">Deduct credit</option>
                 </Select>
               </label>
               <label className="block">
-                <span className="ui-label text-ink-tertiary block mb-1">Amount</span>
+                <span className="text-14 text-ink-secondary block mb-1">Amount</span>
                 <Input
                   type="number"
                   min="0"
@@ -3824,18 +3657,18 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                   placeholder="0.00"
-                  className={cn(inputClass, "u-nums")}
+                  className="w-full u-nums"
                 />
               </label>
             </div>
             {direction === "add" ? (
-              <div className="grid grid-cols-2 gap-2 mb-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
                 <label className="block">
-                  <span className="ui-label text-ink-tertiary block mb-1">Funding</span>
+                  <span className="text-14 text-ink-secondary block mb-1">Funding</span>
                   <Select
                     value={fundKind}
                     onChange={(e) => setFundKind(e.target.value)}
-                    className={inputClass}
+                    className="w-full"
                   >
                     <option value="prepayment">Prepayment (money received)</option>
                     <option value="goodwill">Goodwill / courtesy (no money)</option>
@@ -3843,11 +3676,11 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
                 </label>
                 {fundKind === "prepayment" && (
                   <label className="block">
-                    <span className="ui-label text-ink-tertiary block mb-1">Method</span>
+                    <span className="text-14 text-ink-secondary block mb-1">Method</span>
                     <Select
                       value={method}
                       onChange={(e) => setMethod(e.target.value)}
-                      className={inputClass}
+                      className="w-full"
                     >
                       <option value="cash">Cash</option>
                       <option value="check">Check</option>
@@ -3860,32 +3693,35 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
                 )}
               </div>
             ) : (
-              <div className="text-ui-label text-ink-tertiary mb-2">
+              <div className="text-14 text-ink-secondary mb-2">
                 Recorded as an adjustment / correction (no payment booked).
               </div>
             )}
-            <div className="text-ui-caption text-ink-tertiary mb-2 leading-snug">
+            <div className="text-14 text-ink-secondary mb-2 leading-snug">
               {direction === "add" && fundKind === "prepayment"
                 ? "Books a payment now (counts as collected revenue at receipt)."
                 : "No payment booked — does not count as revenue."}
             </div>
             <label className="block mb-2">
-              <span className="ui-label text-ink-tertiary block mb-1">Note (optional)</span>
+              <span className="text-14 text-ink-secondary block mb-1">Note (optional)</span>
               <Input
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
                 placeholder="e.g. Q3 quarterly prepay collected by check"
-                className={inputClass}
+                className="w-full"
               />
             </label>
-            {err && <div className="text-ui-label text-alert-fg mb-2">{err}</div>}
-            <Button size="sm" variant="primary" disabled={saving || !loaded} onClick={submit}>
-              {saving
-                ? "Saving…"
-                : direction === "deduct"
-                  ? "Deduct credit"
-                  : `Add credit to ${customerName || "account"}`}
-            </Button>
+            {err && <div className="text-14 text-alert-fg mb-2">{err}</div>}
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="ghost" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
+              <Button disabled={saving || !loaded} onClick={submit}>
+                {saving
+                  ? "Saving…"
+                  : direction === "deduct"
+                    ? "Deduct credit"
+                    : `Add credit to ${customerName || "account"}`}
+              </Button>
+            </div>
           </div>
         )}
 
@@ -3896,26 +3732,26 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
               return (
                 <div
                   key={row.id}
-                  className="py-1.5 text-ui-label border-b border-hairline border-zinc-200/60 flex justify-between items-center gap-3"
+                  className="py-2 text-14 border-b border-hairline border-zinc-200 text-ink-secondary"
                 >
-                  <span className={cn("u-nums", delta < 0 ? "text-ink-secondary" : "text-zinc-900")}>
-                    {delta >= 0 ? "+" : "−"}
-                    {fmtCurrency(Math.abs(delta))}
-                  </span>
-                  <span className="text-ink-secondary flex-1 truncate">
+                  <div className="flex justify-between gap-3">
+                    <span className={cn("u-nums font-medium", delta >= 0 && "text-ink-primary")}>
+                      {delta >= 0 ? "+" : "−"}
+                      {fmtCurrency(Math.abs(delta))}
+                    </span>
+                    <span>{fmtDate(row.created_at)}</span>
+                  </div>
+                  <div className="[overflow-wrap:anywhere]">
                     {CREDIT_SOURCE_LABELS[row.source] || row.source}
                     {row.note ? ` · ${row.note}` : ""}
-                  </span>
-                  <span className="text-ink-tertiary u-nums">
-                    {fmtCurrency(Number(row.balance_after || 0))}
-                  </span>
-                  <span className="text-ink-tertiary">{fmtDate(row.created_at)}</span>
+                  </div>
+                  <div className="u-nums">Balance after: {fmtCurrency(Number(row.balance_after || 0))}</div>
                 </div>
               );
             })}
           </div>
         ) : loaded ? (
-          <div className="text-ui-label text-ink-tertiary">No credit history yet</div>
+          <div className="text-14 text-ink-secondary">No credit history yet</div>
         ) : null}
       </CardBody>
     </Card>
@@ -3924,42 +3760,39 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
 
 function AnnualPrepayPanelV2({ activeTerm, onOpen, onSendInvoice }) {
   return (
-    <Card className="mb-5">
+    <Card className="mb-4">
       <CardBody className="p-4">
         <div className="flex justify-between items-start gap-3 flex-wrap">
           <div>
-            <div className="ui-label text-ink-secondary mb-1">Annual prepay</div>
+            <div className="text-14 text-ink-secondary mb-1">Annual prepay</div>
             {activeTerm ? (
               <>
-                <div className="text-14 font-medium text-zinc-900">
+                <div className="text-14 font-medium text-ink-primary">
                   {activeTerm.planLabel || "Annual Prepay"}
                 </div>
-                <div className="text-ui-label text-ink-secondary mt-1">
+                <div className="text-14 text-ink-secondary mt-1">
                   {fmtDate(activeTerm.termStart)} to {fmtDate(activeTerm.termEnd)} · {String(activeTerm.status || "").replace(/_/g, " ")}
                 </div>
                 {activeTerm.coverageServiceType && (
-                  <div className="text-ui-caption text-ink-secondary mt-1">
+                  <div className="text-14 text-ink-secondary mt-1">
                     Covers {activeTerm.coverageVisitCount || 4} {activeTerm.coverageServiceType} visit{Number(activeTerm.coverageVisitCount || 4) === 1 ? "" : "s"}
                   </div>
                 )}
               </>
             ) : (
-              <div className="text-ui-label text-ink-secondary">
+              <div className="text-14 text-ink-secondary">
                 No annual prepay term on this account.
               </div>
             )}
           </div>
-          <div className="flex flex-wrap gap-2 justify-end">
-            <Button onClick={onSendInvoice} size="md">
+          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto">
+            <Button onClick={onSendInvoice} className="w-full">
               Send prepay invoice
             </Button>
-            <Button onClick={onOpen} size="md" variant="secondary">
+            <Button onClick={onOpen} className="w-full">
               Record collected payment
             </Button>
           </div>
-        </div>
-        <div className="text-ui-caption text-ink-secondary mt-2">
-          Send an invoice to request payment, or record a payment already collected.
         </div>
       </CardBody>
     </Card>
@@ -4045,18 +3878,18 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
 
   return <>
     <label className="block sm:col-span-2">
-      <div className="ui-label text-ink-secondary mb-1">Service plan</div>
+      <div className="text-14 text-ink-secondary mb-1">Service plan</div>
       <Select
         value={selected?.value || "__custom__"}
         onChange={(e) => onChange(e.target.value === "__custom__" ? "" : e.target.value)}
-        className="w-full h-9 px-2.5 text-14 text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+        className="w-full"
       >
         {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         <option value="__custom__">Custom label</option>
       </Select>
     </label>
     <label className="block sm:col-span-2">
-      <div className="ui-label text-ink-secondary mb-1">Service covered</div>
+      <div className="text-14 text-ink-secondary mb-1">Service covered</div>
       <Input
         value={serviceType}
         onChange={(e) => onChange(e.target.value)}
@@ -4064,8 +3897,7 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
         aria-label="Service covered"
         aria-describedby={catalogError ? `${listId}-error` : undefined}
         autoComplete="off"
-        placeholder="Search services or enter a custom label"
-        className="w-full h-9 px-2.5 text-14 text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+        className="w-full"
       />
       <datalist id={listId}>
         {options.map((option) => <option key={option.value} value={option.value} />)}
@@ -4076,7 +3908,7 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
 }
 
 export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], estimateSuggestion = null, onClose, onSaved }) {
-  const density = useUiDensity();
+  const [confirm, confirmDialog] = useConfirmDialog();
   const initialStart = defaultAnnualPrepayStart(activeTerm);
   const serviceOptions = deriveAnnualPrepayServiceOptions(customer, activeTerm, prepaidPlans, annualPrepayTerms);
   // For a brand-new customer (no options, no term, no prepaid plans) the
@@ -4252,12 +4084,19 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
         reference: reference.trim() || undefined,
         note: note.trim() || undefined,
       };
+      const confirmNoticedAmount = async (msg) => await confirm(msg, {
+        title: "Confirm renewal amount",
+        confirmLabel: "Record this amount",
+      });
       let result;
       try {
-        result = await sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay`, {
+        result = await sendWithNoticedAmountConfirm(
+          (ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay`, {
           method: "POST",
           body: JSON.stringify({ ...recordedPayload, ...ack }),
-        }));
+          }),
+          confirmNoticedAmount,
+        );
       } catch (err) {
         // The route refuses (409, setupFeeRequired) when the coverage
         // series owes the bait-station setup — confirm the collected total
@@ -4284,11 +4123,18 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
           const taxNote = isCommercialCustomer
             ? ` County sales tax is added on top — approximately $${(Math.round(submittedTotal * 1.07 * 100) / 100).toFixed(2)} will be recorded as paid (the invoice finalizes the exact county rate).`
             : "";
-          const ok = window.confirm(coverageOnlyPrefill
+          const ok = await confirm(
+            coverageOnlyPrefill
             ? `${refusal.error}\n\nRecord $${Number(amount).toFixed(2)} coverage + $${setupFee.toFixed(2)} Bait Station Setup — pre-tax total $${submittedTotal.toFixed(2)}?${taxNote}`
-            : `${refusal.error}\n\nRecord the $${setupFee.toFixed(2)} Bait Station Setup as its own line on this prepay? Confirm the $${Number(amount).toFixed(2)} you entered is the pre-tax collected total INCLUDING the setup.${taxNote}`);
+              : `${refusal.error}\n\nRecord the $${setupFee.toFixed(2)} Bait Station Setup as its own line on this prepay? Confirm the $${Number(amount).toFixed(2)} you entered is the pre-tax collected total INCLUDING the setup.${taxNote}`,
+            {
+              title: "Include bait station setup",
+              confirmLabel: "Record with setup",
+            },
+          );
           if (!ok) throw new Error("Annual prepay not recorded — the bait-station setup must ride the invoice.");
-          result = await sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay`, {
+          result = await sendWithNoticedAmountConfirm(
+            (ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay`, {
             method: "POST",
             body: JSON.stringify({
               ...recordedPayload,
@@ -4297,7 +4143,9 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
               ...(refusal.scheduledServiceId ? { scheduledServiceId: String(refusal.scheduledServiceId) } : {}),
               ...ack,
             }),
-          }));
+            }),
+            confirmNoticedAmount,
+          );
         } else {
           throw err;
         }
@@ -4331,42 +4179,16 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
     ? Math.round(Number(amount) * 1.07 * 100) / 100
     : Number(amount);
 
-  // Owns Escape and the focus trap while open (the profile's window-level
-  // Escape defers to any open sub-modal); backdrop clicks stop here so they
-  // never bubble through the React tree to the profile overlay's onClose.
-  const dialogRef = useModalFocus(true, () => !saving && onClose?.());
-  return createPortal(
-    <div data-ui-density={density}
-      className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1120] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!saving) onClose?.();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Record collected annual prepay"
-        className="bg-white w-full min-h-full sm:min-h-0 max-w-none sm:max-w-[540px] rounded-none sm:rounded-sm border-hairline border-zinc-300 my-0 sm:my-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-hairline border-zinc-200">
-          <div>
-            <div className="text-15 font-medium text-zinc-900">Record collected annual prepay</div>
-            <div className="text-ui-caption text-ink-secondary mt-0.5">{customerName}</div>
-          </div>
-          <button data-ui-text-action
-            onClick={() => !saving && onClose?.()}
-            aria-label="Close"
-            className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-          >
-            ×
-          </button>
-        </div>
-        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+  return (
+    <>
+      <Dialog open onClose={() => !saving && onClose?.()} size="md">
+        <DialogHeader>
+          <DialogTitle>Record collected annual prepay</DialogTitle>
+          <div className="text-14 text-ink-secondary mt-1">{customerName}</div>
+        </DialogHeader>
+        <DialogBody className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {activeTermEnd && (
-            <div className="sm:col-span-2 text-ui-label text-ink-secondary bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
+            <div className="sm:col-span-2 text-14 text-ink-secondary bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3">
               Current term ends {fmtDate(activeTermEnd)}
             </div>
           )}
@@ -4377,11 +4199,11 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
             customerId={customer?.id}
           />
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Cadence</div>
+            <div className="text-14 text-ink-secondary mb-1">Cadence</div>
             <Select
               value={coverageCadence}
               onChange={(e) => handleCadenceChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             >
               {annualPrepayCadenceOptionsFor(coverageCadence, labelIsLawnPlan(serviceType) ? defaultCoverageCadence : null).map((option) => (
                 <option key={option.value} value={option.value}>
@@ -4391,7 +4213,7 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
             </Select>
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Applications covered</div>
+            <div className="text-14 text-ink-secondary mb-1">Applications covered</div>
             <Input
               type="number"
               min="1"
@@ -4399,11 +4221,11 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
               step="1"
               value={visitCount}
               onChange={(e) => handleVisitCountChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">
+            <div className="text-14 text-ink-secondary mb-1">
               {isCommercialCustomer ? "Pre-tax service amount collected" : "Amount collected"}
             </div>
             <Input
@@ -4412,15 +4234,15 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
               step="0.01"
               value={amount}
               onChange={(e) => handleAmountChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
             {perVisit > 0 && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 {fmtCurrency(perVisit)} per application
               </div>
             )}
             {estimateSuggestionMatchesService(estimateSuggestion, serviceType, coverageCadence, visitCount) && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 From estimate #{estimateSuggestion.shortRef} — quoted prepay
                 year {fmtCurrency(Number(estimateSuggestion.amount))}
                 {Number(estimateSuggestion.discount) > 0
@@ -4429,24 +4251,24 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
               </div>
             )}
             {estimateSuggestion?.blocked && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 Estimate #{estimateSuggestion.shortRef}: {estimateSuggestion.blockReason} —
                 enter the amount collected.
               </div>
             )}
             {isCommercialCustomer && Number(amount) > 0 && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 Commercial: ~7% county sales tax is added at invoicing — total
                 recorded as paid ≈ {fmtCurrency(estTaxInclusiveTotal)}.
               </div>
             )}
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Payment already collected by</div>
+            <div className="text-14 text-ink-secondary mb-1">Payment already collected by</div>
             <Select
               value={method}
               onChange={(e) => setMethod(e.target.value)}
-              className="w-full h-9 px-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             >
               {methodOptions.map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
@@ -4454,58 +4276,58 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
             </Select>
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Term starts</div>
+            <div className="text-14 text-ink-secondary mb-1">Term starts</div>
             <Input
               type="date"
               value={termStart}
               onChange={(e) => handleStartChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Term ends</div>
+            <div className="text-14 text-ink-secondary mb-1">Term ends</div>
             <Input
               type="date"
               value={termEnd}
               onChange={(e) => setTermEnd(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block sm:col-span-2">
-            <div className="ui-label text-ink-secondary mb-1">Reference</div>
+            <div className="text-14 text-ink-secondary mb-1">Reference</div>
             <Input
               value={reference}
               onChange={(e) => setReference(e.target.value)}
               placeholder="Receipt, check, Zelle, or Stripe reference"
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block sm:col-span-2">
-            <div className="ui-label text-ink-secondary mb-1">Note</div>
+            <div className="text-14 text-ink-secondary mb-1">Note</div>
             <Textarea
               rows={3}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="w-full px-2.5 py-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
-        </div>
         {error && (
-          <div className="mx-4 mb-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+            <div role="alert" className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {error}
           </div>
         )}
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-hairline border-zinc-200">
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
           <Button onClick={handleSubmit} disabled={submitDisabled}>
             {saving ? "Recording..." : "Create paid annual term"}
           </Button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+        </DialogFooter>
+      </Dialog>
+      {confirmDialog}
+    </>
   );
 }
 
@@ -4517,12 +4339,12 @@ function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCre
   return (
     <>
       {depositCreditError && (
-        <div className="sm:col-span-2 text-14 text-alert-fg bg-red-50 border-hairline border-red-200 rounded-sm p-2.5">
+        <div className="sm:col-span-2 text-14 text-alert-fg bg-alert-bg rounded-md p-3">
           {depositCreditError}
         </div>
       )}
       {depositCredit && depositCredit.payerBilled && (
-        <div className="sm:col-span-2 text-ui-label text-zinc-900 bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
+        <div className="sm:col-span-2 text-14 text-ink-primary bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3">
           ${Number(depositCredit.amount).toFixed(2)} deposit credit on file
           {depositCredit.estimateSlug ? ` (estimate ${depositCredit.estimateSlug})` : ""} — NOT
           applied here: this customer's invoices bill to a third party, and the homeowner's
@@ -4530,13 +4352,13 @@ function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCre
         </div>
       )}
       {depositCredit && !depositCredit.payerBilled && (
-        <div className="sm:col-span-2 text-ui-label text-zinc-900 bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
+        <div className="sm:col-span-2 text-14 text-ink-primary bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3">
           <label className="flex items-start gap-2 cursor-pointer">
             <input
               type="checkbox"
               checked={applyCredit}
               onChange={(e) => onToggleCredit(e.target.checked)}
-              className="mt-0.5 u-focus-ring"
+              className="mt-1 u-focus-ring"
             />
             <span>
               Apply ${Number(depositCredit.amount).toFixed(2)} deposit credit on file
@@ -4553,8 +4375,8 @@ function AnnualPrepayDepositBanner({ depositCreditError, depositCredit, applyCre
   );
 }
 
-export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], onClose, onSaved, allowChargeInPerson = false, onChargeInPerson }) {
-  const density = useUiDensity();
+export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], onClose, onSaved }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const initialStart = defaultAnnualPrepayStart(activeTerm);
   const serviceOptions = deriveAnnualPrepayServiceOptions(customer, activeTerm, prepaidPlans, annualPrepayTerms);
   const defaultServiceBase = serviceOptions[0]?.value || inferAnnualPrepayServiceBase(customer, activeTerm, prepaidPlans);
@@ -4710,21 +4532,33 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
   // omission is not a waiver (codex #3591 r37 P1). Confirm the extra line
   // with staff and re-submit carrying the server-derived figure + anchor.
   const mintAnnualPrepay = async (payload) => {
+    const confirmNoticedAmount = async (msg) => await confirm(msg, {
+      title: "Confirm renewal amount",
+      confirmLabel: "Send with this amount",
+    });
     try {
-      return await sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay-invoice`, {
+      return await sendWithNoticedAmountConfirm(
+        (ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay-invoice`, {
         method: "POST",
         body: JSON.stringify({ ...payload, ...ack }),
-      }));
+        }),
+        confirmNoticedAmount,
+      );
     } catch (err) {
       const refusal = err?.body;
       // scheduledServiceId is null for a NEW rodent prepay with no series
       // yet — the mint derives the setup from the coverage family then.
       if (err?.status === 409 && refusal?.setupFeeRequired && Number(refusal.setupFeeAmount) > 0) {
-        const ok = window.confirm(
+        const ok = await confirm(
           `${refusal.error}\n\nAdd the $${Number(refusal.setupFeeAmount).toFixed(2)} Bait Station Setup line to this invoice?`,
+          {
+            title: "Add bait station setup",
+            confirmLabel: `Add $${Number(refusal.setupFeeAmount).toFixed(2)} setup`,
+          },
         );
         if (!ok) throw new Error("Annual prepay not created — the bait-station setup must ride the invoice.");
-        return sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay-invoice`, {
+        return sendWithNoticedAmountConfirm(
+          (ack) => adminFetch(`/admin/customers/${customer.id}/annual-prepay-invoice`, {
           method: "POST",
           body: JSON.stringify({
             ...payload,
@@ -4732,7 +4566,9 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             ...(refusal.scheduledServiceId ? { scheduledServiceId: String(refusal.scheduledServiceId) } : {}),
             ...ack,
           }),
-        }));
+          }),
+          confirmNoticedAmount,
+        );
       }
       throw err;
     }
@@ -4765,14 +4601,10 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             : {}),
       });
       // Advisory warnings (the promised first visit overlaps another job) —
-      // blocking on purpose, and BEFORE the delivery check: the invoice and
-      // term are already minted either way, and onSaved closes this modal.
-      if (Array.isArray(result?.warnings) && result.warnings.length) window.alert(result.warnings.join("\n\n"));
-      if (result?.delivery && result.delivery.ok === false) {
-        const reason = result.delivery.error || result.delivery.sms?.error || result.delivery.email?.error || "delivery failed";
-        setError(`Invoice created, but delivery failed: ${reason}. Open Invoices to resend.`);
-        setSaving(false);
-        return;
+      // blocking on purpose: the invoice and term are already minted, sent or
+      // not, and onSaved closes this modal and reports a failed delivery.
+      if (Array.isArray(result?.warnings) && result.warnings.length) {
+        await confirm(result.warnings.join("\n\n"), { title: "Schedule warning", confirmLabel: "OK", cancelLabel: null });
       }
       await onSaved?.(result);
     } catch (err) {
@@ -4781,86 +4613,16 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
     }
   };
 
-  // Charge in person (Tap to Pay): mint the prepay invoice WITHOUT sending or
-  // creating the term (chargeInPerson), then hand it to the caller's payment sheet.
-  // The term is created + activated by the payment webhook, so an aborted charge
-  // leaves no orphan term. Only offered when the caller opts in (completion screen).
-  const handleChargeInPerson = async () => {
-    if (submitDisabled) return;
-    setSaving(true);
-    setError("");
-    try {
-      const result = await mintAnnualPrepay({
-          amount: Number(amount),
-          serviceType: serviceType.trim(),
-          visitCount: Number.parseInt(visitCount, 10),
-          coverageCadence,
-          termStart,
-          termEnd,
-          dueDate,
-          ...(firstVisitDate ? { firstVisitDate } : {}),
-          ...(firstVisitDate && firstVisitWindowStart ? { firstVisitWindowStart } : {}),
-          note: note.trim() || undefined,
-          // Same visible-banner gate + estimate echo as the send path — never
-          // apply a credit the operator didn't see.
-          applyDepositCredit: !!(depositCredit && !depositCredit.payerBilled && applyCredit),
-          ...(depositCredit && !depositCredit.payerBilled && applyCredit
-            ? { depositCreditEstimateId: depositCredit.estimateId, depositCreditAmount: depositCredit.amount }
-            : {}),
-          chargeInPerson: true,
-      });
-      // Same advisory-overlap surfacing as the send path (blocking: the
-      // modal closes / hands off to the payment sheet right after).
-      if (Array.isArray(result?.warnings) && result.warnings.length) window.alert(result.warnings.join("\n\n"));
-      // Credit covered the whole invoice — it's already settled server-side,
-      // so there's nothing for the payment sheet to collect.
-      if (result?.settledByDepositCredit) {
-        await onSaved?.(result);
-        return;
-      }
-      onChargeInPerson?.(result.invoice);
-    } catch (err) {
-      setError(err.message || "Couldn't start the charge");
-      setSaving(false);
-    }
-  };
-
-  // Owns Escape and the focus trap while open (the profile's window-level
-  // Escape defers to any open sub-modal); backdrop clicks stop here so they
-  // never bubble through the React tree to the profile overlay's onClose.
-  const dialogRef = useModalFocus(true, () => !saving && onClose?.());
-  return createPortal(
-    <div data-ui-density={density}
-      className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1120] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!saving) onClose?.();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Send annual prepay invoice"
-        className="bg-white w-full min-h-full sm:min-h-0 max-w-none sm:max-w-[540px] rounded-none sm:rounded-sm border-hairline border-zinc-300 my-0 sm:my-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-hairline border-zinc-200">
-          <div>
-            <div className="text-15 font-medium text-zinc-900">Send annual prepay invoice</div>
-            <div className="text-ui-caption text-ink-secondary mt-0.5">{customerName}</div>
-          </div>
-          <button data-ui-text-action
-            onClick={() => !saving && onClose?.()}
-            aria-label="Close"
-            className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-          >
-            ×
-          </button>
-        </div>
-        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+  return (
+    <>
+      <Dialog open onClose={() => !saving && onClose?.()} size="md">
+        <DialogHeader>
+          <DialogTitle>Send annual prepay invoice</DialogTitle>
+          <div className="text-14 text-ink-secondary mt-1">{customerName}</div>
+        </DialogHeader>
+        <DialogBody className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {activeTermEnd && (
-            <div className="sm:col-span-2 text-ui-label text-ink-secondary bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5">
+            <div className="sm:col-span-2 text-14 text-ink-secondary bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3">
               Current term ends {fmtDate(activeTermEnd)}
             </div>
           )}
@@ -4879,11 +4641,11 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             customerId={customer?.id}
           />
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Cadence</div>
+            <div className="text-14 text-ink-secondary mb-1">Cadence</div>
             <Select
               value={coverageCadence}
               onChange={(e) => handleCadenceChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             >
               {annualPrepayCadenceOptionsFor(coverageCadence, labelIsLawnPlan(serviceType) ? defaultCoverageCadence : null).map((option) => (
                 <option key={option.value} value={option.value}>
@@ -4893,7 +4655,7 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             </Select>
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Applications covered</div>
+            <div className="text-14 text-ink-secondary mb-1">Applications covered</div>
             <Input
               type="number"
               min="1"
@@ -4901,11 +4663,11 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
               step="1"
               value={visitCount}
               onChange={(e) => handleVisitCountChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">
+            <div className="text-14 text-ink-secondary mb-1">
               {isCommercialCustomer ? "Pre-tax service amount" : "Invoice amount"}
             </div>
             <Input
@@ -4914,49 +4676,49 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
               step="0.01"
               value={amount}
               onChange={(e) => handleAmountChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
             {perVisit > 0 && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 {fmtCurrency(perVisit)} per application
               </div>
             )}
             {isCommercialCustomer && Number(amount) > 0 && (
-              <div className="text-ui-caption text-ink-secondary mt-1">
+              <div className="text-14 text-ink-secondary mt-1">
                 Commercial: ~7% county sales tax is added — customer is invoiced
                 ≈ {fmtCurrency(estTaxInclusiveTotal)}.
               </div>
             )}
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Term starts</div>
+            <div className="text-14 text-ink-secondary mb-1">Term starts</div>
             <Input
               type="date"
               value={termStart}
               onChange={(e) => handleStartChange(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Term ends</div>
+            <div className="text-14 text-ink-secondary mb-1">Term ends</div>
             <Input
               type="date"
               value={termEnd}
               onChange={(e) => setTermEnd(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">Invoice due</div>
+            <div className="text-14 text-ink-secondary mb-1">Invoice due</div>
             <Input
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">First visit (optional)</div>
+            <div className="text-14 text-ink-secondary mb-1">First visit (optional)</div>
             <Input
               type="date"
               value={firstVisitDate}
@@ -4969,57 +4731,52 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
               }}
               min={termStart || undefined}
               max={termEnd || undefined}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
-            <div className="text-ui-caption text-ink-secondary mt-1">
+            <div className="text-14 text-ink-secondary mt-1">
               {firstVisitDateError || "Date you already promised the customer. Blank starts coverage at the term start."}
             </div>
           </label>
           <label className="block">
-            <div className="ui-label text-ink-secondary mb-1">First visit time</div>
+            <div className="text-14 text-ink-secondary mb-1">First visit time</div>
             <Input
               type="time"
               step={3600}
               value={firstVisitWindowStart}
               onChange={(e) => setFirstVisitWindowStart(e.target.value)}
               disabled={!firstVisitDate}
-              className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring disabled:bg-zinc-100 disabled:text-zinc-400"
+              className="w-full"
             />
-            <div className="text-ui-caption text-ink-secondary mt-1">
+            <div className="text-14 text-ink-secondary mt-1">
               {firstVisitTimeError || "Arrival time for visit 1, on the hour. Needs a first-visit date."}
             </div>
           </label>
           <label className="block sm:col-span-2">
-            <div className="ui-label text-ink-secondary mb-1">Invoice note</div>
+            <div className="text-14 text-ink-secondary mb-1">Invoice note</div>
             <Textarea
               rows={3}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="w-full px-2.5 py-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
             />
           </label>
-        </div>
         {error && (
-          <div className="mx-4 mb-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+            <div role="alert" className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {error}
           </div>
         )}
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-hairline border-zinc-200">
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          {allowChargeInPerson && (
-            <Button variant="secondary" onClick={handleChargeInPerson} disabled={submitDisabled}>
-              {saving ? "Working…" : "Charge in person"}
-            </Button>
-          )}
           <Button onClick={handleSubmit} disabled={submitDisabled}>
             {saving ? "Sending..." : "Create & send invoice"}
           </Button>
-        </div>
-      </div>
-    </div>,
-    document.body,
+        </DialogFooter>
+      </Dialog>
+      {confirmDialog}
+    </>
   );
 }
 
@@ -5031,7 +4788,6 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
 // blocked. The server re-checks eligibility on confirm.
 // ============================================================================
 export function CancelSignupModal({ customer, onClose, onDone }) {
-  const density = useUiDensity();
   const [preview, setPreview] = useState(null);
   const [loadErr, setLoadErr] = useState("");
   const [running, setRunning] = useState(false);
@@ -5068,49 +4824,27 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
     setRunning(false);
   };
 
-  // Owns Escape and the focus trap while open (the profile's window-level
-  // Escape defers to any open sub-modal); backdrop clicks stop here so they
-  // never bubble through the React tree to the profile overlay's onClose.
-  const dialogRef = useModalFocus(true, () => !running && onClose?.());
-  return createPortal(
-    <div data-ui-density={density}
-      className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1100] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!running) onClose();
-      }}
+  return (
+    <Dialog
+      open
+      onClose={() => !running && onClose?.()}
+      size="md"
+      aria-label="Cancel signup and refund deposit"
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Cancel signup and refund deposit"
-        className="bg-white w-full min-h-full sm:min-h-0 max-w-none sm:max-w-[560px] rounded-none sm:rounded-sm border-hairline border-zinc-300 my-0 sm:my-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-hairline border-zinc-200">
-          <div className="text-15 font-medium text-zinc-900">
-            Cancel signup &amp; refund deposit
-          </div>
-          <button data-ui-text-action
-            onClick={() => !running && onClose()}
-            aria-label="Close"
-            className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-          >
-            ×
-          </button>
-        </div>
-        <div className="p-4 text-ui-body text-zinc-900">
+      <DialogHeader>
+        <DialogTitle>Cancel signup &amp; refund deposit</DialogTitle>
+      </DialogHeader>
+      <DialogBody className="text-14 text-ink-primary">
           {!preview && !loadErr && (
             <div className="text-ink-secondary">Checking eligibility…</div>
           )}
           {loadErr && (
-            <div className="px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">{loadErr}</div>
+          <div className="px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">{loadErr}</div>
           )}
           {preview && !preview.eligible && !result && (
             <div>
               <div className="mb-2">This customer can’t be cancelled through this flow:</div>
-              <ul className="list-disc pl-5 text-ink-secondary">
+            <ul className="list-disc pl-6 text-ink-secondary">
                 {preview.blockers.map((b, i) => (<li key={i}>{b}</li>))}
               </ul>
             </div>
@@ -5120,14 +4854,14 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
               {/* First-run lesson (2026-07-15): the preview reads "done"
                   enough that the owner closed it here thinking the run had
                   fired. State the not-yet-ness explicitly. */}
-              <div className="mb-3 px-2.5 py-1.5 bg-zinc-50 border-hairline border-zinc-200 rounded-xs text-ui-body text-zinc-900">
+            <div className="mb-3 px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md text-14 text-ink-primary">
                 <span className="font-medium">Preview only — nothing has happened yet.</span>{" "}
                 <span className="text-ink-secondary">
-                  No refund is issued and nothing is cancelled until you press the red button below.
+                No refund is issued and nothing is cancelled until you press "Cancel &amp; refund {fmtCurrency(preview.refundTotal)} now" below.
                 </span>
               </div>
               <div className="mb-3">Pressing it will, in order:</div>
-              <ul className="list-disc pl-5 mb-3">
+            <ul className="list-disc pl-6 mb-3">
                 {preview.invoices.length > 0 && (
                   <li>
                     Void {preview.invoices.map((inv) => `${inv.invoiceNumber || "invoice"} (${fmtCurrency(inv.total)})`).join(", ")}
@@ -5146,7 +4880,7 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
                 <li>Refund the <span className="font-medium u-nums">{fmtCurrency(preview.refundTotal)}</span> deposit to the original payment method</li>
                 <li>Email the customer a cancellation + refund confirmation</li>
               </ul>
-              <div className="text-ui-label text-ink-secondary">
+            <div className="text-14 text-ink-secondary">
                 The refund is issued through Stripe and typically lands in 5–10 business days.
               </div>
             </div>
@@ -5158,7 +4892,7 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
                   ? "Partially done — check the notes below."
                   : "Done."}
               </div>
-              <ul className="list-disc pl-5">
+            <ul className="list-disc pl-6">
                 <li>Invoices voided: {result.invoicesVoided.length ? result.invoicesVoided.join(", ") : "none"}</li>
                 <li>Visits cancelled: {result.visitsCancelled}</li>
                 <li>Refunded: <span className="u-nums">{fmtCurrency(result.refunded)}</span></li>
@@ -5169,44 +4903,42 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
                 </li>
               </ul>
               {result.refundSkipped && (
-                <div className="mt-2 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   {result.refundSkipped}
                 </div>
               )}
               {result.refundIncomplete && (
-                <div className="mt-2 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   {result.refundIncomplete}
                 </div>
               )}
               {result.visitFailures?.length > 0 && (
-                <div className="mt-2 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   {result.visitFailures.length} visit(s) could not be cancelled — handle them on the Schedule page.
                 </div>
               )}
               {result.unresolvedInvoices?.length > 0 && (
-                <div className="mt-2 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   Open visit invoice(s) could not be voided: {result.unresolvedInvoices.join(", ")} — resolve on the Invoices page.
                 </div>
               )}
             </div>
           )}
           {runErr && (
-            <div className="mt-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">{runErr}</div>
+          <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">{runErr}</div>
           )}
-        </div>
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-hairline border-zinc-200">
-          <Button variant="secondary" onClick={onClose} disabled={running}>
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose} disabled={running}>
             {result ? "Close" : "Close without cancelling"}
           </Button>
           {preview?.eligible && !result && (
-            <Button variant="danger" onClick={confirm} disabled={running}>
+          <Button onClick={confirm} disabled={running}>
               {running ? "Working…" : `Cancel & refund ${fmtCurrency(preview.refundTotal)} now`}
             </Button>
           )}
-        </div>
-      </div>
-    </div>,
-    document.body,
+      </DialogFooter>
+    </Dialog>
   );
 }
 
@@ -5238,7 +4970,6 @@ function paymentRefundState(p) {
 }
 
 export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
-  const density = useUiDensity();
   const { refundedCents, remainingCents } = paymentRefundState(payment);
   // The entered amount is BASE dollars: the server adds the prorated share
   // of the recorded card surcharge on top and caps the gross at the
@@ -5343,37 +5074,12 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
     setRunning(false);
   };
 
-  // Owns Escape and the focus trap while open (the profile's window-level
-  // Escape defers to any open sub-modal); backdrop clicks stop here so they
-  // never bubble through the React tree to the profile overlay's onClose.
-  const dialogRef = useModalFocus(true, () => !running && onClose?.());
-  return createPortal(
-    <div data-ui-density={density}
-      className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1100] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-      onClick={(e) => {
-        e.stopPropagation();
-        if (!running) onClose();
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Refund payment"
-        className="bg-white w-full min-h-full sm:min-h-0 max-w-none sm:max-w-[440px] rounded-none sm:rounded-sm border-hairline border-zinc-300 my-0 sm:my-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-4 py-3 border-b border-hairline border-zinc-200">
-          <div className="text-15 font-medium text-zinc-900">Refund payment</div>
-          <button data-ui-text-action
-            onClick={() => !running && onClose()}
-            aria-label="Close"
-            className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-          >
-            ×
-          </button>
-        </div>
-        <div className="p-4 text-ui-body text-zinc-900">
+  return (
+    <Dialog open onClose={() => !running && onClose?.()} size="md">
+      <DialogHeader>
+        <DialogTitle>Refund payment</DialogTitle>
+      </DialogHeader>
+      <DialogBody className="text-14 text-ink-primary">
           {done ? (
             <div>
               <div className="mb-2 font-medium">
@@ -5384,11 +5090,11 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
                   : ""}
                 .
               </div>
-              <div className="text-ui-label text-ink-secondary">
+            <div className="text-14 text-ink-secondary">
                 Issued through Stripe — it typically lands in 5–10 business days.
               </div>
               {done.refreshErr && (
-                <div className="mt-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   {done.refreshErr}
                 </div>
               )}
@@ -5397,12 +5103,8 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
             <div>
               <div className="mb-1 flex justify-between gap-3">
                 <span className="text-ink-secondary">Payment</span>
-                <span className="u-nums">
-                  {fmtCurrency(payment.amount)}
-                  {payment.card_brand
-                    ? ` · ${payment.card_brand} …${payment.last_four}`
-                    : ""}{" "}
-                  · {fmtDateOnly(payment.payment_date)}
+                <span className="u-nums text-right">
+                  {[fmtCurrency(payment.amount), paymentSourceLabel(payment), fmtDateOnly(payment.payment_date)].filter(Boolean).join(" · ")}
                 </span>
               </div>
               {refundedCents > 0 && (
@@ -5417,7 +5119,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
               </div>
               <label
                 htmlFor="refund-amount"
-                className="block text-ui-label text-ink-secondary mb-1"
+              className="block text-14 text-ink-secondary mb-1"
               >
                 Refund amount
               </label>
@@ -5433,37 +5135,36 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
                 onChange={(e) => setAmountStr(e.target.value)}
               />
               {amountStr !== "" && !amountValid && (
-                <div className="mt-1.5 text-ui-label text-alert-fg">
+              <div className="mt-2 text-14 text-alert-fg">
                   Enter an amount between $0.01 and{" "}
                   {fmtCurrency(maxEntryCents / 100)}.
                 </div>
               )}
               {remainingSurchargeCents > 0 && (
-                <div className="mt-2 text-ui-label text-ink-secondary">
+              <div className="mt-2 text-14 text-ink-secondary">
                   The {fmtCurrency(remainingSurchargeCents / 100)} card-surcharge
                   share is returned automatically on top — in full with a full
                   refund, prorated with a partial amount.
                 </div>
               )}
-              <div className="mt-2 text-ui-label text-ink-secondary">
+            <div className="mt-2 text-14 text-ink-secondary">
                 Issued through Stripe — refunds typically land in 5–10 business
                 days.
               </div>
               {err && (
-                <div className="mt-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+              <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
                   {err}
                 </div>
               )}
             </div>
           )}
-        </div>
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-hairline border-zinc-200">
-          <Button variant="secondary" onClick={onClose} disabled={running}>
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose} disabled={running}>
             {done ? "Close" : "Cancel"}
           </Button>
           {!done && (
             <Button
-              variant="danger"
               onClick={confirm}
               disabled={running || !amountValid}
             >
@@ -5474,33 +5175,20 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
                   : "Refund"}
             </Button>
           )}
-        </div>
-      </div>
-    </div>,
-    document.body,
+      </DialogFooter>
+    </Dialog>
   );
 }
 
 // ============================================================================
 // MAIN COMPONENT
 // ============================================================================
-function CustomerWorkspaceHeader({
-  c,
-  isAdmin,
-  unreadConversations,
-  onEdit,
-  onTab,
-  onMessage,
-  onSendLink,
-  menuOpen,
-  setMenuOpen,
-  menuRef,
-}) {
-  const menuId = useId();
-  const name =
-    [c.firstName, c.lastName].filter(Boolean).join(" ").trim() ||
-    "Unnamed customer";
-  const address = c.address ? formatAddress(c.address) : "";
+const customerDisplayName = (c) =>
+  [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed customer";
+
+function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onAsk }) {
+  const name = customerDisplayName(c);
+  const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
     .map((suffix) => ({
       name: c[`serviceContact${suffix}Name`],
@@ -5508,210 +5196,68 @@ function CustomerWorkspaceHeader({
       email: c[`serviceContact${suffix}Email`],
     }))
     .filter((contact) => contact.phone || contact.email);
-  const actions = [
-    ...(isAdmin
-      ? [
-          {
-            label: "Book appointment",
-            href: `/admin/schedule?customer=${c.id}`,
-          },
-          { label: "Invoices", href: `/admin/invoices?customer=${c.id}` },
-        ]
-      : []),
-    { label: "Activity & notes", onClick: () => onTab("comms") },
-    ...(c.phone && isAdmin
-      ? [{ label: "Send link", onClick: onSendLink }]
-      : []),
-    ...(isAdmin ? [{ label: "Edit customer", onClick: onEdit }] : []),
-  ];
+  const linkAction = buttonStyles({ density: "comfortable", className: "shrink-0" });
   return (
     <header className="c360-workspace-header">
-      <div className="c360-workspace-identity">
-        <div className="c360-workspace-name">
-          <div className="c360-workspace-name-row">
-            <h1 className="ui-record-title">{name}</h1>
-            <StageBadgeV2 stage={c.pipelineStage} />
-          </div>
-          <div className="c360-workspace-meta">
-            <TierBadgeV2 tier={c.tier} />
-            {c.memberSince && (
-              <span>
-                Customer since{" "}
-                {formatETDateOnly(c.memberSince, {
-                  month: "short",
-                  year: "numeric",
-                })}
-              </span>
-            )}
-            {c.profileLabel && (
-              <Badge className="normal-case tracking-normal">
-                {c.profileLabel}
-              </Badge>
-            )}
-            {c.contactRole && c.contactRole !== "owner" && (
-              <Badge
-                className="normal-case tracking-normal"
-                title={contactRoleTitle(c.contactRole)}
-              >
-                {contactRoleLabel(c.contactRole)}
-              </Badge>
-            )}
-          </div>
-        </div>
+      <div className="c360-workspace-meta">
+        <StageBadgeV2 stage={c.pipelineStage} />
+        <TierBadgeV2 tier={c.tier} />
+        {c.memberSince && (
+          <span>
+            Customer since{" "}
+            {formatETDateOnly(c.memberSince, { month: "short", year: "numeric" })}
+          </span>
+        )}
+        {c.profileLabel && <Badge>{c.profileLabel}</Badge>}
+        <CustomerContactRoleBadge role={c.contactRole} />
       </div>
-      <div className="c360-workspace-actions ui-record-actions">
+      <div className="c360-workspace-actions u-scroll-strip flex gap-2" role="group" aria-label="Customer actions">
         {c.phone && (
-          <Button className="c360-message-action" aria-haspopup="dialog" onClick={(event) => {
+          <Button className="c360-message-action shrink-0 max-md:only:w-full" aria-haspopup="dialog" onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true });
             onMessage();
           }}>
-            <MessageSquare size={16} />
             Message
             {unreadConversations > 0 && (
-              <span
-                className="c360-unread-count"
-                aria-label={`${unreadConversations} conversations needing a reply`}
-              >
+              <span className="c360-unread-count" aria-label={`${unreadConversations} conversations needing a reply`}>
                 {unreadConversations}
               </span>
             )}
           </Button>
         )}
+        {/* The call bridge, booking and billing are office work: a technician reads the number and sends messages. */}
         {isAdmin && (
-          <a
-            className={buttonStyles({ variant: "secondary", density: "comfortable" })}
-            href={customerEstimateHref({ ...c, address })}
-          >
-            <FileText size={16} />
-            Create estimate
-          </a>
+          <>
+            {c.phone && <Button className="shrink-0" onClick={() => callViaBridge(c.phone, name, undefined, c.id)}>Call</Button>}
+            <Link className={linkAction} to={bookingUrl(c.id)}>Book appointment</Link>
+            <Link className={linkAction} to={customerEstimateHref({ ...c, address })}>Create estimate</Link>
+            <Link className={linkAction} to={`/admin/invoices?customer=${c.id}`}>Invoices</Link>
+            <Button className="shrink-0" onClick={onEdit}>Edit customer</Button>
+            {c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
+            {onAsk && <Button className="shrink-0" onClick={onAsk}>Ask</Button>}
+          </>
         )}
-        <div
-          className="c360-more-action"
-          ref={menuRef}
-          data-modal-escape-owned={menuOpen ? "true" : undefined}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && menuOpen) {
-              event.stopPropagation();
-              setMenuOpen(false);
-              menuRef.current?.querySelector("button")?.focus();
-            }
-          }}
-        >
-          <Button
-            variant="ghost"
-            className="ui-icon-action"
-            aria-label="More customer actions"
-            aria-expanded={menuOpen}
-            aria-controls={menuId}
-            onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              setMenuOpen((open) => !open);
-            }}
-          >
-            <MoreHorizontal size={20} />
-          </Button>
-          {menuOpen && (
-            <div id={menuId} className="ui-action-menu">
-              {actions.map((action) =>
-                action.href ? (
-                  <a
-                    key={action.label}
-                    className={buttonStyles({ variant: "ghost", density: "comfortable", className: "ui-menu-action" })}
-                    href={action.href}
-                  >
-                    {action.label}
-                  </a>
-                ) : (
-                  <Button
-                    key={action.label}
-                    type="button"
-                    variant="ghost"
-                    className="ui-menu-action"
-                    onClick={() => {
-                      menuRef.current?.querySelector("button")?.focus();
-                      setMenuOpen(false);
-                      action.onClick();
-                    }}
-                  >
-                    {action.label}
-                  </Button>
-                ),
-              )}
-            </div>
-          )}
-        </div>
       </div>
       <div className="c360-workspace-contact" aria-label="Contact details">
-        {c.phone && (
-          <div>
-            {/* The call bridge is owner-only: a technician only reads the number. */}
-            {isAdmin && (
-              <Button
-                variant="secondary"
-                className="c360-contact-action"
-                onClick={() => callViaBridge(c.phone, name, undefined, c.id)}
-              >
-                <Phone size={16} />
-                Call
-              </Button>
-            )}
-            <span>{c.phone}</span>
-          </div>
-        )}
+        {c.phone && <span><Phone size={16} aria-hidden="true" />{phoneLabel(c.phone)}</span>}
         {c.email && (
-          <div>
-            <a
-              className={buttonStyles({ variant: "secondary", density: "comfortable", className: "c360-contact-action" })}
-              href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(c.email)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <Mail size={16} />
-              Email
-            </a>
-            <span>{c.email}</span>
-          </div>
+          <a href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(c.email)}`} target="_blank" rel="noopener noreferrer">
+            <Mail size={16} aria-hidden="true" />{c.email}
+          </a>
         )}
         {address && (
-          <div>
-            <a
-              className={buttonStyles({ variant: "secondary", density: "comfortable", className: "c360-contact-action" })}
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <MapPin size={16} />
-              Address
-            </a>
-            <span>{address}</span>
-          </div>
+          <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer">
+            <MapPin size={16} aria-hidden="true" />{address}
+          </a>
         )}
       </div>
       {contacts.length > 0 && (
-        <details className="c360-additional-contacts">
-          <summary>Service contacts ({contacts.length})</summary>
+        <details className="c360-additional-contacts c360-fold">
+          <summary>Service contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
           {contacts.map((contact, index) => (
             <div key={index}>
               <span>{contact.name || `Service contact ${index + 1}`}</span>
-              {contact.phone && (
-                <CallBridgeLink
-                  phone={contact.phone}
-                  customerName={contact.name || name}
-                  customerIdHint={c.id}
-                >
-                  {contact.phone}
-                </CallBridgeLink>
-              )}
-              {contact.email && (
-                <a
-                  href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(contact.email)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {contact.email}
-                </a>
-              )}
+              <CustomerContactLinks phone={contact.phone} email={contact.email} customerName={contact.name || name} customerIdHint={c.id} />
             </div>
           ))}
         </details>
@@ -5737,7 +5283,7 @@ function CustomerContactLinks({
           customerIdHint={customerIdHint}
           className={phoneClassName}
         >
-          {phone}
+          {phoneLabel(phone)}
         </CallBridgeLink>
       )}
       {email && (
@@ -5758,74 +5304,35 @@ function CustomerContactRoleBadge({ role }) {
   return (
     <Badge
       tone="neutral"
-      className="normal-case tracking-normal"
       title={contactRoleTitle(role)}
     >
       {contactRoleLabel(role)}
     </Badge>
   );
 }
-function CustomerAddressLink({ address, mobile = false }) {
-  const parts = [
-    address?.line1,
-    address?.line2,
-    address?.city,
-    address?.state,
-    address?.zip,
-  ].filter(Boolean);
-  const visible = mobile ? address?.line1 || address?.city : parts.length > 0;
-  if (!visible) return null;
-  const label = mobile ? parts.join(", ") : formatAddress(address);
-  return (
-    <a
-      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(label)}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={
-        mobile
-          ? "block text-ui-body text-ink-secondary no-underline hover:text-zinc-900 mb-2 truncate"
-          : "text-zinc-900 hover:underline"
-      }
-    >
-      {label}
-    </a>
-  );
+function CustomerMessageTime({ message }) {
+  return <div className="text-14 mt-1 text-right text-ink-secondary">{timeAgo(message.createdAt)}</div>;
 }
-function CustomerMessageTime({ message, inverted = false }) {
-  return (
-    <div
-      className={cn(
-        "text-ui-caption mt-1 text-right",
-        inverted ? "text-zinc-300" : "text-ink-secondary",
-      )}
-    >
-      {timeAgo(message.createdAt)}
-    </div>
-  );
-}
-function CustomerSmsMessage({ message: m, embedded, reactionBadges }) {
+function CustomerSmsMessage({ message: m, reactionBadges }) {
   const inbound = m.direction === "inbound";
   return (
     <div
       className={cn(
-        "max-w-[75%] px-3 py-2 text-ui-body leading-relaxed border-hairline",
+        "max-w-[75%] px-3 py-2 text-14 leading-relaxed border-hairline",
         inbound
-          ? "self-start bg-zinc-50 border-zinc-200 text-zinc-900 rounded-sm rounded-bl-xs"
-          : "self-end bg-zinc-900 border-zinc-900 text-white rounded-sm rounded-br-xs",
+          ? "self-start bg-surface-sunken border-zinc-200 text-ink-primary rounded-md rounded-bl-sm"
+          : "self-end bg-[color:var(--waves-ice)] border-[color:var(--waves-ice-border)] text-ink-primary rounded-md rounded-br-sm",
       )}
     >
       {" "}
       <div>{m.body}</div>
-      {embedded && m.media?.length > 0 && (
+      {m.media?.length > 0 && (
         <Suspense fallback={<span>Loading attachments…</span>}>
-          <CustomerMessageMedia
-            media={m.media}
-            inverted={m.direction === "outbound"}
-          />
+          <CustomerMessageMedia media={m.media} />
         </Suspense>
       )}{" "}
       <SmsLikeBadges message={m} badges={reactionBadges} />
-      <CustomerMessageTime message={m} inverted={!inbound} />
+      <CustomerMessageTime message={m} />
     </div>
   );
 }
@@ -5840,30 +5347,30 @@ function CustomerCallMessage({ message: m }) {
   return (
     <div
       className={cn(
-        "max-w-[85%] px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm",
+        "max-w-[85%] px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md",
         inbound ? "self-start" : "self-end",
       )}
     >
       {" "}
       <div className="flex items-center gap-2 mb-1">
         {" "}
-        <span className="text-ui-caption font-medium tracking-label uppercase text-ink-secondary">
+        <span className="text-14 font-medium text-ink-secondary">
           {inbound ? "Call in" : "Call out"}
         </span>
         {duration && (
-          <span className="text-ui-caption u-nums text-zinc-900">{duration}</span>
+          <span className="text-14 u-nums text-ink-primary">{duration}</span>
         )}
         {m.answeredBy && (
-          <span className="text-ui-caption text-ink-secondary">· {m.answeredBy}</span>
+          <span className="text-14 text-ink-secondary">· {m.answeredBy}</span>
         )}
       </div>
       {summary && (
-        <div className="text-ui-label text-zinc-900 leading-relaxed">{summary}</div>
+        <div className="text-14 text-ink-primary leading-relaxed">{summary}</div>
       )}
       {recordingId && (
         <AuthenticatedCallAudio
           recordingId={recordingId}
-          className="mt-1.5 w-full h-8"
+          className="mt-2 w-full h-11"
         />
       )}
       <CustomerMessageTime message={m} />{" "}
@@ -5871,262 +5378,8 @@ function CustomerCallMessage({ message: m }) {
   );
 }
 
-// Overlay tabs whose every panel reads an office-only route (billing, auto-pay, contract documents): a technician's
-// copy would show blanks and 403s.
-const OFFICE_ONLY_OVERLAY_TABS = new Set(["billing", "contracts"]);
-
-// Names the overlay dialog. Only one customer overlay is open at a time.
-const CUSTOMER_OVERLAY_TITLE_ID = "customer-overlay-title";
-
-function c360SmsTarget(c, customerId) {
-  return { id: c.id || customerId, firstName: c.firstName, lastName: c.lastName, phone: c.phone };
-}
-
-function CustomerOverlayHeader({
-  c,
-  isAdmin,
-  openIntelligenceBar,
-  openEditModal,
-  score,
-  onClose,
-  customerId,
-  setAnnualPrepayInvoiceOpen,
-}) {
-  const openMessages = useCustomerSms();
-  const smsCustomer = c360SmsTarget(c, customerId);
-  const customerName = [c.firstName, c.lastName]
-    .filter(Boolean)
-    .join(" ")
-    .trim();
-  return (
-    <>
-      {/* ZONE 1 — STICKY HEADER */}
-      <div className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200">
-        {/* Desktop header (>= 768px) */}
-        <div className="c360-header-desktop px-6 py-4">
-          {" "}
-          <div className="flex justify-between items-start mb-2">
-            {" "}
-            <div className="flex items-center gap-3 flex-wrap">
-              {" "}
-              <div id={CUSTOMER_OVERLAY_TITLE_ID} className="text-22 font-medium tracking-tight text-zinc-900">
-                {c.firstName} {c.lastName}
-              </div>
-              {c.profileLabel && (
-                <Badge className="normal-case tracking-normal">
-                  {c.profileLabel}
-                </Badge>
-              )}
-              <CustomerContactRoleBadge role={c.contactRole} />
-              <HealthCircle score={score} /> <TierBadgeV2 tier={c.tier} />{" "}
-              <StageBadgeV2 stage={c.pipelineStage} />{" "}
-            </div>{" "}
-            <button data-ui-text-action
-              onClick={onClose}
-              aria-label="Close"
-              className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-            >
-              ×
-            </button>{" "}
-          </div>
-          {(c.phone || c.email) && (
-            <div className="flex gap-4 items-center flex-wrap text-ui-label text-ink-secondary mb-1.5">
-              <CustomerContactLinks
-                phone={c.phone}
-                email={c.email}
-                customerName={customerName}
-                customerIdHint={c.id}
-                phoneClassName="u-nums text-zinc-900 hover:underline"
-                emailClassName="text-zinc-900 hover:underline"
-              />
-            </div>
-          )}
-          {[
-            {
-              key: "1",
-              label: "Service contact:",
-              name: c.serviceContactName,
-              phone: c.serviceContactPhone,
-              email: c.serviceContactEmail,
-            },
-            {
-              key: "2",
-              label: "Service contact 2:",
-              name: c.serviceContact2Name,
-              phone: c.serviceContact2Phone,
-              email: c.serviceContact2Email,
-            },
-            {
-              key: "3",
-              label: "Service contact 3:",
-              name: c.serviceContact3Name,
-              phone: c.serviceContact3Phone,
-              email: c.serviceContact3Email,
-            },
-          ]
-            .filter((slot) => slot.phone || slot.email)
-            .map((slot) => (
-              <div key={slot.key} className="text-ui-label text-ink-secondary mb-1.5">
-                {" "}
-                <span className="text-ink-tertiary mr-1">{slot.label}</span>
-                {slot.name && (
-                  <span className="text-zinc-900 mr-2">{slot.name}</span>
-                )}
-                <CustomerContactLinks
-                  phone={slot.phone}
-                  email={slot.email}
-                  customerName={slot.name || customerName}
-                  customerIdHint={c.id}
-                  phoneClassName="u-nums text-zinc-900 hover:underline mr-3"
-                  emailClassName="text-zinc-900 hover:underline"
-                />
-              </div>
-            ))}
-          <div className="flex gap-4 items-center flex-wrap text-ui-label text-ink-secondary mb-2.5">
-            <CustomerAddressLink address={c.address} />
-            {isAdmin && (
-              <>
-                <span className="u-nums text-zinc-900">
-                  {fmtCurrency(c.monthlyRate)}/mo
-                </span>{" "}
-                <span className="u-nums">{fmtCurrency(c.annualValue)}/yr</span>
-              </>
-            )}
-            {c.memberSince && <span>Since {fmtDate(c.memberSince)}</span>}
-          </div>{" "}
-          <div className="flex gap-2 flex-wrap items-center">
-            {isAdmin && openIntelligenceBar && (
-              <Button variant="secondary" className="text-14" onClick={openIntelligenceBar}>Intelligence Bar</Button>
-            )}
-            {c.phone && (
-              <>
-                <Button data-ui-text-action variant="primary" className="text-14" onClick={() => openMessages?.(smsCustomer, { layout: "sheet" })}>Text</Button>
-                {isAdmin && (
-                  <Button data-ui-text-action variant="secondary" className="text-14" onClick={() => callViaBridge(c.phone, `${c.firstName || ""} ${c.lastName || ""}`.trim(), undefined, c.id)}>Call</Button>
-                )}
-              </>
-            )}
-            {/* Booking and invoices are office pages: a technician would land on Today (or get a 403 on Save). */}
-            {isAdmin && (
-              <>
-                <a href={`/admin/schedule?customer=${customerId}`} className={buttonStyles({ variant: "secondary", density: "comfortable", className: "no-underline text-14" })}>Book Appt</a>
-                <a href={`/admin/invoices?customer=${customerId}`} className={buttonStyles({ variant: "secondary", density: "comfortable", className: "no-underline text-14" })}>Invoice</a>
-              </>
-            )}
-            {isAdmin && (
-              <Button data-ui-text-action variant="secondary" className="text-14" onClick={() => setAnnualPrepayInvoiceOpen(true)}>Prepay Invoice</Button>
-            )}
-            {isAdmin && (
-              <Button data-ui-text-action variant="secondary" className="text-14" onClick={openEditModal}>Edit</Button>
-            )}
-          </div>
-        </div>
-        {/* Mobile header (< 768px) — per mobile-admin-audit PR #3 item 2:
-              back / menu / Text pills on top, large name, three-stat row */}
-        <div className="c360-header-mobile px-4 pb-3">
-          {" "}
-          {/* Spacer reserving the fixed top action bar's height (8px top
-                pad + 44px controls + 8px bottom pad = 60px, plus the iPhone
-                safe-area inset) so the name/stats start below it. */}
-          <div
-            aria-hidden="true"
-            style={{
-              height: "calc(68px + env(safe-area-inset-top, 0px))",
-            }}
-          />
-          <div className="text-26 font-medium tracking-tight text-zinc-900 leading-tight mb-1">
-            {c.firstName} {c.lastName}
-          </div>
-          <CustomerAddressLink address={c.address} mobile />
-          {/* Contact — listed on mobile (desktop shows these in its header) */}
-          {(c.phone || c.email) && (
-            <div className="flex flex-col gap-1 mb-3 text-ui-body">
-              <CustomerContactLinks
-                phone={c.phone}
-                email={c.email}
-                customerName={customerName}
-                customerIdHint={c.id}
-                phoneClassName="u-nums text-ink-secondary hover:text-zinc-900 no-underline self-start"
-                emailClassName="text-ink-secondary hover:text-zinc-900 no-underline truncate"
-              />
-            </div>
-          )}
-          <div className="flex items-center gap-2 flex-wrap mb-3">
-            {" "}
-            <TierBadgeV2 tier={c.tier} />{" "}
-            <StageBadgeV2 stage={c.pipelineStage} />{" "}
-            <CustomerContactRoleBadge role={c.contactRole} />
-          </div>{" "}
-          <div className="flex items-stretch gap-3 pt-3 border-0 border-t border-solid border-zinc-200">
-            {" "}
-            {isAdmin && (
-              <>
-            <div className="flex-1">
-              {" "}
-              <div className="ui-label text-ink-tertiary">Monthly</div>{" "}
-              <div className="u-nums text-15 font-medium text-zinc-900 mt-0.5">
-                {fmtCurrency(c.monthlyRate)}
-              </div>{" "}
-            </div>{" "}
-            <div className="flex-1 border-0 border-l border-solid border-zinc-200 pl-3">
-              {" "}
-              <div className="ui-label text-ink-tertiary">Annual</div>{" "}
-              <div className="u-nums text-15 font-medium text-zinc-900 mt-0.5">
-                {fmtCurrency(c.annualValue)}
-              </div>{" "}
-            </div>{" "}
-              </>
-            )}
-            <div className={cn("flex-1", isAdmin && "border-0 border-l border-solid border-zinc-200 pl-3")}>
-              {" "}
-              <div className="ui-label text-ink-tertiary">Health</div>{" "}
-              <div
-                className={cn(
-                  "u-nums text-15 font-medium mt-0.5",
-                  score != null && score < 40
-                    ? "text-alert-fg"
-                    : "text-zinc-900",
-                )}
-              >
-                {score != null ? score : "—"}
-              </div>{" "}
-            </div>{" "}
-          </div>{" "}
-        </div>{" "}
-      </div>
-    </>
-  );
-}
-
-function CustomerProfileAlerts({ alerts }) {
-  return (
-    alerts.length > 0 && (
-      <div className="c360-alerts flex flex-wrap gap-2 px-6 py-3 bg-zinc-50 border-b border-hairline border-zinc-200">
-        {alerts.map((a, i) => (
-          <div
-            key={i}
-            className={cn(
-              "inline-flex items-center gap-1.5 h-6 px-2 text-ui-caption font-medium rounded-xs border-hairline",
-              a.alert
-                ? "bg-alert-bg border-alert-fg text-alert-fg"
-                : "bg-white border-zinc-200 text-zinc-700",
-            )}
-          >
-            {" "}
-            <span className="ui-label text-ui-caption">
-              {a.label}
-            </span>{" "}
-            <span className="normal-case">{a.text}</span>{" "}
-          </div>
-        ))}
-      </div>
-    )
-  );
-}
-
 function CustomerWorkspaceNavigation({
   tabsAnchorRef,
-  c,
   activeTab,
   changeWorkspaceTab,
   profileContentId,
@@ -6135,9 +5388,6 @@ function CustomerWorkspaceNavigation({
   return (
     <>
       <div ref={tabsAnchorRef} className="c360-tabs-anchor" />
-      <div className="c360-sticky-identity">
-        {c.firstName} {c.lastName}
-      </div>
       <Customer360Sections
         active={activeTab}
         onChange={changeWorkspaceTab}
@@ -6147,31 +5397,50 @@ function CustomerWorkspaceNavigation({
     </>
   );
 }
-function CustomerOverlayNavigation({
-  isAdmin,
-  activeTab,
-  setActiveTab,
-  profileContentId,
-}) {
+// One save at a time, and a good save clears the last error.
+function CustomerReviewSwitch({ c, customerId, setData, setProfileActionErr }) {
+  const [saving, setSaving] = useState(false);
+  const patch = (fields) =>
+    setData((prev) => (prev ? { ...prev, customer: { ...prev.customer, ...fields } } : prev));
+  const save = async (val) => {
+    const previous = { hasLeftGoogleReview: !!c.hasLeftGoogleReview, reviewMarkedAt: c.reviewMarkedAt || null };
+    setSaving(true);
+    setProfileActionErr("");
+    patch({ hasLeftGoogleReview: val, reviewMarkedAt: val ? new Date().toISOString() : null });
+    try {
+      await adminFetch(`/admin/customers/${customerId}`, {
+        method: "PUT",
+        body: JSON.stringify({ hasLeftGoogleReview: val }),
+      });
+    } catch (err) {
+      patch(previous);
+      setProfileActionErr(err.message || "Review status failed to save");
+    } finally {
+      setSaving(false);
+    }
+  };
   return (
-    <>
-      {/* ZONE 3 — TAB BAR */}
-      <Customer360Sections
-        active={activeTab}
-        onChange={setActiveTab}
-        contentId={profileContentId}
-        sections={CUSTOMER_360_SECTIONS.filter(
-          (section) =>
-            section.key !== "estimates" &&
-            (isAdmin || !OFFICE_ONLY_OVERLAY_TABS.has(section.key)),
+    <div className="flex items-center justify-between gap-3 mt-6 mb-4 pb-3 border-b border-hairline border-zinc-200">
+      <div>
+        <div id="has-left-review-v2-label" className="text-14 font-medium text-ink-primary">
+          Already left a Google review
+        </div>
+        {c.reviewMarkedAt && c.hasLeftGoogleReview && (
+          <div className="text-14 text-ink-secondary mt-1 u-nums">Marked {fmtDate(c.reviewMarkedAt)}</div>
         )}
+      </div>
+      <Switch
+        id="has-left-review-v2"
+        aria-labelledby="has-left-review-v2-label"
+        checked={!!c.hasLeftGoogleReview}
+        disabled={saving}
+        onChange={save}
       />
-    </>
+    </div>
   );
 }
 
 function CustomerProfileOverview({
-  embedded,
   isAdmin,
   c,
   upcomingFuture,
@@ -6194,40 +5463,35 @@ function CustomerProfileOverview({
   addressNeighbors,
   setData,
   setProfileActionErr,
-  billingSummary,
+  reloadCustomer,
   addressReview,
 }) {
   return (
     <div className="c360-overview-content">
-      {embedded && (
-        <Customer360Summary
-          isAdmin={isAdmin}
-          customer={c}
-          upcoming={upcomingFuture}
-          services={services}
-          comms={comms}
-          commsLoading={commsLoading}
-          commsError={commsErr}
-          balance={data.billingSummary}
-          unread={unreadConversations}
-          preferences={prefs}
-          alerts={alerts}
-          onMessage={openMessages}
-          onTab={changeWorkspaceTab}
-          onViewServices={viewServiceRecords}
-          discounts={discounts}
-          referral={referral}
-        />
-      )}
+      <Customer360Summary
+        isAdmin={isAdmin}
+        customer={c}
+        upcoming={upcomingFuture}
+        services={services}
+        comms={comms}
+        commsLoading={commsLoading}
+        commsError={commsErr}
+        balance={data.billingSummary}
+        unread={unreadConversations}
+        preferences={prefs}
+        alerts={alerts}
+        onMessage={openMessages}
+        onTab={changeWorkspaceTab}
+        onViewServices={viewServiceRecords}
+        discounts={discounts}
+        referral={referral}
+      />
       {addressReview}
       {/* GET/PATCH /admin/requests are owner-only: a technician would only
           see a 403 here. */}
       {isAdmin && <CustomerRequestsPanel customerId={customerId} />}
       {/* GET /admin/customers/:id/moves is requireAdmin: the card renders nothing until that read succeeds. */}
-      {isAdmin && <CustomerMovingCardV2 customerId={customerId} />}
-      {/* both customer-scoped zone endpoints are requireAdmin — a
-                  technician session would only 403 on expand */}
-      {!embedded && isAdmin && <AdminPropertyTools customerId={customerId} />}
+      {isAdmin && <CustomerMovingCardV2 customerId={customerId} onChanged={reloadCustomer} />}
       {accountProperties.length > 0 && (
         <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
           {" "}
@@ -6244,17 +5508,17 @@ function CustomerProfileOverview({
                 .filter(Boolean)
                 .join(", ");
               const className =
-                "text-left rounded-sm border-hairline border-zinc-200 bg-zinc-50 hover:bg-zinc-100 u-focus-ring p-2.5";
+                "text-left rounded-md border-hairline border-zinc-200 bg-surface-sunken hover:bg-surface-card u-focus-ring p-3";
               const content = (
                 <>
                   {" "}
-                  <div className="text-ui-body font-medium text-zinc-900">
+                  <div className="text-14 font-medium text-ink-primary">
                     {p.profileLabel || "Service property"}
                   </div>{" "}
-                  <div className="text-ui-label text-ink-secondary truncate">
+                  <div className="text-14 text-ink-secondary truncate">
                     {addr || "No address on file"}
                   </div>{" "}
-                  <div className="text-ui-caption text-ink-tertiary mt-1">
+                  <div className="text-14 text-ink-secondary mt-1">
                     {fmtCurrency(p.monthlyRate || 0)}/mo
                   </div>{" "}
                 </>
@@ -6300,19 +5564,19 @@ function CustomerProfileOverview({
                 .filter(Boolean)
                 .join(", ");
               const className =
-                "text-left rounded-sm border-hairline border-zinc-200 bg-zinc-50 hover:bg-zinc-100 u-focus-ring p-2.5";
+                "text-left rounded-md border-hairline border-zinc-200 bg-surface-sunken hover:bg-surface-card u-focus-ring p-3";
               const content = (
                 <>
                   {" "}
-                  <div className="text-14 font-medium text-zinc-900">
+                  <div className="text-14 font-medium text-ink-primary">
                     {name}
                   </div>{" "}
                   <div className="text-14 text-ink-secondary truncate">
-                    {[n.phone, STAGE_LABELS[n.pipelineStage] || n.pipelineStage]
+                    {[n.phone && phoneLabel(n.phone), STAGE_LABELS[n.pipelineStage] || n.pipelineStage]
                       .filter(Boolean)
                       .join(" · ") || "No contact on file"}
                   </div>{" "}
-                  <div className="text-ui-label text-ink-tertiary mt-1 truncate">
+                  <div className="text-14 text-ink-secondary mt-1 truncate">
                     {addr || "Address on file"}
                     {n.matchedVia === "property" ? " · secondary property" : ""}
                   </div>{" "}
@@ -6345,171 +5609,7 @@ function CustomerProfileOverview({
       )}
       {/* The review flag is stripped from a technician's copy: the switch would read off for every customer. */}
       {isAdmin && (
-      <div className="flex items-center justify-between mb-4 pb-3 border-b border-hairline border-zinc-200">
-        {" "}
-        <div>
-          {" "}
-          <div id="has-left-review-v2-label" className="text-ui-body font-medium text-zinc-900">
-            Already left a Google review
-          </div>{" "}
-          <div id="has-left-review-v2-desc" className="text-ui-caption text-ink-secondary">
-            When on, this customer is excluded from review-request and 48h
-            followup SMS.
-          </div>
-          {c.reviewMarkedAt && c.hasLeftGoogleReview && (
-            <div className="text-ui-caption text-ink-tertiary mt-0.5 u-nums">
-              Marked {fmtDate(c.reviewMarkedAt)}
-            </div>
-          )}
-        </div>{" "}
-        <Switch
-          id="has-left-review-v2"
-          aria-labelledby="has-left-review-v2-label"
-          aria-describedby="has-left-review-v2-desc"
-          checked={!!c.hasLeftGoogleReview}
-          disabled={!isAdmin}
-          onChange={async (val) => {
-            const previousHasLeftGoogleReview = !!c.hasLeftGoogleReview;
-            const previousReviewMarkedAt = c.reviewMarkedAt || null;
-            setData((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    customer: {
-                      ...prev.customer,
-                      hasLeftGoogleReview: val,
-                      reviewMarkedAt: val ? new Date().toISOString() : null,
-                    },
-                  }
-                : prev,
-            );
-            try {
-              await adminFetch(`/admin/customers/${customerId}`, {
-                method: "PUT",
-                body: JSON.stringify({ hasLeftGoogleReview: val }),
-              });
-            } catch (err) {
-              setData((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      customer: {
-                        ...prev.customer,
-                        hasLeftGoogleReview: previousHasLeftGoogleReview,
-                        reviewMarkedAt: previousReviewMarkedAt,
-                      },
-                    }
-                  : prev,
-              );
-              setProfileActionErr(
-                err.message || "Review status failed to save",
-              );
-            }
-          }}
-        />{" "}
-      </div>
-      )}{" "}
-      {!embedded && (
-        <>
-          <div className="c360-overview-grid grid grid-cols-3 gap-5">
-            {/* Col 1: Services */}
-            <div className="c360-overview-services">
-              {" "}
-              <SectionTitle>
-                Upcoming Appointments ({upcomingFuture.length})
-              </SectionTitle>
-              {upcomingFuture.length > 0 ? (
-                upcomingFuture.slice(0, 3).map((s, i) => (
-                  <div
-                    key={i}
-                    className="c360-upcoming-appointment bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5 mb-2"
-                  >
-                    {" "}
-                    <div className="text-ui-body font-medium text-zinc-900">
-                      {s.service_type}
-                    </div>{" "}
-                    <div className="text-ui-label text-ink-secondary">
-                      {fmtDateOnly(s.scheduled_date)} · {s.status}
-                    </div>{" "}
-                  </div>
-                ))
-              ) : (
-                <div className="text-ui-label text-ink-secondary mb-3">
-                  No upcoming appointments
-                </div>
-              )}
-              <SectionTitle>Recent Services ({services.length})</SectionTitle>
-              {services.slice(0, 5).map((s, i) => {
-                const recentNotes = parseStructuredNotes(s.structured_notes);
-                return (
-                  <div
-                    key={i}
-                    className="c360-recent-service py-1.5 text-ui-label border-b border-hairline border-zinc-200/60 flex justify-between gap-3"
-                  >
-                    {" "}
-                    <span className="text-zinc-900 flex items-center gap-1.5">
-                      {s.service_type}
-                      {recentNotes.projectCompletion === true && (
-                        <Badge tone="neutral">Project</Badge>
-                      )}
-                    </span>{" "}
-                    <span className="text-ink-secondary">
-                      {fmtDateOnly(s.service_date)}
-                    </span>{" "}
-                  </div>
-                );
-              })}
-              {services.length === 0 && (
-                <div className="text-ui-label text-ink-secondary">
-                  No services recorded
-                </div>
-              )}
-            </div>
-            {/* Col 2: Billing snapshot */}
-            {!embedded && billingSummary}
-            {/* Col 3: Health + Referral + Discounts */}
-            <div className="c360-overview-health">
-              {referral && (
-                <div className="mt-4">
-                  {" "}
-                  <SectionTitle>Referral Stats</SectionTitle>{" "}
-                  <div className="text-ui-label text-zinc-900">
-                    Code: <span className="u-nums">{c.referralCode}</span>{" "}
-                  </div>
-                  {referral.total_referrals != null && (
-                    <div className="text-ui-label text-ink-secondary">
-                      Referrals: {referral.total_referrals}
-                    </div>
-                  )}
-                  {referral.total_earned != null && (
-                    <div className="text-ui-label text-zinc-900">
-                      Earned:{" "}
-                      <span className="u-nums">
-                        {fmtCurrency(referral.total_earned)}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-              {discounts.length > 0 && (
-                <div className="mt-4">
-                  {" "}
-                  <SectionTitle>Active Discounts</SectionTitle>
-                  {discounts.map((d, i) => (
-                    <div key={i} className="text-ui-label text-zinc-900 py-0.5">
-                      {d.discount_name || "Discount"}:{" "}
-                      <span className="u-nums">
-                        {d.discount_type === "percentage"
-                          ? `${d.discount_value}%`
-                          : fmtCurrency(d.discount_value)}
-                      </span>{" "}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>{" "}
-          </div>{" "}
-        </>
+        <CustomerReviewSwitch c={c} customerId={customerId} setData={setData} setProfileActionErr={setProfileActionErr} />
       )}
     </div>
   );
@@ -6519,7 +5619,6 @@ function CustomerProfileBilling({
   balanceOwed,
   overdueBalance,
   c,
-  embedded,
   displayedAnnualPrepayTerm,
   data,
   billingSummary,
@@ -6535,12 +5634,12 @@ function CustomerProfileBilling({
   setCancelSignupOpen,
   setCancelPlanOpen,
   onRefresh,
-  onRefreshFailed,
+  reloadCustomer,
 }) {
   return (
     <div className="c360-billing-content">
       {" "}
-      <div className="c360-billing-grid grid grid-cols-4 gap-3 mb-5">
+      <div className="c360-billing-grid grid grid-cols-4 gap-3 mb-4">
         {" "}
         <StatCardV2
           label="Open balance"
@@ -6574,80 +5673,22 @@ function CustomerProfileBilling({
           value={fmtCurrency(c.lifetimeRevenue)}
         />{" "}
       </div>{" "}
-      {embedded && (
-        <>
-          <div className="c360-billing-actions">
-            <a
-              className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })}
-              href={`/admin/invoices?customer=${c.id}`}
-            >
-              Manage invoices
-              <ArrowUpRight size={15} />
-            </a>
-          </div>
-          {(c.servicePausedAt ||
-            displayedAnnualPrepayTerm ||
-            data.prepaidPlans?.length > 0 ||
-            collectionHold.dispute) &&
-            billingSummary}
-          <Customer360Estimates estimates={data.estimates || []} />
-        </>
-      )}
-      <BillingLanePanelV2
-        customerId={c.id}
-        billingMode={c.billingMode}
-        tier={c.tier}
-        monthlyRate={c.monthlyRate}
-        canEdit={isAdmin}
-        onSaved={onRefresh}
-      />{" "}
-      <AdminAutopayPanelV2
-        customerId={c.id}
-        monthlyRate={c.monthlyRate}
-        customerName={`${c.firstName} ${c.lastName}`}
-        canCharge={isAdmin}
-        collectionHold={collectionHold}
-        onRateChanged={onRefresh}
-      />{" "}
-      <AccountCreditPanelV2
-        customerId={c.id}
-        customerName={`${c.firstName} ${c.lastName}`}
-        canEdit={isAdmin}
-        onChanged={() => {
-          // The credit is already saved; a failed refresh only means the
-          // surrounding record is stale, never that the credit failed.
-          Promise.resolve(onRefresh?.()).catch(() => onRefreshFailed?.());
-        }}
-      />{" "}
-      {isAdmin && (
-        <AnnualPrepayPanelV2
-          customer={c}
-          activeTerm={displayedAnnualPrepayTerm}
-          onOpen={() => setAnnualPrepayOpen(true)}
-          onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
-        />
-      )}
-      {embedded ? (
-        <div className="c360-invoices-heading">
-          <SectionTitle>Recent invoices ({invoices.length})</SectionTitle>
-          <a
-            className={buttonStyles({ variant: "secondary", density: "comfortable", className: "" })}
-            href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
-          >
-            All invoices
-          </a>
-        </div>
-      ) : (
-        <SectionTitle>Invoices ({invoices.length})</SectionTitle>
-      )}
+      {(c.servicePausedAt ||
+        displayedAnnualPrepayTerm ||
+        data.prepaidPlans?.length > 0 ||
+        collectionHold.showsNotice) &&
+        billingSummary}
+      <div className="c360-invoices-heading">
+        <SectionTitle>Recent invoices ({invoices.length})</SectionTitle>
+      </div>
       {invoices.length > 0 ? (
-        <Table className="mb-5" layout="records">
+        <Table className="mb-4" layout="records">
 
           <THead>
 
             <TR>
 
-              {embedded && <TH>Invoice</TH>}
+              <TH>Invoice</TH>
               <TH>Date</TH>
               <TH align="right">Amount</TH>
               <TH align="right">Paid</TH>
@@ -6657,16 +5698,14 @@ function CustomerProfileBilling({
           <TBody>
             {invoices.map((inv, i) => (
               <TR key={i}>
-                {embedded && (
-                  <TD>
-                    <a
-                      className="c360-invoice-reference u-focus-ring"
-                      href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}&invoice=${encodeURIComponent(inv.id)}`}
-                    >
-                      #{inv.invoice_number || inv.id.slice(0, 8)}
-                    </a>
-                  </TD>
-                )}
+                <TD>
+                  <a
+                    className="c360-invoice-reference u-focus-ring"
+                    href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}&invoice=${encodeURIComponent(inv.id)}`}
+                  >
+                    #{inv.invoice_number || inv.id.slice(0, 8)}
+                  </a>
+                </TD>
                 <TD data-label="Date">{fmtDate(inv.created_at || inv.invoice_date)}</TD>
                 <TD align="right" className="u-nums" data-label="Amount">
                   {fmtCurrency(inv.amount_due)}
@@ -6676,8 +5715,8 @@ function CustomerProfileBilling({
                 </TD>
                 <TD data-label="Status">
                   {" "}
-                  <Badge tone={invoiceStatusTone(inv)}>
-                    {inv.status}
+                  <Badge className="justify-self-start" tone={invoiceStatusTone(inv)}>
+                    {statusLabel(inv.status)}
                   </Badge>{" "}
                 </TD>
               </TR>
@@ -6685,8 +5724,14 @@ function CustomerProfileBilling({
           </TBody>
         </Table>
       ) : (
-        <div className="text-ui-body text-ink-secondary mb-5">No invoices</div>
+        <div className="text-14 text-ink-secondary mb-4">No invoices</div>
       )}
+      <a
+        className={buttonStyles({ className: "mb-6 w-full !no-underline sm:w-auto" })}
+        href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
+      >
+        All invoices
+      </a>
       <SectionTitle>Payment History ({payments.length})</SectionTitle>
       {payments.slice(0, 10).map((p, i) => {
         const refundState = paymentRefundState(p);
@@ -6694,44 +5739,46 @@ function CustomerProfileBilling({
         return (
           <div
             key={i}
-            className="py-1.5 text-ui-label border-b border-hairline border-zinc-200/60 flex justify-between items-center gap-3"
+            className="py-2 text-14 border-b border-hairline border-zinc-200 flex justify-between items-center gap-3"
           >
-            {" "}
-            <span
-              className={cn(
-                "u-nums",
-                refundState.full ? "text-ink-secondary" : "text-zinc-900",
-              )}
-            >
-              {fmtCurrency(p.amount)}
-            </span>{" "}
-            <span className="text-ink-secondary">
-              {p.card_brand} …{p.last_four}
-            </span>{" "}
-            <span className="text-ink-secondary">
-              {fmtDateOnly(p.payment_date)}
-            </span>{" "}
-            <Badge
-              tone={
-                refundState.full || refundState.partial || isFailed
-                  ? "alert"
-                  : "neutral"
-              }
-            >
-              {refundState.full
-                ? "Refunded"
-                : refundState.partial
-                  ? "Partial refund"
-                  : (p.status || "").toUpperCase()}
-            </Badge>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "u-nums font-medium",
+                    refundState.full ? "text-ink-secondary" : "text-ink-primary",
+                  )}
+                >
+                  {fmtCurrency(p.amount)}
+                </span>
+                <Badge
+                  tone={
+                    refundState.full || refundState.partial || isFailed
+                      ? "alert"
+                      : invoiceStatusTone(p)
+                  }
+                >
+                  {refundState.full
+                    ? "Refunded"
+                    : refundState.partial
+                      ? (refundState.refundedCents > 0 ? `${fmtCurrency(refundState.refundedCents / 100)} refunded` : "Partial refund")
+                      : statusLabel(p.status)}
+                </Badge>
+              </div>
+              <div className="text-ink-secondary [overflow-wrap:anywhere]">
+                {[
+                  paymentSourceLabel(p),
+                  fmtDateOnly(p.payment_date),
+                ].filter(Boolean).join(" · ")}
+              </div>
+            </div>
             {isAdmin &&
               p.processor === "stripe" &&
               p.status === "paid" &&
               !refundState.full &&
               refundState.remainingCents > 0 && (
                 <Button
-                  size="sm"
-                  variant="danger"
+                  variant="ghost"
                   onClick={() => setRefundPayment(p)}
                 >
                   Refund
@@ -6741,35 +5788,24 @@ function CustomerProfileBilling({
         );
       })}
       {cards.length > 0 && (
-        <div className="mt-5">
+        <div className="mt-4">
           {" "}
           <SectionTitle>Cards on File ({cards.length})</SectionTitle>
           {cards.map((cd, i) => (
             <div
               key={i}
-              className="px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm mb-1.5 text-ui-body flex justify-between items-center"
+              className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2 text-14 flex justify-between items-center gap-2"
             >
-              {" "}
-              <span className="text-zinc-900">
-                {cd.card_brand} ending {cd.last_four}
-              </span>
-              {cd.exp_month && (
-                <span className="u-nums text-ink-secondary">
-                  {cd.exp_month}/{cd.exp_year}
-                </span>
-              )}
-              {cd.is_default && (
-                <Badge
-                  tone={embedded ? "neutral" : "strong"}
-                  className="c360-payment-method-default"
-                >
-                  Default
-                </Badge>
-              )}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2 font-medium text-ink-primary">
+                  {paymentMethodLabel(cd)}
+                  {cd.is_default && <Badge className="c360-payment-method-default">Default</Badge>}
+                </div>
+                {cd.exp_month && <div className="u-nums text-ink-secondary">Expires {cd.exp_month}/{cd.exp_year}</div>}
+              </div>
               {isAdmin && (
                 <Button
-                  size="sm"
-                  variant="secondary"
+                  variant="ghost"
                   onClick={() => setRemovePaymentMethod(cd)}
                 >
                   Remove
@@ -6779,37 +5815,43 @@ function CustomerProfileBilling({
           ))}
         </div>
       )}
+      <BillingLanePanelV2
+        customerId={c.id}
+        billingMode={c.billingMode}
+        billingLane={c.billingLane}
+        canEdit={isAdmin}
+        onSaved={onRefresh}
+      />{" "}
+      <AdminAutopayPanelV2
+        customerId={c.id}
+        monthlyRate={c.monthlyRate}
+        customerName={`${c.firstName} ${c.lastName}`}
+        canCharge={isAdmin}
+        collectionHold={collectionHold}
+        onRateChanged={reloadCustomer}
+        onCharged={onRefresh}
+      />{" "}
+      <AccountCreditPanelV2
+        customerId={c.id}
+        customerName={`${c.firstName} ${c.lastName}`}
+        canEdit={isAdmin}
+        onChanged={onRefresh}
+      />{" "}
       {isAdmin && (
-        <div className="mt-5 px-3 py-2.5 border-hairline border-zinc-200 rounded-sm flex justify-between items-center gap-3">
-          {" "}
-          <div className="text-ui-label text-ink-secondary">
-            Customer cancelling at the deposit stage? This voids the signup
-            invoice, cancels visits, and refunds the deposit.
-          </div>{" "}
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => setCancelSignupOpen(true)}
-          >
-            Cancel signup…
-          </Button>{" "}
-        </div>
+        <AnnualPrepayPanelV2
+          customer={c}
+          activeTerm={displayedAnnualPrepayTerm}
+          onOpen={() => setAnnualPrepayOpen(true)}
+          onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
+        />
       )}
-      {isAdmin && data.cancelPlanEnabled && (
-        <div className="mt-3 px-3 py-2.5 border-hairline border-zinc-200 rounded-sm flex justify-between items-center gap-3">
-          {" "}
-          <div className="text-ui-label text-ink-secondary">
-            Cancelling an active plan? Same engine the customer portal uses:
-            pulls visits, stops billing, records the case, and confirms to the
-            customer.
-          </div>{" "}
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() => setCancelPlanOpen(true)}
-          >
-            Cancel plan…
-          </Button>{" "}
+      <Customer360Estimates estimates={data.estimates || []} />
+      {isAdmin && (
+        <div className="mt-6 grid grid-cols-2 gap-2 sm:flex">
+          <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setCancelSignupOpen(true)}>Cancel signup…</Button>
+          {data.cancelPlanEnabled && (
+            <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setCancelPlanOpen(true)}>Cancel plan…</Button>
+          )}
         </div>
       )}
     </div>
@@ -6824,11 +5866,11 @@ function CustomerProfileServices({
   photos,
 }) {
   return (
-    <details className="c360-service-records" open={expanded}>
-      <summary>Service records, reports & photos</summary>{" "}
+    <details className="c360-service-records c360-fold" open={expanded}>
+      <summary>Service records, reports & photos<ChevronDown size={16} aria-hidden="true" /></summary>{" "}
       <SectionTitle>Service History ({services.length})</SectionTitle>
       {services.length === 0 ? (
-        <div className="text-ui-body text-ink-secondary">No service records</div>
+        <div className="text-14 text-ink-secondary">No service records</div>
       ) : (
         <div className="flex flex-col">
           {services.map((s, i) => (
@@ -6845,7 +5887,7 @@ function CustomerProfileServices({
         </div>
       )}
       {upcomingScheduled.length > 0 && (
-        <div className="mt-5">
+        <div className="mt-6">
           {" "}
           <SectionTitle>
             Scheduled Services ({upcomingScheduled.length})
@@ -6853,10 +5895,10 @@ function CustomerProfileServices({
           {upcomingScheduled.map((s, i) => (
             <div
               key={i}
-              className="px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm mb-1.5 flex justify-between text-ui-body"
+              className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2 flex justify-between gap-2 text-14"
             >
               {" "}
-              <span className="font-medium text-zinc-900">
+              <span className="font-medium text-ink-primary">
                 {s.service_type}
               </span>{" "}
               <span className="text-ink-secondary">
@@ -6864,9 +5906,9 @@ function CustomerProfileServices({
               </span>{" "}
               <span
                 className={cn(
-                  "text-ui-caption ui-label font-medium",
+                  "text-14 font-medium",
                   s.status === "confirmed"
-                    ? "text-zinc-900"
+                    ? "text-ink-primary"
                     : "text-ink-secondary",
                 )}
               >
@@ -6877,14 +5919,14 @@ function CustomerProfileServices({
         </div>
       )}
       {photos.length > 0 && (
-        <div className="mt-5">
+        <div className="mt-6">
           {" "}
           <SectionTitle>Service Photos ({photos.length})</SectionTitle>{" "}
           <div className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-2">
             {photos.map((p, i) => (
               <div
                 key={i}
-                className="rounded-sm overflow-hidden bg-zinc-50 border-hairline border-zinc-200 aspect-square"
+                className="rounded-md overflow-hidden bg-surface-sunken border-hairline border-zinc-200 aspect-square"
               >
                 {" "}
                 <img
@@ -7117,13 +6159,13 @@ function AccessPrefRow({ label, value }) {
     value === "" ||
     (Array.isArray(value) && value.length === 0);
   return (
-    <div className="flex justify-between py-1 text-ui-label border-b border-hairline border-zinc-200/60 gap-2">
+    <div className="flex justify-between py-1 text-14 border-b border-hairline border-zinc-200 gap-2">
       {" "}
       <span className="text-ink-secondary flex-shrink-0">{label}</span>{" "}
       <span
         className={cn(
           "text-right max-w-[220px] break-words",
-          isEmpty ? "text-ink-tertiary italic" : "text-zinc-900",
+          isEmpty ? "text-ink-secondary" : "text-ink-primary",
         )}
       >
         {isEmpty ? "Not set" : Array.isArray(value) ? value.join(", ") : value}
@@ -7134,7 +6176,7 @@ function AccessPrefRow({ label, value }) {
 
 function AccessPrefsSubheading({ children }) {
   return (
-    <div className="text-ui-caption font-medium text-ink-secondary mt-3 mb-1 first:mt-0">
+    <div className="text-14 font-medium text-ink-secondary mt-3 mb-1 first:mt-0">
       {children}
     </div>
   );
@@ -7146,31 +6188,24 @@ function AccessPrefsSubheading({ children }) {
 // customer portal's own pill picker.
 function AccessPrefsPillToggle({ options, value, onChange, disabled }) {
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="flex flex-wrap gap-2">
       {options.map((opt) => {
         const key = Array.isArray(opt) ? opt[0] : opt;
         const label = Array.isArray(opt) ? opt[1] : opt;
         const active = value.includes(key);
         return (
-          <button
+          <Button
             key={key}
-            type="button"
-            disabled={disabled}
             aria-pressed={active}
+            disabled={disabled}
             onClick={() =>
               onChange(
                 active ? value.filter((v) => v !== key) : [...value, key],
               )
             }
-            className={cn(
-              "px-2.5 py-1 rounded-sm text-ui-label border-hairline u-focus-ring",
-              active
-                ? "bg-zinc-900 text-white border-zinc-900"
-                : "bg-white text-ink-secondary border-zinc-300 hover:bg-zinc-50",
-            )}
           >
             {label}
-          </button>
+          </Button>
         );
       })}
     </div>
@@ -7185,19 +6220,14 @@ function AccessPrefsField({ label, error, group, children }) {
   const Title = group ? "legend" : "div";
   return (
     <Wrapper className="block">
-      <Title className="ui-label text-ink-secondary mb-1">{label}</Title>
+      <Title className="text-14 text-ink-secondary mb-1">{label}</Title>
       {children}
       {error && (
-        <div className="mt-1 text-ui-caption text-alert-fg">{error}</div>
+        <div className="mt-1 text-14 text-alert-fg">{error}</div>
       )}
     </Wrapper>
   );
 }
-
-const ACCESS_PREFS_INPUT_CLASS =
-  "w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring";
-const ACCESS_PREFS_TEXTAREA_CLASS =
-  "w-full px-2.5 py-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring";
 
 function accessPrefsValuesEqual(a, b) {
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -7303,13 +6333,13 @@ function accessPrefsSameSodRecord(prefs, record) {
 // read stated as such (never shown as no holds), a changed record, or the lines.
 function AccessPrefsSodLines({ sodInfo }) {
   if (sodInfo?.stale) {
-    return <div className="text-ui-label text-ink-secondary" data-testid="sod-stale">The sod record changed. Reload the customer to see the hold dates.</div>;
+    return <div className="text-14 text-ink-secondary" data-testid="sod-stale">The sod record changed. Reload the customer to see the hold dates.</div>;
   }
   if (sodInfo?.loading) {
-    return <div className="text-ui-label text-ink-secondary" data-testid="sod-loading">Checking the hold dates…</div>;
+    return <div className="text-14 text-ink-secondary" data-testid="sod-loading">Checking the hold dates…</div>;
   }
   if (sodInfo?.failed) {
-    return <div className="text-ui-label text-ink-secondary" data-testid="sod-failed">Hold dates could not be read.</div>;
+    return <div className="text-14 text-ink-secondary" data-testid="sod-failed">Hold dates could not be read.</div>;
   }
   return <AccessPrefsSodHoldLines lines={sodInfo?.holdLines} />;
 }
@@ -7336,19 +6366,10 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
   return (
     <div>
       {" "}
-      <div className="flex items-center justify-between mb-2">
-        <SectionTitle className="mb-0">Access &amp; Preferences</SectionTitle>
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={onEdit}
-            aria-label="Edit Access &amp; Preferences"
-            className="text-ui-label text-zinc-900 underline underline-offset-2 hover:no-underline u-focus-ring"
-          >
-            Edit
-          </button>
-        )}
-      </div>
+      <SectionTitle>Access &amp; Preferences</SectionTitle>
+      {isAdmin && (
+        <Button className="mb-3 w-full sm:w-auto" onClick={onEdit} aria-label="Edit Access &amp; Preferences">Edit</Button>
+      )}
       <AccessPrefsSubheading>Access</AccessPrefsSubheading>
       {ACCESS_PREFS_SENSITIVE_ROWS.map(([label, key]) => (
         <AccessPrefRow key={key} label={label} value={code(p[key])} />
@@ -7450,7 +6471,7 @@ function AccessPrefsTextInput({ label, field, d, set, fieldErrors, multiline, ..
       <Control
         {...(multiline ? { rows: 2 } : {})}
         {...inputProps}
-        className={multiline ? ACCESS_PREFS_TEXTAREA_CLASS : ACCESS_PREFS_INPUT_CLASS}
+        className="w-full"
         value={d[field]}
         onChange={(e) => set(field)(e.target.value)}
       />
@@ -7461,7 +6482,7 @@ function AccessPrefsTextInput({ label, field, d, set, fieldErrors, multiline, ..
 function AccessPrefsSelect({ label, field, options, d, set, fieldErrors }) {
   return (
     <AccessPrefsField label={label} error={fieldErrors[field]}>
-      <Select className={ACCESS_PREFS_INPUT_CLASS} value={d[field]} onChange={(e) => set(field)(e.target.value)}>
+      <Select className="w-full" value={d[field]} onChange={(e) => set(field)(e.target.value)}>
         {options.map(([key, optLabel]) => (
           <option key={key} value={key}>{optLabel}</option>
         ))}
@@ -7481,7 +6502,7 @@ function AccessPrefsPills({ label, field, options, d, set, fieldErrors }) {
 function AccessPrefsSwitchRow({ label, checked, onChange }) {
   return (
     <div className="flex items-center justify-between py-1">
-      <span className="ui-label text-ink-secondary">{label}</span>
+      <span className="text-14 text-ink-secondary">{label}</span>
       <Switch aria-label={label} checked={!!checked} onChange={onChange} />
     </div>
   );
@@ -7492,7 +6513,7 @@ function AccessPrefsSwitchRow({ label, checked, onChange }) {
 function AccessPrefsSodHoldLines({ lines }) {
   if (!Array.isArray(lines) || !lines.length) return null;
   return (
-    <ul className="mt-1 space-y-0.5 text-ui-label text-ink-secondary" data-testid="sod-hold-lines">
+    <ul className="mt-1 space-y-1 text-14 text-ink-secondary" data-testid="sod-hold-lines">
       {lines.map((line) => (
         <li key={line.key}>{line.text}</li>
       ))}
@@ -7509,13 +6530,13 @@ function AccessPrefsLastPreEmergent({ info }) {
     <div className="mt-1 space-y-1" data-testid="sod-last-pre-emergent">
       {entries.map((entry) => (
         <div key={entry.line} className="space-y-1">
-          <div className="text-ui-label text-ink-secondary">{entry.line}</div>
+          <div className="text-14 text-ink-secondary">{entry.line}</div>
           {entry.warning && (
-            <div className="px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label" data-testid="sod-pre-emergent-warning">
+            <div className="px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14" data-testid="sod-pre-emergent-warning">
               {entry.warning}
             </div>
           )}
-          {entry.note && <div className="text-ui-label text-ink-secondary" data-testid="sod-pre-emergent-note">{entry.note}</div>}
+          {entry.note && <div className="text-14 text-ink-secondary" data-testid="sod-pre-emergent-note">{entry.note}</div>}
         </div>
       ))}
     </div>
@@ -7533,7 +6554,7 @@ function AccessPrefsNewSod({ d, set, setDraft, fieldErrors, sodInfo, hasSavedSod
       <AccessPrefsField group label="Covers" error={fieldErrors.sodCovers}>
         <div className="flex flex-wrap gap-4">
           {[["whole", "Whole lawn"], ["part", "Part of lawn"]].map(([value, label]) => (
-            <label key={value} className="flex items-center gap-1.5 text-ui-body text-zinc-900">
+            <label key={value} className="flex items-center gap-2 text-14 text-ink-primary">
               <input
                 type="radio"
                 name="sod-covers"
@@ -7549,18 +6570,17 @@ function AccessPrefsNewSod({ d, set, setDraft, fieldErrors, sodInfo, hasSavedSod
         <AccessPrefsTextInput d={d} set={set} fieldErrors={fieldErrors} label="Where" field="sodArea" maxLength={120} />
       )}
       {hasSavedSod && d.sodLaidOn && (
-        <button
-          type="button"
+        <Button
+          variant="ghost"
           onClick={clearRecord}
-          className="text-ui-label text-zinc-900 underline underline-offset-2 hover:no-underline u-focus-ring"
         >
           Clear sod record
-        </button>
+        </Button>
       )}
       {/* The hold lines describe the SAVED record. Once the sod fields are edited they no longer apply, so they are hidden until the save. */}
       {hasSavedSod && sodUnchanged && <AccessPrefsSodLines sodInfo={sodInfo} />}
       {hasSavedSod && !sodUnchanged && (
-        <div className="text-ui-label text-ink-secondary" data-testid="sod-hold-lines-stale">
+        <div className="text-14 text-ink-secondary" data-testid="sod-hold-lines-stale">
           Save to see the hold dates for this change.
         </div>
       )}
@@ -7621,7 +6641,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
           details, so while one exists those two stay read-only here —
           an edit would never reach the technician. */}
       {hasStructuredPets && (
-        <div className="text-ui-caption text-ink-secondary">
+        <div className="text-14 text-ink-secondary">
           This customer's pet list comes from their portal and is what the technician sees; pet count and details are locked while it exists.
         </div>
       )}
@@ -7643,7 +6663,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
             <AccessPrefsTextInput {...f} label="Away Watch: leaves" field="awayWatchFrom" type="date" />
             <AccessPrefsTextInput {...f} label="Away Watch: back" field="awayWatchUntil" type="date" />
           </div>
-          <div className="text-ui-caption text-ink-secondary">
+          <div className="text-14 text-ink-secondary">
             Visits in this window get a tech note and need 3 closeout photos. Clear both dates to remove.
           </div>
         </>
@@ -7652,8 +6672,8 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
       <AccessPrefsSubheading>Lawn &amp; Irrigation</AccessPrefsSubheading>
       <AccessPrefsPills {...f} label="Irrigation System Type" field="irrigationSystemType" options={ACCESS_PREFS_IRRIGATION_TYPE_OPTIONS} />
       <div className="grid grid-cols-2 gap-2">
-        <AccessPrefsTextInput {...f} label="Inches / Week" field="irrigationInchesPerWeek" type="number" min="0" max="5" step="0.1" />
-        <AccessPrefsTextInput {...f} label="Run Minutes / Zone" field="irrigationRunMinutes" type="number" min="1" max="240" />
+        <AccessPrefsTextInput {...f} label="Inches / Week" field="irrigationInchesPerWeek" type="number" inputMode="decimal" min="0" max="5" step="0.01" />
+        <AccessPrefsTextInput {...f} label="Run Minutes / Zone" field="irrigationRunMinutes" type="number" inputMode="numeric" min="1" max="240" step="1" />
       </div>
       <AccessPrefsPills {...f} label="Watering Days" field="wateringDays" options={DAY_KEYS} />
       <AccessPrefsTextInput {...f} label="Controller Location" field="irrigationControllerLocation" maxLength={200} />
@@ -7688,7 +6708,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
       <AccessPrefsField label="Sensitivity Details" error={fieldErrors.chemicalSensitivityDetails}>
         <Textarea
           rows={2}
-          className={ACCESS_PREFS_TEXTAREA_CLASS}
+          className="w-full"
           value={d.chemicalSensitivityDetails}
           onChange={(e) => setSensitivityDetails(e.target.value)}
         />
@@ -7708,7 +6728,6 @@ const NEIGHBORHOOD_SOURCE_LABEL = { office: "Set by office", county: "County rec
 const NEIGHBORHOOD_SEARCH_DEBOUNCE_MS = 250;
 
 function NeighborhoodPicker({ property, onSaved, onCancel }) {
-  const fieldId = useId();
   const [search, setSearch] = useState("");
   const [results, setResults] = useState([]);
   const [searched, setSearched] = useState(false);
@@ -7722,15 +6741,11 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
   useEffect(() => {
     const q = search.trim();
     const seq = ++searchSeq.current;
-    if (!q) {
-      setResults([]);
-      setSearched(false);
-      return undefined;
-    }
     // A new query never shows the previous query's choices: they could link
     // the property to a neighborhood that does not match what was typed.
     setResults([]);
     setSearched(false);
+    if (!q) return undefined;
     const timer = setTimeout(async () => {
       try {
         const data = await adminFetch(`/admin/neighborhood-access?q=${encodeURIComponent(q)}&limit=8&picker=1`);
@@ -7764,25 +6779,19 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
   };
 
   return (
-    <div className="mt-2 grid gap-2 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-3">
-      <label className="block">
-        <span className="ui-label text-ink-secondary mb-1 block">Find a neighborhood</span>
-        <Input
-          id={`${fieldId}-search`}
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Neighborhood or subdivision"
-          disabled={busy}
-        />
-      </label>
+    <div className="mt-2 grid gap-2 rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-3">
+      <SearchInput
+        aria-label="Search neighborhoods"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        disabled={busy}
+      />
       {results.length > 0 && (
         <div className="grid gap-1">
           {results.map((n) => (
             <Button
               key={n.id}
-              size="sm"
-              variant="secondary"
+              variant="ghost"
               className="justify-start"
               disabled={busy}
               onClick={() => save({ neighborhoodId: n.id })}
@@ -7793,7 +6802,7 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
         </div>
       )}
       {searched && results.length === 0 && (
-        <div className="text-ui-label text-ink-secondary">No neighborhood matches. You can create it below.</div>
+        <div className="text-14 text-ink-secondary">No neighborhood matches. You can create it below.</div>
       )}
       {creating ? (
         <form
@@ -7801,27 +6810,33 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
           onSubmit={(e) => { e.preventDefault(); save({ create: { name: name.trim(), county } }); }}
         >
           <label className="block">
-            <span className="ui-label text-ink-secondary mb-1 block">Neighborhood name</span>
+            <span className="text-14 text-ink-secondary mb-1 block">Neighborhood name</span>
             <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} disabled={busy} />
           </label>
           <label className="block">
-            <span className="ui-label text-ink-secondary mb-1 block">County</span>
+            <span className="text-14 text-ink-secondary mb-1 block">County</span>
             <Select value={county} onChange={(e) => setCounty(e.target.value)} disabled={busy}>
               {NEIGHBORHOOD_COUNTIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </Select>
           </label>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="submit" size="sm" disabled={busy || !name.trim()}>Save neighborhood</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setCreating(false)}>Cancel</Button>
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="ghost" className="w-full" disabled={busy} onClick={() => setCreating(false)}>Cancel</Button>
+            <Button type="submit" className="w-full" disabled={busy || !name.trim()}>Save neighborhood</Button>
           </div>
         </form>
+      ) : property.neighborhood ? (
+        <ActionSlider
+          label="Neighborhood actions"
+          actions={[
+            { key: "create", label: "Create neighborhood", disabled: busy, onClick: () => setCreating(true) },
+            { key: "clear", label: "Clear", quiet: true, disabled: busy, onClick: () => save({ neighborhoodId: null }) },
+            { key: "cancel", label: "Cancel", quiet: true, disabled: busy, onClick: onCancel },
+          ]}
+        />
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => setCreating(true)}>Create neighborhood</Button>
-          {property.neighborhood && (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => save({ neighborhoodId: null })}>Clear</Button>
-          )}
-          <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+        <div className="grid grid-cols-2 gap-2">
+          <Button variant="ghost" className="w-full" disabled={busy} onClick={onCancel}>Cancel</Button>
+          <Button className="w-full" disabled={busy} onClick={() => setCreating(true)}>Create neighborhood</Button>
         </div>
       )}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
@@ -7831,23 +6846,19 @@ function NeighborhoodPicker({ property, onSaved, onCancel }) {
 
 function PropertyNeighborhood({ property, showAddress, onUpdated }) {
   const [changing, setChanging] = useState(false);
-  const [confirmError, setConfirmError] = useState("");
+  const [confirmState, setConfirmState] = useState({});
   const hood = property.neighborhood;
   // A link made from the customer's own words is kept out of the shared gate
   // codes until the office confirms it: the same office pick as Change, with
   // the neighborhood already shown.
   const fromCustomer = Boolean(hood) && property.neighborhoodSource === "caller";
-  const confirm = async () => {
-    setConfirmError("");
-    try {
-      const updated = await adminFetch(`/admin/neighborhood-access/properties/${property.id}/neighborhood`, {
-        method: "PUT",
-        body: JSON.stringify({ neighborhoodId: hood.id }),
-      });
-      onUpdated(updated);
-    } catch (err) {
-      setConfirmError(apiErrorMessage(err, "Could not confirm the neighborhood"));
-    }
+  const confirm = () => {
+    setConfirmState({ busy: true });
+    adminFetch(`/admin/neighborhood-access/properties/${property.id}/neighborhood`, {
+      method: "PUT",
+      body: JSON.stringify({ neighborhoodId: hood.id }),
+    }).then((updated) => { onUpdated(updated); setConfirmState({}); })
+      .catch((err) => setConfirmState({ error: apiErrorMessage(err, "Could not confirm the neighborhood") }));
   };
   // Label, street, unit and city, so two properties in one building never
   // read the same (their Change buttons name the same text).
@@ -7857,51 +6868,48 @@ function PropertyNeighborhood({ property, showAddress, onUpdated }) {
   return (
     <div className="mb-2 last:mb-0">
       {showAddress && (
-        <div className="text-ui-label text-ink-secondary">{heading}</div>
+        <div className="text-14 text-ink-secondary">{heading}</div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 py-1">
         <div className="min-w-0">
-          <span className={cn("text-ui-label break-words", hood ? "text-zinc-900" : "text-ink-tertiary italic")}>
+          <span className={cn("text-14 break-words", hood ? "text-ink-primary" : "text-ink-secondary")}>
             {hood ? hood.name : "Not linked"}
           </span>
           {hood && NEIGHBORHOOD_SOURCE_LABEL[property.neighborhoodSource] && (
-            <span className="ml-2 text-ui-label text-ink-secondary">{NEIGHBORHOOD_SOURCE_LABEL[property.neighborhoodSource]}</span>
+            <span className="ml-2 text-14 text-ink-secondary">{NEIGHBORHOOD_SOURCE_LABEL[property.neighborhoodSource]}</span>
           )}
         </div>
         {!changing && (
-          <span className="flex items-center gap-3">
+          <span className="flex items-center gap-2">
             {fromCustomer && (
-              <button
-                type="button"
+              <Button
                 onClick={confirm}
+                disabled={confirmState.busy}
                 aria-label={`Confirm neighborhood${showAddress ? ` for ${heading}` : ""}`}
-                className="text-ui-label text-zinc-900 underline underline-offset-2 hover:no-underline u-focus-ring"
               >
                 Confirm
-              </button>
+              </Button>
             )}
-            <button
-              type="button"
+            <Button
               onClick={() => setChanging(true)}
               aria-label={`Change neighborhood${showAddress ? ` for ${heading}` : ""}`}
-              className="text-ui-label text-zinc-900 underline underline-offset-2 hover:no-underline u-focus-ring"
             >
               Change
-            </button>
+            </Button>
           </span>
         )}
       </div>
-      {confirmError && <ActionFeedback error>{confirmError}</ActionFeedback>}
+      {confirmState.error && <ActionFeedback error>{confirmState.error}</ActionFeedback>}
       {fromCustomer && (
-        <div className="py-1 text-ui-label text-ink-tertiary italic">Confirm the neighborhood to use its gate entries.</div>
+        <div className="py-1 text-14 text-ink-secondary">Confirm the neighborhood to use its gate entries.</div>
       )}
       {hood && !fromCustomer && property.entries.length === 0 && (
-        <div className="py-1 text-ui-label text-ink-tertiary italic">No gate entry on file.</div>
+        <div className="py-1 text-14 text-ink-secondary">No gate entry on file.</div>
       )}
       {hood && property.entries.map((e) => (
-        <div key={e.id} className="flex justify-between gap-2 py-1 text-ui-label border-b border-hairline border-zinc-200/60">
+        <div key={e.id} className="flex justify-between gap-2 py-1 text-14 border-b border-hairline border-zinc-200">
           <span className="text-ink-secondary flex-shrink-0">{e.gateLabel}</span>
-          <span className="flex flex-wrap items-center justify-end gap-2 text-right max-w-[220px] break-words text-zinc-900">
+          <span className="flex flex-wrap items-center justify-end gap-2 text-right max-w-[220px] break-words text-ink-primary">
             {e.status === "needs_confirm" && <Badge tone="neutral">Unconfirmed</Badge>}
             <span className={e.code ? "u-nums" : ""}>{e.code || e.instructions || "Not set"}</span>
           </span>
@@ -7955,9 +6963,9 @@ export function CustomerNeighborhoodBlock({ customerId }) {
     return (
       <div className="mt-3">
         <AccessPrefsSubheading>Neighborhood</AccessPrefsSubheading>
-        <div className="flex flex-wrap items-center gap-2 text-ui-label text-ink-secondary">
+        <div className="flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
           {loadError}
-          <Button size="sm" variant="ghost" onClick={() => load()}>Try again</Button>
+          <Button className="w-full sm:w-auto" onClick={() => load()}>Try again</Button>
         </div>
       </div>
     );
@@ -7982,8 +6990,9 @@ export function CustomerNeighborhoodBlock({ customerId }) {
 // Active codes, the ones found in texts that wait for a one-tap office save,
 // and an add form. Admin-only; renders nothing at all when the section is off
 // (404) or the viewer is not a full admin (403). The visit picker uses the
-// visits the access-codes API returns with their homes.
-export function CustomerAccessCodesBlock({ customerId }) {
+// visits the access-codes API returns with their homes. `onChanged` runs after
+// a code is added, accepted or retired: that also fills the gate rows above.
+export function CustomerAccessCodesBlock({ customerId, onChanged }) {
   const [codes, setCodes] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [adding, setAdding] = useState(false);
@@ -8002,8 +7011,8 @@ export function CustomerAccessCodesBlock({ customerId }) {
         visits: Array.isArray(data?.visits) ? data.visits : null,
       });
     } catch (err) {
-      if (mine !== seq.current || err?.status === 404 || err?.status === 403) return;
-      setLoadError(apiErrorMessage(err, "Could not load access codes"));
+      if (mine !== seq.current) return;
+      setLoadError([403, 404].includes(err?.status) ? "" : apiErrorMessage(err, "Could not load access codes"));
     }
   }, [customerId]);
 
@@ -8015,18 +7024,17 @@ export function CustomerAccessCodesBlock({ customerId }) {
     return () => { seq.current += 1; };
   }, [load]);
 
-  const post = async (path, body) => {
-    await adminFetch(`/admin/access-codes${path}`, { method: "POST", body: JSON.stringify(body || {}) });
-    await load();
-  };
+  // The code is saved once this answers: a failed re-read of the rows above waits for the next one.
+  const post = (path, body) => adminFetch(`/admin/access-codes${path}`, { method: "POST", body: JSON.stringify(body || {}) })
+    .then(() => { Promise.resolve(onChanged?.()).catch(() => {}); return load(); });
 
   if (loadError) {
     return (
       <div className="mt-3">
         <AccessPrefsSubheading>Access codes</AccessPrefsSubheading>
-        <div className="flex flex-wrap items-center gap-2 text-ui-label text-ink-secondary">
+        <div className="flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
           {loadError}
-          <Button size="sm" variant="ghost" onClick={() => load()}>Try again</Button>
+          <Button className="w-full sm:w-auto" onClick={() => load()}>Try again</Button>
         </div>
       </div>
     );
@@ -8034,18 +7042,8 @@ export function CustomerAccessCodesBlock({ customerId }) {
   if (!codes) return null;
   return (
     <div className="mt-3" data-testid="access-codes-block">
-      <div className="flex items-center justify-between gap-2">
-        <AccessPrefsSubheading>Access codes</AccessPrefsSubheading>
-        {!adding && (
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="text-ui-label text-zinc-900 underline underline-offset-2 hover:no-underline u-focus-ring"
-          >
-            Add a code
-          </button>
-        )}
-      </div>
+      <AccessPrefsSubheading>Access codes</AccessPrefsSubheading>
+      {!adding && <Button className="mb-3 w-full sm:w-auto" onClick={() => setAdding(true)}>Add a code</Button>}
       {adding && (
         <div className="mb-2">
           <AddCodeForm
@@ -8056,9 +7054,9 @@ export function CustomerAccessCodesBlock({ customerId }) {
           />
         </div>
       )}
-      <div className="text-ui-caption font-medium text-ink-secondary mb-1">Active</div>
+      <div className="text-14 font-medium text-ink-secondary mb-1">Active</div>
       {codes.active.length === 0 ? (
-        <div className="text-ui-label text-ink-tertiary italic">No access codes on file.</div>
+        <div className="text-14 text-ink-secondary">No access codes on file.</div>
       ) : (
         <div className="grid gap-2">
           {codes.active.map((row) => (
@@ -8068,7 +7066,7 @@ export function CustomerAccessCodesBlock({ customerId }) {
       )}
       {codes.found.length > 0 && (
         <>
-          <div className="text-ui-caption font-medium text-ink-secondary mt-3 mb-1">Found in messages</div>
+          <div className="text-14 font-medium text-ink-secondary mt-3 mb-1">Found in messages</div>
           <div className="grid gap-2">
             {codes.found.map((row) => (
               <FoundCodeCard
@@ -8317,34 +7315,29 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
 
   const homeSelectorBar = isAdmin && activeHomes.length > 1 ? (
     <div className="mb-3" data-testid="admin-multihome-prefs-selector">
-      <div className="flex flex-wrap gap-1.5 mb-1.5">
+      <div className="flex flex-wrap gap-2 mb-2">
         {activeHomes.map((h) => {
           const isPrimary = Boolean(h.is_primary);
           const active = isPrimary ? !isSecondarySelected : selectedPropertyId === h.id;
           const label = h.label || h.address_line1 || (isPrimary ? "Primary" : "Secondary");
           return (
-            <button
+            <Button
               key={h.id}
-              type="button"
+              aria-pressed={active}
               disabled={saving}
               onClick={() => {
                 if (saving) return;
                 if (draft) closeEditor();
                 setSelectedPropertyId(isPrimary ? null : h.id);
               }}
-              className={`px-2.5 py-1 rounded-xs text-ui-label border-hairline transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                active
-                  ? "bg-zinc-900 text-white border-zinc-900 font-medium"
-                  : "bg-white text-zinc-700 border-zinc-300 hover:bg-zinc-50"
-              }`}
             >
-              {label}{isPrimary ? " (Primary)" : ""}
-            </button>
+              {label}{isPrimary && label !== "Primary" ? " (Primary)" : ""}
+            </Button>
           );
         })}
       </div>
       {isSecondarySelected && (
-        <div className="px-2.5 py-1.5 rounded-xs bg-zinc-50 border-hairline border-zinc-200 text-ui-label text-zinc-700">
+        <div className="px-3 py-2 rounded-md bg-surface-sunken border-hairline border-zinc-200 text-14 text-ink-secondary">
           {scopedLoading
             ? "Loading settings for this property..."
             : scopedError
@@ -8372,7 +7365,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
           />
         )}
         {isAdmin && <CustomerNeighborhoodBlock customerId={customerId} />}
-        {isAdmin && <CustomerAccessCodesBlock customerId={customerId} />}
+        {isAdmin && <CustomerAccessCodesBlock customerId={customerId} onChanged={() => (isSecondarySelected ? loadScopedPrefs(selectedPropertyId) : onSaved?.())} />}
       </>
     );
   }
@@ -8385,7 +7378,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
         <SectionTitle className="mb-0">Access &amp; Preferences</SectionTitle>
       </div>
       {err && (
-        <div className="mb-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+        <div className="mb-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
           {err}
         </div>
       )}
@@ -8406,11 +7399,11 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
           hideNewSod={isSecondarySelected}
         />
       </fieldset>
-      <div className="flex items-center justify-end gap-2 mt-3 pt-3 border-t border-hairline border-zinc-200">
-        <Button variant="secondary" size="sm" onClick={closeEditor} disabled={saving}>
+      <div className="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-hairline border-zinc-200">
+        <Button variant="ghost" className="w-full" onClick={closeEditor} disabled={saving}>
           Cancel
         </Button>
-        <Button size="sm" onClick={handleSave} disabled={saving}>
+        <Button className="w-full" onClick={handleSave} disabled={saving}>
           {saving ? "Saving..." : "Save"}
         </Button>
       </div>
@@ -8419,8 +7412,6 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
 }
 
 function CustomerProfileProperty({
-  embedded,
-  recipientDetails,
   isAdmin,
   customerId,
   c,
@@ -8440,10 +7431,9 @@ function CustomerProfileProperty({
   };
   return (
     <div className="c360-details-content">
-      {embedded && recipientDetails}
-      {embedded && isAdmin && (
-        <details className="c360-service-records">
-          <summary>Property service tools & historical maps</summary>
+      {isAdmin && (
+        <details className="c360-service-records c360-fold">
+          <summary>Property service tools & historical maps<ChevronDown size={16} aria-hidden="true" /></summary>
           <AdminPropertyTools customerId={customerId} />
         </details>
       )}
@@ -8464,29 +7454,6 @@ function CustomerProfileProperty({
           onPropertiesLoaded={setLoadedProperties}
           canEdit
         />
-      )}
-      {(c.satelliteUrl || c.address?.line1) && (
-        <div className="mb-5 rounded-md overflow-hidden border-hairline border-zinc-200 max-h-[200px]">
-          {c.satelliteUrl ? (
-            <img
-              src={c.satelliteUrl}
-              alt="Satellite view"
-              className="w-full h-[200px] object-cover"
-              onError={(e) => {
-                e.target.style.display = "none";
-              }}
-            />
-          ) : (
-            <a
-              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(formatAddress(c.address))}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="block p-5 bg-zinc-50 text-center text-ui-body text-zinc-900 no-underline hover:bg-zinc-100 u-focus-ring"
-            >
-              View on Google Maps
-            </a>
-          )}
-        </div>
       )}
       <div className="c360-property-grid grid grid-cols-2 gap-5">
         {" "}
@@ -8513,16 +7480,16 @@ function CustomerProfileProperty({
             ["Irrigation", prefs.has_irrigation ? "Yes" : null],
           ].map(
             ([label, val]) =>
-              val && (
+              val ? (
                 <div
                   key={label}
-                  className="flex justify-between py-1 text-ui-label border-b border-hairline border-zinc-200/60"
+                  className="flex justify-between py-1 text-14 border-b border-hairline border-zinc-200"
                 >
                   {" "}
                   <span className="text-ink-secondary">{label}</span>{" "}
                   <span className="text-zinc-900 u-nums">{val}</span>{" "}
                 </div>
-              ),
+              ) : null,
           )}
         </div>{" "}
         <div>
@@ -8556,19 +7523,19 @@ function CustomerProfileCompliance({
       {showLawnData && (
         <>
           <SectionTitle>Nutrient Ledger YTD</SectionTitle>{" "}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
             {" "}
             <Card>
               {" "}
               <CardBody className="p-4">
                 {" "}
-                <div className="text-ui-caption ui-label text-ink-secondary mb-1">
+                <div className="text-14 text-ink-secondary mb-1">
                   Nitrogen
                 </div>{" "}
-                <div className="u-nums text-22 font-medium text-zinc-900">
+                <div className="u-nums text-22 font-medium text-ink-primary">
                   {fmtNumber(nutrientSummary.nApplied)}
                 </div>{" "}
-                <div className="text-ui-caption text-ink-secondary">
+                <div className="text-14 text-ink-secondary">
                   lb N / 1k sqft
                 </div>{" "}
               </CardBody>{" "}
@@ -8577,13 +7544,13 @@ function CustomerProfileCompliance({
               {" "}
               <CardBody className="p-4">
                 {" "}
-                <div className="text-ui-caption ui-label text-ink-secondary mb-1">
+                <div className="text-14 text-ink-secondary mb-1">
                   Phosphorus
                 </div>{" "}
-                <div className="u-nums text-22 font-medium text-zinc-900">
+                <div className="u-nums text-22 font-medium text-ink-primary">
                   {fmtNumber(nutrientSummary.pApplied)}
                 </div>{" "}
-                <div className="text-ui-caption text-ink-secondary">
+                <div className="text-14 text-ink-secondary">
                   lb P / 1k sqft
                 </div>{" "}
               </CardBody>{" "}
@@ -8592,13 +7559,13 @@ function CustomerProfileCompliance({
               {" "}
               <CardBody className="p-4">
                 {" "}
-                <div className="text-ui-caption ui-label text-ink-secondary mb-1">
+                <div className="text-14 text-ink-secondary mb-1">
                   Potassium
                 </div>{" "}
-                <div className="u-nums text-22 font-medium text-zinc-900">
+                <div className="u-nums text-22 font-medium text-ink-primary">
                   {fmtNumber(nutrientSummary.kApplied)}
                 </div>{" "}
-                <div className="text-ui-caption text-ink-secondary">
+                <div className="text-14 text-ink-secondary">
                   lb K / 1k sqft
                 </div>{" "}
               </CardBody>{" "}
@@ -8607,20 +7574,20 @@ function CustomerProfileCompliance({
               {" "}
               <CardBody className="p-4">
                 {" "}
-                <div className="text-ui-caption ui-label text-ink-secondary mb-1">
+                <div className="text-14 text-ink-secondary mb-1">
                   Entries
                 </div>{" "}
-                <div className="u-nums text-22 font-medium text-zinc-900">
+                <div className="u-nums text-22 font-medium text-ink-primary">
                   {nutrientSummary.entries || 0}
                 </div>{" "}
-                <div className="text-ui-caption text-ink-secondary">
+                <div className="text-14 text-ink-secondary">
                   {nutrientLedger.year || new Date().getFullYear()}
                 </div>{" "}
               </CardBody>{" "}
             </Card>{" "}
           </div>
           {nutrientRows.length > 0 && (
-            <Table className="mb-5">
+            <Table className="mb-6">
 
               <THead>
 
@@ -8637,8 +7604,8 @@ function CustomerProfileCompliance({
                 {nutrientRows.map((r) => (
                   <TR key={r.id}>
 
-                    <TD>{fmtDate(r.application_date)}</TD>
-                    <TD className="text-zinc-900">{r.product_name}</TD>
+                    <TD>{fmtDateOnly(r.application_date)}</TD>
+                    <TD className="text-ink-primary">{r.product_name}</TD>
                     <TD className="u-nums">{r.analysis || "—"}</TD>
                     <TD className="u-nums">
                       {fmtNumber(r.n_applied_per_1000)} /{" "}
@@ -8655,7 +7622,7 @@ function CustomerProfileCompliance({
       )}
       <SectionTitle>Application History ({compliance.length})</SectionTitle>
       {compliance.length > 0 ? (
-        <Table className="mb-5">
+        <Table className="mb-6">
 
           <THead>
 
@@ -8682,7 +7649,7 @@ function CustomerProfileCompliance({
               return (
                 <TR key={r.id || i}>
                   <TD>{r.applied_at ? fmtDate(r.applied_at) : fmtDateOnly(r.application_date)}</TD>
-                  <TD className="text-zinc-900">
+                  <TD className="text-ink-primary">
                     {r.product_name || r.product_id}
                   </TD>
                   <TD className="u-nums">{rateText}</TD>
@@ -8694,19 +7661,19 @@ function CustomerProfileCompliance({
           </TBody>
         </Table>
       ) : (
-        <div className="text-ui-body text-ink-secondary">No application records</div>
+        <div className="text-14 text-ink-secondary">No application records</div>
       )}
       {showLawnData && (
-        <Card className="mt-5">
+        <Card className="mt-6">
           {" "}
           <CardBody className="p-4">
             {" "}
             <SectionTitle>Product usage</SectionTitle>{" "}
-            <div className="text-ui-label text-ink-secondary space-y-1">
+            <div className="text-14 text-ink-secondary space-y-1">
               {" "}
               <div>
                 Celsius entries in the history shown:{" "}
-                <span className="u-nums text-zinc-900">
+                <span className="u-nums text-ink-primary">
                   {
                     compliance.filter((r) =>
                       (r.product_name || "").toLowerCase().includes("celsius"),
@@ -8716,9 +7683,9 @@ function CustomerProfileCompliance({
               </div>{" "}
               <div>
                 Total nitrogen applied YTD:{" "}
-                <span className="u-nums text-zinc-900">
+                <span className="u-nums text-ink-primary">
                   {fmtNumber(nutrientSummary.nApplied)}
-                </span>
+                </span>{" "}
                 lb N / 1k sqft
               </div>{" "}
             </div>{" "}
@@ -8729,313 +7696,10 @@ function CustomerProfileCompliance({
   );
 }
 
-function CustomerProfileTimeline({
-  isAdmin,
-  timelineError,
-  filteredTimeline,
-  setTimelineFilter,
-  timelineFilter,
-  retryTimeline,
-  timelineRetrying,
-  timelineHasMore,
-  loadOlderTimeline,
-}) {
-  return (
-    isAdmin && (
-      <div className="border-t border-hairline border-zinc-200 px-6 py-4 bg-zinc-50">
-        {" "}
-        <div className="flex justify-between items-center mb-2.5 flex-wrap gap-2">
-          {" "}
-          <SectionTitle className="mb-0">
-            Timeline{!timelineError && ` (${filteredTimeline.length})`}
-          </SectionTitle>{" "}
-          <div className="flex gap-1 flex-wrap">
-            {[
-              {
-                key: "all",
-                label: "All",
-              },
-              {
-                key: "sms",
-                label: "SMS",
-              },
-              {
-                key: "call",
-                label: "Calls",
-              },
-              {
-                key: "service",
-                label: "Services",
-              },
-              {
-                key: "payment",
-                label: "Payments",
-              },
-              {
-                key: "notes",
-                label: "Notes",
-              },
-            ].map((f) => (
-              <button data-ui-text-action
-                key={f.key}
-                onClick={() => setTimelineFilter(f.key)}
-                disabled={timelineError}
-                className={cn(
-                  "h-6 px-2.5 text-ui-caption ui-label font-medium rounded-xs border-hairline u-focus-ring transition-colors",
-                  timelineFilter === f.key
-                    ? "bg-zinc-900 text-white border-zinc-900"
-                    : "bg-white text-ink-secondary border-zinc-200 hover:bg-zinc-100",
-                )}
-              >
-                {f.label}
-              </button>
-            ))}
-          </div>{" "}
-        </div>{" "}
-        {/* On mobile the timeline grows inline (panel handles the scroll) so
-              a nested 250px scroll region doesn't trap touch; capped on desktop. */}
-        <div className="md:max-h-[250px] md:overflow-y-auto flex flex-col">
-          {filteredTimeline.map((item, i) => {
-            const TYPE_LABEL = {
-              sms: "SMS",
-              call: "CALL",
-              service: "SVC",
-              payment: "PAY",
-              review: "REV",
-              scheduled_service: "SCHED",
-              interaction: "NOTE",
-              activity: "ACT",
-            };
-            return (
-              <div
-                key={i}
-                className="flex gap-2.5 py-1.5 border-b border-hairline border-zinc-200/60 text-ui-label items-center"
-              >
-                {" "}
-                <Badge tone="neutral">
-                  {TYPE_LABEL[item.type] || "EVT"}
-                </Badge>{" "}
-                <div className="flex-1 min-w-0">
-                  {" "}
-                  <span className="font-medium text-zinc-900">
-                    {item.title}
-                  </span>
-                  {item.description && (
-                    <span className="text-ink-secondary ml-1.5">
-                      {item.description.substring(0, 80)}
-                    </span>
-                  )}
-                </div>{" "}
-                <span className="text-ink-secondary text-ui-caption u-nums flex-shrink-0">
-                  {timeAgo(item.date)}
-                </span>{" "}
-              </div>
-            );
-          })}
-          {timelineError && (
-            <div className="flex flex-col items-center gap-3 py-4">
-              <p role="alert" className="text-14 text-alert-fg">
-                Could not load customer history.
-              </p>
-              <Button
-                variant="secondary"
-                aria-label="Retry customer history"
-                onClick={retryTimeline}
-                disabled={timelineRetrying}
-              >
-                {timelineRetrying ? "Retrying…" : "Retry"}
-              </Button>
-            </div>
-          )}
-          {!timelineError && !timelineRetrying && filteredTimeline.length === 0 && (
-            <div className="text-ink-secondary text-ui-label text-center py-4">
-              No timeline events
-            </div>
-          )}
-        </div>{" "}
-        {timelineRetrying && <p role="status" className="py-3 text-14 text-ink-secondary">Loading history…</p>}
-        {timelineHasMore && !timelineError && <Button variant="secondary" onClick={loadOlderTimeline} disabled={timelineRetrying}>Load older activity</Button>}
-      </div>
-    )
-  );
-}
-
-function CustomerProfileMobileActions({
-  onClose,
-  c,
-  isAdmin,
-  openIntelligenceBar,
-  openEditModal,
-  menuRef,
-  menuButtonRef,
-  setMenuOpen,
-  menuOpen,
-  setAnnualPrepayInvoiceOpen,
-  setAnnualPrepayOpen,
-  customerId,
-}) {
-  const openMessages = useCustomerSms();
-  const smsCustomer = c360SmsTarget(c, customerId);
-  const canTextCustomer = canMessageCustomer(smsCustomer, isAdmin);
-  return (
-    <>
-      {/* Mobile sticky action bar (mirrors desktop pills) */}
-      {/* Mobile top action bar — rendered here as a sibling of the scrolling
-          .c360-panel (NOT inside it), exactly like the fixed bottom
-          CustomerActionBar below. iOS WebKit only honors position:fixed when
-          the element is NOT nested inside an overflow-scroll ancestor; #2125
-          set position:fixed but left this row inside .c360-panel, so on iOS
-          the Back / Text / Call / ⋯ row still scrolled out of reach and
-          wasn't tappable (it worked in desktop Chrome, which is why it
-          slipped through). Shown/hidden at the <=768px boundary via the
-          .c360-mobile-actionbar rule in the panel's <style> block (no
-          Tailwind md:hidden, which would blank it at exactly 768px / iPad
-          portrait). stopPropagation so taps on the bar (esp. the ⋯ menu)
-          don't bubble to the overlay's close handler. */}
-      <div
-        className="c360-mobile-actionbar fixed left-0 right-0 z-[1001] items-center justify-between gap-2 px-4 pb-2 bg-white border-0 border-b border-solid border-zinc-200"
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          // Track the Safari-bookmark visual viewport (keyboard / URL bar)
-          // like the AdminLayoutV2 header; 0px until the shell sets the var.
-          top: "var(--vv-offset-top, 0px)",
-          paddingTop: "calc(0.5rem + env(safe-area-inset-top, 0px))",
-        }}
-      >
-        {" "}
-        <button data-ui-text-action
-          onClick={onClose}
-          aria-label="Back"
-          className="inline-flex items-center justify-center h-11 w-11 rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 u-focus-ring"
-        >
-          {" "}
-          <ChevronLeft size={18} strokeWidth={1.75} />{" "}
-        </button>{" "}
-        <div className="flex items-center gap-2">
-          {isAdmin && openIntelligenceBar && (
-            <button type="button" aria-label="Open Intelligence Bar for this customer" onClick={openIntelligenceBar}
-              className="inline-flex items-center justify-center h-11 w-11 rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 u-focus-ring">
-              <Sparkles size={18} strokeWidth={1.75} />
-            </button>
-          )}
-          {canTextCustomer && (
-            <button
-              data-ui-text-action
-              type="button"
-              onClick={() => openMessages?.(smsCustomer, { layout: "sheet" })}
-              className="inline-flex items-center h-11 px-3.5 text-ui-caption ui-label font-medium rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 no-underline u-focus-ring"
-            >
-              Text
-            </button>
-          )}
-          {c.phone && (
-            <CallBridgeLink
-              phone={c.phone}
-              customerName={`${c.firstName || ""} ${c.lastName || ""}`.trim()}
-              customerIdHint={c.id}
-              styledButton
-              className="inline-flex items-center h-11 px-3.5 text-ui-caption ui-label font-medium rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 no-underline u-focus-ring"
-            >
-              Call
-            </CallBridgeLink>
-          )}
-          {isAdmin && (
-            <button data-ui-text-action
-              onClick={openEditModal}
-              className="inline-flex items-center h-11 px-3.5 text-ui-caption ui-label font-medium rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 u-focus-ring"
-            >
-              Edit
-            </button>
-          )}
-          {/* Every ⋯ item is admin-only, so a non-admin gets no ⋯ button
-              rather than an empty menu. */}
-          {isAdmin && (
-            <div ref={menuRef} className="relative">
-              {" "}
-              <button data-ui-text-action
-                ref={menuButtonRef}
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-label="More"
-                aria-expanded={menuOpen}
-                className="inline-flex items-center justify-center h-11 w-11 rounded-sm border-hairline border-zinc-300 bg-white text-zinc-900 u-focus-ring"
-              >
-                {" "}
-                <MoreHorizontal size={18} strokeWidth={1.75} />{" "}
-              </button>
-              {menuOpen && (
-                <div
-                  role="menu"
-                  className="absolute right-0 top-[calc(100%+4px)] z-20 min-w-[180px] rounded-sm border-hairline border-zinc-300 bg-white shadow-md py-1"
-                >
-                  <button data-ui-text-action
-                    role="menuitem"
-                    onClick={() => {
-                      menuButtonRef.current?.focus();
-                      openEditModal();
-                      setMenuOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-2 text-ui-body text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-                  >
-                    Edit customer
-                  </button>
-                  <button data-ui-text-action
-                    role="menuitem"
-                    onClick={() => {
-                      menuButtonRef.current?.focus();
-                      setAnnualPrepayInvoiceOpen(true);
-                      setMenuOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-2 text-ui-body text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-                  >
-                    Send prepay invoice
-                  </button>
-                  <button data-ui-text-action
-                    role="menuitem"
-                    onClick={() => {
-                      menuButtonRef.current?.focus();
-                      setAnnualPrepayOpen(true);
-                      setMenuOpen(false);
-                    }}
-                    className="w-full text-left px-3 py-2 text-ui-body text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-                  >
-                    Record collected prepay
-                  </button>
-                </div>
-              )}
-            </div>
-          )}{" "}
-        </div>{" "}
-      </div>{" "}
-      <CustomerActionBar
-        customer={{
-          id: customerId,
-          phone: c.phone,
-          email: c.email,
-          firstName: c.firstName,
-          lastName: c.lastName,
-          address: c.address
-            ? [
-                c.address.line1,
-                c.address.line2,
-                c.address.city,
-                c.address.state,
-                c.address.zip,
-              ]
-                .filter(Boolean)
-                .join(", ")
-            : "",
-        }}
-        standalone
-      />
-    </>
-  );
-}
-
 function CustomerProfileEditor({
   editOpen,
   savingEdit,
   setEditOpen,
-  editModalRef,
   editForm,
   setEditForm,
   editAddressRef,
@@ -9052,6 +7716,7 @@ function CustomerProfileEditor({
   setProfileActionErr,
 }) {
   const density = useUiDensity();
+  const [confirm, confirmDialog] = useConfirmDialog();
   if (!editOpen) return null;
   // Portaled to <body> like every other dialog in this file. Rendered in
   // place, the embedded workspace mounts it inside the .admin-main scroller;
@@ -9059,40 +7724,19 @@ function CustomerProfileEditor({
   // within that scroller, so the sheet sat between the fixed top bar and the
   // mobile tab bar (both painted over it) and the Save/Cancel footer landed
   // under the tab bar — the form could not be saved on a phone.
-  return createPortal(
-    (
-      <div
-        data-ui-density={density}
-        className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1100] flex items-start sm:items-center justify-center p-0 sm:p-4 overflow-y-auto"
-        onClick={(e) => {
-          e.stopPropagation();
-          if (!savingEdit) setEditOpen(false);
+  return (
+    <>
+      <Dialog
+        open
+        onClose={() => {
+          if (!savingEdit && !deletingCustomer) setEditOpen(false);
         }}
+        size="md"
       >
-        {" "}
-        <div
-          ref={editModalRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Edit customer"
-          className="bg-white w-full min-h-full sm:min-h-0 max-w-none sm:max-w-[560px] rounded-none sm:rounded-sm border-hairline border-zinc-300 my-0 sm:my-4 box-border pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {" "}
-          <div className="flex items-center justify-between px-4 py-3 border-b border-hairline border-zinc-200">
-            {" "}
-            <div className="text-15 font-medium text-zinc-900">
-              Edit customer
-            </div>{" "}
-            <button data-ui-text-action
-              onClick={() => !savingEdit && setEditOpen(false)}
-              aria-label="Close"
-              className="text-ink-secondary text-22 leading-none px-1 hover:text-zinc-900 u-focus-ring"
-            >
-              ×
-            </button>{" "}
-          </div>{" "}
-          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <DialogHeader>
+          <DialogTitle>Edit customer</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {[
               { key: "firstName", label: "First name" },
               { key: "lastName", label: "Last name" },
@@ -9108,7 +7752,7 @@ function CustomerProfileEditor({
             ].map((f) => (
               <div key={f.key} className={f.full ? "sm:col-span-2" : ""}>
                 {" "}
-                <label htmlFor={`customer-edit-${f.key}`} className="ui-label text-ink-secondary block mb-1">
+              <label htmlFor={`customer-edit-${f.key}`} className="text-14 text-ink-secondary block mb-1">
                   {f.label}
                 </label>{" "}
                 {f.key === "addressLine1" ? (
@@ -9121,7 +7765,6 @@ function CustomerProfileEditor({
                     }
                     appearance="admin"
                     geocodeOnBlur={false}
-                    placeholder="Start typing an address…"
                     value={editForm.addressLine1}
                     onChange={(value) =>
                       setEditForm((p) => ({ ...p, addressLine1: value }))
@@ -9150,7 +7793,7 @@ function CustomerProfileEditor({
                         .getElementById("customer-edit-addressLine2")
                         ?.focus();
                     }}
-                    className={inputStyles({ density, className: "w-full h-10 px-2.5 text-16 text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring" })}
+                  className={inputStyles({ density, className: "w-full" })}
                   />
                 ) : (
                   <Input
@@ -9161,14 +7804,14 @@ function CustomerProfileEditor({
                     onChange={(e) =>
                       setEditForm((p) => ({ ...p, [f.key]: e.target.value }))
                     }
-                    className="w-full h-9 px-2.5 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+                  className="w-full"
                   />
                 )}{" "}
               </div>
             ))}
             <div>
               {" "}
-              <label htmlFor="c360-edit-tier" className="ui-label text-ink-secondary block mb-1">
+            <label htmlFor="c360-edit-tier" className="text-14 text-ink-secondary block mb-1">
                 Tier
               </label>{" "}
               <Select id="c360-edit-tier"
@@ -9176,7 +7819,7 @@ function CustomerProfileEditor({
                 onChange={(e) =>
                   setEditForm((p) => ({ ...p, tier: e.target.value }))
                 }
-                className="w-full h-9 px-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
               >
                 {" "}
                 <option value="">No Plan</option>{" "}
@@ -9190,7 +7833,7 @@ function CustomerProfileEditor({
             <div>
               {" "}
               <label
-                className="ui-label text-ink-secondary block mb-1"
+              className="text-14 text-ink-secondary block mb-1"
                 htmlFor="c360-edit-contact-role"
               >
                 Contact role
@@ -9201,7 +7844,7 @@ function CustomerProfileEditor({
                 onChange={(e) =>
                   setEditForm((p) => ({ ...p, contactRole: e.target.value }))
                 }
-                className="w-full h-9 px-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
               >
                 {CONTACT_ROLE_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
@@ -9212,7 +7855,7 @@ function CustomerProfileEditor({
             </div>{" "}
             <div>
               {" "}
-              <label htmlFor="c360-edit-stage" className="ui-label text-ink-secondary block mb-1">
+            <label htmlFor="c360-edit-stage" className="text-14 text-ink-secondary block mb-1">
                 Stage
               </label>{" "}
               <Select id="c360-edit-stage"
@@ -9223,7 +7866,7 @@ function CustomerProfileEditor({
                     pipelineStage: e.target.value,
                   }))
                 }
-                className="w-full h-9 px-2 text-ui-body text-zinc-900 bg-white border-hairline border-zinc-300 rounded-sm u-focus-ring"
+              className="w-full"
               >
                 {Object.entries(STAGE_LABELS).map(([k, label]) => (
                   <option key={k} value={k}>
@@ -9240,56 +7883,20 @@ function CustomerProfileEditor({
               onChange={(code) => setEditForm((p) => ({ ...p, churnReasonCode: code }))}
               disabled={savingEdit || deletingCustomer}
             />
-          </div>
           {editErr && (
-            <div className="mx-4 mb-3 px-2.5 py-1.5 bg-alert-bg text-alert-fg rounded-xs text-ui-label">
+            <div role="alert" className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
               {editErr}
             </div>
           )}
-          <div className="flex items-center justify-between gap-2 px-4 py-3 border-t border-hairline border-zinc-200">
-            {" "}
-            <button data-ui-text-action
-              type="button"
-              onClick={async () => {
-                if (deletingCustomer || savingEdit) return;
-                const name =
-                  [editForm.firstName, editForm.lastName]
-                    .filter(Boolean)
-                    .join(" ")
-                    .trim() || "this customer";
-                const ok = window.confirm(archiveConfirmMessage(name));
-                if (!ok) return;
-                setDeletingCustomer(true);
-                setEditErr("");
-                try {
-                  await adminFetch(`/admin/customers/${customerId}`, {
-                    method: "DELETE",
-                  });
-                  onCustomerMutation?.({ customerId, action: "delete" });
-                  setEditOpen(false);
-                  onClose?.();
-                } catch (e) {
-                  setEditErr(apiErrorMessage(e, "Delete failed"));
-                }
-                setDeletingCustomer(false);
-              }}
-              disabled={deletingCustomer || savingEdit}
-              aria-label="Delete customer"
-              title="Delete this customer (soft-delete, restorable)"
-              className="inline-flex items-center justify-center h-9 w-9 border-hairline border-alert-fg/60 rounded-sm text-alert-fg bg-white hover:bg-alert-bg disabled:opacity-50 disabled:cursor-not-allowed u-focus-ring"
-            >
-              {" "}
-              <Trash2 size={16} strokeWidth={1.75} />{" "}
-            </button>{" "}
-            <div className="flex gap-2">
-              {" "}
+        </DialogBody>
+        <DialogFooter>
               <Button
-                variant="secondary"
+            variant="ghost"
                 onClick={() => setEditOpen(false)}
                 disabled={savingEdit || deletingCustomer}
               >
                 Cancel
-              </Button>{" "}
+          </Button>
               <Button
                 onClick={async () => {
                   setSavingEdit(true);
@@ -9357,13 +7964,46 @@ function CustomerProfileEditor({
                 }
               >
                 {savingEdit ? "Saving…" : "Save"}
-              </Button>{" "}
-            </div>{" "}
-          </div>{" "}
-        </div>{" "}
-      </div>
-    ),
-    document.body,
+              </Button>
+          <Button
+            variant="ghost"
+            className="sm:order-first sm:mr-auto"
+            onClick={async () => {
+              if (deletingCustomer || savingEdit) return;
+              const name =
+                [editForm.firstName, editForm.lastName]
+                  .filter(Boolean)
+                  .join(" ")
+                  .trim() || "this customer";
+              const ok = await confirm(archiveConfirmMessage(name), {
+                title: "Delete customer",
+                confirmLabel: "Delete customer",
+              });
+              if (!ok) return;
+              setDeletingCustomer(true);
+              setEditErr("");
+              try {
+                await adminFetch(`/admin/customers/${customerId}`, {
+                  method: "DELETE",
+                });
+                onCustomerMutation?.({ customerId, action: "delete" });
+                setEditOpen(false);
+                onClose?.();
+              } catch (e) {
+                setEditErr(apiErrorMessage(e, "Delete failed"));
+              }
+              setDeletingCustomer(false);
+            }}
+            disabled={deletingCustomer || savingEdit}
+            aria-label="Delete customer"
+            title="Delete this customer (soft-delete, restorable)"
+          >
+            Delete customer
+          </Button>
+        </DialogFooter>
+      </Dialog>
+      {confirmDialog}
+    </>
   );
 }
 
@@ -9391,15 +8031,15 @@ function CustomerBillingPause({
     <>
       {" "}
       {c.servicePausedAt && (
-        <div role="alert" className="mb-3 rounded border border-hairline p-2.5">
-          <div className="text-ui-label font-medium text-alert-fg">
+        <div role="alert" className="mb-3 rounded-md border border-hairline border-zinc-200 p-3">
+          <div className="text-14 font-medium text-alert-fg">
             {/* servicePausedOn is the ET calendar date; the raw
                             servicePausedAt timestamp would render in the
                             browser's timezone and land on the wrong day. */}
             Billing paused since{" "}
             {fmtDate(c.servicePausedOn || c.servicePausedAt)}
           </div>
-          <div className="text-ui-label text-ink-secondary mt-0.5">
+          <div className="text-14 text-ink-secondary mt-1">
             Monthly dues are not being collected
             {copy.reason}. Visits are unaffected. {copy.policy} it removes this
             block only — other billing guards (autopay state, plan type, prepaid
@@ -9407,9 +8047,7 @@ function CustomerBillingPause({
           </div>
           {isAdmin && (
             <Button
-              size="sm"
-              variant="secondary"
-              className="mt-2"
+              className="mt-2 w-full sm:w-auto"
               onClick={resumeBilling}
               disabled={resumingBilling}
             >
@@ -9417,7 +8055,7 @@ function CustomerBillingPause({
             </Button>
           )}
           {resumeBillingErr && (
-            <div className="text-ui-label text-alert-fg mt-1">{resumeBillingErr}</div>
+            <div className="text-14 text-alert-fg mt-1">{resumeBillingErr}</div>
           )}
         </div>
       )}
@@ -9427,7 +8065,7 @@ function CustomerBillingPause({
       {resumeBillingNote && (
         <div
           role="status"
-          className="mb-3 rounded border border-hairline p-2.5 text-ui-label text-ink-secondary"
+          className="mb-3 rounded-md border border-hairline border-zinc-200 p-3 text-14 text-ink-secondary"
         >
           {resumeBillingNote}
         </div>
@@ -9437,7 +8075,6 @@ function CustomerBillingPause({
 }
 
 function CustomerBillingSummary({
-  embedded,
   c,
   isAdmin,
   collectionHold,
@@ -9459,7 +8096,7 @@ function CustomerBillingSummary({
     return (
       <div className="c360-overview-billing">
         <SectionTitle>Billing</SectionTitle>
-        <p className="text-ui-label text-ink-secondary mb-3">
+        <p className="text-14 text-ink-secondary mb-3">
           Not shown to technicians. The visit card shows any balance due.
         </p>
       </div>
@@ -9468,7 +8105,7 @@ function CustomerBillingSummary({
     <div className="c360-overview-billing">
       {" "}
       <SectionTitle>
-        {embedded ? "Billing status & prepay" : "Billing Summary"}
+        Billing status &amp; prepay
       </SectionTitle>{" "}
       <CollectionHoldStatus hold={collectionHold} variant="banner" />
       <CustomerBillingPause
@@ -9479,87 +8116,12 @@ function CustomerBillingSummary({
         resumeBillingErr={resumeBillingErr}
         resumeBillingNote={resumeBillingNote}
       />
-      {!embedded && (
-        <>
-          <div className="grid grid-cols-2 gap-2 mb-3">
-            {" "}
-            <StatCardV2
-              label="Open balance"
-              value={fmtCurrency(balanceOwed)}
-              alert={balanceOwed > 0}
-            />{" "}
-            <StatCardV2
-              label="Lifetime Rev"
-              value={fmtCurrency(c.lifetimeRevenue)}
-            />{" "}
-          </div>
-          <div className="text-ui-label text-ink-secondary mb-1.5">
-            {cards.length > 0
-              ? `Card on file: ${cards[0].card_brand} ending ${cards[0].last_four}${cards.length > 1 ? ` · +${cards.length - 1} more` : ""}`
-              : "No card on file"}
-          </div>
-          <div className="mb-3">
-            <SectionTitle>Recent Transactions ({payments.length})</SectionTitle>
-            {payments.length > 0 ? (
-              payments.slice(0, 3).map((p, i) => {
-                // Grey only FULLY refunded rows — a partial refund
-                // still holds collected money (status stays 'paid') —
-                // but flag partials with a chip so the gross amount
-                // doesn't read as fully collected.
-                const rowRefund = paymentRefundState(p);
-                const isRefund = rowRefund.full;
-                // Non-collected rows (upcoming/processing/failed) were
-                // indistinguishable from paid ones, so the list read as
-                // more collected revenue than Lifetime Rev counts.
-                const isCollected = !p.status || p.status === "paid";
-                return (
-                  <div
-                    key={i}
-                    className="py-1 text-ui-label border-b border-hairline border-zinc-200/60 flex justify-between items-center gap-2"
-                  >
-                    {" "}
-                    <span
-                      className={cn(
-                        "u-nums flex-shrink-0",
-                        isRefund || !isCollected
-                          ? "text-ink-secondary"
-                          : "text-zinc-900",
-                      )}
-                    >
-                      {fmtCurrency(p.amount)}
-                    </span>{" "}
-                    {(rowRefund.partial || (!isCollected && !isRefund)) && (
-                      <span className="flex-shrink-0 rounded-sm border border-hairline border-zinc-300 bg-surface-sunken px-1 text-ui-caption text-ink-secondary uppercase">
-                        {rowRefund.partial
-                          ? `${fmtCurrency(rowRefund.refundedCents / 100)} refunded`
-                          : p.status}
-                      </span>
-                    )}{" "}
-                    <span className="text-ink-secondary truncate">
-                      {p.card_brand
-                        ? `${p.card_brand} …${p.last_four}`
-                        : p.method || p.processor || ""}
-                    </span>{" "}
-                    <span className="text-ink-secondary flex-shrink-0">
-                      {fmtDateOnly(p.payment_date)}
-                    </span>{" "}
-                  </div>
-                );
-              })
-            ) : (
-              <div className="text-ui-label text-ink-secondary">
-                No transactions yet
-              </div>
-            )}
-          </div>
-        </>
-      )}
       {displayedAnnualPrepayTerm && (
-        <div className="bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5 mb-3">
-          <div className="text-ui-label font-medium text-zinc-900">
+        <div className="bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3 mb-3">
+          <div className="text-14 font-medium text-ink-primary">
             {displayedAnnualPrepayTerm.planLabel || "Annual Prepay"}
           </div>
-          <div className="text-ui-caption text-ink-secondary mt-0.5">
+          <div className="text-14 text-ink-secondary mt-1">
             Term ends {fmtDate(displayedAnnualPrepayTerm.termEnd)}
             {" · "}
             {String(displayedAnnualPrepayTerm.status || "").replace(/_/g, " ")}
@@ -9568,21 +8130,12 @@ function CustomerBillingSummary({
               : ""}
           </div>
           {displayedAnnualPrepayTerm.renewalDecision && (
-            <div className="text-ui-caption text-ink-secondary mt-0.5">
+            <div className="text-14 text-ink-secondary mt-1">
               Decision:{" "}
               {displayedAnnualPrepayTerm.renewalDecision.replace("_", " ")}
             </div>
           )}
         </div>
-      )}
-      {isAdmin && !embedded && (
-        <Button
-          size="sm"
-          onClick={() => setAnnualPrepayOpen(true)}
-          className="mb-3"
-        >
-          Record prepay already collected
-        </Button>
       )}
       {Array.isArray(data.prepaidPlans) && data.prepaidPlans.length > 0 && (
         <div className="mb-3">
@@ -9592,25 +8145,25 @@ function CustomerBillingSummary({
             return (
               <div
                 key={plan.seriesParentId}
-                className="bg-zinc-50 border-hairline border-zinc-200 rounded-sm p-2.5 mb-2"
+                className="bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3 mb-2"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-ui-label font-medium text-zinc-900 truncate">
+                  <div className="text-14 font-medium text-ink-primary truncate">
                     {plan.serviceType}
                     {plan.recurringPattern
                       ? ` · ${plan.recurringPattern === "lawn_rounds_9" ? "Lawn rounds (9 a year)" : plan.recurringPattern}`
                       : ""}
                   </div>
-                  <Badge tone={active ? "strong" : "neutral"}>
+                  <Badge tone={active ? "accent" : "neutral"}>
                     {active ? "Active" : "Used"}
                   </Badge>
                 </div>
-                <div className="text-ui-caption text-ink-secondary mt-1">
+                <div className="text-14 text-ink-secondary mt-1">
                   {plan.usedVisits} of {plan.paidVisits} used
                   {active ? ` · ${plan.remainingVisits} remaining` : ""}
                   {" · "}${plan.perVisitAmount.toFixed(2)}/visit
                 </div>
-                <div className="text-ui-caption text-ink-secondary mt-0.5">
+                <div className="text-14 text-ink-secondary mt-1">
                   Total ${plan.seriesTotal.toFixed(2)}
                   {plan.method ? ` · ${plan.method.replace(/_/g, " ")}` : ""}
                   {plan.nextVisitDate
@@ -9621,33 +8174,6 @@ function CustomerBillingSummary({
             );
           })}
         </div>
-      )}
-      {!embedded && (
-        <>
-          <SectionTitle>Recent Invoices</SectionTitle>
-          {invoices.slice(0, 3).map((inv, i) => (
-            <div
-              key={i}
-              className="py-1 text-ui-label border-b border-hairline border-zinc-200/60 flex justify-between"
-            >
-              {" "}
-              <span className="u-nums text-zinc-900">
-                {fmtCurrency(inv.amount_due)}
-              </span>{" "}
-              <span
-                className={cn(
-                  "font-medium ui-label text-ui-caption",
-                  INVOICE_STATUS_TEXT[invoiceStatusTone(inv)],
-                )}
-              >
-                {inv.status}
-              </span>{" "}
-              <span className="text-ink-secondary">
-                {fmtDate(inv.created_at)}
-              </span>{" "}
-            </div>
-          ))}
-        </>
       )}
     </div>
   );
@@ -9669,9 +8195,12 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
     setNewPayerError,
     newPayerNotice,
   } = payer;
+  // The list holds the first 100 active payers. Without its own row, a payer
+  // outside it would read as "Customer pays".
+  const unlisted = c.payerId && !payers.some((p) => String(p.id) === String(c.payerId));
   return (
-    <div className="px-3 py-3 mb-3 bg-zinc-50 border-hairline border-zinc-200 rounded-sm">
-      <div className="text-ui-caption ui-label text-ink-tertiary mb-1">
+    <div className="p-3 mb-3 bg-surface-sunken border-hairline border-zinc-200 rounded-md">
+      <div className="text-14 text-ink-secondary mb-1">
         Default Bill-To (third-party payer)
       </div>
       {payersError && (
@@ -9683,9 +8212,10 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
           value={c.payerId ? String(c.payerId) : ""}
           disabled={payerSaving || !isAdmin}
           onChange={(e) => handlePayerSelect(e.target.value)}
-          className="h-9 px-3 text-ui-body bg-white border-hairline border-zinc-300 rounded-sm min-w-[16rem] disabled:bg-zinc-100"
+          className="w-full"
         >
           <option value="">Customer pays (self)</option>
+          {unlisted && <option value={String(c.payerId)}>Assigned payer (not in this list)</option>}
           {payers.map((p) => (
             <option key={p.id} value={String(p.id)}>
               {p.display_name}
@@ -9697,37 +8227,25 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
           {isAdmin && <option value="__new__">＋ New payer…</option>}
         </Select>
         {payerSaving && (
-          <span className="text-ui-label text-ink-tertiary">Saving…</span>
+          <span className="text-14 text-ink-secondary">Saving…</span>
         )}
       </div>
       {showNewPayer && isAdmin && (
-        <div className="mt-2 px-3 py-3 bg-white border-hairline border-zinc-300 rounded-sm max-w-md">
-          <div className="text-ui-label font-medium text-zinc-900 mb-2">
+        <div className="mt-2 p-3 bg-surface-card border-hairline border-zinc-200 rounded-md max-w-md">
+          <div className="text-14 font-medium text-ink-primary mb-2">
             New payer
           </div>
           {[
-            {
-              key: "displayName",
-              label: "Payer name *",
-              type: "text",
-              placeholder: "e.g. tenant, builder, or property manager name",
-            },
+            { key: "displayName", label: "Payer name *", type: "text" },
             { key: "companyName", label: "Company (optional)", type: "text" },
-            {
-              key: "apEmail",
-              label: "Invoice email (AP)",
-              type: "email",
-              placeholder: "Where this payer's invoices are emailed",
-            },
+            { key: "apEmail", label: "Invoice email (AP)", type: "email" },
             { key: "apPhone", label: "Phone (optional)", type: "tel" },
           ].map((field) => (
             <div key={field.key}>
               <label
-                className={
-                  field.key === "apEmail" ? "block mb-1" : "block mb-2"
-                }
+                className={field.key === "apEmail" ? "block mb-1" : "block mb-2"}
               >
-                <span className="ui-label text-ink-tertiary block mb-1">
+                <span className="text-14 text-ink-secondary block mb-1">
                   {field.label}
                 </span>
                 <Input
@@ -9736,12 +8254,11 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
                   onChange={(e) =>
                     setNewPayer((p) => ({ ...p, [field.key]: e.target.value }))
                   }
-                  placeholder={field.placeholder}
-                  className="w-full h-9 px-3 text-ui-body bg-white border-hairline border-zinc-300 rounded-sm"
+                  className="w-full"
                 />
               </label>
               {field.key === "apEmail" && (
-                <div className="text-ui-label text-ink-secondary mb-2">
+                <div className="text-14 text-ink-secondary mb-2">
                   Without an email, invoices to this payer can’t be delivered
                   until one is added in Finance → Payers.
                 </div>
@@ -9749,40 +8266,36 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
             </div>
           ))}
           {newPayerError && (
-            <div className="text-ui-label text-alert-fg mb-2">{newPayerError}</div>
+            <div className="text-14 text-alert-fg mb-2">{newPayerError}</div>
           )}
-          <div className="flex items-center gap-2">
-            <button data-ui-text-action
+          <div className="grid grid-cols-2 gap-2">
+            <Button
               type="button"
-              onClick={saveNewPayer}
-              disabled={newPayerSaving || !newPayer.displayName.trim()}
-              className="h-9 px-3 text-ui-body font-medium bg-zinc-900 text-white rounded-sm disabled:opacity-50"
-            >
-              {newPayerSaving ? "Saving…" : "Create & select"}
-            </button>
-            <button data-ui-text-action
-              type="button"
+              variant="ghost"
+              className="w-full"
               onClick={() => {
                 setShowNewPayer(false);
                 setNewPayerError("");
               }}
-              className="h-9 px-3 text-ui-body text-ink-secondary border-hairline border-zinc-300 rounded-sm bg-white"
             >
               Cancel
-            </button>
+            </Button>
+            <Button
+              type="button"
+              className="w-full"
+              onClick={saveNewPayer}
+              disabled={newPayerSaving || !newPayer.displayName.trim()}
+            >
+              {newPayerSaving ? "Saving…" : "Create & select"}
+            </Button>
           </div>
         </div>
       )}
       {newPayerNotice && (
-        <div className="text-ui-label text-ink-secondary mt-1.5">
+        <div className="text-14 text-ink-secondary mt-2">
           {newPayerNotice}
         </div>
       )}
-      <div className="text-ui-label text-ink-secondary mt-1.5">
-        Routes every invoice for this account to a builder / property manager
-        instead of the customer. A single job can override this on the
-        appointment. Manage payers in Finance → Payers.
-      </div>
     </div>
   );
 }
@@ -9859,46 +8372,45 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
   };
   return (
     <div className="mt-3" data-testid="contact-notification-choices">
-      <div className="text-ui-caption ui-label text-ink-tertiary mb-1.5">On-location contacts&apos; own notification choices</div>
-      {state.loading && <div className="text-ui-label text-ink-secondary">Loading…</div>}
-      {state.error && <div className="text-ui-label text-alert-fg">{state.error}</div>}
+      <div className="text-14 text-ink-secondary mb-2">On-location contacts&apos; own notification choices</div>
+      {state.loading && <div className="text-14 text-ink-secondary">Loading…</div>}
+      {state.error && <div className="text-14 text-alert-fg">{state.error}</div>}
       {state.data && state.data.live === false && (
-        <div className="text-ui-label text-ink-secondary mb-1.5">Contact login is off, so these choices are stored but not applied to sends.</div>
+        <div className="text-14 text-ink-secondary mb-2">Contact login is off, so these choices are stored but not applied to sends.</div>
       )}
       {contacts.map((contact) => {
         const open = openSlot === contact.slot;
+        const [way, look] = open ? ["Close", "ghost"] : ["Edit", "primary"];
         return (
-          <div key={contact.slot} className="px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm mb-1.5">
+          <div key={contact.slot} className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-ui-label font-medium text-zinc-900">
+                <div className="text-14 font-medium text-ink-primary">
                   {contact.name || "Contact"} <Badge tone="neutral" className="ml-1">Contact {contact.slot}</Badge>
                 </div>
-                <div className="text-ui-label text-ink-secondary break-all">{[contact.phone, contact.email].filter(Boolean).join(" · ")}</div>
-                <div className="text-ui-label text-ink-secondary">{summaryFor(contact)}</div>
+                <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{[phoneLabel(contact.phone), contact.email].filter(Boolean).join(" · ")}</div>
+                <div className="text-14 text-ink-secondary">{summaryFor(contact)}</div>
                 {contact.reportsWithheld && (
-                  <div className="text-ui-label text-ink-secondary">Service reports are withheld from this contact (tenant, real estate agent, seller, or managed-account rule).</div>
+                  <div className="text-14 text-ink-secondary">Service reports are withheld from this contact (tenant, real estate agent, seller, or managed-account rule).</div>
                 )}
                 {!contact.phone && (
-                  <div className="text-ui-label text-ink-secondary">Email-only contact: choices are kept by phone number, so there is nothing to set here.</div>
+                  <div className="text-14 text-ink-secondary">Email-only contact: choices are kept by phone number, so there is nothing to set here.</div>
                 )}
               </div>
               {isAdmin && contact.phone && (
-                <Button variant="ghost" onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${open ? "Close" : "Edit"} notification choices for ${contact.name || `contact ${contact.slot}`}`}>
-                  {open ? "Close" : "Edit"}
-                </Button>
+                <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${contact.name || `contact ${contact.slot}`}`}>{way}</Button>
               )}
             </div>
             {open && (
               <div className="mt-2 border-t border-hairline border-zinc-200 pt-2">
                 <div className="flex items-center justify-between py-1">
-                  <span className="ui-label text-ink-secondary">Text messages</span>
+                  <span className="text-14 text-ink-secondary">Text messages</span>
                   <Switch aria-label={`Text messages for ${contact.name || `contact ${contact.slot}`}`} checked={contact.preferences?.smsEnabled !== false} disabled={saving}
                     onChange={(next) => save(contact.slot, { smsEnabled: !!next }, contact.phone)} />
                 </div>
                 {contact.emailAvailable && (
                   <div className="flex items-center justify-between py-1">
-                    <span className="ui-label text-ink-secondary">Email messages</span>
+                    <span className="text-14 text-ink-secondary">Email messages</span>
                     <Switch aria-label={`Email messages for ${contact.name || `contact ${contact.slot}`}`} checked={contact.preferences?.emailEnabled !== false} disabled={saving}
                       onChange={(next) => save(contact.slot, { emailEnabled: !!next }, contact.phone)} />
                   </div>
@@ -9909,12 +8421,12 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                   const channels = contact.emailAvailable ? CONTACT_CHOICE_CHANNELS : CONTACT_CHOICE_CHANNELS.filter((o) => o.value !== "email");
                   return (
                     <div key={row.key} className="flex items-center justify-between gap-2 py-1">
-                      <span className="ui-label text-ink-secondary min-w-0">
+                      <span className="text-14 text-ink-secondary min-w-0">
                         {row.label}
-                        {holderOff && <span className="block text-ui-caption text-ink-tertiary">Off at account level</span>}
+                        {holderOff && <span className="block text-14 text-ink-secondary">Off at account level</span>}
                       </span>
                       <div className="flex items-center gap-2 shrink-0">
-                        <Select size="sm" className="!w-auto" aria-label={`Delivery for ${row.label} (${contact.name || `contact ${contact.slot}`})`}
+                        <Select className="!w-auto" aria-label={`Delivery for ${row.label} (${contact.name || `contact ${contact.slot}`})`}
                           value={contact.preferences?.[row.channelKey] || "both"} disabled={saving || holderOff || !on}
                           onChange={(e) => save(contact.slot, { [row.channelKey]: e.target.value }, contact.phone)}>
                           {channels.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -9925,9 +8437,9 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                     </div>
                   );
                 })}
-                {saveErr && <div className="mt-1 text-ui-label text-alert-fg">{saveErr}</div>}
+                {saveErr && <div className="mt-1 text-14 text-alert-fg">{saveErr}</div>}
                 {!contact.consentAttestedAt && (
-                  <div className="mt-1 text-ui-label text-ink-secondary">This contact has not agreed to texts in the app yet: you can turn alerts off here, but only they can turn one on.</div>
+                  <div className="mt-1 text-14 text-ink-secondary">This contact has not agreed to texts in the app yet: you can turn alerts off here, but only they can turn one on.</div>
                 )}
               </div>
             )}
@@ -9985,20 +8497,20 @@ function CustomerReminderContacts({ customerId, isAdmin, refreshKey }) {
   };
   return (
     <div className="mt-3" data-testid="reminder-contacts">
-      <div className="text-ui-caption ui-label text-ink-tertiary mb-1.5">Named on a call (texts only)</div>
-      {loadErr && <div className="text-ui-label text-alert-fg mb-1.5">{loadErr}</div>}
+      <div className="text-14 text-ink-secondary mb-2">Named on a call (texts only)</div>
+      {loadErr && <div className="text-14 text-alert-fg mb-2">{loadErr}</div>}
       {list.map((person) => {
         const name = [person.firstName, person.lastName].filter(Boolean).join(" ") || "Contact";
         return (
-          <div key={person.id} className="px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm mb-1.5">
+          <div key={person.id} className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-ui-label font-medium text-zinc-900">{name}</div>
-                <div className="text-ui-label text-ink-secondary break-all">{person.phone}</div>
-                <div className="text-ui-label text-ink-secondary">{statusFor(person)}</div>
+                <div className="text-14 font-medium text-ink-primary">{name}</div>
+                <div className="text-14 text-ink-secondary break-all">{person.phone}</div>
+                <div className="text-14 text-ink-secondary">{statusFor(person)}</div>
               </div>
               {isAdmin && (
-                <Button variant="ghost" disabled={!!busyId} onClick={() => toggle(person)} aria-label={`${person.stopped ? "Restart" : "Stop"} texts for ${name}`}>
+                <Button variant={person.stopped ? undefined : "ghost"} disabled={!!busyId} onClick={() => toggle(person)} aria-label={`${person.stopped ? "Restart" : "Stop"} texts for ${name}`}>
                   {person.stopped ? "Restart" : "Stop"}
                 </Button>
               )}
@@ -10006,7 +8518,7 @@ function CustomerReminderContacts({ customerId, isAdmin, refreshKey }) {
           </div>
         );
       })}
-      {err && <div className="text-ui-label text-alert-fg">{err}</div>}
+      {err && <div className="text-14 text-alert-fg">{err}</div>}
     </div>
   );
 }
@@ -10014,7 +8526,6 @@ function CustomerReminderContacts({ customerId, isAdmin, refreshKey }) {
 function CustomerRecipientDetails({
   c,
   payer,
-  recipientRoutesDiffer,
   isAdmin,
   profileVersion,
   recipientPrefsDraft,
@@ -10023,7 +8534,6 @@ function CustomerRecipientDetails({
   recipientPrefsSaving,
   recipientPrefsDirty,
   recipientPrefsErr,
-  embedded,
   notificationPrefs,
   updateNotificationPrefs,
 }) {
@@ -10031,29 +8541,17 @@ function CustomerRecipientDetails({
   // would state "Customer pays (self)" and "No email" as facts.
   if (!isAdmin)
     return (
-      <div className="mt-4">
+      <div>
         <SectionTitle>Contacts &amp; Recipients</SectionTitle>
         <p className="text-14 text-ink-secondary">
           Account contact: {[c.firstName, c.lastName].filter(Boolean).join(" ")}
           {c.email ? ` · ${c.email}` : ""}
         </p>
-        <p className="text-14 text-ink-secondary">
-          Bill-to payer, invoice email and notification choices are not shown to technicians.
-        </p>
       </div>
     );
   return (
-    <div className="mt-4">
+    <div>
       <SectionTitle>Contacts &amp; Recipients</SectionTitle>
-      <p className="text-14 text-ink-secondary">
-        Account contact: {[c.firstName, c.lastName].filter(Boolean).join(" ")}
-        {c.email ? ` · ${c.email}` : " · No email on file"}
-      </p>
-      <details
-        className="c360-recipient-overrides"
-        open={recipientRoutesDiffer}
-      >
-        <summary>View routing & override recipients</summary>
         <CustomerPayerEditor c={c} isAdmin={isAdmin} payer={payer} />
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mb-3">
           {[
@@ -10087,15 +8585,15 @@ function CustomerRecipientDetails({
           ].map(({ label, names, contacts }) => (
             <div
               key={label}
-              className="px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm"
+              className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md"
             >
-              <div className="text-ui-caption ui-label text-ink-tertiary">
+              <div className="text-14 text-ink-secondary">
                 {label}
               </div>
-              <div className="text-ui-label font-medium text-zinc-900 mt-1">
+              <div className="text-14 font-medium text-ink-primary mt-1">
                 {names.find(Boolean)}
               </div>
-              <div className="text-ui-label text-ink-secondary break-all">
+              <div className="text-14 text-ink-secondary break-all">
                 {contacts.find(Boolean)}
               </div>
             </div>
@@ -10106,7 +8604,7 @@ function CustomerRecipientDetails({
         <CustomerReminderContacts customerId={c.id} isAdmin={isAdmin} refreshKey={profileVersion} />
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-3">
           <label className="block">
-            <span className="ui-label text-ink-tertiary block mb-1">
+            <span className="text-14 text-ink-secondary block mb-1">
               Billing contact name
             </span>
             <Input
@@ -10120,12 +8618,11 @@ function CustomerRecipientDetails({
                   billingContactName: e.target.value,
                 }))
               }
-              placeholder="Landlord, AP contact, property manager"
-              className="block w-full bg-white text-ui-body text-ink-primary border-hairline border-zinc-300 rounded-sm h-9 px-2.5 focus:outline-none focus:border-zinc-900"
+              className="w-full"
             />
           </label>
           <label className="block">
-            <span className="ui-label text-ink-tertiary block mb-1">
+            <span className="text-14 text-ink-secondary block mb-1">
               Billing recipient email
             </span>
             <Input
@@ -10141,101 +8638,62 @@ function CustomerRecipientDetails({
               }
               type="email"
               placeholder={c.email || "billing@example.com"}
-              className="block w-full bg-white text-ui-body text-ink-primary border-hairline border-zinc-300 rounded-sm h-9 px-2.5 focus:outline-none focus:border-zinc-900"
+              className="w-full"
             />
           </label>
         </div>
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <div className="text-ui-label text-ink-secondary">
-            Invoices and receipts use the billing email when set. Appointment
-            reminders and service reports use the on-location contact when
-            present.
-          </div>
-          <Button
-            onClick={saveRecipientPrefs}
-            disabled={recipientPrefsSaving || !isAdmin || !recipientPrefsDirty}
-            className="shrink-0"
-          >
-            {recipientPrefsSaving
-              ? "Saving…"
-              : recipientPrefsDirty
-                ? "Save recipients"
-                : "Recipients saved"}
-          </Button>
-        </div>
+        <Button
+          onClick={saveRecipientPrefs}
+          disabled={recipientPrefsSaving || !isAdmin || !recipientPrefsDirty}
+          className="mb-3 w-full sm:w-auto"
+        >
+          {recipientPrefsSaving
+            ? "Saving…"
+            : recipientPrefsDirty
+              ? "Save recipients"
+              : "Recipients saved"}
+        </Button>
         {recipientPrefsErr && (
-          <div className="mb-3 text-ui-label text-alert-fg">{recipientPrefsErr}</div>
+          <div className="mb-3 text-14 text-alert-fg">{recipientPrefsErr}</div>
         )}
-        {!embedded &&
-          [
+        {[
             {
               id: "c360-appointment-notify-primary",
               name: "appointmentNotifyPrimary",
               key: "appointment_notify_primary",
               defaultOn: true,
-              title: <>Also send appointment SMS to the account owner</>,
-              description: (
-                <>
-                  On by default. On-location contacts receive appointment
-                  reminders too. Turn this off only if the account owner should
-                  stop receiving them.
-                </>
-              ),
+              title: "Also send appointment texts to the account owner",
             },
             {
               id: "c360-service-report-notify-primary",
               name: "serviceReportNotifyPrimary",
               key: "service_report_notify_primary",
               defaultOn: true,
-              title: <>Also email service reports to the account owner</>,
-              description: (
-                <>
-                  On by default. Turn this off only if the account owner should
-                  stop receiving reports — a distinct service-contact email then
-                  receives them instead.
-                </>
-              ),
+              title: "Also email service reports to the account owner",
             },
             {
               id: "c360-service-report-notify-billing",
               name: "serviceReportNotifyBilling",
               key: "service_report_notify_billing",
               defaultOn: false,
-              title: <>Also email service reports to the billing recipient</>,
-              description: (
-                <>
-                  Copies the billing recipient email (landlord, AP contact) on
-                  post-service reports. Requires a billing recipient email
-                  above; invoices are unaffected.
-                </>
-              ),
+              title: "Also email service reports to the billing recipient",
             },
             {
               id: "c360-auto-flip-en-route",
               name: "autoFlipEnRoute",
               key: "auto_flip_en_route",
               defaultOn: true,
-              title: <>Auto-flip en route SMS</>,
-              description: (
-                <>
-                  When the tech&apos;s vehicle leaves a previous job area and
-                  the next job is this customer, fire the &quot;on the way&quot;
-                  SMS automatically. Off here = customer keeps manual en-route
-                  SMS but skips auto-flip.
-                </>
-              ),
+              title: "Send the on-the-way text automatically",
             },
           ].map((field) => (
             <label
               key={field.key}
-              className="flex items-start gap-2 px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm mb-1.5 cursor-pointer"
+              className="mb-2 flex min-h-11 cursor-pointer items-center gap-3 rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-2 text-14 font-medium text-ink-primary"
             >
-              <input
+              <Checkbox
                 id={field.id}
                 name={field.name}
-                type="checkbox"
                 disabled={!isAdmin || recipientPrefsSaving}
-                className="mt-0.5"
                 checked={
                   field.defaultOn
                     ? notificationPrefs[field.key] !== false
@@ -10248,47 +8706,26 @@ function CustomerRecipientDetails({
                   })
                 }
               />
-              <div>
-                <div className="text-ui-label font-medium text-zinc-900">
-                  {field.title}
-                </div>
-                <div className="text-ui-label text-ink-secondary">
-                  {field.description}
-                </div>
-              </div>
+              {field.title}
             </label>
           ))}
-      </details>
     </div>
   );
 }
 
-function CustomerConversationLoadError({ error, feedbackEnabled, embedded, commsComposerReady, loading, onRetry }) {
-  // Once the gated embedded composer is mounted, its ActionFeedback owns
-  // history recovery. Initial-load and legacy/overlay paths keep this block.
-  if (!error || (feedbackEnabled && embedded && commsComposerReady)) return null;
+function CustomerConversationLoadError({ error, loading, onRetry }) {
+  if (!error) return null;
   return (
-    <div className="flex flex-col items-center gap-3 py-5">
+    <div className="flex flex-col items-center gap-3 py-6">
       <p role="alert" className="text-alert-fg text-14">{error}</p>
-      <Button variant="secondary" onClick={onRetry} disabled={loading}>Retry messages</Button>
+      <Button onClick={onRetry} disabled={loading} className="w-full sm:w-auto">Retry messages</Button>
     </div>
-  );
-}
-
-function AdminOwedCommitmentsSummaries({ isAdmin, customerId, embedded }) {
-  if (!isAdmin) return null;
-  return (
-    <>
-      <OwedCommitmentsSummary customerId={customerId} />
-      {!embedded && <OwedCommitmentsSummary customerId={customerId} source="sms" />}
-    </>
   );
 }
 
 function CustomerConversation({
   customerId,
   composerProps,
-  feedbackEnabled,
   commsChannel,
   setCommsChannel,
   commsHasMore,
@@ -10297,7 +8734,6 @@ function CustomerConversation({
   comms,
   commsLoading,
   commsErr,
-  embedded,
   commsLoaded,
   c,
   commsComposerReady,
@@ -10306,24 +8742,14 @@ function CustomerConversation({
   linkRequest,
   setCommsLoaded,
   reloadCustomer,
-  retryTimeline,
-  smsReply,
-  setSmsReply,
-  smsErr,
-  setSmsErr,
-  sendSms,
-  sendingSms,
-  recipientDetails,
-  data,
 }) {
-  const interactions = data.interactions || [];
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
   const likeView = smsLikeThread([...comms].reverse());
   return (
     <div className="c360-conversation flex flex-col">
       {" "}
-      <AdminOwedCommitmentsSummaries isAdmin={isAdmin} customerId={customerId} embedded={embedded} />
+      {isAdmin && <OwedCommitmentsSummary customerId={customerId} />}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <SectionTitle>Thread ({comms.length} loaded)</SectionTitle>
         {/* Calls are office only: a technician's thread is texts, so it gets no channel filter. */}
@@ -10335,18 +8761,15 @@ function CustomerConversation({
           </Select>
         )}
       </div>
-      {commsHasMore && !commsErr && <Button variant="secondary" onClick={loadOlderComms} disabled={commsLoading} className="mb-3">Load older messages</Button>}
-      <div className="flex flex-col gap-1.5 mb-3">
+      {commsHasMore && !commsErr && <Button onClick={loadOlderComms} disabled={commsLoading} className="mb-3 w-full sm:w-auto sm:self-start">Load older messages</Button>}
+      <div className="flex flex-col gap-2 mb-3">
         {commsLoading && (
-          <div className="text-ink-secondary text-ui-body text-center py-5">
+          <div className="text-ink-secondary text-14 text-center py-6">
             Loading messages…
           </div>
         )}
         <CustomerConversationLoadError
           error={commsErr}
-          feedbackEnabled={feedbackEnabled}
-          embedded={embedded}
-          commsComposerReady={commsComposerReady}
           loading={commsLoading}
           onRetry={retryComms}
         />
@@ -10359,22 +8782,21 @@ function CustomerConversation({
             <Fragment key={message.id || i}>
               <Message
                 message={message}
-                embedded={embedded}
                 reactionBadges={likeView.badges}
               />
               {message.id === likeView.likeMessageId ? (
-                <OfficeLikeButton messageId={message.id} customerName={c?.first_name} onLiked={() => { setCommsLoaded(false); notifyUnreadChanged(); }} />
+                <OfficeLikeButton messageId={message.id} customerName={c?.firstName || c?.first_name} onLiked={() => { setCommsLoaded(false); notifyUnreadChanged(); }} />
               ) : null}
             </Fragment>
           );
         })}
         {commsLoaded && comms.length === 0 && (
-          <div className="text-ink-secondary text-ui-body text-center py-5">
+          <div className="text-ink-secondary text-14 text-center py-6">
             No messages
           </div>
         )}
       </div>
-      {embedded && c.phone && (commsComposerReady || !isAdmin) && (
+      {c.phone && (commsComposerReady || !isAdmin) && (
         <Suspense
           fallback={
             <p className="py-3 text-14 text-ink-secondary">
@@ -10389,7 +8811,6 @@ function CustomerConversation({
             customer={c}
             {...composerProps}
             customerHistoryError={commsErr}
-            feedbackEnabled={feedbackEnabled}
             onRetryCustomerHistory={retryComms}
             onSent={async () => {
               setCommsLoaded(false);
@@ -10400,165 +8821,98 @@ function CustomerConversation({
           />
         </Suspense>
       )}
-      {!embedded && c.phone && (
-        <div className="py-3 border-t border-hairline border-zinc-200">
-          {" "}
-          <div className="flex gap-2">
-            {" "}
-            <Input
-              id="c360-sms-reply"
-              name="smsReply"
-              value={smsReply}
-              onChange={(e) => {
-                setSmsReply(e.target.value);
-                if (smsErr) setSmsErr("");
-              }}
-              placeholder="Type a message…"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  sendSms();
-                }
-              }}
-              className="flex-1 h-10 px-3.5 bg-white border-hairline border-zinc-300 rounded-sm text-ui-body text-zinc-900 u-focus-ring"
-            />{" "}
-            <Button onClick={sendSms} disabled={sendingSms || !smsReply.trim()}>
-              {sendingSms ? "…" : "Send"}
-            </Button>{" "}
-          </div>
-          {smsErr && (
-            <div className="mt-1.5 text-ui-label text-alert-fg">{smsErr}</div>
-          )}
-        </div>
-      )}
-      {!embedded && recipientDetails}
-      {!embedded && (
-        <div className="mt-4">
-          {" "}
-          <SectionTitle>
-            Notes &amp; Interactions ({interactions.length})
-          </SectionTitle>
-          {interactions.slice(0, 10).map((n, i) => (
-            <div
-              key={i}
-              className="px-3 py-2 bg-zinc-50 border-hairline border-zinc-200 rounded-sm mb-1.5 text-ui-label"
-            >
-              {" "}
-              <div className="flex justify-between mb-1">
-                {" "}
-                <span className="font-medium text-zinc-900">
-                  {n.interaction_type}: {n.subject}
-                </span>{" "}
-                <span className="text-ink-secondary text-ui-caption">
-                  {timeAgo(n.created_at)}
-                </span>{" "}
-              </div>
-              {n.body && (
-                <div className="text-ink-secondary">
-                  {n.body.substring(0, 200)}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
+    </div>
+  );
+}
+
+function CustomerProfileActionError({ error }) {
+  // The button that was tapped can be far down the record.
+  const ref = useRef(null);
+  useEffect(() => {
+    if (error) ref.current?.scrollIntoView?.({ block: "center" });
+  }, [error]);
+  return (
+    <div ref={ref}>
+      {error && (
+        <ActionFeedback
+          error
+          className="mb-4 px-3 py-2 text-14 text-alert-fg bg-[color:var(--waves-tint-alert-bg)] border border-[color:var(--waves-tint-alert-border)] rounded-md"
+        >
+          {error}
+        </ActionFeedback>
       )}
     </div>
   );
 }
 
-function CustomerProfileStyles() {
-  return (
-    <style>{`
-          @media (max-width: 768px) {
-            .c360-overview-grid { grid-template-columns: 1fr !important; }
-            .c360-billing-grid { grid-template-columns: 1fr 1fr !important; }
-            .c360-property-grid { grid-template-columns: 1fr !important; }
-            .c360-panel { width: 100% !important; max-width: 100% !important; }
-            .c360-header-desktop { display: none !important; }
-            .c360-header-mobile { display: block !important; }
-            .c360-mobile-actionbar { display: flex !important; }
-            .c360-mobile-footer-spacer { display: block !important; }
-          }
-          .c360-header-mobile { display: none; }
-          .c360-mobile-actionbar { display: none; }
-          .c360-mobile-footer-spacer { display: none; }
-        `}</style>
-  );
-}
-function CustomerProfileActionError({ error }) {
-  return (
-    error && (
-      <ActionFeedback
-        error
-        className="mb-4 px-3 py-2 text-14 text-alert-fg bg-red-50 border-hairline border-red-200 rounded-sm"
+// On Customers the record is the page. Opened over Schedule, Messages or Calls it is a popup with its own focus trap,
+// on the shared windows' own layer (120), so any window opened from it lands on top.
+function CustomerRecordFrame({ embedded, dialogRef, name = "Customer", onClose, children }) {
+  if (embedded)
+    return <UiSurface density="comfortable" className="c360-embedded">{children}</UiSurface>;
+  return createPortal(
+    <UiSurface density="comfortable" className="admin-shell-v2 fixed inset-0 z-[120] flex justify-end bg-black/70" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={name}
+        onClick={(event) => {
+          event.stopPropagation();
+          // The router handled a link: another page is open now, and the popup must not cover it.
+          if (event.defaultPrevented && event.target.closest("a")) onClose();
+        }}
+        className="c360-workspace c360-popup w-full outline-none"
       >
-        {error}
-      </ActionFeedback>
-    )
+        <div className="c360-embedded">{children}</div>
+      </div>
+    </UiSurface>,
+    document.body,
   );
 }
 
-// The record state remains in Customer360ProfileV2. These presentations own
-// section membership and DOM placement, so opening a drawer never remounts it.
-function CustomerWorkspacePresentation({
+// The way back and the customer's name stay in view above the scrolling record.
+function CustomerTitleRow({ onBack, name, embedded }) {
+  return (
+    <div className="c360-title-row">
+      <Button variant="ghost" className="ui-icon-action shrink-0" aria-label={embedded ? "All customers" : "Back"} onClick={onBack}><ChevronLeft size={20} /></Button>
+      <h1 className="ui-record-title truncate">{name}</h1>
+    </div>
+  );
+}
+
+// The record state remains in Customer360ProfileV2. This owns section membership
+// and DOM placement, so opening a drawer never remounts it.
+function CustomerRecordLayout({
+  embedded,
+  dialogRef,
   panelRef,
-  headerPast,
-  headerProps,
+  name,
+  onClose,
+  isAdmin,
+  customerId,
+  header,
   activeTab,
+  changeWorkspaceTab,
   tabsAnchorRef,
   profileContentId,
   workspaceSections,
   sections,
-  messageOpened,
-  messageOpen,
-  setMessageOpen,
   hasLawnHistory,
   hasCompliance,
   profileActionErr,
   dialogs,
 }) {
-  const {
-    c,
-    isAdmin,
-    unreadConversations,
-    openEditModal,
-    changeWorkspaceTab,
-    openMessages,
-    setLinkRequest,
-    menuOpen,
-    setMenuOpen,
-    menuRef,
-    customerId,
-  } = headerProps;
   return (
-    <UiSurface density="comfortable" className="c360-embedded">
+    <CustomerRecordFrame embedded={embedded} dialogRef={dialogRef} name={name} onClose={onClose}>
+      <CustomerTitleRow embedded={embedded} onBack={onClose} name={name} />
       <div
         ref={panelRef}
-        onClick={(e) => e.stopPropagation()}
-        className={cn(
-          "c360-panel bg-white w-full max-w-[900px] h-full flex flex-col overflow-y-auto text-zinc-900",
-          headerPast && "c360-header-past",
-        )}
+        className="c360-panel bg-white w-full h-full flex flex-col overflow-y-auto text-zinc-900"
       >
-        <CustomerProfileStyles />
-        <CustomerWorkspaceHeader
-          c={c}
-          isAdmin={isAdmin}
-          unreadConversations={unreadConversations}
-          onEdit={openEditModal}
-          onTab={changeWorkspaceTab}
-          onMessage={openMessages}
-          onSendLink={() => {
-            setLinkRequest((value) => value + 1);
-            openMessages();
-          }}
-          menuOpen={menuOpen}
-          setMenuOpen={setMenuOpen}
-          menuRef={menuRef}
-        />
+        {header}
         <CustomerWorkspaceNavigation
           tabsAnchorRef={tabsAnchorRef}
-          c={c}
           activeTab={activeTab}
           changeWorkspaceTab={changeWorkspaceTab}
           profileContentId={profileContentId}
@@ -10577,136 +8931,28 @@ function CustomerWorkspacePresentation({
           <CustomerProfileActionError error={profileActionErr} />
           {activeTab === "overview" && sections.overview}
           {activeTab === "billing" && sections.billing}
-          {messageOpened && (
-            <Sheet
-              open={messageOpen}
-              keepMounted
-              onClose={() => setMessageOpen(false)}
-              width="lg"
-              className="admin-shell-v2 c360-message-sheet"
-              ariaLabel={`Conversation with ${c.firstName} ${c.lastName}`}
-            >
-              <SheetHeader>
-                <div>
-                  <strong>
-                    {c.firstName} {c.lastName}
-                  </strong>
-                  <p className="text-14 text-ink-secondary">{c.phone}</p>
-                </div>
-                <Button
-                  variant="secondary"
-                  onClick={() => setMessageOpen(false)}
-                >
-                  Back to customer
-                </Button>
-              </SheetHeader>
-              <SheetBody>{sections.conversation}</SheetBody>
-            </Sheet>
-          )}
+          {sections.conversation}
           {activeTab === "comms" && (
             <>
+              {sections.services}
               {/* Staff-wide, like the commitments API and its bells; only the history timeline stays admin-only. */}
               <OwedCommitmentsSummary customerId={customerId} source="sms" />
               {sections.engagement}
               {isAdmin && sections.activity}
-              {sections.services}
             </>
           )}
           {activeTab === "property" && (
             <>
               {sections.property}
               {(hasLawnHistory || hasCompliance) && sections.compliance}
-              {isAdmin && sections.contracts}
             </>
           )}
-        </div>
-      </div>
-      {dialogs}
-    </UiSurface>
-  );
-}
-
-function CustomerOverlayPresentation({
-  panelRef,
-  dialogRef,
-  headerProps,
-  activeTab,
-  profileContentId,
-  sections,
-  alerts,
-  profileActionErr,
-  actions,
-  dialogs,
-}) {
-  const { onClose, setActiveTab } = headerProps;
-  // The overlay opts into the documented comfortable density (14px text) once;
-  // UiSurface also provides it to every control rendered inside the panel.
-  return createPortal(
-    <UiSurface
-      density="comfortable"
-      className="admin-shell-v2 fixed inset-0 bg-black/70 z-[1000] flex justify-end font-sans"
-      onClick={onClose}
-    >
-      {/* The dialog (focus boundary) holds the scrolling panel AND the
-          mobile action bars, which must stay siblings of the overflow-scroll
-          .c360-panel for iOS position:fixed (see CustomerProfileMobileActions).
-          It neither scrolls nor transforms, so the fixed bars are unaffected. */}
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={CUSTOMER_OVERLAY_TITLE_ID}
-        onClick={(e) => e.stopPropagation()}
-        className="flex w-full max-w-[900px] h-full outline-none"
-      >
-      <div
-        ref={panelRef}
-        className="c360-panel bg-white w-full max-w-[900px] h-full flex flex-col overflow-y-auto text-zinc-900"
-      >
-        <CustomerProfileStyles />
-        <CustomerOverlayHeader {...headerProps} />
-        <CustomerProfileAlerts alerts={alerts} />
-        <CustomerOverlayNavigation
-          isAdmin={headerProps.isAdmin}
-          activeTab={activeTab}
-          setActiveTab={setActiveTab}
-          profileContentId={profileContentId}
-        />
-        <div
-          className="c360-tab-content p-6 flex-1"
-          id={profileContentId}
-          role="tabpanel"
-          aria-label={
-            CUSTOMER_360_SECTIONS.find(
-              (section) => section.key === activeTab,
-            )?.label
-          }
-        >
-          <CustomerProfileActionError error={profileActionErr} />
-          {activeTab === "overview" && sections.overview}
-          {activeTab === "billing" && sections.billing}
-          {activeTab === "comms" && sections.conversation}
-          {activeTab === "comms" && sections.engagement}
-          {activeTab === "services" && sections.services}
-          {activeTab === "property" && sections.property}
-          {activeTab === "compliance" && sections.compliance}
+          {activeTab === "contacts" && sections.contacts}
           {activeTab === "contracts" && sections.contracts}
         </div>
-        {sections.timeline}
-        <div
-          className="c360-mobile-footer-spacer shrink-0"
-          style={{
-            height:
-              "calc(56px + env(safe-area-inset-bottom, 0px) + var(--keyboard-inset, 0px))",
-          }}
-          aria-hidden="true"
-        />
-      </div>
-      {actions}
       </div>
       {dialogs}
-    </UiSurface>,
-    document.body,
+    </CustomerRecordFrame>
   );
 }
 
@@ -10757,17 +9003,27 @@ function useCustomerProfileRecord({ customerId, customerIdRef, isAdmin, lastMuta
     return () => profileAbortRef.current?.abort();
   }, [profileReloadKey, reloadCustomer]);
 
+  // The re-read after work the server has already done. It never rejects: a
+  // failed read is told as "saved, refresh to see it", not as a failed save.
+  // `problem` is anything about that work the office must still act on.
+  const refreshAfterSave = useCallback(async (problem = "") => {
+    setProfileActionErr(problem);
+    try {
+      await reloadCustomer();
+    } catch {
+      if (customerIdRef.current === customerId) setProfileActionErr(problem || SAVED_REFRESH_FAILED_MESSAGE);
+    }
+  }, [customerId, customerIdRef, reloadCustomer]);
+
   // An Intelligence Bar write against this customer refreshes the open record.
   useEffect(() => {
-    if (lastMutation?.customer_id !== customerId) return;
-    void reloadCustomer().catch(() => {
-      if (customerIdRef.current === customerId) setProfileActionErr(SAVED_REFRESH_FAILED_MESSAGE);
-    });
-  }, [lastMutation, customerId, customerIdRef, reloadCustomer]);
+    if (lastMutation?.customer_id === customerId) void refreshAfterSave();
+  }, [lastMutation, customerId, refreshAfterSave]);
 
   return {
     profileReloadKey,
     reloadCustomer,
+    refreshAfterSave,
     setProfileActionErr,
     loading:
       loading ||
@@ -10878,7 +9134,7 @@ function useCustomerBillingPause({
 function useCustomerPayer({
   setProfileActionErr,
   customerId,
-  reloadCustomer,
+  refreshAfterSave,
   isAdmin,
 }) {
   const [payers, setPayers] = useState([]);
@@ -10917,7 +9173,7 @@ function useCustomerPayer({
         method: "PUT",
         body: JSON.stringify({ payerId: payerId || "" }),
       });
-      await reloadCustomer();
+      await refreshAfterSave();
     } catch (err) {
       setProfileActionErr(err.message || "Bill-To failed to save");
     } finally {
@@ -11119,6 +9375,8 @@ function useCustomerRecipientPreferences({
       return;
     }
     if (preferenceWriteRef.current) return;
+    if (recipientPrefsDraft.billingContactName.trim() && !recipientPrefsDraft.billingEmail.trim())
+      return setRecipientPrefsErr("Add the billing recipient email. A name alone is not saved.");
     preferenceWriteRef.current = true;
     const seq = ++preferenceWriteSeqRef.current;
     const forCustomerId = customerId;
@@ -11158,27 +9416,12 @@ function useCustomerRecipientPreferences({
       }
     }
   };
-  const c = data?.customer || {};
   const notificationPrefs = data?.notificationPrefs || {};
-  const recipientRoutesDiffer =
-    [c.payerId, c.serviceContactPhone, c.serviceContact2Phone, c.serviceContact3Phone].some(Boolean) ||
-    [
-      c.serviceContactEmail,
-      c.serviceContact2Email,
-      c.serviceContact3Email,
-      notificationPrefs.billing_email,
-    ]
-      .filter(Boolean)
-      .some((email) => email.toLowerCase() !== (c.email || "").toLowerCase());
-
   const recipientPrefsDirty =
-    recipientPrefsDraft.billingContactName !==
-      (data?.notificationPrefs?.billing_contact_name || "") ||
-    recipientPrefsDraft.billingEmail !==
-      (data?.notificationPrefs?.billing_email || "");
+    recipientPrefsDraft.billingContactName !== (notificationPrefs.billing_contact_name || "") ||
+    recipientPrefsDraft.billingEmail !== (notificationPrefs.billing_email || "");
 
   return {
-    recipientRoutesDiffer,
     recipientPrefsDraft,
     setRecipientPrefsDraft,
     saveRecipientPrefs,
@@ -11202,9 +9445,6 @@ function useCustomerProfileEditor({
   const [savingEdit, setSavingEdit] = useState(false);
   const [editErr, setEditErr] = useState("");
   const [deletingCustomer, setDeletingCustomer] = useState(false);
-  const editModalRef = useModalFocus(editOpen, () => {
-    if (!savingEdit) setEditOpen(false);
-  });
   // Single seeding path for the edit-customer modal — the desktop pill, the
   // mobile Edit pill, and the ⋯ menu item must prefill identical fields (the
   // menu copy once dropped profileLabel, so the mobile modal showed it blank).
@@ -11247,7 +9487,6 @@ function useCustomerProfileEditor({
     openEditModal,
     savingEdit,
     setEditOpen,
-    editModalRef,
     editForm,
     setEditForm,
     editAddressRef,
@@ -11317,23 +9556,15 @@ function useTechnicianCustomerThread({ customerId, enabled, revision }) {
 }
 
 function useCustomerMessages({
-  profileReloadKey,
-  loading,
-  isAdmin,
-  embedded,
-  activeTab,
-  customerId,
-  customerIdRef,
-  data,
-  setData,
+  profileReloadKey, loading, isAdmin, customerId,
 }) {
   const [commsChannel, setCommsChannel] = useState("all");
   const [commsRevision, setCommsRevision] = useState(0);
   const [composerContext, setComposerContext] = useState(null);
   const [messageOpen, setMessageOpen] = useState(false);
   const [messageOpened, setMessageOpened] = useState(false);
-  const previewOnly = embedded && isAdmin && !messageOpened;
-  const threadWanted = !loading && (embedded || activeTab === "comms");
+  const previewOnly = isAdmin && !messageOpened;
+  const threadWanted = !loading;
   const adminHistory = useCustomerHistory({
     customerId, kind: "comms", enabled: isAdmin && threadWanted, pageSize: previewOnly ? 1 : 50,
     query: new URLSearchParams({ channel: commsChannel }).toString(),
@@ -11348,9 +9579,6 @@ function useCustomerMessages({
   const commsLoaded = history.loaded && !commsLoading && !commsErr;
   const [commsComposerReady, setCommsComposerReady] = useState(false);
   const setCommsLoaded = (loaded) => { if (!loaded) setCommsRevision((value) => value + 1); };
-  const [smsReply, setSmsReply] = useState("");
-  const [sendingSms, setSendingSms] = useState(false);
-  const [smsErr, setSmsErr] = useState("");
   // Mount the composer with a loaded thread so its initial sending number is
   // derived from this customer's messages. Keep it mounted on later refreshes
   // so filters and reopening the sheet cannot discard the operator's draft.
@@ -11360,91 +9588,42 @@ function useCustomerMessages({
       const messages = [...history.meta.composerComms, ...history.items.filter(message => !senderIds.has(message.id))];
       // The server selects the sender independently of page size. A preview
       // may restore that line, but cannot acknowledge any messages as read.
+      // A technician's login never does: the office badge and bell stay.
       setComposerContext({ customerId, props: {
-        customerMessages: messages, customerReadScope: history.meta.readScope, customerHistoryPreview: previewOnly,
+        customerMessages: messages, customerReadScope: history.meta.readScope, customerHistoryPreview: previewOnly || !isAdmin,
       } });
-      if (messageOpened || !embedded) setCommsComposerReady(true);
+      if (messageOpened) setCommsComposerReady(true);
     }
-  }, [history.loaded, history.error, history.items, history.meta.composerComms, history.meta.readScope, commsChannel, customerId, messageOpened, embedded, previewOnly]);
+  }, [history.loaded, history.error, history.items, history.meta.composerComms, history.meta.readScope, commsChannel, customerId, messageOpened, previewOnly, isAdmin]);
   const [linkRequest, setLinkRequest] = useState(0);
   const openMessages = () => {
     if (composerContext?.customerId === customerId) setCommsComposerReady(true);
-    setCommsChannel("all");
     setCommsLoaded(false);
     setMessageOpened(true);
     setMessageOpen(true);
   };
-  const smsSeqRef = useRef(0);
-  useEffect(() => () => { smsSeqRef.current += 1; }, []);
-  const sendSms = async () => {
-    const c = data.customer;
-    if (sendingSms || !smsReply.trim() || !c.phone) return;
-    const seq = ++smsSeqRef.current;
-    const stillViewing = () =>
-      smsSeqRef.current === seq &&
-      String(customerIdRef.current) === String(customerId);
-    setSendingSms(true);
-    setSmsErr("");
-    try {
-      await adminFetch("/admin/communications/sms", {
-        method: "POST",
-        body: JSON.stringify({
-          to: c.phone,
-          body: smsReply,
-          customerId: c.id,
-          messageType: "manual",
-        }),
-      });
-      if (!stillViewing()) return;
-      setSmsReply("");
-      const [fresh] = await Promise.all([adminFetch(`/admin/customers/${customerId}`), history.reload()]);
-      if (!stillViewing()) return;
-      setData(fresh);
-    } catch (err) {
-      if (stillViewing()) setSmsErr(err.message || "SMS failed to send");
-    } finally {
-      if (stillViewing()) setSendingSms(false);
-    }
+  const sendLink = () => {
+    setLinkRequest((value) => value + 1);
+    openMessages();
+  };
+  // The filter ends with the window: the Summary reads the same list for "Latest communication".
+  const closeMessages = () => {
+    setCommsChannel("all");
+    setMessageOpen(false);
   };
   useEffect(() => {
     setMessageOpen(false);
     setMessageOpened(false);
     setLinkRequest(0);
-    smsSeqRef.current += 1;
     setCommsChannel("all");
     setComposerContext(null);
     setCommsComposerReady(false);
-    setSendingSms(false);
-    setSmsErr("");
   }, [customerId, profileReloadKey, isAdmin]);
-  useEffect(() => {
-    setSmsReply("");
-  }, [customerId]);
   return {
     composerProps: composerContext?.customerId === customerId ? composerContext.props : undefined,
-    commsChannel,
-    setCommsChannel,
-    commsHasMore: history.hasMore,
-    loadOlderComms: history.loadOlder,
-    retryComms: history.retry,
-    comms,
-    commsLoading,
-    commsErr,
-    commsLoaded,
-    commsComposerReady,
-    messageOpen,
-    linkRequest,
-    setCommsLoaded,
-    smsReply,
-    setSmsReply,
-    smsErr,
-    setSmsErr,
-    sendSms,
-    sendingSms,
-    openMessages,
-    setLinkRequest,
-    messageOpened,
-    setMessageOpen,
+    commsChannel, setCommsChannel, commsHasMore: history.hasMore, loadOlderComms: history.loadOlder,
+    retryComms: history.retry, comms, commsLoading, commsErr, commsLoaded, commsComposerReady,
+    messageOpen, linkRequest, setCommsLoaded, openMessages, sendLink, messageOpened, closeMessages,
   };
 }
 
@@ -11465,6 +9644,7 @@ function scrollWorkspaceTabTarget(panel, tabsAnchor, selector) {
 function useCustomerProfileNavigation({
   profileReloadKey,
   initialTab,
+  sections,
   embedded,
   isAdmin,
   editOpen,
@@ -11472,32 +9652,23 @@ function useCustomerProfileNavigation({
   onSelectCustomer,
   loading,
   data,
-  reloadCustomer,
+  refreshAfterSave,
   customerId,
   onDraftActiveChange,
 }) {
-  const [requestedTab, setActiveTab] = useState(initialTab);
+  // Schedule asks for "services": the service records are part of Activity.
+  const [requestedTab, setActiveTab] = useState(initialTab === "services" ? "comms" : initialTab);
   const [timelineFilter, setTimelineFilter] = useState("all");
   const [timelineSearch, setTimelineSearch] = useState("");
-  const [menuOpen, setMenuOpen] = useState(false);
   const [annualPrepayOpen, setAnnualPrepayOpen] = useState(false);
   const [annualPrepayInvoiceOpen, setAnnualPrepayInvoiceOpen] = useState(false);
   const [cancelSignupOpen, setCancelSignupOpen] = useState(false);
   const [cancelPlanOpen, setCancelPlanOpen] = useState(false);
   const [refundPayment, setRefundPayment] = useState(null);
   const [removePaymentMethod, setRemovePaymentMethod] = useState(null);
-  const [headerPast, setHeaderPast] = useState(false);
   const tabsAnchorRef = useRef(null);
   const profileContentId = useId();
-  const menuRef = useRef(null);
-  // The More (⋯) button outlives its menu items; modals launched from the
-  // menu focus it first so useModalFocus can return focus somewhere that
-  // still exists when the modal closes (the menu item unmounts on click).
-  const menuButtonRef = useRef(null);
-  const activeTab =
-    !isAdmin && OFFICE_ONLY_OVERLAY_TABS.has(requestedTab)
-      ? "overview"
-      : requestedTab;
+  const activeTab = sections.some((section) => section.key === requestedTab) ? requestedTab : "overview";
   // Single "draft active" choke point for every control that can unmount
   // the address-review panel (it lives only in the overview tab): tab
   // switches, the header/menu quick actions that jump tabs, Escape, and
@@ -11510,29 +9681,25 @@ function useCustomerProfileNavigation({
     draftActiveRef.current = active;
     onDraftActiveChange?.(active);
   }, [onDraftActiveChange]);
-  const guardNavigateAway = useCallback(
-    () => !draftActiveRef.current || confirmDiscardDraft(),
-    [],
-  );
-  // The two controls that unmount this profile from OUTSIDE its own tab
-  // navigation: closing it, and switching to a different customer via the
-  // account-properties / "others at this address" links. Built here, next
-  // to guardNavigateAway, rather than in the (already complexity-capped)
-  // outer component body.
-  const guardedClose = () => { if (guardNavigateAway()) onClose?.(); };
-  const guardedSelectCustomer = onSelectCustomer
-    ? (id) => { if (guardNavigateAway()) onSelectCustomer(id); }
-    : undefined;
-  const requestTabChange = (next) => {
-    if (next !== activeTab && !guardNavigateAway()) return false;
-    setActiveTab(next);
-    return true;
+  const { ask, dialog: discardDialog } = useAdminDialogs(customerId);
+  const guardNavigateAway = async (navigate, leaving = true) => {
+    if (leaving && draftActiveRef.current && !(await confirmDiscardDraft(ask))) return;
+    navigate();
   };
+  const guardedClose = () => guardNavigateAway(() => onClose?.());
+  const guardedSelectCustomer = onSelectCustomer
+    ? (id) => guardNavigateAway(() => onSelectCustomer(id))
+    : undefined;
+  const requestTabChange = (next, afterChange) => guardNavigateAway(() => {
+    setActiveTab(next);
+    if (afterChange) requestAnimationFrame(afterChange);
+  }, next !== activeTab);
   // Every sub-modal owns Escape while it is open (ui/Dialog and the
   // hand-rolled modals each close themselves through useModalFocus); the
   // profile only closes when nothing sits above it — otherwise one keypress
   // discarded an in-progress edit, refund or prepay form AND the profile.
   const subModalOpen =
+    !!discardDialog ||
     editOpen ||
     annualPrepayOpen ||
     annualPrepayInvoiceOpen ||
@@ -11551,45 +9718,16 @@ function useCustomerProfileNavigation({
   const dialogRef = useModalFocus(
     !embedded && !loading && !!data?.customer,
     () => {
-      if (subModalOpen) return;
-      if (!guardNavigateAway()) return;
-      onClose();
+      if (!subModalOpen) guardedClose();
     },
   );
-  useEffect(() => {
-    if (!menuOpen) return;
-    const handler = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target))
-        setMenuOpen(false);
-    };
-    document.addEventListener("mousedown", handler);
-    document.addEventListener("touchstart", handler);
-    return () => {
-      document.removeEventListener("mousedown", handler);
-      document.removeEventListener("touchstart", handler);
-    };
-  }, [menuOpen]);
   const changeWorkspaceTab = (next, targetSelector) => {
-    if (!requestTabChange(next)) return;
-    requestAnimationFrame(() =>
+    requestTabChange(next, () =>
       scrollWorkspaceTabTarget(panelRef.current, tabsAnchorRef.current, targetSelector),
     );
   };
-  useEffect(() => {
-    if (!embedded || loading || typeof IntersectionObserver === "undefined")
-      return undefined;
-    const header = panelRef.current?.querySelector(".c360-workspace-header");
-    if (!header) return undefined;
-    const observer = new IntersectionObserver(
-      ([entry]) => setHeaderPast(entry.intersectionRatio === 0),
-      { root: panelRef.current, threshold: 0 },
-    );
-    observer.observe(header);
-    return () => observer.disconnect();
-  }, [embedded, loading, data?.customer?.id]);
   const viewServiceRecords = () => {
-    if (!requestTabChange("comms")) return;
-    requestAnimationFrame(() => {
+    requestTabChange("comms", () => {
       const records = panelRef.current?.querySelector(".c360-service-records");
       if (records) {
         records.open = true;
@@ -11597,14 +9735,17 @@ function useCustomerProfileNavigation({
       }
     });
   };
-  const handleAnnualPrepaySaved = async () => {
-    await reloadCustomer();
+  // The prepay exists now. Both forms close before the re-read, so a slow or
+  // failed read cannot leave one open to be submitted again.
+  const handleAnnualPrepaySaved = async (result) => {
     setAnnualPrepayOpen(false);
     setAnnualPrepayInvoiceOpen(false);
     requestTabChange("billing");
+    const delivery = result?.delivery;
+    const reason = delivery?.error || delivery?.sms?.error || delivery?.email?.error || "no reason given";
+    await refreshAfterSave(delivery?.ok === false ? `Invoice created, but delivery failed: ${reason}. Open Invoices to resend.` : "");
   };
   useEffect(() => {
-    setMenuOpen(false);
     setAnnualPrepayOpen(false);
     setAnnualPrepayInvoiceOpen(false);
     setCancelSignupOpen(false);
@@ -11628,17 +9769,8 @@ function useCustomerProfileNavigation({
     setTimelineSearch,
     panelRef,
     dialogRef,
-    headerPast,
-    menuOpen,
-    setMenuOpen,
-    menuRef,
-    // Every external consumer of this (the overlay tab bar) gets the same
-    // draft guard as changeWorkspaceTab for free — this is no longer the raw
-    // useState setter.
-    setActiveTab: requestTabChange,
     tabsAnchorRef,
     profileContentId,
-    menuButtonRef,
     annualPrepayOpen,
     handleAnnualPrepaySaved,
     annualPrepayInvoiceOpen,
@@ -11646,9 +9778,7 @@ function useCustomerProfileNavigation({
     cancelPlanOpen,
     refundPayment,
     removePaymentMethod,
-    handleDraftActiveChange,
-    guardedClose,
-    guardedSelectCustomer,
+    handleDraftActiveChange, discardDialog, guardedClose, guardedSelectCustomer,
   };
 }
 
@@ -11656,7 +9786,6 @@ function customerProfileValues(data) {
   const defaults = {
     notificationPrefs: {},
     preferences: {},
-    healthScore: {},
     invoices: [],
     cards: [],
     paymentMethodConsents: [],
@@ -11683,11 +9812,6 @@ function customerProfileValues(data) {
   return {
     ...values,
     prefs: values.preferences,
-    score:
-      values.healthScore.overall_score ??
-      values.healthScore.health_score ??
-      values.healthScore.score ??
-      null,
     referral: data.referralInfo,
     discounts: values.customerDiscounts,
     compliance: values.complianceRecords,
@@ -11852,21 +9976,14 @@ function CustomerProfilePending({
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [embedded, onClose]);
-  const content = (
-    <div
-      className={
-        embedded
-          ? "c360-embedded"
-          : "admin-shell-v2 fixed inset-0 bg-black/70 z-[1000] flex justify-end font-sans"
-      }
-      onClick={embedded ? undefined : onClose}
-    >
+  return (
+    <CustomerRecordFrame embedded={embedded} onClose={onClose}>
+      <CustomerTitleRow embedded={embedded} onBack={onClose} />
       <div
-        className="c360-panel bg-white w-full max-w-[900px] h-full flex flex-col"
-        onClick={(e) => e.stopPropagation()}
+        className="c360-panel bg-surface-card w-full h-full flex flex-col"
       >
         {loading ? (
-          <div className="text-ink-secondary text-center py-16 text-ui-body">
+          <div className="text-ink-secondary text-center py-16 text-14">
             Loading customer profile…
           </div>
         ) : (
@@ -11875,23 +9992,17 @@ function CustomerProfilePending({
               <div className="text-alert-fg text-14 mb-2">
                 Failed to load customer
               </div>
-              <div className="text-14 text-ink-secondary mb-5">
+              <div className="text-14 text-ink-secondary mb-6">
                 {profileLoadError ||
                   "The customer profile could not be loaded."}
               </div>
-              <div className="flex items-center justify-center gap-2">
-                <Button variant="secondary" onClick={onClose}>
-                  Close
-                </Button>
-                <Button onClick={onRetry}>Retry</Button>
-              </div>
+              <Button className="w-full sm:w-auto" onClick={onRetry}>Try again</Button>
             </div>
           </div>
         )}
       </div>
-    </div>
+    </CustomerRecordFrame>
   );
-  return embedded ? content : createPortal(content, document.body);
 }
 
 export default function Customer360ProfileV2({
@@ -11899,7 +10010,6 @@ export default function Customer360ProfileV2({
   onClose,
   onCustomerMutation,
   onSelectCustomer,
-  feedbackEnabled = false,
   initialTab = "overview",
   initialScheduledServiceId = null,
   embedded = false,
@@ -11911,6 +10021,7 @@ export default function Customer360ProfileV2({
   const customerIdRef = useRef(customerId);
   customerIdRef.current = customerId;
   const isAdmin = useIsStaffAdmin();
+  const workspaceSections = CUSTOMER_WORKSPACE_SECTIONS.filter((section) => isAdmin || !section.officeOnly);
   // B10: read the dispute hold ONCE per customer; the billing summary shows
   // it (with Release) and every manual charge control shows it beside itself.
   const collectionHold = useCollectionHold(customerId, isAdmin);
@@ -11919,6 +10030,7 @@ export default function Customer360ProfileV2({
   const {
     profileReloadKey,
     reloadCustomer,
+    refreshAfterSave,
     setProfileActionErr,
     loading,
     data,
@@ -11945,11 +10057,10 @@ export default function Customer360ProfileV2({
   const payer = useCustomerPayer({
     setProfileActionErr,
     customerId,
-    reloadCustomer,
+    refreshAfterSave,
     isAdmin,
   });
   const {
-    recipientRoutesDiffer,
     recipientPrefsDraft,
     setRecipientPrefsDraft,
     saveRecipientPrefs,
@@ -11970,7 +10081,6 @@ export default function Customer360ProfileV2({
     openEditModal,
     savingEdit,
     setEditOpen,
-    editModalRef,
     editForm,
     setEditForm,
     editAddressRef,
@@ -11997,14 +10107,8 @@ export default function Customer360ProfileV2({
     setTimelineSearch,
     panelRef,
     dialogRef,
-    headerPast,
-    menuOpen,
-    setMenuOpen,
-    menuRef,
-    setActiveTab,
     tabsAnchorRef,
     profileContentId,
-    menuButtonRef,
     annualPrepayOpen,
     handleAnnualPrepaySaved,
     annualPrepayInvoiceOpen,
@@ -12012,12 +10116,11 @@ export default function Customer360ProfileV2({
     cancelPlanOpen,
     refundPayment,
     removePaymentMethod,
-    handleDraftActiveChange,
-    guardedClose,
-    guardedSelectCustomer,
+    handleDraftActiveChange, discardDialog, guardedClose, guardedSelectCustomer,
   } = useCustomerProfileNavigation({
     profileReloadKey,
     initialTab,
+    sections: workspaceSections,
     embedded,
     isAdmin,
     editOpen,
@@ -12025,7 +10128,7 @@ export default function Customer360ProfileV2({
     onSelectCustomer,
     loading,
     data,
-    reloadCustomer,
+    refreshAfterSave,
     customerId,
     onDraftActiveChange,
   });
@@ -12045,11 +10148,8 @@ export default function Customer360ProfileV2({
     revision: profileVersion,
   });
   const timeline = history.items;
-  const filteredTimeline = timeline;
   const timelineMissingSources = history.meta.missingSources || [];
   const timelineError = Boolean(history.error);
-  const timelineRetrying = history.loading;
-  const retryTimeline = history.retry;
   const {
     composerProps,
     commsChannel,
@@ -12065,33 +10165,13 @@ export default function Customer360ProfileV2({
     messageOpen,
     linkRequest,
     setCommsLoaded,
-    smsReply,
-    setSmsReply,
-    smsErr,
-    setSmsErr,
-    sendSms,
-    sendingSms,
     openMessages,
-    setLinkRequest,
+    sendLink,
     messageOpened,
-    setMessageOpen,
-  } = useCustomerMessages({
-    profileReloadKey,
-    loading,
-    isAdmin,
-    embedded,
-    activeTab,
-    customerId,
-    customerIdRef,
-    data,
-    setData,
-  });
+    closeMessages,
+  } = useCustomerMessages({ profileReloadKey, loading, isAdmin, customerId });
 
-  const workspaceSections = CUSTOMER_WORKSPACE_SECTIONS.filter(
-    (section) => isAdmin || section.key !== "billing",
-  );
-
-  const unreadConversations = useUnreadConversations(embedded, customerId);
+  const unreadConversations = useUnreadConversations(true, customerId);
 
   if (loading || !data?.customer)
     return (
@@ -12107,7 +10187,6 @@ export default function Customer360ProfileV2({
   const {
     notificationPrefs,
     prefs,
-    score,
     invoices,
     cards,
     paymentMethodConsents,
@@ -12151,7 +10230,6 @@ export default function Customer360ProfileV2({
   });
   const billingSummary = (
     <CustomerBillingSummary
-      embedded={embedded}
       c={c}
       isAdmin={isAdmin}
       collectionHold={collectionHold}
@@ -12173,7 +10251,6 @@ export default function Customer360ProfileV2({
     <CustomerRecipientDetails
       payer={payer}
       c={c}
-      recipientRoutesDiffer={recipientRoutesDiffer}
       isAdmin={isAdmin}
       profileVersion={profileVersion}
       recipientPrefsDraft={recipientPrefsDraft}
@@ -12182,50 +10259,56 @@ export default function Customer360ProfileV2({
       recipientPrefsSaving={recipientPrefsSaving}
       recipientPrefsDirty={recipientPrefsDirty}
       recipientPrefsErr={recipientPrefsErr}
-      embedded={embedded}
       notificationPrefs={notificationPrefs}
       updateNotificationPrefs={updateNotificationPrefs}
     />
   );
 
-  const conversation = (
-    <CustomerConversation
-      customerId={customerId}
-      composerProps={composerProps}
-      feedbackEnabled={feedbackEnabled}
-      commsChannel={commsChannel}
-      setCommsChannel={setCommsChannel}
-      commsHasMore={commsHasMore}
-      loadOlderComms={loadOlderComms}
-      retryComms={retryComms}
-      comms={comms}
-      commsLoading={commsLoading}
-      commsErr={commsErr}
-      embedded={embedded}
-      commsLoaded={commsLoaded}
-      c={c}
-      commsComposerReady={commsComposerReady}
-      isAdmin={isAdmin}
-      messageOpen={messageOpen}
-      linkRequest={linkRequest}
-      setCommsLoaded={setCommsLoaded}
-      reloadCustomer={reloadCustomer}
-      retryTimeline={retryTimeline}
-      smsReply={smsReply}
-      setSmsReply={setSmsReply}
-      smsErr={smsErr}
-      setSmsErr={setSmsErr}
-      sendSms={sendSms}
-      sendingSms={sendingSms}
-      recipientDetails={recipientDetails}
-      data={data}
-    />
+  const conversation = messageOpened && (
+    <Sheet
+      open={messageOpen}
+      keepMounted
+      onClose={closeMessages}
+      width="lg"
+      className="admin-shell-v2 c360-message-sheet"
+      ariaLabel={`Conversation with ${c.firstName} ${c.lastName}`}
+    >
+      <SheetHeader>
+        <div>
+          <strong>{c.firstName} {c.lastName}</strong>
+          <p className="text-14 text-ink-secondary">{phoneLabel(c.phone)}</p>
+        </div>
+        <Button variant="ghost" onClick={closeMessages}>Back to customer</Button>
+      </SheetHeader>
+      <SheetBody>
+        <CustomerConversation
+          customerId={customerId}
+          composerProps={composerProps}
+          commsChannel={commsChannel}
+          setCommsChannel={setCommsChannel}
+          commsHasMore={commsHasMore}
+          loadOlderComms={loadOlderComms}
+          retryComms={retryComms}
+          comms={comms}
+          commsLoading={commsLoading}
+          commsErr={commsErr}
+          commsLoaded={commsLoaded}
+          c={c}
+          commsComposerReady={commsComposerReady}
+          isAdmin={isAdmin}
+          messageOpen={messageOpen}
+          linkRequest={linkRequest}
+          setCommsLoaded={setCommsLoaded}
+          reloadCustomer={reloadCustomer}
+        />
+      </SheetBody>
+    </Sheet>
   );
 
   const sections = {
+    contacts: recipientDetails,
     overview: (
       <CustomerProfileOverview
-        embedded={embedded}
         isAdmin={isAdmin}
         c={c}
         upcomingFuture={upcomingFuture}
@@ -12248,7 +10331,7 @@ export default function Customer360ProfileV2({
         addressNeighbors={addressNeighbors}
         setData={setData}
         setProfileActionErr={setProfileActionErr}
-        billingSummary={billingSummary}
+        reloadCustomer={reloadCustomer}
         addressReview={isAdmin ? (
           <CustomerGeocodeReviewPanel
             key={customerId}
@@ -12262,7 +10345,6 @@ export default function Customer360ProfileV2({
     ),
     billing: (
       <CustomerProfileBilling
-        embedded={embedded}
         balanceOwed={balanceOwed}
         overdueBalance={overdueBalance}
         c={c}
@@ -12280,13 +10362,13 @@ export default function Customer360ProfileV2({
         setRemovePaymentMethod={setRemovePaymentMethod}
         setCancelSignupOpen={setCancelSignupOpen}
         setCancelPlanOpen={setCancelPlanOpen}
-        onRefresh={reloadCustomer}
-        onRefreshFailed={() => setProfileActionErr(SAVED_REFRESH_FAILED_MESSAGE)}
+        onRefresh={refreshAfterSave}
+        reloadCustomer={reloadCustomer}
       />
     ),
     services: (
       <CustomerProfileServices
-        expanded={!embedded}
+        expanded={initialTab === "services"}
         services={services}
         initialScheduledServiceId={initialScheduledServiceId}
         upcomingScheduled={upcomingScheduled}
@@ -12295,8 +10377,6 @@ export default function Customer360ProfileV2({
     ),
     property: (
       <CustomerProfileProperty
-        embedded={embedded}
-        recipientDetails={recipientDetails}
         isAdmin={isAdmin}
         customerId={customerId}
         c={c}
@@ -12309,7 +10389,7 @@ export default function Customer360ProfileV2({
     ),
     compliance: (
       <CustomerProfileCompliance
-        showLawnData={!embedded || hasLawnHistory}
+        showLawnData={hasLawnHistory}
         compliance={compliance}
         nutrientSummary={nutrientSummary}
         nutrientLedger={nutrientLedger}
@@ -12319,7 +10399,7 @@ export default function Customer360ProfileV2({
     contracts: (
       <>
         <CustomerDocumentsSection customer={c} adminOnly={isAdmin} />
-        <ElectronicAuthorizationContractV2 customer={c} consents={paymentMethodConsents} cards={cards} contracts={contracts} onRefresh={reloadCustomer} />
+        <ElectronicAuthorizationContractV2 customer={c} consents={paymentMethodConsents} cards={cards} contracts={contracts} onRefresh={refreshAfterSave} />
       </>
     ),
     activity: (
@@ -12331,8 +10411,8 @@ export default function Customer360ProfileV2({
         search={timelineSearch}
         onSearch={setTimelineSearch}
         error={timelineError}
-        retrying={timelineRetrying}
-        onRetry={retryTimeline}
+        retrying={history.loading}
+        onRetry={history.retry}
         loading={history.loading || historySearch !== timelineSearch.trim()}
         hasMore={history.hasMore}
         onLoadOlder={history.loadOlder}
@@ -12340,77 +10420,41 @@ export default function Customer360ProfileV2({
     ),
     // Read-only sent/engagement feed.
     engagement: <CustomerEngagementTimeline customerId={customerId} adminOnly={isAdmin} />,
-    timeline: (
-      <CustomerProfileTimeline
-        isAdmin={isAdmin}
-        timelineError={timelineError}
-        filteredTimeline={filteredTimeline}
-        setTimelineFilter={setTimelineFilter}
-        timelineFilter={timelineFilter}
-        retryTimeline={retryTimeline}
-        timelineRetrying={timelineRetrying}
-        timelineHasMore={history.hasMore}
-        loadOlderTimeline={history.loadOlder}
-      />
-    ),
     conversation,
   };
-  const Presentation = embedded
-    ? CustomerWorkspacePresentation
-    : CustomerOverlayPresentation;
   return (
-    <Presentation
+    <CustomerRecordLayout
+      embedded={embedded}
       panelRef={panelRef}
       dialogRef={dialogRef}
-      headerPast={headerPast}
-      headerProps={{
-        c,
-        isAdmin,
-        openIntelligenceBar,
-        unreadConversations,
-        openEditModal,
-        changeWorkspaceTab,
-        openMessages,
-        setLinkRequest,
-        menuOpen,
-        setMenuOpen,
-        menuRef,
-        score,
-        onClose: guardedClose,
-        customerId,
-        setAnnualPrepayInvoiceOpen,
-        setActiveTab,
-      }}
+      name={customerDisplayName(c)}
+      onClose={guardedClose}
+      isAdmin={isAdmin}
+      customerId={customerId}
+      header={
+        <CustomerWorkspaceHeader
+          c={c}
+          isAdmin={isAdmin}
+          unreadConversations={unreadConversations}
+          onEdit={openEditModal}
+          onMessage={openMessages}
+          onSendLink={sendLink}
+          // The popup covers the shell's own Ask button.
+          onAsk={embedded ? undefined : openIntelligenceBar}
+        />
+      }
       activeTab={activeTab}
+      changeWorkspaceTab={changeWorkspaceTab}
       tabsAnchorRef={tabsAnchorRef}
       profileContentId={profileContentId}
       workspaceSections={workspaceSections}
       sections={sections}
-      alerts={alerts}
-      messageOpened={messageOpened}
-      messageOpen={messageOpen}
-      setMessageOpen={setMessageOpen}
       hasLawnHistory={hasLawnHistory}
       hasCompliance={compliance.length > 0}
       profileActionErr={profileActionErr}
-      actions={
-        <CustomerProfileMobileActions
-          onClose={guardedClose}
-          c={c}
-          isAdmin={isAdmin}
-          openIntelligenceBar={openIntelligenceBar}
-          openEditModal={openEditModal}
-          menuRef={menuRef}
-          menuButtonRef={menuButtonRef}
-          setMenuOpen={setMenuOpen}
-          menuOpen={menuOpen}
-          setAnnualPrepayInvoiceOpen={setAnnualPrepayInvoiceOpen}
-          setAnnualPrepayOpen={setAnnualPrepayOpen}
-          customerId={customerId}
-        />
-      }
       dialogs={
         <>
+          {discardDialog}
           {annualPrepayOpen && (
             <AnnualPrepayModal
               customer={c}
@@ -12440,14 +10484,10 @@ export default function Customer360ProfileV2({
             />
           )}
           {cancelPlanOpen && (
-            // This profile is a z-[1000] overlay and its own sub-modals sit at
-            // 1100/1120; ui/Dialog defaults to layer 120, which paints BENEATH
-            // the profile, so the dialog is raised to the sub-modal layer.
             <CancelPlanDialog
               customer={c}
               onClose={() => setCancelPlanOpen(false)}
               onDone={reloadCustomer}
-              layer={1120}
             />
           )}
           {refundPayment && (
@@ -12458,21 +10498,17 @@ export default function Customer360ProfileV2({
               onDone={reloadCustomer}
             />
           )}
-          {/* Renders nothing without a method. Same sub-modal layer as
-              CancelPlanDialog: ui/Dialog's default layer paints beneath this
-              z-[1000] profile overlay. */}
+          {/* Renders nothing without a method. */}
           <RemovePaymentMethodDialog
             customer={c}
             method={removePaymentMethod}
             onClose={() => setRemovePaymentMethod(null)}
             onDone={reloadCustomer}
-            layer={1120}
           />
           <CustomerProfileEditor
             editOpen={editOpen}
             savingEdit={savingEdit}
             setEditOpen={setEditOpen}
-            editModalRef={editModalRef}
             editForm={editForm}
             setEditForm={setEditForm}
             editAddressRef={editAddressRef}

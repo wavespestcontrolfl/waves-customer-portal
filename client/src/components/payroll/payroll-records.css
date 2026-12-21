@@ -1,0 +1,36 @@
+/* Payroll tab: the two lists that hold rows of action buttons are cards, so a row of three or more
+   buttons gets the full width and swipes sideways only when it is too narrow for them. Up to 1100px
+   the shared records layout (ui-workspace.css) builds each card. */
+
+/* W-2 employees: one card for each employee at every width. These rules carry the shared card to
+   wider screens, with two settings on a line. */
+@media (min-width: 1101px) {
+  .payroll-employee-records > table,
+  .payroll-employee-records > table > tbody { display: block; width: 100%; }
+  .payroll-employee-records > table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .payroll-employee-records > table > tbody > .ui-table-row {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 32px; padding: 16px;
+  }
+  .payroll-employee-records > table > tbody > .ui-table-row > .ui-table-cell { display: block; min-width: 0; padding: 0; }
+  .payroll-employee-records > table > tbody > .ui-table-row > .ui-table-cell[data-label] {
+    display: grid; grid-template-columns: 200px minmax(0, 1fr); column-gap: 12px; align-items: start;
+  }
+  .payroll-employee-records > table > tbody > .ui-table-row > .ui-table-cell[data-label]::before {
+    content: attr(data-label); color: var(--text-secondary);
+  }
+  /* The name and the actions each take the full width of the card. */
+  .payroll-employee-records > table > tbody > .ui-table-row > .ui-table-cell:not([data-label]) { grid-column: 1 / -1; }
+}
+/* A setting that does not apply to a person leaves no empty line in the card. */
+.payroll-employee-records > table > tbody > .ui-table-row > .ui-table-cell:empty { display: none; }
+
+/* Paychecks of a pay run: one card for each paycheck up to 1100px, the same table on wider screens. */
+@media (max-width: 1100px) {
+  /* The pay run card already pads its content. */
+  .payroll-check-records > table > tbody > .ui-table-row { padding-inline: 0; }
+  .payroll-check-records > table > tbody > .ui-table-row > .ui-table-cell:empty { display: none; }
+  .payroll-check-name { font-weight: 500; }
+  /* Mercury takes the full width of the card, under its own label: its buttons need the room. */
+  .payroll-check-records > table > tbody > .ui-table-row > .payroll-check-wide[data-label] { display: block; }
+  .payroll-check-records > table > tbody > .ui-table-row > .payroll-check-wide[data-label]::before { display: block; margin-bottom: 4px; }
+}

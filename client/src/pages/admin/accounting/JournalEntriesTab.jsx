@@ -12,7 +12,7 @@ import {
   DialogTitle,
   DialogBody,
   DialogFooter,
-  Input,
+  Input, SearchInput,
   Select,
   Table,
   THead,
@@ -23,6 +23,9 @@ import {
 } from "../../../components/ui";
 import { etDateString } from "../../../lib/timezone";
 import { getJson, postJson, formatCents, parseDollarsToCents } from "./api";
+import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
+import MobileListFilters from "../../../components/admin/MobileListFilters";
+import useIsMobile from "../../../hooks/useIsMobile";
 
 const JOURNAL_PAGE_SIZE = 50;
 
@@ -31,13 +34,13 @@ function JournalPaginationBar({ offset, pageSize, count, total, loading, onPrev,
   const pageStart = total > 0 ? offset + 1 : 0;
   const pageEnd = Math.min(offset + count, total);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-hairline border-zinc-200 text-14 text-zinc-600">
+    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-[var(--border-default)] text-14 text-[var(--text-secondary)]">
       <span>Showing {pageStart}–{pageEnd} of {total}</span>
       <div className="flex items-center gap-2">
-        <Button variant="secondary" size="sm" disabled={offset === 0 || loading} onClick={onPrev}>
+        <Button variant="ghost" size="sm" disabled={offset === 0 || loading} onClick={onPrev}>
           Previous
         </Button>
-        <Button variant="secondary" size="sm" disabled={offset + pageSize >= total || loading} onClick={onNext}>
+        <Button variant="ghost" size="sm" disabled={offset + pageSize >= total || loading} onClick={onNext}>
           Next
         </Button>
       </div>
@@ -48,40 +51,40 @@ function JournalPaginationBar({ offset, pageSize, count, total, loading, onPrev,
 function JournalEntriesTableBody({ entries, onStartReverse }) {
   if (entries.length === 0) {
     return (
-      <TR><TD colSpan={6} className="text-center text-zinc-500 py-8">No journal entries posted yet.</TD></TR>
+      <TR><TD colSpan={6} className="text-center text-[var(--text-tertiary)] py-8">No journal entries posted yet.</TD></TR>
     );
   }
   return entries.map((e) => (
     <TR key={e.id}>
-      <TD className="whitespace-nowrap align-top">{e.entry_date}</TD>
-      <TD className="font-mono text-zinc-600 align-top">#{e.entry_number}</TD>
+      <TD data-label="Date" className="whitespace-nowrap align-top">{e.entry_date}</TD>
+      <TD data-label="Journal" className="font-mono text-[var(--text-secondary)] align-top whitespace-nowrap">#{e.entry_number}</TD>
       <TD className="align-top">
-        <div className="font-medium text-zinc-900">{e.memo}</div>
-        <div className="mt-1 space-y-0.5 text-14 text-zinc-600">
+        <div className="font-medium text-[var(--text-primary)]">{e.memo}</div>
+        <div className="mt-1 space-y-0.5 text-14 text-[var(--text-secondary)]">
           {(e.lines || []).map((l) => (
-            <div key={l.id} className="flex items-center justify-between gap-4">
-              <span>
-                <span className="font-mono text-zinc-500 mr-1.5">{l.account_code}</span>
+            <div key={l.id} className="flex items-start justify-between gap-4">
+              <span className="min-w-0">
+                <span className="font-mono text-[var(--text-tertiary)] mr-1.5">{l.account_code}</span>
                 {l.account_name}
               </span>
-              <span className="font-mono whitespace-nowrap">
+              <span className="font-mono u-nums whitespace-nowrap">
                 {l.debit_cents ? `DR ${formatCents(l.debit_cents)}` : `CR ${formatCents(l.credit_cents)}`}
               </span>
             </div>
           ))}
         </div>
       </TD>
-      <TD className="align-top">
+      <TD data-label="Type" className="align-top">
         <Badge tone={e.reversed_by_entry_id ? "warn" : "neutral"}>
           {e.reversed_by_entry_id ? "reversed" : e.entry_type}
         </Badge>
       </TD>
-      <TD className="text-right font-mono font-medium align-top whitespace-nowrap">
+      <TD data-label="Amount" align="right" nums className="font-mono font-medium align-top whitespace-nowrap text-[var(--waves-navy)]">
         {formatCents(e.total_cents)}
       </TD>
-      <TD className="text-right align-top">
+      <TD align="right" className="align-top whitespace-nowrap">
         {!e.reversed_by_entry_id && e.entry_type !== "reversal" ? (
-          <Button variant="secondary" size="sm" onClick={() => onStartReverse(e)}>
+          <Button variant="ghost" size="sm" onClick={() => onStartReverse(e)}>
             Reverse
           </Button>
         ) : null}
@@ -101,7 +104,72 @@ function mintSubmissionKey(prefix) {
   return `${prefix}:${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function JournalFilterBar({
+  isMobile,
+  search,
+  fromDate,
+  toDate,
+  onSearchChange,
+  onFromDateChange,
+  onToDateChange,
+  onClearDates,
+  onClearAll,
+}) {
+  const dateControls = (
+    <>
+      <label className="grid grid-cols-[42px_1fr] sm:flex items-center gap-2 text-14 text-[var(--text-secondary)]">From
+        <Input aria-label="Journal from date" type="date"
+          value={fromDate}
+          onChange={(e) => onFromDateChange(e.target.value)}
+          className="w-full sm:w-40"
+        />
+      </label>
+      <label className="grid grid-cols-[42px_1fr] sm:flex items-center gap-2 text-14 text-[var(--text-secondary)]">To
+        <Input aria-label="Journal to date" type="date"
+          value={toDate}
+          onChange={(e) => onToDateChange(e.target.value)}
+          className="w-full sm:w-40"
+        />
+      </label>
+    </>
+  );
+
+  if (isMobile) {
+    const activeFilterCount = Number(Boolean(fromDate)) + Number(Boolean(toDate));
+    return (
+      <MobileListFilters
+        search={search}
+        onSearchChange={onSearchChange}
+        searchLabel="Search journal entries"
+        activeFilterCount={activeFilterCount}
+        onClearFilters={onClearDates}
+      >
+        <div className="grid grid-cols-1 gap-2">{dateControls}</div>
+      </MobileListFilters>
+    );
+  }
+
+  const hasFilters = Boolean(search.trim() || fromDate || toDate);
+  return (
+    <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2 min-w-0">
+      <SearchInput
+        aria-label="Search journal entries"
+        value={search}
+        onChange={(e) => onSearchChange(e.target.value)}
+        className="w-full sm:w-56"
+      />
+      {dateControls}
+      {hasFilters ? (
+        <Button variant="ghost" size="sm" onClick={onClearAll}>
+          Clear
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 export default function JournalEntriesTab({ onChanged }) {
+  const isMobile = useIsMobile();
   const today = etDateString(new Date());
   const [entries, setEntries] = useState([]);
   const [totalEntries, setTotalEntries] = useState(0);
@@ -299,50 +367,29 @@ export default function JournalEntriesTab({ onChanged }) {
   };
 
   const bsAccounts = accounts.filter((a) => a.account_type === "asset" || a.account_type === "liability");
-  const hasFilters = Boolean(search.trim() || fromDate || toDate);
 
   return (
     <div className="space-y-4">
       <Card>
-        <CardBody className="flex flex-wrap items-center justify-between gap-3">
+        <CardBody className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-3">
+          <JournalFilterBar
+            isMobile={isMobile}
+            search={search}
+            fromDate={fromDate}
+            toDate={toDate}
+            onSearchChange={(value) => { setOffset(0); setSearch(value); }}
+            onFromDateChange={(value) => { setOffset(0); setFromDate(value); }}
+            onToDateChange={(value) => { setOffset(0); setToDate(value); }}
+            onClearDates={() => { setOffset(0); setFromDate(""); setToDate(""); }}
+            onClearAll={() => { setOffset(0); setSearch(""); setFromDate(""); setToDate(""); }}
+          />
           <div className="flex flex-wrap items-center gap-2">
-            <Input
-              placeholder="Search memo or reference..."
-              value={search}
-              onChange={(e) => { setOffset(0); setSearch(e.target.value); }}
-              className="w-56"
-            />
-            <Input
-              aria-label="Journal from date"
-              type="date"
-              value={fromDate}
-              onChange={(e) => { setOffset(0); setFromDate(e.target.value); }}
-              className="w-40"
-            />
-            <Input
-              aria-label="Journal to date"
-              type="date"
-              value={toDate}
-              onChange={(e) => { setOffset(0); setToDate(e.target.value); }}
-              className="w-40"
-            />
-            {hasFilters ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => { setOffset(0); setSearch(""); setFromDate(""); setToDate(""); }}
-              >
-                Clear
-              </Button>
-            ) : null}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" onClick={() => { setFormError(""); setXferOpen(true); }}>
+            <Button onClick={() => { setFormError(""); setXferOpen(true); }} className="flex-1 sm:flex-none">
               Record Transfer / Card Payment
             </Button>
-            <Button variant="primary" onClick={() => { setFormError(""); setJeOpen(true); }}>
+            <MobileCreateAction variant="primary" onClick={() => { setFormError(""); setJeOpen(true); }} className="flex-1 sm:flex-none">
               New Journal Entry
-            </Button>
+            </MobileCreateAction>
           </div>
         </CardBody>
       </Card>
@@ -355,9 +402,9 @@ export default function JournalEntriesTab({ onChanged }) {
         </CardHeader>
         <CardBody className="p-0">
           {loading ? (
-            <div className="p-6 text-14 text-zinc-500">Loading journal entries...</div>
+            <div className="p-6 text-14 text-[var(--text-tertiary)]">Loading journal entries...</div>
           ) : (
-            <Table>
+            <Table layout="records">
               <THead>
                 <TR>
                   <TH>Date</TH>
@@ -389,7 +436,7 @@ export default function JournalEntriesTab({ onChanged }) {
       </Card>
 
       {/* New Balanced Journal Entry Dialog */}
-      <Dialog open={jeOpen} onClose={() => setJeOpen(false)} size="lg">
+      <Dialog open={jeOpen} onClose={() => setJeOpen(false)} size="lg" className="admin-shell-v2">
         <form onSubmit={handlePostJe}>
           <DialogHeader>
             <DialogTitle>New Double-Entry Journal Entry</DialogTitle>
@@ -398,11 +445,11 @@ export default function JournalEntriesTab({ onChanged }) {
             {formError ? <ActionFeedback error>{formError}</ActionFeedback> : null}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="je-date">Entry Date (ET)</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-date">Entry Date (ET)</label>
                 <Input id="je-date" type="date" required value={entryDate} onChange={(e) => setEntryDate(e.target.value)} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="je-type">Entry Type</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-type">Entry Type</label>
                 <Select id="je-type" value={entryType} onChange={(e) => setEntryType(e.target.value)}>
                   <option value="adjusting">Adjusting Entry</option>
                   <option value="operational">Operational</option>
@@ -412,19 +459,19 @@ export default function JournalEntriesTab({ onChanged }) {
                 </Select>
               </div>
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="je-ref">Reference</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-ref">Reference</label>
                 <Input id="je-ref" placeholder="Optional ref #" value={reference} onChange={(e) => setReference(e.target.value)} />
               </div>
             </div>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="je-memo">Memo</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-memo">Memo</label>
               <Input id="je-memo" required placeholder="Describe why this entry is being posted" value={memo} onChange={(e) => setMemo(e.target.value)} />
             </div>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-14 font-medium text-zinc-800">Lines</span>
-                <Button variant="secondary" size="sm" onClick={() => setLines((prev) => [...prev, blankLine()])}>
+                <span className="text-14 font-medium text-[var(--text-primary)]">Lines</span>
+                <Button size="sm" onClick={() => setLines((prev) => [...prev, blankLine()])}>
                   Add Line
                 </Button>
               </div>
@@ -469,9 +516,9 @@ export default function JournalEntriesTab({ onChanged }) {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-hairline border-zinc-200 text-14">
-              <span>Debits: <strong className="font-mono">{formatCents(totalDebitCents)}</strong></span>
-              <span>Credits: <strong className="font-mono">{formatCents(totalCreditCents)}</strong></span>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-default)] text-14 text-[var(--text-secondary)]">
+              <span>Debits: <strong className="font-mono u-nums text-[var(--waves-navy)]">{formatCents(totalDebitCents)}</strong></span>
+              <span>Credits: <strong className="font-mono u-nums text-[var(--waves-navy)]">{formatCents(totalCreditCents)}</strong></span>
               <Badge tone={balanced ? "strong" : "alert"}>
                 {invalidLine
                   ? `Line ${invalidLine.idx + 1} incomplete`
@@ -480,82 +527,82 @@ export default function JournalEntriesTab({ onChanged }) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setJeOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setJeOpen(false)}>Cancel</Button>
             <Button variant="primary" type="submit" disabled={!balanced} loading={saving}>Post Journal Entry</Button>
           </DialogFooter>
         </form>
       </Dialog>
 
       {/* Quick Transfer / Card Payment Dialog */}
-      <Dialog open={xferOpen} onClose={() => setXferOpen(false)} size="md">
+      <Dialog open={xferOpen} onClose={() => setXferOpen(false)} size="md" className="admin-shell-v2">
         <form onSubmit={handleQuickTransfer}>
           <DialogHeader>
             <DialogTitle>Record Internal Transfer or Credit Card Payment</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-3">
             {formError ? <ActionFeedback error>{formError}</ActionFeedback> : null}
-            <p className="text-14 text-zinc-600">
+            <p className="text-14 text-[var(--text-secondary)]">
               Moves cash between balance-sheet accounts (e.g., Capital One to Mercury or Credit Card payoff) with zero P&amp;L impact.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="xf-date">Date</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-date">Date</label>
                 <Input id="xf-date" type="date" required value={xferDate} onChange={(e) => setXferDate(e.target.value)} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="xf-amt">Amount ($)</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-amt">Amount ($)</label>
                 <Input id="xf-amt" required placeholder="0.00" value={xferAmount} onChange={(e) => setXferAmount(e.target.value)} />
               </div>
             </div>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="xf-from">From Account (Credit)</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-from">From Account (Credit)</label>
               <Select id="xf-from" required value={xferFrom} onChange={(e) => setXferFrom(e.target.value)}>
                 <option value="">Select source account...</option>
                 {bsAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
               </Select>
             </div>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="xf-to">To Account / Card Paid (Debit)</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-to">To Account / Card Paid (Debit)</label>
               <Select id="xf-to" required value={xferTo} onChange={(e) => setXferTo(e.target.value)}>
                 <option value="">Select destination account...</option>
                 {bsAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
               </Select>
             </div>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="xf-memo">Memo</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-memo">Memo</label>
               <Input id="xf-memo" required value={xferMemo} onChange={(e) => setXferMemo(e.target.value)} />
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setXferOpen(false)}>Cancel</Button>
+            <Button variant="ghost" onClick={() => setXferOpen(false)}>Cancel</Button>
             <Button variant="primary" type="submit" loading={saving}>Post Transfer</Button>
           </DialogFooter>
         </form>
       </Dialog>
 
       {/* Reversal Confirmation Dialog */}
-      <Dialog open={Boolean(reversing)} onClose={() => setReversing(null)} size="sm">
+      <Dialog open={Boolean(reversing)} onClose={() => setReversing(null)} size="sm" className="admin-shell-v2">
         <form onSubmit={handleReverse}>
           <DialogHeader>
             <DialogTitle>Reverse Journal Entry #{reversing?.entry_number}</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-3">
             {formError ? <ActionFeedback error>{formError}</ActionFeedback> : null}
-            <p className="text-14 text-zinc-600">
+            <p className="text-14 text-[var(--text-secondary)]">
               Original entries are never deleted. This posts an exact mirror entry swapping debits and credits.
             </p>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="rev-date">Reversal Date</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rev-date">Reversal Date</label>
               <Input id="rev-date" type="date" required value={reverseDate} onChange={(e) => setReverseDate(e.target.value)} />
             </div>
             <div>
-              <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="rev-reason">Reason</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rev-reason">Reason</label>
               <Input id="rev-reason" required placeholder="Why is this entry being reversed?" value={reverseReason} onChange={(e) => setReverseReason(e.target.value)} />
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setReversing(null)}>Cancel</Button>
-            <Button variant="danger" type="submit" loading={saving}>Post Reversal</Button>
+            <Button variant="ghost" onClick={() => setReversing(null)}>Cancel</Button>
+            <Button type="submit" loading={saving}>Post Reversal</Button>
           </DialogFooter>
         </form>
       </Dialog>

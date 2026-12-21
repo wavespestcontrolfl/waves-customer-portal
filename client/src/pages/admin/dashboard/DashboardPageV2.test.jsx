@@ -245,7 +245,7 @@ const FIXTURES = {
     ebitda: 173,
     ebitdaMarginPct: 34.8,
     monthFraction: 0.033,
-    period: { from: "2026-07-01", to: "2026-07-01", label: "Month to date", elapsedDays: 1, daysInMonth: 31 },
+    period: { from: "2026-07-01", to: "2026-07-01", label: "This month", elapsedDays: 1, daysInMonth: 31 },
     uncostedRevenue: 0,
   },
   "/admin/dashboard/office-cost-per-stop": {
@@ -365,23 +365,14 @@ describe("DashboardPageV2 sections", () => {
   it("renders the five command-center sections with jump-nav pills", async () => {
     renderPage();
 
-    // Wait for the initial load to settle (header greeting appears post-load).
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
-
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     expect(document.querySelector('[data-ui-density="comfortable"]')).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", {
-        name: /Good (morning|afternoon|evening), Waves/,
-        level: 1,
-      }),
-    ).toHaveClass("text-22");
     expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
     expect(screen.queryByText(/^Updated /)).not.toBeInTheDocument();
-    const heading = screen.getByRole("heading", { name: /Good (morning|afternoon|evening), Waves/, level: 1 });
-    expect(heading.nextElementSibling).toHaveTextContent(/ · /);
 
     // One anchor <section> per command-center section.
-    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument());
+    // The first test pays for the cold load of every lazy section.
+    await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 20000 });
     for (const id of ["today", "growth", "profit", "retention", "cash"]) {
       expect(document.getElementById(id)).toBeInTheDocument();
       expect(document.getElementById(id).tagName).toBe("SECTION");
@@ -396,18 +387,25 @@ describe("DashboardPageV2 sections", () => {
         ),
       ).toBe(true);
     }
-  });
+  }, 30000);
 
   it("keeps the existing cards, re-homed into their sections", async () => {
     renderPage();
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
-    // TODAY
+    // TODAY — consolidated Alerts handoff + completion + collapsible extra reports
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Today's Completion"),
     );
     expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Action inbox"),
+      screen.getByRole("link", { name: "Open Alerts" }),
+    );
+    expect(document.getElementById("today")).toContainElement(
+      screen.getByRole("link", { name: "Board alerts" }),
+    );
+    // The only screen that shows it.
+    expect(document.getElementById("today")).toContainElement(
+      screen.getByTestId("fill-open-hours-panel"),
     );
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Weekly ops scoreboard"),
@@ -526,8 +524,10 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("Prepaid Owed"),
     );
     expect(document.getElementById("cash")).toContainElement(
-      screen.getByText(/May ’26 snapshot · 1 live unsent draft/),
+      screen.getByText("May ’26 snapshot"),
     );
+    // Unsent drafts are their own number, in red while any wait.
+    expect(screen.getByText("Unsent Drafts").closest(".ui-card, [class*=rounded]")).toHaveTextContent("1 invoice, 3+ days old");
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Cash forecast & runway"),
     );
@@ -537,17 +537,17 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Billing health"),
     );
-  });
+  }, 30000);
 
   it("moves the period selector into the sticky bar and switches periods", async () => {
     renderPage();
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
-    const mtd = screen.getByRole("button", { name: "MTD" });
+    const mtd = screen.getByRole("button", { name: "This month" });
     expect(mtd).toBeInTheDocument();
 
     adminFetch.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "7D" }));
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     // The period effects re-fetch core-kpis + the three attribution endpoints.
     await vi.waitFor(() => {
       const urls = adminFetch.mock.calls.map((c) => String(c[0]));
@@ -578,7 +578,7 @@ describe("DashboardPageV2 sections", () => {
     adminFetch.mockImplementation((path, options) => path.includes("/ebitda-bridge")
       ? Promise.reject(new Error("Unavailable")) : fetchFixture(path, options));
     renderPage();
-    await screen.findByText("profitability is unavailable.");
+    await screen.findByText("Could not load profitability.");
     await act(async () => {});
     const retry = screen.getAllByRole("button", { name: "Try again" })[0];
     const completedCalls = adminFetch.mock.calls.length;
@@ -630,10 +630,9 @@ describe("DashboardPageV2 sections", () => {
       return fetchFixture(path, options);
     });
     renderPage();
-    await screen.findByText("Where leads & revenue come from");
-    await screen.findByText("Failed to load channel ROI for this period");
-    expect(screen.queryByText("Failed to load attribution")).not.toBeInTheDocument();
-    expect(screen.getByText("Where leads & revenue come from")).toBeInTheDocument();
+    expect(await screen.findByText("Fixture source")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load channel ROI.")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load marketing attribution.")).not.toBeInTheDocument();
   });
 
   it("renders KPI history sparklines from the history response and removes them outside MTD", async () => {
@@ -644,7 +643,7 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     const label = await screen.findByText("Service Completion");
     await waitFor(() => expect(label.parentElement.querySelector("polyline")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "7D" }));
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     await waitFor(() => expect(within(document.getElementById("today")).getByText("Service Completion").parentElement.querySelector("polyline")).toBeNull());
   });
 
@@ -660,12 +659,64 @@ describe("DashboardPageV2 sections", () => {
 
     renderPage();
 
-    await screen.findAllByText(/Good (morning|afternoon|evening), Waves/);
+    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     await waitFor(() => expect(screen.queryByText("Cash forecast & runway")).not.toBeInTheDocument());
     expect(screen.queryByText("Dashboard access requires an admin account.")).not.toBeInTheDocument();
     expect(screen.queryByText(/Some dashboard data could not be refreshed/)).not.toBeInTheDocument();
     expect(document.getElementById("cash")).toContainElement(screen.getByText("Billing health"));
   });
+
+  it("says unavailable, never zero, for every number the server could not read", async () => {
+    const fetchFixture = adminFetch.getMockImplementation();
+    const answers = {
+      "/admin/dashboard/core-kpis": {
+        ...CORE_KPIS,
+        momentum: null,
+        ar: { days: null, open: null, overdueCount: null },
+        retention: { pct: null, lost: null },
+        leaderboard: null,
+        sales: { ...CORE_KPIS.sales, callToBooking: null, inboundCalls: null },
+        billing: {
+          ...CORE_KPIS.billing, collectionFailed: true, collectionRate: null, issuedCount: 0,
+          autopayPct: null, autopayCount: null, customerBase: null,
+        },
+      },
+      "/admin/dashboard": {
+        ...FIXTURES["/admin/dashboard"],
+        kpis: { ...FIXTURES["/admin/dashboard"].kpis, googleReviewRating: null, googleReviewCount: null },
+      },
+      "/admin/dashboard/cash-runway": {
+        ...FIXTURES["/admin/dashboard/cash-runway"],
+        opening: { bank_usd: 15200, partial: true, card_owed_usd: null },
+      },
+      "/admin/dashboard/ops-scoreboard": {
+        ...FIXTURES["/admin/dashboard/ops-scoreboard"],
+        customerPickerConversion: { error: "unavailable" },
+      },
+    };
+    const down = ["/admin/dashboard/sales-capture", "/admin/dashboard/revenue-by-city"];
+    adminFetch.mockImplementation((path, options) => {
+      const key = path.split("?")[0];
+      if (down.includes(key)) return Promise.reject(new Error("down"));
+      return key in answers ? Promise.resolve(answers[key]) : fetchFixture(path, options);
+    });
+    renderPage();
+
+    // Both failed cards stay on the page and say so.
+    expect(await screen.findByText("Could not load sales capture.", {}, { timeout: 20000 })).toBeInTheDocument();
+    expect(screen.getByText("Could not load revenue by city.")).toBeInTheDocument();
+    expect(screen.getByText("Could not load tech leaderboard.")).toBeInTheDocument();
+    for (const label of [
+      "Google Reviews", "Call → Booking", "Net Plan Revenue", "Net Customers", "Retention",
+      "Collection Rate", "AR Days", "Autopay Coverage", "Card Balance Owed",
+    ]) {
+      const tile = screen.getAllByText(label).filter((node) => node.tagName !== "H2").map((node) => node.parentElement.textContent)
+        .find((text) => text.startsWith(label) && text.includes("—"));
+      expect(tile, label).toMatch(/unavailable$/);
+    }
+    expect(screen.getAllByText("card balance not counted")).toHaveLength(2);
+    expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent("unavailable");
+  }, 30000);
 
   it("passes the alerts response's failed checks to the action inbox instead of All clear", async () => {
     const fetchFixture = adminFetch.getMockImplementation();

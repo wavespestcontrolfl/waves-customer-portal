@@ -501,29 +501,52 @@ async function fetchCallViews(days = 30, limit = 200, { strict = false } = {}) {
   }
 }
 
+async function readCampaignStatus(customer, id) {
+  const [row] = await customer.query(`SELECT campaign.id, campaign.status FROM campaign WHERE campaign.id = ${id}`);
+  return row?.campaign ? mapStatus(row.campaign.status) : null;
+}
+
+async function verifyPausedReadback(customer, id) {
+  try {
+    const status = await readCampaignStatus(customer, id);
+    if (status === 'paused') return true;
+    logger.error(`[google-ads] Pause read-back mismatch for campaign ${id}: expected paused, got ${status || 'missing'}`);
+    return false;
+  } catch (err) {
+    logger.error(`[google-ads] Pause read-back query failed for campaign ${id}: ${err.message}`);
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // pauseCampaign — set campaign status to PAUSED via Google Ads API
 // ---------------------------------------------------------------------------
-async function pauseCampaign(platformCampaignId) {
+async function pauseCampaign(platformCampaignId, { verifyReadback = false } = {}) {
   const customer = getCustomer();
-  if (!customer) return null;
+  if (!customer || (verifyReadback && !campaignIdOk(platformCampaignId))) return null;
 
   try {
+    let previousStatus = null;
+    if (verifyReadback) {
+      previousStatus = await readCampaignStatus(customer, platformCampaignId);
+      if (!previousStatus) return null;
+      if (previousStatus === 'paused' || previousStatus === 'removed') {
+        return { success: true, noop: true, verified: true, platformCampaignId, status: previousStatus, previousStatus };
+      }
+    }
     logger.info(`[google-ads] Pausing campaign ${platformCampaignId}`);
-
-    await customer.mutateResources([
-      {
-        entity: 'campaign',
-        operation: 'update',
-        resource: {
-          resource_name: `customers/${process.env.GOOGLE_ADS_CUSTOMER_ID}/campaigns/${platformCampaignId}`,
-          status: enums.CampaignStatus.PAUSED,
-        },
-      },
-    ]);
-
+    await customer.mutateResources([{
+      entity: 'campaign',
+      operation: 'update',
+      resource: { resource_name: `customers/${process.env.GOOGLE_ADS_CUSTOMER_ID}/campaigns/${platformCampaignId}`, status: enums.CampaignStatus.PAUSED },
+    }]);
+    if (verifyReadback && !(await verifyPausedReadback(customer, platformCampaignId))) {
+      return { success: false, mutated: true, readbackFailed: true, platformCampaignId, status: 'unknown', previousStatus };
+    }
     logger.info(`[google-ads] Campaign ${platformCampaignId} paused`);
-    return { success: true, platformCampaignId, status: 'paused' };
+    return verifyReadback
+      ? { success: true, verified: true, platformCampaignId, status: 'paused', previousStatus }
+      : { success: true, platformCampaignId, status: 'paused' };
   } catch (err) {
     logger.error(`[google-ads] pauseCampaign failed: ${err.message}`);
     return null;
@@ -559,7 +582,18 @@ async function enableCampaign(platformCampaignId) {
   }
 }
 
-function checkLiveBudgetDirection(platformCampaignId, dailyBudgetDollars, previousDailyBudget, { requireDirection, allowAtOrBelow }) {
+function checkExpectedLiveBudget(platformCampaignId, expectedBudgetDollars, previousDailyBudget) {
+  if (expectedBudgetDollars == null) return null;
+  const expCents = Math.round(Number(expectedBudgetDollars) * 100);
+  const obsCents = Number.isFinite(previousDailyBudget) ? Math.round(previousDailyBudget * 100) : null;
+  if (obsCents != null && Number.isFinite(expCents) && obsCents === expCents) return null;
+  logger.warn(`[google-ads] Budget drift on campaign ${platformCampaignId}: expected $${expectedBudgetDollars}/day, live is $${previousDailyBudget ?? 'unknown'}/day — refusing update`);
+  return { success: false, noop: true, mismatch: true, platformCampaignId, dailyBudget: previousDailyBudget, previousDailyBudget };
+}
+
+function checkLiveBudgetDirection(platformCampaignId, dailyBudgetDollars, previousDailyBudget, { requireDirection, allowAtOrBelow, expectedBudgetDollars }) {
+  const drift = checkExpectedLiveBudget(platformCampaignId, expectedBudgetDollars, previousDailyBudget);
+  if (drift) return drift;
   if (!requireDirection) return null;
   if (!(Number.isFinite(previousDailyBudget) && previousDailyBudget > 0)) {
     const err = new Error(`Cannot verify live Google Ads daily budget for campaign ${platformCampaignId} before applying ${requireDirection}_budget — refusing to update.`);
@@ -610,7 +644,8 @@ async function verifyBudgetReadback(customer, platformCampaignId, amountMicros) 
 // ---------------------------------------------------------------------------
 // updateBudget — change a campaign's daily budget via Google Ads API
 // ---------------------------------------------------------------------------
-async function updateBudget(platformCampaignId, dailyBudgetDollars, { requireDirection = null, allowAtOrBelow = false, verifyReadback = false } = {}) {
+async function updateBudget(platformCampaignId, dailyBudgetDollars, opts = {}) {
+  const { verifyReadback = false } = opts;
   const customer = getCustomer();
   if (!customer) return null;
 
@@ -653,7 +688,7 @@ async function updateBudget(platformCampaignId, dailyBudgetDollars, { requireDir
       platformCampaignId,
       dailyBudgetDollars,
       observedPrevious,
-      { requireDirection, allowAtOrBelow },
+      opts,
     );
     if (noopResult) return noopResult;
 
@@ -862,6 +897,25 @@ async function readCampaignBiddingMeta(customer, campaignObj) {
   return { biddingStrategyType, cpcBidCeilingDollars };
 }
 
+function buildGeoTargetSummary(campaignRow, targets, { biddingStrategyType, cpcBidCeilingDollars }) {
+  const camp = campaignRow.campaign;
+  const [channel, option, ns, budgetObj] = [
+    camp.advertising_channel_type,
+    camp.geo_target_type_setting?.positive_geo_target_type,
+    camp.network_settings,
+    campaignRow.campaign_budget,
+  ];
+  return {
+    search: channel === enums.AdvertisingChannelType.SEARCH || channel === 'SEARCH',
+    presenceOnly: option === enums.PositiveGeoTargetType.PRESENCE || option === 'PRESENCE',
+    targets,
+    ...(biddingStrategyType != null ? { biddingStrategyType, cpcBidCeilingDollars } : {}),
+    ...(ns ? { targetSearchNetwork: ns.target_search_network === true, targetContentNetwork: ns.target_content_network === true } : {}),
+    ...(budgetObj && typeof budgetObj.explicitly_shared === 'boolean' ? { explicitlySharedBudget: budgetObj.explicitly_shared } : {}),
+    ...(camp.bidding_strategy ? { isPortfolioBidding: true } : {}),
+  };
+}
+
 /**
  * Where the campaign shows: { search, presenceOnly, targets: [{ resourceName, type, geoId }] }.
  *   search: Google says it is a Search campaign (the local ad_campaigns.campaign_type can be edited).
@@ -871,6 +925,21 @@ async function readCampaignBiddingMeta(customer, campaignObj) {
  * Excluded locations (negative criteria) are not listed and never changed. null on any failure, on an unknown
  * campaign, and on an answer that cannot be read in full.
  */
+/** Lightweight read of advertising_channel_type only (true = SEARCH, false = non-Search, null = unreadable). */
+async function isSearchCampaign(platformCampaignId) {
+  const customer = getCustomer();
+  if (!customer || !/^\d+$/.test(String(platformCampaignId ?? ''))) return null;
+  try {
+    const [row] = await customer.query(`SELECT campaign.advertising_channel_type FROM campaign WHERE campaign.id = ${platformCampaignId}`);
+    if (!row?.campaign) return null;
+    const ch = row.campaign.advertising_channel_type;
+    return ch === 'SEARCH' || ch === enums.AdvertisingChannelType.SEARCH;
+  } catch (err) {
+    logger.error(`[google-ads] isSearchCampaign(${platformCampaignId}) failed: ${err.message}`);
+    return null;
+  }
+}
+
 async function readCampaignGeoTargets(platformCampaignId) {
   const customer = getCustomer();
   if (!customer || !campaignIdOk(platformCampaignId)) return null;
@@ -878,7 +947,9 @@ async function readCampaignGeoTargets(platformCampaignId) {
   try {
     const [campaignRow] = await customer.query(`
       SELECT campaign.id, campaign.advertising_channel_type, campaign.geo_target_type_setting.positive_geo_target_type,
-        campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_spend.cpc_bid_ceiling_micros
+        campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_spend.cpc_bid_ceiling_micros,
+        campaign.network_settings.target_search_network, campaign.network_settings.target_content_network,
+        campaign_budget.explicitly_shared
       FROM campaign
       WHERE campaign.id = ${platformCampaignId}
     `);
@@ -886,9 +957,7 @@ async function readCampaignGeoTargets(platformCampaignId) {
       logger.error(`[google-ads] readCampaignGeoTargets: campaign ${platformCampaignId} not found`);
       return null;
     }
-    const channel = campaignRow.campaign.advertising_channel_type;
-    const option = campaignRow.campaign.geo_target_type_setting?.positive_geo_target_type;
-    const { biddingStrategyType, cpcBidCeilingDollars } = await readCampaignBiddingMeta(customer, campaignRow.campaign);
+    const biddingMeta = await readCampaignBiddingMeta(customer, campaignRow.campaign);
     const rows = await customer.query(`
       SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.type, campaign_criterion.location.geo_target_constant
       FROM campaign_criterion
@@ -909,12 +978,7 @@ async function readCampaignGeoTargets(platformCampaignId) {
       logger.error(`[google-ads] readCampaignGeoTargets: campaign ${platformCampaignId} has a target with no resource name or no location id`);
       return null;
     }
-    return {
-      search: channel === enums.AdvertisingChannelType.SEARCH || channel === 'SEARCH',
-      presenceOnly: option === enums.PositiveGeoTargetType.PRESENCE || option === 'PRESENCE',
-      targets,
-      ...(biddingStrategyType != null ? { biddingStrategyType, cpcBidCeilingDollars } : {}),
-    };
+    return buildGeoTargetSummary(campaignRow, targets, biddingMeta);
   } catch (err) {
     logger.error(`[google-ads] readCampaignGeoTargets failed: ${err.message}`);
     return null;
@@ -1079,6 +1143,7 @@ module.exports = {
   updateBudget,
   addCampaignNegativeKeyword,
   removeCampaignNegativeKeyword,
+  isSearchCampaign,
   readCampaignGeoTargets,
   findPostalGeoTargets,
   syncCampaignZipTargets,

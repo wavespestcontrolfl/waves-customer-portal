@@ -191,18 +191,19 @@ describe('catalog writers need no convention: their locks conflict with SHARE at
 
   test('service-library writes go through knex insert/update on `services` (implicit ROW EXCLUSIVE) — no advisory convention to keep in step', () => {
     const src = fs.readFileSync(path.join(__dirname, '../services/service-library.js'), 'utf8');
-    // The only catalog-lock reference is the writer-side TABLE lock in
-    // deactivateService, the one path that pre-locks a services row (codex
-    // #4369 r4 P1) — still no advisory-lock convention anywhere.
+    // The only catalog-lock references are the writer-side TABLE locks of the
+    // two paths that pre-lock a services row to archive it: deactivateService
+    // and an archive through writeServiceUpdate (codex #4369 r4 P1) — still no
+    // advisory-lock convention anywhere.
     expect(src).not.toContain('pg_advisory');
-    expect(src.match(/require\('\.\/scheduling\/catalog-lock'\)/g)).toHaveLength(1);
+    expect(src.match(/require\('\.\/scheduling\/catalog-lock'\)/g)).toHaveLength(2);
     expect(src).toContain('lockCatalogForWrite(trx)');
     expect(src).toMatch(/trx\('services'\)\.insert\(/);
     expect(src).toMatch(/trx\('services'\)\.where\(\{ id \}\)\.update\(/);
   });
 });
 
-describe('the one row-prelocking catalog writer takes its table lock first (codex #4369 r4)', () => {
+describe('the row-prelocking catalog writers take their table lock first (codex #4369 r4)', () => {
   test('lockCatalogForWrite issues ROW EXCLUSIVE (conflicts with the readers\' SHARE) and needs a transaction', async () => {
     await expect(lockCatalogForWrite(undefined)).rejects.toMatchObject({ code: 'TRANSACTION_REQUIRED' });
     const trx = fakeTrx();
@@ -211,9 +212,9 @@ describe('the one row-prelocking catalog writer takes its table lock first (code
     expect(CATALOG_WRITE_LOCK_SQL).toBe('LOCK TABLE services IN ROW EXCLUSIVE MODE');
   });
 
-  test('deactivateService locks the table before its services row FOR UPDATE (source-level)', () => {
+  test.each(['deactivateService', 'writeServiceUpdate'])('%s locks the table before its services row FOR UPDATE (source-level)', (name) => {
     const src = fs.readFileSync(path.join(__dirname, '../services/service-library.js'), 'utf8');
-    const start = src.indexOf('async function deactivateService');
+    const start = src.indexOf(`async function ${name}`);
     expect(start).toBeGreaterThan(-1);
     const body = src.slice(start, src.indexOf('\n}\n', start));
     const lock = body.indexOf("lockCatalogForWrite(trx)");

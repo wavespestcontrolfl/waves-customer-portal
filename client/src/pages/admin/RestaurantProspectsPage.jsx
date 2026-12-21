@@ -163,9 +163,9 @@ export default function RestaurantProspectsPage({ embedded = false }) {
         {data && ` ${reportNote(data)}`}
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center gap-2" role="group" aria-label="Period">
+      <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Period">
         {PERIODS.map((entry) => (
-          <Button key={entry.days} size="sm" variant={days === entry.days ? "primary" : "secondary"} aria-pressed={days === entry.days} onClick={() => setDays(entry.days)}>
+          <Button key={entry.days} size="sm" aria-pressed={days === entry.days} onClick={() => setDays(entry.days)}>
             {entry.label}
           </Button>
         ))}

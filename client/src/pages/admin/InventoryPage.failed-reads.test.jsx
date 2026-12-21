@@ -20,7 +20,6 @@ function installFetch() {
     const path = String(url);
     if (failing.some((part) => path.includes(part))) return Promise.resolve({ ok: false, status: 503, json: async () => ({}) });
     if (path.includes('/inventory/vendors')) return Promise.resolve(reply({ vendors: [VENDOR] }));
-    if (path.includes('/inventory/scrape-jobs')) return Promise.resolve(reply({ jobs: [] }));
     if (path.includes('/inventory/service-usage')) return Promise.resolve(reply({ services: [] }));
     if (path.includes('/inventory?')) return Promise.resolve(reply({ products: [], categories: [], total: 0 }));
     return Promise.resolve(reply({}));
@@ -48,11 +47,16 @@ afterEach(() => {
 it.each([
   ['tab=vendors', '/inventory/vendors', 'vendors', 'Loading vendors...'],
   ['tab=protocols', '/inventory/service-usage', 'protocols', 'Loading protocols...'],
-  ['tab=scrape', '/inventory/scrape-jobs', 'scrape data', 'Loading scrape data...'],
   // Same class, follow-up: these three showed a failed read as an empty list.
   ['tab=registry', '/inventory?limit=500', 'the registry', 'Loading...'],
   ['tab=approvals', '/inventory/approvals', 'approvals', 'Loading approvals...'],
-  ['tab=margins', '/inventory/service-usage', 'service margins', 'Loading service margins...'],
+  // Admin audit 12-19: the last six said "nothing here" after a failed read.
+  ['tab=forecast', '/inventory/waveguard-forecast', 'the forecast', 'Building forecast...'],
+  ['tab=unit-review', '/inventory/unit-review', 'the unit review', 'Loading unit review...'],
+  ['tab=restock', '/inventory/restock-requests?', 'restock requests', 'Loading restock requests...'],
+  ['tab=lawnFacts', '/inventory/lawn-outline-facts', 'lawn product facts', 'Loading lawn product facts...'],
+  ['tab=lawnContent', '/service-outlines/content-modules', 'lawn content', 'Loading lawn content modules...'],
+  ['tab=price-sync', '/price-sync/review-queue', 'prices', 'Loading price sync...'],
 ])('%s: a failed read shows the error and Retry, not an endless spinner', async (query, endpoint, what, spinner) => {
   failing = [endpoint];
   mount(query);
@@ -72,4 +76,25 @@ it('a failed protocols read does not open the deep-linked add form over an empty
   mount('tab=protocols&serviceLine=pest&add=1');
   expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load protocols: HTTP 503');
   expect(screen.queryByText(/Add a COGS product/)).not.toBeInTheDocument();
+});
+
+it('a forecast that fails for a new window does not keep the old window\'s counts', async () => {
+  failing = [];
+  fetch.mockImplementation((url) => Promise.resolve(String(url).includes('waveguard-forecast?days=7')
+    ? reply({ forecast: { serviceCount: 41, productCount: 3, products: [], counts: { short: 2 } } })
+    : String(url).includes('waveguard-forecast') ? { ok: false, status: 503, json: async () => ({}) } : reply({})));
+  mount('tab=forecast');
+  expect(await screen.findByText('Visits 41')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '30 days' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load the forecast: HTTP 503');
+  expect(screen.queryByText(/41/)).not.toBeInTheDocument();
+});
+
+it('Units says when the lawn schedule half failed, and never that no issues were found', async () => {
+  failing = [];
+  fetch.mockImplementation((url) => Promise.resolve(reply(String(url).includes('/unit-review')
+    ? { products: [], forecastRows: [], forecastError: 'Protocol catalog unavailable', counts: {} } : {})));
+  mount('tab=unit-review');
+  expect(await screen.findByText('Lawn schedule: Protocol catalog unavailable')).toBeInTheDocument();
+  expect(screen.queryByText('No inventory unit issues found.')).not.toBeInTheDocument();
 });

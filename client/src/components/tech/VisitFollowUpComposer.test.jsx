@@ -91,22 +91,74 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     });
   });
 
-  test('Charles B. (already reviewed): hides review card, still allows no-link follow-up up to cap of 2', () => {
+  test('Charles B. (already reviewed): hides review card, shows visible 1-line follow-up bar without Add click, and caps at 2', () => {
     render(<ComposerHarness meta={CHARLES_META} willReview={false} />);
     expect(screen.queryByLabelText('Custom review text')).toBeNull();
     expect(screen.getByText(/1\/2 queued/i)).toBeTruthy();
     expect(screen.getByText(/Checking on the patio/i)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /\+ Add follow-up text/i })).toBeNull();
 
-    const addBtn = screen.getByRole('button', { name: /\+ Add follow-up text/i });
-    expect(addBtn.disabled).toBe(false);
-    fireEvent.click(addBtn);
-    expect(screen.getByText(/2\/2 queued/i)).toBeTruthy();
-    expect(addBtn.disabled).toBe(true);
-
+    // Visible 1-line bar shows day choices on focus and stays empty until typed
     const msgBox = screen.getByLabelText('Follow-up 1 message');
+    expect(screen.queryByRole('group', { name: 'Follow-up 1 wait days' })).toBeNull();
+    fireEvent.focus(msgBox);
+    expect(screen.getByRole('group', { name: 'Follow-up 1 wait days' })).toBeTruthy();
     fireEvent.change(msgBox, { target: { value: 'How are the mosquitoes around your patio looking?' } });
+    expect(screen.getByText(/2\/2 queued/i)).toBeTruthy();
     expect(screen.getByLabelText('Follow-up 1 preview').textContent)
       .toBe("Hi Charles, it's Adam from Waves. How are the mosquitoes around your patio looking?");
+    expect(screen.queryByRole('button', { name: /\+ Add 2nd follow-up text/i })).toBeNull();
+  });
+
+  test('focusing and blurring the visible follow-up bar without typing posts zero follow-ups and passes validation', () => {
+    let state;
+    function FocusHarness() {
+      state = useVisitFollowUpComposerState();
+      return <VisitFollowUpComposer meta={ANITA_META} state={state} willReview={false} />;
+    }
+    render(<FocusHarness />);
+    const msgBox = screen.getByLabelText('Follow-up 1 message');
+    fireEvent.focus(msgBox);
+    fireEvent.click(screen.getByRole('button', { name: '3d' }));
+    fireEvent.blur(msgBox);
+    expect(state.followups).toEqual([]);
+    expect(visitComposerBodyFields({ composerMeta: ANITA_META, willReview: false, ...state })).toEqual({});
+    expect(visitComposerProblem({ composerMeta: ANITA_META, willReview: false, ...state })).toBeNull();
+  });
+
+  test('clearing Follow-up #1 while Follow-up #2 exists preserves both rows and timing during rewrite (Codex r1 P2)', () => {
+    let state;
+    function TwoFollowupHarness() {
+      state = useVisitFollowUpComposerState();
+      return <VisitFollowUpComposer meta={ANITA_META} state={state} willReview={false} />;
+    }
+    render(<TwoFollowupHarness />);
+    const firstBox = screen.getByLabelText('Follow-up 1 message');
+    fireEvent.focus(firstBox);
+    fireEvent.click(screen.getByRole('button', { name: '3d' }));
+    fireEvent.change(firstBox, { target: { value: 'Checking on the eaves.' } });
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add 2nd follow-up text/i }));
+    const secondBox = screen.getByLabelText('Follow-up 2 message');
+    fireEvent.change(secondBox, { target: { value: 'Checking on the patio.' } });
+
+    // Clear Follow-up #1 to rewrite it: must NOT delete row #1 or promote row #2 into #1's box.
+    fireEvent.change(firstBox, { target: { value: '' } });
+    expect(state.followups).toHaveLength(2);
+    expect(screen.getByLabelText('Follow-up 1 message').value).toBe('');
+    expect(screen.getByLabelText('Follow-up 2 message').value).toBe('Checking on the patio.');
+    fireEvent.change(firstBox, { target: { value: 'Checking on the garage.' } });
+    expect(state.followups.map((f) => ({ delayDays: f.delayDays, text: f.text }))).toEqual([
+      { delayDays: '3', text: 'Checking on the garage.' },
+      { delayDays: '7', text: 'Checking on the patio.' },
+    ]);
+
+    // Removing Follow-up #2 leaves only #1; clearing #1 and blurring drops the abandoned empty single row.
+    const removeBtns = screen.getAllByRole('button', { name: 'Remove' });
+    fireEvent.click(removeBtns[1]);
+    expect(state.followups).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText('Follow-up 1 message'), { target: { value: '' } });
+    fireEvent.blur(screen.getByLabelText('Follow-up 1 message'));
+    expect(state.followups).toEqual([]);
   });
 
   test('blocks banned compliance wording inline and in visitComposerProblem', () => {
@@ -218,6 +270,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     expect(screen.queryByText(/send-time preview has not loaded/i)).toBeNull();
     shouldFail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize review text' }));
     const chip = await screen.findByRole('button', { name: 'Mud daubers' });
     fireEvent.click(chip);
     await waitFor(() => expect(screen.getByLabelText('Review text preview').textContent).toContain('mud daubers'));
@@ -265,6 +318,10 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
       return <FastCompleteWrapUp wrapUp={latestWrapUp} />;
     }
     render(<AiHarness />);
+    // Review AI card stays behind 1-tap Customize review text until clicked (zero AI calls on mount)
+    expect(screen.queryByRole('button', { name: 'Write with AI' })).toBeNull();
+    expect(aiCalls).toBe(0);
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize review text' }));
     const chip = await screen.findByRole('button', { name: 'Mud daubers' });
     fireEvent.click(chip);
     fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
@@ -311,6 +368,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
       return <FastCompleteWrapUp wrapUp={latestWrapUp} />;
     }
     render(<SkipHarness />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Customize review text' }));
     const textarea = await screen.findByPlaceholderText(/Swept the spider webs/i);
     fireEvent.change(textarea, { target: { value: 'Customer was angry about billing' } });
     fireEvent.click(screen.getByRole('button', { name: 'Write with AI' }));
@@ -322,5 +380,23 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     fireEvent.click(reviewCheckbox);
     fireEvent.click(reviewCheckbox);
     await waitFor(() => expect(screen.getByRole('button', { name: /Keep review ask anyway/i })).toBeTruthy());
+  });
+
+  test('FastCompleteWrapUp switch-only toggles ignore text label taps to prevent scroll mis-taps', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
+    const request = vi.fn(async () => ({}));
+    function ToggleHarness() {
+      const wrapUp = useWrapUp({ gate: true, service: { id: 'svc-t', customerId: 'cust-t', serviceType: 'Quarterly Pest Control Service' }, request, base: '/admin/dispatch/svc-t' });
+      return <FastCompleteWrapUp wrapUp={wrapUp} />;
+    }
+    render(<ToggleHarness />);
+    const checkbox = screen.getByRole('checkbox', { name: 'Send completion text' });
+    expect(checkbox.checked).toBe(true);
+    // Tapping the text label alone must NOT toggle the checkbox off
+    fireEvent.click(screen.getByText('Send completion text'));
+    expect(checkbox.checked).toBe(true);
+    // Tapping the checkbox itself DOES toggle it off
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(false);
   });
 });

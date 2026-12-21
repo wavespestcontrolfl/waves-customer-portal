@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "./CustomerGeocodeReviewPanel";
 
@@ -115,20 +115,21 @@ describe("CustomerGeocodeReviewPanel", () => {
   it("confirms before discarding an active draft to open the linked customer", async () => {
     const onSelectCustomer = vi.fn();
     vi.stubGlobal("fetch", vi.fn(() => response({ enabled: true, records: [record()], total: 1 })));
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<CustomerGeocodeReviewPanel onSelectCustomer={onSelectCustomer} />);
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
     fireEvent.click(screen.getByRole("button", { name: "Review location" }));
     fireEvent.change(screen.getByLabelText("Evidence"), { target: { value: "Do not lose this draft." } });
 
     fireEvent.click(screen.getByRole("button", { name: "Synthetic Customer" }));
-    expect(window.confirm).toHaveBeenCalledOnce();
+    const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(dialog).toHaveTextContent("This will discard the unsaved address review draft. Continue?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onSelectCustomer).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Evidence")).toHaveValue("Do not lose this draft.");
 
-    window.confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Synthetic Customer" }));
-    expect(onSelectCustomer).toHaveBeenCalledWith("customer-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Discard draft" }));
+    await waitFor(() => expect(onSelectCustomer).toHaveBeenCalledWith("customer-1"));
   });
 
   it.each([
@@ -147,7 +148,6 @@ describe("CustomerGeocodeReviewPanel", () => {
       },
     });
     const calls = [];
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.stubGlobal("fetch", vi.fn((url, options = {}) => {
       calls.push([String(url), options]);
       return response({ enabled: true, ...detail });
@@ -155,7 +155,11 @@ describe("CustomerGeocodeReviewPanel", () => {
     render(<CustomerGeocodeReviewPanel customerId="customer-1" />);
     fireEvent.click(await screen.findByRole("button", { name: /Primary service location review/ }));
     fireEvent.click(screen.getByRole("button", { name: buttonName }));
-    if (action === "revoke") expect(window.confirm).toHaveBeenCalledOnce();
+    if (action === "revoke") {
+      const step = await screen.findByRole("dialog", { name: "Revoke this verified location?" });
+      expect(step).toHaveTextContent(/routing coordinates until it is reviewed again/);
+      fireEvent.click(within(step).getByRole("button", { name: "Revoke verification" }));
+    }
     await waitFor(() => expect(calls.some(([, options]) => options.method === "POST")).toBe(true));
     const post = calls.find(([, options]) => options.method === "POST");
     expect(JSON.parse(post[1].body)).toEqual({ revision: "revision-1", action });
@@ -167,7 +171,6 @@ describe("CustomerGeocodeReviewPanel", () => {
       review: { status: "verified", reason: "opaque_internal_reason", latitude: 27.49, longitude: -82.57 },
     });
     const calls = [];
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     vi.stubGlobal("fetch", vi.fn((url, options = {}) => {
       calls.push([String(url), options]);
       return response({ enabled: true, ...detail });
@@ -175,7 +178,9 @@ describe("CustomerGeocodeReviewPanel", () => {
     render(<CustomerGeocodeReviewPanel customerId="customer-1" />);
     fireEvent.click(await screen.findByRole("button", { name: /Primary service location review/ }));
     fireEvent.click(screen.getByRole("button", { name: "Revoke verification" }));
-    expect(window.confirm).toHaveBeenCalledOnce();
+    const step = await screen.findByRole("dialog", { name: "Revoke this verified location?" });
+    fireEvent.click(within(step).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(step).not.toBeInTheDocument());
     expect(calls.some(([, options]) => options.method === "POST")).toBe(false);
     expect(screen.getByRole("button", { name: "Revoke verification" })).toBeInTheDocument();
   });
@@ -741,7 +746,6 @@ describe("CustomerGeocodeReviewPanel", () => {
       customer: { ...record().customer, id: "customer-2", first_name: "Other", last_name: "Queue" },
     });
     vi.stubGlobal("fetch", vi.fn(() => response({ enabled: true, records: [first, second], total: 2 })));
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<CustomerGeocodeReviewPanel onSelectCustomer={onSelectCustomer} />);
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
 
@@ -752,13 +756,15 @@ describe("CustomerGeocodeReviewPanel", () => {
     // guard must fire on EVERY link while any draft is active, not only the
     // link belonging to the row that opened it.
     fireEvent.click(screen.getByRole("button", { name: "Other Queue" }));
-    expect(window.confirm).toHaveBeenCalledOnce();
+    const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(dialog).toHaveTextContent("This will discard the unsaved address review draft. Continue?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onSelectCustomer).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Evidence")).toHaveValue("Keep this row's draft open.");
 
-    window.confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Other Queue" }));
-    expect(onSelectCustomer).toHaveBeenCalledWith("customer-2");
+    fireEvent.click(await screen.findByRole("button", { name: "Discard draft" }));
+    await waitFor(() => expect(onSelectCustomer).toHaveBeenCalledWith("customer-2"));
   });
 
   it("clears a conflict from a direct action once its target leaves the refreshed queue", async () => {
@@ -980,6 +986,21 @@ describe("CustomerGeocodeReviewPanel", () => {
     await waitFor(() => expect(onDraftActiveChange).toHaveBeenLastCalledWith(false));
   });
 
+  it("says what was wrong when the server refuses the address, and keeps the entries", async () => {
+    vi.stubGlobal("fetch", vi.fn((url, options = {}) => (options.method === "POST"
+      ? response({ error: "Pin is outside Florida" }, 400)
+      : response({ enabled: true, records: [record()], total: 1 }))));
+    render(<CustomerGeocodeReviewPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Review location" }));
+    fireEvent.change(screen.getByLabelText("Evidence"), { target: { value: "Confirmed by phone." } });
+    fireEvent.click(screen.getByLabelText("I confirmed this is the primary service location"));
+    fireEvent.click(screen.getByRole("button", { name: "Verify pin" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Pin is outside Florida$/);
+    expect(screen.getByLabelText("Evidence")).toHaveValue("Confirmed by phone.");
+  });
+
   it("reloads the authoritative record and softens the wording after a non-409, non-404 resolve failure", async () => {
     const original = record();
     const latest = record({
@@ -1068,13 +1089,14 @@ describe("CustomerGeocodeReviewPanel", () => {
   // document navigation, which fires this native prompt a moment later — one
   // confirm is enough for that one navigation.
   it("does not re-prompt the native beforeunload right after confirmDiscardDraft approves a navigation, but re-arms once that tick passes", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.stubGlobal("fetch", vi.fn(() => response({ enabled: true, records: [record()], total: 1 })));
     render(<CustomerGeocodeReviewPanel />);
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
     fireEvent.click(screen.getByRole("button", { name: "Review location" }));
 
-    expect(confirmDiscardDraft()).toBe(true);
+    expect(await confirmDiscardDraft(async () => false)).toBe(false);
+    expect(dispatchBeforeUnload().defaultPrevented).toBe(true);
+    expect(await confirmDiscardDraft(async () => true)).toBe(true);
     const approvedEvent = dispatchBeforeUnload();
     expect(approvedEvent.defaultPrevented).toBe(false);
 

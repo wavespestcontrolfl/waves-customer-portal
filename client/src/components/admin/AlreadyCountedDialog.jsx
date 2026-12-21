@@ -1,4 +1,6 @@
+// admin-ui-standard: v1
 import {
+  ActionFeedback,
   Button,
   Dialog,
   DialogBody,
@@ -12,25 +14,26 @@ import {
 // the plain receive and sent its sentence ("An invoice already added <qty> on
 // <date>. Receive again only if this is a second delivery."). The office either
 // closes the request without touching stock (the usual case) or receives anyway.
-export default function AlreadyCountedDialog({ request, message, busy, onCloseCounted, onReceiveAnyway, onClose }) {
+export default function AlreadyCountedDialog({ request, message, error, busy, onCloseCounted, onReceiveAnyway, onClose }) {
   return (
-    <Dialog open onClose={busy ? undefined : onClose} layer={400} aria-label="Stock already counted">
+    <Dialog open size="sm" onClose={busy ? undefined : onClose} layer={400} aria-label="Stock already counted">
       <DialogHeader>
         <DialogTitle>Stock already counted</DialogTitle>
-        <div className="text-ui-body text-ink-secondary">{request.productName}</div>
+        <div className="text-ui-body text-ink-secondary break-words">{request.productName}</div>
       </DialogHeader>
       <DialogBody className="space-y-3 text-ui-body text-zinc-900">
         <p className="m-0">{message}</p>
         <p className="m-0">Close, already counted ends this request and leaves the stock as it is.</p>
+        {error && <ActionFeedback error>{error}</ActionFeedback>}
       </DialogBody>
-      <DialogFooter>
-        <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>
+      <DialogFooter className="grid grid-cols-2 gap-2">
+        <Button type="button" variant="ghost" className="col-span-2 w-full" onClick={onClose} disabled={busy}>
           Back
         </Button>
-        <Button type="button" variant="secondary" onClick={onReceiveAnyway} disabled={busy}>
+        <Button type="button" variant="primary" className="w-full" onClick={onReceiveAnyway} disabled={busy}>
           Receive anyway
         </Button>
-        <Button type="button" variant="primary" onClick={onCloseCounted} disabled={busy}>
+        <Button type="button" variant="primary" className="w-full" onClick={onCloseCounted} disabled={busy}>
           Close, already counted
         </Button>
       </DialogFooter>

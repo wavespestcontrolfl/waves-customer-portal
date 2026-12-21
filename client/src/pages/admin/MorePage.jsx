@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useId, useState, useSyncExternalStore } from "react";
 import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
 import { fieldViewReadiness, subscribeFieldViewReadiness, warmFieldViewLanding } from "../../lib/fieldView";
@@ -5,7 +6,6 @@ import { Link, Navigate, useNavigate, useOutletContext } from "react-router-dom"
 import {
   LogOut,
   Menu,
-  Pin,
   Settings,
   ExternalLink,
   ChevronRight,
@@ -74,59 +74,25 @@ function DarkModeRow({ navigation }) {
   );
 }
 
-function MenuItemRow({ item, active }) {
+function MenuItemRow({ item }) {
   const Icon = item.icon;
   return (
-    <WorkspaceLink item={item} source="more" active={active}>
+    <WorkspaceLink item={item} source="more">
       {Icon && <Icon size={18} strokeWidth={1.75} className="shrink-0" aria-hidden />}
       <span className="min-w-0 flex-1">{item.label}</span>
     </WorkspaceLink>
   );
 }
 
-const OFFICE_HINTS = {
-  money: "Banking, taxes, payers",
-  fieldOps: "Reports, services, inventory",
-  salesExtras: "Bids, contracts, gate codes",
-  growth: "Reviews, ads, referrals",
-  team: "Staff, recruiting",
-};
-
-function OfficeShortcuts({ pinnedItems, quickAccess }) {
-  const pinnedIds = new Set(pinnedItems.map((item) => item.id));
-  const shortcuts = [...pinnedItems, ...quickAccess.filter((item) => !pinnedIds.has(item.id))];
-  return (
-    <section aria-label="Quick access" className="mb-3">
-      <h2 className="m-0 mb-2 text-16 font-semibold">Quick access</h2>
-      <div className="office-menu-shortcuts grid grid-cols-2 gap-2">
-        {shortcuts.map((item) => (
-          <WorkspaceLink key={item.id} item={item} source="more">
-            {pinnedIds.has(item.id) && <Pin size={16} className="shrink-0" aria-hidden />}
-            <span className="min-w-0">{item.label}{pinnedIds.has(item.id) && <span className="sr-only"> (pinned)</span>}</span>
-          </WorkspaceLink>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function MenuDirectory({ menu, navigation, office }) {
-  const activeId = office ? null : navigation.selection.itemId;
+function MenuDirectory({ menu, office }) {
   return (
     <div className={office ? "office-menu" : undefined}>
-      {office && <OfficeShortcuts pinnedItems={navigation.pinnedItems} quickAccess={menu.quickAccess} />}
       <UiSurface className={office ? "admin-waves-panel p-1.5" : "admin-waves-panel space-y-1 p-2.5"} density="comfortable">
-        {!office && <PinnedWorkspaceLinks source="more" />}
-        {!office && menu.quickAccess.length > 0 && (
-          <section aria-label="Quick access" className="mb-2">
-            <h2 className="admin-nav-section-label m-0 px-3 pb-1 pt-1 text-14 font-medium">Quick access</h2>
-            {menu.quickAccess.map((item) => <MenuItemRow key={item.id} item={item} active={activeId === item.id} />)}
-          </section>
-        )}
+        <PinnedWorkspaceLinks source="more" />
         {menu.businessGroups.length > 0 && (
           <section aria-label="Workspaces">
             {menu.businessGroups.map((group) => (
-              <WorkspaceGroup key={group.id} group={group} hint={office ? OFFICE_HINTS[group.id] : undefined} source="more" />
+              <WorkspaceGroup key={group.id} group={group} scrollOnExpand={office} source="more" />
             ))}
           </section>
         )}
@@ -135,7 +101,7 @@ function MenuDirectory({ menu, navigation, office }) {
       {menu.systemLinks.length > 0 && (
         <UiSurface className={office ? "mt-3" : "admin-waves-panel mt-3 space-y-1 p-2.5"} density="comfortable">
           <section aria-label="System" className={office ? "office-menu-system grid grid-cols-2 gap-2" : undefined}>
-            {menu.systemLinks.map((item) => <MenuItemRow key={item.id} item={item} active={activeId === item.id} />)}
+            {menu.systemLinks.map((item) => <MenuItemRow key={item.id} item={item} />)}
           </section>
         </UiSurface>
       )}
@@ -177,7 +143,7 @@ export default function MorePage() {
       <AdminCommandHeader title="Menu" icon={Menu} sticky={false} variant="workspace" className={office ? "!mb-0" : undefined} />
 
       {navigation && menu && (
-        <MenuDirectory menu={menu} navigation={navigation} office={office} />
+        <MenuDirectory menu={menu} office={office} />
       )}
 
       {!navigation && (

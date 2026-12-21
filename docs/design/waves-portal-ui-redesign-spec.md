@@ -1,8 +1,8 @@
 # Waves Portal — UI Redesign Specification
 
-**Staff palette exception, December 15, 2026.** The [Waves Admin colors decision](DECISIONS.md#2026-12-15--waves-admin-colors) supersedes the monochrome baseline for the V2 staff shell, navigation, current stop, inbox, directory and primary actions.
+**Historical reference for staff admin.** Follow the [current admin UI contract](admin-ui-consistency-contract.md) for every new, refreshed or audited admin screen. It replaces the old monochrome palette, type, radius, button, header, search and navigation guidance below. See [sliders](admin-ui-consistency-contract.md#sliders) for the December 20 main and secondary row rules. Retain the original data and role boundaries.
 
-A prescriptive design spec for rebuilding the Waves Portal (/admin and /tech) in a monochrome-professional visual language. Written to be handed to Claude Code as an implementation brief.
+### Original design brief
 
 **Target aesthetic:** Attio / Pylon / Bloomberg Terminal / Stripe Dashboard. Near-white surfaces, hairline 0.5px borders, 6–8px corner radii, essentially monochrome with red reserved exclusively for team alerts, UPPERCASE CTAs with letter-spacing, 13–14px body text, zero gradients, zero shadows except focus rings, light mode only.
 
@@ -53,7 +53,7 @@ Named promotions in [the active admin UI consistency contract](admin-ui-consiste
 ## 1. Design Principles
 
 1. **Information density over whitespace.** Employees are doing a job, not browsing. A screen that shows 20 rows of data is better than one that shows 5 prettier rows.
-2. **One primary action per view.** Ever. Never two. Secondary actions are outlined. Tertiary actions are ghost buttons or menu items.
+2. **One primary action per view.** Ever. Never two. Secondary actions are outlined. Tertiary actions are ghost buttons or menu items. (Superseded for `/admin/*` on 2026-12-19: see the phone-first standard in `admin-ui-consistency-contract.md`.)
 3. **Color is a scarce resource.** The interface is essentially monochrome. Red is the only accent and is reserved exclusively for items the team needs to notice and act on: overdue invoices, unassigned jobs, system failures, errors. If everything is colored, nothing is.
 4. **State is encoded by shape and weight, not hue.** Filled dark dot = active now. Hollow/outlined dot = dormant or done. Filled red dot = needs attention. Text weight and opacity differentiate completed vs active vs queued work.
 5. **Optimistic UI with undo.** No confirmation modals for reversible actions. Toast + undo is the pattern.
@@ -213,7 +213,7 @@ All text variants use `text-button` styling: 11px, weight 500, UPPERCASE, `lette
 | danger | transparent | `0.5px border-hairline` | `alert-text` | `alert-bg` |
 | icon | transparent | none | `text-secondary` | `bg-subtle` |
 
-Sizes: sm (24px) / md (28–30px, default) / lg (32px). Admin cap 32px. **One primary per view.**
+Sizes: sm (24px) / md (28–30px, default) / lg (32px). Admin cap 32px. **One primary per view.** (Superseded for `/admin/*` on 2026-12-19: see the phone-first standard in `admin-ui-consistency-contract.md`.)
 
 ### 3.2 Input / Select / Textarea
 

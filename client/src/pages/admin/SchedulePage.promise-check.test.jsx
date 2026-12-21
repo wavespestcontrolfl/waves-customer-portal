@@ -3,7 +3,7 @@
 // 2026-10-01): the card loads from GET /admin/dispatch/:id/promises, its
 // marks ride the generate request and the completion body, and a mark
 // changed after generating clears an untouched generated report.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CompletionPanel } from './SchedulePage';
 
@@ -55,12 +55,17 @@ const notes = () => screen.getByPlaceholderText('Notes about this service...');
 const markButton = (description, label) => [...screen.getByRole('group', { name: `Mark: ${description}` }).querySelectorAll('button')]
   .find((button) => button.textContent === label);
 
+async function answer(label, expectedMessage) {
+  const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
+  expect(dialog.textContent).toMatch(expectedMessage);
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: label })); });
+}
+
 beforeEach(() => {
   localStorage.clear();
   promiseResponse = { available: true, promises: PROMISES };
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
   vi.stubGlobal('scrollTo', vi.fn());
-  vi.stubGlobal('alert', vi.fn());
   stubFetch();
 });
 
@@ -164,7 +169,7 @@ describe('the promise check on the completion form', () => {
     await waitFor(() => expect(submit.disabled).toBe(false));
     await act(async () => fireEvent.click(submit));
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-    expect(alert).not.toHaveBeenCalledWith('Still loading the promises you marked. Try again in a moment.');
+    expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
     expect(onSubmit.mock.calls[0][1]).not.toHaveProperty('promiseMarks');
   });
 
@@ -174,13 +179,11 @@ describe('the promise check on the completion form', () => {
     fireEvent.click(markButton('Check under the dishwasher', 'Done'));
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Generate AI Service Report' })));
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('generate-report'))).toBe(true));
-    expect(alert).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
   });
 
   it('a mark changed after the report was edited asks before sending', async () => {
     const onSubmit = vi.fn().mockResolvedValue({});
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal('confirm', confirm);
     await renderPanel({ onSubmit });
     await screen.findByText('Promises we made');
     fireEvent.change(notes(), { target: { value: 'Ghost ants on the slider track.' } });
@@ -194,11 +197,11 @@ describe('the promise check on the completion form', () => {
     const submit = await screen.findByRole('button', { name: /^Complete/i });
     await waitFor(() => expect(submit.disabled).toBe(false));
     await act(async () => fireEvent.click(submit));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('You changed a promise mark after the report was written'));
+    await answer('Cancel', /You changed a promise mark after the report was written/);
     expect(onSubmit).not.toHaveBeenCalled();
 
-    confirm.mockReturnValue(true);
     await act(async () => fireEvent.click(submit));
+    await answer('OK', /You changed a promise mark after the report was written/);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit.mock.calls[0][1].promiseMarks).toEqual([{ id: PROMISES[0].id, mark: 'not_yet', version: PROMISES[0].version }]);
   });
@@ -249,7 +252,7 @@ describe('the promise check on the completion form', () => {
     await renderPanel();
     fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
     await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Generate AI Service Report/i })));
-    expect(alert).toHaveBeenCalledWith('Still loading the promises you marked. Try again in a moment.');
+    expect(screen.getByRole('dialog', { name: 'Confirmation' }).textContent).toContain('Still loading the promises you marked. Try again in a moment.');
     expect(fetch.mock.calls.some(([url]) => String(url).includes('generate-report'))).toBe(false);
   });
 
@@ -305,7 +308,7 @@ describe('the promise check on the completion form', () => {
       await waitFor(() => expect(submit.disabled).toBe(false));
       await act(async () => fireEvent.click(submit));
       await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-      expect(alert).not.toHaveBeenCalledWith('Still loading the promises you marked. Try again in a moment.');
+      expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
       expect(onSubmit.mock.calls[0][1].promiseMarks).toEqual([{ id: PROMISES[0].id, mark: 'done', version: PROMISES[0].version }]);
     } finally {
       vi.useRealTimers();
@@ -346,8 +349,6 @@ describe('the promise check on the completion form', () => {
   it('a marked promise that changed since the report asks: OK sends as is, Cancel reloads the list', async () => {
     const changed = Object.assign(new Error('A promise you marked changed after the report was written (the office closed, reworded or moved it). The report may still mention it.'), { code: 'promise_marks_changed' });
     const onSubmit = vi.fn().mockRejectedValueOnce(changed).mockRejectedValueOnce(changed).mockResolvedValue({});
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal('confirm', confirm);
     await renderPanel({ onSubmit });
     await screen.findByText('Promises we made');
     fireEvent.click(markButton('Check under the dishwasher', 'Done'));
@@ -357,12 +358,12 @@ describe('the promise check on the completion form', () => {
     const submit = await screen.findByRole('button', { name: /^Complete/i });
     await waitFor(() => expect(submit.disabled).toBe(false));
     await act(async () => fireEvent.click(submit));
-    await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining('A promise you marked changed')));
+    await answer('Cancel', /A promise you marked changed/);
     await waitFor(() => expect(promiseReads()).toBeGreaterThan(before)); // Cancel reloaded the list
     expect(onSubmit).toHaveBeenCalledTimes(1);
 
-    confirm.mockReturnValue(true);
     await act(async () => fireEvent.click(submit));
+    await answer('OK', /A promise you marked changed/);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(3));
     expect(onSubmit.mock.calls[2][1]).toEqual(expect.objectContaining({ promiseMarksConfirmed: true }));
   });
@@ -384,7 +385,7 @@ describe('the promise check on the completion form', () => {
     const submit = await screen.findByRole('button', { name: /^Complete/i });
     await waitFor(() => expect(submit.disabled).toBe(false));
     await act(async () => fireEvent.click(submit));
-    expect(alert).toHaveBeenCalledWith('Still loading the promises you marked. Try again in a moment.');
+    expect(screen.getByRole('dialog', { name: 'Confirmation' }).textContent).toContain('Still loading the promises you marked. Try again in a moment.');
     expect(onSubmit).not.toHaveBeenCalled();
   });
 

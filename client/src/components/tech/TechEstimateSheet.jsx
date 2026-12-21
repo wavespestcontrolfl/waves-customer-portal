@@ -8,7 +8,7 @@ import { sendLocked, sendLockNote, techEstimateRequest, useSendLocks } from './u
 import TechMyEstimates from './TechMyEstimates';
 import TechEstimateSend from './TechEstimateSend';
 import TechPriceRaiseCard, { evaluateTechRaiseDrafts, initialRaiseDrafts } from './TechPriceRaiseCard';
-import { INK, LineList, s, Totals } from './techEstimateParts';
+import { INK, LineList, MUTED, s, Totals } from './techEstimateParts';
 
 // The technician estimate tool's phone screen (GATE_TECH_ESTIMATES, owner 2026-11-09), step 3 of 4: price a quote,
 // save it as a draft, read his own. It sends nothing. The server prices; this screen only asks and shows.
@@ -58,7 +58,7 @@ function FactRow({ name, label, unit, fact, edit, onEdit, disabled }) {
   return (
     <div style={{ padding: '2px 0' }}>
       <div style={s.row}>
-        <span>{label}: <strong>{shown}</strong>{fact?.source === 'technician' && <span style={{ color: '#57534e' }}> (you changed it)</span>}</span>
+        <span>{label}: <strong>{shown}</strong>{fact?.source === 'technician' && <span style={{ color: MUTED }}> (you changed it)</span>}</span>
         {edit === undefined && <button type="button" style={s.small} disabled={disabled} aria-label={`Change ${label.toLowerCase()}`} onClick={() => onEdit(name, fact ? String(fact.value) : '')}>Change</button>}
       </div>
       {edit !== undefined && (
@@ -200,7 +200,6 @@ function problemOf(err, visit = false) {
   if (err.status === 422 && err.code === 'office_prices') return { office: true, text: 'The office needs to price this one.' };
   if (err.status === 429 && err.code === 'daily_limit') return { office: true, final: true, text: err.message };
   if (err.status === 404 && visit && err.enabled !== false) return { final: true, text: 'This visit is no longer on your route.' };
-  if (err.status === 502) return { text: 'The property lookup is not available right now. Try again.' };
   return { text: err.status && err.message ? err.message : RETRY };
 }
 
@@ -208,8 +207,8 @@ function SubjectSection({ customer, prospect, busy, onProspectChange }) {
   if (customer) {
     return (
       <div style={s.card}>
-        <div style={{ fontSize: 16, fontWeight: 500, color: INK }}>{customer.name}</div>
-        {customer.address && <div style={{ fontSize: 14, color: '#57534e', marginTop: 2 }}>{customer.address}</div>}
+        <div style={{ fontSize: 16, fontWeight: 700, color: INK }}>{customer.name}</div>
+        {customer.address && <div style={{ fontSize: 14, color: MUTED, marginTop: 2 }}>{customer.address}</div>}
       </div>
     );
   }
@@ -235,7 +234,7 @@ function ServicesPicker({ services, keys, busy, onToggle }) {
     <fieldset style={{ border: 'none', padding: 0, margin: '0 0 14px' }} disabled={busy}>
       <legend style={s.label}>Services</legend>
       {services.map((svc) => (
-        <label key={svc.key} style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, fontSize: 16, color: INK }}>
+        <label key={svc.key} className="tf-estimate-service">
           <input
             type="checkbox" style={{ width: 20, height: 20 }} checked={keys.includes(svc.key)}
             onChange={(e) => onToggle(svc.key, e.target.checked)}
@@ -361,26 +360,33 @@ export default function TechEstimateSheet({ setup, service = null, onClose, onHa
   const customer = customerId
     ? { visitId: service.id, name: service.customerName || service.customer_name || 'Customer', address: service.address || '' }
     : null;
+  const portalClass = [fieldPortalClass, 'tech-estimate-sheet'].filter(Boolean).join(' ');
   return createPortal(
-    <div ref={dialogRef} className={fieldPortalClass || undefined} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Estimate" style={{
+    <div ref={dialogRef} className={portalClass} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Estimate" style={{
       position: 'fixed', inset: 0, zIndex: 9999, fontFamily: '"Roboto", system-ui, sans-serif',
-      display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(28,25,23,0.45)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(9,9,11,0.56)',
     }} onClick={onClose}>
       <div onClick={(e) => e.stopPropagation()} style={{
-        background: '#fff', borderRadius: isMobile ? 0 : 6, width: isMobile ? '100%' : '90%', maxWidth: isMobile ? 'none' : 520,
+        background: 'var(--tf-surface, #ffffff)', color: 'var(--tf-body, #111827)', border: isMobile ? 'none' : '1px solid var(--tf-line, #d7e4ef)',
+        borderRadius: isMobile ? 0 : 14, width: isMobile ? '100%' : '90%', maxWidth: isMobile ? 'none' : 520,
         height: isMobile ? '100%' : undefined, maxHeight: '100%', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', overflow: 'hidden',
         paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-        paddingLeft: 'env(safe-area-inset-left, 0px)', paddingRight: 'env(safe-area-inset-right, 0px)', boxShadow: '0 20px 60px rgba(28,25,23,0.18)',
+        paddingLeft: 'env(safe-area-inset-left, 0px)', paddingRight: 'env(safe-area-inset-right, 0px)', boxShadow: '0 20px 60px rgba(9,9,11,0.24)',
       }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0, padding: '12px 16px 0 16px' }}>
-          <h3 style={{ margin: 0, fontSize: 18, color: INK }}>Estimate</h3>
-          <button type="button" aria-label="Close" onClick={onClose} style={{ minWidth: 44, minHeight: 44, background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: '#78716c' }}>&times;</button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0, padding: '12px 16px 8px' }}>
+          <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: INK }}>Estimate</h3>
+          <button type="button" aria-label="Close" onClick={onClose} style={{
+            minWidth: 48, minHeight: 48, borderRadius: 999, background: 'var(--tf-surface, #ffffff)',
+            border: '1px solid var(--tf-line-strong, #bfd2e2)', fontSize: 22, lineHeight: 1, cursor: 'pointer', color: INK, flexShrink: 0,
+          }}>&times;</button>
         </div>
-        <div style={{ display: 'flex', gap: 8, padding: '0 16px 12px', flexShrink: 0 }}>
+        <div style={{ display: 'flex', flexWrap: 'nowrap', gap: 8, padding: '0 16px 12px', flexShrink: 0, overflowX: 'auto' }}>
           {[['new', 'New estimate'], ['mine', 'My estimates']].map(([key, label]) => (
             <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)} style={{
-              flex: 1, minHeight: 44, borderRadius: 4, fontSize: 14, fontWeight: 500, cursor: 'pointer',
-              border: tab === key ? 'none' : `1px solid #d6d3d1`, background: tab === key ? INK : '#fff', color: tab === key ? '#fff' : '#57534e',
+              flex: '1 0 0', minHeight: 48, padding: '0 12px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap',
+              border: tab === key ? '1px solid var(--tf-ocean, #065a8c)' : '1px solid var(--tf-line-strong, #bfd2e2)',
+              background: tab === key ? 'var(--tf-ocean, #065a8c)' : 'var(--tf-surface, #ffffff)',
+              color: tab === key ? 'var(--tf-on-ocean, #ffffff)' : INK,
             }}>{label}</button>
           ))}
         </div>

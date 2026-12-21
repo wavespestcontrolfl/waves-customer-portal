@@ -70,7 +70,7 @@ export function TermiteBarrierVisual({ visual }) {
     <div style={{ fontFamily: FONTS.body }}>
       <div className="sv-visual-stage">
         <svg viewBox="0 0 360 96" role="img" aria-label={visual.title} style={{ width: '100%', maxHeight: 104, display: 'block' }}>
-          <rect x="86" y="20" width="188" height="44" rx="8" fill={COLORS.white} stroke={COLORS.glassNavy} strokeWidth="2.5" />
+          <rect x="44" y="20" width="272" height="44" rx="8" fill={COLORS.white} stroke={COLORS.glassNavy} strokeWidth="2.5" />
           <line
             x1="44"
             y1="72"

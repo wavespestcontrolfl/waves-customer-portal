@@ -67,13 +67,13 @@ describe("WeeklyBiCard", () => {
         }}
       />,
     );
-    expect(screen.getByText("Week of 2026-11-23")).toBeInTheDocument();
+    expect(screen.getByText("Week of Nov 23, 2026")).toBeInTheDocument();
     expect(screen.getByText("Revenue rose 12% week over week.")).toBeInTheDocument();
     expect(screen.queryByText(/Follow up on 4 unpaid invoices/)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /View 2 action items/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Show 2 action items/ }));
     expect(screen.getByText("Follow up on 4 unpaid invoices")).toBeInTheDocument();
-    expect(screen.getByText("Tuesday voicemail rate spiked to 35%.")).toBeInTheDocument();
+    expect(screen.getByText(/Tuesday voicemail rate spiked to 35%\./)).toBeInTheDocument();
   });
 });
 
@@ -119,5 +119,15 @@ describe("CashRunwayCard", () => {
     expect(screen.getByText("-$450").className).toContain("text-alert-fg");
     expect(screen.getByText("$11,200")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open cash forecast/ })).toHaveAttribute("href", "/admin/banking?tab=forecast");
+  });
+
+  it("says that the card total is partial when a card is missing from it", () => {
+    render(
+      <MemoryRouter>
+        <CashRunwayCard data={{ opening: { bank_usd: 18400, partial: true, card_owed_usd: 2150, card_partial: true }, lowest: {} }} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("$2,150")).toBeInTheDocument();
+    expect(screen.getByText("partial card feed")).toBeInTheDocument();
   });
 });

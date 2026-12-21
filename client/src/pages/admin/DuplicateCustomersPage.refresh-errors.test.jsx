@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -42,7 +42,6 @@ const duplicateGroups = {
 beforeEach(() => {
   rawAdminFetch.mockReset();
   refresh.callback = null;
-  vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -73,6 +72,7 @@ it("keeps a mutation error while a later successful poll clears its read error",
     </MemoryRouter>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "Not a duplicate" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Not a duplicate" }));
   expect(await screen.findByText("Synthetic action failure")).toBeInTheDocument();
 
   failRead = true;

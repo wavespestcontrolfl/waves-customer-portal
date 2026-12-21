@@ -16,6 +16,7 @@ jest.mock('../models/db', () => {
     const settled = () => (failing.has(table) ? Promise.reject(new Error('relation missing')) : Promise.resolve([]));
     const q = new Proxy({}, {
       get(_t, prop) {
+        if (table === 'stripe_sync_state' && prop === 'first') return async () => ({ last_sync_at: '2099-01-01T12:00:00Z' });
         if (prop === 'then') return (res, rej) => settled().then(res, rej);
         if (prop === 'catch') return (fn) => settled().catch(fn);
         if (prop === 'insert') {

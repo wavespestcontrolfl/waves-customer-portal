@@ -151,7 +151,7 @@ function SlotCard({ slot, technicians, defaultDate, call, onChanged }) {
               <TH>Effective date</TH>
               <TH>Holder</TH>
               <TH>Note</TH>
-              <TH><span className="sr-only">Actions</span></TH>
+              <TH aria-label="Actions" />
             </TR>
           </THead>
           <TBody>
@@ -167,7 +167,7 @@ function SlotCard({ slot, technicians, defaultDate, call, onChanged }) {
                 <TD>
                   <Button
                     type="button"
-                    variant="secondary"
+                    variant="ghost"
                     disabled={busy}
                     onClick={() => remove(entry)}
                   >
@@ -223,18 +223,10 @@ export default function PrintSlotsPanel({ call }) {
   return (
     <Card>
       <div className="grid gap-4 p-4">
-        <header>
+        <header className="flex items-center justify-between gap-3">
           <h2 className="m-0 text-18 font-medium text-zinc-900">Print card &amp; door-hanger slots</h2>
-          <p className="m-0 mt-1 text-ui-caption text-ink-secondary">
-            Assign each reusable card and sticker slot (Ref W2, Ref W3) to a W-2 technician by start date. Past leads stay with the earlier holder; new leads credit whoever holds the slot on that date.
-          </p>
+          {!open && <Button aria-label="Manage print slots" onClick={openPanel}>Manage</Button>}
         </header>
-
-        {!open && (
-          <div>
-            <Button variant="secondary" onClick={openPanel}>Manage print slots</Button>
-          </div>
-        )}
 
         {open && (
           <>

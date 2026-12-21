@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FieldPortalClassContext } from './tech/fieldPortal';
 import ConsultationOutcomeSheet, { buildOutcomePayload, followUpPayload } from './ConsultationOutcomeSheet';
 
 afterEach(() => {
@@ -35,6 +36,25 @@ const lastPost = (request) => {
 };
 
 describe('ConsultationOutcomeSheet', () => {
+  it('uses the field controls inside Today and keeps the follow-up visible for a cold outcome', async () => {
+    render(
+      <FieldPortalClassContext.Provider value="tech-field-portal">
+        <ConsultationOutcomeSheet serviceId="svc-1" request={makeRequest()} onClose={vi.fn()} theme="light" />
+      </FieldPortalClassContext.Provider>,
+    );
+    expect(screen.getByRole('dialog')).toHaveClass('tech-field-portal', 'tech-sales-sheet');
+    fireEvent.click(await screen.findByRole('radio', { name: 'Cold' }));
+    expect(screen.getByRole('radio', { name: 'Cold', checked: true })).toBeVisible();
+    expect(screen.getByLabelText('Follow up on')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save outcome' })).toBeEnabled();
+  });
+
+  it('keeps the Schedule dialog outside the technician styles', async () => {
+    renderSheet(makeRequest(), { theme: 'light' });
+    expect(await screen.findByRole('radio', { name: 'Cold' })).toBeVisible();
+    expect(screen.getByRole('dialog')).not.toHaveClass('tech-sales-sheet');
+  });
+
   it('a new consultation needs an outcome, then posts only what was entered', async () => {
     const request = makeRequest();
     const { onSaved } = renderSheet(request);

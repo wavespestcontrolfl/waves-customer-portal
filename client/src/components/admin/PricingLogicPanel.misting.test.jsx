@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 // The panel lists every pricing_config row by category, so the mosquito misting row
 // (mosquito_misting_pricing, category "mosquito") needs no panel code of its own. This pins
-// that it shows under the Mosquito tab and that the server's strict validation message
+// that it shows under Mosquito and that the server's strict validation message
 // reaches the operator when an edit is refused.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PricingLogicPanel from "./PricingLogicPanel";
 
@@ -40,21 +41,21 @@ describe("PricingLogicPanel mosquito misting row", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<PricingLogicPanel />);
+    render(<MemoryRouter><PricingLogicPanel /></MemoryRouter>);
     await screen.findByRole("button", { name: "Mosquito" });
     expect(screen.queryByText("Mosquito Misting System Pricing")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Mosquito" }));
-    fireEvent.click(await screen.findByText("Mosquito Misting System Pricing"));
-    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
-    fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: '{"extraNozzlePrice":75,"plan":{"monthly":9999}}' } });
+    expect(await screen.findByText("Mosquito Misting System Pricing")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit as text" }));
+    fireEvent.change(screen.getByLabelText("Setting as text"), { target: { value: '{"extraNozzlePrice":75,"plan":{"monthly":9999}}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText(`Save failed: ${message}`)).toBeInTheDocument();
+    expect(await screen.findByText(`Save failed: Mosquito Misting System Pricing. ${message}`)).toBeInTheDocument();
     await waitFor(() => expect(fetchMock.mock.calls.filter(([, o]) => o?.method === "PUT")).toHaveLength(1));
     expect(JSON.parse(fetchMock.mock.calls.find(([, o]) => o?.method === "PUT")[1].body))
-      .toEqual({ data: { extraNozzlePrice: 75, plan: { monthly: 9999 } } });
+      .toEqual({ data: { extraNozzlePrice: 75, plan: { monthly: 9999 } }, expected: mistingRow.data });
     // The refused draft stays open for correction.
-    expect(screen.getByLabelText("Configuration JSON")).toBeInTheDocument();
+    expect(screen.getByLabelText("Setting as text")).toBeInTheDocument();
   });
 });

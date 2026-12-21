@@ -184,6 +184,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   // user identifiers — keep them out of query telemetry.
   'get_growthbook_features',
   'get_growthbook_experiments',
+  // Owner Field Dev Inbox notes are free-form text + record IDs across customers.
+  'list_field_dev_notes',
 ]);
 
 // Tools whose scope is `none` (they read no customer rows) but whose
@@ -194,6 +196,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
 const SCOPE_NONE_PII_TOOL_NAMES = new Set([
   'find_admin_reads',
   'find_admin_edits',
+  // Free-form owner field dev note writes can reference a customer name or address.
+  'save_field_dev_note',
 ]);
 
 const { READ_SCOPES, WRITE_SCOPES, toolsWithScope } = require('./scope-policy');

@@ -60,21 +60,6 @@ html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .tex
 .route-focus-note--warn { display: inline-flex; align-items: center; background: #fef3c7; color: #78350f; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
 
 .route-focus-actions { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
-.route-focus-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 48px; border-radius: 10px; border: 0; font-size: 14px; font-weight: 700;
-  line-height: 1; cursor: pointer; white-space: nowrap; min-width: 0;
-  transition: background-color 120ms ease, transform 80ms ease;
-}
-.route-focus-btn:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
-.route-focus-btn:active { transform: translateY(1px); }
-html.admin-app .route-focus-btn--message { flex: 1 1 0; padding: 0 12px; background: var(--waves-gold, #ffd700); color: var(--waves-gold-ink, #04395e); }
-html.admin-app .route-focus-btn--message:hover { background: var(--waves-gold-hover, #f2cb00); }
-html.admin-app .route-focus-btn--message:active { background: var(--waves-gold-active, #e5bf00); }
-html.admin-app .route-focus-btn--primary { flex: 1.15 1 0; padding: 0 12px; background: var(--waves-gold-ink, #04395e); color: #ffffff; }
-html.admin-app .route-focus-btn--primary:hover { background: #032e4d; }
-html.admin-app .route-focus-btn--more { flex: 0 0 48px; width: 48px; padding: 0; background: #032c4a; color: #ffffff; }
-html.admin-app .route-focus-btn--more:hover { background: #022138; }
 
 .route-focus-multi-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .route-focus-multi-chip {
@@ -91,7 +76,6 @@ html.admin-app .route-focus-btn--more:hover { background: #022138; }
 }
 @media (max-width: 359px) {
   .route-focus { padding: 12px 14px 14px; }
-  html.admin-app .route-focus-btn:is(.route-focus-btn--message, .route-focus-btn--primary) { padding: 0 8px; }
 }
 @media (min-width: 768px) {
   .route-focus { margin: 0 0 16px; border-radius: 14px; padding: 14px 20px 16px; }
@@ -100,8 +84,6 @@ html.admin-app .route-focus-btn--more:hover { background: #022138; }
   .route-focus-body { flex-direction: row; align-items: center; justify-content: space-between; gap: 20px; }
   .route-focus-head { justify-content: flex-start; gap: 6px 12px; }
   .route-focus-actions { flex: 0 0 auto; }
-  html.admin-app .route-focus-btn--message { flex: 0 0 auto; min-width: 118px; padding: 0 16px; }
-  html.admin-app .route-focus-btn--primary { flex: 0 0 auto; min-width: 124px; padding: 0 18px; }
 }
 
 .route-date-controls { display: flex; align-items: stretch; }
@@ -119,19 +101,11 @@ html.admin-app .route-focus-btn--more:hover { background: #022138; }
   margin: 0; padding: 13px 14px 0; color: var(--text-secondary, #475569);
   font-size: 14px; line-height: 1.2; font-weight: 600;
 }
-.route-shortcuts :is(button, a), button.route-calendar {
+.route-shortcuts button, button.route-calendar {
   display: flex; align-items: center; gap: 10px; padding: 10px 14px; width: 100%;
   cursor: pointer; min-height: 48px; color: var(--waves-ocean, #065a8c);
   font-size: 15px; font-weight: 600; text-decoration: none; text-align: left;
 }
-.route-shortcuts :is(button, a) { background: transparent; border: 0; }
-.route-shortcuts a svg { flex-shrink: 0; }
-.route-shortcuts a strong {
-  flex-shrink: 0; padding: 4px 7px; border-radius: 7px;
-  background: var(--waves-ice); color: var(--waves-ocean);
-  font-size: 14px; font-weight: 600; line-height: 1.2; white-space: nowrap;
-}
-.route-shortcuts :is(button, a) + * { border-top: 1px solid var(--border-subtle, #e6eff6); }
+.route-shortcuts button { background: transparent; border: 0; }
+.route-shortcuts button + * { border-top: 1px solid var(--border-subtle, #e6eff6); }
 .route-shortcuts span, .route-calendar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.route-shortcuts small, .route-calendar small { display: block; font-size: 14px; font-weight: 400; color: var(--text-secondary, #475569); }
-.route-calendar[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }

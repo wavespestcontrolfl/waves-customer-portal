@@ -9,6 +9,7 @@
 //   1. Redirects to /admin/login on 401 (the only auth-failure case).
 //   2. On 429, honours the Retry-After header and auto-retries once with
 //      a small jitter, so a transient burst recovers without UI churn.
+//      A write is resent only under the sign-in that first sent it.
 //   3. After the retry budget is spent, throws an Error tagged with
 //      `.status = 429` and `.code = 'RATE_LIMITED'` so callers can render
 //      a friendly "you're going too fast — try again in a few seconds"
@@ -19,15 +20,21 @@
 // don't get the 429 grace path. Migrate as touched.
 
 import { countRequestWait, subscribeApiWrites, writesInFlight } from '../lib/portalVersion';
-import { getTransientRefreshError, handleAdminUnauthorized, refreshAdminSession } from '../lib/adminAuth';
+import {
+  getTransientRefreshError, handleAdminUnauthorized, isSameStaffSessionRenewal, refreshAdminSession,
+} from '../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const MAX_RETRIES = 1;
 const DEFAULT_RETRY_MS = 2000;
 const MAX_RETRY_MS = 8000;
 
+function storedToken() {
+  return localStorage.getItem('waves_admin_token') || '';
+}
+
 function authHeader() {
-  const token = localStorage.getItem('waves_admin_token');
+  const token = storedToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -193,7 +200,7 @@ async function executeAdminFetch(path, { redirectOn401 = true, ...options } = {}
   let refreshedOnce = false;
 
   while (true) {
-    const sentToken = localStorage.getItem('waves_admin_token') || '';
+    const sentToken = storedToken();
     const r = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers: {
@@ -222,7 +229,11 @@ async function executeAdminFetch(path, { redirectOn401 = true, ...options } = {}
       // for the retry (lib/portalVersion.js).
       await countRequestWait(delay(wait + Math.floor(Math.random() * 250)), `${API_BASE}${path}`, options);
       attempt += 1;
-      continue;
+      // Another staff member can sign in during the wait. Their name must not go
+      // on this write, so it fails as rate limited instead (the expired-session
+      // path above has the same rule).
+      const liveToken = storedToken();
+      if (isGetMethod(options) || liveToken === sentToken || isSameStaffSessionRenewal(sentToken, liveToken)) continue;
     }
 
     if (r.status === 429) {
@@ -259,7 +270,7 @@ export async function adminFetch(path, { redirectOn401 = true, dedup = false, ..
     return executeAdminFetch(path, { redirectOn401, ...options });
   }
   ensureServiceWorkerPushListener();
-  const token = localStorage.getItem('waves_admin_token') || '';
+  const token = storedToken();
   const key = `${token}\0${redirectOn401 ? '1' : '0'}\0${path}`;
   const now = Date.now();
   let entry = inFlightGets.get(key);

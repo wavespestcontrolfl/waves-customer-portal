@@ -63,6 +63,16 @@ describe('sendWithNoticedAmountConfirm', () => {
     expect(err.code).toBe(NOTICED_AMOUNT_DECLINED);
     expect(err.message).toBe('Not saved. The customer was told $484.00 for this renewal.');
   });
+  it('waits for a popup that answers later: a late no charges nothing, a late yes resends', async () => {
+    const refused = vi.fn().mockRejectedValueOnce(noticed409());
+    const err = await sendWithNoticedAmountConfirm(refused, async () => false).catch((e) => e);
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(err.code).toBe(NOTICED_AMOUNT_DECLINED);
+
+    const accepted = vi.fn().mockRejectedValueOnce(noticed409()).mockResolvedValueOnce({ ok: true });
+    await expect(sendWithNoticedAmountConfirm(accepted, async () => true)).resolves.toEqual({ ok: true });
+    expect(accepted).toHaveBeenNthCalledWith(2, { acknowledgeNoticedAmount: true });
+  });
   it('passes any other error through untouched, without asking', async () => {
     const other = new Error('boom');
     const confirmFn = vi.fn();

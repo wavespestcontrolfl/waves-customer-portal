@@ -151,8 +151,8 @@ function useGateCodeActions(gate) {
     setBusy(true);
     setNote(null);
     try {
-      await gate.request(`/admin/neighborhood-access/visits/${gate.visitId}/entries${suffix}`, { method: 'POST', body: JSON.stringify(body) });
-      setNote({ ok });
+      const saved = await gate.request(`/admin/neighborhood-access/visits/${gate.visitId}/entries${suffix}`, { method: 'POST', body: JSON.stringify(body) });
+      setNote({ ok: typeof ok === 'function' ? ok(saved) : ok });
       gate.onChanged?.();
       return true;
     } catch (err) {
@@ -172,7 +172,8 @@ function useGateCodeActions(gate) {
       if (!window.confirm(`Report "${alert.text}" as not working? The office will check it.`)) return;
       post(`/${alert.neighborhoodEntryId}/wrong`, { code: alert.neighborhoodEntryCode }, 'Reported. The office will check that code.');
     },
-    add: (code) => post('', { code }, "Saved to this neighborhood's gate codes."),
+    // A home in no neighborhood keeps the code itself (the server says which).
+    add: (code) => post('', { code }, (saved) => (saved?.scope === 'home' ? 'Saved to this home.' : "Saved to this neighborhood's gate codes.")),
   };
 }
 
@@ -339,26 +340,32 @@ function AccessFlagsSection({ members, grouped, request, onChanged }) {
   );
 }
 
-function AccessSection({ alerts, access, gate = null }) {
+function accessNoteRows(access, alerts) {
+  if (!access) return [];
+  const repeated = alerts.some((alert) => (typeof alert === 'string' ? alert : alert.text) === access.accessNotes);
+  return [
+    ['Pets', access.pets],
+    ['Pets secured', access.petsSecuredPlan],
+    ['Chemical sensitivity', access.chemicalSensitivities],
+    ['Parking', access.parkingNotes],
+    ['Access', repeated ? null : access.accessNotes],
+    ['Instructions', access.specialInstructions],
+  ].filter(([, value]) => value);
+}
+
+function AccessSection({ alerts, access, gate = null, leadAlertsShown }) {
   const gateActions = useGateCodeActions(gate);
+  // Keep reportable gate codes beside their Wrong code control.
+  const visibleAlerts = leadAlertsShown ? alerts.filter((a) => Boolean(gate && a?.neighborhoodEntryId)) : alerts;
   const codeRows = access
     ? CODE_LABELS.map(([key, label]) => (access.codes?.[key] ? [label, access.codes[key]] : null)).filter(Boolean)
     : [];
-  const noteRows = access
-    ? [
-      access.pets ? ['Pets', access.pets] : null,
-      access.petsSecuredPlan ? ['Pets secured', access.petsSecuredPlan] : null,
-      access.chemicalSensitivities ? ['Chemical sensitivity', access.chemicalSensitivities] : null,
-      access.parkingNotes ? ['Parking', access.parkingNotes] : null,
-      access.accessNotes ? ['Access', access.accessNotes] : null,
-      access.specialInstructions ? ['Instructions', access.specialInstructions] : null,
-    ].filter(Boolean)
-    : [];
-  if (!alerts.length && !codeRows.length && !noteRows.length && !gate) return null;
+  const noteRows = accessNoteRows(access, alerts);
+  if (!visibleAlerts.length && !codeRows.length && !noteRows.length && !gate) return null;
   return (
     <>
       <SectionLabel>Access</SectionLabel>
-      {alerts.map((a, i) => {
+      {visibleAlerts.map((a, i) => {
         const text = typeof a === 'string' ? a : a?.text;
         if (!text) return null;
         const canReport = !!gate && !!a?.neighborhoodEntryId;
@@ -1494,7 +1501,7 @@ function customerFlaggedGroupsOf(memberBits, isDrivewayGroup) {
   return out;
 }
 
-export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onProject, onZone, onLead, onSpotFlag, onOutcome = null, onEstimate = null, onTakePayment = null, techLine = null, request = null, onBusyChange = null, onGateChanged = null }) {
+export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onProject, onZone, onLead, onSpotFlag, onOutcome = null, onEstimate = null, onTakePayment = null, techLine = null, request = null, onBusyChange = null, onGateChanged = null, leadAlertsShown }) {
   const isAdmin = useIsStaffAdmin();
   const service = stop.primary;
   const estimateService = stop.services.find((member) => !DEAD_ASSIGNMENT_STATUSES.has(member.status));
@@ -1640,7 +1647,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
       <HomeNoteSection request={request} stopKey={stop.key} services={stop.services} byService={byService} onSaved={onRetry} />
       <CustomerAskedSection memberBits={memberBits} />
       <AccessFlagsSection members={accessFlags} grouped={stop.services.length > 1} request={request} onChanged={onRetry} />
-      <AccessSection alerts={alerts} access={access} gate={gateVisit ? { visitId: gateVisit.id, request, onChanged: onGateChanged } : null} />
+      <AccessSection alerts={alerts} access={access} gate={gateVisit ? { visitId: gateVisit.id, request, onChanged: onGateChanged } : null} leadAlertsShown={leadAlertsShown} />
       {request && fertilizerVisits.map(member => <div key={member.id}>
         {fertilizerVisits.length > 1 && <strong>{member.serviceType || member.service_type}</strong>}
         <PropertyFertilizerMap request={request} endpoint={`/admin/schedule/${member.id}/property-areas/fertilizer-map`} />

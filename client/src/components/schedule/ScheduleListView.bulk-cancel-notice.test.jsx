@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ScheduleListView from './ScheduleListView';
 
@@ -96,7 +96,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
     const pending = [];
     global.fetch = vi.fn(() => new Promise((resolve) => { pending.push(resolve); }));
     // A filter fetch starts first (will answer with the pre-edit row)…
-    fireEvent.change(screen.getByPlaceholderText('Name or service…'), { target: { value: 'Sam' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'Sam' } });
     await waitFor(() => expect(pending.length).toBe(1));
     // …then the Edit modal saves it as recurring and the host bumps the key.
     const fresh = BASE_ROWS.map((r) => (r.id === 'svc-once' ? { ...r, isRecurring: true } : r));
@@ -166,7 +166,7 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
     view.rerender(<ScheduleListView technicians={[]} refreshKey={1} lastSave={{ id: 'svc-once' }} />);
     await waitFor(() => expect(pending.length).toBe(1));
     // A filter change while that refresh is in flight starts a newer request…
-    fireEvent.change(screen.getByPlaceholderText('Name or service…'), { target: { value: 'Pat' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'Pat' } });
     await waitFor(() => expect(pending.length).toBe(2));
     const without = BASE_ROWS.filter((r) => r.id !== 'svc-once');
     // …which commits first; the superseded save-driven response is dropped.
@@ -187,9 +187,11 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
     await renderWithRows();
     fireEvent.click(screen.getAllByRole('checkbox')[1]);
     chooseCancel();
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/plan continues[\s\S]*Cancel 1 selected\?/));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(/plan continues.*Cancel 1 selected visit\?/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/bulk-action'))).toBe(false);
   });
 
@@ -197,9 +199,9 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
     await renderWithRows();
     fireEvent.click(screen.getAllByRole('checkbox')[1]);
     chooseCancel();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    vi.spyOn(window, 'alert').mockImplementation(() => {});
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/bulk-action'))).toBe(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm cancellation' }));
     await waitFor(() => {
       const call = fetch.mock.calls.find(([url]) => String(url).includes('/bulk-action'));
       expect(call).toBeTruthy();
@@ -211,14 +213,38 @@ describe('ScheduleListView bulk cancel — recurring plan notice', () => {
     });
   });
 
-  it('does not ask when no recurring visit is selected', async () => {
+  it('does not submit an old cancellation after a list refresh', async () => {
+    const view = await renderWithRows({ refreshKey: 0 });
+    fireEvent.click(screen.getAllByRole('checkbox')[2]);
+    chooseCancel();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    const dialog = await screen.findByRole('dialog');
+    view.rerender(<ScheduleListView technicians={[]} refreshKey={1} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    fireEvent.click(within(dialog).getByRole('button', { name: /Confirm cancellation/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/bulk-action'))).toBe(false);
+  });
+
+  it('also asks before cancelling a one-time visit without the recurring warning', async () => {
     await renderWithRows();
     fireEvent.click(screen.getAllByRole('checkbox')[2]);
     chooseCancel();
-    const confirm = vi.spyOn(window, 'confirm');
-    vi.spyOn(window, 'alert').mockImplementation(() => {});
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('/bulk-action'))).toBe(true));
-    expect(confirm).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Cancel 1 selected visit?');
+    expect(dialog).toHaveTextContent('Text each customer');
+    expect(dialog).not.toHaveTextContent('recurring plan');
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/bulk-action'))).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/bulk-action'))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm cancellation' }));
+    await waitFor(() => {
+      const calls = fetch.mock.calls.filter(([url]) => String(url).includes('/bulk-action'));
+      expect(calls).toHaveLength(1);
+      expect(JSON.parse(calls[0][1].body).serviceIds).toEqual(['svc-once']);
+    });
   });
 });

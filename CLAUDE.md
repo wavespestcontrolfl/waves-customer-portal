@@ -67,9 +67,9 @@ Three interfaces:
 
 ## Admin UI & Design Systems
 
-- **Dual style system:** Tier 1 V2 admin uses `components/ui` + Tailwind zinc ramp; Tier 2/legacy uses inline styles + `D` dark palette (never mix in one component; `alert-fg` red = alerts only except Customers V2 indicators; >=14px text; admin stays monochrome; visual refreshes stay 1:1 on data/behavior).
-- **Mandatory visual check:** For any UI or phone-screen change, load the **`ui-verify` skill**, render desktop (1440px) + mobile (390px) screenshots, inspect the PNGs directly, and match any owner-supplied reference screenshot before pushing.
-- **Full design reference:** Load **`waves-design` skill** (`docs/design/waves-portal-ui-redesign-spec.md`, `docs/design/waves-customer-facing-design-brief.md`, `docs/design/DECISIONS.md`).
+- **Staff admin:** Follow [the phone-first contract](docs/design/admin-ui-consistency-contract.md) for new, refreshed and audited screens, including overlays. Load `waves-design`. Use Waves Admin V2, `components/ui` and `UiSurface`. See [header placement](docs/design/admin-ui-consistency-contract.md#header-placement), [section and action sliders](docs/design/admin-ui-consistency-contract.md#sliders) and [search and dictation](docs/design/admin-ui-consistency-contract.md#search-and-dictation). Keep workflows and role boundaries intact.
+- **Mandatory visual check:** For any UI or phone-screen change, load `ui-verify`. Inspect phone (390px) and desktop (1440px) screenshots before pushing. Check both admin themes and match supplied references.
+- **Other surfaces:** Keep outdoor contrast in `.tech-field`, customer Liquid Glass and Autopilot green. Keep legacy `D` styling for unrelated fixes. Never mix it with `components/ui` in a component. See `docs/design/waves-customer-facing-design-brief.md` for customers and `docs/design/DECISIONS.md` for history.
 
 # Intelligence Bar System
 

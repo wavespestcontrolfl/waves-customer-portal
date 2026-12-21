@@ -18,16 +18,18 @@
 // History / Subscribers render named exports from ./NewsletterTabs.
 // Automations renders EmailAutomationsPanelV2 directly.
 
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
 import {
   Badge,
   Button,
   Card,
   CardBody,
   Select,
-  Input,
+  SearchInput,
   Table,
   THead,
   TR,
@@ -38,17 +40,14 @@ import {
   UiSurface,
   ActionFeedback,
 } from "../../components/ui";
+import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
   Users,
   Zap,
-  Calendar,
-  FileText,
-  TrendingUp,
   Upload,
   MapPin,
   MailPlus,
   Send,
-  ListFilter,
   Check,
   X,
   Star,
@@ -79,31 +78,26 @@ const TABS = [
     key: "dashboard",
     label: "Dashboard",
     desc: "Overview",
-    Icon: TrendingUp,
   },
   {
     key: "history",
     label: "History",
     desc: "Performance",
-    Icon: FileText,
   },
   {
     key: "subscribers",
     label: "Subscribers",
     desc: "Audience",
-    Icon: Users,
   },
   {
     key: "events",
     label: "Events",
     desc: "Inbox + sources",
-    Icon: ListFilter,
   },
   {
     key: "automations",
     label: "Automations",
     desc: "Drips",
-    Icon: Zap,
   },
 ];
 const TAB_BY_KEY = Object.fromEntries(TABS.map((t) => [t.key, t]));
@@ -120,49 +114,24 @@ const NEWSLETTER_TAB_GROUPS = [
   {
     key: "dashboard",
     label: "Dashboard",
-    Icon: TrendingUp,
     tabs: ["dashboard"],
   },
   {
     key: "history",
     label: "History",
-    Icon: FileText,
     tabs: ["history"],
   },
   {
     key: "automation",
     label: "Automation",
-    Icon: Zap,
     tabs: ["automations", "events"],
   },
   {
     key: "audience",
     label: "Audience",
-    Icon: Users,
     tabs: ["subscribers"],
   },
 ];
-function StatTile({ icon: Icon, label, value, sub }) {
-  return (
-    <Card>
-      {" "}
-      <CardBody>
-        {" "}
-        <div className="flex items-center gap-2 mb-2 text-ink-secondary">
-          {" "}
-          <Icon size={14} strokeWidth={1.75} aria-hidden />{" "}
-          <span className="u-label">{label}</span>{" "}
-        </div>{" "}
-        <div className="u-nums font-medium text-ink-primary text-[24px]">
-          {value}
-        </div>
-        {sub && (
-          <div className="text-ui-body text-ink-tertiary mt-1">{sub}</div>
-        )}
-      </CardBody>{" "}
-    </Card>
-  );
-}
 function SectionHeader({ title, hint, action }) {
   return (
     <div className="flex items-start justify-between gap-3 mb-3">
@@ -324,7 +293,6 @@ function QuickActions({ onSelectTab }) {
               onSelectTab("subscribers");
             }}
             className="inline-block mt-3"
-            variant="secondary"
           >
             Go to subscribers →
           </Button>{" "}
@@ -500,18 +468,16 @@ function DashboardView({
   return (
     <div>
       {/* Stats strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+      <CompactStatSummary columns={3} className="mb-6">
         {" "}
-        <StatTile
-          icon={Users}
+        <CompactStatItem
           label="Subscribers"
           value={
             stats.subscribers != null ? stats.subscribers.toLocaleString() : "—"
           }
           sub="active list"
         />{" "}
-        <StatTile
-          icon={TrendingUp}
+        <CompactStatItem
           label="Last open rate"
           value={
             stats.lastOpenRate != null
@@ -520,13 +486,12 @@ function DashboardView({
           }
           sub="most recent send"
         />{" "}
-        <StatTile
-          icon={Calendar}
+        <CompactStatItem
           label="Scheduled"
           value={stats.scheduledCount != null ? stats.scheduledCount : "—"}
           sub="queued sends"
         />{" "}
-      </div>
+      </CompactStatSummary>
       {/* Quick actions */}
       <div className="mb-6">
         {" "}
@@ -587,7 +552,6 @@ function DashboardView({
               type="button"
               onClick={() => onSelectTab("history")}
               className=""
-              variant="secondary"
             >
               View all →
             </Button>
@@ -689,6 +653,7 @@ function bulkActionNotice(action, requested, updated, failure) {
 
 function EventInboxView() {
   const [events, setEvents] = useState([]);
+  const { ask, dialog } = useAdminDialogs(events);
   const [counts, setCounts] = useState({});
   const [sources, setSources] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -784,9 +749,7 @@ function EventInboxView() {
     if (selected.size === 0) return;
     if (
       action === "reject" &&
-      !confirm(
-        `Reject ${selected.size} selected event${selected.size === 1 ? "" : "s"}?`,
-      )
+      !(await ask(`Reject ${selected.size} selected event${selected.size === 1 ? "" : "s"}?`, { confirmLabel: "Reject events" }))
     )
       return;
     cancelPendingEventRead();
@@ -840,13 +803,11 @@ function EventInboxView() {
       );
       return;
     }
-    if (
-      !confirm(
-        `Keep "${primary.title}" and merge ${duplicateIds.length} duplicate${duplicateIds.length === 1 ? "" : "s"} into it?\n\n` +
-          `Kept because it's the most complete (image / link). The others will be rejected (removed from the queue) and any planned calendars repointed to the kept event.`,
-      )
-    )
-      return;
+    if (!(await ask(
+      `Keep "${primary.title}" and merge ${duplicateIds.length} duplicate${duplicateIds.length === 1 ? "" : "s"} into it?\n\n` +
+        `Kept because it's the most complete (image / link). The others will be rejected (removed from the queue) and any planned calendars repointed to the kept event.`,
+      { confirmLabel: "Merge events" },
+    ))) return;
     cancelPendingEventRead();
     try {
       const result = await adminFetch("/admin/newsletter/events/merge", {
@@ -859,7 +820,7 @@ function EventInboxView() {
       );
       fetchEvents();
     } catch (e) {
-      alert("Merge failed: " + e.message);
+      setActionStatus("Merge failed: " + e.message);
     }
   };
   const toggleSelect = (id) => {
@@ -885,13 +846,14 @@ function EventInboxView() {
   };
   return (
     <div className="space-y-4 mt-4">
+      {dialog}
       {/* Source Health Strip */}
       <div className="bg-white border-hairline border-zinc-200 rounded-sm">
         <Button
           type="button"
           onClick={() => setSourcesOpen(!sourcesOpen)}
           className="w-full text-left"
-          variant="secondary"
+          variant="ghost"
         >
           <span className="text-ui-body font-medium text-ink-primary">
             Event Sources ({sources.length})
@@ -944,7 +906,6 @@ function EventInboxView() {
               onClick={() => setStatusFilter(s)}
               className="rounded-sm"
               aria-pressed={statusFilter === s}
-              variant={statusFilter === s ? "primary" : "secondary"}
             >
               {s}
               {counts[s] != null ? ` (${counts[s]})` : ""}
@@ -993,12 +954,10 @@ function EventInboxView() {
               Search
             </label>
             <div className="flex gap-1">
-              <Input
-                type="text"
+              <SearchInput
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && doSearch()}
-                placeholder="Search event titles..."
                 className="flex-1"
                 aria-label="Search"
               />
@@ -1007,7 +966,6 @@ function EventInboxView() {
                 onClick={doSearch}
                 aria-label="Search"
                 className=""
-                variant="secondary"
               >
                 <Search size={13} strokeWidth={1.75} aria-hidden />
               </Button>
@@ -1065,7 +1023,7 @@ function EventInboxView() {
       {loadError && (
         <div className="flex items-center justify-between gap-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-alert-fg">
           <span>{loadError}</span>
-          <Button type="button" onClick={() => fetchEvents()} variant="secondary">
+          <Button type="button" onClick={() => fetchEvents()}>
             Retry
           </Button>
         </div>
@@ -1208,7 +1166,6 @@ function EventInboxView() {
                             }
                             className=""
                             title="Approve"
-                            variant="secondary"
                             aria-label="Approve"
                           >
                             <Check size={13} strokeWidth={2} />
@@ -1225,7 +1182,7 @@ function EventInboxView() {
                           }
                           className=""
                           title="Reject"
-                          variant="secondary"
+                          variant="ghost"
                           aria-label="Reject"
                         >
                           <X size={13} strokeWidth={2} />
@@ -1241,7 +1198,6 @@ function EventInboxView() {
                           }
                           className=""
                           title="Feature"
-                          variant="secondary"
                           aria-label="Feature"
                         >
                           <Star size={13} strokeWidth={2} />
@@ -1260,6 +1216,7 @@ function EventInboxView() {
 }
 
 export default function NewsletterPage() {
+  const [mobileActionSlot, setMobileActionSlot] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = useMemo(() => {
     const requested = searchParams.get("tab");
@@ -1401,21 +1358,19 @@ export default function NewsletterPage() {
   // live on leaves — surface them on their owning parent group's label.
   const groupBadgeLabel = (g) => {
     const badged = g.tabs.find((k) => tabCounts[k] != null);
-    return badged != null
-      ? `${g.label} (${Number(tabCounts[badged]).toLocaleString()})`
+    return badged != null ? `${g.label} (${Number(tabCounts[badged]).toLocaleString()})`
       : g.label;
   };
   return (
     <UiSurface density="comfortable" className="space-y-4">
       <div className="space-y-0">
-        {" "}
+        <AdminMobileActionSlot slotRef={setMobileActionSlot} />
         <AdminCommandHeader
           title="Newsletter"
           icon={MailPlus}
           sections={NEWSLETTER_TAB_GROUPS.map((g) => ({
             key: g.key,
             label: groupBadgeLabel(g),
-            Icon: g.Icon,
           }))}
           activeKey={activeGroup.key}
           onSectionChange={(key) => {
@@ -1423,39 +1378,21 @@ export default function NewsletterPage() {
             if (g) setTab(g.tabs[0]);
           }}
           ariaLabel="Newsletter section"
+          secondarySections={
+            activeGroup.tabs.length > 1
+              ? activeGroup.tabs.filter((leafKey) => TAB_BY_KEY[leafKey]).map((leafKey) => ({
+                  key: leafKey,
+                  label: tabCounts[leafKey] != null
+                    ? `${TAB_BY_KEY[leafKey].label} (${Number(tabCounts[leafKey]).toLocaleString()})`
+                    : TAB_BY_KEY[leafKey].label,
+                }))
+              : []
+          }
+          secondaryActiveKey={tab}
+          onSecondaryChange={setTab}
           navGridClassName="grid-cols-2 md:grid-cols-4"
           variant="workspace"
         />
-        {/* Leaf sub-tab pill row — only when the active group has >1 leaf. */}
-        {activeGroup.tabs.length > 1 && (
-          <div className="my-4 flex flex-wrap justify-center gap-2">
-            {activeGroup.tabs.map((leafKey) => {
-              const leaf = TAB_BY_KEY[leafKey];
-              if (!leaf) return null;
-              const LeafIcon = leaf.Icon;
-              const active = tab === leafKey;
-              const badge =
-                tabCounts[leafKey] != null
-                  ? ` (${Number(tabCounts[leafKey]).toLocaleString()})`
-                  : "";
-              return (
-                <Button
-                  key={leafKey}
-                  type="button"
-                  onClick={() => setTab(leafKey)}
-                  variant={active ? "primary" : "secondary"}
-                  aria-pressed={active}
-                >
-                  {LeafIcon && (
-                    <LeafIcon size={14} strokeWidth={1.9} aria-hidden />
-                  )}
-                  {leaf.label}
-                  {badge}
-                </Button>
-              );
-            })}
-          </div>
-        )}
         {/* Tab content */}
         {tab === "dashboard" && (
           <DashboardView
@@ -1473,7 +1410,7 @@ export default function NewsletterPage() {
             onRefresh={() => setRefreshKey((k) => k + 1)}
           />
         )}
-        {tab === "subscribers" && <SubscribersView />}
+        {tab === "subscribers" && <SubscribersView mobileActionTarget={mobileActionSlot} />}
         {tab === "events" && <EventInboxView />}
         {tab === "automations" && <EmailAutomationsPanelV2 />}
       </div>

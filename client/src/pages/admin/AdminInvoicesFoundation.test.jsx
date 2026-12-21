@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminInvoicesPage from "./AdminInvoicesPage";
 import { __resetDiscountStackingCache } from "../../hooks/useDiscountStacking";
+import { refetchFlags } from "../../hooks/useFeatureFlag";
 
 const customer = { id: "customer-example", first_name: "Avery", last_name: "Example", email: "avery@example.invalid", phone: "9415550100", property_type: "residential" };
 const invoice = { ...customer, customer_id: customer.id, id: "invoice-example", invoice_number: "WPC-QA-001", status: "sent", total: 120, due_date: "2099-12-31", service_date: "2026-09-08", line_items: [{ description: "Quarterly pest control", quantity: 1, unit_price: 120, amount: 120 }], notes: "Existing notes" };
@@ -18,7 +19,6 @@ beforeEach(() => {
   __resetDiscountStackingCache();
   localStorage.clear(); localStorage.setItem("waves_admin_token", "synthetic-token");
   localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture-user", role: "admin" }));
-  vi.stubGlobal("confirm", vi.fn(() => true));
   vi.stubGlobal("fetch", vi.fn(async (input, options = {}) => {
     const url = new URL(String(input), "http://localhost"), method = options.method || "GET", key = `${method} ${url.pathname}`;
     const body = options.body ? JSON.parse(options.body) : null;
@@ -61,6 +61,13 @@ async function dialogFrom(button, title) {
   fireEvent.click(screen.getByRole("button", { name: button, exact: true }));
   return within(await screen.findByRole("dialog", { name: title, exact: true }));
 }
+// Answers the page's own question popup. `fill` is typed into its text box first.
+async function answer(button, { fill, says } = {}) {
+  const question = within(await screen.findByRole("dialog", { name: "Confirmation" }));
+  if (says) expect(question.getByText(says)).toBeInTheDocument();
+  if (fill !== undefined) fireEvent.change(question.getByRole("textbox"), { target: { value: fill } });
+  fireEvent.click(question.getByRole("button", { name: button, exact: true }));
+}
 function pending(key) {
   let release;
   const promise = new Promise(resolve => { release = resolve; });
@@ -72,9 +79,17 @@ describe("Invoice foundation workflow preservation", () => {
   it("keeps selection separate from expansion and preserves the customer query on reads", async () => {
     await openPage("/admin/invoices?customerId=customer-example&source=qa");
     const row = screen.getByRole("button", { name: /Avery Example.*WPC-QA-001/ });
+    // No checkbox crowds the list until "Select" is tapped.
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
     const checkbox = screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" });
     expect(row).not.toContainElement(checkbox);
+    // Nothing is picked for the owner: a picked invoice goes out to the customer.
+    expect(checkbox).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "All 1" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
     fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
     expect(row).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "Add payment", exact: true })).not.toBeInTheDocument();
     expect(requests.find(request => request.key === "GET /api/admin/invoices").url.searchParams.get("customerId")).toBe(customer.id);
@@ -92,9 +107,21 @@ describe("Invoice foundation workflow preservation", () => {
     expect(screen.queryByText("No invoices match")).not.toBeInTheDocument();
     expect(screen.queryByText(/0 paid/)).not.toBeInTheDocument();
     overrides.delete("GET /api/admin/invoices");
-    fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Try again", exact: true }).at(-1));
     await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ });
     expect(requests.every(request => request.key.startsWith("GET "))).toBe(true);
+  });
+
+  it("reloads the section on screen when an action finishes after the section changed", async () => {
+    await openPage(); await expand();
+    const release = pending(`POST /api/admin/invoices/${invoice.id}/void`);
+    fireEvent.click(screen.getByRole("button", { name: "Void", exact: true }));
+    await answer("Void", { says: "Void this invoice?" });
+    fireEvent.click(screen.getByRole("button", { name: "Paid", exact: true }));
+    const lists = () => requests.filter(request => request.key === "GET /api/admin/invoices").map(request => request.url.searchParams.get("status"));
+    await waitFor(() => expect(lists()).toEqual([null, "paid"]));
+    await act(async () => release(response({ ok: true })));
+    await waitFor(() => expect(lists()).toEqual([null, "paid", "paid"]));
   });
 
   it("retains invoice recipient overrides after failure and sends the same payload on explicit retry", async () => {
@@ -127,9 +154,9 @@ describe("Invoice foundation workflow preservation", () => {
     const dialog = await dialogFrom("Resend", "Resend invoice");
     await dialog.findByText("billing@example.invalid");
     const submit = dialog.getByRole("button", { name: /Send|Resend/, exact: false });
-    fireEvent.change(dialog.getByLabelText("CC (optional)"), { target: { value: "not-an-email" } });
+    fireEvent.change(dialog.getByLabelText("CC this time (optional)"), { target: { value: "not-an-email" } });
     expect(submit).toBeDisabled();
-    fireEvent.change(dialog.getByLabelText("CC (optional)"), { target: { value: " manager@example.invalid " } });
+    fireEvent.change(dialog.getByLabelText("CC this time (optional)"), { target: { value: " manager@example.invalid " } });
     const key = `POST /api/admin/invoices/${invoice.id}/send`;
     overrides.set(key, () => response({ ok: true, sms: { ok: true }, email: { ok: true, cc: ["manager@example.invalid"] } }));
     fireEvent.click(submit);
@@ -188,13 +215,15 @@ describe("Invoice foundation workflow preservation", () => {
   // shortfall against total.
   it("a batch send with held invoices reports them in the toast, not just sent/failed", async () => {
     await openPage();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "All 1" }));
     overrides.set("POST /api/admin/invoices/batch/send", () => response({
       total: 3, sent_count: 1, failed_count: 1, held_count: 1,
       sent: [{ invoiceId: "a" }], failed: [{ invoiceId: "b", error: "no phone" }],
       held: [{ invoiceId: "c", code: "stale_claim_review_hold" }],
     }));
     fireEvent.click(screen.getByRole("button", { name: "Send 1", exact: true }));
+    await answer("Send 1");
     await screen.findByText(/1 held for review/);
     expect(screen.getByText(/Sent 1 of 3 invoices/)).toBeInTheDocument();
     expect(screen.getByText(/1 failed/)).toBeInTheDocument();
@@ -259,7 +288,7 @@ describe("Invoice foundation workflow preservation", () => {
     overrides.delete(read); fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
     await dialog.findByLabelText("Note (optional)");
     fireEvent.change(dialog.getByLabelText("Note (optional)"), { target: { value: "Retain waiver note" } });
-    fireEvent.click(dialog.getByRole("checkbox", { name: /Waive initial/ }));
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Record the setup fee as waived" }));
     const key = `POST /api/admin/invoices/${invoice.id}/apply-credit`, release = pending(key);
     fireEvent.click(dialog.getByRole("button", { name: "Apply & mark prepaid" }));
     await act(async () => release(response({ error: "Apply unavailable" }, 503)));
@@ -310,7 +339,26 @@ describe("Invoice foundation workflow preservation", () => {
     expect(await screen.findAllByText("Error: Update unavailable")).not.toHaveLength(0);
     expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Edited notes");
     expect(requests.filter(request => request.key === key)).toHaveLength(1);
-    expect(requests.find(request => request.key === key).body).toEqual({ title: null, notes: "Edited notes", email_message: null, due_date: "2099-12-31" });
+    expect(requests.find(request => request.key === key).body).toEqual({ notes: "Edited notes", email_message: null, due_date: "2099-12-31" });
+  });
+
+  it("writes the email thank-you with AI from the title of the invoice being edited", async () => {
+    const FLAGS = "GET /api/admin/feature-flags", WRITE = "POST /api/admin/invoices/email-message/ai";
+    rows = [{ ...invoice, status: "draft", service_type: null, title: "Quarterly pest control" }];
+    overrides.set(FLAGS, () => response({ flags: { ff_invoice_email_message: true } }));
+    overrides.set(WRITE, () => response({ message: "Thank you, Avery." }));
+    await refetchFlags();
+    try {
+      await openPage(); await expand();
+      fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+      const message = await screen.findByLabelText("Email message (optional)");
+      fireEvent.click(screen.getAllByRole("button", { name: "Write with AI" }).at(-1));
+      await waitFor(() => expect(message).toHaveValue("Thank you, Avery."));
+      expect(requests.find(({ key }) => key === WRITE).body.serviceType).toBe("Quarterly pest control");
+    } finally {
+      overrides.delete(FLAGS);
+      await act(refetchFlags);
+    }
   });
 
   it("keeps creation inputs after failure and never calls send when saving a draft", async () => {
@@ -384,7 +432,6 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "custom-pct", name: "Custom Percent", discount_type: "variable_percentage", amount: 0, is_active: true, show_in_invoices: true },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    vi.stubGlobal("prompt", vi.fn(() => "10"));
     await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
@@ -394,6 +441,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Thirty Dollars/ }));
     fireEvent.change(await screen.findByLabelText("Add a discount"), { target: { value: "Custom" } });
     fireEvent.click(await screen.findByRole("button", { name: /Custom Percent/ }));
+    await answer("Add discount", { fill: "10" });
     const creditValues = await waitFor(() => {
       const inputs = screen.getAllByLabelText("Credit ($)");
       expect(inputs).toHaveLength(2);
@@ -596,7 +644,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.mouseDown(await screen.findByRole("button", { name: /WDO Inspection/ }));
 
     // Line 2: add a service line and pick Quarterly Pest Control.
-    fireEvent.click(screen.getByRole("button", { name: "+ Add service" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add service" }));
     const serviceFields = screen.getAllByLabelText("Service", { exact: true });
     const secondServiceField = serviceFields[serviceFields.length - 1];
     fireEvent.focus(secondServiceField);
@@ -662,7 +710,7 @@ describe("Invoice foundation workflow preservation", () => {
 
     // Line 2: a plain unkeyed Pest line, so an orphaned scope's "$0,
     // never a silent full-invoice widen" behavior is also exercised.
-    fireEvent.click(screen.getByRole("button", { name: "+ Add service" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add service" }));
     const serviceFields = screen.getAllByLabelText("Service", { exact: true });
     const secondServiceField = serviceFields[serviceFields.length - 1];
     fireEvent.focus(secondServiceField);
@@ -1045,6 +1093,249 @@ describe("Invoice foundation workflow preservation", () => {
   });
 });
 
+describe("Invoice sends and results tell the truth", () => {
+  const drafts = (count, over = {}) => Array.from({ length: count }, (_, i) => ({ ...invoice, status: "draft", id: `invoice-${i}`, invoice_number: i ? `WPC-QA-1${i}` : "WPC-QA-001", ...over }));
+  const batchKey = "POST /api/admin/invoices/batch/send";
+
+  it("picks and sends at most 25 invoices at a time", async () => {
+    rows = drafts(30); overrides.set(batchKey, () => response({ total: 25, sent_count: 25, settled_count: 0, failed_count: 0, held_count: 0, settled: [] }));
+    await openPage();
+    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "First 25" }));
+    expect(screen.getByRole("checkbox", { name: "First 25" })).toBeChecked();
+    // The 26th cannot be added by hand either.
+    expect(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-125" })).toBeDisabled();
+    // Another 25 are not the first 25.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-125" }));
+    expect(screen.getByRole("button", { name: "Send 25" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "First 25" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Send 25" }));
+    await answer("Send 25", { says: "Send 25 invoices via SMS + email?" });
+    await screen.findByText("Sent 25 of 25 invoices");
+    expect(requests.find(request => request.key === batchKey).body.invoiceIds).toHaveLength(25);
+  });
+
+  it("says how many picked invoices already went out before it sends them again", async () => {
+    // The last one is a draft again after an undone void: it keeps the stamp of its first email.
+    rows = [
+      ...drafts(1),
+      { ...invoice, id: "invoice-sent", invoice_number: "WPC-QA-002", status: "sent" },
+      { ...invoice, id: "invoice-unvoided", invoice_number: "WPC-QA-003", status: "draft", email_sent_at: "2026-09-08T15:00:00Z" },
+    ];
+    await openPage();
+    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "All 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send 3" }));
+    await answer("Cancel", { says: "Send 3 invoices via SMS + email? 2 already went out and will be sent again." });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(requests.some(request => request.key === batchKey)).toBe(false);
+    // Only the two it named may go out again: the server treats the draft as a first delivery.
+    overrides.set(batchKey, () => response({ total: 3, sent_count: 3 }));
+    fireEvent.click(screen.getByRole("button", { name: "Send 3" }));
+    await answer("Send 3");
+    await waitFor(() => expect(requests.find(request => request.key === batchKey)?.body).toEqual({
+      invoiceIds: rows.map(row => row.id), resendIds: ["invoice-sent", "invoice-unvoided"],
+    }));
+  });
+
+  it("lets nothing be picked from the old rows while a typed search has not loaded", async () => {
+    rows = drafts(1);
+    await openPage();
+    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
+    const row = () => screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" });
+    fireEvent.click(row());
+    expect(row()).toBeChecked();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "Avery" } });
+    expect(row()).not.toBeChecked();
+    expect(row()).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "All 1" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
+    await waitFor(() => expect(row()).toBeEnabled());
+    expect(requests.filter(request => request.key === "GET /api/admin/invoices").at(-1).url.searchParams.get("search")).toBe("Avery");
+  });
+
+  it("shows a payer-billed invoice as going to the payer, with no text to the homeowner", async () => {
+    rows = [{ ...invoice, payer_id: "payer-example" }];
+    overrides.set(`GET /api/admin/invoices/${invoice.id}/recipients`, () => response({ customerName: "Avery Example", payerBilled: true, smsRecipient: null, emailRecipient: { name: "Example Builders", email: "ap@example.invalid", role: "payer" } }));
+    await openPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
+    await screen.findByRole("button", { name: "Resend", exact: true });
+    const dialog = await dialogFrom("Resend", "Resend invoice");
+    expect(await dialog.findByText("Bill-to payer")).toBeInTheDocument();
+    expect(dialog.queryByText("SMS pay link")).not.toBeInTheDocument();
+    expect(dialog.queryByText("Primary customer")).not.toBeInTheDocument();
+  });
+
+  it("names the payer number that gets a text after the email, unless the email goes to someone else, and says when that text failed", async () => {
+    rows = [{ ...invoice, payer_id: "payer-example" }];
+    overrides.set(`GET /api/admin/invoices/${invoice.id}/recipients`, () => response({ customerName: "Avery Example", payerBilled: true, smsRecipient: null, payerSmsPhone: "+19415550123", emailRecipient: { name: "Example Builders", email: "ap@example.invalid", role: "payer" } }));
+    await openPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
+    await screen.findByRole("button", { name: "Resend", exact: true });
+    const dialog = await dialogFrom("Resend", "Resend invoice");
+    expect(await dialog.findByText("(941) 555-0123")).toBeInTheDocument();
+    expect(dialog.getByText("Goes to the payer once the email is accepted")).toBeInTheDocument();
+    const someoneElse = dialog.getByRole("checkbox", { name: "Send invoice email to someone else" });
+    fireEvent.click(someoneElse);
+    expect(dialog.queryByText("(941) 555-0123")).not.toBeInTheDocument();
+    fireEvent.click(someoneElse);
+    overrides.set(`POST /api/admin/invoices/${invoice.id}/send`, () => response({ ok: true, sms: { ok: false }, email: { ok: true, payerText: { ok: false, error: "Recipient is suppressed" } } }));
+    fireEvent.click(dialog.getByRole("button", { name: /Send|Resend/, exact: false }));
+    expect(await screen.findByText("Invoice sent (email). Payer text failed: Recipient is suppressed.")).toBeInTheDocument();
+  });
+
+  it("opens an attachment in a tab made during the tap, and closes it again when the link fails", async () => {
+    const tab = { opener: "page", close: vi.fn(), location: { assign: vi.fn() } };
+    vi.stubGlobal("open", vi.fn(() => tab));
+    overrides.set(`GET /api/admin/invoices/${invoice.id}/attachments`, () => response({ attachments: [{ id: "file-1", file_name: "before.jpg", file_size_bytes: 2048 }] }));
+    const release = pending(`GET /api/admin/invoices/${invoice.id}/attachments/file-1/url`);
+    await openPage(); await expand();
+    fireEvent.click(await screen.findByRole("button", { name: "Open before.jpg" }));
+    expect(window.open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    await act(async () => release(response({ url: "https://files.example.invalid/before.jpg" })));
+    expect(tab.location.assign).toHaveBeenCalledWith("https://files.example.invalid/before.jpg");
+    overrides.set(`GET /api/admin/invoices/${invoice.id}/attachments/file-1/url`, () => response({ error: "File missing" }, 404));
+    fireEvent.click(screen.getByRole("button", { name: "Open before.jpg" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Attachment open failed: File missing");
+    expect(tab.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not claim a pay link was copied when the phone refused", async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce();
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    await openPage(); await expand();
+    fireEvent.click(screen.getByRole("button", { name: "Copy link", exact: true }));
+    expect(await screen.findByText("Could not copy the pay link")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Copy link", exact: true }));
+    expect(await screen.findByText("Pay link copied")).toBeInTheDocument();
+  });
+});
+
+describe("Invoice form keeps one customer's work together and tells the truth", () => {
+  const CREATE = "POST /api/admin/invoices";
+  async function startInvoice(sendTiming = "draft") {
+    await openPage();
+    fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await pickCustomer("Avery");
+    fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
+    fireEvent.change(screen.getByLabelText("Price ($)"), { target: { value: "120" } });
+    fireEvent.change(screen.getByLabelText("Send", { exact: true }), { target: { value: sendTiming } });
+  }
+  async function pickCustomer(name) {
+    fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: name } });
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`${name} Example`) }));
+  }
+  const changeCustomer = () => fireEvent.click(screen.getByRole("button", { name: "Clear selected customer" }));
+
+  it("starts empty for another customer, so nothing from the first reaches the second", async () => {
+    const other = { ...customer, id: "customer-other", first_name: "Riley" };
+    overrides.set("GET /api/admin/invoices/customers/search", (url) => response({ customers: [url.search.includes("Riley") ? other : customer] }));
+    overrides.set("GET /api/admin/invoices/service-records/customer-other", () => response({ records: [] }));
+    overrides.set("GET /api/admin/invoices/customers/customer-other/properties", () => response({ properties: [] }));
+    await startInvoice();
+    fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Gate by the first customer's lanai" } });
+    changeCustomer();
+    await answer("Cancel", { says: "Change the customer? This clears the services, notes and files on this invoice." });
+    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Gate by the first customer's lanai");
+    changeCustomer();
+    await answer("Change customer");
+    await waitFor(() => expect(screen.getByLabelText("Find customer")).toHaveValue(""));
+    await pickCustomer("Riley");
+    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("");
+    expect(screen.getByLabelText("Service", { exact: true })).toHaveValue("");
+  });
+
+  it("changes a customer picked by mistake without asking while the form is still empty", async () => {
+    await openPage();
+    fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await pickCustomer("Avery");
+    changeCustomer();
+    expect(await screen.findByLabelText("Find customer")).toHaveValue("");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("says an invoice whose files failed is a draft that was not sent, and does not send it", async () => {
+    await startInvoice("now");
+    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(["%PDF"], "report.pdf", { type: "application/pdf" })] } });
+    overrides.set(CREATE, () => response({ id: "invoice-new", invoice_number: "WPC-QA-009" }, 201));
+    const upload = vi.fn(() => response({ error: "storage is down" }, 503));
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input, options) => (String(input).endsWith("/invoice-new/attachments") ? Promise.resolve(upload()) : inner(input, options))));
+    fireEvent.click(screen.getByRole("button", { name: "Send invoice", exact: true }));
+    expect(await screen.findByText(/Invoice WPC-QA-009 is saved as a draft and was not sent: its files did not upload \(storage is down\)/)).toBeInTheDocument();
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(requests.some((request) => request.key.endsWith("/send"))).toBe(false);
+  });
+
+  it("warns that the invoice may exist when the reply to a create is lost", async () => {
+    await startInvoice();
+    overrides.set(CREATE, () => Promise.reject(new TypeError("Failed to fetch")));
+    fireEvent.click(screen.getByRole("button", { name: "Create draft", exact: true }));
+    expect(await screen.findAllByText(/this invoice may already exist\. Check the list before you create it again/)).not.toHaveLength(0);
+    expect(requests.filter((request) => request.key === CREATE)).toHaveLength(1);
+  });
+
+  it("does not guess a commercial customer's tax before the server works it out", async () => {
+    overrides.set("GET /api/admin/invoices/customers/search", () => response({ customers: [{ ...customer, property_type: "commercial" }] }));
+    await startInvoice();
+    expect(screen.getByText("Worked out when saved")).toBeInTheDocument();
+    expect(screen.getByText("Total before tax")).toBeInTheDocument();
+    expect(screen.queryByText("$128.40")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Tax \(7%\)/)).not.toBeInTheDocument();
+  });
+
+  it("takes a deposit already paid off the total while editing", async () => {
+    rows = [{ ...invoice, status: "draft", total: 70, line_items: [
+      { client_id: "line-1", description: "Quarterly pest control", quantity: 1, unit_price: 120, amount: 120 },
+      { client_id: "line-2", description: "Deposit paid", quantity: 1, unit_price: -50, amount: -50, category: "deposit_credit" },
+    ] }];
+    await openPage(); await expand();
+    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    const total = await screen.findByText("Total", { exact: true });
+    expect(total.parentElement).toHaveTextContent("$70.00");
+  });
+
+  it("rounds the tax to cents before the deposit comes off, like the saved invoice", async () => {
+    rows = [{ ...invoice, status: "draft", total: 37.21, property_type: "commercial", tax_rate: 0.07, line_items: [
+      { client_id: "line-1", description: "Commercial pest control", quantity: 1, unit_price: 81.5, amount: 81.5 },
+      { client_id: "line-2", description: "Deposit paid", quantity: 1, unit_price: -50, amount: -50, category: "deposit_credit" },
+    ] }];
+    await openPage(); await expand();
+    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    const total = await screen.findByText("Total", { exact: true });
+    expect(total.parentElement).toHaveTextContent("$37.21");
+  });
+
+  it("adds the lines up in cents before the tax, like the saved invoice", async () => {
+    rows = [{ ...invoice, status: "draft", total: 132.66, property_type: "commercial", tax_rate: 0.075, line_items: [
+      { client_id: "line-1", description: "Commercial pest control", quantity: 1, unit_price: 25.02, amount: 25.02 },
+      { client_id: "line-2", description: "Commercial lawn care", quantity: 1, unit_price: 98.38, amount: 98.38 },
+    ] }];
+    await openPage(); await expand();
+    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    const total = await screen.findByText("Total", { exact: true });
+    expect(total.parentElement).toHaveTextContent("$132.66");
+  });
+
+  it("shows that saved properties did not load, and loads them on retry", async () => {
+    const key = `GET /api/admin/invoices/customers/${customer.id}/properties`;
+    overrides.set(key, () => response({ error: "Properties unavailable" }, 503));
+    await startInvoice();
+    expect(await screen.findByText(/Saved properties could not be loaded: Properties unavailable/)).toBeInTheDocument();
+    overrides.set(key, () => response({ properties: [
+      { id: "home", is_primary: true, label: "Home", address_line1: "1 Example Way" },
+      { id: "rental", label: "Rental", address_line1: "2 Example Way" },
+    ] }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again", exact: true }));
+    await waitFor(() => expect(screen.queryByText(/Saved properties could not be loaded/)).not.toBeInTheDocument());
+    overrides.set(CREATE, () => response({ id: "invoice-new", invoice_number: "WPC-QA-009" }, 201));
+    fireEvent.click(screen.getByRole("button", { name: "Create draft", exact: true }));
+    await waitFor(() => expect(requests.find((request) => request.key === CREATE)?.body.lineItems[0].property_id).toBe("home"));
+  });
+});
+
 describe("Undo payment (GATE_UNDO_MANUAL_PAYMENT)", () => {
   const paidToday = (over = {}) => ({ ...invoice, status: "paid", payment_method: "check", payment_recorded_at: new Date().toISOString(), ...over });
   const undoKey = `/api/admin/invoices/${invoice.id}/undo-payment`;
@@ -1052,15 +1343,16 @@ describe("Undo payment (GATE_UNDO_MANUAL_PAYMENT)", () => {
   async function expandPaid() {
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Avery Example.*WPC-QA-001/ })).toHaveAttribute("aria-expanded", "true"));
-    await screen.findByRole("button", { name: "Send receipt", exact: true });
+    await screen.findByRole("button", { name: /^(Send|Resend) receipt$/ });
   }
 
-  it("shows the button only while the gate is on, and only for a recent off-card payment", async () => {
+  it("shows the button only while the gate is on, for an off-card payment recorded today with no receipt out", async () => {
     rows = [paidToday()]; listWith(false);
     await openPage(); await expandPaid();
     expect(screen.queryByRole("button", { name: "Undo payment", exact: true })).not.toBeInTheDocument();
     cleanup(); listWith(true);
-    for (const over of [{ payment_method: "card" }, { payment_recorded_at: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString() }]) {
+    const yesterday = new Date(Date.now() - 26 * 3600 * 1000).toISOString();
+    for (const over of [{ payment_method: "card" }, { payment_recorded_at: yesterday }, { receipt_sent_at: new Date().toISOString() }]) {
       rows = [paidToday(over)];
       await openPage(); await expandPaid();
       expect(screen.queryByRole("button", { name: "Undo payment", exact: true })).not.toBeInTheDocument();
@@ -1165,7 +1457,8 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
     expect(screen.getByText("Paid so far $45.50 · $74.50 owed")).toBeInTheDocument();
     await expand();
     const dialog = await dialogFrom("Add payment", "Add payment");
-    expect(dialog.getByText(/Paid so far \$45\.50 · \$74\.50 still owed/)).toBeInTheDocument();
+    expect(dialog.getByText(/\$74\.50 owed/)).toBeInTheDocument();
+    expect(dialog.getByText("Paid so far $45.50 of $120.00")).toBeInTheDocument();
     expect(dialog.getByLabelText("Amount received")).toHaveValue("74.50");
   });
 

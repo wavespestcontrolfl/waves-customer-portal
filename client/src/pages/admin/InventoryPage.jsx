@@ -15,17 +15,31 @@ import {
   ClipboardList,
   FileText,
   Package,
-  Percent,
-  Plus,
   ShoppingCart,
   ShieldCheck,
   Store,
 } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
+import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import StickerMuleAutoOrderCard from "../../components/admin/StickerMuleAutoOrderCard";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
+import "./inventoryCompact.css";
+import {
+  ConfirmDeleteDialog,
+  CountTab,
+  DetailSection,
+  InventorySectionHeader,
+  LoadRetry,
+  ProductsSearchToolbar,
+  ProductForm,
+  ProductNameButton,
+  ProductStock,
+  UnitSelect,
+  adminFetch,
+  unitText,
+} from "./inventoryCompactHelpers";
+import ProductStockPanel from "./ProductStockPanel";
 import {
   ActionFeedback,
   Badge,
@@ -35,6 +49,7 @@ import {
   Input,
   Select,
   Table,
+  TablePagination,
   TBody,
   TD,
   TH,
@@ -44,32 +59,10 @@ import {
   UiSurface,
   Field,
   cn,
+  useConfirmDialog,
 } from "../../components/ui";
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
-function adminFetch(path, options = {}) {
-  return fetch(`${API_BASE}${path}`, {
-    headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-      "Content-Type": "application/json",
-    },
-    ...options,
-  }).then((r) => {
-    if (!r.ok) {
-      // The body is kept for callers that branch on the server's code (the Restock tab's
-      // "already counted" warning); the message stays the bare status the toasts show.
-      return r.json().catch(() => null).then((body) => {
-        throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status, code: body?.code, details: body });
-      });
-    }
-    return r.json();
-  });
-}
-// One key per Manual Adjustment draft: the server applies a draft once, so a
-// repeat send (a double tap, a retry after a lost reply) never adds stock twice.
-function newAdjustmentKey() {
-  return globalThis.crypto?.randomUUID?.()
-    ?? `adj-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-}
+import useIsMobile from "../../hooks/useIsMobile";
+import { formatETDate, formatETDateOnly } from "../../lib/timezone";
 function safeExternalHref(value) {
   try {
     const url = new URL(String(value || ""));
@@ -77,18 +70,6 @@ function safeExternalHref(value) {
   } catch {
     return null;
   }
-}
-// A tab whose read failed: the error and Retry, never "Loading..." forever.
-// Each caller's Retry clears its error and sets loading before reloading.
-function LoadRetry({ what, error, onRetry }) {
-  return (
-    <ActionFeedback error>
-      Failed to load {what}: {error}{" "}
-      <Button type="button" onClick={onRetry} variant="primary" className="ml-[8px]">
-        Retry
-      </Button>
-    </ActionFeedback>
-  );
 }
 function formatMoney(value, decimals = 2) {
   const numeric = Number(value);
@@ -139,7 +120,7 @@ const TAB_GROUPS = [
     key: "vendors",
     label: "Sourcing",
     Icon: Store,
-    tabs: ["price-sync", "approvals", "vendors", "scrape"],
+    tabs: ["price-sync", "approvals", "vendors"],
   },
   {
     key: "planning",
@@ -155,9 +136,9 @@ const TAB_GROUPS = [
   },
   {
     key: "protocols",
-    label: "Protocols",
+    label: "Product usage",
     Icon: FileText,
-    tabs: ["protocols", "margins"],
+    tabs: ["protocols"],
   },
 ];
 const LEAF_META = {
@@ -177,20 +158,18 @@ const LEAF_META = {
     label: "Vendors",
     Icon: Store,
   },
-  scrape: {
-    label: "Scraping",
-    Icon: ShieldCheck,
-  },
   forecast: {
     label: "Forecast",
     Icon: ShoppingCart,
   },
   limits: {
     label: "Limits",
+    heading: "Reorder Limits",
     Icon: ShoppingCart,
   },
   "unit-review": {
     label: "Units",
+    heading: "Unit Review",
     Icon: ClipboardList,
   },
   restock: {
@@ -199,36 +178,35 @@ const LEAF_META = {
   },
   registry: {
     label: "Registry",
+    heading: "Product Registry",
     Icon: ClipboardList,
   },
   lawnFacts: {
     label: "Facts",
+    heading: "Lawn Facts",
     Icon: ShieldCheck,
   },
   lawnContent: {
     label: "Lawn",
+    heading: "Lawn Content",
     Icon: FileText,
   },
   protocols: {
-    label: "Protocols",
+    label: "Product usage",
     Icon: FileText,
-  },
-  margins: {
-    label: "Margins",
-    Icon: Percent,
   },
 };
 const ALL_LEAF_TABS = TAB_GROUPS.flatMap((g) => g.tabs);
+// A retired tab: a saved link opens the tab that holds the same facts.
+const RETIRED_TABS = { margins: "protocols", scrape: "vendors" };
 
-// Vendor credentials, pricing sync/approvals, scrape health, and service
-// margins are owner-only (2026-08-25 role lockdown) — techs keep products,
+// Vendor credentials and pricing sync/approvals are owner-only
+// (2026-08-25 role lockdown) — techs keep products,
 // planning, content, and protocols. Server-gated in admin-inventory.js.
 const OWNER_ONLY_INVENTORY_TABS = new Set([
   "price-sync",
   "approvals",
   "vendors",
-  "scrape",
-  "margins",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -247,13 +225,41 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
 // ?tab= links still render the exact editor/panel unchanged.
 const HIDDEN_INVENTORY_TABS = new Set([
   "limits",
-  "margins",
   "lawnFacts",
   "lawnContent",
-  "scrape",
   "unit-review",
   "registry",
 ]);
+
+// A saved, hidden view has a heading but no selected navigation group.
+function inventoryBookmarkGroup(tab) {
+  return {
+    key: null,
+    tabs: [],
+    bookmarkHeading: (
+      <h2 className="m-0 mb-4 text-18 font-medium text-ink-primary">
+        {LEAF_META[tab].heading}
+      </h2>
+    ),
+  };
+}
+
+// Sections that take only the toast and the header-count refresh.
+const PLAIN_TABS = {
+  lawnFacts: LawnFactsTab,
+  lawnContent: LawnContentModulesTab,
+  "price-sync": PriceSyncTab,
+  registry: RegistryTab,
+  vendors: VendorsTab,
+  approvals: ApprovalsTab,
+  limits: ReorderLimitsTab,
+  "unit-review": UnitReviewTab,
+};
+// The tab this role may open; anything else opens Products.
+const allowedTab = (requested, isAdminRole) => {
+  const tab = RETIRED_TABS[requested] || requested;
+  return ALL_LEAF_TABS.includes(tab) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(tab)) ? tab : "products";
+};
 export default function InventoryPage() {
   const { lastMutation } = useIntelligenceBarActions();
   const inventoryRefresh =
@@ -271,20 +277,11 @@ export default function InventoryPage() {
       (t) => !HIDDEN_INVENTORY_TABS.has(t) && (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(t)),
     ),
   })).filter((g) => g.tabs.length > 0);
-  const requestedTab = searchParams.get("tab");
-  const tab =
-    ALL_LEAF_TABS.includes(requestedTab) &&
-    (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(requestedTab))
-      ? requestedTab
-      : "products";
+  const tab = allowedTab(searchParams.get("tab"), isAdminRole);
 
   const setTab = useCallback(
     (nextTab) => {
-      const normalizedTab =
-        ALL_LEAF_TABS.includes(nextTab) &&
-        (isAdminRole || !OWNER_ONLY_INVENTORY_TABS.has(nextTab))
-          ? nextTab
-          : "products";
+      const normalizedTab = allowedTab(nextTab, isAdminRole);
       if (normalizedTab === tab) return;
       const next = new URLSearchParams(searchParams);
       next.set("tab", normalizedTab);
@@ -334,19 +331,8 @@ export default function InventoryPage() {
     setTimeout(() => setToast(""), 3500);
   }, []);
 
-  const activeGroup =
-    visibleGroups.find((g) => g.tabs.includes(tab)) || visibleGroups[0];
-  const groupSections = visibleGroups.map((g) => {
-    let pending = 0;
-    if (g.tabs.includes("approvals")) pending += stats?.approvals?.pending || 0;
-    if (g.tabs.includes("restock"))
-      pending += stats?.restockRequests?.open || 0;
-    return {
-      key: g.key,
-      label: pending > 0 ? `${g.label} (${pending})` : g.label,
-      Icon: g.Icon,
-    };
-  });
+  const PlainTab = PLAIN_TABS[tab];
+  const visibleTabs = visibleGroups.flatMap((g) => g.tabs);
   const leafLabel = (key) => {
     if (key === "approvals" && stats?.approvals?.pending > 0)
       return `Approvals (${stats.approvals.pending})`;
@@ -357,171 +343,40 @@ export default function InventoryPage() {
   return (
     <UiSurface
       density="comfortable"
-      className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"
-    >
-      {" "}
-      <AdminCommandHeader
-        variant="workspace"
-        title="Inventory"
-        icon={Package}
-        sections={groupSections}
-        activeKey={activeGroup.key}
-        onSectionChange={(key) => {
-          const g = visibleGroups.find((x) => x.key === key);
-          if (g) setTab(g.tabs[0]);
-        }}
-        ariaLabel="Inventory section"
-        navGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-5"
-        action={
-          // Product authoring is owner-only (POST/PUT/DELETE 403 for techs).
-          tab === "products" && isAdminRole
-            ? {
-                label: "Add Product",
-                icon: Plus,
-                onClick: () => setShowAddForm((s) => !s),
-              }
-            : null
-        }
+      className="inv-compact mx-auto max-w-[1300px] text-ui-body text-ink-primary"
+    ><MobileActionScope>
+      <InventorySectionHeader
+        visibleTabs={visibleTabs}
+        tab={tab}
+        leafLabel={leafLabel}
+        onSelectTab={setTab}
+        isAdminRole={isAdminRole}
+        onAddProduct={() => setShowAddForm((s) => !s)}
       />
-      {activeGroup.tabs.length > 1 && (
-        <div className="flex flex-wrap justify-center gap-[8px] mb-[16px]">
-          {activeGroup.tabs.map((key) => {
-            const active = tab === key;
-            const LeafIcon = LEAF_META[key].Icon;
-            return (
-              <Button
-                key={key}
-                type="button"
-                onClick={() => setTab(key)}
-                variant={active ? "primary" : "secondary"}
-              >
-                <LeafIcon size={14} strokeWidth={1.9} />
-                {leafLabel(key)}
-              </Button>
-            );
-          })}
-        </div>
-      )}
+      {!visibleTabs.includes(tab) && inventoryBookmarkGroup(tab).bookmarkHeading}
       {statsError && (
         <div className="mb-[20px]">
           <LoadRetry what="inventory stats" error={statsError} onRetry={() => { setStatsError(null); loadStats(); }} />
         </div>
       )}
-      {stats && (
-        <div className="flex gap-[10px] mb-[20px] flex-wrap">
-          {[
-            {
-              label: "Products",
-              value: stats.products?.total,
-              filter: "all",
-            },
-            {
-              label: "Priced",
-              value: stats.products?.priced,
-              filter: "priced",
-              // The priced flag is owner-only; the server sends a technician null.
-              adminOnly: true,
-            },
-            {
-              label: "Needs Price",
-              value: stats.products?.needsPrice,
-              // Main: unconditional amber (routine, not a failure state).
-              tone: "warn",
-              filter: "needs_price",
-              adminOnly: true,
-            },
-            {
-              label: "Low Stock",
-              value: stats.products?.lowStock,
-              tone: stats.products?.lowStock > 0 ? "alert" : undefined,
-              filter: "low_stock",
-            },
-            {
-              label: "Vendors",
-              value: stats.vendors?.total,
-              action: () => setTab("vendors"),
-              adminOnly: true,
-            },
-            {
-              label: "Pending Approvals",
-              value: stats.approvals?.pending,
-              // Main: amber — routine queued work, not a failure.
-              tone: stats.approvals?.pending > 0 ? "warn" : undefined,
-              action: () => setTab("approvals"),
-              adminOnly: true,
-            },
-            {
-              label: "Restock",
-              value: stats.restockRequests?.open,
-              tone: stats.restockRequests?.open > 0 ? "warn" : undefined,
-              action: () => setTab("restock"),
-            },
-            {
-              label: "Scrape Jobs",
-              value: stats.scrapeJobs?.completed,
-              action: () => setTab("scrape"),
-              adminOnly: true,
-            },
-            // Shortcut cards into owner-only tabs are hidden for techs —
-            // clicking them would land on a tab the role can't open.
-          ]
-            .filter((s) => isAdminRole || !s.adminOnly)
-            .map((s) => (
-              <Button
-                type="button"
-                key={s.label}
-                onClick={() => {
-                  if (s.action) s.action();
-                  else if (s.filter) {
-                    setTab("products");
-                    setProductFilter(s.filter);
-                  }
-                }}
-                variant="secondary"
-                className={cn(
-                  "flex-[1_1_120px] min-w-[120px] min-h-20 flex-col pt-3 pb-2.5 text-center",
-                  s.tone === "alert" && "border-alert-fg",
-                  s.tone === "warn" && "border-warn-fg",
-                )}
-              >
-                {" "}
-                <div
-                  className={cn(
-                    "text-22 font-medium u-nums",
-                    s.tone === "alert" ? "text-alert-fg" : s.tone === "warn" ? "text-warn-fg" : "text-zinc-900",
-                  )}
-                >
-                  {/* null = the server could not read this count */}
-                  {s.value ?? "—"}
-                </div>{" "}
-                <div className="text-ui-body leading-tight text-ink-secondary mt-[2px] min-h-[2.25rem] flex items-start justify-center">
-                  {s.label}
-                </div>{" "}
-              </Button>
-            ))}
-        </div>
-      )}
       {tab === "products" && (
         <ProductsTab
+          key={`${searchParams.get("search")}|${searchParams.get("productId")}`}
           refreshId={inventoryRefresh}
+          onUpdate={loadStats}
           initialSearch={searchParams.get("search") || ""}
           initialProductId={searchParams.get("productId")}
           showToast={showToast}
           filter={productFilter}
           onFilterChange={setProductFilter}
+          onSelectTab={setTab}
           showAddForm={showAddForm}
           setShowAddForm={setShowAddForm}
+          stats={stats}
           canAuthor={isAdminRole}
         />
       )}
-      {tab === "lawnFacts" && <LawnFactsTab showToast={showToast} />}
-      {tab === "lawnContent" && <LawnContentModulesTab showToast={showToast} />}
-      {tab === "price-sync" && <PriceSyncTab showToast={showToast} />}
-      {tab === "registry" && <RegistryTab showToast={showToast} />}
-      {tab === "vendors" && <VendorsTab showToast={showToast} />}
-      {tab === "approvals" && (
-        <ApprovalsTab showToast={showToast} onUpdate={loadStats} />
-      )}
+      {PlainTab && <PlainTab showToast={showToast} onUpdate={loadStats} />}
       {tab === "protocols" && (
         <ProtocolsTab
           showToast={showToast}
@@ -541,8 +396,6 @@ export default function InventoryPage() {
           canAuthor={isAdminRole}
         />
       )}
-      {tab === "limits" && <ReorderLimitsTab showToast={showToast} onUpdate={loadStats} />}
-      {tab === "unit-review" && <UnitReviewTab showToast={showToast} />}
       {tab === "restock" && (
         <RestockRequestsTab
           showToast={showToast}
@@ -552,15 +405,12 @@ export default function InventoryPage() {
           requestId={searchParams.get("requestId")}
         />
       )}
-      {tab === "margins" && <MarginsTab showToast={showToast} />}
-      {tab === "scrape" && <ScrapeTab showToast={showToast} />}
       {toast && (
         <ActionFeedback className="fixed bottom-[calc(20px+env(safe-area-inset-bottom,0px))] right-[calc(20px+env(safe-area-inset-right,0px))] z-[300] max-w-[calc(100vw-40px)] pointer-events-none rounded-md border-hairline border-zinc-200 bg-white px-3.5 py-3 shadow-lg">
-          {" "}
           {toast}
         </ActionFeedback>
       )}
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }
 function LawnFactsTab({ showToast }) {
@@ -570,16 +420,18 @@ function LawnFactsTab({ showToast }) {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [statusFilter, setStatusFilter] = useState("all");
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(() => {
     setLoading(true);
     adminFetch("/admin/inventory/lawn-outline-facts")
       .then((data) => {
         setFacts(data.facts || []);
         setSummary(data.summary || null);
+        setLoadError(null);
       })
-      .catch((err) => showToast(`Load failed: ${err.message}`))
+      .catch((err) => setLoadError(err.message))
       .finally(() => setLoading(false));
-  }, [showToast]);
+  }, []);
   useEffect(() => {
     load();
   }, [load]);
@@ -665,6 +517,7 @@ function LawnFactsTab({ showToast }) {
   };
   if (loading)
     return <ActionFeedback>Loading lawn product facts...</ActionFeedback>;
+  if (loadError) return <LoadRetry what="lawn product facts" error={loadError} onRetry={load} />;
   const visibleFacts =
     statusFilter === "all"
       ? facts
@@ -676,14 +529,14 @@ function LawnFactsTab({ showToast }) {
     <div>
       <Card className="p-5 mb-3 grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-[12px]">
         {[
-          ["Protocol Products", summary?.total || 0],
-          ["Approved", summary?.approved || 0],
-          ["Ready", summary?.ready_to_approve || 0],
-          ["Needs Facts", summary?.needs_facts || 0],
-          ["Missing", summary?.missing_product || 0],
-        ].map(([label, value]) => (
+          ["Protocol Products", "total"],
+          ["Approved", "approved"],
+          ["Ready", "ready_to_approve"],
+          ["Needs Facts", "needs_facts"],
+          ["Missing", "missing_product"],
+        ].map(([label, key]) => (
           <div key={label}>
-            <div className="text-22 font-medium text-zinc-900 u-nums">{value}</div>
+            <div className="text-22 font-medium text-zinc-900 u-nums">{summary?.[key] || 0}</div>
             <div className="text-ui-body text-ink-secondary">{label}</div>
           </div>
         ))}
@@ -691,14 +544,10 @@ function LawnFactsTab({ showToast }) {
 
       {missingFieldEntries.length > 0 && (
         <Card className="p-5 mb-3">
-          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">
-            Most Common Readiness Gaps
-          </div>
+          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">Most Common Readiness Gaps</div>
           <div className="flex gap-[8px] flex-wrap">
             {missingFieldEntries.map(([field, count]) => (
-              <Badge key={field} tone="warn">
-                {field} · {count}
-              </Badge>
+              <Badge key={field} tone="warn">{field} · {count}</Badge>
             ))}
           </div>
         </Card>
@@ -928,13 +777,17 @@ function LawnContentModulesTab({ showToast }) {
   const [selectedKey, setSelectedKey] = useState("all");
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(() => {
     setLoading(true);
     adminFetch("/admin/service-outlines/content-modules")
-      .then((data) => setModules(data.modules || []))
-      .catch((err) => showToast(`Load failed: ${err.message}`))
+      .then((data) => {
+        setModules(data.modules || []);
+        setLoadError(null);
+      })
+      .catch((err) => setLoadError(err.message))
       .finally(() => setLoading(false));
-  }, [showToast]);
+  }, []);
   useEffect(() => {
     load();
   }, [load]);
@@ -980,19 +833,12 @@ function LawnContentModulesTab({ showToast }) {
   };
   if (loading)
     return <ActionFeedback>Loading lawn content modules...</ActionFeedback>;
+  if (loadError) return <LoadRetry what="lawn content" error={loadError} onRetry={load} />;
   return (
     <div>
       <Card className="p-5 mb-3">
         <div className="flex justify-between gap-[12px] flex-wrap items-center">
-          <div>
-            <div className="text-18 font-medium text-zinc-900">
-              Lawn Outline Content Library
-            </div>
-            <div className="text-ui-body text-ink-secondary mt-[4px]">
-              These approved modules power the public page, estimate packet, and
-              service-report language.
-            </div>
-          </div>
+          <div className="text-18 font-medium text-zinc-900">Lawn Outline Content Library</div>
           <Select
             value={selectedKey}
             onChange={(e) => setSelectedKey(e.target.value)}
@@ -1182,14 +1028,8 @@ function PriceSyncTab({ showToast }) {
   const [csvName, setCsvName] = useState("");
   const [mappingImportCsv, setMappingImportCsv] = useState("");
   const [importResult, setImportResult] = useState(null);
-  const [loginDiscoveryLimit, setLoginDiscoveryLimit] = useState(50);
-  const [loginDiscoveryQueueing, setLoginDiscoveryQueueing] = useState(false);
-  const [loginDiscoveryResult, setLoginDiscoveryResult] = useState(null);
   const [autoMapIds, setAutoMapIds] = useState(() => new Set());
-  const showToastRef = useRef(showToast);
-  useEffect(() => {
-    showToastRef.current = showToast;
-  }, [showToast]);
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -1201,8 +1041,9 @@ function PriceSyncTab({ showToast }) {
       setVendors(vendorData.vendors || []);
       setNeedsMapping(mappingData.products || []);
       setReviewQueue(reviewData.approvals || []);
+      setLoadError(null);
     } catch (e) {
-      showToastRef.current?.(`Price Sync failed: ${e.message}`);
+      setLoadError(e.message);
     } finally {
       setLoading(false);
     }
@@ -1212,10 +1053,7 @@ function PriceSyncTab({ showToast }) {
   }, [load]);
   const loadCsv = async (type) => {
     try {
-      const path =
-        type === "manual_seed"
-          ? "/admin/inventory/price-sync/manual-seed-template"
-          : `/admin/inventory/price-sync/mappings/export?mode=${type}`;
+      const path = `/admin/inventory/price-sync/mappings/export?mode=${type}`;
       const data = await adminFetch(path);
       setCsvPreview(data.csv || "");
       setCsvName(data.filename || "price-sync.csv");
@@ -1226,8 +1064,12 @@ function PriceSyncTab({ showToast }) {
   };
   const copyCsv = async () => {
     if (!csvPreview) return;
-    await navigator.clipboard.writeText(csvPreview);
-    showToast?.(`${csvName} copied`);
+    try {
+      await navigator.clipboard.writeText(csvPreview);
+      showToast?.(`${csvName} copied`);
+    } catch {
+      showToast?.("Copy failed. Select the text and copy it by hand.");
+    }
   };
   const importMappings = async () => {
     if (!mappingImportCsv.trim()) {
@@ -1271,28 +1113,10 @@ function PriceSyncTab({ showToast }) {
       });
     }
   };
-  const queueLoginDiscovery = async () => {
-    setLoginDiscoveryQueueing(true);
-    try {
-      const result = await adminFetch("/admin/inventory/price-sync/hermes-login-discovery", {
-        method: "POST",
-        body: JSON.stringify({
-          limit: loginDiscoveryLimit,
-          includePublic: false,
-        }),
-      });
-      setLoginDiscoveryResult(result);
-      showToast?.(result.message || "Hermes login discovery queued");
-      await load();
-    } catch (e) {
-      showToast?.(`Login discovery failed: ${e.message}`);
-    } finally {
-      setLoginDiscoveryQueueing(false);
-    }
-  };
   if (loading) {
     return <ActionFeedback>Loading price sync...</ActionFeedback>;
   }
+  if (loadError) return <LoadRetry what="prices" error={loadError} onRetry={load} />;
   const totalConnections = vendors.reduce(
     (sum, vendor) => sum + (vendor.connections?.length || 0),
     0,
@@ -1304,9 +1128,6 @@ function PriceSyncTab({ showToast }) {
   const currentPrices = vendors.reduce(
     (sum, vendor) => sum + (vendor.currentPrices || 0),
     0,
-  );
-  const loginDiscoveryVendors = vendors.filter(
-    (vendor) => vendor.loginDiscoveryNeeded || vendor.loginDiscoveryStatus,
   );
   return (
     <div>
@@ -1333,10 +1154,6 @@ function PriceSyncTab({ showToast }) {
             value: currentPrices,
           },
           {
-            label: "Needs Login",
-            value: loginDiscoveryVendors.length,
-          },
-          {
             label: "Pending Review",
             value: reviewQueue.length,
           },
@@ -1353,7 +1170,7 @@ function PriceSyncTab({ showToast }) {
         ))}
       </div>
 
-      <div className="flex gap-[6px] mb-[12px] flex-wrap">
+      <div className="flex gap-[6px] mb-[12px] md:flex-wrap u-mobile-slider">
         {[
           {
             key: "vendors",
@@ -1362,10 +1179,6 @@ function PriceSyncTab({ showToast }) {
           {
             key: "mapping",
             label: "Mapping",
-          },
-          {
-            key: "login",
-            label: "Logins",
           },
           {
             key: "csv",
@@ -1497,126 +1310,6 @@ function PriceSyncTab({ showToast }) {
         </div>
       )}
 
-      {view === "login" && (
-        <Card className="p-5 mb-3">
-          <div className="flex justify-between gap-[12px] flex-wrap items-end mb-[14px]">
-            <div>
-              <h3 className="m-0 mb-1 text-zinc-900 text-18">
-                Hermes vendor login discovery
-              </h3>
-              <div className="text-ink-secondary text-ui-body">
-                Queue active vendors missing login setup so Hermes can find
-                portal, registration, and rep-contact paths.
-              </div>
-            </div>
-            <div className="flex gap-[8px] flex-wrap items-end">
-              <Field label="Vendor cap">
-                <Input
-                  type="number"
-                  min="1"
-                  max="200"
-                  value={loginDiscoveryLimit}
-                  onChange={(e) => setLoginDiscoveryLimit(e.target.value)}
-                  className="w-[110px]"
-                />
-              </Field>
-              <Button
-                type="button"
-                onClick={queueLoginDiscovery}
-                disabled={loginDiscoveryQueueing}
-                variant="secondary"
-              >
-                {loginDiscoveryQueueing ? "Queueing..." : "Queue Hermes"}
-              </Button>
-            </div>
-          </div>
-
-          {loginDiscoveryResult && (
-            <ActionFeedback className="mb-[12px]">
-              Queued {loginDiscoveryResult.queued || 0}; skipped open jobs{" "}
-              {loginDiscoveryResult.duplicates || 0}; candidates{" "}
-              {loginDiscoveryResult.candidateCount || 0}.
-            </ActionFeedback>
-          )}
-
-          <div className="overflow-x-auto">
-            <Table className="w-full">
-              <THead>
-                <TR>
-                  {[
-                    "Vendor",
-                    "Website",
-                    "Login URL",
-                    "Credentials",
-                    "Status",
-                    "Hermes",
-                  ].map((h) => (
-                    <TH key={h}>{h}</TH>
-                  ))}
-                </TR>
-              </THead>
-              <TBody>
-                {loginDiscoveryVendors.map((vendor) => {
-                  const websiteHref = safeExternalHref(vendor.website);
-                  const loginHref = safeExternalHref(vendor.loginUrl);
-                  return (
-                    <TR key={vendor.id}>
-                      <TD className="font-medium text-zinc-900">
-                        {vendor.name}
-                      </TD>
-                      <TD>
-                        {websiteHref ? (
-                          <a
-                            href={websiteHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-zinc-900 underline underline-offset-2"
-                          >
-                            {vendor.website}
-                          </a>
-                        ) : (
-                          vendor.website || "—"
-                        )}
-                      </TD>
-                      <TD>
-                        {loginHref ? (
-                          <a
-                            href={loginHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-zinc-900 underline underline-offset-2"
-                          >
-                            {vendor.loginUrl}
-                          </a>
-                        ) : (
-                          vendor.loginUrl || "—"
-                        )}
-                      </TD>
-                      <TD>
-                        {vendor.hasCredentials
-                          ? "Saved login metadata"
-                          : "Missing"}
-                      </TD>
-                      <TD>
-                        <Badge tone={vendor.loginDiscoveryNeeded ? "warn" : "neutral"}>
-                          {vendor.credentialStatus || "needs_login"}
-                        </Badge>
-                      </TD>
-                      <TD>{vendor.loginDiscoveryStatus || "not queued"}</TD>
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-            {loginDiscoveryVendors.length === 0 && (
-              <div className="text-ink-secondary text-center p-[18px]">
-                No vendors currently need login discovery.
-              </div>
-            )}
-          </div>
-        </Card>
-      )}
-
       {view === "csv" && (
         <Card className="p-5 mb-3">
           <div className="flex gap-[8px] flex-wrap mb-[12px]">
@@ -1626,9 +1319,6 @@ function PriceSyncTab({ showToast }) {
             <Button onClick={() => loadCsv("existing")} variant="primary">
               Existing Mappings Export
             </Button>
-            <Button onClick={() => loadCsv("manual_seed")} variant="primary">
-              Manual Seed Template
-            </Button>
             <Button
               onClick={copyCsv}
               disabled={!csvPreview}
@@ -1636,11 +1326,6 @@ function PriceSyncTab({ showToast }) {
             >
               Copy CSV
             </Button>
-          </div>
-          <div className="text-ui-body text-ink-secondary mb-[8px]">
-            Mapping import writes verified product mappings only. Manual seed
-            price import remains disabled until the pricing approval worker is
-            built.
           </div>
           <Textarea
             readOnly
@@ -1780,19 +1465,24 @@ function WaveGuardForecastTab({
   const [loading, setLoading] = useState(true);
   const loadSequence = useRef(0);
   const [creatingId, setCreatingId] = useState("");
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     setLoading(true);
     try {
       const data = await adminFetch(`/admin/inventory/waveguard-forecast?days=${encodeURIComponent(days)}`);
-      if (sequence === loadSequence.current) setForecast(data.forecast || null);
+      if (sequence !== loadSequence.current) return;
+      setForecast(data.forecast || null);
+      setLoadError(null);
     } catch (err) {
-      if (sequence === loadSequence.current)
-        showToast(`Forecast failed: ${err.message}`);
+      if (sequence !== loadSequence.current) return;
+      // The old window's counts must not stand as the new window's.
+      setForecast(null);
+      setLoadError(err.message);
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [days, showToast]);
+  }, [days]);
   useEffect(() => {
     void load();
     return () => {
@@ -1842,93 +1532,40 @@ function WaveGuardForecastTab({
   const counts = forecast?.statusCounts || {};
   const statusLabel = (status) => String(status || "ok").replace(/_/g, " ");
   return (
-    <Card className="p-5 mb-3">
-      <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-        <div>
-          <h3 className="m-0 text-zinc-900">WaveGuard inventory forecast</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Upcoming lawn protocol demand compared against live product stock.
-          </p>
-        </div>
-        <div className="flex gap-[8px] items-center flex-wrap">
-          <Select
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
-            className="w-[130px]"
-          >
-            <option value={7}>7 days</option>
-            <option value={14}>14 days</option>
-            <option value={30}>30 days</option>
-            <option value={60}>60 days</option>
-          </Select>
-          <Button onClick={load} disabled={loading} variant="secondary">
-            Refresh
-          </Button>
-        </div>
+    <Card className="p-4 mb-3">
+      <h2 className="inv-detail-title">WaveGuard inventory forecast</h2>
+      {/* A tap on the selected window reads it again. */}
+      <div role="group" aria-label="Forecast window" className="inv-tabs-row u-scroll-strip mb-3">
+        {[7, 14, 30, 60].map((window) => (
+          <CountTab key={window} label={`${window} days`} active={days === window}
+            onClick={() => (days === window ? load() : setDays(window))} />
+        ))}
       </div>
-
       {forecast && (
-        <div className="flex gap-[10px] flex-wrap mb-[14px]">
+        <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-ui-body u-nums">
           {[
-            {
-              label: "Appointments",
-              value: forecast.serviceCount || 0,
-            },
-            {
-              label: "Products",
-              value: forecast.productCount || 0,
-            },
-            {
-              label: "Short",
-              value: counts.short || 0,
-              // Main: red when short, green (no kit equivalent) otherwise.
-              tone: counts.short > 0 ? "alert" : "neutral",
-            },
-            {
-              label: "Warnings",
-              value: counts.warning || 0,
-              tone: counts.warning > 0 ? "warn" : "neutral",
-            },
-            {
-              label: "Unit Review",
-              value: counts.unit_mismatch || 0,
-              tone: counts.unit_mismatch > 0 ? "warn" : "neutral",
-            },
-          ].map((item) => (
-            <Card
-              key={item.label}
-              className={cn(
-                "min-w-[120px] p-3",
-                item.tone === "alert" && "border-alert-fg",
-                item.tone === "warn" && "border-warn-fg",
-              )}
-            >
-              <div
-                className={cn(
-                  "text-20 font-medium u-nums",
-                  item.tone === "alert" && "text-alert-fg",
-                  item.tone === "warn" && "text-warn-fg",
-                )}
-              >
-                {item.value}
-              </div>
-              <div className="text-ink-secondary text-ui-body">
-                {item.label}
-              </div>
-            </Card>
+            ["Visits", forecast.serviceCount],
+            ["Products", forecast.productCount],
+            ["Short", counts.short, "text-alert-fg font-semibold"],
+            ["Warnings", counts.warning, "text-warn-fg font-semibold"],
+            ["Unit fixes", counts.unit_mismatch, "text-warn-fg font-semibold"],
+          ].map(([label, value, alarm]) => (
+            <span key={label} className={value > 0 && alarm ? alarm : "text-ink-secondary"}>{label} {value || 0}</span>
           ))}
         </div>
       )}
 
       {loading ? (
         <ActionFeedback>Building forecast...</ActionFeedback>
+      ) : loadError ? (
+        <LoadRetry what="the forecast" error={loadError} onRetry={load} />
       ) : products.length === 0 ? (
         <div className="text-ink-secondary text-ui-body">
           No forecasted WaveGuard product demand in this window.
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <div>
+          <Table layout="records" aria-label="Forecast products">
             <THead>
               <TR>
                 {[
@@ -1953,40 +1590,40 @@ function WaveGuardForecastTab({
                       {product.category || "Product"}
                     </div>
                   </TD>
-                  <TD nums>
-                    <strong>
-                      {product.committedDemand}{" "}
-                      {product.demandUnit || product.inventoryUnit || ""}
-                    </strong>
-                    <div className="text-ui-body">
-                      {String(
-                        product.conversionConfidence || "exact_unit",
-                      ).replace(/_/g, " ")}
+                  <TD nums data-label="Demand">
+                    <div>
+                      <strong>
+                        {product.committedDemand}{" "}
+                        {unitText(product.demandUnit || product.inventoryUnit)}
+                      </strong>
+                      {product.unconvertedDemand > 0 && (
+                        <div className="text-warn-fg">{product.unconvertedDemand} could not be converted</div>
+                      )}
                     </div>
-                    {product.unconvertedDemand > 0 && (
-                      <div className="text-zinc-900 text-ui-body">
-                        {product.unconvertedDemand} unit review
-                      </div>
-                    )}
                   </TD>
-                  <TD nums>
-                    {product.onHand ?? "—"} {product.inventoryUnit || ""}
-                    {product.lowStockThreshold != null && (
-                      <div className="text-ink-secondary text-ui-body">
-                        Low at {product.lowStockThreshold}
-                      </div>
-                    )}
+                  <TD nums data-label="Stock">
+                    <div>
+                      {product.onHand ?? "—"} {unitText(product.inventoryUnit)}
+                      {product.lowStockThreshold != null && (
+                        <div className="text-ink-secondary text-ui-body">
+                          Low at {product.lowStockThreshold}
+                        </div>
+                      )}
+                    </div>
                   </TD>
-                  <TD nums>
-                    {product.projectedRemaining ?? "—"}{" "}
-                    {product.inventoryUnit || ""}
-                    {product.shortfall > 0 && (
-                      <div className="text-alert-fg text-ui-body">
-                        Short {product.shortfall}
-                      </div>
-                    )}
+                  <TD nums data-label="Projected">
+                    <div>
+                      {product.projectedRemaining ?? "—"}{" "}
+                      {unitText(product.inventoryUnit)}
+                      {product.shortfall > 0 && (
+                        <div className="text-alert-fg text-ui-body">
+                          Short {product.shortfall}
+                        </div>
+                      )}
+                    </div>
                   </TD>
-                  <TD>
+                  <TD data-label="Status">
+                    <div>
                     <Badge
                       tone={
                         product.status === "short"
@@ -2000,25 +1637,27 @@ function WaveGuardForecastTab({
                     </Badge>
                     {product.firstShortDate && (
                       <div className="text-alert-fg text-ui-body mt-[4px]">
-                        Blocks by {product.firstShortDate}
+                        Blocks by {formatETDateOnly(product.firstShortDate)}
                       </div>
                     )}
+                    </div>
                   </TD>
-                  <TD>
+                  <TD data-label="Upcoming">
+                    <div>
                     {(product.appointments || []).slice(0, 3).map((appt) => (
                       <div
                         key={`${product.productId}-${appt.serviceId}`}
                         className="mb-[4px]"
                       >
-                        <strong>{appt.scheduledDate}</strong>
+                        <strong>{formatETDateOnly(appt.scheduledDate)}</strong>
                         {/* A technician's forecast names only the customers on their own visits. */}
                         {appt.customerName ? ` · ${appt.customerName}` : ""}
                         <div className="text-ink-secondary text-ui-body">
-                          {appt.amount} {appt.unit}
+                          {appt.amount} {unitText(appt.unit)}
                           {appt.inventoryAmount != null &&
                           appt.inventoryUnit &&
                           appt.inventoryUnit !== appt.unit
-                            ? ` = ${appt.inventoryAmount} ${appt.inventoryUnit}`
+                            ? ` = ${appt.inventoryAmount} ${unitText(appt.inventoryUnit)}`
                             : ""}
                           {" · "}
                           {appt.protocolWindowTitle || appt.serviceType}
@@ -2030,25 +1669,16 @@ function WaveGuardForecastTab({
                         +{product.appointments.length - 3} more
                       </div>
                     )}
+                    </div>
                   </TD>
                   <TD>
-                    {["short", "warning"].includes(product.status) &&
-                    canAuthor ? (
-                      <Button
-                        onClick={() => createRestock(product)}
-                        disabled={creatingId === product.productId}
-                        variant="primary"
-                      >
-                        Request {product.recommendedOrderQuantity}{" "}
-                        {product.inventoryUnit || product.demandUnit || ""}
+                    {["short", "warning"].includes(product.status) && (canAuthor ? (
+                      <Button onClick={() => createRestock(product)} disabled={creatingId === product.productId} variant="primary" className="w-full">
+                        Request {product.recommendedOrderQuantity} {unitText(product.inventoryUnit || product.demandUnit)}
                       </Button>
                     ) : (
-                      <span className="text-ink-secondary">
-                        {["short", "warning"].includes(product.status)
-                          ? "Owner places requests"
-                          : "No request"}
-                      </span>
-                    )}
+                      <span className="text-ink-secondary">Owner places requests</span>
+                    ))}
                   </TD>
                 </TR>
               ))}
@@ -2067,7 +1697,7 @@ function WaveGuardForecastTab({
               key={err.serviceId}
               className="text-ink-secondary text-ui-body mt-[4px]"
             >
-              {err.scheduledDate}
+              {formatETDateOnly(err.scheduledDate)}
               {err.customerName ? ` · ${err.customerName}` : ""}: {err.message}
             </div>
           ))}
@@ -2121,24 +1751,30 @@ function ReorderLimitRow({ row, saving, onUse }) {
           {row.autoReorder ? " · reorder when low on" : ""}
         </div>
       </TD>
-      <TD nums>
-        {orDash(row.onHand)} {row.unit || ""}
-        {limitIsLow(row) && <div><Badge tone="warn">At or under suggested</Badge></div>}
+      <TD nums data-label="On hand">
+        <div>
+          {orDash(row.onHand)} {unitText(row.unit)}
+          {limitIsLow(row) && <div><Badge tone="warn">At or under suggested</Badge></div>}
+        </div>
       </TD>
-      <TD nums>
-        {orDash(row.dailyUse)}
-        {row.basis && <div className="text-ink-secondary text-ui-body">{row.basis}</div>}
+      <TD nums data-label="Use / day">
+        <div>
+          {orDash(row.dailyUse)}
+          {row.basis && <div className="text-ink-secondary text-ui-body">{row.basis}</div>}
+        </div>
       </TD>
-      <TD nums>
-        {orDash(row.currentThreshold)} → <strong>{orDash(row.suggestedThreshold)}</strong>
+      <TD nums data-label="Threshold">
+        <span>{orDash(row.currentThreshold)} → <strong>{orDash(row.suggestedThreshold)}</strong></span>
       </TD>
-      <TD nums>
-        {orDash(row.currentReorder)} → <strong>{orDash(row.suggestedReorder)}</strong>
-        {row.packs != null && (
-          <div className="text-ink-secondary text-ui-body">
-            {row.packs} × {row.packSize} {row.unit}
-          </div>
-        )}
+      <TD nums data-label="Reorder">
+        <div>
+          {orDash(row.currentReorder)} → <strong>{orDash(row.suggestedReorder)}</strong>
+          {row.packs != null && (
+            <div className="text-ink-secondary text-ui-body">
+              {row.packs} × {row.packSize} {unitText(row.unit)}
+            </div>
+          )}
+        </div>
       </TD>
       <TD>
         {LIMIT_STATUS_LABEL[row.status] && (
@@ -2148,11 +1784,7 @@ function ReorderLimitRow({ row, saving, onUse }) {
       </TD>
       <TD>
         {canUse && (
-          <Button
-            onClick={onUse}
-            disabled={saving || saved}
-            variant="primary"
-          >
+          <Button onClick={onUse} disabled={saving || saved} variant="primary" className="w-full">
             {saved ? "Saved" : "Use"}
           </Button>
         )}
@@ -2225,33 +1857,21 @@ function ReorderLimitsTab({ showToast, onUpdate }) {
   const hidden = (data?.products || []).length - rows.length;
   const o = data?.options;
   return (
-    <Card className="p-5 mb-3">
-      <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-        <div>
-          <h3 className="m-0 text-zinc-900">Suggested reorder limits</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            From recorded use and the lawn schedule
-            {o ? ` (${o.leadDays}-day lead time, ${o.bufferDays}-day buffer, ${o.reorderDays}-day reorder, whole packs)` : ""}.
-            Use saves the threshold and reorder amount; it does not turn on
-            reorder when low.
-          </p>
-          {data?.forecastError && (
-            <p className="[margin:4px_0_0] text-warn-fg text-ui-body">
-              Lawn schedule: {data.forecastError}
-            </p>
-          )}
+    <Card className="p-4 mb-3">
+      <h2 className="inv-detail-title">Suggested reorder limits</h2>
+      {o && (
+        <div className="text-ui-body text-ink-secondary">
+          {o.leadDays}-day lead time · {o.bufferDays}-day buffer · {o.reorderDays}-day reorder · whole packs
         </div>
-        <div className="flex gap-[8px] items-start">
-          <Checkbox
-            label={`Show all${hidden ? ` (${hidden} hidden)` : ""}`}
-            checked={showAll}
-            onChange={(e) => setShowAll(e.target.checked)}
-          />
-          <Button onClick={load} disabled={loading || Boolean(savingId)} variant="secondary">
-            Refresh
-          </Button>
-        </div>
-      </div>
+      )}
+      {data?.forecastError && (
+        <div className="text-ui-body text-warn-fg">Lawn schedule: {data.forecastError}</div>
+      )}
+      <Checkbox
+        label={`Show all${hidden ? ` (${hidden} hidden)` : ""}`}
+        checked={showAll}
+        onChange={(e) => setShowAll(e.target.checked)}
+      />
       {loadError ? (
         <LoadRetry what="suggested limits" error={loadError} onRetry={load} />
       ) : loading ? (
@@ -2259,8 +1879,8 @@ function ReorderLimitsTab({ showToast, onUpdate }) {
       ) : rows.length === 0 ? (
         <div className="text-zinc-900 text-ui-body">No products with use to suggest limits for.</div>
       ) : (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <div>
+          <Table layout="records" aria-label="Suggested reorder limits">
             <THead>
               <TR>
                 {["Product", "On hand", "Use / day", "Threshold", "Reorder", "Note", ""].map((h) => (
@@ -2294,23 +1914,25 @@ function UnitReviewTab({ showToast }) {
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState("");
   const [drafts, setDrafts] = useState({});
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const result = await adminFetch("/admin/inventory/unit-review?days=7");
       setData(result);
+      setLoadError(null);
     } catch (err) {
-      showToast(`Unit review failed: ${err.message}`);
+      setLoadError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, []);
   useEffect(() => {
     load();
   }, [load]);
-  async function fixUnit(product, unit) {
-    const inventoryUnit =
-      unit || drafts[product.id]?.inventoryUnit || product.suggestedUnit;
+  const setDraft = (id, patch) => setDrafts((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
+  async function fixUnit(product) {
+    const inventoryUnit = drafts[product.id]?.inventoryUnit ?? product.suggestedUnit;
     if (!inventoryUnit) {
       showToast("Choose a unit first");
       return;
@@ -2335,32 +1957,24 @@ function UnitReviewTab({ showToast }) {
   }
   const products = data.products || [];
   const forecastRows = data.forecastRows || [];
-  const unitChoices = ["fl_oz", "gal", "oz", "lb", "g", "kg", "ml", "l"];
   return (
-    <Card className="p-5 mb-3">
-      <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-        <div>
-          <h3 className="m-0 text-zinc-900">Inventory unit review</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Clean up unsupported, missing, and ambiguous inventory units before
-            they affect forecast or closeout math.
-          </p>
-        </div>
-        <Button onClick={load} disabled={loading} variant="secondary">
-          Refresh
-        </Button>
-      </div>
-
+    <Card className="p-4 mb-3">
+      <h2 className="inv-detail-title">Inventory unit review</h2>
+      {data.forecastError && (
+        <div className="mb-3 text-ui-body text-warn-fg">Lawn schedule: {data.forecastError}</div>
+      )}
       {loading ? (
         <ActionFeedback>Loading unit review...</ActionFeedback>
-      ) : products.length === 0 && forecastRows.length === 0 ? (
+      ) : loadError ? (
+        <LoadRetry what="the unit review" error={loadError} onRetry={load} />
+      ) : products.length === 0 && forecastRows.length === 0 && !data.forecastError ? (
         <div className="text-zinc-900 text-ui-body">
           No inventory unit issues found.
         </div>
       ) : (
         <>
-          <div className="overflow-x-auto">
-            <Table className="w-full">
+          <div>
+            <Table layout="records" aria-label="Products to fix">
               <THead>
                 <TR>
                   {["Product", "Current", "Issues", "Fix"].map((h) => (
@@ -2380,14 +1994,13 @@ function UnitReviewTab({ showToast }) {
                           {product.formulation || "unspecified"}
                         </div>
                       </TD>
-                      <TD nums>
-                        {product.inventoryOnHand ?? "—"}{" "}
-                        {product.inventoryUnit || "no unit"}
-                        {product.lowStockThreshold != null && (
-                          <div className="text-ink-secondary text-ui-body">
-                            Low at {product.lowStockThreshold}
-                          </div>
-                        )}
+                      <TD nums data-label="Current">
+                        <div>
+                          {product.inventoryOnHand ?? "—"} {unitText(product.inventoryUnit) || "no unit"}
+                          {product.lowStockThreshold != null && (
+                            <div className="text-ink-secondary">Low at {product.lowStockThreshold}</div>
+                          )}
+                        </div>
                       </TD>
                       <TD>
                         {(product.reasons || []).map((reason) => (
@@ -2403,61 +2016,23 @@ function UnitReviewTab({ showToast }) {
                         ))}
                       </TD>
                       <TD>
-                        <div className="grid gap-[6px] min-w-[260px]">
-                          <div className="flex gap-[6px] flex-wrap">
-                            {unitChoices.map((unit) => (
-                              <Button
-                                key={unit}
-                                onClick={() => fixUnit(product, unit)}
-                                disabled={savingId === product.id}
-                                variant={
-                                  unit === product.suggestedUnit
-                                    ? "primary"
-                                    : "secondary"
-                                }
-                              >
-                                {unit}
-                              </Button>
-                            ))}
-                          </div>
-                          <div className="flex gap-[6px]">
-                            <Input
-                              aria-label={`Custom unit for ${product.name}`}
-                              value={draft.inventoryUnit ?? ""}
-                              onChange={(e) =>
-                                setDrafts((prev) => ({
-                                  ...prev,
-                                  [product.id]: {
-                                    ...(prev[product.id] || {}),
-                                    inventoryUnit: e.target.value,
-                                  },
-                                }))
-                              }
-                              placeholder="custom supported unit"
-                              className="flex-[1]"
+                        <div className="grid grid-cols-2 items-end gap-2 md:min-w-[260px]">
+                          <Field label="Unit">
+                            <UnitSelect
+                              value={draft.inventoryUnit ?? product.suggestedUnit ?? ""}
+                              onChange={(e) => setDraft(product.id, { inventoryUnit: e.target.value })}
                             />
-
-                            <Button
-                              onClick={() => fixUnit(product)}
-                              disabled={savingId === product.id}
-                              variant="primary"
-                            >
-                              Apply
-                            </Button>
+                          </Field>
+                          <Button variant="primary" className="w-full" onClick={() => fixUnit(product)} disabled={savingId === product.id}>
+                            Save unit
+                          </Button>
+                          <div className="col-span-full">
+                            <Checkbox
+                              label="Convert existing stock and low-stock threshold"
+                              checked={draft.convertExistingStock !== false}
+                              onChange={(e) => setDraft(product.id, { convertExistingStock: e.target.checked })}
+                            />
                           </div>
-                          <Checkbox
-                            label="Convert existing stock and low-stock threshold"
-                            checked={draft.convertExistingStock !== false}
-                            onChange={(e) =>
-                              setDrafts((prev) => ({
-                                ...prev,
-                                [product.id]: {
-                                  ...(prev[product.id] || {}),
-                                  convertExistingStock: e.target.checked,
-                                },
-                              }))
-                            }
-                          />
                         </div>
                       </TD>
                     </TR>
@@ -2469,15 +2044,15 @@ function UnitReviewTab({ showToast }) {
 
           {forecastRows.length > 0 && (
             <div className="mt-[16px] border-t border-solid border-zinc-200 pt-[12px]">
-              <h4 className="[margin:0_0_8px] text-zinc-900">Forecast Unit Review</h4>
+              <h3 className="inv-detail-title">Lawn schedule amounts that did not convert</h3>
               {forecastRows.map((row) => (
                 <div
                   key={row.productId}
                   className="text-ink-secondary text-ui-body mb-[8px]"
                 >
                   <strong className="text-zinc-900">{row.productName}</strong>:{" "}
-                  {row.unconvertedDemand} {row.demandUnit || "unknown unit"}{" "}
-                  could not convert to {row.inventoryUnit || "inventory unit"}{" "}
+                  {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
+                  could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
                   across {row.unitMismatchCount} appointment
                   {row.unitMismatchCount === 1 ? "" : "s"}.
                 </div>
@@ -2491,17 +2066,25 @@ function UnitReviewTab({ showToast }) {
 }
 
 // ══════════════════════════════════════════════════════════════
-// PRODUCTS TAB — with inline editing
+// PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", low_stock: "&stock=low" };
+const NEW_PRODUCT = {
+  name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
+  inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
+};
 export function ProductsTab({
   refreshId,
+  onUpdate,
   initialSearch = "",
   initialProductId = null,
   showToast,
   filter = "all",
   onFilterChange,
+  onSelectTab,
   showAddForm,
   setShowAddForm,
+  stats = null,
   // Product create/edit/delete is owner-only (server 403s techs) — hide
   // the authoring affordances rather than rendering doomed forms.
   canAuthor = false,
@@ -2525,9 +2108,14 @@ export function ProductsTab({
     };
   }, [canAuthor]);
   const [products, setProducts] = useState([]);
-  const [categories, setCategories] = useState([]);
   const [search, setSearch] = useState(initialSearch);
-  const [catFilter, setCatFilter] = useState("");
+  // The list waits for a pause in typing: one request per search, not per letter.
+  const [query, setQuery] = useState(initialSearch);
+  const stacked = useIsMobile(1280); // the width where inventoryCompact.css turns the table into rows
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(search), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [expanded, setExpanded] = useState(initialProductId);
@@ -2537,49 +2125,45 @@ export function ProductsTab({
   // The values the open edit row started from (saveEdit sends only changes).
   const editStart = useRef({});
   const [vendors, setVendors] = useState([]);
-  const [newProduct, setNewProduct] = useState({
-    name: "",
-    category: "",
-    activeIngredient: "",
-    moaGroup: "",
-    defaultUnit: "oz",
-    inventoryOnHand: "",
-    inventoryUnit: "",
-    lowStockThreshold: "",
-  });
+  const [newProduct, setNewProduct] = useState(NEW_PRODUCT);
+  const [saving, setSaving] = useState(false);
+  const hasName = (form) => {
+    if (!form.name.trim()) showToast("Product name required");
+    return Boolean(form.name.trim());
+  };
+  const addProduct = async () => {
+    if (!hasName(newProduct)) return;
+    setSaving(true);
+    try {
+      await adminFetch("/admin/inventory", { method: "POST", body: JSON.stringify(newProduct) });
+      showToast("Product added");
+      setNewProduct(NEW_PRODUCT);
+      setShowAddForm(false);
+      reload();
+    } catch (e) {
+      showToast(`Failed: ${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
   const [deleting, setDeleting] = useState(null);
   const [page, setPage] = useState(1);
   const [totalProducts, setTotalProducts] = useState(0);
   const PER_PAGE = 50;
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
-    const needsPricingParam =
-      filter === "needs_price"
-        ? "&needsPricing=true"
-        : filter === "priced"
-          ? "&needsPricing=false"
-          : "";
-    const stockParam = filter === "low_stock" ? "&stock=low" : "";
     try {
-      const [pData, vData] = await Promise.all([
-        adminFetch(
-          `/admin/inventory?search=${encodeURIComponent(search)}&category=${encodeURIComponent(catFilter)}&limit=${PER_PAGE}&page=${page}${needsPricingParam}${stockParam}`,
-        ),
-        // Vendors are owner-only (owner 2026-10-03, "narrow": vendor data is
-        // off a technician's list), so a technician never sends the request.
-        // The empty list just hides the per-vendor affordances they can't use.
-        canAuthor
-          ? adminFetch("/admin/inventory/vendors").catch(() => ({
-              vendors: [],
-            }))
-          : Promise.resolve({ vendors: [] }),
-      ]);
+      const linked = initialProductId && !query ? `&productId=${encodeURIComponent(initialProductId)}` : "";
+      const pData = await adminFetch(
+        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}${LIST_FILTERS[filter] || ""}${linked}`,
+      );
       if (sequence !== loadSequence.current) return;
-      setProducts(pData.products || []);
-      setCategories(pData.categories || []);
+      const rows = pData.products || [];
+      setProducts(rows);
       setTotalProducts(pData.total || 0);
-      setVendors(vData.vendors || []);
       setLoadError(null);
+      // The last row of the last page is gone: step back instead of showing an empty page.
+      if (!rows.length && page > 1) setPage(page - 1);
     } catch (e) {
       if (sequence !== loadSequence.current) return;
       // The products request had no catch, so a non-2xx left
@@ -2588,7 +2172,7 @@ export function ProductsTab({
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [search, catFilter, page, filter, canAuthor]);
+  }, [query, page, filter, initialProductId]);
   useEffect(() => {
     let current = true;
     void load().catch(() => {
@@ -2599,6 +2183,18 @@ export function ProductsTab({
       loadSequence.current += 1;
     };
   }, [load, refreshId]);
+  // Vendors are owner-only (owner 2026-10-03, "narrow": vendor data is off a
+  // technician's list), so a technician never sends the request. They do not
+  // change with the search, so one read per visit is enough.
+  useEffect(() => {
+    if (!canAuthor) return;
+    adminFetch("/admin/inventory/vendors").then((data) => setVendors(data.vendors || [])).catch(() => {});
+  }, [canAuthor, refreshId]);
+  // After a write: the list, and the header counts it may have moved.
+  const reload = () => {
+    load();
+    onUpdate?.();
+  };
 
   const savePrice = async (productId, vendorId, price, quantity) => {
     try {
@@ -2613,10 +2209,18 @@ export function ProductsTab({
         }),
       });
       showToast("Price saved");
-      load();
+      reload();
+      return true;
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+      return false;
     }
+  };
+  const deleteProduct = async (product) => {
+    await adminFetch(`/admin/inventory/${product.id}`, { method: "DELETE" });
+    showToast(`Deleted ${product.name}`);
+    setDeleting(null);
+    reload();
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
@@ -2637,6 +2241,7 @@ export function ProductsTab({
     setEditForm(form);
   };
   const saveEdit = async (id) => {
+    if (!hasName(editForm)) return;
     // The row was filled from the list as it loaded, and a visit closeout
     // since then may have used stock, so an untouched count sent back would
     // undo that usage. Send only what changed; a changed count names the
@@ -2653,6 +2258,7 @@ export function ProductsTab({
     }
     if ("inventoryOnHand" in changes)
       changes.inventoryOnHandBefore = start.inventoryOnHand;
+    setSaving(true);
     try {
       await adminFetch(`/admin/inventory/${id}`, {
         method: "PUT",
@@ -2660,9 +2266,9 @@ export function ProductsTab({
       });
       showToast("Product updated");
       setEditing(null);
-      load();
+      reload();
     } catch (e) {
-      const stockMoved = e.message === "HTTP 409";
+      const stockMoved = e.status === 409;
       showToast(
         stockMoved
           ? "Stock changed after you opened this product. Edit it again to see the current count."
@@ -2672,6 +2278,8 @@ export function ProductsTab({
         setEditing(null);
         load();
       }
+    } finally {
+      setSaving(false);
     }
   };
   if (loadError)
@@ -2688,241 +2296,31 @@ export function ProductsTab({
         }}
       />
     );
+  const changeCriteria = (update) => (value) => {
+    update?.(value);
+    setPage(1);
+  };
   if (loading) return <ActionFeedback>Loading products...</ActionFeedback>;
   return (
     <div>
-      {" "}
-      <div className="flex gap-[6px] mb-[12px] flex-wrap">
-        {[
-          {
-            key: "all",
-            label: "All Products",
-          },
-          {
-            key: "priced",
-            label: "Priced",
-            ownerOnly: true,
-          },
-          {
-            key: "needs_price",
-            label: "Needs Price",
-            ownerOnly: true,
-          },
-          {
-            key: "low_stock",
-            label: "Low Stock",
-          },
-        ]
-          .filter((f) => canAuthor || !f.ownerOnly)
-          .map((f) => (
-          <Button
-            key={f.key}
-            onClick={() => {
-              onFilterChange?.(f.key);
-              setPage(1);
-            }}
-            variant={filter === f.key ? "primary" : "secondary"}
-          >
-            {f.label}
-          </Button>
-        ))}
-      </div>{" "}
-      <div className="flex gap-[8px] mb-[12px] flex-wrap items-center">
-        {" "}
-        <Input
-          aria-label="Search products"
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
-          placeholder="Search products..."
-          className="flex-[1] min-w-[200px]"
-        />{" "}
-        <Select
-          aria-label="Product category"
-          value={catFilter}
-          onChange={(e) => {
-            setCatFilter(e.target.value);
-            setPage(1);
-          }}
-          className="min-w-[150px]"
-        >
-          {" "}
-          <option value="">All Categories</option>
-          {categories.map((c) => (
-            <option key={c.name} value={c.name}>
-              {c.name} ({c.count})
-            </option>
-          ))}
-        </Select>{" "}
-      </div>
+      <ProductsSearchToolbar
+        search={search}
+        onSearchChange={changeCriteria(setSearch)}
+        filter={filter}
+        onFilterChange={changeCriteria(onFilterChange)}
+        stats={stats}
+        canAuthor={canAuthor}
+        onSelectTab={onSelectTab}
+      />
       {canAuthor && showAddForm && (
-        <Card className="p-4 mb-[16px]">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">
-            New Product
-          </div>{" "}
-          <div className="grid gap-3 mb-[10px] md:grid-cols-3">
-            {" "}
-            <Field label="Product name" required>
-              <Input
-                value={newProduct.name}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    name: e.target.value,
-                  }))
-                }
-                placeholder="Product name"
-              />
-            </Field>{" "}
-            <Field label="Category">
-              <Input
-                value={newProduct.category}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    category: e.target.value,
-                  }))
-                }
-                placeholder="Category"
-              />
-            </Field>{" "}
-            <Field label="Active ingredient">
-              <Input
-                value={newProduct.activeIngredient}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    activeIngredient: e.target.value,
-                  }))
-                }
-                placeholder="Active ingredient"
-              />
-            </Field>{" "}
-          </div>{" "}
-          <div className="grid gap-3 md:grid-cols-3">
-            {" "}
-            <Field label="MOA/FRAC group">
-              <Input
-                value={newProduct.moaGroup}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    moaGroup: e.target.value,
-                  }))
-                }
-                placeholder="MOA/FRAC group"
-              />
-            </Field>{" "}
-            <Field label="Default unit">
-              <Select
-                value={newProduct.defaultUnit}
-                onChange={(e) =>
-                  setNewProduct((p) => ({
-                    ...p,
-                    defaultUnit: e.target.value,
-                  }))
-                }
-              >
-                {" "}
-                <option value="oz">oz</option>
-                <option value="ml">ml</option>
-                <option value="gal">gal</option>
-                <option value="lb">lb</option>
-                <option value="g">g</option>
-                <option value="each">each</option>{" "}
-              </Select>
-            </Field>{" "}
-            <div className="grid grid-cols-3 gap-2">
-              {" "}
-              <Field label="Stock">
-                <Input
-                  value={newProduct.inventoryOnHand}
-                  onChange={(e) =>
-                    setNewProduct((p) => ({
-                      ...p,
-                      inventoryOnHand: e.target.value,
-                    }))
-                  }
-                  type="number"
-                  step="0.0001"
-                  placeholder="Stock"
-                />
-              </Field>{" "}
-              <Field label="Unit">
-                <Input
-                  value={newProduct.inventoryUnit}
-                  onChange={(e) =>
-                    setNewProduct((p) => ({
-                      ...p,
-                      inventoryUnit: e.target.value,
-                    }))
-                  }
-                  placeholder="unit"
-                />
-              </Field>{" "}
-              <Field label="Low at">
-                <Input
-                  value={newProduct.lowStockThreshold}
-                  onChange={(e) =>
-                    setNewProduct((p) => ({
-                      ...p,
-                      lowStockThreshold: e.target.value,
-                    }))
-                  }
-                  type="number"
-                  step="0.0001"
-                  placeholder="low"
-                />
-              </Field>{" "}
-            </div>{" "}
-          </div>{" "}
-          <div className="flex gap-[6px] mt-[8px]">
-            {" "}
-            <Button
-              onClick={async () => {
-                if (!newProduct.name.trim()) {
-                  showToast("Product name required");
-                  return;
-                }
-                try {
-                  await adminFetch("/admin/inventory", {
-                    method: "POST",
-                    body: JSON.stringify(newProduct),
-                  });
-                  showToast("Product added");
-                  setNewProduct({
-                    name: "",
-                    category: "",
-                    activeIngredient: "",
-                    moaGroup: "",
-                    defaultUnit: "oz",
-                    inventoryOnHand: "",
-                    inventoryUnit: "",
-                    lowStockThreshold: "",
-                  });
-                  setShowAddForm(false);
-                  load();
-                } catch (e) {
-                  showToast("Failed: " + e.message);
-                }
-              }}
-              variant="primary"
-              className="flex-[1]"
-            >
-              Save
-            </Button>{" "}
-            <Button onClick={() => setShowAddForm(false)} variant="secondary">
-              Cancel
-            </Button>{" "}
-          </div>{" "}
+        <Card className="mb-4">
+          <ProductForm title="New product" form={newProduct} setForm={setNewProduct} saving={saving}
+            onCancel={() => setShowAddForm(false)} onSave={addProduct} />
         </Card>
       )}
-      <div className="overflow-x-auto">
+      <div className="inv-products-table-wrap">
         {" "}
-        <Table className="w-full min-w-[1120px]">
+        <Table overflow={stacked ? "visible" : "auto"} className="w-full inv-products-table">
           <THead>
             <TR>
               {[
@@ -2935,8 +2333,7 @@ export function ProductsTab({
                 // Prices, vendor and the priced flag are the owner's: the
                 // server sends a technician none of them (owner 2026-10-03,
                 // audit A17 / C27), so the columns go too.
-                ...(canAuthor ? ["Best Price", "Unit Cost", "Vendor", "Status"] : []),
-                "",
+                ...(canAuthor ? ["Best Price", "Unit Cost", "Vendor", "Status", ""] : []),
               ].map((h) => (
                 <TH key={h}>{h}</TH>
               ))}
@@ -2944,171 +2341,49 @@ export function ProductsTab({
           </THead>
           <TBody>
             {products.map((p) => {
-              const isEditing = editing === p.id;
-              const isExpanded = expanded === p.id && !isEditing;
+              if (editing === p.id) return (
+                <TR key={p.id} className="inv-expanded-row">
+                  <TD colSpan={11}>
+                    <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
+                      onCancel={() => setEditing(null)} onSave={() => saveEdit(p.id)} />
+                  </TD>
+                </TR>
+              );
+              const isExpanded = expanded === p.id;
               return [
                 <TR
                   key={p.id}
-                  onClick={() =>
-                    !isEditing && setExpanded(expanded === p.id ? null : p.id)
-                  }
-                  className={cn(
-                    isEditing ? "cursor-default" : "cursor-pointer",
-                    isEditing ? "bg-zinc-100" : isExpanded ? "bg-zinc-50" : undefined,
-                  )}
+                  data-expanded={isExpanded}
+                  onClick={() => setExpanded(isExpanded ? null : p.id)}
+                  className={cn("inv-product-row cursor-pointer", isExpanded && "bg-zinc-50")}
                 >
-                  <TD className="font-medium text-zinc-900">
-                    {isEditing ? (
-                      <Input
-                        value={editForm.name}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            name: e.target.value,
-                          }))
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full"
-                      />
-                    ) : (
-                      p.name
-                    )}
+                  <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
+                    <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
                   </TD>
-                  <TD>
-                    {isEditing ? (
-                      <Input
-                        value={editForm.category}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            category: e.target.value,
-                          }))
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-[100px]"
-                      />
-                    ) : (
-                      <Badge tone="neutral">{p.category}</Badge>
-                    )}
+                  <TD className="inv-cell-category" data-label="Category">
+                    <Badge tone="neutral">{p.category}</Badge>
                   </TD>
-                  <TD className="text-ink-secondary">
-                    {isEditing ? (
-                      <Input
-                        value={editForm.activeIngredient}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            activeIngredient: e.target.value,
-                          }))
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-full"
-                      />
-                    ) : (
-                      p.activeIngredient || "—"
-                    )}
+                  <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
+                    {p.activeIngredient || "—"}
                   </TD>
-                  <TD className="text-ink-secondary">
-                    {isEditing ? (
-                      <Input
-                        value={editForm.moaGroup}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            moaGroup: e.target.value,
-                          }))
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-[80px]"
-                      />
-                    ) : (
-                      p.moaGroup || "—"
-                    )}
+                  <TD className="inv-cell-moa text-ink-secondary" data-label="MOA">
+                    {p.moaGroup || "—"}
                   </TD>
-                  <TD>
-                    {isEditing ? (
-                      <Input
-                        value={editForm.containerSize}
-                        onChange={(e) =>
-                          setEditForm((f) => ({
-                            ...f,
-                            containerSize: e.target.value,
-                          }))
-                        }
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-[80px]"
-                      />
-                    ) : (
-                      p.containerSize || "—"
-                    )}
+                  <TD className="inv-cell-size" data-label="Size">
+                    {p.containerSize || "—"}
                   </TD>
-                  <TD nums>
-                    {isEditing ? (
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className="flex gap-[4px]"
-                      >
-                        {" "}
-                        <Input
-                          value={editForm.inventoryOnHand}
-                          onChange={(e) =>
-                            setEditForm((f) => ({
-                              ...f,
-                              inventoryOnHand: e.target.value,
-                            }))
-                          }
-                          type="number"
-                          step="0.0001"
-                          placeholder="Stock"
-                          className="w-[76px]"
-                        />{" "}
-                        <Input
-                          value={editForm.inventoryUnit}
-                          onChange={(e) =>
-                            setEditForm((f) => ({
-                              ...f,
-                              inventoryUnit: e.target.value,
-                            }))
-                          }
-                          placeholder="unit"
-                          className="w-[56px]"
-                        />{" "}
-                        <Input
-                          value={editForm.lowStockThreshold}
-                          onChange={(e) =>
-                            setEditForm((f) => ({
-                              ...f,
-                              lowStockThreshold: e.target.value,
-                            }))
-                          }
-                          type="number"
-                          step="0.0001"
-                          placeholder="low"
-                          className="w-[66px]"
-                        />{" "}
-                      </div>
-                    ) : (
-                      <span>
-                        {p.inventoryOnHand != null
-                          ? `${p.inventoryOnHand} ${p.inventoryUnit || ""}`
-                          : "—"}
-                        {p.lowStock && (
-                          <Badge tone="alert" className="ml-[6px]">
-                            Low
-                          </Badge>
-                        )}
-                      </span>
-                    )}
+                  <TD nums className="inv-cell-stock" data-label="Stock">
+                    <ProductStock product={p} />
                   </TD>
                   {canAuthor && (
                     <>
-                      <TD nums>{formatMoney(p.bestPrice)}</TD>
-                      <TD nums>
+                      <TD nums className="inv-cell-price" data-label="Best Price">{formatMoney(p.bestPrice)}</TD>
+                      <TD nums className="inv-cell-unit-cost" data-label="Unit Cost">
                         {formatUnitPriceList(p.unitPrices) ||
                           formatUnitCost(p.costPerUnit, p.costUnit)}
                       </TD>
-                      <TD>{p.bestVendor || "—"}</TD>
-                      <TD>
+                      <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor || "—"}</TD>
+                      <TD className="inv-cell-status" data-label="Status">
                         {/* Main painted these amber vs green; both sides neutral
                             erased the at-a-glance signal. The kit has no success
                             tone, so Priced keeps neutral and Needs Price is warn. */}
@@ -3120,83 +2395,18 @@ export function ProductsTab({
                       </TD>
                     </>
                   )}
-                  <TD className="min-w-[128px]">
-                    {" "}
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="flex gap-[4px]"
-                    >
-                      {canAuthor &&
-                        (isEditing ? (
-                          <>
-                            {" "}
-                            <Button
-                              onClick={() => saveEdit(p.id)}
-                              variant="primary"
-                            >
-                              Save
-                            </Button>{" "}
-                            <Button
-                              onClick={() => setEditing(null)}
-                              variant="secondary"
-                            >
-                              ×
-                            </Button>{" "}
-                          </>
-                        ) : (
-                          <>
-                            {" "}
-                            <Button
-                              onClick={(e) => startEdit(p, e)}
-                              title="Edit"
-                              variant="secondary"
-                            >
-                              Edit
-                            </Button>
-                            {deleting === p.id ? (
-                              <>
-                                {" "}
-                                <Button
-                                  onClick={async () => {
-                                    try {
-                                      await adminFetch(
-                                      `/admin/inventory/${p.id}`,
-                                      { method: "DELETE" },
-                                    );
-                                      showToast("Deleted");
-                                      load();
-                                    } catch {
-                                      showToast("Delete failed");
-                                    }
-                                    setDeleting(null);
-                                  }}
-                                  variant="danger"
-                                >
-                                  Yes
-                                </Button>{" "}
-                                <Button
-                                  onClick={() => setDeleting(null)}
-                                  variant="secondary"
-                                >
-                                  No
-                                </Button>{" "}
-                              </>
-                            ) : (
-                              <Button
-                                onClick={() => setDeleting(p.id)}
-                                variant="secondary"
-                              >
-                                ×
-                              </Button>
-                            )}
-                          </>
-                        ))}
-                    </div>{" "}
-                  </TD>
+                  {canAuthor && (
+                    <TD className="inv-cell-actions min-w-[128px]">
+                      <div onClick={(e) => e.stopPropagation()} className="grid grid-cols-2 gap-2 xl:flex xl:gap-1">
+                        <Button variant="ghost" onClick={() => setDeleting(p)}>Delete</Button>
+                        <Button variant="primary" onClick={(e) => startEdit(p, e)}>Edit</Button>
+                      </div>
+                    </TD>
+                  )}
                 </TR>,
                 isExpanded && (
-                  <TR key={`${p.id}-exp`}>
-                    <TD colSpan={10}>
+                  <TR key={`${p.id}-exp`} className="inv-expanded-row">
+                    <TD colSpan={canAuthor ? 11 : 6}>
                       {" "}
                       <ExpandedProduct
                         product={p}
@@ -3205,9 +2415,10 @@ export function ProductsTab({
                         labelPipelineEnabled={labelPipelineEnabled}
                         labelRatesEnabled={labelRatesEnabled}
                         onSave={savePrice}
-                        onInventoryChanged={load}
+                        onInventoryChanged={reload}
                         showToast={showToast}
-                      />{" "}
+                        onClose={() => setExpanded(null)}
+                      />
                     </TD>
                   </TR>
                 ),
@@ -3216,40 +2427,24 @@ export function ProductsTab({
           </TBody>
         </Table>{" "}
       </div>
+      {deleting && (
+        <ConfirmDeleteDialog
+          title={`Delete ${deleting.name}?`}
+          action="Delete product"
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => deleteProduct(deleting)}
+        >
+          This also deletes its vendor prices and price history. It cannot be undone.
+        </ConfirmDeleteDialog>
+      )}
       {products.length === 0 && (
         <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
           No products found
         </Card>
       )}
       {totalProducts > PER_PAGE && (
-        <div className="flex justify-between items-center">
-          {" "}
-          <div className="text-ui-body text-ink-secondary">
-            Showing {(page - 1) * PER_PAGE + 1}–
-            {Math.min(page * PER_PAGE, totalProducts)} of {totalProducts}{" "}
-            products
-          </div>{" "}
-          <div className="flex gap-[6px]">
-            {" "}
-            <Button
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
-              variant="secondary"
-            >
-              ← Prev
-            </Button>{" "}
-            <span className="text-ui-body text-zinc-900">
-              {page} / {Math.ceil(totalProducts / PER_PAGE)}
-            </span>{" "}
-            <Button
-              disabled={page >= Math.ceil(totalProducts / PER_PAGE)}
-              onClick={() => setPage((p) => p + 1)}
-              variant="secondary"
-            >
-              Next →
-            </Button>{" "}
-          </div>{" "}
-        </div>
+        <TablePagination label="Products" page={page} totalPages={Math.ceil(totalProducts / PER_PAGE)} total={totalProducts}
+          pageSize={PER_PAGE} itemLabel="products" onPageChange={setPage} />
       )}
     </div>
   );
@@ -3257,6 +2452,11 @@ export function ProductsTab({
 
 // Presigned evidence URLs last 1 h server-side; treat them as stale 5 min early.
 const EVIDENCE_LINK_TTL_MS = 55 * 60 * 1000;
+
+const RESTOCK_VIEWS = [
+  ["active", "Open + Ordered"], ["open", "Open"], ["ordered", "Ordered"],
+  ["received", "Received"], ["cancelled", "Cancelled"], ["all", "All"],
+];
 
 function RestockRequestsTab({
   showToast,
@@ -3274,6 +2474,7 @@ function RestockRequestsTab({
   // unpinned render. A saved request always includes its terminal state.
   const queueStatus = requestId ? "all" : status;
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const loadSequence = useRef(0);
   const [receivingId, setReceivingId] = useState("");
   const [receiveDrafts, setReceiveDrafts] = useState({});
@@ -3329,28 +2530,41 @@ function RestockRequestsTab({
     setLoading(true);
     try {
       const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}`);
-      if (sequence === loadSequence.current) {
-        setRequests(data.requests || []);
-      }
+      if (sequence !== loadSequence.current) return;
+      setRequests(data.requests || []);
+      setLoadError(null);
     } catch (err) {
-      if (sequence === loadSequence.current)
-        showToast(`Failed to load restock requests: ${err.message}`);
+      if (sequence === loadSequence.current) setLoadError(err.message);
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
-  }, [queueStatus, showToast, requestId]);
+  }, [queueStatus, requestId]);
 
   useEffect(() => {
     void load();
     return () => {
       loadSequence.current += 1;
     };
-  }, [load, refreshId]);
+  }, [load, refreshId, ordersRefreshId]);
 
+  const [askFirst, confirmDialog] = useConfirmDialog();
+  // Both end the request for good, so a slip of the thumb asks first.
+  async function askThenEnd(request, action) {
+    const [question, confirmLabel] = action === "cancel"
+      ? [`Cancel the restock request for ${request.productName}? It cannot be reopened.`, "Cancel request"]
+      : [`Close the restock request for ${request.productName} as received? Stock does not change.`, "Close request"];
+    if (await askFirst(question, { confirmLabel })) await runAction(request, action);
+  }
   async function runAction(request, action, { confirm = false, fingerprint = null } = {}) {
+    const draft = receiveDrafts[request.id] || {};
+    // A box the admin cleared is not "the full order": the server fills in an amount only when none was typed.
+    if (action === "receive" && (draft.unit === "" || (draft.quantity !== undefined && !(Number(draft.quantity) > 0)))) {
+      showToast("Enter the amount and unit received");
+      return;
+    }
     setReceivingId(request.id);
+    setAlreadyCounted((open) => open && { ...open, error: null });
     try {
-      const draft = receiveDrafts[request.id] || {};
       await adminFetch(`/admin/inventory/restock-requests/${request.id}/action`, {
         method: "POST",
         body: JSON.stringify({
@@ -3358,9 +2572,7 @@ function RestockRequestsTab({
           // Only what the admin actually typed: with no draft the server's locked read picks the
           // figure the automatic order actually bought (packages round up), else the requested
           // amount — a row loaded before the order placed must not send a stale quantity.
-          quantity: draft.quantity || null,
-          unit: draft.unit || null,
-          note: draft.note || null,
+          ...draft,
           ...(confirm ? { confirm: true } : {}),
           ...(fingerprint ? { confirmFingerprint: fingerprint } : {}),
         }),
@@ -3371,20 +2583,23 @@ function RestockRequestsTab({
           receive: "Stock received.",
           mark_ordered: "Marked ordered",
           close_counted: "Closed. Stock was not changed.",
-        }[action] || "Request cancelled",
+          cancel: "Request cancelled",
+        }[action],
       );
-      await load();
+      setReceiveDrafts(({ [request.id]: _sent, ...others }) => others);
       setOrdersRefreshId((n) => n + 1);
-      onUpdate && onUpdate();
+      onUpdate?.();
     } catch (err) {
-      const said = err.details?.error || err.message;
       if (err.code === "already_counted_by_receipt") {
-        setAlreadyCounted({ request, message: said, fingerprint: err.details?.receiptFingerprint });
+        setAlreadyCounted({ request, message: err.message, fingerprint: err.details?.receiptFingerprint });
       } else if (err.code === "receipts_changed") {
         // Every listed receipt was undone while the dialog was open: nothing is counted any more.
         setAlreadyCounted(null);
-        showToast(said);
-        await load();
+        showToast(err.message);
+        setOrdersRefreshId((n) => n + 1);
+      } else if (alreadyCounted) {
+        // The page message would sit behind the open warning.
+        setAlreadyCounted({ ...alreadyCounted, error: err.message });
       } else {
         showToast(`Failed: ${err.message}`);
       }
@@ -3394,25 +2609,12 @@ function RestockRequestsTab({
   }
   return (
     <>
-      {canAuthor && (
-        <StickerMuleAutoOrderCard
-          showToast={showToast}
-          refreshId={refreshId}
-          ordersRefreshId={ordersRefreshId}
-        />
-      )}
-      <Card className="p-5 mb-3">
-        <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-          <div>
-            <h3 className="m-0 text-zinc-900">Restock requests</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Product requests for inventory needs.
-          </p>
-        </div>
+      <Card className="p-4 mb-3">
+        <h2 className="inv-detail-title">Restock requests</h2>
         {requestId ? (
           <Button
-            type="button"
-            variant="secondary"
+            variant="ghost"
+            className="w-full md:w-auto"
             onClick={() => {
               setSearchParams((params) => {
                 const next = new URLSearchParams(params);
@@ -3425,29 +2627,23 @@ function RestockRequestsTab({
             Show all requests
           </Button>
         ) : (
-          <Select
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="w-[160px]"
-          >
-            <option value="active">Open + Ordered</option>
-            <option value="open">Open</option>
-            <option value="ordered">Ordered</option>
-            <option value="received">Received</option>
-            <option value="cancelled">Cancelled</option>
-            <option value="all">All</option>
-          </Select>
+          <div role="group" aria-label="Request status" className="inv-tabs-row u-scroll-strip mb-3">
+            {RESTOCK_VIEWS.map(([key, label]) => (
+              <CountTab key={key} label={label} active={status === key} onClick={() => setStatus(key)} />
+            ))}
+          </div>
         )}
-      </div>
       {loading ? (
         <ActionFeedback>Loading restock requests...</ActionFeedback>
+      ) : loadError ? (
+        <LoadRetry what="restock requests" error={loadError} onRetry={load} />
       ) : requests.length === 0 ? (
         <div className="text-ink-secondary text-ui-body">
           No restock requests in this view.
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <div>
+          <Table layout="records" aria-label="Restock requests">
             <THead>
               <TR>
                 {["Product", "Need", "Source", "Status", "Receive"].map((h) => (
@@ -3465,15 +2661,16 @@ function RestockRequestsTab({
                       <div className="text-ink-secondary text-ui-body">
                         {request.productCategory || "Product"} · live stock{" "}
                         {request.liveStock ?? "—"}{" "}
-                        {request.inventoryUnit || request.unit || ""}
+                        {unitText(request.inventoryUnit || request.unit)}
                       </div>
                     </TD>
-                    <TD nums>
+                    <TD nums data-label="Need">
+                      <div>
                       <strong>
-                        {request.requestedQuantity ?? "—"} {request.unit || ""}
+                        {request.requestedQuantity ?? "—"} {unitText(request.unit)}
                       </strong>
                       <div className="text-ink-secondary text-ui-body">
-                        Needed {request.neededBy || "as soon as possible"} ·{" "}
+                        Needed {formatETDateOnly(request.neededBy) || "as soon as possible"} ·{" "}
                         {request.priority}
                       </div>
                       {request.vendor && (
@@ -3489,32 +2686,25 @@ function RestockRequestsTab({
                           href={safeExternalHref(request.vendorProductUrl)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-zinc-900 text-ui-body underline underline-offset-2"
+                          className="inline-flex min-h-11 items-center text-ui-body underline underline-offset-2"
                         >
                           Open order page ↗
                         </a>
                       )}
-                    </TD>
-                    <TD>
-                      <div>
-                        {request.customerName ||
-                          (request.source === "auto_reorder"
-                            ? "Auto-reorder sweep"
-                            : request.source)}
                       </div>
+                    </TD>
+                    <TD data-label="Source">
+                      <div>
+                      {request.customerName || (request.source === "auto_reorder" ? "Auto-reorder sweep" : request.source)}
                       <div className="text-ink-secondary text-ui-body">
-                        {request.scheduledDate ||
-                          request.createdAt?.slice?.(0, 10)}{" "}
+                        {formatETDateOnly(request.scheduledDate) || formatETDate(request.createdAt)}{" "}
                         · {request.serviceType || "inventory"}
                       </div>
-                      <div className="text-ink-secondary text-ui-body">
-                        {request.reason}
+                      <div className="text-ink-secondary text-ui-body">{request.reason}</div>
                       </div>
                     </TD>
                     <RestockStatusCell
                       request={request}
-                      receivingId={receivingId}
-                      runAction={runAction}
                       canAuthor={canAuthor}
                       evidence={evidence[request.id]}
                       loadEvidence={loadEvidence}
@@ -3525,6 +2715,7 @@ function RestockRequestsTab({
                       setReceiveDrafts={setReceiveDrafts}
                       receivingId={receivingId}
                       runAction={runAction}
+                      askThenEnd={askThenEnd}
                       canAuthor={canAuthor}
                       onVendorCancel={setVendorCancelFor}
                     />
@@ -3535,10 +2726,12 @@ function RestockRequestsTab({
           </Table>
         </div>
       )}
+      {confirmDialog}
       {alreadyCounted && (
         <AlreadyCountedDialog
           request={alreadyCounted.request}
           message={alreadyCounted.message}
+          error={alreadyCounted.error}
           busy={receivingId === alreadyCounted.request.id}
           onClose={() => setAlreadyCounted(null)}
           onCloseCounted={() => runAction(alreadyCounted.request, "close_counted", { fingerprint: alreadyCounted.fingerprint })}
@@ -3563,23 +2756,17 @@ function RestockRequestsTab({
         />
       )}
       </Card>
+      {canAuthor && (
+        <StickerMuleAutoOrderCard showToast={showToast} refreshId={refreshId} ordersRefreshId={ordersRefreshId} />
+      )}
     </>
   );
 }
-
-// Main coloured a vendor's last scrape green/amber/red/muted; the kit has no
-// success tone, so completed reads in the default ink.
-function scrapeStatusTone(status) {
-  if (status === "failed") return "alert";
-  return status === "running" ? "warn" : "neutral";
-}
-
 // How an automatic order's outcome reads on the Restock tab: colour + label.
 function autoOrderSummary(order) {
+  const number = order.externalOrderNumber ? ` · #${order.externalOrderNumber}` : "";
+  if (order.revokedAt) return { tone: "text-ink-secondary", label: `Vendor order cancelled${number}` };
   if (order.status === "placed") {
-    const number = order.externalOrderNumber
-      ? ` · #${order.externalOrderNumber}`
-      : "";
     const total =
       order.amountCents != null
         ? ` · $${(order.amountCents / 100).toFixed(2)}`
@@ -3602,38 +2789,28 @@ function autoOrderSummary(order) {
   };
 }
 
-// Restock tab — the request's status pill, its automatic-order outcome and
-// the Mark Ordered action, in one cell.
+// Restock tab — the request's status and its automatic order's outcome.
 // The one call site passes every prop, so none needs a default.
 function RestockStatusCell({
   request,
-  receivingId,
-  runAction,
   canAuthor,
   evidence,
   loadEvidence,
 }) {
   const order = request.order;
-  // Mark Ordered eligibility: an owner, an open request, and no bot claim
-  // placing.
-  const canAct =
-    canAuthor && request.status === "open" && order?.status !== "placing" && !orderOutstanding(order);
   const summary = order ? autoOrderSummary(order) : null;
   // Links show only while their presigned URLs are live; an expired or empty
   // fetch falls back to the button, and live links keep a Refresh beside them.
   const liveShots =
     evidence && evidence.expiresAt > Date.now() ? evidence.screenshots : [];
-  const evidenceButton = (label) => (
-    <Button
-      type="button"
-      onClick={() => loadEvidence?.(request.id)}
-      variant="secondary"
-    >
+  const evidenceButton = (label, className) => (
+    <Button onClick={() => loadEvidence?.(request.id)} variant="primary" className={className}>
       {label}
     </Button>
   );
   return (
-    <TD>
+    <TD data-label="Status">
+      <div>
       <Badge
         tone={
           ["cancelled", "failed"].includes(request.status) ? "alert" : "neutral"
@@ -3649,40 +2826,33 @@ function RestockStatusCell({
               {order.error}
             </div>
           )}
-          {/* Owner-only: the screenshots show the billing account + totals; the route is requireAdmin. */}
-          {canAuthor && (
-            <div className="mt-[4px] flex gap-[8px] flex-wrap items-center">
-              {liveShots.length ? (
-                <>
-                  {liveShots.map((s) => (
-                    <a
-                      key={s.label}
-                      href={s.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-zinc-900 underline underline-offset-2"
-                    >
-                      {s.label} ↗
-                    </a>
-                  ))}
-                  {evidenceButton("Refresh")}
-                </>
-              ) : (
-                evidenceButton("Screenshots")
-              )}
-            </div>
-          )}
         </div>
       )}
-      {canAct && (
-        <Button
-          onClick={() => runAction(request, "mark_ordered")}
-          disabled={receivingId === request.id}
-          variant="secondary"
-          className="mt-[8px] block"
-        >
-          Mark Ordered
-        </Button>
+      </div>
+      {/* Owner-only: the screenshots show the billing account + totals; the route is requireAdmin.
+          On a phone this row spans the label column too: a lone button is full width, and the
+          links with Refresh swipe in one row. */}
+      {order && canAuthor && (
+        <div className="col-span-2 mt-[8px] flex md:flex-wrap items-center gap-2 u-mobile-slider">
+          {liveShots.length ? (
+            <>
+              {liveShots.map((s) => (
+                <a
+                  key={s.label}
+                  href={s.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center underline underline-offset-2"
+                >
+                  {s.label} ↗
+                </a>
+              ))}
+              {evidenceButton("Refresh")}
+            </>
+          ) : (
+            evidenceButton("Screenshots", "w-full md:w-auto")
+          )}
+        </div>
       )}
     </TD>
   );
@@ -3697,12 +2867,24 @@ const orderOutstanding = (order) => order?.outstanding ?? (!!order?.placedAt && 
 // is neither received nor revoked cannot be cancelled (the server 409s both).
 // A received request whose automatic order landed after that receipt gets
 // ONE more receive — the late order's own (the server admits exactly that).
+const lateAutoOrder = (request) => request.status === "received" && !!request.order?.landedAfterReceive;
+// Why a row offers no actions, or "". Receive and Cancel are owner-only writes. A cancelled request whose
+// order may still be out blocks the product's next order, so it keeps Receive and the vendor cancellation.
+function restockReadOnly(request, canAuthor) {
+  if (!canAuthor) return "View only";
+  if (request.order?.status === "placing") return "Auto-order in progress";
+  const live = ["open", "ordered"].includes(request.status) || lateAutoOrder(request)
+    || (request.status === "cancelled" && orderOutstanding(request.order));
+  return live ? "" : "Closed";
+}
+
 function RestockActionCell({
   request,
   draft,
   setReceiveDrafts,
   receivingId,
   runAction,
+  askThenEnd,
   canAuthor,
   onVendorCancel,
 }) {
@@ -3714,93 +2896,43 @@ function RestockActionCell({
         ...patch,
       },
     }));
-  // Receive / Cancel POST restock-requests/:id/action, an owner-only write:
-  // a technician reads the queue but gets no action controls.
-  if (!canAuthor)
-    return (
-      <TD>
-        <span className="text-ink-secondary">View only</span>
-      </TD>
-    );
-  if (request.order?.status === "placing")
-    return (
-      <TD>
-        <span className="text-ink-secondary">Auto-order in progress</span>
-      </TD>
-    );
-  const lateOrderReceive =
-    request.status === "received" && !!request.order?.landedAfterReceive;
-  // A cancelled request whose order may be out still blocks the product's next order: staff receive the goods when
-  // they arrive (or close it as already counted), or record the vendor cancellation. It never offers Cancel again.
-  const cancelledOut = request.status === "cancelled" && orderOutstanding(request.order);
-  if (!["open", "ordered"].includes(request.status) && !lateOrderReceive && !cancelledOut)
-    return (
-      <TD>
-        <span className="text-ink-secondary">Closed</span>
-      </TD>
-    );
-  const orderOut = orderOutstanding(request.order);
+  const readOnly = restockReadOnly(request, canAuthor);
+  if (readOnly) return <TD className="text-ink-secondary">{readOnly}</TD>;
+  const lateOrderReceive = lateAutoOrder(request);
+  const cancelHere = !lateOrderReceive && !orderOutstanding(request.order);
+  const canMarkOrdered = request.status === "open" && !orderOutstanding(request.order);
+  const busy = receivingId === request.id;
   return (
     <TD>
-      <div className="grid gap-[6px] min-w-[220px]">
-        <div className="grid grid-cols-[1fr_80px] gap-[6px]">
+      <div className="grid grid-cols-2 gap-2 md:min-w-[260px]">
+        <Field label="Amount received">
           <Input
-            value={
-              draft.quantity ??
-              request.order?.orderedQuantity ??
-              request.requestedQuantity ??
-              ""
-            }
-            onChange={(e) =>
-              setDraft({
-                quantity: e.target.value,
-              })
-            }
-            placeholder="Qty"
+            type="number"
+            inputMode="decimal"
+            min="0"
+            step="any"
+            disabled={busy}
+            value={draft.quantity ?? request.order?.orderedQuantity ?? request.requestedQuantity ?? ""}
+            onChange={(e) => setDraft({ quantity: e.target.value })}
           />
-
-          <Input
-            value={draft.unit ?? request.unit ?? request.inventoryUnit ?? ""}
-            onChange={(e) =>
-              setDraft({
-                unit: e.target.value,
-              })
-            }
-            placeholder="Unit"
-          />
-        </div>
-        <div className="flex flex-wrap gap-[6px]">
-          <Button
-            onClick={() => runAction(request, "receive")}
-            disabled={receivingId === request.id}
-            variant="primary"
-          >
-            Receive
-          </Button>
-          <Button
-            onClick={() => runAction(request, "close_counted")}
-            disabled={receivingId === request.id}
-            variant="secondary"
-          >
-            Close, already counted
-          </Button>
-          {lateOrderReceive || orderOut ? (
-            <VendorCancelControls
-              request={request}
-              late={lateOrderReceive}
-              busy={receivingId === request.id}
-              onVendorCancel={onVendorCancel}
-            />
-          ) : (
-            <Button
-              onClick={() => runAction(request, "cancel")}
-              disabled={receivingId === request.id}
-              variant="danger"
-            >
-              Cancel
-            </Button>
-          )}
-        </div>
+        </Field>
+        <Field label="Unit received">
+          <UnitSelect value={draft.unit ?? request.unit ?? request.inventoryUnit ?? ""} onChange={(e) => setDraft({ unit: e.target.value })} disabled={busy} />
+        </Field>
+        <Button variant="primary" disabled={busy} onClick={() => runAction(request, "receive")} className={canMarkOrdered ? "" : "col-span-full"}>
+          Receive
+        </Button>
+        {canMarkOrdered && (
+          <Button variant="primary" disabled={busy} onClick={() => runAction(request, "mark_ordered")}>Mark Ordered</Button>
+        )}
+        <Button variant="primary" disabled={busy} onClick={() => askThenEnd(request, "close_counted")} className={cancelHere ? "" : "col-span-full"}>
+          Close, already counted
+        </Button>
+        {cancelHere ? (
+          <Button variant="ghost" disabled={busy} onClick={() => askThenEnd(request, "cancel")}>Cancel</Button>
+        ) : (
+          <VendorCancelControls request={request} late={lateOrderReceive} busy={busy} onVendorCancel={onVendorCancel} />
+        )}
       </div>
     </TD>
   );
@@ -3814,11 +2946,11 @@ function VendorCancelControls({ request, late, busy, onVendorCancel }) {
   return (
     <>
       {request.order.id && (
-        <Button onClick={() => onVendorCancel(request)} disabled={busy} variant="secondary">
+        <Button variant="primary" className="col-span-full" disabled={busy} onClick={() => onVendorCancel(request)}>
           Record vendor cancellation
         </Button>
       )}
-      <span className="basis-full text-ink-secondary text-ui-body">
+      <span className="col-span-full text-ink-secondary text-ui-body">
         {late
           ? "Late auto-order — receive it, or record a vendor cancellation."
           : "Order out — receive it when it arrives, or record a vendor cancellation."}
@@ -3858,6 +2990,24 @@ const COMPLETION_SERVICE_LINES = [
     label: "Palm",
   },
 ];
+
+// One tap picks a line. null = the whole-list choice ("All" or "Not tagged").
+function ServiceLineChoices({ name, wholeLabel, lines, onChange }) {
+  const picked = lines || [];
+  return (
+    <div role="group" aria-label={name} className="grid grid-cols-2 gap-x-3 md:flex md:flex-wrap md:gap-x-5">
+      <Checkbox label={wholeLabel} checked={!lines} onChange={(e) => onChange(e.target.checked ? null : [])} />
+      {COMPLETION_SERVICE_LINES.map(({ id, label }) => (
+        <Checkbox
+          key={id}
+          label={label}
+          checked={picked.includes(id)}
+          onChange={(e) => onChange(e.target.checked ? [...picked, id] : picked.filter((x) => x !== id))}
+        />
+      ))}
+    </div>
+  );
+}
 
 // Auto-reorder + per-visit consumable authoring for one product: its own
 // form state and save path (PUT /admin/inventory/:id).
@@ -3906,145 +3056,49 @@ function AutoReorderEditor({
       setAutoSaving(false);
     }
   };
+  const unit = product.inventoryUnit ? ` (${unitText(product.inventoryUnit)})` : "";
+  const picked = vendors.find((v) => String(v.id) === String(autoForm.autoReorderVendorId));
+  const isStickerMule = Number(picked?.code) === 25 || /sticker\s*mule/i.test(String(picked?.name || ""));
+  const set = (field) => (e) => setAutoForm((f) => ({ ...f, [field]: e.target.value }));
   return (
-    <div className="mb-[12px]">
-      <div className="text-ui-body text-ink-secondary mb-[6px]">
-        Auto-reorder
+    <DetailSection title="Auto-reorder">
+      <Checkbox
+        label="Reorder when low"
+        checked={!!autoForm.autoReorderEnabled}
+        onChange={(e) => setAutoForm((f) => ({ ...f, autoReorderEnabled: e.target.checked }))}
+      />
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="Reorder from" className="col-span-full">
+          <Select value={autoForm.autoReorderVendorId} onChange={set("autoReorderVendorId")}>
+            <option value="">No vendor</option>
+            {vendors.map((v) => (
+              <option key={v.id} value={v.id}>{v.name}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={`Reorder amount${unit}`}>
+          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.reorderQuantity} onChange={set("reorderQuantity")} />
+        </Field>
+        <Field label={`Used per visit${unit}`}>
+          <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.perCompletionUsage} onChange={set("perCompletionUsage")} />
+        </Field>
       </div>
-      <div className="flex gap-[8px] items-center flex-wrap text-ui-body">
-        <Checkbox
-          label="Reorder when low"
-          checked={!!autoForm.autoReorderEnabled}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              autoReorderEnabled: e.target.checked,
-            }))
-          }
-        />
-        <Select
-          value={autoForm.autoReorderVendorId}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              autoReorderVendorId: e.target.value,
-            }))
-          }
-          className="w-[160px]"
-        >
-          <option value="">No vendor</option>
-          {vendors.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name}
-            </option>
-          ))}
-        </Select>
-        <Input
-          type="number"
-          step="0.0001"
-          min="0"
-          placeholder="Reorder qty"
-          title="Quantity to request when stock reaches the low-stock threshold"
-          value={autoForm.reorderQuantity}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              reorderQuantity: e.target.value,
-            }))
-          }
-          className="w-[100px]"
-        />
-
-        <Input
-          type="number"
-          step="0.0001"
-          min="0"
-          placeholder="Used per visit"
-          title="Units consumed by every completed visit (yard-sign kit items); blank = not a per-visit consumable"
-          value={autoForm.perCompletionUsage}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              perCompletionUsage: e.target.value,
-            }))
-          }
-          className="w-[110px]"
-        />
-
-        <Button
-          type="button"
-          onClick={saveAutoReorder}
-          disabled={autoSaving}
-          variant="primary"
-        >
-          {autoSaving ? "Saving…" : "Save"}
+      <div className="ui-label">Used on</div>
+      <ServiceLineChoices
+        name="Used on"
+        wholeLabel="All"
+        lines={autoForm.perCompletionServiceLines}
+        onChange={(lines) => setAutoForm((f) => ({ ...f, perCompletionServiceLines: lines }))}
+      />
+      <Button onClick={saveAutoReorder} disabled={autoSaving} variant="primary" className="w-full md:w-auto">
+        {autoSaving ? "Saving…" : "Save auto-reorder"}
+      </Button>
+      {isStickerMule && (
+        <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>
+          Open Sticker Mule limits
         </Button>
-      </div>
-      <div
-        title="Which completed visits consume this item. All = every service line."
-        className="flex gap-[10px] items-center flex-wrap text-ui-body mt-[6px]"
-      >
-        <span className="text-ink-secondary">Used on:</span>
-        <Checkbox
-          label="All"
-          checked={autoForm.perCompletionServiceLines == null}
-          onChange={(e) =>
-            setAutoForm((f) => ({
-              ...f,
-              perCompletionServiceLines: e.target.checked ? null : [],
-            }))
-          }
-        />
-        {COMPLETION_SERVICE_LINES.map((line) => {
-          const scoped = Array.isArray(autoForm.perCompletionServiceLines);
-          const on =
-            scoped && autoForm.perCompletionServiceLines.includes(line.id);
-          return (
-            <Checkbox
-              key={line.id}
-              label={line.label}
-              disabled={!scoped}
-              checked={on}
-              onChange={(e) =>
-                setAutoForm((f) => {
-                  const cur = Array.isArray(f.perCompletionServiceLines)
-                    ? f.perCompletionServiceLines
-                    : [];
-                  return {
-                    ...f,
-                    perCompletionServiceLines: e.target.checked
-                      ? [...new Set([...cur, line.id])]
-                      : cur.filter((x) => x !== line.id),
-                  };
-                })
-              }
-            />
-          );
-        })}
-      </div>
-      {(() => {
-        const picked = vendors.find(
-          (v) => String(v.id) === String(autoForm.autoReorderVendorId),
-        );
-        const isStickerMule =
-          Number(picked?.code) === 25 ||
-          /sticker\s*mule/i.test(String(picked?.name || ""));
-        if (!isStickerMule) return null;
-        return (
-          <div className="mt-[6px] text-ui-caption text-ink-secondary">
-            Sticker Mule auto-reorder switch and spending limits are managed on the{" "}
-            <button
-              type="button"
-              className="underline text-zinc-900 bg-transparent border-0 p-0 cursor-pointer"
-              onClick={() => navigate({ search: "?tab=restock" })}
-            >
-              Restock tab
-            </button>
-            .
-          </div>
-        );
-      })()}
-    </div>
+      )}
+    </DetailSection>
   );
 }
 // Which service lines apply this product (products_catalog.service_lines).
@@ -4055,7 +3109,6 @@ function ServiceLinesEditor({ product, showToast, onInventoryChanged }) {
     Array.isArray(product.serviceLines) ? product.serviceLines : null,
   );
   const [saving, setSaving] = useState(false);
-  const tagged = Array.isArray(lines);
   const saveServiceLines = async () => {
     setSaving(true);
     try {
@@ -4072,40 +3125,12 @@ function ServiceLinesEditor({ product, showToast, onInventoryChanged }) {
     }
   };
   return (
-    <div className="mb-[12px]">
-      <div className="text-ui-body text-ink-secondary mb-[6px]">
-        Service lines
-      </div>
-      <div
-        title="Which service lines apply this product. The tech lawn sheet lists Lawn products only; Not tagged = the sheets go by the category."
-        className="flex gap-[10px] items-center flex-wrap text-ui-body"
-      >
-        <span className="text-ink-secondary">Applied on:</span>
-        <Checkbox
-          label="Not tagged"
-          checked={!tagged}
-          onChange={(e) => setLines(e.target.checked ? null : [])}
-        />
-        {COMPLETION_SERVICE_LINES.map((line) => (
-          <Checkbox
-            key={line.id}
-            label={line.label}
-            disabled={!tagged}
-            checked={tagged && lines.includes(line.id)}
-            onChange={(e) =>
-              setLines((cur) =>
-                e.target.checked
-                  ? [...new Set([...(cur || []), line.id])]
-                  : (cur || []).filter((x) => x !== line.id),
-              )
-            }
-          />
-        ))}
-        <Button type="button" onClick={saveServiceLines} disabled={saving} variant="primary">
-          {saving ? "Saving…" : "Save"}
-        </Button>
-      </div>
-    </div>
+    <DetailSection title="Service lines">
+      <ServiceLineChoices name="Service lines" wholeLabel="Not tagged" lines={lines} onChange={setLines} />
+      <Button onClick={saveServiceLines} disabled={saving} variant="primary" className="w-full md:w-auto">
+        {saving ? "Saving…" : "Save service lines"}
+      </Button>
+    </DetailSection>
   );
 }
 // Whether the Bid kit product list prints this product under "Products proposed for bid work" (products_catalog.bid_list), for a
@@ -4121,7 +3146,7 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
         method: "PUT",
         body: JSON.stringify({ bidList: onList }),
       });
-      showToast?.("Bid kit product list setting saved");
+      showToast?.("Saved. Sign off the bid kit product list again.");
       onInventoryChanged?.();
     } catch (e) {
       showToast?.(`Failed: ${e.message}`);
@@ -4130,521 +3155,146 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
     }
   };
   return (
-    <div className="mb-[12px]">
-      <div className="text-ui-body text-ink-secondary mb-[6px]">
-        Bid kit product list
-      </div>
-      <div className="flex gap-[10px] items-center flex-wrap text-ui-body">
-        <Checkbox
-          label="Show on the Bid kit product list (bid work)"
-          checked={onList}
-          onChange={(e) => setOnList(e.target.checked)}
-        />
-        <Button type="button" onClick={saveBidList} disabled={saving} variant="primary">
-          {saving ? "Saving…" : "Save"}
-        </Button>
-      </div>
-      <div className="text-ui-body text-ink-secondary mt-[4px]">
-        Adds this product under &apos;Products proposed for bid work&apos;. You sign off the list again after a change.
-      </div>
+    <DetailSection title="Bid kit product list">
+      <Checkbox
+        label="Show on the Bid kit product list (bid work)"
+        checked={onList}
+        onChange={(e) => setOnList(e.target.checked)}
+      />
+      <Button onClick={saveBidList} disabled={saving} variant="primary" className="w-full md:w-auto">
+        {saving ? "Saving…" : "Save bid list"}
+      </Button>
+    </DetailSection>
+  );
+}
+function AddPriceForm({ vendors, onSave }) {
+  const choices = vendors.filter((v) => v.active);
+  const [vendorId, setVendorId] = useState("");
+  const [price, setPrice] = useState("");
+  const [qty, setQty] = useState("");
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    // A refused price stays in the form, to be fixed and sent again.
+    if (await onSave(vendorId || choices[0]?.id, price, qty)) {
+      setPrice("");
+      setQty("");
+    }
+    setSaving(false);
+  };
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <Field label="Vendor" className="col-span-full">
+        <Select value={vendorId || choices[0]?.id} onChange={(e) => setVendorId(e.target.value)} disabled={saving}>
+          {choices.map((v) => (
+            <option key={v.id} value={v.id}>{v.name}</option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Price">
+        <Input value={price} onChange={(e) => setPrice(e.target.value)} type="number" inputMode="decimal" step="0.01" min="0" disabled={saving} />
+      </Field>
+      <Field label="Quantity">
+        <Input value={qty} onChange={(e) => setQty(e.target.value)} placeholder="e.g. 32 oz" disabled={saving} />
+      </Field>
+      <Button onClick={save} disabled={saving || !(Number(price) > 0)} variant="primary" className="col-span-full">
+        Add Price
+      </Button>
     </div>
   );
 }
+function VendorPriceRow({ vp }) {
+  const unitCost =
+    formatUnitPriceList(vp.unitPrices) ||
+    (vp.normalizedUnitPrice != null && vp.normalizedUnit && formatUnitCost(vp.normalizedUnitPrice, vp.normalizedUnit));
+  const href = safeExternalHref(vp.url);
+  return (
+    <li className="inv-line">
+      <span className="font-medium">{vp.vendorName}{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
+      <span className="u-nums font-medium">{formatMoney(vp.price)}</span>
+      <span className="inv-line-meta u-nums">
+        {[
+          vp.quantity,
+          unitCost,
+          vp.sourceType && String(vp.sourceType).replace(/_/g, " "),
+          vp.availability,
+          vp.branchLocation,
+          vp.confidenceScore != null && `${Math.round(vp.confidenceScore * 100)}% conf`,
+          vp.lastChecked && formatETDate(vp.lastChecked),
+        ].filter(Boolean).join(" · ")}
+      </span>
+      {href && (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="col-span-full inline-flex min-h-11 items-center justify-self-start text-zinc-900 underline underline-offset-2">
+          Open vendor page
+        </a>
+      )}
+    </li>
+  );
+}
+
+function ProductFacts({ product }) {
+  const unit = unitText(product.inventoryUnit);
+  const facts = [
+    ["Formulation", product.formulation],
+    ["Size (oz)", product.unitSizeOz],
+    ["SKU", product.sku],
+    ["Stock", product.inventoryOnHand != null ? `${product.inventoryOnHand} ${unit}` : "not set"],
+    ["Low at", product.lowStockThreshold != null && `${product.lowStockThreshold} ${unit}`],
+  ];
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 pb-3 text-ui-body">
+      {facts.filter(([, value]) => value).map(([label, value]) => (
+        <span key={label} className="text-ink-secondary">
+          {label}: <span className="text-zinc-900">{value}</span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// Everything below the facts is authored by the owner only: the server refuses a
+// technician's write and sends them no prices (owner 2026-10-03, "narrow").
 function ExpandedProduct({
-  labelPipelineEnabled = false,
-  labelRatesEnabled = false,
+  labelPipelineEnabled,
+  labelRatesEnabled,
   product,
   vendors,
-  canAuthor = false,
+  canAuthor,
   onSave,
   onInventoryChanged,
   showToast,
+  onClose,
 }) {
   usePublishIntelligenceBarPageData({ product_id: product.id });
-  const { lastMutation } = useIntelligenceBarActions();
-  const inventoryRefresh =
-    lastMutation?.product_id === product.id ? lastMutation.id : null;
-  const [vendorId, setVendorId] = useState(vendors[0]?.id || "");
-  const [price, setPrice] = useState("");
-  const [qty, setQty] = useState("");
-  const [movements, setMovements] = useState([]);
-  const [movementLoading, setMovementLoading] = useState(true);
-  const movementSequence = useRef(0);
-  const [adjustForm, setAdjustForm] = useState(() => ({
-    movementType: "restock",
-    quantity: "",
-    unit: product.inventoryUnit || "oz",
-    lotNumber: "",
-    reason: "",
-    note: "",
-    idempotencyKey: newAdjustmentKey(),
-  }));
-  const [adjusting, setAdjusting] = useState(false);
-  const adjustingRef = useRef(false);
-  const loadMovements = useCallback(async () => {
-    const sequence = ++movementSequence.current;
-    // Movements are owner-only (rows carry costUsed; owner 2026-10-03,
-    // "narrow"): a technician's expanded product never asks for them.
-    if (!canAuthor) {
-      setMovements([]);
-      setMovementLoading(false);
-      return;
-    }
-    setMovementLoading(true);
-    try {
-      const data = await adminFetch(`/admin/inventory/${product.id}/movements`);
-      if (sequence === movementSequence.current)
-        setMovements(data.movements || []);
-    } catch {
-      if (sequence === movementSequence.current) setMovements([]);
-    } finally {
-      if (sequence === movementSequence.current) setMovementLoading(false);
-    }
-  }, [product.id, canAuthor]);
-  useEffect(() => {
-    void loadMovements();
-    setAdjustForm((f) => ({
-      ...f,
-      unit: product.inventoryUnit || f.unit || "oz",
-    }));
-    return () => {
-      movementSequence.current += 1;
-    };
-  }, [loadMovements, product.inventoryUnit, inventoryRefresh]);
-
-  const submitAdjustment = async () => {
-    // One send at a time: a second tap while the first is saving does nothing.
-    if (adjustingRef.current) return;
-    if (!adjustForm.quantity || !adjustForm.unit) {
-      showToast?.("Amount and unit required");
-      return;
-    }
-    adjustingRef.current = true;
-    setAdjusting(true);
-    try {
-      await adminFetch(`/admin/inventory/${product.id}/adjust`, {
-        method: "POST",
-        body: JSON.stringify({
-          ...adjustForm,
-          quantity: Number(adjustForm.quantity),
-        }),
-      });
-      showToast?.("Inventory adjusted");
-      setAdjustForm((f) => ({
-        ...f,
-        quantity: "",
-        lotNumber: "",
-        reason: "",
-        note: "",
-        idempotencyKey: newAdjustmentKey(),
-      }));
-      await loadMovements();
-      onInventoryChanged?.();
-    } catch (e) {
-      // A failure keeps the draft's key, so sending it again cannot apply it
-      // twice. A 409 ends the draft (its key was already saved with other
-      // values, or the save did not verify): start a new one, show the history.
-      if (e.status === 409) {
-        showToast?.("Not applied. Check Movement History: an earlier send of this adjustment may already be saved.");
-        setAdjustForm((f) => ({ ...f, quantity: "", idempotencyKey: newAdjustmentKey() }));
-        await loadMovements();
-        onInventoryChanged?.();
-      } else {
-        showToast?.(`Failed: ${e.message}`);
-      }
-    } finally {
-      adjustingRef.current = false;
-      setAdjusting(false);
-    }
-  };
-  const queueRefresh = async (vendorPricing) => {
-    try {
-      const data = await adminFetch(
-        `/admin/inventory/${product.id}/pricing/refresh`,
-        {
-          method: "POST",
-          body: JSON.stringify({ vendorId: vendorPricing.vendorId }),
-        },
-      );
-      showToast?.(data.message || "Refresh queued");
-    } catch (e) {
-      showToast?.(`Refresh failed: ${e.message}`);
-    }
+  const shared = { product, showToast, onInventoryChanged };
+  // Back to the row that was opened, so a long detail does not leave the reader lost.
+  const close = (event) => {
+    const row = event.currentTarget.closest("tr")?.previousElementSibling;
+    onClose();
+    row?.querySelector("button")?.focus();
   };
   return (
-    <div className="p-[12px]">
-      {" "}
-      <div className="flex gap-[16px] mb-[12px] flex-wrap text-ui-body">
-        {product.formulation && (
-          <span className="text-ink-secondary">
-            Formulation:{" "}
-            <span className="text-zinc-900">{product.formulation}</span>
-          </span>
-        )}
-        {product.unitSizeOz && (
-          <span className="text-ink-secondary">
-            Size (oz):{" "}
-            <span className="text-zinc-900">{product.unitSizeOz}</span>
-          </span>
-        )}
-        {product.sku && (
-          <span className="text-ink-secondary">
-            SKU: <span className="text-zinc-900">{product.sku}</span>
-          </span>
-        )}
-        <span className="text-ink-secondary">
-          Stock:{" "}
-          <span>
-            {product.inventoryOnHand != null
-              ? `${product.inventoryOnHand} ${product.inventoryUnit || ""}`
-              : "not set"}
-          </span>
-        </span>
-        {product.lowStockThreshold != null && (
-          <span className="text-ink-secondary">
-            Low at:{" "}
-            <span className="text-zinc-900">
-              {product.lowStockThreshold} {product.inventoryUnit || ""}
-            </span>
-          </span>
-        )}
-      </div>
-      {/* Authoring only: PUT /admin/inventory/:id is requireAdmin, so a
-           technician would only ever see a 403 here. */}
+    <div className="p-3">
+      <ProductFacts product={product} />
       {canAuthor && (
-        <ServiceLinesEditor
-          product={product}
-          showToast={showToast}
-          onInventoryChanged={onInventoryChanged}
-        />
-      )}
-      {canAuthor && (
-        <BidListEditor
-          key={`bid-${product.id}-${product.bidList === true}`}
-          product={product}
-          showToast={showToast}
-          onInventoryChanged={onInventoryChanged}
-        />
-      )}
-      {canAuthor && (
-        <AutoReorderEditor
-          product={product}
-          vendors={vendors}
-          showToast={showToast}
-          onInventoryChanged={onInventoryChanged}
-        />
-      )}
-      {canAuthor && labelPipelineEnabled && (
-        <ProductLabelReview key={product.id} product={product} />
-      )}
-      {canAuthor && labelRatesEnabled && (
-        <ProductLabelReview
-          key={`rates-${product.id}`}
-          product={product}
-          kind="rates"
-        />
-      )}
-      {/* Vendor prices are owner-only (owner 2026-10-03, "narrow"); the
-           server already sends a technician none. */}
-      {canAuthor && product.vendorPricing.length > 0 && (
-        <div className="mb-[12px]">
-          {" "}
-          <div className="text-ui-body text-ink-secondary mb-[6px]">
-            Vendor Prices
-          </div>{" "}
-          <div className="grid gap-[4px]">
-            {product.vendorPricing.map((vp, i) => (
-              <div
-                key={i}
-                className="flex items-center gap-[12px] text-ui-body"
-              >
-                {" "}
-                <span className="text-zinc-900 font-medium min-w-[140px]">
-                  {vp.vendorName}
-                </span>{" "}
-                <span className="u-nums">${vp.price.toFixed(2)}</span>
-                {vp.quantity && (
-                  <span className="text-ink-secondary u-nums">{vp.quantity}</span>
-                )}
-                {(() => {
-                  const unitLabel =
-                    formatUnitPriceList(vp.unitPrices) ||
-                    (vp.normalizedUnitPrice != null && vp.normalizedUnit
-                      ? formatUnitCost(
-                          vp.normalizedUnitPrice,
-                          vp.normalizedUnit,
-                        )
-                      : null);
-                  return unitLabel ? (
-                    <span className="text-ink-secondary text-ui-body">
-                      {unitLabel}
-                    </span>
-                  ) : null;
-                })()}
-                {vp.sourceType && (
-                  <Badge tone="neutral">
-                    {String(vp.sourceType).replace(/_/g, " ")}
-                  </Badge>
-                )}
-                {vp.availability && (
-                  <span className="text-ink-secondary text-ui-body">
-                    {vp.availability}
-                  </span>
-                )}
-                {vp.branchLocation && (
-                  <span className="text-ink-secondary text-ui-body">
-                    {vp.branchLocation}
-                  </span>
-                )}
-                {vp.confidenceScore != null && (
-                  <span className="text-ink-secondary text-ui-body">
-                    {Math.round(vp.confidenceScore * 100)}% conf
-                  </span>
-                )}
-                {vp.isBest && <Badge tone="neutral">Best</Badge>}
-                {vp.url && (
-                  <a
-                    href={vp.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-zinc-900 text-ui-body underline underline-offset-2"
-                  >
-                    Open
-                  </a>
-                )}
-                {vp.lastChecked && (
-                  <span className="text-ink-secondary text-ui-body">
-                    {new Date(vp.lastChecked).toLocaleDateString()}
-                  </span>
-                )}
-                {canAuthor && (
-                  <Button onClick={() => queueRefresh(vp)} variant="secondary">
-                    Refresh
-                  </Button>
-                )}
-              </div>
-            ))}
-          </div>{" "}
+        <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
+          <ProductStockPanel {...shared} />
+          <DetailSection title="Vendor prices">
+            {product.vendorPricing.length > 0 && (
+              <ul className="m-0 list-none p-0">
+                {product.vendorPricing.map((vp, i) => <VendorPriceRow key={i} vp={vp} />)}
+              </ul>
+            )}
+            <AddPriceForm vendors={vendors} onSave={(...values) => onSave(product.id, ...values)} />
+          </DetailSection>
+          <AutoReorderEditor {...shared} vendors={vendors} />
+          <ServiceLinesEditor {...shared} />
+          <BidListEditor key={`bid-${product.id}-${product.bidList === true}`} {...shared} />
+          {labelPipelineEnabled && <ProductLabelReview product={product} />}
+          {labelRatesEnabled && <ProductLabelReview product={product} kind="rates" />}
         </div>
       )}
-      {/* Prices and stock are authored by the owner only (PUT .../pricing and
-          POST .../adjust are admin-only): a technician reads them. */}
-      {canAuthor && (
-        <div className="flex gap-[8px] items-end">
-          {" "}
-          <Field label="Vendor">
-            <Select
-              value={vendorId}
-              onChange={(e) => setVendorId(e.target.value)}
-              className="w-[160px]"
-            >
-              {vendors
-                .filter((v) => v.active)
-                .map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                  </option>
-                ))}
-            </Select>
-          </Field>{" "}
-          <Field label="Price">
-            <Input
-              value={price}
-              onChange={(e) => setPrice(e.target.value)}
-              type="number"
-              step="0.01"
-              placeholder="0.00"
-              className="w-[100px]"
-            />
-          </Field>{" "}
-          <Field label="Quantity">
-            <Input
-              value={qty}
-              onChange={(e) => setQty(e.target.value)}
-              placeholder="e.g. 32 oz"
-              className="w-[120px]"
-            />
-          </Field>{" "}
-          <Button
-            onClick={() => {
-              if (price) {
-                onSave(product.id, vendorId, price, qty);
-                setPrice("");
-                setQty("");
-              }
-            }}
-            variant="primary"
-          >
-            Add Price
-          </Button>{" "}
-        </div>
-      )}{" "}
-      {/* Stock adjustment and movement history are owner-only: movement rows
-           carry costUsed (owner 2026-10-03, "narrow"). */}
-      {canAuthor && (
-      <div className="grid grid-cols-[minmax(260px,380px)_1fr] gap-[12px] mt-[14px]">
-        {" "}
-        {canAuthor && (
-          <Card className="p-3">
-            {" "}
-            <div className="text-ui-body text-ink-secondary mb-[8px]">
-              Manual Adjustment
-            </div>{" "}
-
-            <div className="grid grid-cols-2 gap-[8px]">
-              {" "}
-              <Select
-                value={adjustForm.movementType}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    movementType: e.target.value,
-                  }))
-                }
-              >
-                {" "}
-                <option value="restock">Restock</option>{" "}
-                <option value="correction">Correction</option>{" "}
-                <option value="damaged_lost">Damaged/Lost</option>{" "}
-              </Select>{" "}
-              <div className="flex gap-[6px]">
-                {" "}
-                <Input
-                  value={adjustForm.quantity}
-                  onChange={(e) =>
-                    setAdjustForm((f) => ({
-                      ...f,
-                      quantity: e.target.value,
-                    }))
-                  }
-                  type="number"
-                  step="0.0001"
-                  placeholder="Amount"
-                  className="w-full"
-                />{" "}
-                <Input
-                  value={adjustForm.unit}
-                  onChange={(e) =>
-                    setAdjustForm((f) => ({
-                      ...f,
-                      unit: e.target.value,
-                    }))
-                  }
-                  placeholder="unit"
-                  className="w-[70px]"
-                />{" "}
-              </div>{" "}
-              <Input
-                value={adjustForm.lotNumber}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    lotNumber: e.target.value,
-                  }))
-                }
-                placeholder="Lot number"
-              />{" "}
-              <Input
-                value={adjustForm.reason}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    reason: e.target.value,
-                  }))
-                }
-                placeholder="Reason"
-              />{" "}
-              <Input
-                value={adjustForm.note}
-                onChange={(e) =>
-                  setAdjustForm((f) => ({
-                    ...f,
-                    note: e.target.value,
-                  }))
-                }
-                placeholder="Note"
-                className="col-span-full"
-              />{" "}
-            </div>{" "}
-            <Button
-              onClick={submitAdjustment}
-              variant="primary"
-              className="mt-[8px] w-full"
-              disabled={adjusting}
-            >
-              {adjusting ? "Applying…" : "Apply Adjustment"}
-            </Button>{" "}
-          </Card>
-        )}{" "}
-        <Card className="p-3 min-w-[0px]">
-          {" "}
-          <div className="text-ui-body text-ink-secondary mb-[8px]">
-            Movement History
-          </div>
-          {movementLoading ? (
-            <div className="text-ink-secondary text-ui-body">
-              Loading movements...
-            </div>
-          ) : movements.length === 0 ? (
-            <div className="text-ink-secondary text-ui-body">
-              No inventory movements yet.
-            </div>
-          ) : (
-            // overflowX spelled explicitly (not the `overflow` shorthand) so
-            // the serialized style attribute contains "overflow-x: auto" and
-            // the index.css scroll-shadow affordance selector matches.
-            <div className="max-h-[220px] overflow-y-auto overflow-x-auto">
-              {" "}
-              <Table className="w-full">
-                <THead>
-                  <TR>
-                    {["Date", "Type", "Amount", "Stock", "Job/Reason"].map(
-                      (h) => (
-                        <TH key={h}>{h}</TH>
-                      ),
-                    )}
-                  </TR>
-                </THead>
-                <TBody>
-                  {movements.map((m) => (
-                    <TR key={m.id}>
-                      <TD nums className="text-ink-secondary">
-                        {m.createdAt
-                          ? new Date(m.createdAt).toLocaleDateString()
-                          : "—"}
-                      </TD>
-                      <TD>
-                        <Badge
-                          tone={
-                            m.movementType === "damaged_lost"
-                              ? "alert"
-                              : "neutral"
-                          }
-                        >
-                          {m.movementType}
-                        </Badge>
-                      </TD>
-                      <TD nums>
-                        {m.quantity ?? "—"} {m.unit || ""}
-                      </TD>
-                      <TD nums>
-                        {m.stockBefore ?? "—"} → {m.stockAfter ?? "—"}
-                      </TD>
-                      <TD className="text-ink-secondary">
-                        {m.customerName ||
-                          m.metadata?.reason ||
-                          m.metadata?.note ||
-                          "—"}
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>{" "}
-            </div>
-          )}
-        </Card>{" "}
-      </div>
-      )}{" "}
+      <Button variant="ghost" className="w-full xl:hidden" onClick={close}>Close</Button>
     </div>
   );
 }
@@ -4684,6 +3334,14 @@ const STATUS_OPTIONS = [
     label: "Retired",
   },
 ];
+const REGISTRY_VIEWS = [
+  ["all", "All", () => true],
+  ["public", "Public", (p) => p.customerVisibility === "public"],
+  ["portal", "Portal", (p) => p.customerVisibility === "portal_only"],
+  ["draft", "Drafts", (p) => p.contentStatus === "draft"],
+  ["needs_content", "Needs content", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
+];
+
 function RegistryTab({ showToast }) {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -4749,55 +3407,16 @@ function RegistryTab({ showToast }) {
       showToast(`Failed: ${e.message}`);
     }
   };
-  const filtered = products.filter((p) => {
-    if (filter === "all") return true;
-    if (filter === "public") return p.customerVisibility === "public";
-    if (filter === "portal") return p.customerVisibility === "portal_only";
-    if (filter === "draft") return p.contentStatus === "draft";
-    if (filter === "needs_content")
-      return p.customerVisibility !== "internal_only" && !p.publicSummary;
-    return true;
-  });
+  const filtered = products.filter(REGISTRY_VIEWS.find(([key]) => key === filter)[2]);
   if (loadError) return <LoadRetry what="the registry" error={loadError} onRetry={() => { setLoadError(null); load(); }} />;
   if (loading)
     return <ActionFeedback>Loading...</ActionFeedback>;
   return (
     <div>
-      <div className="flex gap-[6px] mb-[12px] flex-wrap">
-        {[
-          {
-            key: "all",
-            label: "All Products",
-          },
-          {
-            key: "public",
-            label: "Public",
-          },
-          {
-            key: "portal",
-            label: "Portal",
-          },
-          {
-            key: "draft",
-            label: "Drafts",
-          },
-          {
-            key: "needs_content",
-            label: "Needs Content",
-          },
-        ].map((f) => (
-          <Button
-            key={f.key}
-            onClick={() => setFilter(f.key)}
-            variant={filter === f.key ? "primary" : "secondary"}
-            aria-pressed={filter === f.key}
-          >
-            {f.label}
-          </Button>
+      <div role="group" aria-label="Registry view" className="inv-tabs-row u-scroll-strip mb-3">
+        {REGISTRY_VIEWS.map(([key, label, matches]) => (
+          <CountTab key={key} label={label} showCount value={products.filter(matches).length} active={filter === key} onClick={() => setFilter(key)} />
         ))}
-        <span className="text-ink-secondary text-ui-body self-center ml-[8px]">
-          {filtered.length} product{filtered.length !== 1 ? "s" : ""}
-        </span>
       </div>
 
       <div className="grid gap-[8px]">
@@ -4810,9 +3429,9 @@ function RegistryTab({ showToast }) {
             (s) => s.value === (p.contentStatus || "draft"),
           );
           return (
-            <Card key={p.id} className="p-5 mb-3 p-[12px]">
-              <div className="flex items-center gap-[10px]">
-                <span className="text-zinc-900 font-medium flex-[1]">
+            <Card key={p.id} className="p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-ui-body text-zinc-900 font-medium basis-full md:basis-0 md:flex-1">
                   {p.name}
                 </span>
                 <span className="text-ui-body text-ink-secondary">
@@ -4825,15 +3444,16 @@ function RegistryTab({ showToast }) {
                   {stat.label}
                 </Badge>
                 {!isEditing && (
-                  <Button onClick={() => startEdit(p)} variant="secondary">
-                    Edit
-                  </Button>
+                  <>
+                    {p.publicSummary && <div className="basis-full text-ui-body text-ink-secondary md:order-1">{p.publicSummary}</div>}
+                    <Button onClick={() => startEdit(p)} variant="primary" className="w-full md:w-auto">Edit</Button>
+                  </>
                 )}
               </div>
 
               {isEditing && (
-                <div className="grid gap-[10px]">
-                  <div className="grid grid-cols-3 gap-[8px]">
+                <div className="mt-3 grid gap-3">
+                  <div className="grid gap-3 md:grid-cols-3">
                     <Field label="Visibility">
                       <Select
                         value={form.customerVisibility}
@@ -4882,7 +3502,7 @@ function RegistryTab({ showToast }) {
                     </Field>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-[8px]">
+                  <div className="grid gap-3 md:grid-cols-2">
                     <Field label="Target Pests (comma-separated)">
                       <Input
                         value={form.targetPests}
@@ -4939,7 +3559,7 @@ function RegistryTab({ showToast }) {
                     />
                   </Field>
 
-                  <div className="grid grid-cols-2 gap-[8px]">
+                  <div className="grid gap-3 md:grid-cols-2">
                     <Field label="Customer Safety Summary">
                       <Textarea
                         value={form.customerSafetySummary}
@@ -4970,23 +3590,10 @@ function RegistryTab({ showToast }) {
                     </Field>
                   </div>
 
-                  <div className="flex gap-[8px] justify-end">
-                    <Button
-                      onClick={() => setEditing(null)}
-                      variant="secondary"
-                    >
-                      Cancel
-                    </Button>
-                    <Button onClick={() => save(p.id)} variant="primary">
-                      Save Registry
-                    </Button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button variant="ghost" className="w-full" onClick={() => setEditing(null)}>Cancel</Button>
+                    <Button variant="primary" className="w-full" onClick={() => save(p.id)}>Save registry</Button>
                   </div>
-                </div>
-              )}
-
-              {!isEditing && p.publicSummary && (
-                <div className="mt-[6px] text-ui-body text-ink-secondary">
-                  {p.publicSummary}
                 </div>
               )}
             </Card>
@@ -5037,115 +3644,64 @@ function VendorsTab({ showToast }) {
   if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
   if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-[12px]">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] items-start gap-3">
       {vendors.map((v) => (
-        <Card key={v.id} className="p-5 mb-3 mb-[0px]">
-          {" "}
-          <div className="flex justify-between items-start mb-[8px]">
-            {" "}
+        <Card key={v.id} className="grid content-start gap-2 p-4 text-ui-body text-ink-secondary">
+          <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="text-ui-body font-medium text-zinc-900">
-                {v.name}
-              </div>
-              <div className="text-ui-body text-ink-secondary">{v.type}</div>
-            </div>{" "}
-            <div className="flex gap-[4px]">
-              {v.scrapingEnabled && <Badge tone="neutral">Scrape</Badge>}
-              {v.hasCredentials && <Badge tone="neutral">Login</Badge>}
+              <div className="font-medium text-zinc-900">{v.name}</div>
+              <div>{v.type}</div>
+            </div>
+            <div className="flex gap-1">
+              {v.hasCredentials && <Badge tone="neutral">Login saved</Badge>}
               {!v.active && <Badge tone="alert">Inactive</Badge>}
-            </div>{" "}
-          </div>{" "}
-          <div className="flex gap-[12px] text-ui-body text-ink-secondary mb-[8px]">
-            <span>{v.productCount} products</span>
-            <span>{v.bestPriceCount} best prices</span>
+            </div>
           </div>
+          <div>{v.productCount} products · {v.bestPriceCount} best prices</div>
           {v.website && (
-            <a
-              href={v.website}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-ui-body text-zinc-900 underline underline-offset-2 block mt-[4px]"
-            >
+            <a href={v.website} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center break-all text-zinc-900 underline underline-offset-2">
               {v.website}
             </a>
           )}
           {editing === v.id ? (
-            <VendorEditForm
-              vendor={v}
-              onSave={save}
-              onCancel={() => setEditing(null)}
-            />
+            <VendorEditForm vendor={v} onSave={save} onCancel={() => setEditing(null)} />
           ) : (
-            <Button
-              onClick={() => setEditing(v.id)}
-              variant="secondary"
-              className="mt-[8px] w-full"
-            >
-              Edit Credentials
-            </Button>
+            <Button variant="primary" className="w-full" onClick={() => setEditing(v.id)}>Edit login</Button>
           )}
         </Card>
       ))}
     </div>
   );
 }
+// A blank password keeps the saved one, so its box asks for a new password.
+const VENDOR_LOGIN_FIELDS = [
+  ["loginUsername", "Username"], ["loginEmail", "Email", { inputMode: "email" }],
+  ["loginPassword", "New password", { type: "password", autoComplete: "new-password" }],
+  ["accountNumber", "Account number"], ["loginUrl", "Login page", { inputMode: "url" }],
+];
 function VendorEditForm({ vendor, onSave, onCancel }) {
-  const [form, setForm] = useState({
-    loginUsername: vendor.loginUsername || "",
-    loginEmail: vendor.loginEmail || "",
-    loginPassword: "",
-    accountNumber: vendor.accountNumber || "",
-    loginUrl: vendor.loginUrl || "",
-  });
+  const [form, setForm] = useState(() => Object.fromEntries(
+    VENDOR_LOGIN_FIELDS.map(([key]) => [key, key === "loginPassword" ? "" : vendor[key] || ""]),
+  ));
+  const [saving, setSaving] = useState(false);
+  const save = async () => {
+    setSaving(true);
+    await onSave(vendor.id, form);
+    setSaving(false);
+  };
   return (
-    <Card className="mt-[8px] p-3 bg-zinc-50">
-      {[
-        {
-          key: "loginUsername",
-          label: "Username",
-        },
-        {
-          key: "loginEmail",
-          label: "Email",
-        },
-        {
-          key: "loginPassword",
-          label: "Password",
-          type: "password",
-        },
-        {
-          key: "accountNumber",
-          label: "Account #",
-        },
-        {
-          key: "loginUrl",
-          label: "Login URL",
-        },
-      ].map((f) => (
-        <Field key={f.key} label={f.label} className="mb-[6px]">
-          <Input
-            value={form[f.key]}
-            onChange={(e) =>
-              setForm((p) => ({
-                ...p,
-                [f.key]: e.target.value,
-              }))
-            }
-            type={f.type || "text"}
-            placeholder={f.label}
-            className="w-full"
-          />
+    <div className="grid gap-3">
+      {VENDOR_LOGIN_FIELDS.map(([key, label, input]) => (
+        <Field key={key} label={label}>
+          {/* A phone must not capitalise or correct a login. */}
+          <Input autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
         </Field>
       ))}
-      <div className="flex gap-[6px] mt-[8px]">
-        <Button onClick={() => onSave(vendor.id, form)} variant="primary">
-          Save
-        </Button>
-        <Button onClick={onCancel} variant="secondary">
-          Cancel
-        </Button>
-      </div>{" "}
-    </Card>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" className="w-full" disabled={saving} onClick={save}>Save login</Button>
+      </div>
+    </div>
   );
 }
 
@@ -5181,12 +3737,14 @@ function ApprovalsTab({ showToast, onUpdate }) {
         setTotal(count);
         setLoadError(null);
         setLoading(false);
+        setDeciding(false);
       })
       // A failed read is a failure, not "No pending approvals".
       .catch((e) => {
         if (sequence !== loadSequence.current) return;
         setLoadError(e?.message || "Request failed");
         setLoading(false);
+        setDeciding(false);
       });
   };
   // A decision re-reads through the effect, so a POST that finishes after
@@ -5209,7 +3767,11 @@ function ApprovalsTab({ showToast, onUpdate }) {
     setPage(next);
   };
   const lastPage = Math.max(1, Math.ceil(total / APPROVALS_PER_PAGE));
+  // Held from a decision until the list after it is on screen: rows move up,
+  // so a second tap could land on another product.
+  const [deciding, setDeciding] = useState(false);
   const handleAction = async (id, action) => {
+    setDeciding(true);
     try {
       await adminFetch(`/admin/inventory/approvals/${id}/${action}`, {
         method: "POST",
@@ -5219,10 +3781,12 @@ function ApprovalsTab({ showToast, onUpdate }) {
       onUpdate();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+      setDeciding(false);
     }
   };
   const handleBulk = async (action) => {
     const generation = pageGeneration.current;
+    setDeciding(true);
     try {
       // Partial failures are real (codex GH r3 P2): the endpoint returns
       // 200 with per-id processed/skipped/failed — report them instead of
@@ -5253,6 +3817,7 @@ function ApprovalsTab({ showToast, onUpdate }) {
       onUpdate();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+      setDeciding(false);
     }
   };
   const toggleSel = (id) =>
@@ -5267,24 +3832,15 @@ function ApprovalsTab({ showToast, onUpdate }) {
   return (
     <div>
       {selected.size > 0 && (
-        <Card className="flex gap-[8px] items-center mb-[12px] p-3">
-          {" "}
-          <span className="text-ui-body font-medium text-zinc-900">
-            {selected.size} selected
-          </span>{" "}
-          <Button onClick={() => handleBulk("approve")} variant="primary">
-            Approve All
-          </Button>{" "}
-          <Button onClick={() => handleBulk("reject")} variant="danger">
-            Reject All
-          </Button>{" "}
-          <Button onClick={() => setSelected(new Set())} variant="secondary">
-            Clear
-          </Button>{" "}
+        <Card className="mb-3 grid grid-cols-2 items-center gap-2 p-3">
+          <span className="text-ui-body font-medium text-zinc-900">{selected.size} selected</span>
+          <Button variant="ghost" className="w-full" onClick={() => setSelected(new Set())}>Clear</Button>
+          <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("reject")}>Reject selected</Button>
+          <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleBulk("approve")}>Approve selected</Button>
         </Card>
       )}
       {approvals.length === 0 ? (
-        <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
+        <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
           No pending approvals
         </Card>
       ) : (
@@ -5292,98 +3848,50 @@ function ApprovalsTab({ showToast, onUpdate }) {
           {approvals.map((a) => {
             const pct =
               a.price_change_pct ||
-              (a.old_price
+              (Number(a.old_price) > 0
                 ? (((a.new_price - a.old_price) / a.old_price) * 100).toFixed(1)
                 : null);
             const isUp = pct > 0;
+            const source = safeExternalHref(a.source_url);
             return (
-              <Card
-                key={a.id}
-                className="p-5 mb-3 mb-[0px] flex items-center gap-[12px]"
-              >
-                {" "}
-                <Checkbox
-                  aria-label={`Select ${a.product_name} from ${a.vendor_name}`}
-                  checked={selected.has(a.id)}
-                  onChange={() => toggleSel(a.id)}
-                />{" "}
-                <div className="flex-[1]">
-                  {" "}
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    {a.product_name}
-                  </div>{" "}
-                  <div className="text-ui-body text-ink-secondary">
-                    {a.vendor_name} · {a.category}
+              <Card key={a.id} className="grid gap-3 p-4">
+                <div className="flex items-start gap-3 text-ui-body text-zinc-900">
+                  <Checkbox
+                    aria-label={`Select ${a.product_name} from ${a.vendor_name}`}
+                    checked={selected.has(a.id)}
+                    onChange={() => toggleSel(a.id)}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">{a.product_name}</div>
+                    <div className="text-ink-secondary">{a.vendor_name} · {a.category}</div>
+                    {a.notes && <div>{a.notes}</div>}
+                    {source && (
+                      <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-2">
+                        Price page ↗
+                      </a>
+                    )}
                   </div>
-                  {a.notes && (
-                    <div className="text-ui-body text-zinc-900 mt-[2px]">
-                      {a.notes}
-                    </div>
-                  )}
-                </div>{" "}
-                <div className="text-center min-w-[80px]">
-                  {a.old_price && (
-                    <div className="text-ui-body text-ink-secondary line-through">
-                      ${parseFloat(a.old_price).toFixed(2)}
-                    </div>
-                  )}
-                  <div className="text-ui-body font-medium text-zinc-900">
-                    ${parseFloat(a.new_price).toFixed(2)}
-                  </div>{" "}
+                  <div className="text-right u-nums">
+                    {Number(a.old_price) > 0 && (
+                      <div className="text-ink-secondary line-through">${parseFloat(a.old_price).toFixed(2)}</div>
+                    )}
+                    <div className="font-semibold">${parseFloat(a.new_price).toFixed(2)}</div>
+                    {a.new_quantity && <div className="text-ink-secondary">{a.new_quantity}</div>}
+                    {pct !== null && <Badge tone={isUp ? "warn" : "neutral"}>{isUp ? "+" : ""}{pct}%</Badge>}
+                  </div>
                 </div>
-                {pct !== null && (
-                  <Badge tone={isUp ? "strong" : "neutral"}>
-                    {isUp ? "+" : ""}
-                    {pct}%
-                  </Badge>
-                )}
-                <div className="flex gap-[4px]">
-                  {" "}
-                  <Button
-                    onClick={() => handleAction(a.id, "approve")}
-                    variant="primary"
-                  >
-                    Approve
-                  </Button>{" "}
-                  <Button
-                    onClick={() => handleAction(a.id, "reject")}
-                    variant="danger"
-                  >
-                    Reject
-                  </Button>{" "}
-                </div>{" "}
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "reject")}>Reject</Button>
+                  <Button variant="primary" className="w-full" disabled={deciding} onClick={() => handleAction(a.id, "approve")}>Approve</Button>
+                </div>
               </Card>
             );
           })}
         </div>
       )}
       {total > APPROVALS_PER_PAGE && (
-        <div className="flex justify-between items-center mt-[12px]">
-          <div className="text-ui-body text-ink-secondary">
-            Showing {(page - 1) * APPROVALS_PER_PAGE + 1}–
-            {(page - 1) * APPROVALS_PER_PAGE + approvals.length} of {total}{" "}
-            pending
-          </div>
-          <div className="flex gap-[6px]">
-            <Button
-              disabled={page <= 1}
-              onClick={() => goToPage(page - 1)}
-              variant="secondary"
-            >
-              ← Prev
-            </Button>
-            <span className="text-ui-body text-zinc-900">
-              {page} / {lastPage}
-            </span>
-            <Button
-              disabled={page >= lastPage}
-              onClick={() => goToPage(page + 1)}
-              variant="secondary"
-            >
-              Next →
-            </Button>
-          </div>
-        </div>
+        <TablePagination label="Approval pages" page={page} totalPages={lastPage} total={total} pageSize={APPROVALS_PER_PAGE}
+          itemLabel="pending" onPageChange={goToPage} />
       )}
     </div>
   );
@@ -5450,6 +3958,46 @@ const DEFAULT_PROTOCOL_SERVICE = {
   rodent: "Rodent Control",
   tree_shrub: "Tree & Shrub",
 };
+function protocolLibraryHref(serviceLine) {
+  const category = { pest: "pest_control", lawn: "lawn_care" }[serviceLine] || serviceLine;
+  return `/admin/dispatch?tab=protocols&category=${encodeURIComponent(category)}`;
+}
+
+// What each service line still needs. All lines as a tappable list, or the chosen line with its warnings.
+function ProtocolHealth({ lines, selected, lineLabel, addOpen, onSelect, onAdd, onShowMissing }) {
+  const navigate = useNavigate();
+  const facts = (line) => `Templates ${line.templateCount} · Products ${line.cogsRows} · Missing cost ${line.missingCostRows}`;
+  if (selected === "all") {
+    return lines.length > 0 && (
+      <Card className="mb-3 px-4 py-1">
+        {lines.map((line) => (
+          <button key={line.serviceLine} type="button" className="inv-line inv-line-button u-focus-ring" onClick={() => onSelect(line.serviceLine)}>
+            <span className="font-medium">{lineLabel(line.serviceLine)}</span>
+            <Badge tone={{ healthy: "neutral", warning: "warn" }[line.status] || "alert"}>{line.status}</Badge>
+            <span className="inv-line-meta">{facts(line)}</span>
+          </button>
+        ))}
+      </Card>
+    );
+  }
+  const line = lines.find((entry) => entry.serviceLine === selected);
+  if (!line) return null;
+  return (
+    <Card className="mb-3 grid grid-cols-2 gap-2 p-4 text-ui-body text-zinc-900">
+      <div className="col-span-full">{facts(line)}</div>
+      {(line.warnings || []).map((warning) => (
+        <div key={`${warning.serviceType}-${warning.productName}`} className="col-span-full text-warn-fg">{warning.serviceType}: {warning.warning}</div>
+      ))}
+      <Button variant="primary" className="w-full" onClick={() => navigate(protocolLibraryHref(line.serviceLine))}>Service SOPs</Button>
+      {line.cogsRows === 0 ? (
+        <Button variant="primary" className="w-full" disabled={addOpen} onClick={() => onAdd(line.serviceLine)}>Add product</Button>
+      ) : (
+        <Button variant="primary" className="w-full" disabled={!line.missingCostRows} onClick={() => onShowMissing(line.serviceLine)}>Missing costs</Button>
+      )}
+    </Card>
+  );
+}
+
 function ProtocolsTab({
   showToast,
   initialServiceLine = "all",
@@ -5472,6 +4020,7 @@ function ProtocolsTab({
   const [editingRow, setEditingRow] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [showAdd, setShowAdd] = useState(null);
+  const [saving, setSaving] = useState(false);
   const [newRow, setNewRow] = useState({
     productId: "",
     usageAmount: "",
@@ -5487,7 +4036,7 @@ function ProtocolsTab({
     try {
       const [sData, pData, hData] = await Promise.all([
         adminFetch("/admin/inventory/service-usage"),
-        adminFetch("/admin/inventory?limit=200"),
+        adminFetch("/admin/inventory?limit=1000"),
         adminFetch("/admin/inventory/protocol-health").catch(() => null),
       ]);
       setServices(sData.services || []);
@@ -5546,6 +4095,7 @@ function ProtocolsTab({
     });
   };
   const saveEdit = async (id) => {
+    setSaving(true);
     try {
       await adminFetch(`/admin/inventory/service-usage/${id}`, {
         method: "PUT",
@@ -5556,24 +4106,23 @@ function ProtocolsTab({
       load();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+    } finally {
+      setSaving(false);
     }
   };
-  const deleteRow = async (id) => {
-    try {
-      await adminFetch(`/admin/inventory/service-usage/${id}`, {
-        method: "DELETE",
-      });
-      showToast("Removed");
-      load();
-    } catch (e) {
-      showToast(`Failed: ${e.message}`);
-    }
+  const [removing, setRemoving] = useState(null);
+  const deleteRow = async () => {
+    await adminFetch(`/admin/inventory/service-usage/${removing.id}`, { method: "DELETE" });
+    showToast("Removed");
+    setRemoving(null);
+    load();
   };
   const addRow = async (serviceType) => {
     if (!newRow.productId) {
       showToast("Select a product");
       return;
     }
+    setSaving(true);
     try {
       await adminFetch("/admin/inventory/service-usage", {
         method: "POST",
@@ -5600,23 +4149,17 @@ function ProtocolsTab({
       load();
     } catch (e) {
       showToast(`Failed: ${e.message}`);
+    } finally {
+      setSaving(false);
     }
   };
   if (loadError) return <LoadRetry what="protocols" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
   if (loading) return <ActionFeedback>Loading protocols...</ActionFeedback>;
-  const unitOpts = [
-    "oz",
-    "ml",
-    "gal",
-    "lb",
-    "g",
-    "packets",
-    "tube",
-    "station",
-    "blocks",
-    "traps",
-    "each",
-  ];
+  // Units already stored stay choosable, so a form never shows a different one. Most liquids are in fl_oz.
+  const unitOpts = [...new Set([
+    "fl_oz", "oz", "ml", "gal", "lb", "g", "packets", "tube", "station", "blocks", "traps", "each",
+    ...services.flatMap((svc) => svc.products.map((p) => p.usageUnit)).filter(Boolean),
+  ])];
   const visibleServices =
     serviceFilter === "all"
       ? services
@@ -5628,10 +4171,9 @@ function ProtocolsTab({
   const firstServiceForLine = (lineKey) =>
     services.find((svc) => protocolLineForService(svc.serviceType) === lineKey)
       ?.serviceType;
-  const filterToLine = (lineKey) => {
+  const selectLine = (lineKey) => {
     setServiceFilter(lineKey);
     setCostHighlightLine(null);
-    showToast(`Showing ${lineLabel(lineKey)} protocols`);
   };
   const openAddForLine = (lineKey) => {
     const serviceType =
@@ -5651,208 +4193,45 @@ function ProtocolsTab({
   };
   return (
     <div>
-      {" "}
-      <div className="flex justify-between items-center mb-[16px]">
-        {" "}
-        <div>
-          <div className="text-ui-body font-medium text-zinc-900">
-            Treatment Protocols by Service Line
-          </div>{" "}
-          <div className="text-ui-body text-ink-secondary">
-            Define which products each service uses, at what rates — drives COGS
-            calculations
-          </div>
-        </div>{" "}
-        <Button
-          onClick={() => setShowNewService(!showNewService)}
-          variant="primary"
-        >
-          + New Service Type
-        </Button>{" "}
+      <div role="group" aria-label="Service line" className="inv-tabs-row u-scroll-strip mb-3">
+        {PROTOCOL_FILTERS.map(({ key, label }) => (
+          <CountTab key={key} label={label} active={serviceFilter === key} onClick={() => selectLine(key)} />
+        ))}
       </div>
-      {health?.lines?.length > 0 && (
-        <Card className="p-5 mb-3 p-[16px]">
-          {" "}
-          <div className="flex justify-between gap-[12px] items-center mb-[12px]">
-            {" "}
-            <div>
-              {" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                Protocol Health
-              </div>{" "}
-              <div className="text-ui-body text-ink-secondary">
-                Template coverage, linked inventory COGS rows, and missing cost
-                warnings
-              </div>{" "}
-            </div>{" "}
-            <Button onClick={load} variant="secondary">
-              Refresh
-            </Button>{" "}
-          </div>{" "}
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(155px,1fr))] gap-[8px]">
-            {health.lines.map((line) => {
-              const label = lineLabel(line.serviceLine);
-              const needsCogs = line.cogsRows === 0;
-              const needsCosts = line.missingCostRows > 0;
-              // Main colored these by line.status (healthy/warning/missing),
-              // not by the needsCogs/needsCosts booleans — a "warning" line
-              // was amber, only "missing" was red.
-              const lineTone =
-                line.status === "warning" ? "warn" : line.status === "healthy" ? "neutral" : "alert";
-              return (
-                <Card
-                  key={line.serviceLine}
-                  title={(line.warnings || [])
-                    .map((w) => `${w.serviceType}: ${w.warning}`)
-                    .join("\n")}
-                  className={cn(
-                    "text-left p-3",
-                    lineTone === "alert" && "border-alert-fg",
-                    lineTone === "warn" && "border-warn-fg",
-                  )}
-                >
-                  {" "}
-                  <div className="flex justify-between items-center gap-[8px]">
-                    {" "}
-                    <div className="text-ui-body font-medium text-zinc-900">
-                      {label}
-                    </div>{" "}
-                    <Badge tone={lineTone}>
-                      {line.status}
-                    </Badge>{" "}
-                  </div>{" "}
-                  <div className="grid grid-cols-3 gap-[6px] mt-[8px]">
-                    {" "}
-                    <div>
-                      <div className="text-ui-body text-zinc-900">
-                        {line.templateCount}
-                      </div>
-                      <div className="text-ui-body text-ink-secondary">
-                        Templates
-                      </div>
-                    </div>{" "}
-                    <div>
-                      <div className="text-ui-body text-zinc-900">
-                        {line.cogsRows}
-                      </div>
-                      <div className="text-ui-body text-ink-secondary">
-                        COGS
-                      </div>
-                    </div>{" "}
-                    <div>
-                      <div className="text-ui-body">{line.missingCostRows}</div>
-                      <div className="text-ui-body text-ink-secondary">
-                        Missing
-                      </div>
-                    </div>{" "}
-                  </div>{" "}
-                  <div className="flex gap-[6px] flex-wrap mt-[10px]">
-                    {" "}
-                    <Button
-                      onClick={() => filterToLine(line.serviceLine)}
-                      variant="secondary"
-                    >
-                      View
-                    </Button>
-                    {needsCogs && (
-                      <Button
-                        onClick={() => openAddForLine(line.serviceLine)}
-                        variant="primary"
-                      >
-                        + COGS
-                      </Button>
-                    )}
-                    {needsCosts && (
-                      <Button
-                        onClick={() => highlightMissingCosts(line.serviceLine)}
-                        variant="primary"
-                      >
-                        Cost Data
-                      </Button>
-                    )}
-                    <Button
-                      onClick={() => {
-                        window.location.href = "/admin/dispatch?tab=protocols";
-                      }}
-                      variant={
-                        line.templateCount === 0 ? "danger" : "secondary"
-                      }
-                    >
-                      Templates
-                    </Button>{" "}
-                  </div>{" "}
-                </Card>
-              );
-            })}
-          </div>{" "}
-        </Card>
+      <ProtocolHealth lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
+        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts} />
+      {!showNewService && (
+        <MobileCreateAction variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>New service type</MobileCreateAction>
       )}
-      <div className="flex gap-[6px] flex-wrap mb-[14px]">
-        {PROTOCOL_FILTERS.map((filter) => {
-          const active = serviceFilter === filter.key;
-          return (
-            <Button
-              key={filter.key}
-              onClick={() => {
-                setServiceFilter(filter.key);
-                setCostHighlightLine(null);
-              }}
-              variant={active ? "primary" : "secondary"}
-            >
-              {filter.label}
-            </Button>
-          );
-        })}
-      </div>
       {showNewService && (
-        <Card className="p-5 mb-3 flex gap-[8px] items-center">
-          {" "}
-          <Input
-            value={newServiceType}
-            onChange={(e) => setNewServiceType(e.target.value)}
-            placeholder="Service type (e.g. Mole Trapping)"
-            className="flex-[1]"
-          />{" "}
+        <MobileInlineFormReveal><Card className="mb-3 grid grid-cols-2 gap-2 p-4">
+          <Field label="Service type" className="col-span-full">
+            <Input value={newServiceType} onChange={(e) => setNewServiceType(e.target.value)} />
+          </Field>
+          <Button variant="ghost" className="w-full" onClick={() => setShowNewService(false)}>Cancel</Button>
           <Button
-            onClick={() => {
-              if (newServiceType.trim()) {
-                setShowAdd(newServiceType.trim());
-                setShowNewService(false);
-              }
-            }}
             variant="primary"
+            className="w-full"
+            disabled={!newServiceType.trim()}
+            onClick={() => {
+              setShowAdd(newServiceType.trim());
+              setShowNewService(false);
+            }}
           >
             Create
-          </Button>{" "}
-          <Button onClick={() => setShowNewService(false)} variant="secondary">
-            Cancel
-          </Button>{" "}
-        </Card>
+          </Button>
+        </Card></MobileInlineFormReveal>
       )}
       {showAdd && !services.find((s) => s.serviceType === showAdd) && (
-        <Card className="p-5 mb-3">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">
-            {showAdd}
-          </div>{" "}
-          <AddProtocolRow
-            products={products}
-            newRow={newRow}
-            setNewRow={setNewRow}
-            unitOpts={unitOpts}
-            onAdd={() => addRow(showAdd)}
-            onCancel={() => setShowAdd(null)}
-          />{" "}
+        <Card className="mb-3 p-4">
+          <h2 className="inv-detail-title">{showAdd}</h2>
+          <UsageForm products={products} row={newRow} setRow={setNewRow} unitOpts={unitOpts} saving={saving} action="Add product"
+            onSave={() => addRow(showAdd)} onCancel={() => setShowAdd(null)} />
         </Card>
       )}
-      {services.length === 0 && !showAdd && (
-        <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
-          No protocols defined yet.
-        </Card>
-      )}
-      {services.length > 0 && visibleServices.length === 0 && !showAdd && (
-        <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
-          No protocols in this service category yet.
+      {visibleServices.length === 0 && !showAdd && (
+        <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
+          No protocols yet.
         </Card>
       )}
       {visibleServices.map((svc) => {
@@ -5863,40 +4242,14 @@ function ProtocolsTab({
         return (
           <Card
             key={svc.serviceType}
-            className={
-              highlightService
-                ? "p-5 mb-3 border-warn-fg ring-2 ring-warn-bg"
-                : "p-5 mb-3"
-            }
+            className={cn("mb-3 p-4", highlightService && "border-warn-fg ring-2 ring-warn-bg")}
           >
-            {" "}
-            <div className="flex justify-between items-center mb-[12px]">
-              {" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                {svc.serviceType}
-              </div>{" "}
-              <div className="flex gap-[8px] items-center">
-                {" "}
-                <div className="text-ui-body font-medium text-zinc-900">
-                  ${svc.totalCost.toFixed(2)}/app
-                </div>{" "}
-                <Button
-                  onClick={() => {
-                    setCostHighlightLine(null);
-                    setShowAdd(
-                      showAdd === svc.serviceType ? null : svc.serviceType,
-                    );
-                  }}
-                  variant="primary"
-                >
-                  + Product
-                </Button>{" "}
-              </div>{" "}
-            </div>{" "}
-            {/* overflow-x wrapper: phones scroll the wide table instead of
-                 clipping it; index.css adds the scroll-shadow affordance. */}
-            <div className="overflow-x-auto">
-              <Table className="w-full">
+            <div className="mb-3 flex items-baseline justify-between gap-3">
+              <h2 className="inv-detail-title !m-0">{svc.serviceType}</h2>
+              <span className="shrink-0 text-ui-body font-medium text-zinc-900 u-nums">${svc.totalCost.toFixed(2)}/app</span>
+            </div>
+            <div className="-mx-4">
+              <Table layout="records" aria-label={`${svc.serviceType} products`}>
                 <THead>
                   <TR>
                     {[
@@ -5906,7 +4259,6 @@ function ProtocolsTab({
                       "Best Price",
                       "Cost/App",
                       "Cost Source",
-                      "Primary",
                       "Notes",
                       "",
                     ].map((h) => (
@@ -5920,106 +4272,11 @@ function ProtocolsTab({
                       costHighlightLine === serviceLine &&
                       (p.costWarning || !p.costPerApp);
                     return editingRow === p.id ? (
-                      <TR key={p.id} className="bg-zinc-50">
-                        <TD className="font-medium">{p.productName}</TD>
-                        <TD>
-                          <div className="flex gap-[4px]">
-                            <Input
-                              value={editForm.usageAmount}
-                              onChange={(e) =>
-                                setEditForm((f) => ({
-                                  ...f,
-                                  usageAmount: e.target.value,
-                                }))
-                              }
-                              type="number"
-                              step="0.01"
-                              className="w-[60px]"
-                            />
-
-                            <Select
-                              value={editForm.usageUnit}
-                              onChange={(e) =>
-                                setEditForm((f) => ({
-                                  ...f,
-                                  usageUnit: e.target.value,
-                                }))
-                              }
-                              className="w-[70px]"
-                            >
-                              {unitOpts.map((u) => (
-                                <option key={u} value={u}>
-                                  {u}
-                                </option>
-                              ))}
-                            </Select>
-                          </div>
-                        </TD>
-                        <TD>
-                          <Input
-                            value={editForm.usagePer1000sf}
-                            onChange={(e) =>
-                              setEditForm((f) => ({
-                                ...f,
-                                usagePer1000sf: e.target.value,
-                              }))
-                            }
-                            type="number"
-                            step="0.001"
-                            placeholder="—"
-                            className="w-[70px]"
-                          />
-                        </TD>
-                        <TD nums>
-                          {p.bestPrice
-                            ? `$${parseFloat(p.bestPrice).toFixed(2)}`
-                            : "—"}
-                        </TD>
-                        <TD nums className="text-zinc-900">
-                          {p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}
-                        </TD>
-                        <TD className="text-ink-secondary">
-                          {costSourceLabel(p)}
-                        </TD>
-                        <TD>
-                          <Checkbox
-                            aria-label={`Set ${p.productName} as primary`}
-                            checked={editForm.isPrimary}
-                            onChange={(e) =>
-                              setEditForm((f) => ({
-                                ...f,
-                                isPrimary: e.target.checked,
-                              }))
-                            }
-                          />
-                        </TD>
-                        <TD>
-                          <Input
-                            value={editForm.notes}
-                            onChange={(e) =>
-                              setEditForm((f) => ({
-                                ...f,
-                                notes: e.target.value,
-                              }))
-                            }
-                            className="w-full"
-                          />
-                        </TD>
-                        <TD className="w-[80px]">
-                          <div className="flex gap-[4px]">
-                            <Button
-                              onClick={() => saveEdit(p.id)}
-                              variant="primary"
-                            >
-                              Save
-                            </Button>
-                            <Button
-                              onClick={() => setEditingRow(null)}
-                              variant="secondary"
-                            >
-                              ×
-                            </Button>
-                          </div>
+                      <TR key={p.id}>
+                        <TD colSpan={8}>
+                          <h3 className="inv-detail-title">{p.productName}</h3>
+                          <UsageForm row={editForm} setRow={setEditForm} unitOpts={unitOpts} saving={saving} action="Save"
+                            onSave={() => saveEdit(p.id)} onCancel={() => setEditingRow(null)} />
                         </TD>
                       </TR>
                     ) : (
@@ -6031,40 +4288,21 @@ function ProtocolsTab({
                           {p.productName}{" "}
                           {p.isPrimary && <Badge tone="neutral">Primary</Badge>}
                         </TD>
-                        <TD nums>
-                          {p.usageAmount} {p.usageUnit}
+                        <TD nums data-label="Usage">{p.usageAmount ?? "—"} {unitText(p.usageUnit)}</TD>
+                        <TD nums data-label="Per 1000sf">{p.usagePer1000sf || "—"}</TD>
+                        <TD nums data-label="Best price">{p.bestPrice ? `$${parseFloat(p.bestPrice).toFixed(2)}` : "—"}</TD>
+                        <TD nums data-label="Cost/App">{p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}</TD>
+                        <TD data-label="Cost source">
+                          <div>
+                            {costSourceLabel(p)}
+                            {p.costWarning && <div className="text-warn-fg">{p.costWarning}</div>}
+                          </div>
                         </TD>
-                        <TD nums>{p.usagePer1000sf || "—"}</TD>
-                        <TD nums>
-                          {p.bestPrice
-                            ? `$${parseFloat(p.bestPrice).toFixed(2)}`
-                            : "—"}
-                        </TD>
-                        <TD nums className="text-zinc-900">
-                          {p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}
-                        </TD>
-                        <TD title={p.costWarning || ""}>
-                          {costSourceLabel(p)}
-                        </TD>
-                        <TD>{p.isPrimary ? "" : ""}</TD>
-                        <TD className="text-ink-secondary max-w-[200px] overflow-hidden whitespace-nowrap text-ellipsis">
-                          {p.notes || "—"}
-                        </TD>
-                        <TD className="w-[80px]">
-                          <div className="flex gap-[4px]">
-                            {" "}
-                            <Button
-                              onClick={() => startEdit(p)}
-                              variant="secondary"
-                            >
-                              Edit
-                            </Button>{" "}
-                            <Button
-                              onClick={() => deleteRow(p.id)}
-                              variant="danger"
-                            >
-                              ×
-                            </Button>{" "}
+                        <TD data-label="Notes" className="text-ink-secondary">{p.notes || "—"}</TD>
+                        <TD>
+                          <div className="grid grid-cols-2 gap-2">
+                            <Button variant="ghost" aria-label={`Remove ${p.productName}`} onClick={() => setRemoving({ ...p, serviceType: svc.serviceType })}>Remove</Button>
+                            <Button variant="primary" onClick={() => startEdit(p)}>Edit</Button>
                           </div>
                         </TD>
                       </TR>
@@ -6073,369 +4311,64 @@ function ProtocolsTab({
                 </TBody>
               </Table>
             </div>
-            {showAdd === svc.serviceType && (
-              <Card className="mt-[8px] p-3 bg-zinc-50">
-                {" "}
-                <AddProtocolRow
-                  products={products}
-                  newRow={newRow}
-                  setNewRow={setNewRow}
-                  unitOpts={unitOpts}
-                  onAdd={() => addRow(svc.serviceType)}
-                  onCancel={() => setShowAdd(null)}
-                />{" "}
-              </Card>
+            {showAdd === svc.serviceType ? (
+              <div className="mt-3">
+                <UsageForm products={products} row={newRow} setRow={setNewRow} unitOpts={unitOpts} saving={saving} action="Add product"
+                  onSave={() => addRow(svc.serviceType)} onCancel={() => setShowAdd(null)} />
+              </div>
+            ) : (
+              <Button variant="primary" className="mt-3 w-full md:w-auto" onClick={() => { setCostHighlightLine(null); setShowAdd(svc.serviceType); }}>
+                Add product
+              </Button>
             )}
           </Card>
         );
       })}
+      {removing && (
+        <ConfirmDeleteDialog
+          title={`Remove ${removing.productName} from ${removing.serviceType}?`}
+          action="Remove product"
+          onCancel={() => setRemoving(null)}
+          onConfirm={deleteRow}
+        >
+          Its amounts and notes for this service are deleted. It cannot be undone.
+        </ConfirmDeleteDialog>
+      )}
     </div>
   );
 }
-function AddProtocolRow({
-  products,
-  newRow,
-  setNewRow,
-  unitOpts,
-  onAdd,
-  onCancel,
-}) {
+// Adds a product to a service, or (without the product list) edits one that is there.
+function UsageForm({ products, row, setRow, unitOpts, saving, action, onSave, onCancel }) {
+  const set = (key, value) => setRow((prev) => ({ ...prev, [key]: value }));
   return (
-    <div className="flex gap-[8px] items-end flex-wrap">
-      {" "}
-      <Field label="Product">
-        <Select
-          value={newRow.productId}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              productId: e.target.value,
-            }))
-          }
-          className="w-[200px]"
-        >
-          <option value="">Select...</option>
-          {products.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
-      </Field>{" "}
+    <div className="grid grid-cols-2 items-end gap-3 md:grid-cols-4">
+      {products && (
+        <Field label="Product" className="col-span-full">
+          <Select value={row.productId} onChange={(e) => set("productId", e.target.value)}>
+            <option value="">Select...</option>
+            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </Select>
+        </Field>
+      )}
       <Field label="Amount">
-        <Input
-          value={newRow.usageAmount}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              usageAmount: e.target.value,
-            }))
-          }
-          type="number"
-          step="0.01"
-          className="w-[70px]"
-        />
-      </Field>{" "}
+        <Input type="number" inputMode="decimal" step="0.01" value={row.usageAmount} onChange={(e) => set("usageAmount", e.target.value)} />
+      </Field>
       <Field label="Unit">
-        <Select
-          value={newRow.usageUnit}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              usageUnit: e.target.value,
-            }))
-          }
-          className="w-[80px]"
-        >
-          {unitOpts.map((u) => (
-            <option key={u} value={u}>
-              {u}
-            </option>
-          ))}
+        <Select value={row.usageUnit} onChange={(e) => set("usageUnit", e.target.value)}>
+          {unitOpts.map((u) => <option key={u} value={u}>{unitText(u)}</option>)}
         </Select>
-      </Field>{" "}
+      </Field>
       <Field label="Per 1000sf">
-        <Input
-          value={newRow.usagePer1000sf}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              usagePer1000sf: e.target.value,
-            }))
-          }
-          type="number"
-          step="0.001"
-          placeholder="—"
-          className="w-[70px]"
-        />
-      </Field>{" "}
-      <div className="flex items-center">
-        <Checkbox
-          label="Primary"
-          checked={newRow.isPrimary}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              isPrimary: e.target.checked,
-            }))
-          }
-        />
-      </div>{" "}
-      <Field label="Notes">
-        <Input
-          value={newRow.notes}
-          onChange={(e) =>
-            setNewRow((r) => ({
-              ...r,
-              notes: e.target.value,
-            }))
-          }
-          placeholder="Usage notes..."
-          className="w-[150px]"
-        />
-      </Field>{" "}
-      <Button onClick={onAdd} variant="primary">
-        Add
-      </Button>{" "}
-      <Button onClick={onCancel} variant="secondary">
-        Cancel
-      </Button>{" "}
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════════════
-// SERVICE MARGINS TAB
-// ══════════════════════════════════════════════════════════════
-function MarginsTab({ showToast }) {
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    adminFetch("/admin/inventory/service-usage")
-      .then((d) => {
-        setServices(d.services || []);
-        setLoadError(null);
-        setLoading(false);
-      })
-      // A failed read is a failure, not "No service product mappings yet".
-      .catch((e) => {
-        setLoadError(e?.message || "Request failed");
-        setLoading(false);
-      });
-  }, [attempt]);
-  if (loadError) return <LoadRetry what="service margins" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); setAttempt((n) => n + 1); }} />;
-  if (loading) return <ActionFeedback>Loading service margins...</ActionFeedback>;
-  return (
-    <div>
-      {" "}
-      <div className="text-ui-body font-medium text-zinc-900 mb-[16px]">
-        COGS by Service Line
+        <Input type="number" inputMode="decimal" step="0.001" value={row.usagePer1000sf} onChange={(e) => set("usagePer1000sf", e.target.value)} />
+      </Field>
+      <Checkbox label="Primary" checked={row.isPrimary} onChange={(e) => set("isPrimary", e.target.checked)} />
+      <Field label="Notes" className="col-span-full">
+        <Input value={row.notes} onChange={(e) => set("notes", e.target.value)} />
+      </Field>
+      <div className="col-span-full grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" className="w-full" disabled={saving} onClick={onSave}>{action}</Button>
       </div>
-      {services.length === 0 ? (
-        <Card className="p-5 mb-3 text-center p-[40px] text-ink-secondary">
-          No service product mappings yet.
-        </Card>
-      ) : (
-        services.map((svc) => (
-          <Card key={svc.serviceType} className="p-5 mb-3">
-            {" "}
-            <div className="flex justify-between items-center mb-[12px]">
-              {" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                {svc.serviceType}
-              </div>{" "}
-              <div className="text-ui-body font-medium text-zinc-900">
-                ${svc.totalCost.toFixed(2)}/app
-              </div>{" "}
-            </div>{" "}
-            {/* overflow-x wrapper: phones scroll the wide table instead of
-             clipping it; index.css adds the scroll-shadow affordance. */}
-            <div className="overflow-x-auto">
-              <Table className="w-full">
-                <THead>
-                  <TR>
-                    {[
-                      "Product",
-                      "Usage",
-                      "Per 1000sf",
-                      "Best Price",
-                      "Cost/App",
-                      "Cost Source",
-                    ].map((h) => (
-                      <TH key={h}>{h}</TH>
-                    ))}
-                  </TR>
-                </THead>
-                <TBody>
-                  {svc.products.map((p) => (
-                    <TR key={p.id}>
-                      <TD className="font-medium">
-                        {p.productName}{" "}
-                        {p.isPrimary && <Badge tone="neutral">Primary</Badge>}
-                      </TD>
-                      <TD nums>
-                        {p.usageAmount} {p.usageUnit}
-                      </TD>
-                      <TD nums>{p.usagePer1000sf || "—"}</TD>
-                      <TD nums>
-                        {p.bestPrice
-                          ? `$${parseFloat(p.bestPrice).toFixed(2)}`
-                          : "—"}
-                      </TD>
-                      <TD nums className="text-zinc-900">
-                        {p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}
-                      </TD>
-                      <TD title={p.costWarning || ""}>{costSourceLabel(p)}</TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>{" "}
-            </div>
-          </Card>
-        ))
-      )}
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════════════
-// SCRAPE HEALTH TAB
-// ══════════════════════════════════════════════════════════════
-function ScrapeTab({ showToast }) {
-  const [vendors, setVendors] = useState([]);
-  const [jobs, setJobs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const load = async () => {
-    try {
-      const [vData, jData] = await Promise.all([
-        adminFetch("/admin/inventory/vendors"),
-        adminFetch("/admin/inventory/scrape-jobs"),
-      ]);
-      setVendors((vData.vendors || []).filter((v) => v.scrapingEnabled));
-      setJobs(jData.jobs || []);
-      setLoadError(null);
-    } catch (e) {
-      setLoadError(e?.message || "Request failed");
-    } finally {
-      setLoading(false);
-    }
-  };
-  useEffect(() => {
-    load();
-  }, []);
-  const triggerScrape = async (vendorId) => {
-    try {
-      const r = await adminFetch(
-        `/admin/inventory/scrape-jobs/${vendorId}/trigger`,
-        { method: "POST" },
-      );
-      showToast(r.message || "Scrape triggered");
-      load();
-    } catch (e) {
-      showToast(`Failed: ${e.message}`);
-    }
-  };
-  if (loadError) return <LoadRetry what="scrape data" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading scrape data...</ActionFeedback>;
-  return (
-    <div>
-      {" "}
-      <div className="text-ui-body font-medium text-zinc-900 mb-[16px]">
-        Vendor Scrape Status
-      </div>{" "}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-[10px] mb-[24px]">
-        {vendors.map((v) => {
-          return (
-            <Card key={v.id} className="p-5 mb-3 mb-[0px] text-center">
-              <div className="text-ui-body font-medium text-zinc-900 mb-[4px]">
-                {v.name}
-              </div>
-              <div className="text-ui-body text-ink-secondary mb-[8px]">
-                {v.productCount} products
-              </div>
-              <Badge tone={scrapeStatusTone(v.lastScrapeStatus)}>{v.lastScrapeStatus || "never"}</Badge>
-              <Button
-                onClick={() => triggerScrape(v.id)}
-                variant="primary"
-                className="mt-[8px] w-full"
-              >
-                Trigger Scrape
-              </Button>
-            </Card>
-          );
-        })}
-        {!vendors.length && (
-          <div className="text-ink-secondary col-span-full text-center p-[20px]">
-            No vendors with scraping enabled
-          </div>
-        )}
-      </div>{" "}
-      <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">
-        Recent Scrape Jobs
-      </div>
-      {!jobs.length ? (
-        <Card className="p-5 mb-3 text-center p-[30px] text-ink-secondary">
-          No scrape jobs yet
-        </Card>
-      ) : (
-        // overflow-x wrapper: phones scroll the wide table instead of
-        // clipping it; index.css adds the scroll-shadow affordance.
-        <div className="overflow-x-auto">
-          <Table className="w-full">
-            <THead>
-              <TR>
-                {[
-                  "Vendor",
-                  "Status",
-                  "Products",
-                  "Updated",
-                  "New",
-                  "Errors",
-                  "Duration",
-                  "Date",
-                ].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {jobs.map((j) => (
-                <TR key={j.id}>
-                  <TD className="font-medium">{j.vendor_name}</TD>
-                  <TD>
-                    <Badge
-                      tone={
-                        j.status === "failed"
-                          ? "alert"
-                          : j.status === "completed"
-                            ? "neutral"
-                            : "warn"
-                      }
-                    >
-                      {j.status}
-                    </Badge>
-                  </TD>
-                  <TD nums>{j.products_found}</TD>
-                  <TD nums>{j.prices_updated}</TD>
-                  <TD nums>{j.prices_new}</TD>
-                  <TD nums>{j.errors}</TD>
-                  <TD nums>
-                    {j.duration_ms
-                      ? `${(j.duration_ms / 1000).toFixed(1)}s`
-                      : "—"}
-                  </TD>
-                  <TD nums className="text-ink-secondary">
-                    {new Date(j.created_at).toLocaleString()}
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </div>
-      )}
     </div>
   );
 }

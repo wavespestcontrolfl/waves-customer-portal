@@ -200,7 +200,6 @@ describe("Live posts publish in-place update PRs without unpublishing", () => {
 
 describe("Approve & Remove shows the draft it left (BLOG-07)", () => {
   it("asks about removal and applies the row the server returns", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const removing = {
       ...basePost,
       status: "published",
@@ -226,8 +225,9 @@ describe("Approve & Remove shows the draft it left (BLOG-07)", () => {
       });
     await openEditor(removing);
     fireEvent.click(screen.getByRole("button", { name: "Approve & Remove" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(/removal PR/);
+    fireEvent.click(screen.getByRole("button", { name: "Remove post" }));
 
-    expect(confirm.mock.calls[0][0]).toMatch(/removal PR/);
     await screen.findByRole("button", { name: "Publish to Astro (preview)" });
     expect(screen.queryByText(/Live build in progress/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /view live/i })).not.toBeInTheDocument();
@@ -236,7 +236,6 @@ describe("Approve & Remove shows the draft it left (BLOG-07)", () => {
 
 describe("Approve & Remove without the row in the response", () => {
   it("still shows the draft a removal leaves", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     routes["POST /api/admin/content/blog/post-17/merge-astro"] = () =>
       json({ success: true, merged: true, unpublished: true, live_url: null, post: null });
     await openEditor({
@@ -248,6 +247,8 @@ describe("Approve & Remove without the row in the response", () => {
       astro_live_url: "https://www.wavespestcontrol.invalid/old/",
     });
     fireEvent.click(screen.getByRole("button", { name: "Approve & Remove" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(/removal PR/);
+    fireEvent.click(screen.getByRole("button", { name: "Remove post" }));
     await screen.findByRole("button", { name: "Publish to Astro (preview)" });
     expect(screen.queryByText(/Live build in progress/i)).not.toBeInTheDocument();
   });
@@ -289,11 +290,11 @@ describe("Posts list (BLOG-08, BLOG-12)", () => {
     );
     await screen.findByText("Synthetic termite guide");
 
-    const search = screen.getByPlaceholderText("Search...");
+    const search = screen.getByRole("searchbox", { name: "Search posts" });
     search.focus();
     fireEvent.change(search, { target: { value: "t" } });
     await screen.findByText("Loading posts...");
-    expect(screen.getByPlaceholderText("Search...")).toBe(search);
+    expect(screen.getByRole("searchbox", { name: "Search posts" })).toBe(search);
     expect(document.activeElement).toBe(search);
     fireEvent.change(search, { target: { value: "termite" } });
     expect(search).toHaveValue("termite");
@@ -323,7 +324,7 @@ describe("Posts list (BLOG-08, BLOG-12)", () => {
       ),
     ).toBe(true);
 
-    fireEvent.change(screen.getByPlaceholderText("Search..."), {
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search posts" }), {
       target: { value: "ant" },
     });
     await waitFor(() =>

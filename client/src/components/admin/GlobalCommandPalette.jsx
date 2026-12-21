@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useIntelligenceBarPageData, useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
 /**
  * Global Command Palette (⌘K / mobile bottom sheet)
@@ -107,6 +108,15 @@ const D = {
   text: "#334155",
   muted: "#64748B",
   white: "#fff",
+};
+
+const submitButtonStyle = {
+  minHeight: 44,
+  background: "var(--waves-gold)",
+  color: "var(--waves-gold-ink)",
+  border: "1px solid var(--waves-gold-border)",
+  fontSize: 14,
+  fontWeight: 600,
 };
 
 // Auto-grow composer textareas ------------------------------------------
@@ -301,7 +311,7 @@ function renderMarkdown(text, onNavigate) {
         <div
           key={key++}
           style={{
-            fontSize: 15,
+            fontSize: 16,
             fontWeight: 700,
             color: "#0F172A",
             marginTop: 14,
@@ -319,7 +329,7 @@ function renderMarkdown(text, onNavigate) {
           key={key++}
           style={{ display: "flex", gap: 8, paddingLeft: 4, marginBottom: 3 }}
         >
-          <span style={{ color: D.teal, fontSize: 11, marginTop: 5 }}>●</span>
+          <span style={{ color: D.teal, fontSize: 14, lineHeight: 1.4 }}>●</span>
           <span>{renderAnswerInline(line.replace(/^[-•*]\s/, ""), inline)}</span>
         </div>,
       );
@@ -1294,13 +1304,14 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
               autoFocus
               style={{
                 width: "100%",
-                padding: "10px 14px",
+                minHeight: 52,
+                padding: "12px 14px",
                 paddingRight: 128,
                 background: "#FFFFFF",
                 border: `1px solid ${D.border}`,
                 borderRadius: 10,
                 color: D.text,
-                fontSize: 15,
+                fontSize: 16,
                 fontFamily: "Roboto, Arial, sans-serif",
                 outline: "none",
                 boxSizing: "border-box",
@@ -1315,7 +1326,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
               style={{
                 position: "absolute",
                 right: 8,
-                bottom: 8,
+                bottom: 4,
                 display: "flex",
                 gap: 6,
                 alignItems: "center",
@@ -1337,7 +1348,6 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
                   size={30}
                   dictationContext={dictationContext}
                   resendWanted={PROMPT_TAKES_WORDS}
-                  palette={{ accent: accentColor, muted: D.muted, red: D.red, card: "#fff" }}
                 />
               )}
               {loading ? (
@@ -1360,13 +1370,10 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
                   onClick={() => submit()}
                   disabled={choicesDisabled}
                   style={{
-                    padding: "5px 12px",
+                    ...submitButtonStyle,
+                    minWidth: 44,
+                    padding: "6px 14px",
                     borderRadius: 6,
-                    background: accentColor,
-                    color: D.white,
-                    border: "none",
-                    fontSize: 14,
-                    fontWeight: 700,
                     cursor: choicesDisabled ? "not-allowed" : "pointer",
                     opacity: choicesDisabled ? 0.45 : 1,
                   }}
@@ -1443,8 +1450,6 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
                 fontSize: 14,
                 fontWeight: 500,
                 color: D.muted,
-                letterSpacing: "0.06em",
-                textTransform: "uppercase",
                 padding: "4px 0 8px",
               }}
             >
@@ -1523,7 +1528,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             {taskCard}
             {" "}
             <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} variant="dark" onNavigate={close} />
-            <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} variant="dark" />
+            <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} />
             {!activeTask && <PendingActionsCard actions={pendingActions} variant="dark" onResolved={onActionResolved} />}
             <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="dark" />
             {shownAnswerClaude && (
@@ -1558,7 +1563,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
                 border: `1px solid ${D.border}`,
                 borderRadius: 8,
                 color: D.text,
-                fontSize: 14,
+                fontSize: 16,
                 fontFamily: "Roboto, Arial, sans-serif",
                 outline: "none",
                 boxSizing: "border-box",
@@ -1569,13 +1574,9 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
               onClick={() => submit()}
               disabled={followUpDisabled}
               style={{
+                ...submitButtonStyle,
                 padding: "8px 14px",
-                background: accentColor,
-                color: D.white,
-                border: "none",
                 borderRadius: 8,
-                fontSize: 14,
-                fontWeight: 700,
                 cursor: followUpDisabled ? "not-allowed" : "pointer",
                 opacity: followUpDisabled ? 0.4 : 1,
               }}
@@ -1585,6 +1586,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             <button
               onClick={clear}
               style={{
+                minHeight: 44,
                 padding: "8px 10px",
                 background: "transparent",
                 border: `1px solid ${D.border}`,
@@ -1617,7 +1619,8 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             <button
               onClick={toggleThreads}
               style={{
-                padding: "3px 8px",
+                minHeight: 44,
+                padding: "8px 12px",
                 background: showThreads ? `${accentColor}15` : "transparent",
                 border: `1px solid ${showThreads ? accentColor + "55" : D.border}`,
                 borderRadius: 6,
@@ -1782,7 +1785,6 @@ function MobileSheet({
                 fontSize: 18,
                 fontWeight: 500,
                 color: "#18181B",
-                letterSpacing: "-0.01em",
               }}
             >
               Intelligence Bar
@@ -1791,8 +1793,6 @@ function MobileSheet({
               style={{
                 fontSize: 14,
                 color: "#71717A",
-                letterSpacing: "0.06em",
-                textTransform: "uppercase",
                 marginTop: 2,
               }}
             >
@@ -1881,10 +1881,8 @@ function MobileSheet({
                   key={micEpoch}
                   onAppend={appendTranscript}
                   title="Tap to talk"
-                  size={44}
                   dictationContext={dictationContext}
                   resendWanted={PROMPT_TAKES_WORDS}
-                  palette={{ accent: accentColor, muted: "#A1A1AA", red: "#EF4444", card: "#fff" }}
                 />{" "}
               </div>
             )}{" "}
@@ -1919,19 +1917,12 @@ function MobileSheet({
               onClick={() => submit()}
               disabled={!prompt.trim() || loading || attachmentsLoading || dictationPending}
               style={{
+                ...submitButtonStyle,
                 flex: 1,
                 padding: "12px 16px",
-                minHeight: 44,
                 borderRadius: 10,
-                border: "none",
-                background: prompt.trim() && !loading && !attachmentsLoading && !dictationPending ? "#18181B" : "#E4E4E7",
-                color: prompt.trim() && !loading && !attachmentsLoading && !dictationPending ? "#FFFFFF" : "#A1A1AA",
-                fontSize: 14,
-                fontWeight: 500,
+                opacity: prompt.trim() && !loading && !attachmentsLoading && !dictationPending ? 1 : 0.45,
                 cursor: prompt.trim() && !loading && !attachmentsLoading && !dictationPending ? "pointer" : "not-allowed",
-                fontFamily: "Roboto, Arial, sans-serif",
-                letterSpacing: "0.06em",
-                textTransform: "uppercase",
               }}
             >
               {loading ? "Thinking…" : attachmentsLoading ? "Attaching…" : "Ask"}
@@ -1977,7 +1968,7 @@ function MobileSheet({
             <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} variant="light" onNavigate={close} />
           )}
           {response && !loading && !showThreads && (
-            <ChoiceButtons choices={choices} onChoose={chooseAnswer} disabled={choicesDisabled} variant="light" />
+            <ChoiceButtons choices={choices} onChoose={chooseAnswer} disabled={choicesDisabled} />
           )}
           {response && !loading && !showThreads && (
             <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="light" />
@@ -2083,11 +2074,10 @@ function IntelligenceResponse({ response, activity, task, variant, onNavigate })
 // is no other text behind a button); it confirms
 // nothing (a write is confirmed on its card). One tap answers: submit takes
 // one request at a time, and starting it removes this set.
-function ChoiceButtons({ choices, onChoose, disabled: locked, variant }) {
+function ChoiceButtons({ choices, onChoose, disabled: locked }) {
   if (!choices?.length) return null;
-  const light = variant === "light";
   return (
-    <div role="group" aria-label="Answer choices" style={{ display: "flex", flexWrap: "wrap", gap: 8, margin: "12px 0" }}>
+    <div role="group" aria-label="Answer choices" style={{ display: "grid", gridTemplateColumns: choices.length > 1 ? "repeat(2, minmax(0, 1fr))" : "1fr", gap: 8, margin: "12px 0" }}>
       {choices.map((label) => (
         <button
           key={label}
@@ -2095,14 +2085,10 @@ function ChoiceButtons({ choices, onChoose, disabled: locked, variant }) {
           disabled={locked}
           onClick={() => onChoose(label)}
           style={{
-            minHeight: 44,
-            padding: "8px 16px",
-            borderRadius: light ? 6 : 8,
-            background: "#FFFFFF",
-            border: `1px solid ${light ? "#D4D4D8" : D.border}`,
-            color: light ? "#18181B" : "#000",
-            fontSize: 14,
-            fontWeight: 500,
+            ...submitButtonStyle,
+            padding: "8px 12px",
+            borderRadius: 8,
+            overflowWrap: "anywhere",
             fontFamily: "'Roboto', system-ui, sans-serif",
             cursor: locked ? "default" : "pointer",
             opacity: locked ? 0.6 : 1,
@@ -2210,13 +2196,13 @@ function AttachmentStrip({ attachments, onRemove, border, padded = true }) {
               position: "absolute",
               top: 2,
               right: 2,
-              width: 16,
-              height: 16,
+              width: 44,
+              height: 44,
               borderRadius: "50%",
               border: "none",
               background: "rgba(255,255,255,0.92)",
               color: "#18181B",
-              fontSize: 11,
+              fontSize: 14,
               lineHeight: 1,
               cursor: "pointer",
               display: "flex",
@@ -2351,8 +2337,6 @@ function Section({ label, children }) {
           fontSize: 14,
           fontWeight: 500,
           color: "#71717A",
-          letterSpacing: "0.06em",
-          textTransform: "uppercase",
           padding: "6px 4px",
         }}
       >

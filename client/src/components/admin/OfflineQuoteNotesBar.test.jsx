@@ -49,10 +49,9 @@ afterEach(() => {
 });
 
 describe('OfflineQuoteNotesBar', () => {
-  it('captures customer notes offline with zero price math and loads them through a full blank-quote reset', () => {
+  it('captures customer notes offline with zero price math and hands them over without an address lookup', () => {
     setNavigatorOnline(false);
     const onLoadNote = vi.fn();
-    const pendingAutoLookupRef = { current: '' };
 
     render(
       <OfflineQuoteNotesBar
@@ -68,7 +67,6 @@ describe('OfflineQuoteNotesBar', () => {
           notes: 'Gate on left side',
         }}
         onLoadNote={onLoadNote}
-        pendingAutoLookupRef={pendingAutoLookupRef}
       />,
     );
 
@@ -89,7 +87,7 @@ describe('OfflineQuoteNotesBar', () => {
       svcWdo: true,
       svcRodentBait: true,
       notes: 'Gate on left side',
-    });
+    }, '');
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(screen.queryByTestId('offline-quote-note-row')).toBeNull();
@@ -99,9 +97,12 @@ describe('OfflineQuoteNotesBar', () => {
 describe('Offline Core Mode hard blocks and schedule snapshot fallback', () => {
   it('blocks En Route alerts offline without making a network request', () => {
     setNavigatorOnline(false);
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
-    expect(blockOfflineEnRoute()).toBe(true);
-    expect(alertSpy).toHaveBeenCalledWith(expect.stringMatching(/Offline.*On my way/i));
+    const notify = vi.fn();
+    expect(blockOfflineEnRoute(notify)).toBe(true);
+    expect(notify).toHaveBeenCalledWith(expect.stringMatching(/Offline.*On my way/i), {
+      title: 'Offline', confirmLabel: 'OK', cancelLabel: null,
+    });
+    expect(adminFetch).not.toHaveBeenCalled();
   });
 
   it('disables Tap to Pay and card tenders on MobilePaymentSheet when offline', () => {

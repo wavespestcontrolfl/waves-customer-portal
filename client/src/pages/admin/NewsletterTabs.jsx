@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/pages/admin/NewsletterTabs.jsx
 //
 // Exposes the History and Subscribers views as named exports so
@@ -6,10 +7,10 @@
 // imported directly by NewsletterPage. There is no manual composer: the
 // weekly issue is drafted and sent by the autopilot + proof flow.
 
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Download,
-  Search,
   Upload,
   UserPlus,
 } from "lucide-react";
@@ -25,10 +26,11 @@ import {
   Card,
   cn,
   Field,
-  Input,
+  Input, SearchInput,
   Checkbox,
   UiSurface,
 } from "../../components/ui";
+import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Mirrors the server QUIZ_TOKEN_PATTERN (newsletter-quiz.js) — matches
 // {{quiz}}, {{quiz:id}}, {{quiz-text}}, {{quiz-text:id}}. Used to detect
@@ -119,6 +121,7 @@ function adminFetch(path, options = {}) {
 // Loading, never an older list. A failed refresh keeps the last loaded rows
 // on screen, marked as not refreshed, with a retry.
 export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) {
+  const { ask, dialog, inform } = useAdminDialogs(sendsData);
   const [openedAtRead] = useState(sendsReads);
   const fresh = sendsReads > openedAtRead;
   const [lastLoaded, setLastLoaded] = useState(null);
@@ -142,45 +145,41 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
   const [feedbackOpenId, setFeedbackOpenId] = useState(null);
   const load = onRefresh;
   const cancelSchedule = async (id) => {
-    if (!confirm("Cancel this scheduled send and return it to draft?")) return;
+    if (!(await ask("Cancel this scheduled send and return it to draft?", { confirmLabel: "Cancel send", cancelLabel: "Keep scheduled" }))) return;
     try {
       await adminFetch(`/admin/newsletter/sends/${id}/cancel-schedule`, {
         method: "POST",
       });
       load();
     } catch (e) {
-      alert("Cancel failed: " + e.message);
+      inform("Cancel failed: " + e.message);
     }
   };
   const deleteDraft = async (id) => {
-    if (
-      !confirm(
-        "Delete this draft? A linked weekly calendar entry will be marked skipped so autopilot cannot recreate it.",
-      )
-    )
-      return;
+    if (!(await ask(
+      "Delete this draft? A linked weekly calendar entry will be marked skipped so autopilot cannot recreate it.",
+      { confirmLabel: "Delete draft" },
+    ))) return;
     try {
       await adminFetch(`/admin/newsletter/sends/${id}`, { method: "DELETE" });
       load();
     } catch (e) {
-      alert("Delete failed: " + e.message);
+      inform("Delete failed: " + e.message);
     }
   };
   const resumeSend = async (send) => {
     const recovery = send.status === "sending";
-    if (
-      !confirm(
-        recovery
-          ? "Recover this stalled campaign? Only recipients without a success signal will be retried."
-          : "Resume this campaign? Only failed or unfinished recipients will be retried.",
-      )
-    )
-      return;
+    if (!(await ask(
+      recovery
+        ? "Recover this stalled campaign? Only recipients without a success signal will be retried."
+        : "Resume this campaign? Only failed or unfinished recipients will be retried.",
+      { confirmLabel: recovery ? "Recover send" : "Resume send" },
+    ))) return;
     try {
       await adminFetch(`/admin/newsletter/sends/${send.id}/resume`, { method: "POST" });
       load();
     } catch (e) {
-      alert(`${recovery ? "Recovery" : "Resume"} failed: ${e.message}`);
+      inform(`${recovery ? "Recovery" : "Resume"} failed: ${e.message}`);
       // A refused resume can still change the row (a zero-ledger campaign
       // returns to draft, a stale claim is released): reload so the row
       // shows its real state and next action.
@@ -272,6 +271,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
   };
   return (
     <UiSurface density="comfortable" className="space-y-4">
+      {dialog}
       <Card className="p-0 overflow-hidden">
         {" "}
         <div className="flex items-center justify-between p-4 border-b border-hairline border-zinc-200 flex-wrap gap-2">
@@ -381,7 +381,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                                 ? "Hide A/B breakdown"
                                 : "Show A/B breakdown"
                             }
-                            variant="secondary"
+                            variant="ghost"
                             aria-label={
                               isOpen
                                 ? "Hide A/B breakdown"
@@ -401,7 +401,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                                 ? "Hide quiz results"
                                 : "Show quiz results"
                             }
-                            variant="secondary"
+                            variant="ghost"
                             aria-label={
                               quizIsOpen
                                 ? "Hide quiz results"
@@ -421,7 +421,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                                 ? "Hide reader feedback"
                                 : "Show reader feedback"
                             }
-                            variant="secondary"
+                            variant="ghost"
                             aria-label={
                               feedbackOpenId === s.id
                                 ? "Hide reader feedback"
@@ -456,7 +456,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                           type="button"
                           onClick={() => deleteDraft(s.id)}
                           className=""
-                          variant="secondary"
+                          variant="ghost"
                         >
                           Delete
                         </Button>
@@ -466,7 +466,6 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                           type="button"
                           onClick={() => resumeSend(s)}
                           className=""
-                          variant="secondary"
                         >
                           {s.sending_stale ? "Recover stalled send" : "Resume"}
                         </Button>
@@ -476,7 +475,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                           type="button"
                           onClick={() => cancelSchedule(s.id)}
                           className=""
-                          variant="secondary"
+                          variant="ghost"
                         >
                           Cancel schedule
                         </Button>
@@ -889,7 +888,7 @@ function subscriberQuery(filter, q, offset) {
   qs.set("offset", String(offset));
   return qs;
 }
-export function SubscribersView() {
+export function SubscribersView({ mobileActionTarget }) {
   const [subs, setSubs] = useState([]);
   const [counts, setCounts] = useState({});
   const [filter, setFilter] = useState("active");
@@ -1146,7 +1145,6 @@ export function SubscribersView() {
                 event.currentTarget.focus({ preventScroll: true });
                 importInputRef.current?.click();
               }}
-              variant="secondary"
             >
               <Upload
                 size={14}
@@ -1156,7 +1154,7 @@ export function SubscribersView() {
               />
               Import CSV
             </Button>{" "}
-            <Button onClick={exportCsv} variant="secondary">
+            <Button onClick={exportCsv}>
               {" "}
               <Download
                 size={14}
@@ -1166,26 +1164,26 @@ export function SubscribersView() {
               />
               Export CSV
             </Button>{" "}
-            <Button
+            <SectionCreateButton target={mobileActionTarget} icon={UserPlus} className="gap-2"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 setAddError("");
                 setAddOpen(true);
               }}
-              variant="secondary"
             >
-              {" "}
-              <UserPlus
-                size={14}
-                strokeWidth={1.75}
-                className="mr-2"
-                aria-hidden
-              />
               Add Subscriber
-            </Button>{" "}
+            </SectionCreateButton>{" "}
           </div>{" "}
         </div>{" "}
         <div className="p-4 border-b border-hairline border-zinc-100 flex items-center gap-2 flex-wrap">
+          <div className="relative w-full md:order-last md:w-72 md:ml-auto">
+            {" "}
+            <SearchInput
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              aria-label="Search email…"
+            />{" "}
+          </div>{" "}
           {["active", "pending", "unsubscribed", "bounced", "all"].map((f) => {
             const active = filter === f;
             const count =
@@ -1202,7 +1200,6 @@ export function SubscribersView() {
                 onClick={() => setFilter(f)}
                 className="gap-1.5 rounded-full"
                     aria-pressed={active}
-                    variant={active ? "primary" : "secondary"}
               >
                 {f.charAt(0).toUpperCase() + f.slice(1)}
                 <span
@@ -1216,23 +1213,6 @@ export function SubscribersView() {
               </Button>
             );
           })}
-          <div className="relative w-full sm:w-72 sm:ml-auto">
-            {" "}
-            <Search
-              size={14}
-              strokeWidth={1.75}
-              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary"
-              aria-hidden
-            />{" "}
-            <Input
-              type="text"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search email…"
-              className="w-full pl-8"
-              aria-label="Search email…"
-            />{" "}
-          </div>{" "}
         </div>
         {status && (
           <ActionFeedback error={statusError} className="mx-4 mt-3">
@@ -1295,7 +1275,7 @@ export function SubscribersView() {
                       setUnsubscribeTarget({ id: s.id, email: s.email });
                     }}
                     className=""
-                    variant="secondary"
+                    variant="ghost"
                   >
                     Unsubscribe
                   </Button>
@@ -1307,7 +1287,6 @@ export function SubscribersView() {
                 {" "}
                 <Button
                   onClick={loadMore}
-                  variant="secondary"
                   disabled={loadingMore}
                 >
                   {loadingMore
@@ -1347,7 +1326,7 @@ export function SubscribersView() {
             {addError && <ActionFeedback error>{addError}</ActionFeedback>}
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={closeAddDialog} disabled={adding}>
+            <Button variant="ghost" onClick={closeAddDialog} disabled={adding}>
               Cancel
             </Button>
             <Button type="submit" loading={adding} disabled={!addEmail}>
@@ -1377,7 +1356,7 @@ export function SubscribersView() {
             {importError && <ActionFeedback error>{importError}</ActionFeedback>}
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={closeImportDialog} disabled={importing}>
+            <Button variant="ghost" onClick={closeImportDialog} disabled={importing}>
               Cancel
             </Button>
             <Button type="submit" loading={importing} autoFocus>
@@ -1404,10 +1383,10 @@ export function SubscribersView() {
             {unsubscribeError && <ActionFeedback error>{unsubscribeError}</ActionFeedback>}
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={closeUnsubscribeDialog} disabled={unsubscribing}>
+            <Button variant="ghost" onClick={closeUnsubscribeDialog} disabled={unsubscribing}>
               Cancel
             </Button>
-            <Button type="submit" variant="danger" loading={unsubscribing} autoFocus>
+            <Button type="submit" loading={unsubscribing} autoFocus>
               Unsubscribe
             </Button>
           </DialogFooter>

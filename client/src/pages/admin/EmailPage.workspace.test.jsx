@@ -485,6 +485,23 @@ describe("Email workspace feedback and request ownership", () => {
     await waitFor(() => expect(screen.queryByText("The email could not be marked as read.")).not.toBeInTheDocument());
   });
 
+  it("says so when Google did not connect the mailbox", async () => {
+    window.history.replaceState({}, "", "/admin/communications?gmailOAuth=error#tab=email");
+    overrides.set("/api/admin/email/oauth/status", () => response({ connected: false }));
+    mount();
+    expect(await screen.findByText("Gmail was not connected. Try again.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Connect Gmail account" })).toBeEnabled();
+  });
+
+  it("offers Archive only for mail that is not archived", async () => {
+    overrides.set("/api/admin/email/inbox", () => response({ emails: [a, { ...b, is_archived: true }], total: 2 }));
+    mount(); await open(a);
+    expect(screen.getByRole("button", { name: "Archive" })).toBeInTheDocument();
+    await open(b);
+    expect(screen.queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Trash" })).toBeInTheDocument();
+  });
+
   it("clears an attachment failure when a later download succeeds", async () => {
     const attachment = { id: "att-1", gmail_attachment_id: "gatt-1", filename: "fixture.pdf", size_bytes: 1024 };
     overrides.set(`/api/admin/email/thread/${a.gmail_thread_id}`, () => response({ thread: [{ ...a, attachments: [attachment] }] }));
@@ -493,11 +510,11 @@ describe("Email workspace feedback and request ownership", () => {
     URL.createObjectURL = () => "blob:fixture"; URL.revokeObjectURL = () => {};
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     mount(); await open(a);
-    const link = await screen.findByRole("link", { name: /fixture\.pdf/ });
-    fireEvent.click(link);
+    const file = await screen.findByRole("button", { name: /fixture\.pdf/ });
+    fireEvent.click(file);
     await screen.findByText("Could not download the attachment. Try again.");
     overrides.set(download, () => Promise.resolve({ ok: true, status: 200, blob: async () => new Blob(["fixture"]) }));
-    fireEvent.click(link);
+    fireEvent.click(file);
     await waitFor(() => expect(screen.queryByText("Could not download the attachment. Try again.")).not.toBeInTheDocument());
     expect(calls(`/attachment/${attachment.gmail_attachment_id}`)).toHaveLength(2);
   });

@@ -49,6 +49,9 @@ export function composerMetaFrom(data) {
     techName: String(data.composerTechName || ''),
     closing: String(data.composerClosing || DEFAULT_CLOSING),
     serviceDate: String(data.composerServiceDate || ''),
+    // "Add a follow-up visit" (the New Appointment form opened for this customer) and the visit line's read.
+    serviceId: String(data.composerServiceId || ''),
+    customer: data.composerCustomer?.id ? data.composerCustomer : null,
   };
 }
 
@@ -113,7 +116,9 @@ export function checkComposerText(middle, opts = {}) {
   const rendered = isReview
     ? `${greeting} ${body} ${opts.closing || DEFAULT_CLOSING} ${DAY0_SAMPLE_URL}`.replace(/\s+/g, ' ').trim()
     : `${greeting} ${body}`.replace(/\s+/g, ' ').trim();
-  const seg = countGsm7(rendered);
+  // "Add the visit to this text": the server-written line for the booked visit rides after the typed sentence.
+  const visitLine = String(opts.visitLine || '');
+  const seg = countGsm7(`${rendered} ${visitLine}`.trim());
   if (seg.encoding !== 'GSM_7') errors.push('Use plain characters only (no special symbols).');
   if (seg.segmentCount > (isReview ? 1 : 2)) {
     errors.push(isReview
@@ -123,7 +128,7 @@ export function checkComposerText(middle, opts = {}) {
   const now = opts.now || new Date();
   const warnToday = TODAY_WORD_RE.test(clean) && (Number(opts.delayDays) > 0 || etParts(now).hour >= 19);
   const warnings = warnToday ? ['Avoid "today" on delayed or evening texts — it may arrive the next morning.'] : [];
-  return { ok: errors.length === 0, errors, warnings, clean, rendered, segmentCount: seg.segmentCount, septets: seg.septets };
+  return { ok: errors.length === 0, errors, warnings, clean, rendered, visitLine, segmentCount: seg.segmentCount, septets: seg.septets };
 }
 
 function nthWeekday(year, month, weekday, nth) {
@@ -199,7 +204,10 @@ export function visitComposerBodyFields({ composerMeta, willReview, oneTimeRecap
   }
   const rows = allowFollowups && Array.isArray(followups) ? followups : [];
   if (rows.length) {
-    out.visitFollowups = rows.map((row) => ({ delayDays: Number(row.delayDays), text: normalizeComposerText(row.text) }));
+    out.visitFollowups = rows.map((row) => ({
+      delayDays: Number(row.delayDays), text: normalizeComposerText(row.text),
+      ...(row.visit?.id ? { attachVisitId: row.visit.id } : {}),
+    }));
   }
   return out;
 }
@@ -312,9 +320,11 @@ function validateFollowupRows({ rows, meta, delayedDay, now }) {
   for (let i = 0; i < rows.length; i += 1) {
     const days = parseDelayDaysInput(rows[i]?.delayDays);
     if (!Number.isInteger(days)) return `Follow-up #${i + 1}: wait days must be 0 to ${MAX_FOLLOWUP_DAYS}.`;
-    const check = checkComposerText(rows[i]?.text, { kind: 'follow_up', firstName: meta.firstName, techName: meta.techName, delayDays: days, now });
+    const visit = rows[i].visit || {};
+    const check = checkComposerText(rows[i]?.text, { kind: 'follow_up', firstName: meta.firstName, techName: meta.techName, delayDays: days, now, visitLine: visit.line });
     if (!check.ok) return `Follow-up #${i + 1}: ${check.errors[0]}`;
     const day = previewSendDayET({ serviceDate: meta.serviceDate, delayDays: days, now }).ymd;
+    if (visit.date && day >= visit.date) return `Follow-up #${i + 1} would send on or after the visit it names. Send it sooner or turn off "Add the visit to this text".`;
     if (usedDays.has(day)) return `Follow-up #${i + 1} lands on the same day (${day}) as another scheduled text — pick a different day.`;
     usedDays.add(day);
   }

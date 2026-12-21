@@ -25,6 +25,18 @@ const PER_1000_BARE_UNITS = new Set(['oz', 'fl_oz', 'lb', 'g', 'ml', 'gal']);
 
 const unitWords = (unit) => String(unit || '').replace(/_/g, ' ').trim();
 
+// "10.000" -> "10", "0.49" -> "0.49"; units come through as snake_case
+// ("fl_oz") from the application record.
+export function fmtAmount(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value || '').trim();
+  return String(parseFloat(num.toFixed(3)));
+}
+
+export function fmtUnit(unit) {
+  return unitWords(unit);
+}
+
 /**
  * The words that say what a product's rate is per ("4.04 lb per 1,000 sq ft"),
  * or null when the record does not say: the caller then prints the rate as it
@@ -40,6 +52,28 @@ export function rateWithBasis(app, amount) {
   }
   if (PER_1000_BARE_UNITS.has(raw) && app.areaUnit === 'sqft') return `${amount} ${unitWords(raw)} per 1,000 sq ft`;
   return null;
+}
+
+// Formatted application rate shared by the PDF document and web report
+// ("4.5 lb per 1,000 sq ft", "0.625 fl oz per gal"), or null when incomplete.
+export function formatApplicationRate(app) {
+  if (!(app?.rate && app?.rateUnit)) return null;
+  const amount = fmtAmount(app.rate);
+  if (!amount) return null;
+  return rateWithBasis(app, amount) || `${amount} ${fmtUnit(app.rateUnit)}`;
+}
+
+// Formatted applied total shared by the PDF document and web report
+// ("2.5 fl oz"), or null when incomplete.
+export function formatApplicationTotal(app) {
+  if (!(app?.totalAmount && app?.amountUnit)) return null;
+  const amount = fmtAmount(app.totalAmount);
+  const unit = fmtUnit(app.amountUnit);
+  return amount && unit ? `${amount} ${unit}` : null;
+}
+
+export function formatLabeledFact(label, value) {
+  return value ? `${label}: ${value}` : null;
 }
 
 // Case, quote style, punctuation and spacing do not make a sentence new.

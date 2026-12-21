@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import CheckDepositsSection from "./CheckDepositsSection";
 
@@ -72,7 +72,7 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
   ];
 
   test("renders orphan card with NO candidate preselected, allows opening prefilled check modal, dismisses orphan, and views private signed check photo", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const DISMISS = "/admin/invoices/check-deposits/orphans/orp-1/dismiss";
     const adminFetch = vi.fn(async (url) => {
       if (url.startsWith("/admin/invoices/check-deposits?")) return { checks: sampleChecks, orphans: sampleOrphans };
       if (url === "/admin/invoices/check-deposits/chk-1/photo-url") return { url: "https://signed.example.invalid/check.jpg", expiresInSeconds: 60 };
@@ -85,7 +85,7 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
           ],
         };
       }
-      if (url === "/admin/invoices/check-deposits/orphans/orp-1/dismiss") return { ok: true };
+      if (url === DISMISS) return { ok: true };
       return {};
     });
     const adminUpload = vi.fn(async () => ({ ok: true, check: { id: "chk-new", invoices: [{ invoiceId: "inv-open-1" }] } }));
@@ -94,6 +94,9 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     render(<CheckDepositsSection adminFetch={adminFetch} adminUpload={adminUpload} showToast={showToast} isMobile={false} />);
 
     await waitFor(() => expect(screen.getByTestId("orphan-check-deposits-card")).toBeInTheDocument());
+    // The list of recorded checks stays closed until it is asked for.
+    expect(screen.queryByText("Voided")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Paper checks \(3\)/ }));
     expect(screen.getByText("Voided")).toBeInTheDocument();
     const select = screen.getByLabelText(/Select invoice for \$175\.00 bank deposit/i);
     expect(select.value).toBe("");
@@ -117,9 +120,16 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     await waitFor(() => expect(screen.getByAltText(/Front of check 1042/i)).toHaveAttribute("src", "https://signed.example.invalid/check.jpg"));
     fireEvent.click(screen.getByRole("button", { name: /^Close$/i }));
 
-    fireEvent.click(screen.getByRole("button", { name: /^Dismiss$/i }));
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/invoices/check-deposits/orphans/orp-1/dismiss", { method: "POST" }));
-    confirmSpy.mockRestore();
+    const dismiss = () => fireEvent.click(screen.getByRole("button", { name: /^Dismiss$/i }));
+    const question = () => within(screen.getByRole("dialog", { name: "Confirmation" }));
+    dismiss();
+    expect(question().getByText("Dismiss the $175.00 deposit? No invoice or bank record changes.")).toBeInTheDocument();
+    fireEvent.click(question().getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(adminFetch.mock.calls.some(([url]) => url === DISMISS)).toBe(false);
+    dismiss();
+    fireEvent.click(question().getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(DISMISS, { method: "POST" }));
   });
 
   test("records multi-invoice check with optional front photo and handles 409 duplicate check confirmation retry", async () => {
@@ -168,6 +178,13 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     fireEvent.change(screen.getByLabelText(/Check amount/i), { target: { value: "250.00" } });
     expect(screen.getByText(/Check amount \(\$250\.00\) must match selected invoices \(\$260\.30\)/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Record check \(\$250\.00\)/i })).toBeDisabled();
+
+    // A thousands comma counts; a comma in the wrong place does not.
+    fireEvent.change(screen.getByLabelText(/Check amount/i), { target: { value: "1,234.56" } });
+    expect(screen.getByText(/Check amount \(\$1,234\.56\) must match selected invoices/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Check amount/i), { target: { value: "12,34" } });
+    expect(screen.queryByText(/must match selected invoices/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Record check \(\$260\.30\)/i })).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText(/Check amount/i), { target: { value: "260.30" } });
     fireEvent.change(screen.getByLabelText(/Check number/i), { target: { value: "1042" } });

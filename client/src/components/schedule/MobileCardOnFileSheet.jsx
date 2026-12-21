@@ -1,10 +1,7 @@
-// Card on File tender — Square-style per IMG_3863 but with no Square
-// branded copy. Full-screen sheet opened from MobilePaymentSheet's
-// "Card on File" row. Loads the customer's saved Stripe payment methods,
-// renders one row per card (brand badge + "VISA 9710") with an inline
-// Charge button, and fires /admin/invoices/:id/charge-card on tap.
-
-import { ArrowLeft } from "lucide-react";
+// admin-ui-standard: v1
+// Both checkout and the invoice dialog keep the quoted total visible while charging.
+import { PaymentSheet } from "./PaymentSheet";
+import useModalFocus from "../../hooks/useModalFocus";
 import { useEffect, useRef, useState } from "react";
 import { getAdminUser } from "../../lib/adminAuth";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
@@ -23,24 +20,7 @@ import {
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
-function brandStyle(brand) {
-  const b = (brand || "").toLowerCase();
-  if (b === "visa") return { bg: "#FFFFFF", fg: "#1A1F71", border: "#E5E5E5" };
-  if (b === "mastercard")
-    return { bg: "#FFFFFF", fg: "#EB001B", border: "#E5E5E5" };
-  if (b === "amex" || b === "american express")
-    return { bg: "#FFFFFF", fg: "#2E77BC", border: "#E5E5E5" };
-  if (b === "discover")
-    return { bg: "#FFFFFF", fg: "#F68121", border: "#E5E5E5" };
-  return { bg: "#FFFFFF", fg: "#111111", border: "#E5E5E5" };
-}
-
 const isSavedCard = (c) => String(c?.method_type || "").toLowerCase() === "card";
-
-function brandLabel(c) {
-  const b = (c.brand || "Card").toString();
-  return b.toUpperCase();
-}
 
 function cardTitle(c) {
   if (c.method_type === "ach") {
@@ -92,14 +72,9 @@ function LegacyCardLoadState({ loading, readError, cardsCount, onRetry }) {
     return (
       <div role="alert" className="text-center" style={{ fontSize: 14, padding: "24px 0" }}>
         <div className="text-alert-fg">{readError}</div>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="mt-3 rounded-full bg-zinc-900 text-white font-medium u-focus-ring"
-          style={{ padding: "10px 20px", fontSize: 14 }}
-        >
+        <Button density="touch" onClick={onRetry} className="mt-3 w-full !min-h-12">
           Retry
-        </button>
+        </Button>
       </div>
     );
   }
@@ -153,13 +128,9 @@ export default function MobileCardOnFileSheet({
     };
   }, []);
 
-  const resolvedCustomerId =
-    customerId || service?.customerId || service?.customer_id;
+  const resolvedCustomerId = customerId || service?.customerId || service?.customer_id;
   const resolvedName =
-    customerName ||
-    service?.customerName ||
-    service?.customer_name ||
-    "Customer";
+    customerName || service?.customerName || service?.customer_name || "Customer";
 
   // B10: charge-card goes past a collections dispute hold, so the hold (or a
   // failed check) shows beside the Charge buttons. Admin-only read: the route
@@ -321,11 +292,13 @@ export default function MobileCardOnFileSheet({
     }
   }
 
+  const chargePending = chargingId !== null && !chargeBlocked;
+  const dialogRef = useModalFocus(!migrated, () => { if (!chargePending) onClose?.(); });
   if (migrated) {
     return (
       <Dialog
         open
-        onClose={chargingId && !chargeBlocked ? undefined : onClose}
+        onClose={chargePending ? undefined : onClose}
         layer={400}
       >
         <DialogHeader>
@@ -359,13 +332,13 @@ export default function MobileCardOnFileSheet({
                       {cardTitle(card)}
                     </span>
                     {quotes[card.id] && (
-                      <span className="block text-ui-caption text-ink-secondary">
+                      <span className="block text-ui-body text-ink-secondary break-words">
                         {quoteAmountLabel(quotes[card.id])}
                       </span>
                     )}
                   </div>
                   <Button
-                    variant="secondary"
+                    variant="primary" className="w-full sm:w-auto"
                     onClick={() => handleCharge(card)}
                     disabled={
                       chargeBlocked || chargingId !== null || holdUnknown
@@ -387,9 +360,9 @@ export default function MobileCardOnFileSheet({
         </DialogBody>
         <DialogFooter>
           <Button
-            variant="secondary"
+            variant="ghost" className="w-full"
             onClick={onClose}
-            disabled={chargingId !== null && !chargeBlocked}
+            disabled={chargePending}
           >
             Back
           </Button>
@@ -399,143 +372,62 @@ export default function MobileCardOnFileSheet({
   }
 
   return (
-    <div
-      className={`fixed inset-0 ${stackedOverSheet ? "z-[1025]" : "z-[115]"} bg-white overflow-y-auto ${desktopVisible ? "" : "md:hidden"}`}
+    <PaymentSheet
+      ref={dialogRef}
+      title="Charge card on file"
+      back
+      onClose={onClose}
+      busy={chargePending}
+      desktopVisible={desktopVisible}
+      stackedOverSheet={stackedOverSheet}
     >
-      {/* Header — back button left, customer name centered. */}
-      <div
-        className="sticky top-0 bg-white flex items-center px-3 border-b border-hairline border-zinc-200"
-        style={{
-          height: "calc(64px + env(safe-area-inset-top, 0px))",
-          paddingTop: "env(safe-area-inset-top, 0px)",
-        }}
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          disabled={chargingId !== null && !chargeBlocked}
-          aria-label="Back"
-          className="flex items-center justify-center h-11 w-11 rounded-full u-focus-ring text-zinc-900 disabled:opacity-40"
-          style={{ background: "#F4F4F5" }}
-        >
-          <ArrowLeft size={20} strokeWidth={2} />
-        </button>
-        <div
-          className="flex-1 text-center font-medium text-zinc-900"
-          style={{ fontSize: 18 }}
-        >
-          {resolvedName}
-        </div>
-        <div className="w-11" />
-      </div>
-
-      <div className="px-4 pt-6 pb-10 mx-auto" style={{ maxWidth: 560 }}>
-        <CollectionHoldStatus hold={collectionHold} variant="charge" />
-        <LegacyCardLoadState
-          loading={loading}
-          readError={readError}
-          cardsCount={cards.length}
-          onRetry={() => setReadAttempt((n) => n + 1)}
-        />
-        {!loading &&
-          cards.map((c) => {
-            const style = brandStyle(c.brand);
-            const isCharging = chargingId === c.id;
-            const anotherCharging =
-              chargeBlocked ||
-              holdUnknown ||
-              (chargingId && chargingId !== c.id);
-            return (
-              <div
-                key={c.id}
-                className="flex items-center justify-between"
-                style={{
-                  padding: "12px 0",
-                  borderBottom: "1px solid transparent",
-                }}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span
-                    aria-hidden
-                    className="inline-flex items-center justify-center"
-                    style={{
-                      width: 52,
-                      height: 34,
-                      borderRadius: 6,
-                      background: style.bg,
-                      border: `1px solid ${style.border}`,
-                      color: style.fg,
-                      fontSize: 11,
-                      fontWeight: 500,
-                      letterSpacing: 0.3,
-                      flexShrink: 0,
-                    }}
-                  >
-                    {brandLabel(c)}
-                  </span>
-                  <div className="min-w-0">
-                    <span
-                      className="font-medium text-zinc-900 truncate block"
-                      style={{ fontSize: 18 }}
-                    >
-                      {cardTitle(c)}
-                    </span>
-                    {quotes[c.id] && (
-                      // Codex round-2 P2: this used to `truncate` (single
-                      // line, ellipsized) — on a narrow screen the total at
-                      // the END of the string (base + fee = TOTAL) was the
-                      // part that got cut off, hiding the one number that
-                      // matters most. Let it wrap instead so the total is
-                      // always fully visible.
-                      <span
-                        className="text-ink-secondary block whitespace-normal break-words"
-                        // 14px: the repo's readable-text floor (Codex
-                        // round-3 P2) — this is the exact amount that
-                        // will move, read by field staff on a phone.
-                        style={{ fontSize: 14 }}
-                      >
-                        {quoteAmountLabel(quotes[c.id])}
-                      </span>
-                    )}
-                  </div>
+      <div className="text-center font-semibold text-18">{resolvedName}</div>
+      <CollectionHoldStatus hold={collectionHold} variant="charge" />
+      <LegacyCardLoadState
+        loading={loading}
+        readError={readError}
+        cardsCount={cards.length}
+        onRetry={() => setReadAttempt((n) => n + 1)}
+      />
+      {!loading &&
+        cards.map((c) => {
+          const isCharging = chargingId === c.id;
+          const anotherCharging =
+            chargeBlocked ||
+            holdUnknown ||
+            (chargingId && chargingId !== c.id);
+          return (
+            <div key={c.id} className="visit-sheet-panel space-y-3 p-4">
+              <div className="font-semibold text-18">{cardTitle(c)}</div>
+              {quotes[c.id] && (
+                <div className="visit-sheet-muted text-14 whitespace-normal">
+                  {quoteAmountLabel(quotes[c.id])}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCharge(c)}
-                  disabled={isCharging || anotherCharging}
-                  className="u-focus-ring"
-                  style={{
-                    padding: "12px 24px",
-                    fontSize: 16,
-                    fontWeight: 500,
-                    borderRadius: 999,
-                    background:
-                      isCharging || anotherCharging ? "#E5E5E5" : "#111111",
-                    color:
-                      isCharging || anotherCharging ? "#A3A3A3" : "#FFFFFF",
-                    border: "none",
-                    flexShrink: 0,
-                  }}
-                >
-                  {chargeBlocked
-                    ? "Do not retry"
-                    : isCharging
-                      ? "Charging…"
-                      : "Charge"}
-                </button>
-              </div>
-            );
-          })}
-        {error && (
-          <div
-            role="alert"
-            className="text-alert-fg"
-            style={{ fontSize: 13, marginTop: 12, textAlign: "center" }}
-          >
-            {error}
-          </div>
-        )}
-      </div>
-    </div>
+              )}
+              <Button
+                density="touch"
+                className="w-full !min-h-12"
+                onClick={() => handleCharge(c)}
+                disabled={isCharging || anotherCharging}
+              >
+                {chargeBlocked
+                  ? "Do not retry"
+                  : isCharging
+                    ? "Charging…"
+                    : "Charge"}
+              </Button>
+            </div>
+          );
+        })}
+      {error && (
+        <div
+          role="alert"
+          className="text-alert-fg"
+          style={{ fontSize: 14, marginTop: 12, textAlign: "center" }}
+        >
+          {error}
+        </div>
+      )}
+    </PaymentSheet>
   );
 }

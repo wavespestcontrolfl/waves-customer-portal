@@ -39,10 +39,34 @@ async function fetchSlotCheck(targets, signal) {
   return data.results;
 }
 
+function buildSlotCheckTarget({ date, windowStart, end, excludeKey, serviceId, technicianId, customerId, propertyId, durationMinutes, durationEdit }) {
+  const target = {
+    date,
+    window: { start: windowStart, end },
+    excludeServiceIds: excludeKey ? excludeKey.split(',') : [],
+    serviceId,
+    technicianId,
+  };
+  if (customerId) target.customerId = customerId;
+  if (propertyId) target.propertyId = propertyId;
+  if (Number(durationMinutes) > 0) target.durationMinutes = Number(durationMinutes);
+  if (durationEdit) target.durationEdit = true;
+  return target;
+}
+
+function parseSlotCheckResult(first) {
+  const baseConflicts = Array.isArray(first?.conflicts) ? first.conflicts : [];
+  const badPair = first?.badPairWarning && typeof first.badPairWarning === 'object' ? first.badPairWarning : null;
+  return {
+    conflicts: badPair ? [{ ...badPair, badPair: true }, ...baseConflicts] : baseConflicts,
+    shiftWarning: typeof first?.shiftWarning === 'string' && first.shiftWarning ? first.shiftWarning : null,
+  };
+}
+
 // `durationEdit`: the caller's save writes `durationMinutes` as the visit's length (the edit form; the
 // same flag as useBestTimes). A move leaves the stored length in place and sends its booked window's span,
 // so it sends no flag, and the server then judges the visit's shift line on the stored length.
-export function useSlotConflicts({ date, windowStart, windowEnd, durationMinutes, durationEdit, excludeServiceIds, serviceId, technicianId, enabled = true }) {
+export function useSlotConflicts({ date, windowStart, windowEnd, durationMinutes, durationEdit, excludeServiceIds, serviceId, technicianId, customerId, propertyId, enabled = true }) {
   const [conflicts, setConflicts] = useState([]);
   // GATE_TECH_SHIFT_HOURS: the line the office's save would state when the technician's shift does not
   // hold the picked slot (results[0].shiftWarning; the key is absent with the gate off). Null: no line.
@@ -60,27 +84,22 @@ export function useSlotConflicts({ date, windowStart, windowEnd, durationMinutes
     }
     const controller = new AbortController();
     setChecking(true);
+    const target = buildSlotCheckTarget({ date, windowStart, end, excludeKey, serviceId, technicianId, customerId, propertyId, durationMinutes, durationEdit });
     const timer = setTimeout(async () => {
       try {
-        const results = await fetchSlotCheck([{
-          date,
-          window: { start: windowStart, end },
-          excludeServiceIds: excludeKey ? excludeKey.split(',') : [],
-          serviceId,
-          technicianId,
-          durationMinutes: Number(durationMinutes) > 0 ? Number(durationMinutes) : undefined,
-          durationEdit: durationEdit ? true : undefined,
-        }], controller.signal);
+        const results = await fetchSlotCheck([target], controller.signal);
         if (!controller.signal.aborted && results) {
-          setConflicts(Array.isArray(results[0]?.conflicts) ? results[0].conflicts : []);
-          setShiftWarning(typeof results[0]?.shiftWarning === 'string' && results[0].shiftWarning ? results[0].shiftWarning : null);
+          const parsed = parseSlotCheckResult(results[0]);
+          setConflicts(parsed.conflicts);
+          setShiftWarning(parsed.shiftWarning);
         }
       } catch { /* advisory only — a failed check just shows no hint */ }
       if (!controller.signal.aborted) setChecking(false);
     }, 300);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [enabled, date, windowStart, windowEnd, durationMinutes, durationEdit, excludeKey, serviceId, technicianId]);
-  return { conflicts, shiftWarning, checking };
+  }, [enabled, date, windowStart, windowEnd, durationMinutes, durationEdit, excludeKey, serviceId, technicianId, customerId, propertyId]);
+  const badPairWarning = conflicts.find((c) => c?.badPair) || null;
+  return { conflicts, shiftWarning, badPairWarning, checking };
 }
 
 // Half-open minutes since midnight, matching the engine's overlap predicate.

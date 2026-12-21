@@ -1,5 +1,5 @@
+// admin-ui-standard: v1
 import { useEffect, useId } from "react";
-import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { setDictationPending } from "../../hooks/dictationPending";
 import { formatElapsed } from "../../hooks/useMicMeter";
@@ -23,9 +23,8 @@ import { formatElapsed } from "../../hooks/useMicMeter";
  *
  * Props:
  *   onAppend(text)  required — called with each final transcript chunk
- *   palette         optional — { accent, muted, red, card } for theming
  *   title           optional — accessible label / tooltip (default "Dictate")
- *   size            optional — button diameter in px (default 30)
+ *   size            optional — button width and height in px (default 44; a mic inside a text box passes a smaller one)
  *   dictationContext optional — { customerId, serviceId } of the record the field
  *                   belongs to; server dictation spells that customer's name
  *                   right (ids only, never words)
@@ -43,8 +42,9 @@ import { formatElapsed } from "../../hooks/useMicMeter";
  *                   take the words: a send that got no answer then asks to
  *                   send the same recording again (useSpeechDictation)
  */
-function micLabel({ uploading, listening, title }) {
+export function dictationButtonLabel({ starting, uploading, listening, title = "Dictate" }) {
   if (uploading) return "Transcribing";
+  if (starting && !listening) return "Starting microphone…";
   return listening ? "Stop dictation" : title;
 }
 
@@ -58,36 +58,61 @@ function bubbleText(text, maxChars = BUBBLE_MAX_CHARS) {
   return clean.length > maxChars ? `…${clean.slice(clean.length - maxChars).replace(/^\S*\s/, "")}` : clean;
 }
 
-export function MicLevelBars({ level = 0, dark = false, migrated = false }) {
+export function MicLevelBars({ level = 0 }) {
   const clamped = Math.max(0, Math.min(1, Number(level) || 0));
   const heights = [
     Math.round(4 + clamped * 10),
     Math.round(6 + clamped * 12),
     Math.round(4 + clamped * 9),
   ];
-  const color = dark ? "bg-white" : migrated ? "bg-zinc-900" : "bg-red-500";
   return (
     <span className="inline-flex items-end gap-0.5 h-4" aria-hidden="true" data-testid="dictation-mic-level">
       {heights.map((h, i) => (
-        <span key={i} className={`w-0.5 rounded-full transition-all duration-75 ${color}`} style={{ height: `${h}px` }} />
+        <span key={i} className="w-0.5 rounded-full bg-current transition-all duration-75" style={{ height: `${h}px` }} />
       ))}
     </span>
   );
 }
 
-export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCancel, migrated = false }) {
+export function StartingStatusPill({ onCancel }) {
+  return (
+    <span
+      data-testid="dictation-starting-status"
+      data-focused-box-mic="true"
+      className="waves-dictation-pill inline-flex min-h-[36px] items-center gap-2 px-2.5 py-1 text-ui-body"
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
+    >
+      <span className="waves-dictation-dot h-2.5 w-2.5 shrink-0 rounded-full" aria-hidden="true" />
+      <span>Starting…</span>
+      {typeof onCancel === "function" ? (
+        <button
+          type="button"
+          data-focused-box-mic="true"
+          onPointerDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onCancel}
+          aria-label="Cancel dictation"
+          title="Cancel dictation (Esc)"
+          className="waves-dictation-cancel inline-flex min-h-[36px] min-w-[36px] -my-1 -mr-1.5 items-center justify-center text-ui-body font-semibold"
+        >
+          ×
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
+export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCancel }) {
   return (
     <span
       data-testid="dictation-recording-status"
       data-focused-box-mic="true"
-      className={
-        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-mono tabular-nums shadow-sm " +
-        (migrated ? "border-zinc-300 bg-white text-zinc-800" : "border-red-200 bg-white text-zinc-800")
-      }
+      className="waves-dictation-pill waves-dictation-pill--recording u-nums inline-flex min-h-[36px] items-center gap-2 px-2.5 py-1 text-ui-body font-semibold"
       onPointerDown={(e) => e.preventDefault()}
       onMouseDown={(e) => e.preventDefault()}
     >
-      <MicLevelBars level={audioLevel} migrated={migrated} />
+      <MicLevelBars level={audioLevel} />
       <span>{formatElapsed(elapsedSeconds)}</span>
       {typeof onCancel === "function" ? (
         <button
@@ -98,7 +123,7 @@ export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCanc
           onClick={onCancel}
           aria-label="Cancel dictation"
           title="Cancel dictation (Esc)"
-          className="inline-flex h-4 w-4 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+          className="waves-dictation-cancel inline-flex min-h-[36px] min-w-[36px] -my-1 -mr-1.5 items-center justify-center text-ui-body font-semibold"
         >
           ×
         </button>
@@ -107,42 +132,48 @@ export function RecordingStatusPill({ elapsedSeconds = 0, audioLevel = 0, onCanc
   );
 }
 
+export function DictationStatusPill({ starting, recording, elapsedSeconds = 0, audioLevel = 0, onCancel }) {
+  if (recording && typeof onCancel === "function") {
+    return <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={onCancel} />;
+  }
+  if (starting) return <StartingStatusPill onCancel={onCancel} />;
+  return null;
+}
+
 // column-reverse pins the text to the bottom of the box, so when it runs past its max lines the oldest words scroll off the top.
-export function LiveWordsBubble({ text, migrated, palette, fullWidth = false }) {
-  const { muted = "#94a3b8" } = palette || {};
+export function LiveWordsBubble({ text, fullWidth = false }) {
   const maxChars = fullWidth ? WIDE_BUBBLE_MAX_CHARS : BUBBLE_MAX_CHARS;
   const box = fullWidth
     ? {
         display: "block",
         boxSizing: "border-box",
         width: "100%",
-        padding: "6px 10px",
-        borderRadius: 4,
+        padding: "8px 12px",
+        borderRadius: 12,
         fontSize: 14,
         lineHeight: `${BUBBLE_LINE_PX}px`,
         wordBreak: "break-word",
-        ...(migrated ? {} : { color: muted, border: `1px solid ${muted}55` }),
       }
     : {
         display: "inline-flex",
         flexDirection: "column-reverse",
         overflow: "hidden",
         boxSizing: "border-box",
-        height: BUBBLE_LINE_PX * 2 + 8,
-        maxWidth: "14rem",
-        padding: "4px 8px",
-        borderRadius: 4,
+        height: BUBBLE_LINE_PX * 2 + 12,
+        maxWidth: "15rem",
+        padding: "6px 10px",
+        borderRadius: 12,
         fontSize: 14,
         lineHeight: `${BUBBLE_LINE_PX}px`,
         verticalAlign: "middle",
         wordBreak: "break-word",
-        ...(migrated ? {} : { color: muted, border: `1px solid ${muted}55` }),
       };
   return (
     <span
       data-testid="dictation-live-words"
+      data-focused-box-mic="true"
       aria-live="off"
-      className={migrated ? "border border-hairline bg-zinc-100 text-zinc-600" : undefined}
+      className="waves-dictation-card text-ui-body text-ink-secondary"
       style={box}
     >
       {fullWidth ? (
@@ -156,29 +187,15 @@ export function LiveWordsBubble({ text, migrated, palette, fullWidth = false }) 
   );
 }
 
-function legacyMicStyle({ size, listening, palette }) {
-  const {
-    accent = "#0ea5e9",
-    muted = "#94a3b8",
-    red = "#ef4444",
-    card = "#ffffff",
-  } = palette || {};
-  return {
-    width: size,
-    height: size,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: "50%",
-    border: `1px solid ${listening ? red : muted}`,
-    background: listening ? red : card,
-    color: listening ? "#fff" : accent,
-    cursor: "pointer",
-    padding: 0,
-    boxShadow: listening ? `0 0 0 4px ${red}33` : "none",
-    transition: "background 0.15s, box-shadow 0.15s",
-    flex: "0 0 auto",
-  };
+// The one mic drawing every staff talk-to-text button shows.
+export function MicGlyph({ size = 23 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
+      <line x1="12" y1="19" x2="12" y2="22" />
+    </svg>
+  );
 }
 
 function useEscapeAbandon(active, abandon) {
@@ -198,19 +215,16 @@ function useEscapeAbandon(active, abandon) {
 
 export default function DictationButton({
   onAppend,
-  palette,
   title = "Dictate",
-  size = 30,
-  presentation = "legacy",
+  size = 44,
   disabled = false,
   uploadServiceId,
   dictationContext,
   clipHandler,
   onPendingChange,
   resendWanted,
+  pillPosition = "before",
 }) {
-  const migrated = presentation === "admin";
-  const Control = migrated ? Button : "button";
   const { listening, recording, supported, toggle, cancel, abandon, mode, starting, uploading, liveText, audioLevel, elapsedSeconds } = useSpeechDictation(onAppend, { uploadServiceId, clipHandler, dictationContext, resendWanted });
 
   const pending = mode === "upload" && (starting || listening || uploading);
@@ -228,47 +242,32 @@ export default function DictationButton({
     if (disabled && listening) cancel();
   }, [disabled, listening, cancel]);
 
-  const canCancelRecording = Boolean(recording && typeof abandon === "function");
-  useEscapeAbandon(canCancelRecording, abandon);
+  useEscapeAbandon(Boolean(recording || starting), abandon);
 
   if (!supported) return null;
 
-  const label = micLabel({ uploading, listening, title });
-
-  return (
+  const label = dictationButtonLabel({ starting, uploading, listening, title });
+  const extras = (
     <>
-    <Control
+      {liveText && <LiveWordsBubble text={liveText} />}
+      <DictationStatusPill starting={starting} recording={recording} elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} />
+    </>
+  );
+  const control = (
+    <button
       type="button"
       onClick={toggle}
       disabled={disabled || uploading}
-      aria-busy={uploading || undefined}
+      aria-busy={starting || uploading || undefined}
       title={label}
       aria-label={label}
       aria-pressed={listening}
-      variant={migrated ? (listening ? "danger" : "secondary") : undefined}
-      className={migrated ? "min-w-11 !p-0" : undefined}
-      style={migrated ? undefined : legacyMicStyle({ size, listening, palette })}
+      className="ui-mic u-focus-ring"
+      style={{ "--mic-size": `${size}px` }}
     >
-      <svg
-        width={Math.round(size * 0.52)}
-        height={Math.round(size * 0.52)}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <rect x="9" y="2" width="6" height="12" rx="3" />
-        <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-        <line x1="12" y1="19" x2="12" y2="22" />
-      </svg>
-    </Control>
-    {canCancelRecording ? (
-      <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated={migrated} />
-    ) : null}
-    {liveText ? <LiveWordsBubble text={liveText} migrated={migrated} palette={palette} /> : null}
-    </>
+      <MicGlyph size={Math.round(size * 0.52)} />
+    </button>
   );
+
+  return pillPosition === "after" ? <>{control}{extras}</> : <>{extras}{control}</>;
 }

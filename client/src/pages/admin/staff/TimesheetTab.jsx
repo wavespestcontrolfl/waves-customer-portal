@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
 import {
-  API_BASE, D, MONO, DAYS, STATUS_COLORS, TYPE_COLORS,
+  API_BASE, D, MONO, DAYS, STATUS_COLORS, TYPE_COLORS, tint,
   adminFetch, sCard, sBtn, sBadge, fmtHrs,
   paidMinutesOf, unpaidMinutesOf, thStyle, tdStyle, dayCellButton, LoadFailedNotice,
 } from "./staffShared";
@@ -10,6 +10,8 @@ import {
 // =============================================================================
 // TIMESHEET TAB
 // =============================================================================
+const AUTO_CLOCK_IN_SOURCES = new Set(["truck_gps", "geofence_auto"]);
+
 export function TimesheetTab({ showToast, onOpenApprovals }) {
   const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
   const [dailies, setDailies] = useState([]);
@@ -342,7 +344,7 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
                     {" "}
                     <span
                       style={sBadge(
-                        (STATUS_COLORS[weekStatus] || D.muted) + "22",
+                        tint(STATUS_COLORS[weekStatus] || D.muted),
                         STATUS_COLORS[weekStatus] || D.muted,
                       )}
                     >
@@ -423,19 +425,19 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
                     <td style={tdStyle}>
                       <span
                         style={sBadge(
-                          (TYPE_COLORS[e.entry_type] || D.muted) + "22",
+                          tint(TYPE_COLORS[e.entry_type] || D.muted),
                           TYPE_COLORS[e.entry_type] || D.muted,
                         )}
                       >
                         {e.entry_type}
                       </span>
-                      {e.source === "geofence_auto" && (
+                      {AUTO_CLOCK_IN_SOURCES.has(e.source) && (
                         <span
-                          title="Clocked in automatically on arrival at the first stop"
+                          title="Clocked in automatically from truck GPS arrival"
                           data-testid="auto-clock-in-badge"
-                          style={{ ...sBadge(D.muted + "22", D.muted), marginLeft: 4 }}
+                          style={{ ...sBadge(tint(D.muted), D.muted), marginLeft: 4 }}
                         >
-                          auto
+                          GPS in
                         </span>
                       )}
                     </td>{" "}
@@ -456,7 +458,7 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
                     <td style={tdStyle}>
                       <span
                         style={sBadge(
-                          (STATUS_COLORS[e.status] || D.muted) + "22",
+                          tint(STATUS_COLORS[e.status] || D.muted),
                           STATUS_COLORS[e.status] || D.muted,
                         )}
                       >

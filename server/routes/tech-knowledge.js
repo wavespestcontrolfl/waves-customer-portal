@@ -15,6 +15,7 @@ const {
 } = require('../services/protocol-reader');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../services/inventory-units');
 const { spreaderForMixRow, spreaderInfoForProduct } = require('../services/spreader-settings');
+const { resolveProductUseSites } = require('../services/product-use-rates');
 
 const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
 const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
@@ -186,28 +187,21 @@ function canonicalRainFreeHours(p) {
   return Number.isFinite(legacyHours) && legacyHours > 0 ? legacyHours : null;
 }
 
-function productRateFields(p) {
+function productRateFields(p, serviceLine = null) {
+  const resolved = resolveProductUseSites(p, { serviceLine });
   const rateAllowed = Boolean(p.label_verified_at) && !isMlUnit(p.default_unit) && p.default_rate != null && p.default_rate !== '';
   return {
     defaultRate: rateAllowed ? p.default_rate : null,
     defaultUnit: rateAllowed ? p.default_unit : null,
-    rateNote: rateAllowed ? null : 'Check product label for current application rate.',
+    rateNote: rateAllowed ? null : (resolved.rateNote || 'Check product label for current application rate.'),
+    useSiteRates: resolved.sites,
+    defaultSite: resolved.defaultSite,
   };
 }
 
-function formatReferenceProduct(p) {
+function formatReferenceProductSafety(p) {
   const rainfastMins = p.rainfast_minutes != null && p.rainfast_minutes !== '' ? Number(p.rainfast_minutes) : null;
-  const spreader = spreaderInfoForProduct(p.name);
   return {
-    id: String(p.id),
-    name: technicianText(clean(p.name)),
-    category: p.category || null,
-    activeIngredient: p.active_ingredient || null,
-    moaGroup: p.moa_group || null,
-    formulation: p.formulation || null,
-    signalWord: p.signal_word || null,
-    ...productRateFields(p),
-    ...(spreader ? { spreader } : {}),
     reiHours: p.rei_hours > 0 ? p.rei_hours : null,
     reentry: p.reentry_text || p.reentry_summary || null,
     rainfastMinutes: Number.isFinite(rainfastMins) && rainfastMins > 0 ? rainfastMins : null,
@@ -221,27 +215,53 @@ function formatReferenceProduct(p) {
   };
 }
 
-async function loadReferenceProducts(query) {
+function formatReferenceProduct(p, serviceLine = null) {
+  const spreader = spreaderInfoForProduct(p.name);
+  const netBagWeightLb = p.net_bag_weight_lb != null ? Number(p.net_bag_weight_lb) : null;
+  return {
+    id: String(p.id),
+    name: technicianText(clean(p.name)),
+    category: p.category || null,
+    activeIngredient: p.active_ingredient || null,
+    moaGroup: p.moa_group || null,
+    formulation: p.formulation || null,
+    signalWord: p.signal_word || null,
+    ...productRateFields(p, serviceLine),
+    ...(spreader ? { spreader } : {}),
+    netBagWeightLb,
+    burnOrSiteWarning: p.burn_or_site_warning ? technicianText(p.burn_or_site_warning) : null,
+    techSelectable: p.tech_selectable !== false,
+    labelVerified: Boolean(p.label_verified_at),
+    inStock: Number(p.inventory_on_hand || 0) > 0,
+    ...formatReferenceProductSafety(p),
+  };
+}
+
+async function loadReferenceProducts(query, { isAdmin = false, serviceLine = null } = {}) {
   const rows = await db('products_catalog')
     .where({ active: true })
     .orderBy('name', 'asc')
     .select(
       'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
-      'container_size', 'default_rate', 'default_unit', 'signal_word', 'rei_hours',
+      'container_size', 'default_rate', 'default_unit', 'default_rate_per_1000',
+      'min_label_rate_per_1000', 'max_label_rate_per_1000', 'rate_unit', 'service_lines',
+      'use_site_rates', 'net_bag_weight_lb', 'burn_or_site_warning', 'tech_selectable',
+      'inventory_on_hand', 'signal_word', 'rei_hours',
       'reentry_text', 'reentry_summary', 'rainfast_minutes', 'rain_free_hours', 'max_wind_mph',
       'restricted_use', 'pollinator_precautions', 'compatibility_notes',
       'label_verified_at', 'label_url', 'sds_url',
     );
 
   return rows
-    .filter((p) => p && clean(p.name))
-    .map(formatReferenceProduct)
+    .filter((p) => p && clean(p.name) && (isAdmin || p.tech_selectable !== false))
+    .map((p) => formatReferenceProduct(p, serviceLine))
     .filter((item) => matchesQuery([
       item.name,
       item.category,
       item.activeIngredient,
       item.moaGroup,
       item.signalWord,
+      item.burnOrSiteWarning,
       item.spreader ? 'spreader dial' : null,
       ...(item.spreader?.rows || []).map((r) => `${r.settingLabel} ${r.lbPer1000} lb ${r.basisLabel}`),
       item.spreader?.weighTestOnly?.reason,
@@ -283,9 +303,11 @@ router.get('/reference', async (req, res, next) => {
     const section = clean(req.query.section).toLowerCase();
     const want = (name) => !section || section === 'all' || section === name;
 
+    const isAdmin = req.techRole === 'admin';
+    const serviceLine = clean(req.query.serviceLine).toLowerCase() || null;
     const [articles, products] = await Promise.all([
       want('articles') ? loadReferenceArticles(query) : Promise.resolve([]),
-      want('products') ? loadReferenceProducts(query) : Promise.resolve([]),
+      want('products') ? loadReferenceProducts(query, { isAdmin, serviceLine }) : Promise.resolve([]),
     ]);
     const protocols = want('protocols') ? loadReferenceProtocols(query) : [];
     const species = want('species') ? loadReferenceSpecies(query) : [];

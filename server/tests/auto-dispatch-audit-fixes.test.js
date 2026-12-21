@@ -311,6 +311,63 @@ describe('4. Nightly auto-dispatch audit email & non-silent failure alert', () =
     expect(alerts[0].opts.dedupeKey).toBe('auto-dispatch-audit-issues:2026-12-04');
   });
 
+  test('supersedes prior auto-dispatch-audit-issues bells on clean and issue runs, skipping supersede if raising today fails', async () => {
+    const supersedeCalls = [];
+    const failedData = {
+      ...cleanData,
+      run: { ...cleanData.run, status: 'completed_with_errors', total_failed: 1 },
+      failures: [{
+        first_name: 'Sample',
+        last_name: 'CustomerB',
+        city: 'ZoneEast',
+        old_scheduled_date: '2026-12-18',
+        new_scheduled_date: '2026-12-19',
+        error_message: 'Synthetic apply error',
+      }],
+    };
+    const common = {
+      nowDate: new Date('2026-12-04T09:25:00Z'),
+      alreadySentToday: async () => false,
+      sendgrid: { isConfigured: () => true, sendOne: async () => {} },
+      stampSentToday: async () => {},
+      supersedePriorAlerts: async (_conn, todayEt, opts) => { supersedeCalls.push({ todayEt, ...opts }); },
+    };
+
+    // Issue run where raising today persists a row -> supersedes strictly earlier dates (keepToday: true)
+    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => failedData, raiseAdminAlert: async () => ({ id: 'alert-today' }) });
+    // Clean run -> supersedes today and earlier dates (keepToday: false)
+    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => cleanData, raiseAdminAlert: async () => ({ id: 'unused' }) });
+    // Issue run where raising today throws, resolves null, returns suppressed, or returns an already-closed row -> must NOT supersede
+    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => failedData, raiseAdminAlert: async () => { throw new Error('bell down'); } });
+    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => failedData, raiseAdminAlert: async () => null });
+    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => failedData, raiseAdminAlert: async () => ({ notification: { suppressed: true }, deduped: true }) });
+    await nightlyAuditEmail.runAutoDispatchAuditEmail({ ...common, loadData: async () => failedData, raiseAdminAlert: async () => ({ notification: { id: 'closed-today', done_at: '2026-12-04T10:00:00Z' }, deduped: true }) });
+
+    expect(supersedeCalls).toEqual([
+      { todayEt: '2026-12-04', keepToday: true },
+      { todayEt: '2026-12-04', keepToday: false },
+    ]);
+
+    // Direct SQL contract on supersedePriorAuditIssueBells: uses doneColumns + strict lexicographic date fence
+    const calls = [];
+    const fakeConn = (table) => {
+      const q = {
+        where: (...a) => { calls.push(['where', table, ...a]); return q; },
+        whereRaw: (...a) => { calls.push(['whereRaw', ...a]); return q; },
+        whereNull: (...a) => { calls.push(['whereNull', ...a]); return q; },
+        orWhereRaw: (...a) => { calls.push(['orWhereRaw', ...a]); return q; },
+        update: async (patch) => { calls.push(['update', patch]); return 2; },
+      };
+      return q;
+    };
+    fakeConn.raw = (sql, bindings) => ({ __raw: sql, bindings });
+    const closed = await nightlyAuditEmail._private.supersedePriorAuditIssueBells(fakeConn, '2026-12-20', { keepToday: true });
+    expect(closed).toBe(2);
+    expect(calls.some(([op, sql, args]) => op === 'whereRaw' && String(sql).includes("COALESCE(metadata->>'dedupeKey', '') < ?") && args?.[0] === 'auto-dispatch-audit-issues:2026-12-20')).toBe(true);
+    const updateCall = calls.find(([op]) => op === 'update');
+    expect(updateCall[1]).toMatchObject({ done_by: 'auto-dispatch' });
+  });
+
   test('deduplicates paired two-way-swap and two_stop_pair_clear savings and preserves estimate fallback', () => {
     const swapTotal = nightlyAuditEmail._private.sumNetDriveMinutes([
       { scheduled_service_id: 'a', constraints_checked: { two_way_swap: { partner_id: 'b', road_saving_minutes: null, net_saving_minutes: 18 } } },

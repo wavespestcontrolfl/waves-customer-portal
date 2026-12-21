@@ -99,7 +99,7 @@ describe('Call "To" phone lookup and exact-typed-number guard', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    const toInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    const toInput = await screen.findByLabelText("Search by name or enter phone number");
 
     fireEvent.change(toInput, { target: { value: '(941) 555-0199' } });
     expect(await screen.findByText('Robert Example')).toBeInTheDocument();
@@ -138,15 +138,12 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
       if (u.includes('/admin/communications/log')) {
         return { ok: true, json: async () => ({ messages: [], hasMore: false, page: 1 }) };
       }
-      if (u.includes('/admin/communications/stats')) {
-        return { ok: true, json: async () => ({}) };
-      }
       return { ok: true, json: async () => ({}) };
     });
     vi.stubGlobal('fetch', fetchMock);
 
     render(<MemoryRouter><SmsTab active /></MemoryRouter>);
-    const toInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    const toInput = await screen.findByLabelText("Search by name or enter phone number");
 
     fireEvent.change(toInput, { target: { value: '(941) 555-0199' } });
     expect(await screen.findByText('Robert Example')).toBeInTheDocument();
@@ -191,7 +188,7 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(<MemoryRouter><SmsTab active /></MemoryRouter>);
-    const toInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    const toInput = await screen.findByLabelText("Search by name or enter phone number");
     fireEvent.change(toInput, { target: { value: '941-555-0199' } });
     expect(await screen.findByText('Robert Example')).toBeInTheDocument();
 
@@ -235,7 +232,7 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    const callToInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    const callToInput = await screen.findByLabelText("Search by name or enter phone number");
     fireEvent.change(callToInput, { target: { value: '\u200e(９４１) ５５５-０１９９ ' } });
     expect(await screen.findByText('Robert Example')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Call' }));
@@ -251,7 +248,7 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
 
     cleanup();
     render(<MemoryRouter><SmsTab active /></MemoryRouter>);
-    const smsToInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    const smsToInput = await screen.findByLabelText("Search by name or enter phone number");
     fireEvent.change(smsToInput, { target: { value: '\u200e(９４１) ５５５-０１９９ ' } });
     fireEvent.change(screen.getByLabelText(/From/i), { target: { value: '+19413187612' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Text message' }), { target: { value: 'Cleaned paste.' } });
@@ -284,7 +281,7 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    const callToInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    const callToInput = await screen.findByLabelText("Search by name or enter phone number");
     fireEvent.change(callToInput, { target: { value: '555-0199' } });
     expect(await screen.findByText('Robert Example')).toBeInTheDocument();
     fireEvent.change(callToInput, { target: { value: '555-0188' } });
@@ -292,7 +289,7 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
 
     cleanup();
     render(<MemoryRouter><SmsTab active /></MemoryRouter>);
-    const smsToInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    const smsToInput = await screen.findByLabelText("Search by name or enter phone number");
     fireEvent.change(smsToInput, { target: { value: '555-0199' } });
     expect(await screen.findByText('Robert Example')).toBeInTheDocument();
     fireEvent.change(smsToInput, { target: { value: '555-0188' } });

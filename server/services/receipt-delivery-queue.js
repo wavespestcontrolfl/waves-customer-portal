@@ -482,6 +482,8 @@ async function lockInvoiceReceiptClaim(trx, invoiceId) {
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['invoice-receipt-claim', String(invoiceId)]);
 }
 
+const HELD_RECEIPT_ERROR = 'operator receipt send outcome unknown — held for reconciliation, not retried automatically';
+
 async function claimReceiptJobForOperatorSend(invoiceId, { sawUnsent = false, requirePaid = false } = {}) {
   // A stale row is settled first by the same rules as the drain's recovery
   // (closed on its own recorded email, removed when a claim created it,
@@ -531,15 +533,16 @@ async function claimReceiptJobForOperatorSend(invoiceId, { sawUnsent = false, re
       const job = await trx('receipt_delivery_jobs')
         .where({ invoice_id: invoiceId })
         .forUpdate()
-        .first('id', 'status', 'next_attempt_at', 'locked_by');
+        .first('id', 'status', 'next_attempt_at', 'locked_by', 'last_error');
       if (!job) throw new Error(`receipt job for invoice ${invoiceId} vanished during the operator claim`);
       // byOperator: another operator send holds it (not the drain) — it
       // delivers only the legs that operator chose, so it is no promise that
       // this caller's receipt goes out.
       if (job.status === 'running') return { inFlight: true, byOperator: String(job.locked_by || '').startsWith('operator:') };
       if (await stampedSinceRead() || await summaryTextStarted()) return { alreadySent: true };
-      // A completed or failed job sends nothing more: no claim to hold.
-      if (!QUEUED_STATUSES.includes(job.status)) return { id: null };
+      // A completed or failed job sends nothing more: no claim to hold. mayHaveArrived: the outcome of its last send is
+      // unknown, so a batch of first receipts must not repeat it; a person who opens the invoice may.
+      if (!QUEUED_STATUSES.includes(job.status)) return { id: null, finishedJobId: job.id, mayHaveArrived: job.last_error === HELD_RECEIPT_ERROR };
 
       await trx('receipt_delivery_jobs')
         .where({ id: job.id })
@@ -595,13 +598,24 @@ async function recordOperatorReceiptDelivered(claim, leg) {
     .catch((err) => logger.warn(`[receipt-delivery-queue] operator receipt ${leg} evidence failed for job ${claim.id}: ${err.message}`));
 }
 
+// A send for a job that had already finished holds no claim, so there is nothing to release. Its unknown outcome is still
+// written on that job, or the next batch would repeat the receipt.
+async function settleFinishedJob(claim, { emailDelivered, holdForReconciliation }) {
+  const id = claim?.finishedJobId;
+  if (id && holdForReconciliation && !emailDelivered) {
+    await db('receipt_delivery_jobs').where({ id }).update({ last_error: HELD_RECEIPT_ERROR, updated_at: db.fn.now() })
+      .catch((err) => logger.warn(`[receipt-delivery-queue] unknown receipt outcome not recorded on job ${id}: ${err.message}`));
+  }
+  return 'none';
+}
+
 // After the operator send, the claim is released. ONE ordered decision for every
 // claimed job. A "takeover" is an enqueue that changed a claim-created row's source
 // meanwhile (enqueueReceiptDelivery merges into a running operator_send row):
 // someone wants that receipt delivered.
 //
 //   1. email delivered by this send        -> completed        (nothing more is owed; no duplicate)
-//   2. holdForReconciliation (outcome of a leg unknown; the IB tool sets it)
+//   2. holdForReconciliation (outcome of a leg unknown; the IB tool, the batch and a recorded payment set it)
 //                                          -> failed ("held")  for EVERY row, including the one the claim
 //                                             created: never queued (a leg may have gone out), and kept as the
 //                                             invoice's one job row so a later or concurrent enqueue (a delayed
@@ -623,7 +637,7 @@ async function recordOperatorReceiptDelivered(claim, leg) {
 // logs and leaves the row to recoverStaleLocks.
 // holdForReconciliation parks the job as 'failed' (the status the drain and the claim never
 // pick up; closeout status reads it as a failed delivery) for a person to reconcile.
-// Default off: the Invoices route hands the job back as it always did.
+// Default off: one receipt resent from the Invoices page hands the job back as it always did.
 // `report` (optional): an object this fills with `stamped` (see above) beside the returned disposition.
 // Returns what became of the automatic receipt job, for callers that report it
 // (the IB tool states what the queue will actually do from this, never a guess):
@@ -635,7 +649,7 @@ async function recordOperatorReceiptDelivered(claim, leg) {
 //   'release_failed'          the release could not be written; stale-claim recovery settles it
 //                             later and may re-queue it
 async function releaseOperatorReceiptClaim(claim, { emailDelivered = false, smsDelivered = false, smsResult = null, emailResult = null, holdForReconciliation = false, report = null } = {}) {
-  if (!claim?.id) return 'none';
+  if (!claim?.id) return settleFinishedJob(claim, { emailDelivered, holdForReconciliation });
   try {
     // Anything delivered stamps the invoice first (the caller's own stamp may
     // have failed) — before a job is handed back, so its text leg skips. If
@@ -668,7 +682,7 @@ async function releaseOperatorReceiptClaim(claim, { emailDelivered = false, smsD
           status: 'failed',
           sms_result: smsResult,
           email_result: emailResult,
-          last_error: 'operator receipt send outcome unknown — held for reconciliation, not retried automatically',
+          last_error: HELD_RECEIPT_ERROR,
           ...unlock,
         }), 'held_for_reconciliation');
       }

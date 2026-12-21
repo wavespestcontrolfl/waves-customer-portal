@@ -14,7 +14,7 @@ const { undoManualPaymentLive, partialPaymentsLive, techCardOnFileLive, checkout
 const logger = require('../services/logger');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { shortenOrPassthrough, invoiceShortCodePrefix } = require('../services/short-url');
-const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, invoiceWithdrawnFromCustomer, visitRefusesSettlement, isStaleClaimReviewHold } = require('../services/invoice-helpers');
+const { assertInvoiceCollectible, INVOICE_UNCOLLECTIBLE_STATUSES, invoiceAmountDue, invoiceWithdrawnFromCustomer, invoiceHeldForChemicalReview, visitRefusesSettlement, isStaleClaimReviewHold } = require('../services/invoice-helpers');
 const CustomerCredit = require('../services/customer-credit');
 const PaymentPlans = require('../services/payment-plans');
 const { generateInvoiceSummary, generateThankYouMessage } = require('../services/invoice-ai-summary');
@@ -447,10 +447,21 @@ function publicEmailRecipient(recipient) {
   };
 }
 
+// The payer's own number, when its pay-link text follows the accepted email (GATE_PAYER_INVOICE_SMS); null when no text goes.
+async function payerSmsPhoneFor(invoice, customer) {
+  const { payerTextInvoiceProblem, payerTextNumber } = require('../services/messaging/validators/payer-recipient');
+  if (!require('../config/feature-gates').payerInvoiceSmsLive() || payerTextInvoiceProblem(invoice)) return null;
+  const payer = await db('payers').where({ id: invoice.payer_id }).first('active', 'ap_phone');
+  return payerTextNumber(payer, customer).to || null;
+}
+
 async function getInvoiceDeliveryRecipients(invoiceId) {
   const invoice = await db('invoices')
     .where({ id: invoiceId })
-    .select('id', 'customer_id', 'invoice_number', 'payer_id', 'payer_snapshot', 'status', 'sent_at')
+    .select(
+      'id', 'customer_id', 'invoice_number', 'payer_id', 'payer_snapshot', 'status', 'sent_at',
+      'payer_statement_id', 'scheduled_send_error', 'total', 'credit_applied', 'amount_paid',
+    )
     .first();
   if (!invoice) return null;
 
@@ -484,6 +495,7 @@ async function getInvoiceDeliveryRecipients(invoiceId) {
         role: 'payer',
       },
       smsRecipient: null,
+      payerSmsPhone: await payerSmsPhoneFor(invoice, customer),
       emailRecipient: payerRcpt,
       billingPreference: {
         name: payerRcpt?.name || '',
@@ -592,6 +604,8 @@ router.get('/', async (req, res, next) => {
       from,
       to,
       sort,
+      // Rows that tie on date or amount keep one order, so "Load more" never skips or repeats one.
+      stableOrder: true,
     });
     // The Invoices page shows "Undo payment" only while GATE_UNDO_MANUAL_PAYMENT is on, and lets the amount be typed (a part payment) only
     // while GATE_PARTIAL_PAYMENTS is on.
@@ -724,7 +738,10 @@ router.get('/payment-notices', requireAdmin, async (req, res, next) => {
     if (emailIds.length) {
       for (const e of await db('emails').whereIn('id', emailIds).select('id', 'subject')) subjects.set(String(e.id), e.subject || null);
     }
-    res.json({ notices: rows.map((r) => (r.email_id ? { ...r, email_subject: subjects.get(String(r.email_id)) || null } : r)) });
+    const withSubjects = rows.map((r) => (r.email_id ? { ...r, email_subject: subjects.get(String(r.email_id)) || null } : r));
+    const { enrichParkedNotices } = require('../services/zelle-parked-review');
+    const notices = await enrichParkedNotices(withSubjects, { database: db });
+    res.json({ notices });
   } catch (err) { next(err); }
 });
 
@@ -1051,18 +1068,6 @@ router.delete('/:id/attachments/:attachmentId', requireAdmin, async (req, res, n
     res.json({ ok: true });
   } catch (err) { next(err); }
 });
-
-
-// An invoice row (status + delivery stamps) is a first delivery exactly
-// when it has never been delivered: still draft/scheduled, and no channel
-// has ever accepted it (sent_at/sms_sent_at/email_sent_at). Shared by every
-// batch/create send path so "first delivery" means the same thing
-// everywhere claimInvoiceForSend's alreadyDeliveredForFirstSend checks it.
-function isFirstDeliveryRow(row) {
-  return !!row
-    && ['draft', 'scheduled'].includes(row.status)
-    && !row.sent_at && !row.sms_sent_at && !row.email_sent_at;
-}
 
 
 // POST / — create invoice manually
@@ -1531,13 +1536,22 @@ router.post('/batch', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// One tap never messages more customers than this, for invoices or receipts.
+const BATCH_SEND_MAX = 25;
+
 // POST /batch/send — send multiple existing invoices via SMS + email
-// Body: { invoiceIds: string[] }
+// Body: { invoiceIds: string[], resendIds?: string[] }, at most BATCH_SEND_MAX.
+// resendIds: the picked rows the operator confirmed will go out AGAIN. Every other row is a first delivery only, so a
+// list left open on a phone never repeats what another sender delivered since.
 router.post('/batch/send', requireAdmin, async (req, res, next) => {
   try {
-    const { invoiceIds } = req.body || {};
+    const { invoiceIds, resendIds } = req.body || {};
+    const confirmedResends = new Set(resendIds || []);
     if (!Array.isArray(invoiceIds) || invoiceIds.length === 0) {
       return res.status(400).json({ error: 'invoiceIds[] required' });
+    }
+    if (invoiceIds.length > BATCH_SEND_MAX) {
+      return res.status(400).json({ error: `Send at most ${BATCH_SEND_MAX} invoices at a time` });
     }
 
     const sent = [];
@@ -1548,20 +1562,12 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
     const settled = [];
     const failed = [];
     const held = [];
+    const skipped = [];
 
-    for (const invoiceId of invoiceIds) {
-      // Computed per invoice: this route sends existing rows, not fresh
-      // creates, so whether THIS is a first delivery depends on the row's
-      // own status/delivery stamps, not a blanket assumption. Declared
-      // outside the try so the catch below can gate its no-op-success
-      // handling on the SAME value (a genuine conflict on a
-      // non-first-delivery send must still fail the batch entry) — a
-      // lookup failure leaves it false, so its own error falls through to
-      // the ordinary failed-entry handling below, never a false no-op.
-      let firstDeliveryOnly = false;
+    for (const invoiceId of new Set(invoiceIds)) {
+      // Shared with the catch below: a conflict on a confirmed resend must still fail the batch entry.
+      const firstDeliveryOnly = !confirmedResends.has(invoiceId);
       try {
-        const row = await db('invoices').where({ id: invoiceId }).first('status', 'sent_at', 'sms_sent_at', 'email_sent_at');
-        firstDeliveryOnly = isFirstDeliveryRow(row);
         const result = await InvoiceService.sendViaSMSAndEmail(invoiceId, { firstDeliveryOnly, operatorInitiated: true, holdExempt: 'operator', actorTechnicianId: req.technicianId || null });
         if (result.ok && (result.settled_zero_due || result.covered_by_credit)) {
           // covered_by_credit is the chokepoint's sibling settled flag
@@ -1613,22 +1619,13 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
           continue;
         }
         // A first delivery finding the invoice already owned by another
-        // live delivery is a no-op success, not a batch failure — same
+        // live delivery is a no-op, not a batch failure — same
         // treatment as /:id/send (round-6 P1 #4131). An explicit resend
         // hitting the same code is a real conflict — falls through to
         // failed below, matching /:id/send's non-first-delivery path.
         if (outcome?.type === 'noop') {
-          if (outcome.settled_zero_due || outcome.covered_by_credit) {
-            settled.push({ invoiceId, code: outcome.settled_zero_due ? 'settled_zero_due' : 'covered_by_credit' });
-          } else {
-            sent.push({
-              invoiceId,
-              channels: { sms: false, email: false },
-              already_delivered: outcome.already_delivered,
-              queued_delivery: outcome.queued_delivery,
-              in_progress: outcome.in_progress,
-            });
-          }
+          // Voided: its visit never ran. Skipped: another sender delivered it, has it queued or is sending it now.
+          (outcome.voided ? settled : skipped).push({ invoiceId, code: outcome.code });
           continue;
         }
         logger.error(`[admin-invoices:batch-send] ${invoiceId}: ${err.message}`);
@@ -1642,37 +1639,94 @@ router.post('/batch/send', requireAdmin, async (req, res, next) => {
       settled_count: settled.length,
       failed_count: failed.length,
       held_count: held.length,
+      skipped_count: skipped.length,
       sent,
       settled,
       failed,
       held,
+      skipped,
     });
   } catch (err) { next(err); }
 });
 
-// POST /batch/send-receipts — resend receipts for multiple paid invoices.
+// Why the batch leaves a receipt out, by what the receipt claim answered.
+const RECEIPT_SKIP_REASONS = {
+  notPaid: 'invoice_not_paid',
+  inFlight: 'receipt_delivery_in_flight',
+  alreadySent: 'receipt_already_sent',
+  mayHaveArrived: 'receipt_may_have_arrived',
+};
+const receiptSkipReason = (claim) => RECEIPT_SKIP_REASONS[Object.keys(RECEIPT_SKIP_REASONS).find((key) => claim[key])];
+
+// One receipt of the batch, by email and by text, under its claim. `unsure`: a provider did not answer, so that leg may have
+// arrived. The automatic job is then held instead of handed back, and no later batch repeats the receipt.
+async function sendBatchReceipt(invoiceId, claim, technicianId) {
+  const { sendReceiptEmail } = require('../services/invoice-email');
+  const { recordOperatorReceiptDelivered, releaseOperatorReceiptClaim } = require('../services/receipt-delivery-queue');
+  const { smsDelivery } = require('../services/invoice-receipt-resend');
+  const { closeOutVisitForIssuedInvoice } = require('../services/invoice-issued-closeout');
+  const out = { emailOk: false, smsOk: false, unsure: false, errs: [] };
+  let emailRes = null;
+  try {
+    // The same paid-closeout retry as the single resend below (GitHub r7
+    // P2 #4127): a payment-triggered closeout that committed but left its
+    // post-commit work pending is finished here too, ahead of both legs.
+    // GATE_REPORT_AFTER_PAY: like the single resend, it records no hold.
+    await closeOutVisitForIssuedInvoice({ invoiceId, trigger: 'paid', actorTechnicianId: technicianId, recordHold: false });
+
+    emailRes = (await sendReceiptEmail(invoiceId).catch((err) => ({ ok: false, error: err.message }))) || null;
+    out.emailOk = emailRes?.ok === true;
+    if (out.emailOk) await recordOperatorReceiptDelivered(claim, 'email');
+    else if (emailRes?.error) out.errs.push(`email: ${emailRes.error}`);
+
+    // The batch path pairs every SMS with the sendReceiptEmail attempt
+    // above — declare the sidecar so email-only customers skip the text.
+    // operatorInitiated: the admin confirmed "Send N receipts via
+    // SMS + email?" for these specific invoices, same as the single
+    // manual-resend routes below — without it an after-hours batch
+    // holds the SMS leg, the email success stamps receipt_sent_at,
+    // and the chosen text is dropped for good.
+    let thrown = null;
+    const sms = await InvoiceService.sendReceipt(invoiceId, { hasEmailLeg: true, operatorInitiated: true })
+      .catch((err) => { thrown = err; return { sent: false, reason: err.message }; });
+    // Judged by the provider's answer: a text it accepted is sent, even when the bookkeeping after it failed.
+    const text = smsDelivery(sms, thrown);
+    out.smsOk = text === 'sent';
+    if (out.smsOk) await recordOperatorReceiptDelivered(claim, 'sms');
+    else out.errs.push(`sms: ${sms?.reason || sms?.code || 'not-sent'}`);
+    out.unsure = emailRes?.deliveryOutcome === 'uncertain' || text === 'unknown';
+
+    if (out.emailOk || out.smsOk) await db('invoices').where({ id: invoiceId }).update({ receipt_sent_at: db.fn.now() });
+  } finally {
+    await releaseOperatorReceiptClaim(claim, {
+      emailDelivered: out.emailOk, smsDelivered: out.smsOk, smsResult: { sent: out.smsOk }, emailResult: emailRes, holdForReconciliation: out.unsure,
+    });
+  }
+  return out;
+}
+
+// POST /batch/send-receipts — first receipts for multiple paid invoices.
 // Same shape as /batch/send but gated to status='paid' (skipped otherwise)
-// and capped at BATCH_RECEIPT_MAX to prevent accidental mass-sends from
-// the Needs-receipt filter. Each invoice goes through the same email +
-// SMS pipeline as /:id/send-receipt so behavior matches single-send.
-const BATCH_RECEIPT_MAX = 25;
+// and capped at BATCH_SEND_MAX to prevent accidental mass-sends from
+// the Needs-receipt filter. That list offers only receipts nobody has sent,
+// so one that went out since it loaded is skipped. Each invoice goes through
+// the same email + SMS pipeline as /:id/send-receipt.
 router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
   try {
     const { invoiceIds } = req.body || {};
     if (!Array.isArray(invoiceIds) || invoiceIds.length === 0) {
       return res.status(400).json({ error: 'invoiceIds[] required' });
     }
-    if (invoiceIds.length > BATCH_RECEIPT_MAX) {
-      return res.status(400).json({ error: `Batch receipt send limited to ${BATCH_RECEIPT_MAX} invoices at a time` });
+    if (invoiceIds.length > BATCH_SEND_MAX) {
+      return res.status(400).json({ error: `Send at most ${BATCH_SEND_MAX} receipts at a time` });
     }
 
-    const { sendReceiptEmail } = require('../services/invoice-email');
-    const { claimReceiptJobForOperatorSend, recordOperatorReceiptDelivered, releaseOperatorReceiptClaim } = require('../services/receipt-delivery-queue');
+    const { claimReceiptJobForOperatorSend } = require('../services/receipt-delivery-queue');
     const sent = [];
     const failed = [];
     const skipped = [];
 
-    for (const invoiceId of invoiceIds) {
+    for (const invoiceId of new Set(invoiceIds)) {
       const invoice = await db('invoices').where({ id: invoiceId }).first();
       if (!invoice) {
         failed.push({ invoiceId, error: 'not found' });
@@ -1683,62 +1737,21 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
         continue;
       }
 
-      // The same queued-job claim as the single resend below, taken before
-      // the closeout so a queued receipt cannot deliver during it.
+      // The single resend's queued-job claim, taken before the closeout so a queued receipt cannot deliver during it.
       let claim;
       try {
         // requirePaid: the status read above can be overtaken by an Undo of the payment; the claim re-reads it under the claim lock.
-        claim = await claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: !invoice.receipt_sent_at, requirePaid: true });
+        claim = await claimReceiptJobForOperatorSend(invoiceId, { sawUnsent: true, requirePaid: true });
       } catch (err) {
         failed.push({ invoiceId, error: `receipt claim failed: ${err.message}` });
         continue;
       }
-      if (claim.inFlight || claim.alreadySent || claim.notPaid) {
-        skipped.push({ invoiceId, reason: claim.notPaid ? 'invoice_not_paid' : claim.inFlight ? 'receipt_delivery_in_flight' : 'receipt_already_sent' });
+      if (receiptSkipReason(claim)) {
+        skipped.push({ invoiceId, reason: receiptSkipReason(claim) });
         continue;
       }
 
-      let emailOk = false;
-      let smsOk = false;
-      let emailRes = null;
-      const errs = [];
-
-      try {
-        // The same paid-closeout retry as the single resend below (GitHub r7
-        // P2 #4127): a payment-triggered closeout that committed but left its
-        // post-commit work pending is finished here too, ahead of both legs.
-        // GATE_REPORT_AFTER_PAY: like the single resend, it records no hold.
-        {
-          const { closeOutVisitForIssuedInvoice } = require('../services/invoice-issued-closeout');
-          await closeOutVisitForIssuedInvoice({ invoiceId, trigger: 'paid', actorTechnicianId: req.technicianId || null, recordHold: false });
-        }
-
-        emailRes = (await sendReceiptEmail(invoiceId).catch((err) => ({ ok: false, error: err.message }))) || null;
-        emailOk = emailRes?.ok === true;
-        if (emailOk) await recordOperatorReceiptDelivered(claim, 'email');
-        else if (emailRes?.error) errs.push(`email: ${emailRes.error}`);
-
-        // The batch path pairs every SMS with the sendReceiptEmail attempt
-        // above — declare the sidecar so email-only customers skip the text.
-        // operatorInitiated: the admin confirmed "Send N receipts via
-        // SMS + email?" for these specific invoices, same as the single
-        // manual-resend routes below — without it an after-hours batch
-        // holds the SMS leg, the email success stamps receipt_sent_at,
-        // and the chosen text is dropped for good.
-        const sms = await InvoiceService.sendReceipt(invoiceId, { hasEmailLeg: true, operatorInitiated: true })
-          .catch((err) => ({ sent: false, reason: err.message }));
-        smsOk = sms?.sent === true;
-        if (smsOk) await recordOperatorReceiptDelivered(claim, 'sms');
-        else errs.push(`sms: ${sms?.reason || sms?.code || 'not-sent'}`);
-
-        if (emailOk || smsOk) {
-          await db('invoices').where({ id: invoiceId }).update({
-            receipt_sent_at: db.fn.now(),
-          });
-        }
-      } finally {
-        await releaseOperatorReceiptClaim(claim, { emailDelivered: emailOk, smsDelivered: smsOk, smsResult: { sent: smsOk }, emailResult: emailRes });
-      }
+      const { emailOk, smsOk, unsure, errs } = await sendBatchReceipt(invoiceId, claim, req.technicianId || null);
 
       if (emailOk || smsOk) {
         await db('activity_log').insert({
@@ -1751,7 +1764,7 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
         sent.push({ invoiceId, channels: { email: emailOk, sms: smsOk } });
       } else {
         logger.error(`[admin-invoices:batch-send-receipts] ${invoiceId}: ${errs.join(' | ')}`);
-        failed.push({ invoiceId, error: errs.join(' | ') || 'no channel succeeded' });
+        failed.push({ invoiceId, error: errs.join(' | ') || 'no channel succeeded', ...(unsure && { reason: RECEIPT_SKIP_REASONS.mayHaveArrived }) });
       }
     }
 
@@ -1769,8 +1782,58 @@ router.post('/batch/send-receipts', requireAdmin, async (req, res, next) => {
 
 // PUT /:id — update invoice
 // Named so the Intelligence Bar's edit_invoice card (editInvoiceFromBar, below) runs this very handler.
+async function releaseChemicalReviewHoldById(invoiceId) {
+  return db.transaction(async (trx) => {
+    const locked = await trx('invoices').where({ id: invoiceId }).forUpdate().first();
+    if (!locked) return { status: 404, body: { error: 'Not found' } };
+    const lockedStatus = String(locked.status || '').trim().toLowerCase();
+    if (INVOICE_UNCOLLECTIBLE_STATUSES.includes(lockedStatus) || invoiceWithdrawnFromCustomer(locked)) {
+      return { status: 409, body: { error: 'Invoice is no longer collectible', code: 'invoice_not_collectible' } };
+    }
+    if (!invoiceHeldForChemicalReview(locked)) {
+      return { status: 409, body: { error: 'Invoice is not under a chemical add-on review hold', code: 'not_held_for_chemical_review' } };
+    }
+    const updated = await trx('invoices')
+      .where({ id: invoiceId, scheduled_send_error: locked.scheduled_send_error })
+      .update({ scheduled_send_error: null, scheduled_send_at: null, updated_at: new Date() });
+    if (!updated) {
+      return { status: 409, body: { error: 'Invoice hold state changed during review release — refresh and retry', code: 'hold_state_changed' } };
+    }
+    return { status: 200 };
+  });
+}
+
+function isSoleChemicalHoldReleaseBody(req) {
+  const body = req.body;
+  return Boolean(!req.ibExpectedEdit && body && body.releaseChemicalReviewHold === true && Object.keys(body).length === 1);
+}
+
+async function tryHandleChemicalHoldRelease(req, res) {
+  if (!req.body || !Object.prototype.hasOwnProperty.call(req.body, 'releaseChemicalReviewHold')) return false;
+  if (!isSoleChemicalHoldReleaseBody(req)) {
+    res.status(400).json({ error: 'releaseChemicalReviewHold must be sent alone as { releaseChemicalReviewHold: true }' });
+    return true;
+  }
+  const release = await releaseChemicalReviewHoldById(req.params.id);
+  if (release.status !== 200) { res.status(release.status).json(release.body); return true; }
+  const refreshed = await InvoiceService.getById(req.params.id);
+  if (!refreshed) res.status(404).json({ error: 'Not found' });
+  else res.json(refreshed);
+  return true;
+}
+
+const SEND_OUTCOME_CONFLICT_CODES = new Set(['deposit_settlement_pending', 'INVOICE_CHEMICAL_ADDON_HOLD']);
+const SEND_RESULT_CONFLICT_CODES = new Set([
+  'deposit_settlement_pending', 'INVOICE_VISIT_TERMINAL_UNVOIDED', 'balance_changed_retry', 'INVOICE_CHEMICAL_ADDON_HOLD',
+]);
+
+function withSendConflictError(result) {
+  return { ...result, error: result.error || result.reason || 'Invoice is held for review before sending' };
+}
+
 const invoiceUpdateHandler = async (req, res, next) => {
   try {
+    if (await tryHandleChemicalHoldRelease(req, res)) return;
     // Pre-edit provenance FIRST (Codex PR r12 P2): an edit can strip the
     // "accepted estimate #" note along with a tracked line — the post-edit
     // row then carries no linkage and the regression would hide until the
@@ -1869,6 +1932,31 @@ async function persistBillingRecipientAfterSend(invoiceId, { email, name }) {
   }
 }
 
+function buildInvoiceSendOptions({
+  requestReview, reviewDelayMinutes, emailRecipientOverride, ccEmail, firstDeliveryOnly, overridesReviewHold, req,
+}) {
+  return {
+    requestReview,
+    reviewDelayMinutes,
+    emailRecipientOverride,
+    ...(ccEmail ? { emailCc: ccEmail } : {}),
+    firstDeliveryOnly,
+    overridesReviewHold,
+    operatorInitiated: true,
+    actorTechnicianId: req.technicianId || null,
+    ...(req.ibApprovedSend ? {
+      expectedTotal: req.ibApprovedSend.expectedTotal,
+      expectedRecipients: req.ibApprovedSend.recipients,
+      expectedVersion: req.ibApprovedSend.version || null,
+      skipAccountCreditAutoApply: true,
+      holdExempt: null,
+      refusalOnly: true,
+      channels: req.ibApprovedSend.channel === 'email' ? ['email'] : ['sms'], adoptsQueuedInvoiceSend: false,
+      emailCc: req.ibApprovedSend.channel === 'email' ? (req.ibApprovedSend.cc || null) : null,
+    } : {}),
+  };
+}
+
 async function invoiceSendHandler(req, res, next) {
   try {
     const { id } = req.params;
@@ -1879,6 +1967,7 @@ async function invoiceSendHandler(req, res, next) {
       saveBillingRecipient,
       invoiceCcEmail,
       firstDelivery,
+      checkoutSendInvoice,
       resend,
     } = req.body || {};
     const reviewDelayMinutes = parseReviewDelayMinutes(req.body || {});
@@ -1896,6 +1985,7 @@ async function invoiceSendHandler(req, res, next) {
     // unrelated meaning (the quiet-hours send-window bypass, etc.) and
     // stays unconditionally true on every admin route, same as main.
     const firstDeliveryOnly = firstDelivery === true;
+    const isCheckoutSendInvoice = firstDeliveryOnly && checkoutSendInvoice === true;
     const overridesReviewHold = resend === true;
     // Fourth audit gap #4131: the two flags express opposite intents (never
     // delivered vs. deliberately reclaiming a parked row) — a request
@@ -1929,48 +2019,18 @@ async function invoiceSendHandler(req, res, next) {
       };
     }
 
+    const sendOpts = buildInvoiceSendOptions({
+      requestReview, reviewDelayMinutes, emailRecipientOverride, ccEmail, firstDeliveryOnly, overridesReviewHold, req,
+    });
     let result;
     try {
-      result = await InvoiceService.sendViaSMSAndEmail(id, {
-        requestReview,
-        reviewDelayMinutes,
-        emailRecipientOverride,
-        ...(ccEmail ? { emailCc: ccEmail } : {}),
-        firstDeliveryOnly,
-        overridesReviewHold,
-        operatorInitiated: true,
-        holdExempt: 'operator',
-        actorTechnicianId: req.technicianId || null,
-        // Set only by sendInvoiceFromBar (never an HTTP field): the total and the
-        // phone the bar's card showed, no account-credit draw (the card never
-        // offered one), no dispute-hold exemption (the bar never overrides one) and
-        // refusalOnly: a terminal-visit invoice is never voided and a hold refusal is
-        // never requeued for a later send outside the approval.
-        ...(req.ibApprovedSend ? {
-          expectedTotal: req.ibApprovedSend.expectedTotal, expectedRecipients: req.ibApprovedSend.recipients,
-          // The row version the card showed (edit time + amount due / lines digest): the
-          // claim refuses an edit or partial credit that landed after the card.
-          expectedVersion: req.ibApprovedSend.version || null,
-          skipAccountCreditAutoApply: true, holdExempt: null, refusalOnly: true,
-          // The bar sends ONE text, or (its email card) ONE email with at most the card's one CC, and nothing else. A pay-link
-          // text already queued for the send window is never adopted or cancelled (the claim refuses it).
-          channels: req.ibApprovedSend.channel === 'email' ? ['email'] : ['sms'], adoptsQueuedInvoiceSend: false,
-          emailCc: req.ibApprovedSend.channel === 'email' ? (req.ibApprovedSend.cc || null) : null,
-        } : {}),
+      const guarded = await require('../services/closeout-card-skip').sendInvoiceWithCheckoutSkip(db, {
+        isCheckoutSendInvoice, invoiceId: id, actorId: req.technicianId || null, recordedByRole: req.techRole || null,
+        firstDeliveryOnly, logger, send: () => InvoiceService.sendViaSMSAndEmail(id, { holdExempt: 'operator', ...sendOpts }),
       });
+      if (guarded.conflict) return res.status(guarded.conflict.status).json(guarded.conflict.body);
+      result = guarded.result;
     } catch (err) {
-      // A FIRST delivery finding the invoice already owned by another live
-      // delivery is a no-op success in every shape: delivered
-      // (already_delivered), queued for the send window (queued_pay_link —
-      // a held text already carries this pay link and delivers then), or
-      // currently being delivered by a concurrent first-delivery request
-      // that won this exact race (delivery_in_progress, pre-push audit P1
-      // #4633). An explicit Resend never takes this branch — every one of
-      // these codes there falls through as a real conflict below. A
-      // stale-claim review hold is NOT special-cased here (unlike the
-      // batch routes' "held" reporting) — this single-invoice route
-      // surfaces it as the ordinary refusal below, straight to the
-      // operator who made the request.
       const outcome = firstDeliveryOutcome(err, firstDeliveryOnly);
       if (outcome?.type === 'noop') {
         logger.info(`[admin-invoices] first delivery of invoice ${id} skipped (${outcome.code}): ${err.message}`);
@@ -1984,11 +2044,7 @@ async function invoiceSendHandler(req, res, next) {
           email: { ok: false, code: outcome.code },
         });
       }
-      // Pre-push audit P1 (#4131 slice 4): converges the THROWN claim-path
-      // race re-check onto the SAME 409 shape the RESOLVED pre-claim path
-      // below already returns for this code — an operator must see one
-      // consistent retryable conflict regardless of which check caught it.
-      if (outcome?.code === 'deposit_settlement_pending') {
+      if (SEND_OUTCOME_CONFLICT_CODES.has(outcome?.code)) {
         return res.status(409).json({
           ok: false, code: outcome.code, error: outcome.reason,
           sms: { ok: false, code: outcome.code }, email: { ok: false, code: outcome.code },
@@ -1996,21 +2052,9 @@ async function invoiceSendHandler(req, res, next) {
       }
       throw err;
     }
-    if (result.code === 'deposit_settlement_pending' || result.code === 'INVOICE_VISIT_TERMINAL_UNVOIDED'
-      || result.code === 'balance_changed_retry') {
-      // Nothing due (deposit-covered) but not settleable right now; a
-      // terminal-visit invoice the void sweep safety-refused to touch; or
-      // an exhausted zero-due retry (the balance changed again while
-      // resolving the send): all a retryable/held-for-review conflict,
-      // never a $0 pay link or a silent "handled" (#4131 slice 4, round-6
-      // and round-7 audit P1s).
-      return res.status(409).json(result);
+    if (SEND_RESULT_CONFLICT_CODES.has(result.code)) {
+      return res.status(409).json(withSendConflictError(result));
     }
-    // Codex round-9 audit P2 (#4131 slice 4): the void sweep COMPLETED —
-    // the linked visit is terminal and the invoice was voided instead of
-    // delivering a pay link. A genuine no-op success (distinct from the
-    // 409 above, which is only the safety-refused/un-voided case), never
-    // the generic 400 below.
     if (result.code === 'INVOICE_VISIT_TERMINAL') {
       return res.json({
         ok: true, code: result.code, voided: true,
@@ -2018,9 +2062,6 @@ async function invoiceSendHandler(req, res, next) {
       });
     }
     if (!result.ok) {
-      // Both channels failed. adminFetch toasts `body.error` — without a
-      // top-level error the operator sees a bare "HTTP 400" instead of the
-      // per-channel reason (no phone on file, bounced email, ...).
       return res.status(400).json({
         ...result,
         error: result.error || result.sms?.error || result.email?.error

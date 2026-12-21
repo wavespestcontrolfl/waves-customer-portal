@@ -28,14 +28,14 @@ function PlaidBalanceBanner({ snapshot, onApply }) {
   if (!snapshot || snapshot.plaid_balance_cents === null) return null;
   const masksText = snapshot.masks.map((m) => `••${m}`).join(" + ") || "linked";
   return (
-    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-3 text-14 text-zinc-700">
-      <div className="flex flex-wrap items-center gap-4">
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[var(--waves-ice-border)] bg-[var(--waves-ice)] px-4 py-3 text-14 text-[var(--waves-navy)]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 min-w-0">
         <span>
           Live Plaid Balance ({masksText}):{" "}
-          <strong className="font-mono text-zinc-900">{formatCents(snapshot.plaid_balance_cents)}</strong>
+          <strong className="font-mono u-nums">{formatCents(snapshot.plaid_balance_cents)}</strong>
         </span>
         <span>
-          GL Balance: <strong className="font-mono text-zinc-900">{formatCents(snapshot.gl_balance_cents)}</strong>
+          GL Balance: <strong className="font-mono u-nums">{formatCents(snapshot.gl_balance_cents)}</strong>
         </span>
         {snapshot.partial_feed ? (
           <Badge>Partial feed (includes non-Plaid cards)</Badge>
@@ -45,7 +45,7 @@ function PlaidBalanceBanner({ snapshot, onApply }) {
           </Badge>
         )}
       </div>
-      <Button type="button" variant="secondary" size="sm" onClick={onApply}>
+      <Button type="button" size="sm" onClick={onApply}>
         Use Plaid Balance
       </Button>
     </div>
@@ -55,6 +55,7 @@ function PlaidBalanceBanner({ snapshot, onApply }) {
 function WorkspaceActionBar({
   workspace,
   busy,
+  editingStmt,
   unclearedPlaidCount,
   unclearedCount,
   onFinish,
@@ -71,7 +72,6 @@ function WorkspaceActionBar({
       {workspace.reconciliation.status === "in_progress" ? (
         <>
           <Button
-            variant="primary"
             disabled={workspace.reconciliation.difference_cents !== 0}
             loading={busy}
             onClick={onFinish}
@@ -79,26 +79,26 @@ function WorkspaceActionBar({
             Finish Reconciliation
           </Button>
           {unclearedPlaidCount > 0 ? (
-            <Button variant="secondary" disabled={busy} onClick={() => onBulkClear(true)}>
+            <Button disabled={busy} onClick={() => onBulkClear(true)}>
               Auto-Clear Plaid Lines ({unclearedPlaidCount})
             </Button>
           ) : null}
           {unclearedCount > 0 ? (
-            <Button variant="secondary" disabled={busy} onClick={() => onBulkClear(false)}>
+            <Button variant="ghost" disabled={busy} onClick={() => onBulkClear(false)}>
               Clear All ({unclearedCount})
             </Button>
           ) : null}
-          <Button variant="secondary" disabled={busy} onClick={onEdit}>
+          <Button disabled={busy} onClick={onEdit}>
             Edit Statement
           </Button>
-          <Button variant="secondary" disabled={busy} onClick={onCancel}>
+          <Button variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel Session
           </Button>
         </>
       ) : (
         <Badge tone="strong">Reconciled</Badge>
       )}
-      <Button variant="secondary" onClick={onBack}>Back to List</Button>
+      <Button variant="ghost" onClick={onBack}>Back to List</Button>
     </div>
   );
 }
@@ -314,19 +314,20 @@ export default function ReconcileTab({ onChanged }) {
       {workspace ? (
         <Card>
           <CardHeader className="flex flex-wrap items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <CardTitle>
                 Reconcile: {workspace.account.code} {workspace.account.name} (Statement Ending {workspace.reconciliation.statement_end_date})
               </CardTitle>
-              <div className="mt-1 flex flex-wrap gap-4 text-14 text-zinc-600">
-                <span>Opening: <strong className="font-mono text-zinc-900">{formatCents(workspace.reconciliation.opening_balance_cents)}</strong></span>
-                <span>Statement Ending: <strong className="font-mono text-zinc-900">{formatCents(workspace.reconciliation.ending_balance_cents)}</strong></span>
-                <span>Cleared Balance: <strong className="font-mono text-zinc-900">{formatCents(workspace.reconciliation.cleared_balance_cents)}</strong></span>
+              <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-14 text-[var(--text-secondary)]">
+                <span>Opening: <strong className="font-mono u-nums text-[var(--waves-navy)]">{formatCents(workspace.reconciliation.opening_balance_cents)}</strong></span>
+                <span>Statement Ending: <strong className="font-mono u-nums text-[var(--waves-navy)]">{formatCents(workspace.reconciliation.ending_balance_cents)}</strong></span>
+                <span>Cleared Balance: <strong className="font-mono u-nums text-[var(--waves-navy)]">{formatCents(workspace.reconciliation.cleared_balance_cents)}</strong></span>
               </div>
             </div>
             <WorkspaceActionBar
               workspace={workspace}
               busy={busy}
+              editingStmt={editingStmt}
               unclearedPlaidCount={unclearedPlaidCount}
               unclearedCount={unclearedCount}
               onFinish={handleFinish}
@@ -337,23 +338,23 @@ export default function ReconcileTab({ onChanged }) {
             />
           </CardHeader>
           {editingStmt && workspace.reconciliation.status === "in_progress" ? (
-            <div className="border-b border-hairline border-zinc-200 bg-zinc-50 px-5 py-3">
-              <form onSubmit={handleSaveStatement} className="flex flex-wrap items-end gap-3">
+            <div className="border-b border-[var(--border-default)] bg-[var(--surface-hover)] px-4 sm:px-5 py-3">
+              <form onSubmit={handleSaveStatement} className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-end gap-3">
                 <div>
-                  <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="rec-edit-date">Statement Ending Date</label>
+                  <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-edit-date">Statement Ending Date</label>
                   <Input id="rec-edit-date" type="date" required value={editEndDate} onChange={(e) => setEditEndDate(e.target.value)} />
                 </div>
                 <div>
-                  <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="rec-edit-end">Statement Ending Balance ($)</label>
+                  <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-edit-end">Statement Ending Balance ($)</label>
                   <Input id="rec-edit-end" required value={editEndingBalance} onChange={(e) => setEditEndingBalance(e.target.value)} />
                 </div>
                 <Button variant="primary" type="submit" loading={busy}>Save Statement</Button>
-                <Button variant="secondary" type="button" onClick={() => setEditingStmt(false)}>Cancel</Button>
+                <Button variant="ghost" type="button" onClick={() => setEditingStmt(false)}>Cancel</Button>
               </form>
             </div>
           ) : null}
           <CardBody className="p-0">
-            <Table>
+            <Table layout="records">
               <THead>
                 <TR>
                   <TH>Cleared</TH>
@@ -366,10 +367,10 @@ export default function ReconcileTab({ onChanged }) {
               </THead>
               <TBody>
                 {workspace.lines.length === 0 ? (
-                  <TR><TD colSpan={6} className="text-center text-zinc-500 py-6">No uncleared lines on or before {workspace.reconciliation.statement_end_date}.</TD></TR>
+                  <TR><TD colSpan={6} className="text-center text-[var(--text-tertiary)] py-6">No uncleared lines on or before {workspace.reconciliation.statement_end_date}.</TD></TR>
                 ) : workspace.lines.map((line) => (
                   <TR key={line.id}>
-                    <TD>
+                    <TD data-label="Cleared">
                       <Checkbox
                         aria-label={`Clear JE #${line.entry_number}`}
                         checked={line.cleared}
@@ -377,8 +378,8 @@ export default function ReconcileTab({ onChanged }) {
                         onChange={(e) => handleToggleLine(line.id, e.target.checked)}
                       />
                     </TD>
-                    <TD className="whitespace-nowrap">{line.entry_date}</TD>
-                    <TD className="font-mono text-zinc-600">#{line.entry_number}</TD>
+                    <TD data-label="Date" className="whitespace-nowrap">{line.entry_date}</TD>
+                    <TD data-label="Journal" className="font-mono text-[var(--text-secondary)] whitespace-nowrap">#{line.entry_number}</TD>
                     <TD>
                       <div className="flex flex-wrap items-center gap-2">
                         <span>{line.memo}</span>
@@ -389,8 +390,8 @@ export default function ReconcileTab({ onChanged }) {
                         ) : null}
                       </div>
                     </TD>
-                    <TD className="text-right font-mono">{line.debit_cents ? formatCents(line.debit_cents) : ""}</TD>
-                    <TD className="text-right font-mono">{line.credit_cents ? formatCents(line.credit_cents) : ""}</TD>
+                    <TD data-label="Debit" align="right" nums className="font-mono whitespace-nowrap">{line.debit_cents ? formatCents(line.debit_cents) : ""}</TD>
+                    <TD data-label="Credit" align="right" nums className="font-mono whitespace-nowrap">{line.credit_cents ? formatCents(line.credit_cents) : ""}</TD>
                   </TR>
                 ))}
               </TBody>
@@ -400,23 +401,21 @@ export default function ReconcileTab({ onChanged }) {
       ) : (
         <>
           <Card>
-            <CardHeader>
-              <CardTitle>Start New Statement Reconciliation</CardTitle>
-            </CardHeader>
+            <CardHeader><CardTitle>Start New Statement Reconciliation</CardTitle></CardHeader>
             <CardBody>
-              <form onSubmit={handleStart} className="flex flex-wrap items-end gap-3">
-                <div className="min-w-[240px]">
-                  <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="rec-acct">Account</label>
+              <form onSubmit={handleStart} className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end gap-3">
+                <div className="min-w-0 sm:col-span-2 lg:min-w-[240px] lg:flex-1">
+                  <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-acct">Account</label>
                   <Select id="rec-acct" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
                     {accounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
                   </Select>
                 </div>
                 <div>
-                  <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="rec-date">Statement Ending Date</label>
+                  <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-date">Statement Ending Date</label>
                   <Input id="rec-date" type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} />
                 </div>
                 <div>
-                  <label className="block text-14 font-medium text-zinc-700 mb-1" htmlFor="rec-end">Statement Ending Balance ($)</label>
+                  <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-end">Statement Ending Balance ($)</label>
                   <Input id="rec-end" required placeholder="0.00" value={endingBalance} onChange={(e) => setEndingBalance(e.target.value)} />
                 </div>
                 <Button variant="primary" type="submit" loading={busy}>Start Reconciling</Button>
@@ -437,9 +436,9 @@ export default function ReconcileTab({ onChanged }) {
             </CardHeader>
             <CardBody className="p-0">
               {loading ? (
-                <div className="p-6 text-14 text-zinc-500">Loading reconciliations...</div>
+                <div className="p-6 text-14 text-[var(--text-tertiary)]">Loading reconciliations...</div>
               ) : (
-                <Table>
+                <Table layout="records">
                   <THead>
                     <TR>
                       <TH>Account</TH>
@@ -452,20 +451,20 @@ export default function ReconcileTab({ onChanged }) {
                   </THead>
                   <TBody>
                     {reconciliations.length === 0 ? (
-                      <TR><TD colSpan={6} className="text-center text-zinc-500 py-6">No statement reconciliations recorded yet.</TD></TR>
+                      <TR><TD colSpan={6} className="text-center text-[var(--text-tertiary)] py-6">No statement reconciliations recorded yet.</TD></TR>
                     ) : reconciliations.map((r) => (
                       <TR key={r.id}>
-                        <TD><span className="font-mono text-zinc-500 mr-2">{r.account_code}</span>{r.account_name}</TD>
-                        <TD className="whitespace-nowrap">{r.statement_end_date}</TD>
-                        <TD>
+                        <TD><span className="font-mono text-[var(--text-tertiary)] mr-2">{r.account_code}</span>{r.account_name}</TD>
+                        <TD data-label="End date" className="whitespace-nowrap">{r.statement_end_date}</TD>
+                        <TD data-label="Status">
                           <Badge tone={r.status === "reconciled" ? "strong" : "warn"}>
                             {r.status}
                           </Badge>
                         </TD>
-                        <TD className="text-right font-mono">{formatCents(r.ending_balance_cents)}</TD>
-                        <TD className="text-right font-mono">{formatCents(r.difference_cents)}</TD>
-                        <TD className="text-right">
-                          <Button variant="secondary" size="sm" onClick={() => openWorkspace(r.id)}>
+                        <TD data-label="Ending balance" align="right" nums className="font-mono whitespace-nowrap">{formatCents(r.ending_balance_cents)}</TD>
+                        <TD data-label="Difference" align="right" nums className="font-mono whitespace-nowrap">{formatCents(r.difference_cents)}</TD>
+                        <TD align="right" className="whitespace-nowrap">
+                          <Button size="sm" onClick={() => openWorkspace(r.id)}>
                             {r.status === "in_progress" ? "Resume" : "View"}
                           </Button>
                         </TD>

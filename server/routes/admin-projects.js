@@ -50,6 +50,24 @@ const {
   woodBasePlatePct,
 } = require('../services/project-types');
 const { appointmentManagedProjectTypes, resolveCompletionProfileForServiceId, PROJECT_CREATION_LINKED_ONLY_TYPES } = require('../services/service-completion-profiles');
+
+const WDO_PRETREAT_LINKED_ONLY_MSG = 'WDO and pre-treat certificate reports are created from their scheduled visit — open the appointment in Dispatch or the tech portal and create the report there.';
+const WDO_PRETREAT_MISMATCH_MSG = 'The linked appointment is not a WDO / pre-treat visit — open the report from the compliance visit it documents.';
+const LINKED_ONLY_CREATE_MESSAGES = {
+  wdo_inspection: WDO_PRETREAT_LINKED_ONLY_MSG,
+  pre_treatment_termite_certificate: WDO_PRETREAT_LINKED_ONLY_MSG,
+  one_time_pest_treatment: 'Standalone project reports are retired — open the scheduled appointment in Schedule and complete it there.',
+};
+const LINKED_ONLY_MISMATCH_MESSAGES = {
+  wdo_inspection: WDO_PRETREAT_MISMATCH_MSG,
+  pre_treatment_termite_certificate: WDO_PRETREAT_MISMATCH_MSG,
+  one_time_pest_treatment: 'The linked appointment does not use this project report — open the visit in Schedule to complete it.',
+};
+const LEGACY_COMPLIANCE_LABEL_RE = {
+  wdo_inspection: /\bwdo\b|wood[\s-]?destroying/i,
+  pre_treatment_termite_certificate: /pre[\s-]?treat|slab/i,
+  one_time_pest_treatment: /(?!)/,
+};
 const { lookupPropertyFromAITrio } = require('../services/property-lookup/ai-property-lookup');
 const { lookupWdoHistory } = require('../services/property-lookup/wdo-history-lookup');
 const serviceLibrary = require('../services/service-library');
@@ -65,6 +83,7 @@ const {
   buildProjectCloseoutPreview,
   completeProjectBackedService,
   completionTechnicianNotes,
+  operationalError,
   resolveProjectPortalAttachment,
 } = require('../services/project-completion');
 const { buildWdoReportPDFBuffer } = require('../services/pdf/wdo-report-pdf');
@@ -117,13 +136,16 @@ const upload = multer({
   fileFilter: (_req, file, cb) => {
     const contentType = String(file.mimetype || '').split(';')[0].trim().toLowerCase();
     if (!ALLOWED_UPLOAD_IMAGE_TYPES.has(contentType)) {
-      const err = new Error('Only JPEG, PNG, GIF, or WebP images can be uploaded');
-      err.status = 400;
-      return cb(err);
+      return cb(operationalError('Only JPEG, PNG, GIF, or WebP images can be uploaded'));
     }
     return cb(null, true);
   },
 });
+// A photo over the limit gets its reason. Every other upload error goes on as it
+// is: middleware/errors.js knows a client that hung up by multer's own text.
+const receivePhoto = (field) => (req, res, next) => upload.single(field)(req, res, (err) => next(
+  err?.code === 'LIMIT_FILE_SIZE' ? operationalError('The photo is larger than 15 MB', { status: 413 }) : err,
+));
 const s3 = new S3Client({
   region: config.s3?.region,
   credentials: config.s3?.accessKeyId
@@ -418,14 +440,10 @@ function validateUploadedImage(file) {
   const declared = String(file?.mimetype || '').split(';')[0].trim().toLowerCase();
   const detected = detectedImageMime(file?.buffer);
   if (!detected || !ALLOWED_UPLOAD_IMAGE_TYPES.has(detected)) {
-    const err = new Error('Uploaded file is not a supported image');
-    err.status = 400;
-    throw err;
+    throw operationalError('Uploaded file is not a supported image');
   }
   if (declared !== detected) {
-    const err = new Error(`Image content does not match declared type (${declared || 'unknown'})`);
-    err.status = 400;
-    throw err;
+    throw operationalError(`Image content does not match declared type (${declared || 'unknown'})`);
   }
   return detected;
 }
@@ -709,9 +727,8 @@ async function analyzeWdoProjectIntelligence({ customer, propertyAddress, curren
   });
 
   if (!msg.ok || !msg.json) {
-    const err = new Error('AI returned an unreadable WDO prefill response');
-    err.status = 502;
-    throw err;
+    // 503, not 502: Cloudflare replaces a 502 with its own page, so staff would lose the reason.
+    throw operationalError('AI returned an unreadable WDO prefill response', { status: 503 });
   }
   const normalized = normalizeWdoIntelligenceResult(msg.json, propertyAddress, {
     hasPreviousTreatmentContext: Boolean(previousTreatmentPhoto)
@@ -795,9 +812,7 @@ async function extractWdoTreatmentPhoto({ photo, propertyAddress }) {
     maxTokens: 700,
   });
   if (!msg.ok || !msg.json) {
-    const err = new Error('AI returned an unreadable treatment-photo response');
-    err.status = 502;
-    throw err;
+    throw operationalError('AI returned an unreadable treatment-photo response', { status: 503 });
   }
   return normalizeWdoTreatmentPhotoResult(msg.json);
 }
@@ -1014,11 +1029,12 @@ function evaluateProjectSendReadiness({ project, customer, staffSend = false }) 
 }
 
 async function validateProjectCreateScope(req, { customer_id, service_record_id, scheduled_service_id }) {
+  const notAssigned = () => operationalError('Technician projects must be linked to an assigned visit', { status: 403 });
+  // The office learns what is wrong. A technician never learns that another customer or visit exists.
+  const refusal = (message, options) => (isAdmin(req) ? operationalError(message, options) : notAssigned());
   const customer = await db('customers').where({ id: customer_id }).whereNull('deleted_at').first('id');
   if (!customer) {
-    const err = new Error('Customer not found');
-    err.status = 404;
-    throw err;
+    throw refusal('Customer not found', { status: 404 });
   }
 
   let linkedAssignedToTech = false;
@@ -1028,14 +1044,10 @@ async function validateProjectCreateScope(req, { customer_id, service_record_id,
       .where({ id: service_record_id })
       .first('id', 'customer_id', 'technician_id');
     if (!service) {
-      const err = new Error('Service record not found');
-      err.status = 400;
-      throw err;
+      throw refusal('Service record not found');
     }
     if (String(service.customer_id) !== String(customer_id)) {
-      const err = new Error('Service record does not belong to the selected customer');
-      err.status = 400;
-      throw err;
+      throw refusal('Service record does not belong to the selected customer');
     }
     if (String(service.technician_id || '') === String(req.technicianId || '')) linkedAssignedToTech = true;
   }
@@ -1045,14 +1057,10 @@ async function validateProjectCreateScope(req, { customer_id, service_record_id,
       .where({ id: scheduled_service_id })
       .first('id', 'customer_id', 'technician_id', 'status', 'scheduled_date');
     if (!scheduled) {
-      const err = new Error('Scheduled service not found');
-      err.status = 400;
-      throw err;
+      throw refusal('Scheduled service not found');
     }
     if (String(scheduled.customer_id) !== String(customer_id)) {
-      const err = new Error('Scheduled service does not belong to the selected customer');
-      err.status = 400;
-      throw err;
+      throw refusal('Scheduled service does not belong to the selected customer');
     }
     // A cancelled, rescheduled or out-of-window visit no longer authorizes a
     // new project: creation stamps created_by_tech_id, which grants lasting
@@ -1062,9 +1070,7 @@ async function validateProjectCreateScope(req, { customer_id, service_record_id,
   }
 
   if (!isAdmin(req) && !linkedAssignedToTech) {
-    const err = new Error('Technician projects must be linked to an assigned visit');
-    err.status = 403;
-    throw err;
+    throw notAssigned();
   }
 
   return customer;
@@ -1083,9 +1089,7 @@ async function validateProjectCreateScope(req, { customer_id, service_record_id,
 async function assertTechnicianProjectLinkStillAssigned(trx, req, { service_record_id, scheduled_service_id }) {
   if (isAdmin(req)) return;
   const refuse = () => {
-    const err = new Error('Technician projects must be linked to an assigned visit');
-    err.status = 403;
-    throw err;
+    throw operationalError('Technician projects must be linked to an assigned visit', { status: 403 });
   };
   const actor = { techRole: 'technician', technicianId: req.technicianId };
   if (scheduled_service_id) {
@@ -1458,7 +1462,9 @@ async function draftProjectReport({ typeCfg, findings, rawRecommendations, custo
     jsonMode: false,
     maxTokens: 1200,
   });
-  if (!result.ok || !String(result.text || '').trim()) throw new Error('Project report AI providers unavailable');
+  if (!result.ok || !String(result.text || '').trim()) {
+    throw operationalError('AI could not write this report right now. Try again in a minute.', { status: 503 });
+  }
   return result.text;
 }
 
@@ -1724,7 +1730,7 @@ router.get('/scheduled-service/:id/application-prefill', async (req, res, next) 
 // ---------------------------------------------------------------------------
 router.get('/', async (req, res, next) => {
   try {
-    const { status, project_type, customer_id, tech_id, limit = 100 } = req.query;
+    const { status, project_type, customer_id, tech_id, limit = 100, offset } = req.query;
 
     // Select project columns explicitly, excluding the heavy JSONB blobs the list
     // never needs (signature data URL up to 2MB, property profile, history) —
@@ -1747,10 +1753,11 @@ router.get('/', async (req, res, next) => {
       .select(
         ...lightSelect,
         ...blobFlags,
-        'c.first_name', 'c.last_name', 'c.city', 'c.state',
+        'c.first_name', 'c.last_name', 'c.address_line1', 'c.city', 'c.state',
         't.name as tech_name',
       )
       .orderBy('p.created_at', 'desc')
+      .orderBy('p.id') // a fixed order, so that pages neither repeat nor skip a report
       .limit(Math.min(Number(limit) || 100, 500));
 
     if (!isAdmin(req)) {
@@ -1771,6 +1778,7 @@ router.get('/', async (req, res, next) => {
     if (project_type) q = q.where('p.project_type', project_type);
     if (customer_id) q = q.where('p.customer_id', customer_id);
     if (tech_id) q = q.where('p.created_by_tech_id', tech_id);
+    if (parseInt(offset, 10) > 0) q = q.offset(parseInt(offset, 10));
 
     const rows = await q;
     if (!rows.length) return res.json({ projects: [] });
@@ -1962,6 +1970,8 @@ router.get('/:id/activity', async (req, res, next) => {
     const activity = await db('activity_log as a')
       .leftJoin('technicians as t', 'a.admin_user_id', 't.id')
       .whereRaw("a.metadata->>'project_id' = ?", [project.id])
+      // A storage clean-up note for services/photo-orphan-reclaim.js, not a step in the report's history.
+      .whereNot('a.action', 'project_photo_delete_orphaned')
       .select(
         'a.id',
         'a.action',
@@ -2089,7 +2099,7 @@ router.post('/', async (req, res, next) => {
     if (PROJECT_CREATION_LINKED_ONLY_TYPES.has(project_type)) {
       if (!linkedScheduledServiceId) {
         return res.status(422).json({
-          error: 'WDO and pre-treat certificate reports are created from their scheduled visit — open the appointment in Dispatch or the tech portal and create the report there.',
+          error: LINKED_ONLY_CREATE_MESSAGES[project_type],
           code: 'project_type_linked_only',
         });
       }
@@ -2097,13 +2107,9 @@ router.post('/', async (req, res, next) => {
         const linkedVisit = await db('scheduled_services')
           .where({ id: linkedScheduledServiceId })
           .first('service_type');
-        const label = String(linkedVisit?.service_type || '');
-        const legacyLabelMatches = project_type === 'wdo_inspection'
-          ? /\bwdo\b|wood[\s-]?destroying/i.test(label)
-          : /pre[\s-]?treat|slab/i.test(label);
-        if (!legacyLabelMatches) {
+        if (!LEGACY_COMPLIANCE_LABEL_RE[project_type].test(String(linkedVisit?.service_type || ''))) {
           return res.status(422).json({
-            error: 'The linked appointment is not a WDO / pre-treat visit — open the report from the compliance visit it documents.',
+            error: LINKED_ONLY_MISMATCH_MESSAGES[project_type],
             code: 'project_type_link_mismatch',
           });
         }
@@ -2156,7 +2162,7 @@ router.post('/', async (req, res, next) => {
         return res.status(409).json({
           error: 'This visit already has a report — open it to continue instead of starting a new one.',
           code: 'visit_already_reported',
-          project: existing,
+          project: savedProjectRow(existing),
         });
       }
     }
@@ -2220,7 +2226,7 @@ router.post('/', async (req, res, next) => {
           return res.status(409).json({
             error: 'This visit already has a report — open it to continue instead of starting a new one.',
             code: 'visit_already_reported',
-            project: winner,
+            project: savedProjectRow(winner),
           });
         }
       }
@@ -2288,7 +2294,7 @@ router.post('/ai-write-preview', requireAdmin, async (req, res, next) => {
 // POST /api/admin/projects/wdo-intelligence — prefill high-signal WDO fields
 // from the selected customer/property and an optional prior-treatment photo.
 // ---------------------------------------------------------------------------
-router.post('/wdo-intelligence', upload.single('previous_treatment_photo'), async (req, res, next) => {
+router.post('/wdo-intelligence', receivePhoto('previous_treatment_photo'), async (req, res, next) => {
   try {
     // Two-provider policy (visionAnalysis / contentDraft): either configured
     // provider can serve this request, so only bail when NEITHER key exists —
@@ -2377,7 +2383,7 @@ router.post('/wdo-intelligence', upload.single('previous_treatment_photo'), asyn
 // or visible evidence) into the WDO Previous Treatment fields. Photo-only
 // fast path: no property lookup, one vision call.
 // ---------------------------------------------------------------------------
-router.post('/wdo-treatment-photo', upload.single('previous_treatment_photo'), async (req, res, next) => {
+router.post('/wdo-treatment-photo', receivePhoto('previous_treatment_photo'), async (req, res, next) => {
   try {
     // visionAnalysis is two-provider: only bail when NEITHER key exists (same
     // posture as /wdo-intelligence).
@@ -2578,6 +2584,9 @@ function dropStaleCertTreatmentDate(project, updates) {
   updates.findings = rest;
 }
 
+// A save answers without the signature image (up to 2 MB) and the filing archive, as GET /:id does.
+const savedProjectRow = (project) => ({ ...project, wdo_signature: undefined, wdo_sent_filings: undefined });
+
 // ---------------------------------------------------------------------------
 // PUT /api/admin/projects/:id — update findings / recommendations / title
 // ---------------------------------------------------------------------------
@@ -2614,7 +2623,7 @@ router.put('/:id', async (req, res, next) => {
     if (updates.recommendations != null) updates.recommendations = redactProjectFreeTextForWrite(updates.recommendations, project.project_type, writeFeeValues);
     if (updates.title != null) updates.title = redactProjectTitleForWrite(updates.title, project.project_type, writeFeeValues);
     dropStaleCertTreatmentDate(project, updates);
-    if (Object.keys(updates).length === 0) return res.json({ project });
+    if (Object.keys(updates).length === 0) return res.json({ project: savedProjectRow(project) });
 
     // Serialized with in-flight deliveries the same way photo mutations are:
     // a findings/date edit landing while a send
@@ -2663,7 +2672,7 @@ router.put('/:id', async (req, res, next) => {
       `Project updated: ${getProjectType(updated.project_type)?.label || updated.project_type}`,
       { fields: Object.keys(updates) },
     );
-    res.json({ project: updated, ...(signatureStale !== null ? { signature_stale: signatureStale } : {}) });
+    res.json({ project: savedProjectRow(updated), ...(signatureStale !== null ? { signature_stale: signatureStale } : {}) });
   } catch (err) { next(err); }
 });
 
@@ -2928,13 +2937,14 @@ async function refreshWdoSignatureStaleness(req, before, after, { connection = d
   let sig = after.wdo_signature;
   if (typeof sig === 'string') { try { sig = JSON.parse(sig); } catch { sig = null; } }
   if (!sig || !sig.image) return null;
-  const sigFeeValues = Array.isArray(sig.fee_values) ? sig.fee_values : null;
-  const newHash = wdoContentHash(after, sigFeeValues);
+  // The text can be put back to what was signed. Changed photos cannot: only a new signature clears them.
+  if (sig.photos_stale) return true;
+  const newHash = wdoContentHash(after, sig.fee_values);
   const stale = sig.content_hash
     ? sig.content_hash !== newHash
     // Legacy signature: no hash to verify a revert against, so once stale it
     // stays stale until the licensee re-signs.
-    : (Boolean(sig.content_stale) || wdoContentHash(before, sigFeeValues) !== newHash);
+    : (Boolean(sig.content_stale) || wdoContentHash(before, sig.fee_values) !== newHash);
   if (Boolean(sig.content_stale) === stale) return stale;
   await connection('projects').where({ id: after.id }).update({
     wdo_signature: JSON.stringify({ ...sig, content_stale: stale }),
@@ -3013,12 +3023,12 @@ async function flagWdoSignatureStaleForPhotos(project, trx, lockedRow) {
   let sig = lockedRow ? lockedRow.wdo_signature : null;
   if (typeof sig === 'string') { try { sig = JSON.parse(sig); } catch { sig = null; } }
   if (!sig || !sig.image) return false;
-  if (sig.content_stale) return 'already_stale';
+  if (sig.photos_stale) return 'already_stale';
   await trx('projects').where({ id: project.id }).update({
-    wdo_signature: JSON.stringify({ ...sig, content_stale: true }),
+    wdo_signature: JSON.stringify({ ...sig, content_stale: true, photos_stale: true }),
     updated_at: db.fn.now(),
   });
-  return 'flagged';
+  return sig.content_stale ? 'already_stale' : 'flagged';
 }
 
 // Activity-trail companion to flagWdoSignatureStaleForPhotos — logged AFTER
@@ -4082,7 +4092,7 @@ router.post('/:id/send', requireAdmin, async (req, res, next) => {
     if (built.error) {
       await revertSendClaim();
       logger.error(`[projects] WDO PDF build/archive failed for ${updatedProject.id}: ${built.logMessage}`);
-      return res.status(500).json({ error: built.error });
+      return res.status(500).json({ error: built.error, code: 'nothing_sent' });
     }
     const { wdoPdf, wdoFiling } = built;
 
@@ -6784,7 +6794,7 @@ router.post('/:id/send-with-invoice', requireAdmin, async (req, res, next) => {
       await takeBackHoldStamp({ hold, project, deliveryClaimToken });
       await revertDeliveryClaimOnAbort(project.id);
       logger.error(`[projects] send PDF build/archive failed for ${refreshed.id}: ${e.message}`);
-      return res.status(500).json({ error: `Could not generate the ${hold.active ? 'invoice PDF' : 'FDACS report'}; nothing was sent.` });
+      return res.status(500).json({ error: `Could not generate the ${hold.active ? 'invoice PDF' : 'FDACS report'}; nothing was sent.`, code: 'nothing_sent' });
     }
 
     // For a third-party-billed invoice the homeowner gets a report-ONLY email
@@ -7427,7 +7437,7 @@ router.post('/:id/ai-write', requireAdmin, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 
 // POST /api/admin/projects/:id/photos — multipart upload
-router.post('/:id/photos', upload.single('photo'), async (req, res, next) => {
+router.post('/:id/photos', receivePhoto('photo'), async (req, res, next) => {
   try {
     const project = await db('projects').where({ id: req.params.id }).first();
     if (!(await requireProjectAccess(req, res, project))) return;

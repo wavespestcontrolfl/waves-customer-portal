@@ -1,17 +1,13 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  BarChart3,
-  CalendarRange,
-  Layers,
   Megaphone,
-  PhoneCall,
-  Sparkles,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import AdsGapRulePanel from "../../components/admin/AdsGapRulePanel";
 import AdsNegativeKeywordsCard from "../../components/admin/AdsNegativeKeywordsCard";
+import AdsRouteFillTab from "../../components/admin/AdsRouteFillTab";
 import KeywordPlannerCard from "../../components/ads/KeywordPlannerCard";
 import {
   Badge as UiBadge,
@@ -25,7 +21,7 @@ import {
   TR,
   UiSurface,
 } from "../../components/ui";
-import { etDateString, formatETDateTime } from "../../lib/timezone";
+import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 const PPCDashboardPage = lazyPanel(() => import("./PPCDashboardPage"));
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -82,34 +78,29 @@ const TABS = [
   {
     key: "ppc-dashboard",
     label: "Dashboard",
-    Icon: Megaphone,
   },
   {
     key: "overview",
     label: "Overview",
-    Icon: BarChart3,
   },
   {
     key: "call-bridge",
     label: "Bridge",
-    Icon: PhoneCall,
   },
   {
     key: "service-lines",
     label: "Services",
-    Icon: Layers,
   },
   {
     key: "advisor",
     label: "Advisor",
-    Icon: Sparkles,
   },
   {
-    key: "capacity",
-    label: "Capacity",
-    Icon: CalendarRange,
+    key: "route-fill",
+    label: "Route Fill",
   },
 ];
+const TAB_ALIASES = { capacity: "route-fill" };
 const UI_TABS = TABS.map((item) => ({
   ...item,
   className: "!h-11 !min-h-11 !text-14 !normal-case !tracking-normal",
@@ -378,7 +369,7 @@ function LoadError({ message, onRetry }) {
   return (
     <UiCard className="[padding:16px] flex flex-col items-start [gap:8px]">
       <AdvisorAlert message={message} />
-      <Button onClick={onRetry} variant="secondary">
+      <Button onClick={onRetry}>
         Try again
       </Button>
     </UiCard>
@@ -510,20 +501,18 @@ function CallBridgeTab() {
             {["7d", "30d", "90d"].map((p) => (
               <Button
                 key={p}
-                onClick={() => setPeriod(p)}
-                variant={period === p ? "primary" : "secondary"}
+                onClick={() => setPeriod(p)} aria-pressed={period === p}
               >
                 {p}
               </Button>
             ))}
           </div>
-          <Button onClick={load} variant="secondary">
+          <Button onClick={load}>
             Preview
           </Button>
           <Button
             onClick={applyBridge}
             disabled={!canApply}
-            variant={canApply ? "primary" : "secondary"}
           >
             {applyLabel}
           </Button>
@@ -743,8 +732,7 @@ function ServiceLinesTab() {
         {["7d", "30d", "90d"].map((p) => (
           <Button
             key={p}
-            onClick={() => setPeriod(p)}
-            variant={period === p ? "primary" : "secondary"}
+            onClick={() => setPeriod(p)} aria-pressed={period === p}
           >
             {p === "7d" ? "7 Days" : p === "30d" ? "30 Days" : "90 Days"}
           </Button>
@@ -1116,7 +1104,7 @@ async function requestAdvisorApply(rec) {
 }
 // Generate + apply share one report-generation counter: apply state belongs to
 // ONE report, so regenerating must invalidate the old report's in-flight applies.
-function useAdvisorActions(setReport, setLoadError) {
+function useAdvisorActions(setReport, setLoadError, ask) {
   const [generating, setGenerating] = useState(false);
   const [applied, setApplied] = useState({});
   const [generateError, setGenerateError] = useState(null);
@@ -1159,8 +1147,9 @@ function useAdvisorActions(setReport, setLoadError) {
   };
   const handleApply = async (rec, idx) => {
     if (generating) return; // stale report — a new one is being generated
-    if (!window.confirm(applySummary(rec))) return;
     const gen = reportGenRef.current;
+    if (!(await ask(applySummary(rec), { confirmLabel: "Apply change" }))) return;
+    if (gen !== reportGenRef.current) return;
     const setAppliedIfCurrent = (updater) => {
       if (reportGenRef.current === gen) setApplied(updater);
     };
@@ -1171,24 +1160,26 @@ function useAdvisorActions(setReport, setLoadError) {
   return { generating, generateError, applied, handleGenerate, handleApply };
 }
 
+// Report dates are calendar days, even when the API serializes them at UTC midnight.
+function formatAdvisorDate(value, style) {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return "Date unavailable";
+  const day = value.slice(0, 10);
+  const noon = new Date(`${day}T12:00:00Z`);
+  if (!Number.isFinite(noon.getTime()) || etDateString(noon) !== day) return "Date unavailable";
+  return formatETDateOnly(day, style === "long"
+    ? { month: "long", day: "numeric", year: "numeric" }
+    : { month: "short", day: "numeric" });
+}
+
 function AdvisorHeader({ report, generating, onGenerate }) {
   return (
     <div className="flex justify-between items-center">
       {" "}
       <div className="text-ui-body text-ink-secondary">
         AI Campaign Advisor{" "}
-        {report?.date
-          ? `— ${new Date(report.date + "T12:00:00").toLocaleDateString(
-              "en-US",
-              {
-                month: "long",
-                day: "numeric",
-                year: "numeric",
-              },
-            )}`
-          : ""}
+        {report?.date ? `— ${formatAdvisorDate(report.date, "long")}` : ""}
       </div>{" "}
-      <Button onClick={onGenerate} disabled={generating} variant="secondary">
+      <Button onClick={onGenerate} disabled={generating}>
         {generating ? "Regenerating..." : "Regenerate"}
       </Button>{" "}
     </div>
@@ -1247,10 +1238,9 @@ function AdvisorGradeCard({ data }) {
         <div
           style={{
             background: advisorGradeColor(data.grade) + "22",
-            color: advisorGradeColor(data.grade),
             border: `2px solid ${advisorGradeColor(data.grade)}44`,
           }}
-          className="[width:72px] [height:72px] rounded-md flex items-center justify-center text-ui-body font-medium"
+          className="[width:72px] [height:72px] rounded-md flex items-center justify-center text-ink-primary text-ui-body font-bold"
         >
           {data.grade || "?"}
         </div>{" "}
@@ -1312,7 +1302,6 @@ function ApplyControl({ rec, state, generating, onApply }) {
       <Button
         onClick={onApply}
         disabled={done || pending || generating}
-        variant={done ? "primary" : "secondary"}
       >
         {done
           ? `Applied at ${state.at}`
@@ -1390,13 +1379,7 @@ function RecommendationGroup({ priority, recs, applied, generating, onApply }) {
   return (
     <div>
       {" "}
-      <div
-        style={{
-          color: ADVISOR_PRIORITY_COLOR[priority],
-        }}
-        className="text-ui-body font-medium [margin-bottom:8px]"
-      >
-        {" "}
+      <div className="text-ui-body text-ink-primary font-medium capitalize [margin-bottom:8px]">
         {priority} Priority
       </div>
       {recs.map((rec, idx) => {
@@ -1602,21 +1585,13 @@ function AdvisorHistory({ history }) {
           >
             {" "}
             <span className="text-zinc-900">
-              {new Date(h.date + "T12:00:00").toLocaleDateString("en-US", {
-                month: "short",
-                day: "numeric",
-              })}
+              {formatAdvisorDate(h.date, "short")}
             </span>{" "}
-            <span
-              style={{
-                color: advisorGradeColor(h.grade),
-              }}
-              className="font-medium [margin-left:8px]"
-            >
+            <span className="font-medium text-ink-primary [margin-left:8px]">
               {h.grade}
             </span>{" "}
             <span className="[margin-left:8px]">
-              {h.recommendation_count} recs
+              {h.recommendation_count} {h.recommendation_count === 1 ? "rec" : "recs"}
             </span>
             {h.applied_count > 0 && (
               <span className="text-zinc-900 [margin-left:4px]">
@@ -1632,6 +1607,7 @@ function AdvisorHistory({ history }) {
 
 // Exported for direct tests of the Advisor panel
 export function AdvisorTab() {
+  const { ask, dialog } = useAdminDialogs();
   const {
     report,
     setReport,
@@ -1642,7 +1618,7 @@ export function AdvisorTab() {
     historyError,
   } = useAdvisorLoad();
   const { generating, generateError, applied, handleGenerate, handleApply } =
-    useAdvisorActions(setReport, setLoadError);
+    useAdvisorActions(setReport, setLoadError, ask);
   if (loading)
     return (
       <div className="text-ink-secondary [padding:40px] text-center">
@@ -1652,6 +1628,7 @@ export function AdvisorTab() {
   const data = report?.report_data || {};
   return (
     <div className="flex flex-col [gap:20px]">
+      {dialog}
       <AdvisorHeader
         report={report}
         generating={generating}
@@ -1661,8 +1638,6 @@ export function AdvisorTab() {
         generating={generating}
         errors={[generateError || loadError, historyError]}
       />
-      <AdsNegativeKeywordsCard />
-      <KeywordPlannerCard />
       {!report ? (
         <AdvisorNoReports />
       ) : (
@@ -1680,216 +1655,20 @@ export function AdvisorTab() {
           <AdvisorHistory history={history} />
         </>
       )}
+      <AdsNegativeKeywordsCard />
+      <KeywordPlannerCard />
     </div>
   );
 }
 
-// =========================================================================
-// CAPACITY HEATMAP TAB
-// =========================================================================
-function CapacityTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    adminFetch("/admin/ads/capacity-heatmap")
-      .then((d) => {
-        setData(d);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  }, []);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading capacity data...
-      </div>
-    );
-  if (!data)
-    return (
-      <UiCard className="text-center [padding:40px]">
-        <div className="text-ink-secondary">Unable to load capacity data</div>
-      </UiCard>
-    );
-  const zoneColors = {
-    green: "#15803D",
-    yellow: "#A16207",
-    orange: "#92400E",
-    red: "#991B1B",
-  };
-  const modeLabel = { base: "Base", spent: "Spent", stop: "Stop" };
-  const triggerLabel = { auto: "Auto", manual: "Manual", advisor: "Advisor" };
-  const whenET = (value) =>
-    formatETDateTime(value, {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-  const perDay = (n) => (n == null ? "—" : `${fmtDec(n)}/day`);
-  const all = (data.heatmap || {}).all || {};
-  const campaigns = data.campaigns || [];
-  const changes = data.recentChanges || [];
-  return (
-    <div className="flex flex-col [gap:20px]">
-      <AdsGapRulePanel />
-      {" "}
-      <div className="text-ui-body text-ink-secondary">
-        Capacity and ad budget — next 14 days
-      </div>
-      {campaigns.map((c) => {
-        const last = c.lastChange;
-        return (
-          <UiCard key={c.id} className="p-6">
-            <div className="flex flex-wrap items-center [gap:10px]">
-              <div className="text-ui-body font-medium text-zinc-900">
-                {c.campaign_name}
-              </div>
-              <Badge mode={c.budget_mode} />
-            </div>
-            <div className="text-ui-body text-zinc-900 [margin-top:6px]">
-              Today's budget {perDay(c.daily_budget_current)} (base{" "}
-              {perDay(c.daily_budget_base)})
-            </div>
-            <div className="text-ui-body text-ink-secondary [margin-top:4px]">
-              {last
-                ? `Latest change: ${whenET(last.created_at)} — ${modeLabel[last.previous_mode] || last.previous_mode} → ${modeLabel[last.new_mode] || last.new_mode} — ${last.reason || "no reason logged"}`
-                : "No budget changes logged yet"}
-            </div>
-          </UiCard>
-        );
-      })}
-      <UiCard className="p-6">
-        {" "}
-        <div className="flex justify-between items-center [margin-bottom:16px]">
-          {" "}
-          <div className="text-ui-body text-ink-secondary">
-            {all.techs || 0} tech{all.techs !== 1 ? "s" : ""}
-          </div>{" "}
-          <div className="text-ui-body text-zinc-900">
-            {all.weeklyUtilization || 0}% of 14 days
-            <span className="text-ink-secondary text-ui-body [margin-left:8px]">
-              {all.weeklyBooked || 0}/{all.weeklySlots || 0}
-            </span>{" "}
-          </div>{" "}
-        </div>{" "}
-        {/* Seven columns, two rows (two weeks): each keeps room for "Sep 9"
-            at the caption floor, and the row scrolls sideways on phones
-            instead of letting day labels collide (Codex round 4). */}
-        <div className="overflow-x-auto">
-          <div className="grid [grid-template-columns:repeat(7,_minmax(84px,_1fr))] [gap:8px]">
-            {(all.days || []).map((day) => {
-              const color = zoneColors[day.colorZone] || "#71717A";
-              return (
-                <div
-                  key={day.date}
-                  data-testid="capacity-day"
-                  style={{
-                    background: color + "15",
-                    border: `1px solid ${color}44`,
-                  }}
-                  className="rounded-md [padding:12px_6px] box-border text-center [min-width:0px]"
-                >
-                  {" "}
-                  <div className="text-ui-body font-medium text-ink-secondary [margin-bottom:4px]">
-                    {day.dayName}
-                    {day.isSunday && (
-                      <span className="text-zinc-900 text-ui-body">*</span>
-                    )}
-                  </div>{" "}
-                  <div className="text-ui-body text-ink-secondary [margin-bottom:8px]">
-                    {day.dayLabel}
-                  </div>{" "}
-                  <div
-                    style={{
-                      color,
-                    }}
-                    className="text-ui-body font-medium [margin-bottom:4px]"
-                  >
-                    {day.utilizationPct}%
-                  </div>{" "}
-                  <div className="text-ui-body text-ink-secondary">
-                    {day.booked}/{day.slots}
-                  </div>{" "}
-                </div>
-              );
-            })}
-          </div>{" "}
-        </div>
-      </UiCard>
-      <UiCard className="p-6">
-        <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:16px]">
-          Recent budget changes
-        </div>
-        {changes.length === 0 ? (
-          <div className="text-ui-body text-ink-secondary">
-            No budget changes logged yet
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
-              <THead>
-                <TR>
-                  <TH>When (ET)</TH>
-                  <TH>Change</TH>
-                  <TH>Why</TH>
-                  <TH>Who</TH>
-                  <TH>Sent to Google</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {changes.map((ch, i) => (
-                  <TR key={`${ch.created_at}-${i}`}>
-                    <TD>{whenET(ch.created_at)}</TD>
-                    <TD>
-                      {modeLabel[ch.previous_mode] || ch.previous_mode} →{" "}
-                      {modeLabel[ch.new_mode] || ch.new_mode} (
-                      {perDay(ch.previous_budget)} → {perDay(ch.new_budget)})
-                    </TD>
-                    <TD>{ch.reason}</TD>
-                    <TD>{triggerLabel[ch.trigger] || ch.trigger}</TD>
-                    <TD>{ch.google_ads_updated ? "Yes" : "No"}</TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          </div>
-        )}
-      </UiCard>
-      {/* Legend */}
-      <UiCard className="[padding:16px]">
-        {" "}
-        <div className="flex flex-wrap [gap:20px] text-ui-body text-ink-secondary">
-          {" "}
-          <span>
-            <span className="inline-block [width:10px] [height:10px] rounded-xs bg-green-700 [margin-right:6px]" />
-            70% or less: full budget
-          </span>{" "}
-          <span>
-            <span className="inline-block [width:10px] [height:10px] rounded-xs bg-amber-200 [margin-right:3px]" />
-            <span className="inline-block [width:10px] [height:10px] rounded-xs bg-amber-800 [margin-right:6px]" />
-            71–95%: keeps the current budget
-          </span>{" "}
-          <span>
-            <span className="inline-block [width:10px] [height:10px] rounded-xs bg-alert-fg [margin-right:6px]" />
-            over 95%: 1% of budget
-          </span>{" "}
-        </div>{" "}
-        <div className="text-ui-body text-ink-secondary [margin-top:10px]">
-          {" "}
-          <span className="text-zinc-900">*</span>On Sundays the rule checks
-          Monday. Other days it checks today before 2 PM and tomorrow after.
-        </div>{" "}
-      </UiCard>{" "}
-    </div>
-  );
-}
 export default function AdsPage() {
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
   const requestedTab = searchParams.get("tab");
-  const tab = TABS.some((item) => item.key === requestedTab)
-    ? requestedTab
+  const canonicalTab = TAB_ALIASES[requestedTab] || requestedTab;
+  const tab = TABS.some((item) => item.key === canonicalTab)
+    ? canonicalTab
     : "ppc-dashboard";
   const setTab = (nextTab) => {
     if (nextTab === tab) return;
@@ -1939,7 +1718,7 @@ export default function AdsPage() {
       {tab === "call-bridge" && <CallBridgeTab />}
       {tab === "service-lines" && <ServiceLinesTab />}
       {tab === "advisor" && <AdvisorTab />}
-      {tab === "capacity" && <CapacityTab />}
+      {tab === "route-fill" && <AdsRouteFillTab />}
     </UiSurface>
   );
 }

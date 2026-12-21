@@ -184,7 +184,7 @@ describe('AnnualPrepayModal estimate prefill', () => {
     renderModal({ estimateSuggestion: SUGGESTION });
     const amountInput = document.querySelector('input[type="number"][step="0.01"]');
     expect(amountInput).toHaveValue(384);
-    const serviceInput = screen.getByPlaceholderText('Search services or enter a custom label');
+    const serviceInput = screen.getByRole('combobox', { name: 'Service covered' });
     fireEvent.change(serviceInput, { target: { value: 'Quarterly Mosquito Service' } });
     // Different service, no profile rate: the pest quote must NOT survive as
     // the mosquito amount.
@@ -219,7 +219,7 @@ describe('AnnualPrepayModal estimate prefill', () => {
     expect(amountInput).toHaveValue(null);
     // Re-typing a "Quarterly" label must NOT restore the amount: the
     // submitted cadence is still the manually chosen monthly.
-    const serviceInput = screen.getByPlaceholderText('Search services or enter a custom label');
+    const serviceInput = screen.getByRole('combobox', { name: 'Service covered' });
     fireEvent.change(serviceInput, { target: { value: 'Quarterly Pest Control' } });
     expect(amountInput).toHaveValue(null);
     expect(screen.queryByText(/From estimate/)).not.toBeInTheDocument();
@@ -242,7 +242,7 @@ describe('AnnualPrepayModal estimate prefill', () => {
         amount: 810,
       },
     });
-    const serviceInput = screen.getByPlaceholderText('Search services or enter a custom label');
+    const serviceInput = screen.getByRole('combobox', { name: 'Service covered' });
     expect(serviceInput.value).toMatch(/Lawn Care/);
     const visitInput = document.querySelector('input[type="number"][step="1"]');
     expect(visitInput).toHaveValue(9);
@@ -345,14 +345,14 @@ describe.each([['Record', AnnualPrepayModal], ['Invoice', AnnualPrepayInvoiceMod
     expect(cadenceSelectOf().value).toBe('every_6_weeks');
     cleanup();
     render_({ prepaidPlans: [{ serviceType: 'Lawn Care', recurringPattern: 'lawn_rounds_9' }] });
-    const serviceInput = screen.getByPlaceholderText('Search services or enter a custom label');
+    const serviceInput = screen.getByRole('combobox', { name: 'Service covered' });
     fireEvent.change(serviceInput, { target: { value: 'Every 6 weeks Lawn Care' } });
     expect(cadenceSelectOf().value).toBe('lawn_rounds_9');
   });
 
   it('switching Service covered to a non-lawn six-week service leaves the rounds cadence (Codex #7008 r6)', () => {
     render_({ prepaidPlans: [{ serviceType: 'Lawn Care', recurringPattern: 'lawn_rounds_9' }] });
-    const serviceInput = screen.getByPlaceholderText('Search services or enter a custom label');
+    const serviceInput = screen.getByRole('combobox', { name: 'Service covered' });
     fireEvent.change(serviceInput, { target: { value: 'Tree & Shrub Care (Every 6 Weeks)' } });
     const select = cadenceSelectOf();
     expect(select.value).toBe('every_6_weeks');
@@ -362,14 +362,14 @@ describe.each([['Record', AnnualPrepayModal], ['Invoice', AnnualPrepayInvoiceMod
 
   it('a non-lawn label that names no cadence also leaves rounds (9-visit every 6 weeks)', () => {
     render_({ prepaidPlans: [{ serviceType: 'Lawn Care', recurringPattern: 'lawn_rounds_9' }] });
-    fireEvent.change(screen.getByPlaceholderText('Search services or enter a custom label'), { target: { value: 'Tree & Shrub Care' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Service covered' }), { target: { value: 'Tree & Shrub Care' } });
     expect(cadenceSelectOf().value).toBe('every_6_weeks');
     expect(document.querySelector('input[type="number"][step="1"]')).toHaveValue(9);
   });
 
   it('a pest bundle that mentions lawn is not the lawn plan', () => {
     render_({ prepaidPlans: [{ serviceType: 'Lawn Care', recurringPattern: 'lawn_rounds_9' }] });
-    fireEvent.change(screen.getByPlaceholderText('Search services or enter a custom label'), { target: { value: 'Pest Control + Lawn (Every 6 Weeks)' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Service covered' }), { target: { value: 'Pest Control + Lawn (Every 6 Weeks)' } });
     expect(cadenceSelectOf().value).toBe('every_6_weeks');
   });
 });
@@ -385,7 +385,7 @@ describe.each([['Record', AnnualPrepayModal], ['Invoice', AnnualPrepayInvoiceMod
     render(<Modal customer={BASE_CUSTOMER} activeTerm={null} prepaidPlans={PLANS} annualPrepayTerms={[]} onClose={() => {}} onSaved={() => {}} />);
     return {
       amountInput: document.querySelector('input[type="number"][step="0.01"]'),
-      serviceInput: screen.getByPlaceholderText('Search services or enter a custom label'),
+      serviceInput: screen.getByRole('combobox', { name: 'Service covered' }),
     };
   };
 

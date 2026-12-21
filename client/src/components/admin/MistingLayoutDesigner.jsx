@@ -125,7 +125,7 @@ function DesignerBody({ address, lat, lng, limits, estimateId, saved, replacesOt
       </DialogBody>
       <DialogFooter>
         {ready && <MistingLayoutSaveBar save={save} />}
-        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
         {ready && (
           <Button onClick={useCounts} disabled={totals.count <= 0}>
             Use counts
@@ -175,7 +175,7 @@ export default function MistingLayoutDesigner({ address, lat, lng, limits, estim
             )}
         </DialogBody>
         <DialogFooter>
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
         </DialogFooter>
       </DesignerFrame>
     );

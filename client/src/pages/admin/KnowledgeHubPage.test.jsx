@@ -173,4 +173,67 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     renderHub("/admin/knowledge?area=base&kbTab=create", "technician");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("places search and filters ahead of inline totals and collection controls with a primary New article action", async () => {
+    renderHub("/admin/knowledge", "admin");
+
+    const search = await screen.findByRole("searchbox", { name: "Search knowledge base" });
+    const totals = screen.getByRole("region", { name: "Knowledge base totals" });
+    const collectionGroup = screen.getByRole("group", { name: "Article collection" });
+    const newArticle = screen.getByRole("button", { name: "New article" });
+
+    expect(search.compareDocumentPosition(totals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(totals.compareDocumentPosition(collectionGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (const label of ["Written", "Tech-Visible", "Flagged", "Stale (120d+)", "Needs Review"]) {
+      expect(totals).toHaveTextContent(label);
+    }
+    expect(newArticle.className).toContain("ui-btn-primary");
+  });
+
+  it("shows unknown dashes and retry recovery when knowledge base totals fail", async () => {
+    let failStats = true;
+    const defaultImpl = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, opts) => {
+      if (String(url).includes("/admin/kb/stats") && failStats) {
+        failStats = false;
+        return { ok: false, status: 503, json: async () => ({}) };
+      }
+      return defaultImpl(url, opts);
+    });
+    renderHub("/admin/knowledge", "admin");
+
+    expect(await screen.findByText("Knowledge base totals could not be loaded.")).toBeInTheDocument();
+    const totals = screen.getByRole("region", { name: "Knowledge base totals" });
+    expect(totals.textContent).toContain("—");
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(totals).toHaveTextContent("18"));
+  });
+
+  it("uses a single collection select on phone for admins and hides it for technicians", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    vi.stubGlobal("matchMedia", vi.fn(() => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
+
+    renderHub("/admin/knowledge", "admin");
+    const select = await screen.findByRole("combobox", { name: "Article collection" });
+    expect(screen.queryByRole("group", { name: "Article collection" })).not.toBeInTheDocument();
+    expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+      "Written SOPs",
+      "Archived Lawn Notes",
+      "Ops Rules (Read-Only)",
+      "Cited Research (Read-Only)",
+    ]);
+    fireEvent.change(select, { target: { value: "lawn-archive" } });
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("source=lawn-archive"))).toBe(true));
+    cleanup();
+
+    renderHub("/admin/knowledge", "technician");
+    await screen.findByText("Rodent Guarantee SOP");
+    expect(screen.queryByRole("combobox", { name: "Article collection" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New article" })).not.toBeInTheDocument();
+  });
 });

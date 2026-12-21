@@ -17,12 +17,15 @@ function response(body, status = 200) {
   }));
 }
 
+const DAY_MS = 86400000;
+const daysAgoIso = (days) => new Date(Date.now() - days * DAY_MS).toISOString();
+
 function summary(overrides = {}) {
   return {
     totalCustomers: 2,
     pendingOutreach: [
-      { id: "sms-outreach", first_name: "Avery", last_name: "Customer", outreach_type: "sms", outreach_strategy: "service_check_in", message_content: "Synthetic SMS draft" },
-      { id: "call-outreach", first_name: "Blair", last_name: "Customer", outreach_type: "call", outreach_strategy: "personal_call", message_content: "Synthetic call notes" },
+      { id: "sms-outreach", customer_id: "cust-avery", created_at: daysAgoIso(1), first_name: "Avery", last_name: "Customer", outreach_type: "sms", outreach_strategy: "service_check_in", message_content: "Synthetic SMS draft" },
+      { id: "call-outreach", customer_id: "cust-blair", created_at: daysAgoIso(2), first_name: "Blair", last_name: "Customer", outreach_type: "call", outreach_strategy: "personal_call", message_content: "Synthetic call notes" },
     ],
     upsells: [
       { id: "upsell-one", first_name: "Casey", last_name: "Customer", waveguard_tier: "Silver", recommended_service: "mosquito_control", estimated_monthly_value: 20, confidence: 0.9 },
@@ -283,5 +286,52 @@ describe("CustomerIntelligenceTab retention actions", () => {
     screen.getAllByRole("button", { name: "Skip" }).forEach((button) =>
       expect(button).toBeDisabled(),
     );
+  });
+
+  it("shows only current latest-per-customer drafts and hides old, duplicate, invalid, or future drafts", async () => {
+    let summaryReads = 0;
+    const mixedSummary = summary({
+      pendingOutreach: [
+        { id: "future-draft", customer_id: "cust-future", created_at: daysAgoIso(-1), first_name: "Future", last_name: "Customer", outreach_type: "sms", outreach_strategy: "service_check_in", message_content: "Future draft" },
+        { id: "sms-outreach", customer_id: "cust-avery", created_at: daysAgoIso(1), first_name: "Avery", last_name: "Customer", outreach_type: "sms", outreach_strategy: "service_check_in", message_content: "Latest Avery draft" },
+        { id: "call-outreach", customer_id: "cust-blair", created_at: daysAgoIso(3), first_name: "Blair", last_name: "Customer", outreach_type: "call", outreach_strategy: "personal_call", message_content: "Latest Blair draft" },
+        { id: "dup-avery", customer_id: "cust-avery", created_at: daysAgoIso(5), first_name: "Avery", last_name: "Customer", outreach_type: "sms", outreach_strategy: "service_check_in", message_content: "Older duplicate Avery draft" },
+        { id: "old-draft", customer_id: "cust-old", created_at: daysAgoIso(31), first_name: "Old", last_name: "Customer", outreach_type: "sms", outreach_strategy: "service_check_in", message_content: "Stale 31-day draft" },
+        { id: "undated-draft", customer_id: "cust-undated", created_at: null, first_name: "Undated", last_name: "Customer", outreach_type: "sms", outreach_strategy: "service_check_in", message_content: "Undated draft" },
+        { id: "invalid-draft", customer_id: "cust-invalid", created_at: "not-a-date", first_name: "Invalid", last_name: "Customer", outreach_type: "sms", outreach_strategy: "service_check_in", message_content: "Invalid date draft" },
+      ],
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url, options = {}) => {
+        const path = String(url);
+        if (path.endsWith("/sms-outreach/approve") && options.method === "PUT") {
+          return response({ outreach: { id: "sms-outreach", outreach_type: "sms", status: "sent" } });
+        }
+        if (!options.method) {
+          summaryReads += 1;
+          return summaryReads === 1 ? response(mixedSummary) : response({ error: "Refresh unavailable" }, 503);
+        }
+        return response({});
+      }),
+    );
+    await openTab();
+    expect(screen.getByText("Pending Retention Outreach (2)")).toBeInTheDocument();
+    expect(screen.getByText(/Latest Avery draft/)).toBeInTheDocument();
+    expect(screen.getByText(/Latest Blair draft/)).toBeInTheDocument();
+    expect(screen.queryByText(/Older duplicate Avery draft/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Stale 31-day draft/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Future draft/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Undated draft/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Invalid date draft/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/5 older, duplicate, or undated pending drafts are hidden/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Yes Approve & Send" }));
+    await screen.findByText(/Latest results could not be refreshed/i);
+    expect(screen.queryByText(/Latest Avery draft/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Older duplicate Avery draft/)).not.toBeInTheDocument();
+    expect(screen.getByText("Pending Retention Outreach (1)")).toBeInTheDocument();
   });
 });

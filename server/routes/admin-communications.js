@@ -26,14 +26,15 @@ const {
   canonicalSmsLegacyLinkSql,
   canonicalSmsAddressProjectionSql,
 } = require('../services/sms-response-policy');
-const { loadPendingSmsConversations, openInboxRows, NEEDS_REPLY_SINCE } = require('../services/sms-pending-conversations');
+const {
+  loadPendingSmsConversations, openInboxRows, NEEDS_REPLY_SINCE, OFFICE_NEEDS_REPLY_READ_MAX_DAYS,
+} = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
 const { logPage } = require('../services/inbox-preview');
 const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const { placeBridgeCall } = require('../services/call-bridge');
 const { etDateString, etParts } = require('../utils/datetime-et');
-const { runBoundedPool } = require('../utils/bounded-pool');
 const { ARRIVAL_WINDOW_MINUTES } = require('../utils/sms-time-format');
 const { buildRescheduleLink } = require('../services/reschedule-link');
 const { DISPATCH_OWNED_PENDING_SOURCE_ACTIONS, isUnreviewedDispatchOwned } = require('../services/call-booking-source-actions');
@@ -125,6 +126,13 @@ const ADMIN_PHONES = [
 ];
 const DEFAULT_SMS_LOG_LIMIT = 500;
 const MAX_SMS_LOG_LIMIT = 500;
+// A search word also finds texts by kind ("reminder", "review requests") and by
+// direction ("inbound"). Whole words only, so a customer named Bill never pulls
+// in billing texts. Each SQL receives the word as %word%.
+const SMS_KIND_SEARCH_SQLS = [
+  "regexp_replace(lower(btrim(?::text, '%')), 's$', '') = ANY (string_to_array(regexp_replace(COALESCE(messages.message_type, ''), 's(_|$)', '\\1', 'g'), '_'))",
+  "lower(btrim(?::text, '%')) = messages.direction",
+];
 
 function notifyTwilioFailure(payload) {
   void alertTwilioFailure(payload).catch((alertErr) => {
@@ -2207,6 +2215,21 @@ async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relat
 
 // POST /api/admin/communications/call — initiate an outbound call via Twilio.
 // Named so the bell's Call button runs this same handler (placeCallFromAlert below).
+async function resolveCallBridgePhone({ relatedCommitmentId, technicianId, adminPhone }) {
+  if (relatedCommitmentId) {
+    const staff = await db('technicians').where({ id: technicianId, employment_status: 'active' }).first('id', 'phone');
+    const cell = require('../services/tech-line').usableCell(staff);
+    if (!cell) return { errorStatus: 409, error: 'Your staff profile needs a cell number before calls can bridge to you' };
+    return { bridgePhone: cell };
+  }
+  if (!technicianId) return { bridgePhone: adminPhone };
+  const staff = await db('technicians')
+    .where({ id: technicianId, employment_status: 'active' })
+    .first('id', 'phone')
+    .catch(() => null);
+  return { bridgePhone: (staff && require('../services/tech-line').usableCell(staff)) || adminPhone };
+}
+
 async function callHandler(req, res, next) {
   let attemptedFrom = req.body?.fromNumber || null;
   let attemptedTo = req.body?.to || null;
@@ -2264,15 +2287,9 @@ async function callHandler(req, res, next) {
     if (toLast10 && adminPhoneKeys.has(toLast10)) {
       return res.status(400).json({ error: 'to must be a customer phone, not the admin bridge phone' });
     }
-    let bridgePhone = adminPhone;
-    if (relatedCommitmentId) {
-      // A callback card rings the staff member who took it, whatever their
-      // role: the commitment is assigned and audited under that account, so
-      // the same person must be the one who can press 1.
-      const staff = await db('technicians').where({ id: req.technicianId, employment_status: 'active' }).first('id', 'phone');
-      bridgePhone = require('../services/tech-line').usableCell(staff);
-      if (!bridgePhone) return res.status(409).json({ error: 'Your staff profile needs a cell number before calls can bridge to you' });
-    }
+    const bridgeResolved = await resolveCallBridgePhone({ relatedCommitmentId, technicianId: req.technicianId, adminPhone });
+    if (bridgeResolved.errorStatus) return res.status(bridgeResolved.errorStatus).json({ error: bridgeResolved.error });
+    const bridgePhone = bridgeResolved.bridgePhone;
     if (normalizePhone(to) === normalizePhone(bridgePhone)) {
       return res.status(400).json({ error: 'to must be a customer phone, not your bridge phone' });
     }
@@ -2412,13 +2429,16 @@ async function callHandler(req, res, next) {
 }
 router.post('/call', requireAdmin, onSiteCallMiddleware, callHandler);
 
-// The phone Needs reply list must drop Done peers before search or paging.
+// The phone Needs reply list must drop Done peers and read threads older than 14 days before search or paging.
 async function inboxPendingRows(req, customerId) {
   const excludeHandled = req.techRole === 'admin' && !customerId && req.query.excludeHandled === 'true';
   const rows = await loadPendingSmsConversations({
     excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE, includeInboxState: excludeHandled,
   });
-  return { pending: excludeHandled ? openInboxRows(rows) : rows, excludeHandled };
+  return {
+    pending: excludeHandled ? openInboxRows(rows, { maxReadAgeDays: OFFICE_NEEDS_REPLY_READ_MAX_DAYS }) : rows,
+    excludeHandled,
+  };
 }
 
 function replyPaging(enabled, pendingIds, next) {
@@ -2570,11 +2590,7 @@ router.get('/log', async (req, res, next) => {
     if (searchTerm) {
       const targetQuery = needsResponse === 'true' ? query.clone().clearSelect().clearOrder() : query;
       const matchingMessages = applyListSearch(targetQuery, searchTerm, {
-        nameExprs: [
-          'customers.first_name',
-          'customers.last_name',
-          'customers.company_name',
-        ],
+        nameExprs: ['customers.first_name', 'customers.last_name', 'customers.company_name'],
         textExprs: [
           'customers.first_name',
           'customers.last_name',
@@ -2590,6 +2606,7 @@ router.get('/log', async (req, res, next) => {
           addressProjection.endpointSql,
           'customers.phone',
         ],
+        unitExistsSqls: SMS_KIND_SEARCH_SQLS,
       });
       if (needsResponse === 'true') {
         // Reuse every visibility/filter constraint when selecting peers. Return
@@ -2649,8 +2666,8 @@ router.get('/log', async (req, res, next) => {
       const responseStatus = m.response_status || m.status;
       const responseIsAnswer = require('../services/sms-response-policy').outboundIsAnswer({
         direction: m.direction, messageType: responseMessageType, status: responseStatus,
-        isClickFollowup: m.response_is_click_followup === true,
-        replyToMessageId: m.response_reply_to_message_id,
+        isClickFollowup: m.response_is_click_followup === true, allowStaffConfirmations: true,
+        replyToMessageId: m.response_reply_to_message_id, metadata: m.metadata, legacyMetadata: m.response_metadata, auditMetadata: m.response_audit_metadata,
       });
       return {
         id: m.id, conversationId: m.conversation_id, twilioSid: m.twilio_sid || null, direction: m.direction, from, to,
@@ -2934,141 +2951,6 @@ function officeLikeSendVerdict(reply, err = null) {
   if (autoSendExecutor.isAmbiguousProviderOutcome(outcome) || (err && !outcome)) return 'uncertain';
   return 'not_sent';
 }
-
-async function queryLocationMonthlyCounts(conn, numberList, som) {
-  try {
-    return await conn('messages')
-      .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
-      .whereIn('conversations.our_endpoint_id', numberList)
-      .where('messages.created_at', '>=', som)
-      .groupBy('conversations.our_endpoint_id')
-      .select(
-        'conversations.our_endpoint_id as endpoint',
-        conn.raw("COUNT(*) FILTER (WHERE messages.channel = 'sms' AND messages.direction = 'outbound') as sent"),
-        conn.raw("COUNT(*) FILTER (WHERE messages.channel = 'sms' AND messages.direction = 'inbound') as received"),
-        conn.raw("COUNT(*) FILTER (WHERE messages.direction = 'inbound') as inbound_this_month"),
-      );
-  } catch {
-    return [];
-  }
-}
-
-async function queryLocationLastInbound(conn, numberList) {
-  try {
-    return await conn('messages')
-      .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
-      .where('messages.direction', 'inbound')
-      .whereIn('conversations.our_endpoint_id', numberList)
-      .groupBy('conversations.our_endpoint_id')
-      .select(
-        'conversations.our_endpoint_id as endpoint',
-        conn.raw('MAX(messages.created_at) as last_inbound_at'),
-      );
-  } catch {
-    return [];
-  }
-}
-
-function formatLocationMessageStats(allNumbers, monthlyRows, lastInboundRows) {
-  const monthlyByEndpoint = new Map((monthlyRows || []).map((row) => [row.endpoint, row]));
-  const lastInboundByEndpoint = new Map((lastInboundRows || []).map((row) => [row.endpoint, row.last_inbound_at]));
-
-  return (allNumbers || []).map((n) => {
-    const counts = monthlyByEndpoint.get(n.number);
-    const lastInboundAt = lastInboundByEndpoint.get(n.number);
-    return {
-      ...n,
-      sent: parseInt(counts?.sent || 0, 10),
-      received: parseInt(counts?.received || 0, 10),
-      inboundThisMonth: parseInt(counts?.inbound_this_month || 0, 10),
-      lastInboundDate: lastInboundAt ? new Date(lastInboundAt).toISOString() : null,
-    };
-  });
-}
-
-async function loadLocationMessageStats(conn, allNumbers, som) {
-  const numberList = [...new Set((allNumbers || []).map((n) => n?.number).filter(Boolean))];
-  if (!numberList.length) return [];
-  const [monthlyRows, lastInboundRows] = await runBoundedPool(2, [
-    () => queryLocationMonthlyCounts(conn, numberList, som),
-    () => queryLocationLastInbound(conn, numberList),
-  ]);
-  return formatLocationMessageStats(allNumbers, monthlyRows, lastInboundRows);
-}
-
-// GET /api/admin/communications/stats — channel analytics
-router.get('/stats', requireAdmin, async (req, res, next) => {
-  try {
-    const { parseETDateTime } = require('../utils/datetime-et');
-    const { year, month } = etParts(new Date());
-    const som = parseETDateTime(`${year}-${String(month).padStart(2, '0')}-01T00:00:00`).toISOString();
-
-    // Read from unified messages joined to conversations + linked sms_log so we
-    // filter out internal-admin-phone traffic using the exact same resolved
-    // addresses as /log (including rows identified solely by sms_log).
-    const statsLegacyLinkSql = canonicalSmsLegacyLinkSql({
-      messageAlias: 'messages', conversationAlias: 'conversations',
-    });
-    const statsAddressProjection = canonicalSmsAddressProjectionSql({
-      messageAlias: 'messages', conversationAlias: 'conversations',
-      customerAlias: 'customers', legacyAlias: 'sms_response',
-    });
-    const baseSms = () => db('messages')
-      .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
-      .leftJoin('customers', 'conversations.customer_id', 'customers.id')
-      .joinRaw(`LEFT JOIN LATERAL (
-        ${statsLegacyLinkSql}
-      ) sms_response ON true`)
-      .where('messages.channel', 'sms')
-      .where('messages.created_at', '>=', som);
-
-    const excludeAdmin = (q) => {
-      for (const phone of ADMIN_PHONES) {
-        q = q.where(b => b.whereNot('conversations.our_endpoint_id', phone).orWhereNull('conversations.our_endpoint_id'))
-          .where(b => b.whereNot('conversations.contact_phone', phone).orWhereNull('conversations.contact_phone'))
-          .where(b => b.whereNot('customers.phone', phone).orWhereNull('customers.phone'))
-          .whereRaw(`COALESCE(${statsAddressProjection.endpointSql}, '') <> ?`, [phone])
-          .whereRaw(`COALESCE(${statsAddressProjection.contactPhoneSql}, '') <> ?`, [phone]);
-      }
-      return q;
-    };
-
-    const allNumbers = TWILIO_NUMBERS.allNumbers;
-    const numberList = [...new Set(allNumbers.map((n) => n?.number).filter(Boolean))];
-    const [[sentTotal], [receivedTotal], stats, monthlyRows, lastInboundRows] = await runBoundedPool(4, [
-      () => excludeAdmin(baseSms().where('messages.direction', 'outbound')).count('* as count'),
-      () => excludeAdmin(baseSms().where('messages.direction', 'inbound')).count('* as count'),
-      () => db('messages')
-        .where('messages.channel', 'sms')
-        .where('messages.direction', 'outbound')
-        .where('messages.created_at', '>=', som)
-        .select('message_type')
-        .count('* as sent')
-        .groupBy('message_type')
-        .orderBy('sent', 'desc'),
-      // Per-Waves-number counts (channel-agnostic across sms+voice): 2 grouped queries instead of 4*N.
-      () => (numberList.length ? queryLocationMonthlyCounts(db, numberList, som) : Promise.resolve([])),
-      () => (numberList.length ? queryLocationLastInbound(db, numberList) : Promise.resolve([])),
-    ]);
-    const locationStats = numberList.length
-      ? formatLocationMessageStats(allNumbers, monthlyRows, lastInboundRows)
-      : [];
-
-    res.json({
-      totalSent: parseInt(sentTotal.count),
-      totalReceived: parseInt(receivedTotal.count),
-      channelStats: stats.map(s => ({ type: s.message_type, sent: parseInt(s.sent) })),
-      locationStats,
-      phoneNumbers: {
-        locations: TWILIO_NUMBERS.locations,
-        tracking: TWILIO_NUMBERS.tracking,
-        otherVerticals: TWILIO_NUMBERS.otherVerticals,
-        reserve: TWILIO_NUMBERS.reserve,
-        tollFree: TWILIO_NUMBERS.tollFree,
-      },
-    });
-  } catch (err) { next(err); }
-});
 
 // Rich cross-channel AI Draft middleware (active only when GATE_SMS_RICH_AI_DRAFT=true).
 router.use('/ai-draft', (req, res, next) => (req.method === 'POST'
@@ -5315,6 +5197,5 @@ router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
 router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };
-router._loadLocationMessageStats = loadLocationMessageStats;
 module.exports.soonestUpcomingVisit = soonestUpcomingVisit;
 module.exports.customerIdsForAccount = customerIdsForAccount;

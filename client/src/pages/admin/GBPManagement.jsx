@@ -360,8 +360,7 @@ export default function GBPManagement() {
             onClick={() => {
               setSelectedLocId(l.id);
               setSubTab("overview");
-            }}
-            variant={loc?.id === l.id ? "primary" : "secondary"}
+            }} aria-pressed={loc?.id === l.id}
             className="min-w-[170px] text-left flex-col items-start"
           >
             {" "}
@@ -380,7 +379,7 @@ export default function GBPManagement() {
               className={
                 "text-ui-body mt-[4px] " +
                 (loc?.id === l.id
-                  ? "text-white"
+                  ? "text-current"
                   : l.authError
                     ? "text-alert-fg"
                     : "text-ink-secondary")
@@ -408,7 +407,7 @@ export default function GBPManagement() {
               ? `The Google profile read failed (${locationsError}). Showing Places data only: profile fields and pending counts are not loaded.`
               : `Could not load locations: ${locationsError}`}
           </span>
-          <Button onClick={loadLocations} variant="secondary">
+          <Button onClick={loadLocations}>
             Retry
           </Button>
         </Card>
@@ -424,8 +423,7 @@ export default function GBPManagement() {
           return (
             <Button
               key={g.key}
-              onClick={() => setSubTab(g.tabs[0])}
-              variant={isActive ? "primary" : "secondary"}
+              onClick={() => setSubTab(g.tabs[0])} aria-pressed={isActive}
             >
               {g.label}
               {badge > 0 && <span>{badge}</span>}
@@ -441,8 +439,7 @@ export default function GBPManagement() {
             return (
               <Button
                 key={k}
-                onClick={() => setSubTab(k)}
-                variant={isActive ? "primary" : "secondary"}
+                onClick={() => setSubTab(k)} aria-pressed={isActive}
               >
                 {t.label}
                 {t.badge > 0 && <span>{t.badge}</span>}
@@ -1042,7 +1039,7 @@ function HoursTab({ loc, gbp, unread, onSave, showToast }) {
                   />{" "}
                 </>
               )}
-              <Button onClick={() => removeSpecial(i)} variant="danger">
+              <Button onClick={() => removeSpecial(i)} variant="ghost">
                 ×
               </Button>{" "}
             </div>
@@ -1144,7 +1141,7 @@ function ServicesTab({ loc, gbp, unread, onSave, showToast }) {
                 className="flex justify-between items-center bg-white rounded-md text-ui-body text-zinc-900"
               >
                 {s}
-                <Button onClick={() => removeService(i)} variant="danger">
+                <Button onClick={() => removeService(i)} variant="ghost">
                   ×
                 </Button>{" "}
               </div>
@@ -1176,7 +1173,6 @@ function ServicesTab({ loc, gbp, unread, onSave, showToast }) {
           <Button
             onClick={loadSuggestions}
             disabled={loadingSugg}
-            variant="secondary"
           >
             {loadingSugg ? "Loading..." : "Refresh"}
           </Button>{" "}
@@ -1188,7 +1184,7 @@ function ServicesTab({ loc, gbp, unread, onSave, showToast }) {
           {suggestions
             .filter((s) => !services.includes(s))
             .map((s, i) => (
-              <Button key={i} onClick={() => addService(s)} variant="secondary">
+              <Button key={i} onClick={() => addService(s)}>
                 {s}
               </Button>
             ))}
@@ -1341,7 +1337,7 @@ function UpdateQueueTab({
           <Button
             onClick={runBulkReject}
             disabled={bulkRejecting}
-            variant="danger"
+            variant="ghost"
           >
             {bulkRejecting
               ? "Rejecting..."
@@ -1355,7 +1351,7 @@ function UpdateQueueTab({
           className="mb-3 flex flex-wrap items-center justify-between gap-[8px] p-[12px] text-ui-body text-alert-fg"
         >
           <span>Could not load pending updates: {error}</span>
-          <Button onClick={onRetry} variant="secondary">
+          <Button onClick={onRetry}>
             Retry
           </Button>
         </Card>
@@ -1437,7 +1433,7 @@ function UpdateQueueTab({
                 <Button
                   onClick={() => runItemAction(u.id, "reject", onReject)}
                   disabled={Boolean(busyById[u.id]) || bulkRejecting}
-                  variant="danger"
+                  variant="ghost"
                 >
                   {busyById[u.id] === "reject" ? "Rejecting..." : "Reject"}
                 </Button>{" "}
@@ -1492,12 +1488,7 @@ function ChangeHistoryTab({
               key={f}
               onClick={() => {
                 setFilter(f === "all" ? "" : f);
-              }}
-              variant={
-                (filter || "") === (f === "all" ? "" : f)
-                  ? "primary"
-                  : "secondary"
-              }
+              }} aria-pressed={(filter || "") === (f === "all" ? "" : f)}
             >
               {f}
             </Button>
@@ -1510,7 +1501,7 @@ function ChangeHistoryTab({
           className="mb-3 flex flex-wrap items-center justify-between gap-[8px] p-[12px] text-ui-body text-alert-fg"
         >
           <span>Could not load the change history: {error}</span>
-          <Button onClick={() => loadUpdates(filter)} variant="secondary">
+          <Button onClick={() => loadUpdates(filter)}>
             Retry
           </Button>
         </Card>
@@ -1690,7 +1681,7 @@ function BulkEditTab({ locations, unread, onSave, showToast }) {
           <span>Select Locations</span>{" "}
           <div className="flex gap-[8px] flex-wrap mt-[4px]">
             {" "}
-            <Button onClick={selectAll} variant="secondary">
+            <Button onClick={selectAll} aria-pressed={selectedLocs.size === locations.length}>
               {selectedLocs.size === locations.length
                 ? "Deselect All"
                 : "Select All"}
@@ -1788,7 +1779,7 @@ function BulkEditTab({ locations, unread, onSave, showToast }) {
           <Button
             onClick={() => setConfirmOpen(false)}
             disabled={saving}
-            variant="secondary"
+            variant="ghost"
           >
             Cancel
           </Button>
@@ -1899,7 +1890,7 @@ function NotificationsTab({ showToast }) {
             className="mb-[16px] flex flex-wrap items-center justify-between gap-[8px] text-ui-body text-alert-fg"
           >
             <span>Could not load the saved preferences: {readError}</span>
-            <Button onClick={loadPrefs} variant="secondary">
+            <Button onClick={loadPrefs}>
               Retry
             </Button>
           </div>
@@ -1945,8 +1936,7 @@ function NotificationsTab({ showToast }) {
               return (
                 <Button
                   key={f}
-                  onClick={() => toggleField(f)}
-                  variant={active ? "primary" : "secondary"}
+                  onClick={() => toggleField(f)} aria-pressed={active}
                 >
                   {f.replace(/_/g, " ")}
                 </Button>

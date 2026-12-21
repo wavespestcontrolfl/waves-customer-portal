@@ -232,7 +232,10 @@ describe('freeze contract in the render path', () => {
     expect(LAWN_RENDER_STRATEGY).not.toMatch(/^p11-/);
     // p12: a visit closed on a later day than it was worked renders no watering
     // steps (owner 2026-10-27).
-    expect(LAWN_RENDER_STRATEGY).toMatch(/^p12-/);
+    expect(LAWN_RENDER_STRATEGY).not.toMatch(/^p12-/);
+    // p13: withCleanPhotoSummary strips unavailable/internal/missing-shot text
+    // from photoSummary so cached lawn PDFs re-render cleanly.
+    expect(LAWN_RENDER_STRATEGY).toMatch(/^p13-/);
   });
 
   test('a pre-freeze cached key cannot collide with a post-freeze one', async () => {
@@ -252,7 +255,7 @@ describe('freeze contract in the render path', () => {
     );
     // Every pre-freeze lawn key carried -lap1…, pre-irrigation-stamp keys
     // -lap2… / -lap3… — none can match the structured-evidence render.
-    expect(signature.startsWith('-lap12-lawn-late-close-20261027')).toBe(true);
+    expect(signature.startsWith('-lap13-lawn-photo-summary-guard-20261220')).toBe(true);
     expect(signature.startsWith('-lap2')).toBe(false);
     expect(signature).not.toMatch(/^-lap1(?!\d)/);
   });

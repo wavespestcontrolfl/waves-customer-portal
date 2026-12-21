@@ -66,16 +66,6 @@ const ALLOWLIST = [
     reason: 'membership (tier) audience for upsell candidacy, not a monthly-lane selection',
   },
   {
-    file: 'routes/admin-billing-recovery.js',
-    match: 'parseFloat(r.monthly_rate || 0) > 0',
-    context: 'const isReview',
-    count: 1,
-    // OR-widened review triage, fail-safe direction: ANY rate-bearing visit
-    // (monthly or not) routes to a human before billing instead of one-click
-    // rebilling. It selects rows to hold back, not the monthly lane.
-    reason: 'OR-widened needs-review triage (fail-safe hold-back), not a lane selection',
-  },
-  {
     file: 'routes/admin-automations.js',
     match: 'coalesce(monthly_rate, 0) > 0',
     context: 'ELSE',

@@ -85,6 +85,8 @@ async function main() {
       else if (api === '/admin/ads/advisor') body = { report: null };
       else if (api === '/admin/ads/advisor/history') body = { reports: [] };
       else if (api === '/admin/ads/capacity-heatmap') body = { heatmap: {} };
+      else if (api === '/admin/ads/route-fill') body = { status: 'never_ran', gates: {}, health: {}, window: null, portfolio: { status: 'unavailable' }, capacityPool: null, campaigns: [], watchOnlySummary: { windowDays: 14, totalChecks: 0, wouldChangeCount: 0 }, recentBudgetChanges: [] };
+      else if (api === '/admin/ads/gap-rule') body = { mode: 'off', campaigns: [] };
       else if (api === '/admin/ads/health') body = {};
       else if (api === '/admin/seo/dashboard') body = { current: {}, change: {}, topQueries: [], topPages: [], daily: [] };
       else if (api === '/admin/seo/sync-health') body = {};
@@ -94,7 +96,6 @@ async function main() {
       else if (api === '/admin/customers') body = { customers: [], total: 0, totalPages: 1 };
       else if (api === '/admin/customers/intelligence') body = { totalCustomers: 0, distribution: {}, atRiskCustomers: [], pendingOutreach: [], upsells: [] };
       else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
-      else if (api === '/admin/communications/stats') body = {};
       else if (api === '/admin/call-recordings/commitments/open') body = { commitments: [], enabled: true, has_more: false };
       else if (api === '/admin/notification-events') body = { events: [], catalog: [] };
       else { status = 404; body = { error: 'Unmatched synthetic fixture' }; report.unmatched.push({ stage, method: request.method(), path: api, search: url.search }); }
@@ -171,7 +172,7 @@ async function main() {
     await scenario('all six live PPC tabs and live SEO chunk mount', async () => {
       await page.goto(`${server.baseUrl}/admin/ppc`);
       await page.getByRole('button', { name: 'Dashboard', exact: true }).waitFor();
-      for (const label of ['Overview', 'Bridge', 'Services', 'Advisor', 'Capacity', 'Dashboard']) {
+      for (const label of ['Overview', 'Bridge', 'Services', 'Advisor', 'Route Fill', 'Dashboard']) {
         await page.getByRole('button', { name: label, exact: true }).first().click();
       }
       await page.goto(`${server.baseUrl}/admin/seo`);

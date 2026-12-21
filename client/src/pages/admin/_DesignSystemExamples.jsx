@@ -122,7 +122,7 @@ export function TableControlsExample() {
   const changeSearch = (value) => views.setState((current) => ({ ...current, search: value, page: 1 }));
   return <div className="space-y-3">
     <TableToolbar label="Example directory" search={search} onSearchChange={changeSearch}
-      searchPlaceholder="Search fictional records" onReset={() => changeSearch('')} canReset={Boolean(search)}>
+      onReset={() => changeSearch('')} canReset={Boolean(search)}>
       <Field label="Sort" className="w-44"><Select value={sort} onChange={(event) => views.setState((current) => ({ ...current, sort: event.target.value, page: 1 }))}>
         <option value="asc">Name A–Z</option><option value="desc">Name Z–A</option>
       </Select></Field>
@@ -188,7 +188,7 @@ export function NestedOverlaysExample() {
   const [draft, setDraft] = useState('A fictional message draft.');
   const titleId = useId();
   return <div onClick={() => setAncestorClicks((count) => count + 1)}>
-    <Button variant="secondary" aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); event.currentTarget.focus({ preventScroll: true }); setSheet(true); }}>Open example message drawer</Button>
+    <Button aria-haspopup="dialog" onClick={(event) => { event.stopPropagation(); event.currentTarget.focus({ preventScroll: true }); setSheet(true); }}>Open example message drawer</Button>
     <p className="text-ui-caption text-ink-secondary">Ancestor clicks: {ancestorClicks}</p>
     <Sheet open={sheet} onClose={() => setSheet(false)} ariaLabel="Example message drawer">
       <SheetHeader><h2 className="text-18 font-medium">Message draft</h2><Button variant="ghost" onClick={() => setSheet(false)}>Close drawer</Button></SheetHeader>

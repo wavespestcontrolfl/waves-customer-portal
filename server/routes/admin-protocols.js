@@ -58,12 +58,21 @@ const {
   protocolReferenceSyncIssues,
   lockDraftProtocol,
 } = require('../services/lawn-protocol-operating-layer');
-const { lawnProtocols, isBahiaGrass, bahiaHasNoProgram } = require('../services/lawn-program');
+const { lawnProtocols, lawnV13AnyGrassTrack, isBahiaGrass, bahiaHasNoProgram } = require('../services/lawn-program');
 const { stripPriceTokensFromText, deepStripPriceTokens, stripOwnerOnlyProtocolCostFields } = require('../services/protocol-reader');
 const bermudaRemoval = require('../services/lawn-bermuda-removal');
 const roundsCatchUp = require('../services/lawn-rounds-catchup');
 const { tankReferenceAcrossTanks, tanksDiffer, sprayerTestWarning } = require('../services/lawn-tank-reference');
 const { spreaderForLine } = require('../services/spreader-settings');
+const { buildTruckCardsPayload } = require('../services/truck-cards-data');
+const {
+  listFieldProducts,
+  loadFieldProduct,
+  listFieldServices,
+  loadFieldServiceDetail,
+  pdfFilenameForService,
+  renderServiceSopPdf,
+} = require('../services/protocol-service-library');
 
 // Only a spreader card (not a hand-shaker bait, a sprayed product or a SKIP line) gets a spreader number.
 const spreaderForTankLine = (product, line, amounts) => (amounts?.application === 'spreader' && amounts.applicator === 'spreader'
@@ -2282,14 +2291,128 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/protocols/truck-cards — Live printable truck cards from catalog + spreader + protocols (zero pricing)
+router.get('/truck-cards', async (req, res, next) => {
+  try {
+    const payload = await buildTruckCardsPayload();
+    res.json(payload);
+  } catch (err) { next(err); }
+});
+
+function catalogLinksForRow(row) {
+  const labelUrl = row?.label_url || null;
+  const sdsUrl = row?.sds_url || null;
+  return labelUrl || sdsUrl ? { labelUrl, sdsUrl } : null;
+}
+
+function indexCatalogLinks(rows) {
+  const byName = new Map();
+  const byEpa = new Map();
+  for (const row of rows) {
+    const links = catalogLinksForRow(row);
+    if (!links) continue;
+    const nameKey = String(row.name || '').trim().toLowerCase();
+    const epaKey = String(row.epa_reg_number || '').trim();
+    if (nameKey && !byName.has(nameKey)) byName.set(nameKey, links);
+    if (epaKey && !byEpa.has(epaKey)) byEpa.set(epaKey, links);
+  }
+  return { byName, byEpa };
+}
+
+function mergeMixLinks(mix, { byName, byEpa }) {
+  const match = byName.get(String(mix?.product || '').trim().toLowerCase()) || byEpa.get(String(mix?.epa || '').trim());
+  if (!match) return mix;
+  return { ...mix, labelUrl: mix.labelUrl || match.labelUrl || undefined, sdsUrl: mix.sdsUrl || match.sdsUrl || undefined };
+}
+
+async function attachMixRateLabelLinks(programData) {
+  if (!Array.isArray(programData?.visits) || !programData.visits.some((v) => v?.mixRates?.length)) return programData;
+  let rows;
+  try {
+    rows = await db('products_catalog').where({ active: true }).select('name', 'epa_reg_number', 'label_url', 'sds_url');
+  } catch { return programData; }
+  if (!Array.isArray(rows) || !rows.length) return programData;
+  const index = indexCatalogLinks(rows);
+  return {
+    ...programData,
+    visits: programData.visits.map((v) => (v?.mixRates?.length ? { ...v, mixRates: v.mixRates.map((m) => mergeMixLinks(m, index)) } : v)),
+  };
+}
+
+function validLibrarySelection({ serviceId, month, visit, grass }) {
+  return [serviceId, month, visit, grass].every(value => value == null || typeof value === 'string')
+    && (visit == null || /^[1-9]\d?$/.test(visit));
+}
+
+async function handleProductReference(req, res) {
+  const { productId } = req.query;
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (typeof productId !== 'string' || !UUID_RE.test(productId)
+    || Object.keys(req.query).some(key => !['productId', 'reload'].includes(key))) {
+    res.status(400).json({ error: 'Invalid product selection.' });
+    return true;
+  }
+  const product = await loadFieldProduct(db, productId);
+  if (!product) res.status(404).json({ error: 'Product unavailable.' });
+  else res.json(protocolCatalogForViewer(req, { available: true, products: [product] }));
+  return true;
+}
+
+async function handleServiceLibraryQuery(req, res, protocols) {
+  if (req.query.productId != null) return handleProductReference(req, res);
+  const { services, serviceId, pdf, month, visit, grass } = req.query;
+  if (services !== '1' && pdf !== '1' && serviceId == null) return false;
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!validLibrarySelection(req.query)) {
+    res.status(400).json({ error: 'Invalid SOP selection.' });
+    return true;
+  }
+  if (pdf === '1' || serviceId != null) {
+    if (!UUID_RE.test(serviceId)) {
+      res.status(400).json({ error: 'Valid serviceId is required.' });
+      return true;
+    }
+    const detail = await loadFieldServiceDetail(db, protocols, serviceId, { month, visit, grass });
+    if (detail.notFound) {
+      res.status(404).json({ error: 'Service not found.' });
+      return true;
+    }
+    if (pdf === '1') {
+      if (!detail.available) {
+        res.status(404).json({ error: detail.unavailableReason || 'No published SOP available for this service.' });
+        return true;
+      }
+      const buffer = await renderServiceSopPdf(detail);
+      const filename = pdfFilenameForService(detail);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('X-SOP-Service-Id', detail.service.id);
+      res.send(buffer);
+      return true;
+    }
+    res.json(protocolCatalogForViewer(req, detail));
+    return true;
+  }
+  const list = await listFieldServices(db, protocols, { month, grass });
+  const grassTracks = lawnV13AnyGrassTrack() ? [] : Object.entries(lawnProtocols()).map(([key, track]) => ({ key, name: track.name }));
+  const result = { services: list, grassTracks };
+  if (req.query.includeProducts === '1') {
+    result.products = await listFieldProducts(db);
+    result.references = require('../services/protocol-product-documents').referenceList(result.products);
+  }
+  res.json(protocolCatalogForViewer(req, result));
+  return true;
+}
+
 // GET /api/admin/protocols/programs — WaveGuard lawn + service-line protocols
 router.get('/programs', async (req, res, next) => {
   try {
     const protocols = require('../config/protocols.json');
+    if (await handleServiceLibraryQuery(req, res, protocols)) return;
     const { track, program } = req.query;
 
     if (program && PROGRAM_KEYS.includes(program) && protocols[program]) {
-      const data = protocols[program];
+      const data = await attachMixRateLabelLinks(protocols[program]);
       return res.json(protocolCatalogForViewer(req, { program: program === 'tree_shrub' ? {
         ...data, fieldGuideEnabled: true,
         visits: data.visits.map(visit => ({ ...visit, fieldGuide: treeShrubFieldGuide(visit) })),

@@ -20,9 +20,6 @@ const { etCalendarDayOf, etDateString } = require('../utils/datetime-et');
 
 // admin_inline_stock_edit = an absolute on-hand number typed on the Inventory page (the route calls it a count).
 const COUNT_SOURCES = new Set(['owner_count', 'owner_count_via_claude', 'admin_product_create', 'admin_inline_stock_edit']);
-// The Intelligence Bar's set_total is "what is physically on the shelf" (procurement-tools.js adjust_stock), so a
-// correction from it that carries setTotal is a count even with no reason typed.
-const SET_TOTAL_COUNT_SOURCES = new Set(['intelligence_bar_adjust_stock']);
 const COUNT_SOURCE_PREFIX = 'video_inventory_intake';
 // Corrections that move stock for another reason. Checked first, so a stray
 // setTotal or a reason that mentions "count" never makes them a count.
@@ -55,8 +52,12 @@ function validDate(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function sourceIsCount(source) {
+function sourceIsCount(source, setTotal) {
   if (!source) return false;
+  // A manual shelf count stores a number (including zero). Signed changes store null.
+  if (source === 'admin_manual_adjustment') return Number.isFinite(setTotal) && setTotal >= 0;
+  // Older Intelligence Bar totals can also be numeric text.
+  if (source === 'intelligence_bar_adjust_stock') return setTotal != null && Number.isFinite(Number(setTotal));
   return COUNT_SOURCES.has(source) || source.startsWith(COUNT_SOURCE_PREFIX);
 }
 
@@ -66,8 +67,7 @@ function isCountCorrection(movement) {
   const source = typeof meta.source === 'string' ? meta.source : '';
   if (NOT_COUNT_SOURCES.has(source)) return false;
   if (validDate(meta.countedAt)) return true;
-  if (sourceIsCount(source)) return true;
-  if (SET_TOTAL_COUNT_SOURCES.has(source) && meta.setTotal != null && Number.isFinite(Number(meta.setTotal))) return true;
+  if (sourceIsCount(source, meta.setTotal)) return true;
   return typeof meta.reason === 'string' && COUNT_REASON_RE.test(meta.reason);
 }
 

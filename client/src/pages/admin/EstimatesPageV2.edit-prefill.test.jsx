@@ -6,8 +6,8 @@
 // effects pass, so the builder opened blank instead of loading the estimate.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimatesPageV2 from "./EstimatesPageV2";
 
@@ -91,19 +91,22 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
     );
 
     // The prefill must reach EstimateToolViewV2 so it fetches the edit source…
-    await waitFor(() => {
-      expect(
-        vi
-          .mocked(fetch)
-          .mock.calls.some(([url]) =>
-            String(url).includes("/api/admin/estimates/est-1/edit-source"),
-          ),
-      ).toBe(true);
-    });
+    await waitFor(
+      () => {
+        expect(
+          vi
+            .mocked(fetch)
+            .mock.calls.some(([url]) =>
+              String(url).includes("/api/admin/estimates/est-1/edit-source"),
+            ),
+        ).toBe(true);
+      },
+      { timeout: 10000 },
+    );
 
     // …and the builder actually enters edit mode for that estimate.
     expect(
-      await screen.findByText(/Editing existing estimate/i),
+      await screen.findByText(/Editing existing estimate/i, {}, { timeout: 10000 }),
     ).toBeInTheDocument();
     // The name shows twice by design: the edit banner, and the "Estimate
     // goes to" line that stands in for the closed contact boxes.
@@ -119,7 +122,7 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
         </Routes>
       </MemoryRouter>,
     );
-    const banner = await screen.findByTestId("move-estimate-banner");
+    const banner = await screen.findByTestId("move-estimate-banner", {}, { timeout: 10000 });
     await waitFor(() => expect(banner).toHaveTextContent("123 Palm Ave, Venice, FL 34285"));
     expect(banner).toHaveTextContent("The $99 setup fee is waived for this move.");
     expect(banner).toHaveTextContent("Today's plan: Pest Control (quarterly)");
@@ -132,5 +135,38 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
     ).toBe(true);
     // A move is not an edit: the builder stays in create mode.
     expect(screen.queryByText(/Editing existing estimate/i)).toBeNull();
+  });
+
+  it("a link to a blank new quote (Create Quote on a call) closes the quote that was open", async () => {
+    render(
+      <MemoryRouter initialEntries={["/admin/pipeline?editEstimateId=est-1&tab=estimates"]}>
+        <Link to="/admin/pipeline?tab=new">Create Quote</Link>
+        <Routes>
+          <Route path="/admin/pipeline" element={<EstimatesPageV2 />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText(/Editing existing estimate/i, {}, { timeout: 10000 });
+    fireEvent.click(screen.getByRole("link", { name: "Create Quote" }));
+    expect(await screen.findByRole("heading", { name: "Create estimate" })).toBeInTheDocument();
+    expect(screen.queryByText(/Editing existing estimate/i)).toBeNull();
+    expect(screen.queryByDisplayValue("Jane Veteran")).toBeNull();
+  });
+
+  it("returns to Quotes (estimates tab) when ← Back to Pipeline is clicked from editEstimateId, and fetches viewed/expired copied-link quotes", async () => {
+    render(
+      <MemoryRouter initialEntries={["/admin/pipeline?editEstimateId=est-1&tab=estimates"]}>
+        <Routes>
+          <Route path="/admin/pipeline" element={<EstimatesPageV2 />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText(/Editing existing estimate/i, {}, { timeout: 10000 });
+    fireEvent.click(screen.getByRole("button", { name: /Back to Pipeline/i }));
+    await waitFor(() => {
+      const urls = vi.mocked(fetch).mock.calls.map(([u]) => String(u));
+      expect(urls.some((u) => u.includes("/admin/estimates?status=viewed"))).toBe(true);
+      expect(urls.some((u) => u.includes("/admin/estimates?status=expired"))).toBe(true);
+    });
   });
 });

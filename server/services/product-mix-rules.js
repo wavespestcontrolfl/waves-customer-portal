@@ -1,6 +1,6 @@
 // Mix safety rules (owner 2026-11-27): may two products, or a product and a product group, go in the same tank?
 // Table product_mix_rules (migration 20261127143000_product_mix_rules). A verdict is a WARNING only and never blocks a
-// visit or a product (owner rule 2026-11-26). The admin screen is Services -> Treatments -> Mix safety; reads are open to
+// visit or a product (owner rule 2026-11-26). The admin screen is Services -> Mix safety; reads are open to
 // technicians so a tank sheet can show them, writes are admin-only (routes/admin-product-mix-rules.js).
 const db = require('../models/db');
 const { recordAuditEvent } = require('./audit-log');
@@ -123,14 +123,15 @@ function catalogNotes(product) {
 }
 
 // Dry granules for a spreader (formulation granular / G / GR, granular bait, or a granular broadcast). Water-soluble
-// and water-dispersible granules (WSG, WDG, WG, SG, DF, "soluble granule") go in a spray tank and are not in the group.
+// and water-dispersible granules (WSG, WDG, WG, SG, DF, "soluble granule") go in a spray tank unless explicitly marked
+// application_method = 'granular_broadcast' (e.g. LESCO 0-0-62 MOP, The Andersons Humic DG dry spread).
 const SPRAY_GRANULE = /\b(wsg|wdg|wg|sg|df|soluble|dispersible|dry flowable)\b/;
 function isSpreaderGranule(p) {
+  if (lower(p.application_method) === 'granular_broadcast') return true;
   const formulation = lower(p.formulation).trim();
   if (SPRAY_GRANULE.test(formulation)) return false;
   // The catalog's descriptive formulations: "Granular", "Granule", "Spreadable granule", "G", "GR", "granular bait".
   if (/\bgranul/.test(formulation) || /^(g|gr)( bait)?$/.test(formulation)) return true;
-  if (lower(p.application_method) === 'granular_broadcast') return true;
   return !formulation && /\bgranul/.test(lower(p.name)) && !SPRAY_GRANULE.test(lower(p.name));
 }
 

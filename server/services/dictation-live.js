@@ -179,7 +179,8 @@ function endSession(session, reason) {
   try {
     session.ws.close();
   } catch { /* already closed */ }
-  logger.info(`[dictation-live] end reason=${reason} role=${session.role} user=${session.userId} frames=${session.frames} bytes=${session.bytes} events=${session.events} ms=${Date.now() - session.startedAt}`);
+  const commitWaitMs = session.stopStartedAt ? Date.now() - session.stopStartedAt : 0;
+  logger.info(`[dictation-live] end reason=${reason} role=${session.role} user=${session.userId} frames=${session.frames} bytes=${session.bytes} events=${session.events} openMs=${session.openMs || 0} commitWaitMs=${commitWaitMs} ms=${Date.now() - session.startedAt}`);
   if (reason !== 'disconnect') {
     try {
       session.socket.emit('dictation:live:ended', { reason });
@@ -224,6 +225,7 @@ function onStop(socket, ack) {
     return;
   }
   session.stopping = true;
+  session.stopStartedAt = Date.now();
   clearTimeout(session.idleTimer);
   if (session.bytes < MIN_COMMIT_BYTES) {
     endSession(session, 'stopped');
@@ -289,7 +291,8 @@ function handleUpstreamOpen(session, hints, reply) {
     armIdleTimer(session);
     session.maxTimer = setTimeout(() => endSession(session, 'max_time'), MAX_SESSION_MS);
     session.maxTimer.unref?.();
-    logger.info(`[dictation-live] start role=${session.role} user=${session.userId} context=${session.context} promptChars=${String(hints.prompt || '').length} keywords=${keywordCount}`);
+    session.openMs = Date.now() - session.startedAt;
+    logger.info(`[dictation-live] start role=${session.role} user=${session.userId} context=${session.context} promptChars=${String(hints.prompt || '').length} keywords=${keywordCount} hintsMs=${session.hintsMs || 0} openMs=${session.openMs}`);
     reply({ ok: true });
   } catch (err) {
     logger.warn(`[dictation-live] open failed name=${String(err?.name || 'Error').slice(0, 40)}`);
@@ -309,14 +312,17 @@ async function onStart(socket, payload, ack, WebSocketImpl) {
       serviceId: payload?.serviceId,
       phone: payload?.phone,
     });
+    const hintsStart = Date.now();
     const hints = await buildDictationHints({
       ...ids,
       scope: socket.userType === 'technician' ? { technicianId: socket.userId } : {},
     });
+    const hintsMs = Date.now() - hintsStart;
     // A refusal, a second start, or a disconnect may have landed while the word list was building.
     if (socket.disconnected) return reply({ ok: false, reason: 'disconnected' });
     if (sessions.has(socket)) return reply({ ok: false, reason: 'busy' });
     const session = openSession(WebSocketImpl, socket, ids);
+    session.hintsMs = hintsMs;
     const { ws } = session;
     session.openTimer = setTimeout(() => {
       if (!session.ready) {

@@ -182,14 +182,29 @@ async function taxSection(group, leaf) {
     );
 }
 describe("Finance workflow preservation", () => {
-  it("returns focus to the header payout opener when clicking does not focus it", async () => {
+  it("flags failed, canceled and reversed payouts but not paid or pending ones", async () => {
+    const statuses = ["failed", "canceled", "reversed", "paid", "pending", "in_transit"];
+    overrides.set("GET /api/admin/banking/payouts", () =>
+      response({ payouts: statuses.map((status) => ({ id: status, amount: 25, status })) }),
+    );
+    open(BankingPage);
+    const table = within(await screen.findByRole("table", { name: "Stripe payouts" }));
+    for (const status of ["failed", "canceled", "reversed"]) {
+      expect(await table.findByText(status)).toHaveClass("text-alert-fg");
+    }
+    for (const status of ["paid", "pending", "in transit"]) {
+      expect(table.getByText(status)).not.toHaveClass("text-alert-fg");
+    }
+  });
+  it("keeps a single Standard Payout opener and returns focus to it when clicking does not focus it", async () => {
     open(BankingPage);
     const openers = await screen.findAllByRole("button", {
       name: "Standard Payout",
       exact: true,
     });
+    expect(openers).toHaveLength(1);
     await waitFor(() => expect(openers[0]).toBeEnabled());
-    openers[1].focus();
+    screen.getByRole("link", { name: /Stripe payouts/ }).focus();
     fireEvent.click(openers[0]);
     const dialog = within(
       await screen.findByRole("dialog", {
@@ -343,14 +358,18 @@ describe("Finance workflow preservation", () => {
     const control = await screen.findByRole("button", {
       name: /Example pest control/,
     });
-    confirm.mockReturnValueOnce(false);
     fireEvent.click(control);
-    expect(requests.filter((r) => r.key.startsWith("PUT"))).toHaveLength(0);
+    const question = await screen.findByRole("dialog");
+    expect(question).toHaveTextContent(/Example pest control.*EXEMPT/);
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(control).toBeEnabled());
+    expect(requests.filter((r) => r.key.startsWith("PUT"))).toHaveLength(0);
     const key = "PUT /api/admin/tax/service-taxability/service-example";
     overrides.set(key, () => response({ error: "Update unavailable" }, 503));
     fireEvent.click(control);
+    fireEvent.click(await screen.findByRole("button", { name: "Change tax status" }));
     await screen.findByRole("alert");
+    await waitFor(() => expect(control).toBeEnabled());
     expect(control).toHaveTextContent("Taxable");
     expect(requests.find((r) => r.key === key).body).toEqual({
       isTaxable: false,
@@ -729,6 +748,49 @@ describe("Finance workflow preservation", () => {
   });
 });
 
+describe("Taxes overview", () => {
+  it("shows deadlines once and links to Filings and Exports", async () => {
+    overrides.set("GET /api/admin/tax/dashboard", () =>
+      response({
+        ytdTaxCollected: 1680,
+        expenses: { total: 24860, count: 142 },
+        equipment: { bookValue: 9500, count: 8 },
+        nextDeadlines: [
+          { id: "dl-1", title: "Quarterly return", dueDate: "2099-01-15", status: "upcoming" },
+        ],
+      }),
+    );
+    overrides.set("GET /api/admin/tax/accounts-receivable", () =>
+      response({
+        summary: { total: 840, count: 6, over90: 120 },
+        invoices: [],
+      }),
+    );
+    open(TaxPage);
+    expect(await screen.findAllByText("Quarterly return")).toHaveLength(1);
+    expect(screen.getByText("$120.00 over 90 days")).toBeInTheDocument();
+
+    expect(screen.queryByRole("combobox", { name: /section/i })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Filings" }));
+    expect(await screen.findByText("Synthetic filing")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Export tax package" }));
+    expect(screen.getByRole("button", { name: "Exports" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("opens A/R tab from the Customer invoices summary tile", async () => {
+    overrides.set("GET /api/admin/tax/accounts-receivable", () =>
+      response({
+        summary: { total: 840, count: 6, over90: 0 },
+        invoices: [],
+      }),
+    );
+    open(TaxPage);
+    fireEvent.click(await screen.findByRole("button", { name: /Customer invoices/ }));
+    expect(screen.getByRole("button", { name: "A/R" })).toHaveAttribute("aria-current", "page");
+  });
+});
+
 describe("Banking: Cash today card", () => {
   const cashToday = {
     fetched_at: "2026-11-05T15:00:00.000Z",
@@ -761,6 +823,32 @@ describe("Banking: Cash today card", () => {
     },
     totals: { bank_usd: 1250.5, owed_usd: 400, in_transit_usd: 300 },
   };
+
+  it("shows the selected section above the fold by keeping the cash summary and payout controls on Payouts", async () => {
+    const cashKey = "GET /api/admin/banking/cash-today";
+    overrides.set(cashKey, () => response(cashToday));
+    const scrollTo = vi.fn();
+    render(
+      <MemoryRouter>
+        <main id="admin-main" ref={(el) => { if (el) el.scrollTo = scrollTo; }}>
+          <BankingPage />
+        </main>
+      </MemoryRouter>,
+    );
+    const nav = within(screen.getByRole("navigation", { name: "Banking section" }));
+    const summary = await screen.findByText("Cash today");
+    expect(summary).toBeVisible();
+    fireEvent.click(nav.getByRole("button", { name: "Cashflow" }));
+    expect(await screen.findByText("Revenue In")).toBeVisible();
+    expect(summary).not.toBeVisible();
+    expect(screen.queryAllByRole("button", { name: /^(Standard|Instant) Payout$/ })).toHaveLength(0);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
+
+    fireEvent.click(nav.getByRole("button", { name: "Payouts" }));
+    expect(summary).toBeVisible();
+    expect(screen.getByRole("button", { name: "Instant Payout" })).toBeVisible();
+    expect(requests.filter((r) => r.key === cashKey)).toHaveLength(1);
+  });
 
   it("shows balances, the Stripe parts, the total and the muted lines", async () => {
     overrides.set("GET /api/admin/banking/cash-today", () => response(cashToday));
@@ -835,7 +923,7 @@ describe("Banking: Cash today card", () => {
     await waitFor(() =>
       expect(requests.some((r) => r.key === "GET /api/admin/banking/cash-today")).toBe(true),
     );
-    await screen.findByText("MTD Deposited");
+    await screen.findByText("Deposited");
     expect(screen.queryByText("Cash today")).not.toBeInTheDocument();
   });
 });
@@ -877,7 +965,8 @@ describe("Banking: Cash forecast tab", () => {
     overrides.set(inputsKey, () => response({ error: "no" }, 403));
     open(BankingPage);
     await waitFor(() => expect(requests.some((r) => r.key === inputsKey)).toBe(true));
-    await screen.findByText("MTD Deposited");
+    await screen.findByText("Deposited");
     expect(nav().queryByRole("button", { name: "Cash forecast" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /section/i })).not.toBeInTheDocument();
   });
 });

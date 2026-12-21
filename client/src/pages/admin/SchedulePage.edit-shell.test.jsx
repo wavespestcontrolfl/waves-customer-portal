@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { EditServiceModal } from './SchedulePage';
 
 const slotCheckState = vi.hoisted(() => ({}));
@@ -638,4 +638,68 @@ it('jumps to the matching phone editor section without saving or losing focus', 
     expect(screen.getByRole('heading', { name: heading })).toHaveFocus();
   }
   expect(writes()).toHaveLength(0);
+});
+
+it('texts the setup link only after approval for the same appointment', async () => {
+  fetch.mockImplementation(async (url, options) => ({
+    ok: true, json: async () => url.endsWith('/card-request')
+      ? (options?.method === 'POST' ? { action: 'sent' } : { enabled: true }) : {},
+  }));
+  const editor = (id) => <EditServiceModal service={{ ...service, id }} technicians={[]} onClose={vi.fn()} onSaved={vi.fn()} />;
+  const view = render(editor('first'));
+  const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Text card / Auto Pay link' }));
+  await open();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: 'Card setup' })).toBeNull();
+  await open();
+  view.rerender(editor('second'));
+  expect(screen.queryByRole('dialog', { name: 'Card setup' })).toBeNull();
+  await open();
+  expect(writes()).toHaveLength(0);
+  const send = screen.getByRole('button', { name: 'Text link' });
+  fireEvent.click(send);
+  fireEvent.click(send);
+  await screen.findByText('Secure card link texted');
+  expect(writes()).toHaveLength(1);
+  expect(writes()[0][0]).toMatch(/schedule\/second\/card-request$/);
+});
+
+it('keeps the failed text notice after a successful cancellation closes the editor', async () => {
+  fetch.mockImplementation(async (url) => ({
+    ok: true, json: async () => url.endsWith('/status') ? { notificationSent: false, notificationError: 'Synthetic failure' } : {},
+  }));
+  const onSaved = vi.fn();
+  render(<Harness onSaved={onSaved} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel appointment' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Cancel appointment' });
+  fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel appointment' }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(saveNotice.shown).toEqual(['Appointment cancelled, but the text failed: Synthetic failure']);
+});
+
+it.each([false, true])('retries only the saved duration after explicit approval (retry %s)', async (retry) => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+  onTestFinished(() => localStorage.removeItem('waves_admin_user'));
+  let patches = 0;
+  fetch.mockImplementation(async (url) => {
+    if (url.endsWith('/time-on-site')) {
+      patches += 1;
+      return { ok: true, json: async () => ({ costingUpdated: patches > 1 }) };
+    }
+    return { ok: true, json: async () => ({}) };
+  });
+  const onSaved = vi.fn();
+  render(<EditServiceModal service={{ ...service, status: 'completed', actualDuration: 47 }}
+    technicians={[]} onClose={vi.fn()} onSaved={onSaved} />);
+  fireEvent.change(screen.getByPlaceholderText('Not recorded'), { target: { value: '37' } });
+  await clickSave();
+  await waitFor(() => expect(patches).toBeGreaterThan(0));
+  expect(patches).toBe(1);
+  const dialog = await screen.findByRole('dialog', { name: 'Refresh job costs?' });
+  expect(onSaved).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole('button', { name: retry ? 'Retry refresh' : 'Skip' }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(patches).toBe(retry ? 2 : 1);
+  expect(writes().filter(([url]) => url.endsWith('/update-details'))).toHaveLength(1);
 });

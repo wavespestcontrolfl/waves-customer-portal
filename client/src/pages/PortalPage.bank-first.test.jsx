@@ -183,6 +183,41 @@ describe('Billing tab Add Payment Method modal — save-only form from the remin
     expect(window.location.search).toBe('?tab=billing');
   });
 
+  it('never commits Auto Pay terms when opening the save-only dialog overtakes the pending billing update', async () => {
+    const shown = [];
+    const recordDialog = () => {
+      const dialog = document.querySelector('[role="dialog"][aria-label="Add payment method"]');
+      if (dialog) shown.push(dialog.textContent);
+    };
+    api.createSetupIntent.mockImplementationOnce(async () => {
+      // End React's current time slice while the deep-link effect's state is still pending.
+      const now = performance.now.bind(performance);
+      vi.spyOn(performance, 'now').mockImplementation(() => now() + 20);
+      return { publishableKey: 'pk_test_1', clientSecret: 'seti_secret', paymentMethodTypes: ['card'] };
+    });
+    const stripe = fakeStripe();
+    getStripe.mockResolvedValueOnce({
+      elements: (...args) => {
+        // Open the dialog at discrete event priority before React renders the pending state.
+        const event = vi.spyOn(window, 'event', 'get').mockReturnValue(new MouseEvent('click'));
+        queueMicrotask(() => event.mockRestore());
+        return stripe.elements(...args);
+      },
+    });
+    render(
+      <React.Profiler id="billing" onRender={recordDialog}>
+        <BillingTab customer={customer} openAddCard />
+      </React.Profiler>,
+    );
+    await screen.findByRole('dialog', { name: 'Add payment method' }, SETTLE);
+    expect(api.createSetupIntent).toHaveBeenCalledWith('card', { enrollAutopay: false });
+    expect(shown.length).toBeGreaterThan(0);
+    for (const terms of shown) {
+      expect(terms).toContain(SAVE_ONLY_CONSENT_TEXT);
+      expect(terms).not.toContain(getConsentText('card'));
+    }
+  });
+
   it('after the save: the card is saved, Auto Pay is not touched, and the page says it did not turn it on', async () => {
     api.getAutopay.mockResolvedValue({ ...autopay, state: 'disabled', autopay_enabled: false, autopay_payment_method_id: null, autopay_selected_method_ids: [] });
     const confirmSetup = vi.fn(async () => ({ setupIntent: savedSetupIntent }));

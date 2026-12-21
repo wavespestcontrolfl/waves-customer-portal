@@ -623,7 +623,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
       await knex('product_limits').insert({ product_id: catalog[CERTAINTY].id, match_type: 'product', limit_type: 'annual_max_apps', limit_value: 5, limit_unit: 'applications', severity: 'warning', description: 'admin' });
       const f = await twoApplications(CERTAINTY);
       const on = await check(f.customerId, CERTAINTY);
-      expect(on.blocks).toEqual([expect.objectContaining({ type: 'annual_max_apps', max: 2, current: 2 })]);
+      expect(on.blocks.filter((b) => b.type === 'annual_max_apps')).toEqual([expect.objectContaining({ type: 'annual_max_apps', max: 2, current: 2 })]);
       expect(on.allowed).toBe(false);
       delete process.env.GATE_LAWN_V13;
       const off = await check(f.customerId, CERTAINTY);
@@ -634,7 +634,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
       // The closeout audit reads the same hard cap.
       process.env.GATE_LAWN_V13 = 'true';
       const visit = await f.visit(0, { scheduled_date: '2026-06-10', service_type: 'Every 6 Weeks Lawn Care Service' });
-      expect(await submittedProductLimitFindings({ svc: visit, productIds: [catalog[CERTAINTY].id], serviceDate: '2026-06-10', database: knex }))
+      expect((await submittedProductLimitFindings({ svc: visit, productIds: [catalog[CERTAINTY].id], serviceDate: '2026-06-10', database: knex })).filter((f) => f.limitType === 'annual_max_apps'))
         .toEqual([expect.objectContaining({ code: 'application_limit_exceeded', limitType: 'annual_max_apps', current: 2, max: 2 })]);
     });
 
@@ -1595,7 +1595,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
 
       test('the amount caps are Arena, Blindside, Velista, Artavia, Tetrino and Advion Insect Granule, and the synthetic row is a hard block in the product\'s own unit', async () => {
         const { V13_LIMITS, applyV13CountCaps, V13_AMOUNT } = require('../config/lawn-v13-count-caps');
-        expect(V13_LIMITS.filter((entry) => entry.annualAmount).map((entry) => entry.name)).toEqual([ARENA, BLINDSIDE, 'Velista', 'Artavia 2 SC (Azoxy)', 'Tetrino Insecticide', 'Advion Insect Granule', 'Suprado Insecticide', 'Dismiss 64 oz', 'Headway Fungicide']);
+        expect(V13_LIMITS.filter((entry) => entry.annualAmount).map((entry) => entry.name)).toEqual([ARENA, CERTAINTY, BLINDSIDE, 'Velista', 'Artavia 2 SC (Azoxy)', 'Tetrino Insecticide', 'Advion Insect Granule', 'Suprado Insecticide', 'Dismiss 64 oz', 'Headway Fungicide', 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide']);
         process.env.GATE_LAWN_V13 = 'true';
         const rows = await applyV13CountCaps(knex, { id: catalog[ARENA].id, name: ARENA }, [], catalog[ARENA].id);
         expect(rows.filter((r) => r.match_type === V13_AMOUNT).map((r) => [r.limit_type, Number(r.limit_value), r.limit_unit, r.severity])).toEqual([['annual_max_rate', 0.294, 'oz/1000sf/year', 'hard_block']]);

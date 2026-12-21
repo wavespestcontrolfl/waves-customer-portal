@@ -5,7 +5,34 @@ import {
   postSendDeliveryAllowsAutoClose,
   shouldAutoCloseProjectAfterSend,
   finishAfterProjectSend,
+  sendMayHaveGoneOut,
+  invoiceDeliveryNote,
 } from "./projectAutoClose";
+
+describe("sendMayHaveGoneOut", () => {
+  it.each([
+    ["a dropped connection", new TypeError("Failed to fetch"), true],
+    ["an answer nobody could read", { status: 200 }, true],
+    ["a server error part way", { status: 500, payload: { error: "Internal server error" } }, true],
+    ["a gateway timeout", { status: 504 }, true],
+    ["a refusal", { status: 409 }, false],
+    ["a failure before anything was sent", { status: 500, payload: { code: "nothing_sent" } }, false],
+    ["an answer of not sent", { definiteNotSent: true }, false],
+  ])("%s", (_label, error, expected) => {
+    expect(sendMayHaveGoneOut(error)).toBe(expected);
+  });
+});
+
+describe("invoiceDeliveryNote", () => {
+  it("names the third party that pays, and says when that payer has no email", () => {
+    const usual = "The customer receives the invoice, payment link, and report now.";
+    expect(invoiceDeliveryNote({ email_routing: { recipient: "buyer@example.com" } }, "report")).toBe(usual);
+    expect(invoiceDeliveryNote(null, "report")).toBe(usual);
+    expect(invoiceDeliveryNote({ email_routing: { payer_billed: true, payer: "ap@example.com" } }, "report"))
+      .toBe("The invoice goes to ap@example.com, who pays for this service. The customer gets only the report.");
+    expect(invoiceDeliveryNote({ email_routing: { payer_billed: true, payer: null } }, "report")).toMatch(/has no email address on file for the invoice/);
+  });
+});
 
 describe("projectAutoClose shared predicate", () => {
   const openProject = { id: "p-1", status: "draft" };

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/pages/admin/EmailAutomationsPanelV2.jsx
 // Automations v2 — in-house SendGrid-backed automation sequences.
 // Endpoints:
@@ -29,6 +30,8 @@
 //   from a JSON payload. Watch for any unescaped HTML rendering on
 //   the preview side that could XSS the operator from a malformed
 //   template body.
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { SearchInput } from "../../components/ui/SearchInput";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -179,7 +182,6 @@ export default function EmailAutomationsPanelV2() {
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       {" "}
                       <Button
-                        variant="secondary"
                         className="mr-2"
                         disabled={!t.enabled || !t.has_local_content}
                         title={
@@ -194,7 +196,6 @@ export default function EmailAutomationsPanelV2() {
                         Send
                       </Button>{" "}
                       <Button
-                        variant="secondary"
                         onClick={() => setSelectedKey(t.key)}
                       >
                         Edit steps
@@ -438,7 +439,7 @@ function SendAutomationModal({ template, onClose, onSent }) {
                   onClick={() => setMode(m.key)}
                   aria-current={active ? "page" : undefined}
                   className={
-                    "h-8 px-3 rounded-sm border-hairline text-14 font-medium uppercase tracking-label u-focus-ring " +
+                    "ui-btn-secondary h-8 px-3 rounded-sm border-hairline text-14 font-medium uppercase tracking-label u-focus-ring " +
                     (active
                       ? "bg-zinc-900 text-white border-zinc-900"
                       : "bg-white text-zinc-700 border-zinc-200 hover:bg-zinc-50")
@@ -509,7 +510,6 @@ function SendAutomationModal({ template, onClose, onSent }) {
                 </div>
               </div>
               <Button
-                variant="secondary"
                 onClick={() => {
                   setSelected(null);
                   setResult(null);
@@ -520,13 +520,10 @@ function SendAutomationModal({ template, onClose, onSent }) {
             </div>
           ) : (
             <>
-              <input
-                type="text"
+              <SearchInput aria-label="Search customer by name"
                 autoFocus
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search customer by name…"
-                className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-14 text-zinc-900"
               />
               {searching && (
                 <div className="text-14 text-ink-secondary">Searching…</div>
@@ -573,7 +570,7 @@ function SendAutomationModal({ template, onClose, onSent }) {
             </div>
           )}
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-hairline border-zinc-200">
-            <Button variant="secondary" onClick={onClose}>
+            <Button variant="ghost" onClick={onClose}>
               Close
             </Button>
             {mode === "single" ? (
@@ -709,7 +706,7 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
               onChanged={handleStepChanged}
             />
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-hairline border-zinc-200">
-              <Button onClick={addStep} variant="secondary">
+              <Button onClick={addStep}>
                 + Add step
               </Button>
               <div className="ml-auto flex items-center gap-2">
@@ -723,7 +720,6 @@ function TemplateEditorModal({ templateKey, onClose, onSaved }) {
                 />
                 <Button
                   onClick={sendTest}
-                  variant="secondary"
                   disabled={testing || steps.length === 0}
                 >
                   {testing ? "Sending…" : "Send test sequence"}
@@ -785,7 +781,7 @@ function EditorLoadError({ message, onRetry, onClose }) {
       </p>
       <div className="flex justify-center gap-2">
         <Button onClick={onRetry}>Retry</Button>
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           Close
         </Button>
       </div>
@@ -821,14 +817,8 @@ function EditorSteps({ steps, templateKey, onChanged }) {
 
 // ── Step editor ───────────────────────────────────────────────────────
 
-function StepEditor({
-  step,
-  stepIndex,
-  totalSteps,
-  templateKey,
-  onSaved,
-  onDeleted,
-}) {
+function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDeleted }) {
+  const { ask, dialog } = useAdminDialogs(step.id);
   const [delayHours, setDelayHours] = useState(step.delay_hours || 0);
   const [subject, setSubject] = useState(step.subject || "");
   const [previewText, setPreviewText] = useState(step.preview_text || "");
@@ -851,7 +841,7 @@ function StepEditor({
     } catch {
       // Clipboard API may be unavailable (insecure context, etc.) — fall back
       // to a simple prompt so operator can copy manually.
-      window.prompt("Copy this link:", url);
+      await ask("Copy the preview link manually.", { confirmLabel: "Done", input: "Preview link", value: url, cancelLabel: null });
     }
   };
 
@@ -880,7 +870,7 @@ function StepEditor({
   };
 
   const remove = async () => {
-    if (!confirm("Delete this step?")) return;
+    if (!(await ask("Delete this step?", { confirmLabel: "Delete step" }))) return;
     try {
       await adminFetch(`/admin/automations/steps/${step.id}`, {
         method: "DELETE",
@@ -914,6 +904,7 @@ function StepEditor({
 
   return (
     <Card className="p-4">
+      {dialog}
       {" "}
       <div className="flex items-center justify-between mb-3">
         {" "}
@@ -932,19 +923,17 @@ function StepEditor({
           {" "}
           <Button
             onClick={() => setPreviewOpen(true)}
-            variant="secondary"
             disabled={!htmlBody}
           >
             Preview
           </Button>{" "}
           <Button
             onClick={copyShareLink}
-            variant="secondary"
             disabled={!step.preview_token || !htmlBody}
           >
             {copied ? "Link copied " : "Copy share link"}
           </Button>{" "}
-          <Button onClick={() => setAiOpen(true)} variant="secondary">
+          <Button onClick={() => setAiOpen(true)}>
             Draft with AI
           </Button>{" "}
           <button
@@ -1220,7 +1209,7 @@ function AiDraftModal({ onClose, onDraft }) {
         <DialogFooter className="flex-wrap">
         {err && <div role="alert" className="basis-full text-14 text-alert-fg">{err}</div>}
           {" "}
-          <Button onClick={onClose} variant="secondary" disabled={loading}>
+          <Button onClick={onClose} variant="ghost" disabled={loading}>
             Cancel
           </Button>{" "}
           <Button onClick={run} disabled={loading}>

@@ -84,9 +84,12 @@ const seen = (label) => {
 };
 
 describe('the tip picker lists tips only for a search', () => {
-  test('no watch list: no tip, no heading and no "Show all" until the tech searches', async () => {
+  test('no watch list: heading is Tips, no tip chips, no Write your own, and no "Show all" until the tech searches', async () => {
     await openSheet(BASE_CONTEXT);
+    expect(screen.getByRole('heading', { name: 'Tips' })).toBeTruthy();
     expect(tipButtons()).toEqual([]);
+    expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Quick-pick tips' })).toBeNull();
     expect(screen.queryByText('For what you saw today')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Show all' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'tip' } });

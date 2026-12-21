@@ -999,9 +999,28 @@ const claimsPrepaidCount = (text, inboundText = null) => {
   // (a digit-only clause reads as inert, so any digit counts as text here)
   return asksCount(inboundText) && (!remainderIsInert(body) || /\d/.test(body));
 };
-function remainderHasMoney(remainder, inboundText = null) {
+const {
+  BARE_PERCENT_RE,
+  CARD_FEE_CLAIM_RE,
+  CARD_FEE_QUESTION_RE,
+  ZELLE_STATUS_QUESTION_RE,
+  ZELLE_POLICY_INTENT_RE,
+  hasPercentFigure,
+  hasResidualContactInfo,
+  buildFeeFreeMethodsQuestionRe,
+  buildLivePaymentPolicySentences,
+} = require('./payment-policy-matchers');
+function claimsCardFee(text, inboundText = null, { allowPriorPayLinkReminder = false } = {}) {
+  const body = String(text ?? '');
+  if (BARE_PERCENT_RE.test(body) || CARD_FEE_CLAIM_RE.test(body)) return true;
+  if (inboundText != null && CARD_FEE_QUESTION_RE.test(String(inboundText))) {
+    return !remainderIsInertOrPayLinkReminder(body, allowPriorPayLinkReminder) || /\d/.test(body);
+  }
+  return false;
+}
+function remainderHasMoney(remainder, inboundText = null, { allowPriorPayLinkReminder = false } = {}) {
   const text = String(remainder ?? '');
-  if (MONEY_FIGURE_RE.test(text) || ZELLE_WORD_RE.test(text) || claimsPrepaidCount(text, inboundText) || claimsEstimateTerms(text, inboundText)) return true;
+  if (MONEY_FIGURE_RE.test(text) || ZELLE_WORD_RE.test(text) || claimsCardFee(text, inboundText, { allowPriorPayLinkReminder }) || claimsPrepaidCount(text, inboundText) || claimsEstimateTerms(text, inboundText)) return true;
   try { return !!require('./sms-suggest-mode').hasPriceQuote(text); } catch { return true; }
 }
 
@@ -1019,6 +1038,11 @@ const PAYING_QUESTION_RE = /\b(?:how\s+(?:do|can|should|would)\s+(?:i|we)\s+pay|
 // and "cancel my service for tomorrow's visit" cannot be told apart by a pattern (Codex #6447 r11-r15), and a miss only holds
 // the reply for a person.
 const REFUND_QUESTION_RE = /\b(?:refund\w*|money\s+back|reimburs\w*)\b/i;
+const FEE_FREE_METHODS_QUESTION_RE = buildFeeFreeMethodsQuestionRe(PAYING_QUESTION_RE);
+const livePaymentPolicySentences = buildLivePaymentPolicySentences({
+  feeFreeMethodsQuestionRe: FEE_FREE_METHODS_QUESTION_RE,
+  inboundAsksPaymentStatus,
+});
 const GENERIC_PORTAL_REMINDER_CLAUSE_RE = /^(?:(?:you\s+can\s+|please\s+|feel\s+free\s+to\s+|or\s+|and\s+)*(?:visit|go\s+to|log\s+in\s+(?:at|to)|sign\s+in\s+(?:at|to))\s+portal\.wavespestcontrol\.com|a\s+teammate\s+will\s+text\s+your\s+pay(?:ment)?\s+links?)$/i;
 const PRIOR_LINK_REMINDER_CLAUSE_RE = /^(?:(?:you\s+can\s+|please\s+|feel\s+free\s+to\s+|or\s+|and\s+)*(?:use|open|click|tap|follow|try|check)\s+(?:the\s+|your\s+)?(?:personal\s+)?pay(?:ment)?\s+links?(?:\s+(?:we\s+sent(?:\s+earlier)?|that\s+(?:we\s+)?sent(?:\s+earlier)?|already\s+(?:sent|texted|delivered|in\s+this\s+(?:text\s+)?thread)|(?:from|in)\s+(?:earlier|above|our\s+(?:last|earlier|previous)\s+(?:text|message|sms)|this\s+(?:text\s+)?thread)|above|earlier(?:\s+in\s+this\s+(?:text\s+)?thread)?))?(?:\s+(?:from|in)\s+(?:earlier|above|our\s+(?:last|earlier|previous)\s+(?:text|message|sms)|this\s+(?:text\s+)?thread))?|(?:we|waves)\s+(?:already\s+)?(?:sent|texted|delivered)\s+(?:you\s+)?(?:a\s+|the\s+|your\s+)?pay(?:ment)?\s+links?(?:\s+(?:earlier|above|in\s+(?:this\s+(?:text\s+)?thread|our\s+(?:last|earlier|previous)\s+(?:text|message|sms))))?|(?:the\s+|your\s+)pay(?:ment)?\s+links?\s+(?:is|are|was|were)\s+(?:already\s+)?(?:sent|texted|delivered|above|earlier|in\s+(?:this\s+(?:text\s+)?thread|our\s+(?:last|earlier|previous)\s+(?:text|message|sms)))(?:\s+(?:earlier|above|in\s+this\s+(?:text\s+)?thread))?)$/i;
 const PRIOR_LINK_CLAIM_RE = /\b(?:pay(?:ment)?\s+links?\s+(?:(?:is|are|was|were)\s+)?(?:(?:already\s+)?(?:sent|texted|delivered|in\s+this)|we\s+(?:already\s+)?(?:sent|texted)|that\s+(?:we\s+)?(?:already\s+)?(?:sent|texted)|(?:from|in)\s+(?:earlier|above|our\s+(?:last|earlier|previous)\s+(?:text|message|sms)|this\s+(?:text\s+)?thread)|above|earlier)|(?:earlier|previous|above|existing)\s+pay(?:ment)?\s+links?|(?:we|waves)\s+(?:already\s+)?(?:sent|texted|delivered)\s+(?:you\s+)?(?:a\s+|the\s+|your\s+)?pay(?:ment)?\s+links?)\b/i;
@@ -1064,15 +1088,24 @@ function companyPolicySentences() {
   }
   return companyPolicySentenceCache;
 }
+// Live payment policy entries (Card #3) are built via payment-policy-matchers.js so every call reads live env.
 // `remainder` (copies already removed) with the policy copies that answer `inboundText` removed too, when what is left is inert
 // (or, for paying / ACH how-to-pay copies only, inert plus a plain pay-link / portal reminder with zero status/money claims); else unchanged.
 function withoutCompanyPolicyCopies(remainder, inboundText = null, { allowPriorPayLinkReminder = false } = {}) {
   const inbound = String(inboundText ?? '');
-  const matched = inbound ? companyPolicySentences().filter(([, meta]) => meta.question.test(inbound)) : [];
+  const allEntries = inbound
+    ? [...companyPolicySentences(), ...livePaymentPolicySentences()].sort((a, b) => b[0].length - a[0].length)
+    : [];
+  const matched = allEntries.filter(([, meta]) => (
+    typeof meta.question === 'function' ? meta.question(inbound) : meta.question.test(inbound)
+  ));
   if (!matched.length) return remainder;
   const answering = matched.map(([text]) => text);
   const stripped = withoutCopies(remainder, answering);
   if (stripped === canonText(remainder)) return remainder;
+  // Never strip policy copies when residual text carries an email or phone number
+  // (e.g. a Zelle policy sentence followed by an unverified payment recipient contact).
+  if (hasResidualContactInfo(stripped)) return remainder;
   if (remainderIsInert(stripped)) return stripped;
   const copiedEntries = matched.filter(([text]) => copiesSentence(remainder, text));
   const payingOnly = copiedEntries.length > 0 && copiedEntries.every(([, meta]) => meta.isPaying);
@@ -1091,7 +1124,7 @@ function checkPaymentStatusReply({ reply, sentences, inboundText = null, scopeTe
   if (hasPriorPayLinkClaim(remainder) && !allowPriorPayLinkReminder) {
     return { ok: false, copied, remainder };
   }
-  const ok = !copiesOffTarget(copied, inboundText) && !estimateTermsCopyNotAlone(copied, remainder) && !remainderHasMoney(remainder, inboundText)
+  const ok = !copiesOffTarget(copied, inboundText) && !estimateTermsCopyNotAlone(copied, remainder) && !remainderHasMoney(remainder, inboundText, { allowPriorPayLinkReminder })
     && !assertsPaymentStatus(remainder, { inboundText, scopeTexts, scoped });
   return { ok, copied, remainder };
 }
@@ -1119,7 +1152,7 @@ function isInertClause(raw) {
 /** Is `remainder` (a reply with its verbatim copies removed) only inert text? */
 function remainderIsInert(remainder) {
   const text = canonText(remainder);
-  if (text.length > MAX_REPLY_CHARS) return false;
+  if (text.length > MAX_REPLY_CHARS || /\d|%/.test(text)) return false;
   return text.split(INERT_CLAUSE_BREAK_RE).every(isInertClause);
 }
 /**
@@ -1303,7 +1336,9 @@ module.exports = {
   remainderIsInert,
   claimsPrepaidCount,
   claimsEstimateTerms,
+  claimsCardFee,
+  hasPercentFigure,
   estimateTermsCopyNotAlone,
   // every module regex, for the adversarial-input timing test
-  REGEXES: { SETUP_FEE_ASK_RE, PREPAY_ASK_RE, PAID_STATUS_RE, CHECK_TENDER_RE, OTHER_TENDER_RE, PAY_WITH_RE, PAY_ON_RE, OTHER_FEE_RE, YEAR_AS_MONTHS_RE, OTHER_SPAN_RE, ONE_TIME_FEE_WORDS_RE, ONE_TIME_SERVICE_RE, TERMS_OTHER_ASK_RE, TERMS_PAST_ASK_RE, FEE_REMOVED_RE, TOTAL_ASK_RE, DEPOSIT_ASK_RE, WAIVE_WORD_RE, NO_FEE_RE, SETUP_NOUN_RE, SETUP_FREE_RE, PREPAY_TALK_RE, PREPAY_SAVING_RE, ESTIMATE_COUNT_RE, FEE_WAIVER_RE, PREPAID_COUNT_RE, COUNT_ASK_RE, COUNT_ANSWER_RE, TOPIC_RE, RECEIPT_SCOPE_RE, STATUS_RE, STATUS_WORDS_RE, PAYMENT_THING_RE, HOW_TO_PAY_RE, INTERROGATIVE_START_RE, GREETING_RE, CLAUSE_BREAK_RE, MODIFIER_FRAGMENT_RE, META_FRAME_RE, OWN_SENTENCE_START_RE, SENTENCE_GAP_RE, INERT_CLAUSE_BREAK_RE, ...SHAPES },
+  REGEXES: { SETUP_FEE_ASK_RE, PREPAY_ASK_RE, PAID_STATUS_RE, CHECK_TENDER_RE, OTHER_TENDER_RE, PAY_WITH_RE, PAY_ON_RE, OTHER_FEE_RE, YEAR_AS_MONTHS_RE, OTHER_SPAN_RE, ONE_TIME_FEE_WORDS_RE, ONE_TIME_SERVICE_RE, TERMS_OTHER_ASK_RE, TERMS_PAST_ASK_RE, FEE_REMOVED_RE, TOTAL_ASK_RE, DEPOSIT_ASK_RE, WAIVE_WORD_RE, NO_FEE_RE, SETUP_NOUN_RE, SETUP_FREE_RE, PREPAY_TALK_RE, PREPAY_SAVING_RE, ESTIMATE_COUNT_RE, FEE_WAIVER_RE, PREPAID_COUNT_RE, COUNT_ASK_RE, COUNT_ANSWER_RE, BARE_PERCENT_RE, CARD_FEE_CLAIM_RE, CARD_FEE_QUESTION_RE, FEE_FREE_METHODS_QUESTION_RE, ZELLE_STATUS_QUESTION_RE, ZELLE_POLICY_INTENT_RE, TOPIC_RE, RECEIPT_SCOPE_RE, STATUS_RE, STATUS_WORDS_RE, PAYMENT_THING_RE, HOW_TO_PAY_RE, INTERROGATIVE_START_RE, GREETING_RE, CLAUSE_BREAK_RE, MODIFIER_FRAGMENT_RE, META_FRAME_RE, OWN_SENTENCE_START_RE, SENTENCE_GAP_RE, INERT_CLAUSE_BREAK_RE, ...SHAPES },
 };

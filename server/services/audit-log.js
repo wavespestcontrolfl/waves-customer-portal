@@ -948,6 +948,59 @@ async function auditEstimatePriceRaised({
   });
 }
 
+async function auditDispatchTechnicianAssigned({
+  actor_id = null,
+  service_id,
+  from_technician_id = null,
+  to_technician_id = null,
+  trx = null,
+}) {
+  return recordAuditEvent({
+    actor_type: actor_id ? 'admin' : 'system',
+    actor_id,
+    action: 'dispatch.technician_assigned',
+    resource_type: 'scheduled_service',
+    resource_id: service_id,
+    metadata: {
+      from_technician_id: from_technician_id || null,
+      to_technician_id: to_technician_id || null,
+    },
+    trx,
+    critical: false,
+  });
+}
+
+const SCHEDULE_BAD_PAIR_OVERRIDE_ACTION = 'schedule.bad_pair.override';
+
+/**
+ * Office reschedule override onto a Bad Pair slot (>2 stops in one hour, >4.0 mi
+ * straight-line apart, or exclusive stop overlap; owner 2026-12-19). Advisory-only:
+ * fire-and-forget so logging never blocks a staff save (owner 2026-08-25).
+ */
+async function auditScheduleBadPairOverride(opts) {
+  const cfg = opts || {};
+  const safeId = AUDIT_UUID_RE.test(String(cfg.service_id || '')) ? String(cfg.service_id) : null;
+  const safeActor = AUDIT_UUID_RE.test(String(cfg.actor_id || '')) ? String(cfg.actor_id) : null;
+  return recordAuditEvent({
+    actor_type: 'technician',
+    actor_id: safeActor,
+    action: SCHEDULE_BAD_PAIR_OVERRIDE_ACTION,
+    resource_type: 'scheduled_service',
+    resource_id: safeId,
+    metadata: {
+      date: cfg.date ?? null,
+      window_start: cfg.window_start ?? null,
+      reason: cfg.reason ?? null,
+      ...(Number.isFinite(cfg.stop_count) ? { stop_count: cfg.stop_count } : {}),
+      ...(Number.isFinite(cfg.distance_miles) ? { distance_miles: cfg.distance_miles } : {}),
+      surface: cfg.surface || 'dispatch_board',
+    },
+    ip_address: cfg.ip_address ?? null,
+    user_agent: cfg.user_agent ?? null,
+    critical: false,
+  });
+}
+
 module.exports = {
   recordAuditEvent,
   auditPestFrequencyChange,
@@ -960,6 +1013,7 @@ module.exports = {
   auditTerminalHandoffMint,
   auditServiceDetailsPdfOpened,
   auditEstimatePriceRaised,
+  auditDispatchTechnicianAssigned,
   auditTerminalHandoffRateLimited,
   auditTerminalHandoffValidate,
   auditPaymentReconcile,
@@ -980,6 +1034,8 @@ module.exports = {
   ADMIN_PUSH_DELIVERY_ACTION,
   auditBellButtonTap,
   BELL_BUTTON_TAP_ACTION,
+  auditScheduleBadPairOverride,
+  SCHEDULE_BAD_PAIR_OVERRIDE_ACTION,
   ipFromReq,
   uaFromReq,
 };

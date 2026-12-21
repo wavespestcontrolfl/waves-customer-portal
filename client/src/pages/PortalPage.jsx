@@ -7274,17 +7274,18 @@ function restoreAddCardParamOnStaleConsent(saveOnlyAdd, err) {
   } catch { /* a browser without history.replaceState: the customer reopens the link from the email */ }
 }
 
+const CLOSED_ADD_CARD = { open: false, saveOnly: false };
+
 async function persistPortalSetupIntent({
-  setupIntent, saveOnlyAdd, setStripeLoading, setStripeError, setShowAddCard,
-  setSavedWithoutAutopay, setSaveOnlyAdd, setWalletCtx, refs, refreshCards, setAutopayRefreshKey,
+  setupIntent, saveOnlyAdd, setStripeLoading, setStripeError, setAddCardForm,
+  setSavedWithoutAutopay, setWalletCtx, refs, refreshCards, setAutopayRefreshKey,
 }) {
   setStripeLoading(true);
   setStripeError('');
   try {
     const saved = setupIntent?.payment_method ? await api.saveStripeCard(setupIntent.payment_method, setupIntent.id) : null;
-    setShowAddCard(false);
+    setAddCardForm(CLOSED_ADD_CARD);
     setSavedWithoutAutopay(saved?.enrollReason === 'save_only');
-    setSaveOnlyAdd(false);
     setWalletCtx({ enabled: false, stripe: null, elements: null, agreed: false });
     refs.payment.current = null;
     refs.elements.current = null;
@@ -7396,7 +7397,10 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   }, [loading, focusPaymentMethods]);
 
   // Stripe card management state
-  const [showAddCard, setShowAddCard] = useState(false);
+  // The reminder link requests a card without Auto Pay. Open the dialog with
+  // that request's consent mode, even if React hasn't rendered the loading state.
+  const [addCardForm, setAddCardForm] = useState(CLOSED_ADD_CARD);
+  const { open: showAddCard, saveOnly: saveOnlyAdd } = addCardForm;
   useLockBodyScroll(showAddCard); // freeze the page behind the add-card modal
   const [autopayRefreshKey, setAutopayRefreshKey] = useState(0);
   // "Replace card" on the in-use row → open the AutopayCard method picker.
@@ -7414,10 +7418,6 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   const [walletCtx, setWalletCtx] = useState({ enabled: false, stripe: null, elements: null, agreed: false });
   const [achOffered, setAchOffered] = useState(false);
   const [bankPendingNotice, setBankPendingNotice] = useState(false);
-  // Save-only add form (the link in the "add a card" reminder email, ?tab=billing&add_card=1): the SetupIntent is
-  // minted with enrollAutopay:false, so saving the card never turns Auto Pay on; the customer turns it on from the
-  // Auto Pay card if they want it.
-  const [saveOnlyAdd, setSaveOnlyAdd] = useState(false);
   const [savedWithoutAutopay, setSavedWithoutAutopay] = useState(false);
   const [bankPendingVerifyUrl, setBankPendingVerifyUrl] = useState('');
   const [bankPendingMicrodepositType, setBankPendingMicrodepositType] = useState(null);
@@ -7441,10 +7441,9 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   // the result while the save went on (UI audit 2026-11-02, UI-06).
   const closeAddCard = () => {
     if (stripeLoading) return;
-    setShowAddCard(false);
     // A deliberate dismissal ends the save-only mode (the normal Add payment button offers the bank tab again); a
     // failed start never reaches here, so it keeps the mode for its retry.
-    setSaveOnlyAdd(false);
+    setAddCardForm(CLOSED_ADD_CARD);
     setWalletCtx({ enabled: false, stripe: null, elements: null, agreed: false });
     paymentElementRef.current = null;
     elementsRef.current = null;
@@ -7595,7 +7594,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
     api.saveStripeCard(null, returned.setupIntentId)
       .then(async (saved) => {
         clearReturnedSetupIntent();
-        setShowAddCard(false);
+        setAddCardForm(CLOSED_ADD_CARD);
         setSavedWithoutAutopay(saved?.enrollReason === 'save_only');
         await refreshCards();
         // Same as the inline confirmSetup path (Codex #2507 round-7): a
@@ -7613,7 +7612,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
             clearReturnedSetupIntent();
             if (err.saveOnly === true) {
               // The visible Add payment button retries in the same mode until the refresh.
-              setSaveOnlyAdd(true);
+              setAddCardForm({ open: false, saveOnly: true });
               const url = new URL(window.location.href);
               url.searchParams.set('add_card', '1');
               window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
@@ -7633,8 +7632,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
     setStripeReady(false);
     setBankPendingNotice(false);
     setSavedWithoutAutopay(false);
-    setSaveOnlyAdd(saveOnly);
-    setAddMethodType('card');
+    setAddCardForm({ open: false, saveOnly });
     try {
       // card_or_bank is a REQUEST — the server downgrades to card-only
       // while GATE_PORTAL_ACH_AUTOPAY is off, and the echoed
@@ -7643,19 +7641,15 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         ? await api.createSetupIntent('card', { enrollAutopay: false })
         : await api.createSetupIntent('card_or_bank');
       const bankOffered = (setupData.paymentMethodTypes || []).includes('us_bank_account');
-      setAchOffered(bankOffered);
-      // Bank-first (owner 2026-11-01): the first tab is bank whenever it is
-      // offered, so the authorization state starts on the FIRST tab, set here
-      // as soon as setupData arrives. Never rely on Stripe firing a 'change'
-      // event at mount (Codex #2706 r3: a stale 'card' default could show the
-      // CARD authorization while a bank account saves).
-      setAddMethodType(bankOffered ? 'us_bank_account' : 'card');
       const stripe = await getStripe(setupData.publishableKey);
       stripeRef.current = stripe;
       const elements = stripe.elements({ clientSecret: setupData.clientSecret, appearance: { theme: 'stripe' } });
       elementsRef.current = elements;
+      // Seed the first tab alongside the dialog. Stripe may never emit 'change' at mount.
+      setAchOffered(bankOffered);
+      setAddMethodType(bankOffered ? 'us_bank_account' : 'card');
       setWalletCtx({ enabled: Boolean(setupData.walletCardSave), stripe, elements, agreed: false });
-      setShowAddCard(true);
+      setAddCardForm({ open: true, saveOnly });
       // The form is open: consume the email link now. A Stripe redirect (3DS, bank auth) returns to THIS url, and a page
       // that still carried add_card=1 would open a second form after the save. Until this point (a failed Stripe.js
       // load or SetupIntent) the link stays, so a refresh tries the same save-only form again. The router's own
@@ -7673,7 +7667,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
           const pe = elements.create('payment', {
             layout: { type: 'tabs' },
             // Bank-first (owner 2026-11-01). The consent state was seeded
-            // from this same first tab when setupData arrived (see above);
+            // from this same first tab when the dialog opened (see above);
             // later tab picks fire 'change' and the handler below follows.
             paymentMethodOrder: ['us_bank_account', 'card', 'apple_pay', 'google_pay'],
           });
@@ -7701,8 +7695,8 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
   }, [openAddCard, loading, walletWritable]);
 
   const finalizePortalSavedSetupIntent = (setupIntent) => persistPortalSetupIntent({
-    setupIntent, saveOnlyAdd, setStripeLoading, setStripeError, setShowAddCard,
-    setSavedWithoutAutopay, setSaveOnlyAdd, setWalletCtx,
+    setupIntent, saveOnlyAdd, setStripeLoading, setStripeError, setAddCardForm,
+    setSavedWithoutAutopay, setWalletCtx,
     refs: { payment: paymentElementRef, elements: elementsRef, stripe: stripeRef },
     refreshCards, setAutopayRefreshKey,
   });
@@ -7737,7 +7731,7 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
         setBankPendingVerifyUrl(setupIntent?.next_action?.verify_with_microdeposits?.hosted_verification_url || '');
         setBankPendingMicrodepositType(setupIntent?.next_action?.verify_with_microdeposits?.microdeposit_type || null);
         setBankPendingNotice(true);
-        setShowAddCard(false);
+        setAddCardForm(CLOSED_ADD_CARD);
         paymentElementRef.current = null;
         elementsRef.current = null;
         stripeRef.current = null;
@@ -10281,7 +10275,7 @@ function PropertyTab({
           inputMode="decimal"
           min="0"
           max="5"
-          step="0.25"
+          step="0.01"
           value={prefs.irrigationInchesPerWeek ?? ''}
           onChange={e => updateField('irrigationInchesPerWeek', e.target.value === '' ? null : Number(e.target.value))}
           placeholder="1.00"
@@ -10318,7 +10312,7 @@ function PropertyTab({
           inputMode="numeric"
           min="1"
           max={MAX_RUN_MINUTES}
-          step="5"
+          step="1"
           value={prefs.irrigationRunMinutes ?? ''}
           // Zero is not a schedule — the server validates 1–240 and the
           // runtime treats <= 0 as missing, so 0 (or blank) clears to null.

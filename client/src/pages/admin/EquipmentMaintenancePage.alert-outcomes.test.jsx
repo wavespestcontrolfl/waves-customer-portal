@@ -36,7 +36,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const rowOf = (title) => within(screen.getByText(title).parentElement);
+// The alert's row: its text on top, its actions under it.
+const rowOf = (title) => within(screen.getByText(title).closest('[class*="border-b"]'));
 
 describe('truck-check alert outcomes', () => {
   it('offers Found / Lost on a missing tool, Repaired / Retired on a damaged one, Dismiss elsewhere', async () => {
@@ -54,10 +55,18 @@ describe('truck-check alert outcomes', () => {
     expect(rowOf(ALERTS[2].title).queryByRole('button', { name: 'Lost' })).not.toBeInTheDocument();
   });
 
-  it('Lost resolves the alert with its outcome and drops it from the banner; Dismiss sends no outcome', async () => {
+  it('Lost asks first, then resolves the alert with its outcome and drops it from the banner; Dismiss sends no outcome', async () => {
     render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
     await screen.findByText(/3 Active Alerts/);
+    // Lost sets the item's status on the server: a way out comes first.
     fireEvent.click(rowOf(ALERTS[0].title).getByRole('button', { name: 'Lost' }));
+    const question = within(await screen.findByRole('dialog'));
+    expect(question.getByText(/Mark this item as lost\?/)).toBeInTheDocument();
+    fireEvent.click(question.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(puts).toHaveLength(0);
+    fireEvent.click(rowOf(ALERTS[0].title).getByRole('button', { name: 'Lost' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Lost' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0][0]).toMatch(/\/alerts\/a-missing$/);
     expect(puts[0][1]).toEqual({ status: 'resolved', resolved_by: 'admin', outcome: 'lost' });
@@ -80,6 +89,37 @@ describe('truck-check alert outcomes', () => {
     fireEvent.click(rowOf(ALERTS[0].title).getByRole('button', { name: 'Found' }));
     expect(await screen.findByText(/already closed \(the truck check found the tool\)/)).toBeInTheDocument();
     expect(screen.queryByText(/HTTP 409/)).not.toBeInTheDocument();
+  });
+
+  it('Retired asks first; Found, Repaired and Replaced do not', async () => {
+    render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
+    await screen.findByText(/3 Active Alerts/);
+    fireEvent.click(rowOf(ALERTS[1].title).getByRole('button', { name: 'Retired' }));
+    expect(within(await screen.findByRole('dialog')).getByText(/Mark this item as retired\?/)).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(rowOf(ALERTS[1].title).getByRole('button', { name: 'Repaired' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0][1]).toEqual({ status: 'resolved', resolved_by: 'admin', outcome: 'repaired' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('only the pressed button shows busy while the others lock', async () => {
+    let release;
+    const stub = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options = {}) => {
+      if (String(url).includes('/equipment-maintenance/alerts/') && options.method === 'PUT') await new Promise((resolve) => { release = resolve; });
+      return stub(url, options);
+    });
+    render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
+    await screen.findByText(/3 Active Alerts/);
+    const row = rowOf(ALERTS[0].title);
+    fireEvent.click(row.getByRole('button', { name: 'Found' }));
+    await waitFor(() => expect(row.getByRole('button', { name: 'Found' })).toHaveAttribute('aria-busy', 'true'));
+    expect(row.getByRole('button', { name: 'Replaced' })).not.toHaveAttribute('aria-busy', 'true');
+    expect(row.getByRole('button', { name: 'Replaced' })).toBeDisabled();
+    release();
+    await waitFor(() => expect(puts).toHaveLength(1));
   });
 
   it('a technician sees the truck-check alerts without any outcome button', async () => {

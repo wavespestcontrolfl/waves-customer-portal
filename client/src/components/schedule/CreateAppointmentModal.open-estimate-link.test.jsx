@@ -156,8 +156,8 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     </MemoryRouter>,
   );
   async function addService(query, name) {
-    if (!screen.queryByPlaceholderText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
-    fireEvent.change(screen.queryByPlaceholderText('Search services') || screen.getByPlaceholderText('Search to add service'), { target: { value: query } });
+    if (!screen.queryByLabelText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
+    fireEvent.change(screen.queryByLabelText('Search services') || screen.getByLabelText('Search to add service'), { target: { value: query } });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(name, 'i') }));
   }
   const pickerValue = () => document.querySelector('option[value="est-1"]').closest('select').value;

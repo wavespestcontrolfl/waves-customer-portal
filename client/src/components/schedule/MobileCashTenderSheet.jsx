@@ -1,11 +1,15 @@
-// Cash tender with numpad — Square-style per IMG_3862. The amount field
+// admin-ui-standard: v1
+// Cash tender with numpad. The amount field
 // defaults to the invoice total via placeholder; numpad taps build a
 // cents-based amount that overrides on submit. Tender fires the existing
 // /admin/invoices/:id/record-payment endpoint with method='cash'. Checkout
 // mints the invoice before this sheet opens, so cash needs to settle that
 // invoice instead of writing only a scheduled-service prepaid marker.
 
-import { ArrowLeft, Delete } from 'lucide-react';
+import { PaymentSheet, PaymentTotal } from './PaymentSheet';
+import { Button } from '../ui/Button';
+import useModalFocus from '../../hooks/useModalFocus';
+import { Delete } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 
@@ -34,6 +38,8 @@ export default function MobileCashTenderSheet({
   // page receipt names the whole bill too.
   const [recorded, setRecorded] = useState(null);
   const finish = () => { onRecorded?.(recorded); onClose?.(); };
+  const back = recorded ? finish : onClose;
+  const dialogRef = useModalFocus(true, () => { if (!saving) back?.(); });
 
   const placeholderText = `$${Number(amount || 0).toFixed(2)}`;
 
@@ -113,136 +119,47 @@ export default function MobileCashTenderSheet({
   const displayValue = entered > 0 ? fmt(entered) : '';
 
   return (
-    <div className={`fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white flex flex-col ${desktopVisible ? '' : 'md:hidden'}`}>
-      {/* Header */}
-      <div
-        className="flex items-center px-3 border-b border-hairline border-zinc-200"
-        style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    <PaymentSheet
+      ref={dialogRef}
+      title="Cash payment"
+      back
+      onClose={back}
+      busy={saving}
+      desktopVisible={desktopVisible}
+      stackedOverSheet={stackedOverSheet}
+    >
+      <PaymentTotal label="Cash amount" amount={displayValue || placeholderText}>
+        Invoice total {placeholderText}
+      </PaymentTotal>
+      <Button density="touch" className="w-full !min-h-12"
+        onClick={recorded ? finish : handleTender}
+        disabled={saving}
       >
-        <button
-          type="button"
-          onClick={recorded ? finish : onClose}
-          // Disabled while the payment request runs: closing then would drop its result (and the parent's refresh).
-          disabled={saving}
-          aria-label="Back"
-          className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900"
-        >
-          <ArrowLeft size={22} strokeWidth={2} />
-        </button>
-        <div className="flex-1 text-center font-medium text-zinc-900" style={{ fontSize: 16 }}>
-          {placeholderText} Cash
+        {recorded ? 'Done' : saving ? 'Recording…' : 'Tender'}
+      </Button>
+      {recorded && (
+        <div role="status" className="mt-3 rounded-lg bg-surface-hover px-3 py-3 text-center text-16 text-ink-primary break-words">
+          Payment recorded. No receipt went out for this payment.
         </div>
-        <div className="w-11" />
-      </div>
-
-      {/* Amount + Tender card */}
-      <div className="px-4 pt-4" style={{ maxWidth: 560, width: '100%', alignSelf: 'center' }}>
-        <div
-          className="border border-hairline border-zinc-200 rounded-sm"
-          style={{
-            padding: '16px 18px',
-            minHeight: 56,
-            display: 'flex',
-            alignItems: 'center',
-          }}
-        >
-          {displayValue ? (
-            <span className="u-nums text-zinc-900" style={{ fontSize: 22, fontWeight: 500 }}>
-              {displayValue}
-            </span>
-          ) : (
-            <span className="u-nums text-ink-tertiary" style={{ fontSize: 22, fontWeight: 500 }}>
-              {placeholderText}
-            </span>
-          )}
+      )}
+      {error && (
+        <div role="alert" className="mt-3 text-center text-14 text-alert-fg break-words">
+          {error}
         </div>
-        <button
-          type="button"
-          onClick={recorded ? finish : handleTender}
-          disabled={saving}
-          className="w-full u-focus-ring"
-          style={{
-            marginTop: 0,
-            padding: '18px 24px',
-            fontSize: 18,
-            fontWeight: 500,
-            background: '#111111',
-            color: '#FFFFFF',
-            border: 'none',
-            opacity: saving ? 0.6 : 1,
-          }}
-        >
-          {recorded ? 'Done' : saving ? 'Recording…' : 'Tender'}
-        </button>
-        {recorded && (
-          <div className="text-zinc-900" style={{ fontSize: 15, marginTop: 12, textAlign: 'center' }}>
-            Payment recorded. No receipt went out for this payment.
-          </div>
-        )}
-        {error && (
-          <div className="text-alert-fg" style={{ fontSize: 13, marginTop: 10, textAlign: 'center' }}>
-            {error}
-          </div>
-        )}
-      </div>
-
-      {/* Spacer — numpad hugs the bottom */}
-      <div className="flex-1" />
-
-      {/* Numpad */}
-      <div
-        className="grid grid-cols-3 border-t border-hairline border-zinc-200"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0)' }}
+      )}
+      <fieldset
+        disabled={saving || !!recorded}
+        className="visit-sheet-keypad grid w-full min-w-0 border-0 grid-cols-3 gap-2 disabled:opacity-50"
       >
-        {['1','2','3','4','5','6','7','8','9'].map((d) => (
-          <button
-            key={d}
-            type="button"
-            onClick={() => pressDigit(d)}
-            className="u-focus-ring"
-            style={keyStyle}
-          >
+        {['1','2','3','4','5','6','7','8','9','00','0'].map((d) => (
+          <Button key={d} density="touch" variant="ghost" className="!min-h-12 !text-[22px] u-nums" onClick={() => pressDigit(d)}>
             {d}
-          </button>
+          </Button>
         ))}
-        <button
-          type="button"
-          onClick={() => pressDigit('00')}
-          className="u-focus-ring"
-          style={{ ...keyStyle, background: '#E5E5E5' }}
-        >
-          00
-        </button>
-        <button
-          type="button"
-          onClick={() => pressDigit('0')}
-          className="u-focus-ring"
-          style={keyStyle}
-        >
-          0
-        </button>
-        <button
-          type="button"
-          onClick={pressBackspace}
-          aria-label="Backspace"
-          className="u-focus-ring flex items-center justify-center"
-          style={{ ...keyStyle, background: '#E5E5E5' }}
-        >
+        <Button density="touch" variant="ghost" onClick={pressBackspace} aria-label="Backspace">
           <Delete size={22} strokeWidth={1.75} />
-        </button>
-      </div>
-    </div>
+        </Button>
+      </fieldset>
+    </PaymentSheet>
   );
 }
-
-const keyStyle = {
-  height: 68,
-  fontSize: 24,
-  fontWeight: 500,
-  color: '#111111',
-  background: '#FFFFFF',
-  border: 'none',
-  borderRight: '1px solid #E5E5E5',
-  borderBottom: '1px solid #E5E5E5',
-  cursor: 'pointer',
-};

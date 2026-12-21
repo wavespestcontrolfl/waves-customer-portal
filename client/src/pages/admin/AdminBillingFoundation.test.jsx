@@ -30,13 +30,13 @@ describe("Admin billing failure and draft boundaries", () => {
     });
     vi.stubGlobal("fetch", fetch);
     renderRecovery();
-    await screen.findByText("Recovery unavailable");
-    expect(screen.queryByText("$0.00")).not.toBeInTheDocument();
-    expect(screen.queryByText("No outstanding balances.")).not.toBeInTheDocument();
+    await screen.findByText("Visits couldn't be loaded.");
+    expect(screen.queryByText("0 visits · 0 customers · $0.00")).not.toBeInTheDocument();
+    expect(screen.queryByText(/No uninvoiced visits/)).not.toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByText("No outstanding balances.");
-    expect(screen.getAllByText("$0.00").length).toBeGreaterThan(0);
+    await screen.findByText("No uninvoiced visits in the last 90 days.");
+    expect(screen.getByText("0 visits · 0 customers · $0.00")).toBeInTheDocument();
     expect(fetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
   });
 
@@ -67,7 +67,7 @@ describe("Admin billing failure and draft boundaries", () => {
     expect(JSON.parse(write[1].body)).toEqual({ display_name: "Example payer", company_name: "", ap_email: "", ap_phone: "", billing_address_line1: "", billing_city: "", billing_state: "", billing_zip: "", payment_terms: "net30", requires_po: false, tax_exempt: false, tax_exempt_cert: "", notes: "Keep this draft", active: true });
   });
 
-  it.each(["change window", "mark free"])("clears a previous Bill failure when the operator chooses to %s", async (nextAction) => {
+  it.each(["show older visits", "mark free"])("clears a previous Bill failure when the operator chooses to %s", async (nextAction) => {
     const fetch = vi.fn(async (url, options) => {
       if (options?.method === "POST") return url.endsWith("/bill") ? response({ error: "Invoice failed" }, 503) : response({ ok: true });
       if (url.includes("/leaks?")) return response({ summary: {}, leaks: [{ scheduled_service_id: "visit-a", customer: "Avery Example", price: 120, billable: true }] });
@@ -76,17 +76,17 @@ describe("Admin billing failure and draft boundaries", () => {
     });
     vi.stubGlobal("fetch", fetch);
     renderRecovery();
-    fireEvent.click(await screen.findByRole("button", { name: "Bill", exact: true }));
-    await screen.findByText("Invoice failed");
-    if (nextAction === "change window") {
-      fireEvent.change(screen.getByLabelText("Visit window"), { target: { value: "60" } });
-      await screen.findByRole("button", { name: "Bill", exact: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Create draft", exact: true }));
+    await screen.findByText("Avery Example: Invoice failed");
+    if (nextAction === "show older visits") {
+      fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+      await screen.findByRole("button", { name: "Create draft", exact: true });
     } else {
       fireEvent.click(screen.getByRole("button", { name: "Mark free", exact: true }));
       fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark free", exact: true }));
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     }
-    expect(screen.queryByText("Invoice failed")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Invoice failed/)).not.toBeInTheDocument();
   });
 
   it("starts a new free-visit draft when opening another visit after cancelling", async () => {
@@ -294,6 +294,47 @@ describe("Admin billing failure and draft boundaries", () => {
     expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toEqual([
       ["/api/admin/payers/42/statements/71/followups/send-now", expect.objectContaining({ method: "POST", body: "{}" })],
     ]);
+  });
+
+  it("opens the existing aging dialog from Unpaid statements and the detail sheet from each row's Statements action", async () => {
+    const fetch = vi.fn(async (url) => {
+      if (url.includes("/admin/payers/ar-aging")) {
+        return response({
+          statement_count: 1,
+          outstanding_total: 240,
+          past_due_total: 100,
+          oldest_days_past_due: 20,
+          buckets: {
+            current: { amount: 140, count: 1 },
+            b1_15: { amount: 0, count: 0 },
+            b16_30: { amount: 100, count: 1 },
+            b31_45: { amount: 0, count: 0 },
+            b45_plus: { amount: 0, count: 0 },
+          },
+          by_terms: {},
+          payers: [],
+        });
+      }
+      if (url.endsWith("/statements")) return response({ statements: [] });
+      if (url.endsWith("/ar")) return response(ar);
+      if (url.includes("/admin/payers?")) return response({ payers: [{ ...payer, company_name: "Example Co", ap_email: "ap@example.com", requires_po: true }] });
+      return response({});
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(<MemoryRouter><PayersPage /></MemoryRouter>);
+    await screen.findByRole("button", { name: payer.display_name });
+    expect(screen.getByText("Example Co")).toBeInTheDocument();
+    expect(screen.getByText("ap@example.com")).toBeInTheDocument();
+    expect(screen.getByText("Net 30 · PO required")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Unpaid statements" }));
+    const arDialog = within(await screen.findByRole("dialog", { name: "Payer AR aging" }));
+    expect(await arDialog.findByText("45+ days")).toBeInTheDocument();
+    fireEvent.click(arDialog.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Payer AR aging" })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: `Statements for ${payer.display_name}` }));
+    expect(await screen.findByRole("heading", { name: payer.display_name })).toBeInTheDocument();
   });
 
   it("reports failed payer AR as unavailable, while a successful zero-count response is empty", async () => {

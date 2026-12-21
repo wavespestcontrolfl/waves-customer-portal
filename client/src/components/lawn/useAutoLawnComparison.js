@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { photoSetSignature } from "./lawnAssessmentDraft";
 
-export const AUTO_COMPARE_DELAY_MS = 3000;
+export const AUTO_COMPARE_DELAY_MS = 8000;
 
 function isValidAssessResponse(response) {
   return Boolean(response && response.success !== false && response.assessment && response.assessment.id);

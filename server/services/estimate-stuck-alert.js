@@ -549,11 +549,12 @@ function hasCommercialProposalPrice(row) {
   return [...buildingLines, ...programLines, ...corrective].some(lineHasPositiveAmount);
 }
 
+function hasStoredTotal(row) {
+  return Number(row?.annual_total || 0) > 0 || Number(row?.onetime_total || 0) > 0 || Number(row?.monthly_total || 0) > 0;
+}
+
 function draftHasPrice(row) {
-  if (Number(row?.annual_total || 0) > 0 || Number(row?.onetime_total || 0) > 0 || Number(row?.monthly_total || 0) > 0) {
-    return true;
-  }
-  return hasCommercialProposalPrice(row);
+  return hasStoredTotal(row) || hasCommercialProposalPrice(row);
 }
 
 function toActionableDraft(row, nowMs) {
@@ -567,6 +568,7 @@ function toActionableDraft(row, nowMs) {
     needsPrice: !draftHasPrice(row),
     annualTotal: Number(row.annual_total || 0),
     oneTimeTotal: Number(row.onetime_total || 0),
+    monthlyTotal: Number(row.monthly_total || 0),
   };
 }
 
@@ -612,10 +614,12 @@ function isActionableDraftCandidate(row, sentByKey, kept, bookedByCustomer) {
   return !kept.some((prev) => isDuplicateDraftForSameOwnerAndProperty(row, prev));
 }
 
-function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now, bookedByCustomer = null) {
+function filterActionableUnsentDrafts(rawDrafts, deliveredRows, now, bookedByCustomer = null, { pricedOnly = false } = {}) {
   const nowMs = now.getTime();
   const sentByKey = buildSentByOwnerMap(enrichSupersededDeliveryRows(deliveredRows));
-  const sorted = [...(rawDrafts || [])].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  const sorted = [...(rawDrafts || [])]
+    .filter((row) => !pricedOnly || hasStoredTotal(row))
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
   const kept = [];
   for (const row of sorted) {
     if (!isActionableDraftCandidate(row, sentByKey, kept, bookedByCustomer)) continue;
@@ -690,19 +694,9 @@ async function loadSupersededDeliveredEstimates(conn, since) {
     );
 }
 
-/**
- * Daily morning admin digest of genuinely actionable unsent estimate drafts
- * aged >=24h (flagging >=72h as overdue and $0 drafts as "needs price").
- * Skips synthetic/placeholder drafts, pending call-booked assessment predrafts,
- * contactless rows, test customers, duplicates per prospect+property, booked visits,
- * and drafts superseded by a newer verified quote handoff, websiteLinkText, or view.
- * Zero customer comms; closes prior day bells automatically when cleared.
- */
-async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = raiseAdminAlert } = {}) {
-  const dateEt = etDateString(now);
-  const dedupeKey = `${UNSENT_DRAFT_KEY_PREFIX}${dateEt}`;
+async function loadActionableUnsentDrafts({ now = new Date(), conn = db, lookbackDays = UNSENT_DRAFT_LOOKBACK_DAYS, pricedOnly = false } = {}) {
   const cutoff24h = new Date(now.getTime() - UNSENT_DRAFT_MIN_AGE_MS);
-  const lookback = new Date(now.getTime() - UNSENT_DRAFT_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
+  const lookback = new Date(now.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
 
   const rawDrafts = await conn('estimates')
     .where({ status: 'draft' })
@@ -727,16 +721,26 @@ async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = r
       conn.raw("(SELECT ss.status FROM scheduled_services ss WHERE ss.id::text = COALESCE(estimates.estimate_data ->> 'scheduled_service_id', estimates.estimate_data -> 'assessment_exception' ->> 'scheduled_service_id') LIMIT 1) AS assessment_visit_status"),
     );
 
-  if (!Array.isArray(rawDrafts) || rawDrafts.length === 0) {
-    const closed = await closePriorUnsentDraftKeys(conn, now, null, 'cleared', 'Cleared — no aged unsent estimate drafts');
-    return { dateEt, count: 0, overdueCount: 0, needsPriceCount: 0, outcome: 'clean', closed };
-  }
-
+  if (!Array.isArray(rawDrafts) || rawDrafts.length === 0) return [];
   const [deliveredRows, bookedByCustomer] = await Promise.all([
     loadSupersededDeliveredEstimates(conn, lookback),
     loadBookedVisitsForDrafts(conn, rawDrafts),
   ]);
-  const items = filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now, bookedByCustomer);
+  return filterActionableUnsentDrafts(rawDrafts, Array.isArray(deliveredRows) ? deliveredRows : [], now, bookedByCustomer, { pricedOnly });
+}
+
+/**
+ * Daily morning admin digest of genuinely actionable unsent estimate drafts
+ * aged >=24h (flagging >=72h as overdue and $0 drafts as "needs price").
+ * Skips synthetic/placeholder drafts, pending call-booked assessment predrafts,
+ * contactless rows, test customers, duplicates per prospect+property, booked visits,
+ * and drafts superseded by a newer verified quote handoff, websiteLinkText, or view.
+ * Zero customer comms; closes prior day bells automatically when cleared.
+ */
+async function runUnsentDraftAgingAlert({ now = new Date(), conn = db, raise = raiseAdminAlert } = {}) {
+  const dateEt = etDateString(now);
+  const dedupeKey = `${UNSENT_DRAFT_KEY_PREFIX}${dateEt}`;
+  const items = await loadActionableUnsentDrafts({ now, conn, lookbackDays: UNSENT_DRAFT_LOOKBACK_DAYS });
   if (items.length === 0) {
     const closed = await closePriorUnsentDraftKeys(conn, now, null, 'cleared', 'Cleared — no aged unsent estimate drafts');
     return { dateEt, count: 0, overdueCount: 0, needsPriceCount: 0, outcome: 'clean', closed };
@@ -771,6 +775,7 @@ module.exports = {
   noteExpiredReturn,
   noteStillDeciding,
   closeSettledStuckAlerts,
+  loadActionableUnsentDrafts,
   runUnsentDraftAgingAlert,
   categorySilenced,
   _private: { holdLabel, refusalWhy, expiredWhy, settledReason, ROUTINE_ACCEPT_CODES, filterActionableUnsentDrafts, buildUnsentDraftDigestSpec, UNSENT_DRAFT_KEY_PREFIX },

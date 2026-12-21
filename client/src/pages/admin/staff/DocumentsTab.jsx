@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   File as FileIcon,
@@ -6,9 +8,10 @@ import {
   Image as ImageIcon,
 } from "lucide-react";
 import useIsMobile from "../../../hooks/useIsMobile";
+import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import { etDateString } from "../../../lib/timezone";
 import {
-  API_BASE, D, MONO,
+  API_BASE, D, MONO, tint,
   adminFetch, sCard, sBtn, sBadge, sInput, errMessage, LoadFailedNotice,
 } from "./staffShared";
 
@@ -27,13 +30,13 @@ const DOC_CATEGORIES = [
 ];
 
 const DOC_CAT_COLORS = {
-  sop: "#3F3F46", // zinc-700
-  onboarding: "#15803D", // green
-  offer_letter: "#52525B", // zinc-600 — distinct from sop
-  policy: "#A16207", // amber
-  training: "#18181B", // zinc-900 (was hardcoded sky-500)
-  safety: "#991B1B", // alert-fg red
-  general: "#71717A", // zinc-500 muted
+  sop: "var(--staff-zinc-strong, #3F3F46)", // zinc-700
+  onboarding: "var(--staff-green, #15803D)", // green
+  offer_letter: "var(--staff-zinc-mid, #52525B)", // zinc-600 — distinct from sop
+  policy: "var(--staff-amber, #A16207)", // amber
+  training: "var(--staff-accent, #18181B)", // zinc-900 (was hardcoded sky-500)
+  safety: "var(--staff-red, #991B1B)", // alert-fg red
+  general: "var(--staff-muted, #71717A)", // zinc-500 muted
 };
 
 const FILE_ICON_COMPONENTS = {
@@ -53,10 +56,70 @@ function renderFileTypeIcon(fileType) {
   const IconComp = typeof fileType === "string" && Object.hasOwn(FILE_ICON_COMPONENTS, fileType)
     ? FILE_ICON_COMPONENTS[fileType]
     : FileIcon;
-  return <IconComp size={22} strokeWidth={1.75} color="#04395E" aria-hidden="true" />;
+  return <IconComp size={22} strokeWidth={1.75} color={D.docIconFg} aria-hidden="true" />;
 }
 
-export function DocumentsTab({ showToast }) {
+function useScrollToUpload(ready, revealCount, ref) {
+  useEffect(() => {
+    if (ready && revealCount > 0) {
+      ref.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }, [ready, revealCount, ref]);
+}
+
+function DocumentsHeader({ docsArchived, showArchived, onToggleArchived, onUpload, mobileActionTarget }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        marginBottom: 16,
+        flexWrap: "wrap",
+        gap: 10,
+      }}
+    >
+      {" "}
+      <div style={{ fontSize: 16, fontWeight: 700, color: D.heading }}>
+        {docsArchived ? "Archived documents" : "Documents"}
+      </div>{" "}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button
+          onClick={onToggleArchived}
+          aria-pressed={showArchived}
+          style={sBtn("transparent", D.muted)}
+        >
+          {showArchived ? "Show active" : "Show archived"}
+        </button>
+        {!showArchived && (
+          <AdminMobileAction target={mobileActionTarget} label="Upload Document" onClick={() => onUpload(true)}>
+            <button onClick={() => onUpload(false)} style={sBtn(D.teal, D.white)}>
+              + Upload Document
+            </button>
+          </AdminMobileAction>
+        )}
+      </div>{" "}
+    </div>
+  );
+}
+
+function EmptyUploadAction({ mobileActionTarget, showArchived, onClick }) {
+  const isPhone = useIsMobile();
+  if (isPhone && mobileActionTarget && !showArchived) return null;
+  return (
+    <button onClick={onClick} style={sBtn(D.teal, D.white)}>
+      + Upload First Document
+    </button>
+  );
+}
+
+function DocumentsTab({
+  confirm,
+  showToast,
+  mobileActionTarget,
+  initialShowUpload = false,
+  onRevealUpload,
+}) {
   const isMobile = useIsMobile(640);
   const [docs, setDocs] = useState([]);
   const [techs, setTechs] = useState([]);
@@ -72,7 +135,10 @@ export function DocumentsTab({ showToast }) {
   // shows the other view's action while the next read is on its way.
   const [showArchived, setShowArchived] = useState(false);
   const [docsArchived, setDocsArchived] = useState(false);
-  const [showUpload, setShowUpload] = useState(false);
+  const [showUpload, setShowUpload] = useState(initialShowUpload);
+  const [revealCount, setRevealCount] = useState(initialShowUpload ? 1 : 0);
+  const uploadFormRef = useRef(null);
+  useScrollToUpload(!loading && showUpload, revealCount, uploadFormRef);
   const [uploadForm, setUploadForm] = useState({
     title: "",
     category: "general",
@@ -201,7 +267,8 @@ export function DocumentsTab({ showToast }) {
   };
 
   const handleDelete = async (doc) => {
-    if (!confirm(`Archive "${doc.title}"? You can restore it from Show archived.`)) return;
+    const question = `Archive "${doc.title}"? You can restore it from Show archived.`;
+    if (!(await confirm(question, { confirmLabel: "Archive document" }))) return;
     try {
       await adminFetch(`/admin/timetracking/documents/${doc.id}`, {
         method: "DELETE",
@@ -280,39 +347,17 @@ export function DocumentsTab({ showToast }) {
 
   return (
     <div>
-      {" "}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 16,
-          flexWrap: "wrap",
-          gap: 10,
+      <DocumentsHeader
+        docsArchived={docsArchived}
+        showArchived={showArchived}
+        onToggleArchived={() => setShowArchived((value) => !value)}
+        onUpload={(reveal) => {
+          setShowUpload(true);
+          if (reveal) setRevealCount((count) => count + 1);
+          onRevealUpload?.();
         }}
-      >
-        {" "}
-        <div style={{ fontSize: 16, fontWeight: 700, color: D.heading }}>
-          {docsArchived ? "Archived documents" : "Documents"}
-        </div>{" "}
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <button
-            onClick={() => setShowArchived((value) => !value)}
-            aria-pressed={showArchived}
-            style={sBtn(D.card, D.text)}
-          >
-            {showArchived ? "Show active" : "Show archived"}
-          </button>
-          {!showArchived && (
-            <button
-              onClick={() => setShowUpload(true)}
-              style={sBtn(D.teal, D.white)}
-            >
-              + Upload Document
-            </button>
-          )}
-        </div>{" "}
-      </div>
+        mobileActionTarget={mobileActionTarget}
+      />
       {/* Tech filter pills — All / Company / one-per-tech. Hidden when
           there are no techs to assign to. */}
       {techs.length > 0 && (
@@ -404,7 +449,7 @@ export function DocumentsTab({ showToast }) {
       </div>
       {/* Upload form */}
       {showUpload && (
-        <div style={{ ...sCard, borderColor: D.teal + "44" }}>
+        <div ref={uploadFormRef} style={{ ...sCard, borderColor: tint(D.teal, 28) }}>
           {" "}
           <div
             style={{
@@ -590,7 +635,7 @@ export function DocumentsTab({ showToast }) {
             return (
               <div
                 key={doc.id}
-                style={{ ...sCard, borderColor: D.teal + "44" }}
+                style={{ ...sCard, borderColor: tint(D.teal, 28) }}
               >
                 {" "}
                 <div
@@ -745,8 +790,8 @@ export function DocumentsTab({ showToast }) {
                     width: 38,
                     height: 38,
                     borderRadius: 8,
-                    background: "#F1F7FA",
-                    border: "1px solid #D5DEE5",
+                    background: D.docIconBg,
+                    border: `1px solid ${D.docIconBorder}`,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -780,7 +825,7 @@ export function DocumentsTab({ showToast }) {
                     }}
                   >
                     {" "}
-                    <span style={sBadge(catColor + "22", catColor)}>
+                    <span style={sBadge(tint(catColor), catColor)}>
                       {(
                         DOC_CATEGORIES.find((c) => c.value === doc.category) ||
                         {}
@@ -811,7 +856,7 @@ export function DocumentsTab({ showToast }) {
                       }}
                     >
                       {doc.technician_name && (
-                        <span style={sBadge(D.teal + "22", D.teal)}>
+                        <span style={sBadge(tint(D.teal), D.teal)}>
                           {doc.technician_name}
                         </span>
                       )}
@@ -860,7 +905,7 @@ export function DocumentsTab({ showToast }) {
                   </div>{" "}
                 </div>{" "}
               </div>{" "}
-              <div
+              <div className={docsArchived ? "staff-document-pair" : "u-mobile-slider"}
                 style={{
                   display: "flex",
                   gap: 6,
@@ -872,31 +917,14 @@ export function DocumentsTab({ showToast }) {
                 {" "}
                 <button
                   onClick={() => handleDownload(doc)}
-                  style={{
-                    padding: "5px 12px",
-                    background: D.teal + "22",
-                    border: "none",
-                    borderRadius: 6,
-                    color: D.teal,
-                    fontSize: 14,
-                    fontWeight: 500,
-                    cursor: "pointer",
-                  }}
+                  style={sBtn(D.teal, D.white)}
                 >
                   Download
                 </button>{" "}
                 {docsArchived ? (
                   <button
                     onClick={() => handleRestore(doc)}
-                    style={{
-                      padding: "5px 12px",
-                      background: "transparent",
-                      border: `1px solid ${D.border}`,
-                      borderRadius: 6,
-                      color: D.text,
-                      fontSize: 14,
-                      cursor: "pointer",
-                    }}
+                    style={sBtn(D.teal, D.white)}
                   >
                     Restore
                   </button>
@@ -915,29 +943,13 @@ export function DocumentsTab({ showToast }) {
                             : "",
                         });
                       }}
-                      style={{
-                        padding: "5px 12px",
-                        background: "transparent",
-                        border: `1px solid ${D.border}`,
-                        borderRadius: 6,
-                        color: D.muted,
-                        fontSize: 14,
-                        cursor: "pointer",
-                      }}
+                      style={sBtn(D.teal, D.white)}
                     >
                       Edit
                     </button>{" "}
                     <button
                       onClick={() => handleDelete(doc)}
-                      style={{
-                        padding: "5px 12px",
-                        background: "transparent",
-                        border: `1px solid ${D.border}`,
-                        borderRadius: 6,
-                        color: D.red,
-                        fontSize: 14,
-                        cursor: "pointer",
-                      }}
+                      style={sBtn("transparent", D.muted)}
                     >
                       Archive
                     </button>
@@ -975,14 +987,16 @@ export function DocumentsTab({ showToast }) {
             Upload SOPs, onboarding packets, offer letters, and other internal
             documents.
           </div>{" "}
-          <button
+          <EmptyUploadAction
+            mobileActionTarget={mobileActionTarget}
+            showArchived={showArchived}
             onClick={() => setShowUpload(true)}
-            style={sBtn(D.teal, D.white)}
-          >
-            + Upload First Document
-          </button>{" "}
+          />{" "}
         </div>
       ))}
     </div>
   );
 }
+
+const ConfirmedDocumentsTab = withStaffConfirmation(DocumentsTab);
+export { ConfirmedDocumentsTab as DocumentsTab };

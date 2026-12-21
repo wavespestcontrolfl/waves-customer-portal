@@ -196,6 +196,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('unblock_sender');
 // link_customer_family / unlink_customer_family: card lines come from their own previews (family-link-tools.js cardLines). They send nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('link_customer_family');
 CURATED_PREVIEW_TOOL_NAMES.add('unlink_customer_family');
+// save_field_dev_note: card lines come from its own preview (field-dev-notes-tools.js cardLines). Capture-only; runs zero code and sends nothing.
+CURATED_PREVIEW_TOOL_NAMES.add('save_field_dev_note');
 
 // Legacy-bare jobs with no mutation-free preview: what the launch does is
 // fixed and known, so the card states it explicitly (job launch, external
@@ -293,6 +295,7 @@ const ACTION_LABELS = {
   unblock_sender: 'Unblock an email sender (sends nothing)',
   link_customer_family: 'Link two customer profiles as the same family (sends nothing)',
   unlink_customer_family: 'Unlink a customer profile from its family (sends nothing)',
+  save_field_dev_note: 'Save a capture-only note to Field Dev Inbox (runs zero code, sends nothing)',
   block_sender: 'Block a sender',
   create_pending_estimate: 'Create an estimate',
   create_agent_estimate_draft: 'Save an estimate draft',
@@ -453,6 +456,7 @@ const CURATED_CARD_LINE_MODULES = Object.freeze({
   set_customer_bill_to: './bill-to-tools',
   set_customer_service_contact: './service-contact-tools',
   update_customer_irrigation: './lawn-irrigation-write-tools',
+  save_field_dev_note: './field-dev-notes-tools',
 });
 
 function buildContract({ toolName, params, displayParams, preview, summary }) {

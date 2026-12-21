@@ -94,11 +94,13 @@ const { etDateString } = require('../utils/datetime-et');
 const { lookupPropertyFromAITrio } = require('../services/property-lookup/ai-property-lookup');
 const ProjectEmail = require('../services/project-email');
 const projectsRouter = require('../routes/admin-projects');
+const { errorHandler } = require('../middleware/errors');
 
 function chain(overrides = {}) {
   return {
     where: jest.fn().mockReturnThis(),
     whereRaw: jest.fn().mockReturnThis(),
+    whereNot: jest.fn().mockReturnThis(),
     whereNull: jest.fn().mockReturnThis(),
     whereIn: jest.fn().mockReturnThis(),
     whereNotNull: jest.fn().mockReturnThis(),
@@ -145,9 +147,9 @@ function appServer() {
   const app = express();
   app.use(express.json());
   app.use('/admin/projects', projectsRouter);
-  app.use((err, _req, res, _next) => {
-    res.status(err.status || 500).json({ error: err.message });
-  });
+  // The app's own handler: a stand-in that trusts err.status would hide a refusal
+  // that production answers with "Internal server error".
+  app.use(errorHandler);
   const server = app.listen(0);
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
   return { server, baseUrl };
@@ -252,7 +254,67 @@ describe('admin projects routes', () => {
       expect(res.status).toBe(200);
       expect(body.activity).toEqual(activityRows);
       expect(activityRead.whereRaw).toHaveBeenCalledWith("a.metadata->>'project_id' = ?", ['project-1']);
+      // The storage clean-up note is not part of the report's history.
+      expect(activityRead.whereNot).toHaveBeenCalledWith('a.action', 'project_photo_delete_orphaned');
       expect(activityRead.limit).toHaveBeenCalledWith(100);
+    });
+  });
+
+  describe('a refusal reaches staff with its reason', () => {
+    const uploadPhoto = (baseUrl, blob, name) => {
+      const fd = new FormData();
+      fd.append('photo', blob, name);
+      return fetch(`${baseUrl}/admin/projects/project-1/photos`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tech-1' },
+        body: fd,
+      });
+    };
+
+    test('a photo over 15 MB', async () => {
+      await withServer(async (baseUrl) => {
+        const res = await uploadPhoto(baseUrl, pngBlob(15 * 1024 * 1024 + 1), 'large.png');
+        expect(res.status).toBe(413);
+        expect((await res.json()).error).toBe('The photo is larger than 15 MB');
+      });
+    });
+
+    test('a file type that is not accepted', async () => {
+      await withServer(async (baseUrl) => {
+        const res = await uploadPhoto(baseUrl, new Blob(['%PDF-1.4'], { type: 'application/pdf' }), 'scan.pdf');
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(/Only JPEG, PNG, GIF, or WebP/);
+      });
+    });
+
+    test('the AI writer is down', async () => {
+      db.mockImplementation(() => chain({ first: jest.fn().mockResolvedValue(null) }));
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/projects/ai-write-preview`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project_type: 'pest_inspection', findings: {}, recommendations: 'Sealed one gap.' }),
+        });
+        expect(res.status).toBe(503);
+        expect((await res.json()).error).toMatch(/AI could not write this report right now/);
+      });
+    });
+
+    test('an error this route did not write stays private, whatever status it carries', async () => {
+      db.mockImplementation(() => chain({
+        first: jest.fn().mockRejectedValue(Object.assign(new Error('storage key AKIA-EXAMPLE rejected'), { status: 403 })),
+      }));
+      const before = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      try {
+        await withServer(async (baseUrl) => {
+          const res = await fetch(`${baseUrl}/admin/projects/project-1/activity`, { headers: { Authorization: 'Bearer admin' } });
+          expect(res.status).toBe(500);
+          expect(await res.json()).toEqual({ error: 'Internal server error' });
+        });
+      } finally {
+        process.env.NODE_ENV = before;
+      }
     });
   });
 
@@ -269,7 +331,9 @@ describe('admin projects routes', () => {
     });
     const projectUpdate = chain();
     const projectUpdated = chain({
-      first: jest.fn().mockResolvedValue({ id: 'project-1', title: 'Updated title' }),
+      first: jest.fn().mockResolvedValue({
+        id: 'project-1', title: 'Updated title', wdo_signature: { image: 'signature-image' }, wdo_sent_filings: ['filing-archive'],
+      }),
     });
     // PUT persists inside a locked transaction now — the lock read consumes
     // one projects slot before the update.
@@ -290,6 +354,29 @@ describe('admin projects routes', () => {
       expect(res.status).toBe(200);
       expect(body.project.title).toBe('Updated title');
       expect(projectUpdate.update).toHaveBeenCalledWith(expect.objectContaining({ title: 'Updated title' }));
+      expect(JSON.stringify(body)).not.toMatch(/signature-image|filing-archive/);
+    });
+  });
+
+  test('a technician never learns that another customer or visit exists', async () => {
+    const rows = {
+      customers: { id: 'customer-1' },
+      service_records: { id: 'service-1', customer_id: 'customer-2', technician_id: 'tech-9' },
+      scheduled_services: { id: 'visit-1', customer_id: 'customer-2', technician_id: 'tech-9' },
+    };
+    const links = { customers: {}, service_records: { service_record_id: 'service-1' }, scheduled_services: { scheduled_service_id: 'visit-1' } };
+    // Each record missing, then each one belonging to somebody else.
+    const cases = Object.keys(rows).flatMap((table) => [[table, { ...rows, [table]: null }], [table, rows]]);
+    await withServer(async (baseUrl) => {
+      for (const [table, found] of cases) {
+        db.mockImplementation((name) => chain({ first: jest.fn().mockResolvedValue(found[name] || null) }));
+        const res = await fetch(`${baseUrl}/admin/projects`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech-1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ customer_id: 'customer-1', project_type: 'pest_inspection', ...links[table] }),
+        });
+        expect([table, res.status, (await res.json()).error]).toEqual([table, 403, 'Technician projects must be linked to an assigned visit']);
+      }
     });
   });
 
@@ -532,6 +619,67 @@ describe('admin projects routes', () => {
           expect(res.status).toBe(422);
           expect(body.code).toBe('project_type_linked_only');
         }
+      });
+    } finally {
+      delete db.schema;
+    }
+  });
+
+  test('unlinked one_time_pest_treatment create is rejected even while project_required keys keep it backed (owner ruling 2026-12-20)', async () => {
+    db.schema = { hasTable: jest.fn().mockResolvedValue(true) };
+    db.mockImplementation((table) => {
+      if (table === 'service_completion_profiles') return modeAwareProfilesChain({
+        flipped: [],
+        backed: [{ project_type: 'one_time_pest_treatment' }],
+      });
+      throw new Error(`Unexpected table query: ${table}`);
+    });
+
+    try {
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/projects`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ customer_id: 'customer-1', project_type: 'one_time_pest_treatment' }),
+        });
+        const body = await res.json();
+        expect(res.status).toBe(422);
+        expect(body.code).toBe('project_type_linked_only');
+      });
+    } finally {
+      delete db.schema;
+    }
+  });
+
+  test('one_time_pest_treatment cannot bypass linked-only guard by linking a pre-treat visit', async () => {
+    db.schema = { hasTable: jest.fn().mockResolvedValue(true) };
+    db.mockImplementation((table) => {
+      if (table === 'scheduled_services') return chain({
+        first: jest.fn().mockResolvedValue({ id: 'svc-pretreat', service_id: null, service_type: 'Slab Pre-Treat Termite Service', customer_id: 'customer-1' }),
+      });
+      if (table === 'services') return chain({ first: jest.fn().mockResolvedValue(null) });
+      if (table === 'service_completion_profiles') return modeAwareProfilesChain({
+        flipped: [],
+        backed: [{ project_type: 'one_time_pest_treatment' }],
+        first: null,
+      });
+      throw new Error(`Unexpected table query: ${table}`);
+    });
+
+    try {
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/projects`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customer_id: 'customer-1',
+            project_type: 'one_time_pest_treatment',
+            scheduled_service_id: 'svc-pretreat',
+          }),
+        });
+        const body = await res.json();
+        expect(res.status).toBe(422);
+        expect(body.code).toBe('project_type_link_mismatch');
       });
     } finally {
       delete db.schema;

@@ -56,7 +56,9 @@ describe('readCampaignGeoTargets', () => {
     });
     expect(oneLine(mockCustomer.query.mock.calls[0][0])).toBe(
       'SELECT campaign.id, campaign.advertising_channel_type, campaign.geo_target_type_setting.positive_geo_target_type, '
-      + 'campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_spend.cpc_bid_ceiling_micros FROM campaign WHERE campaign.id = 9000000001',
+      + 'campaign.bidding_strategy_type, campaign.bidding_strategy, campaign.target_spend.cpc_bid_ceiling_micros, '
+      + 'campaign.network_settings.target_search_network, campaign.network_settings.target_content_network, '
+      + 'campaign_budget.explicitly_shared FROM campaign WHERE campaign.id = 9000000001',
     );
     expect(oneLine(mockCustomer.query.mock.calls[1][0])).toBe(
       'SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.type, campaign_criterion.location.geo_target_constant FROM campaign_criterion '
@@ -153,6 +155,7 @@ describe('readCampaignGeoTargets', () => {
       targets: [],
       biddingStrategyType: 'TARGET_SPEND',
       cpcBidCeilingDollars: 15,
+      isPortfolioBidding: true,
     });
     expect(oneLine(mockCustomer.query.mock.calls[1][0])).toBe(
       'SELECT bidding_strategy.id, bidding_strategy.target_spend.cpc_bid_ceiling_micros FROM bidding_strategy WHERE bidding_strategy.id = 777',
@@ -317,5 +320,104 @@ describe('syncCampaignZipTargets', () => {
     });
     expect(bad).toEqual({ ok: false, mutated: true, readbackFailed: true, added: 1, removed: 1 });
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('read-back mismatch'));
+  });
+});
+
+describe('pauseCampaign with verifyReadback', () => {
+  beforeEach(() => {
+    mockCustomer.mutateResources = jest.fn().mockResolvedValue({});
+  });
+  afterEach(() => {
+    delete mockCustomer.mutateResources;
+  });
+
+  test('pauses an active campaign and verifies PAUSED on read-back', async () => {
+    mockCustomer.query
+      .mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.ENABLED } }])
+      .mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.PAUSED } }]);
+    const out = await GoogleAds.pauseCampaign('9000000001', { verifyReadback: true });
+    expect(out).toEqual({
+      success: true,
+      verified: true,
+      platformCampaignId: '9000000001',
+      status: 'paused',
+      previousStatus: 'active',
+    });
+    expect(mockCustomer.mutateResources).toHaveBeenCalledTimes(1);
+  });
+
+  test('no-ops without mutating when campaign is already PAUSED on Google', async () => {
+    mockCustomer.query.mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.PAUSED } }]);
+    const out = await GoogleAds.pauseCampaign('9000000001', { verifyReadback: true });
+    expect(out).toEqual({
+      success: true,
+      noop: true,
+      verified: true,
+      platformCampaignId: '9000000001',
+      status: 'paused',
+      previousStatus: 'paused',
+    });
+    expect(mockCustomer.mutateResources).not.toHaveBeenCalled();
+  });
+
+  test('reports mutated + readbackFailed when campaign still reads ENABLED or read-back throws', async () => {
+    mockCustomer.query
+      .mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.ENABLED } }])
+      .mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.ENABLED } }]);
+    const mismatch = await GoogleAds.pauseCampaign('9000000001', { verifyReadback: true });
+    expect(mismatch).toEqual({
+      success: false,
+      mutated: true,
+      readbackFailed: true,
+      platformCampaignId: '9000000001',
+      status: 'unknown',
+      previousStatus: 'active',
+    });
+
+    mockCustomer.query
+      .mockResolvedValueOnce([{ campaign: { id: 9000000001, status: enums.CampaignStatus.ENABLED } }])
+      .mockRejectedValueOnce(new Error('timeout'));
+    const readbackErr = await GoogleAds.pauseCampaign('9000000001', { verifyReadback: true });
+    expect(readbackErr).toMatchObject({ success: false, mutated: true, readbackFailed: true });
+
+    expect(await GoogleAds.pauseCampaign('bad-id', { verifyReadback: true })).toBeNull();
+  });
+});
+
+describe('updateBudget expectedBudgetDollars live-drift check', () => {
+  beforeEach(() => {
+    mockCustomer.mutateResources = jest.fn().mockResolvedValue({});
+  });
+  afterEach(() => {
+    delete mockCustomer.mutateResources;
+  });
+
+  test('refuses to mutate when live Google budget drifted from expectedBudgetDollars (protects manual edits)', async () => {
+    mockCustomer.query.mockResolvedValueOnce([{
+      campaign: { id: 9000000001, campaign_budget: 'customers/1234567890/campaignBudgets/1' },
+      campaign_budget: { explicitly_shared: false, amount_micros: 5000000 }, // owner changed $0.30 -> $5.00
+    }]);
+    const out = await GoogleAds.updateBudget('9000000001', 10, { expectedBudgetDollars: 0.3, verifyReadback: true });
+    expect(out).toMatchObject({ success: false, noop: true, mismatch: true, dailyBudget: 5, previousDailyBudget: 5 });
+    expect(mockCustomer.mutateResources).not.toHaveBeenCalled();
+
+    // Adjacent 1-cent edits ($0.29 and $0.31 vs expected $0.30) MUST also refuse mutation (exact integer-cent equality)!
+    for (const [micros, dollars] of [[290000, 0.29], [310000, 0.31]]) {
+      mockCustomer.query.mockResolvedValueOnce([{
+        campaign: { id: 9000000001, campaign_budget: 'customers/1234567890/campaignBudgets/1' },
+        campaign_budget: { explicitly_shared: false, amount_micros: micros },
+      }]);
+      const adj = await GoogleAds.updateBudget('9000000001', 10, { expectedBudgetDollars: 0.3, verifyReadback: true });
+      expect(adj).toMatchObject({ success: false, noop: true, mismatch: true, dailyBudget: dollars });
+      expect(mockCustomer.mutateResources).not.toHaveBeenCalled();
+    }
+
+    // Standalone isSearchCampaign verifies Search vs non-Search vs failure independently of geo/bidding queries
+    mockCustomer.query.mockResolvedValueOnce([{ campaign: { advertising_channel_type: enums.AdvertisingChannelType.SEARCH } }]);
+    expect(await GoogleAds.isSearchCampaign('9000000001')).toBe(true);
+    mockCustomer.query.mockResolvedValueOnce([{ campaign: { advertising_channel_type: enums.AdvertisingChannelType.PERFORMANCE_MAX } }]);
+    expect(await GoogleAds.isSearchCampaign('9000000001')).toBe(false);
+    mockCustomer.query.mockRejectedValueOnce(new Error('timeout'));
+    expect(await GoogleAds.isSearchCampaign('9000000001')).toBeNull();
   });
 });

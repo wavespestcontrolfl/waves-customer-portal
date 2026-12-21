@@ -152,6 +152,31 @@ const KEEP_OPEN_ACTIVE_OVERLAP_SQL = "COALESCE(COALESCE(category, '') = 'schedul
 const isKeptActiveOverlap = (row, meta) => row.category === 'schedule_conflict'
   || (row.category === 'schedule' && Array.isArray(meta?.conflicting_visit_ids) && meta.conflicting_visit_ids.length > 0)
   || String(meta?.dedupeKey || '').startsWith('same-start-visits:');
+// Regulatory emails, security alerts, accepted recurring plan schedule reviews, unanswered
+// missed calls, low-rating reviews, re-service requests, stuck bookings, and new commercial
+// bid invites stay open past 72 quiet hours up to the 30-day age30 ceiling (owner 2026-12-19, 2026-12-20).
+const KEEP_OPEN_CRITICAL_OPS_SQL = "COALESCE(COALESCE(category, '') IN ('missed_call', 'review_low_rating', 'estimate_stuck')"
+  + " OR (COALESCE(category, '') = 'email_alert' AND (COALESCE(metadata->>'triggerKey', '') = 'regulatory_email_alert' OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'email-regulatory:')))"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'api-alert-email-')"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'content-approval-unauth')"
+  + " OR COALESCE(metadata->>'doneWhen', '') = 'security_alert_reviewed'"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'accepted-schedule:')"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'reservice-booked:')"
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'bid-desk:new:'), FALSE)";
+const CRITICAL_OPS_CATEGORIES = new Set(['missed_call', 'review_low_rating', 'estimate_stuck']);
+const CRITICAL_OPS_PREFIXES = [
+  'api-alert-email-',
+  'content-approval-unauth',
+  'accepted-schedule:',
+  'reservice-booked:',
+  'bid-desk:new:',
+];
+const isKeptCriticalOps = (row, meta) => {
+  const dedupeKey = String(meta?.dedupeKey || '');
+  if (CRITICAL_OPS_CATEGORIES.has(row.category) || meta?.doneWhen === 'security_alert_reviewed') return true;
+  if (row.category === 'email_alert' && (meta?.triggerKey === 'regulatory_email_alert' || dedupeKey.startsWith('email-regulatory:'))) return true;
+  return CRITICAL_OPS_PREFIXES.some((prefix) => dedupeKey.startsWith(prefix));
+};
 // Who closes, and in what words, by rule: expireBatch is the one writer for both policies.
 const DONE_BY = { age30: RETENTION_BY, fyi7: RETENTION_BY, quiet72: QUIET_BY };
 const RESOLUTION_OF = { ...RESOLUTIONS, quiet72: QUIET_RESOLUTION };
@@ -170,6 +195,8 @@ const RERING = [
     decision: 'expire: only a new quote form from the same customer raises it again' },
   { emitter: 'stock-shortfall', files: ['services/complete-scheduled-service.js', 'services/inventory-operations.js'], prefixes: ['stock-shortfall:'], kind: 'event',
     decision: 'expire: only another visit that overdraws the same product raises it again' },
+  { emitter: 'unverified-stock-arrival', files: ['services/inventory-operations.js'], prefixes: ['unverified-stock-arrival:'], kind: 'event',
+    decision: 'expire: only another 0-to-positive restock while label_verified_at is still null raises it again' },
   { emitter: 'ib-model-failure', files: ['services/intelligence-bar/model-failure.js'], prefixes: ['ib:model-failure:'], kind: 'event',
     decision: 'expire: only a new failed model call raises it again (one an hour at most)' },
   { emitter: 'series-price-guard-over-last-paid', files: ['services/series-price-guards.js'], prefixes: ['series-price-guard:over-last-paid:'], kind: 'event',
@@ -243,6 +270,8 @@ const RERING = [
     decision: 'expire: permanent per-call/per-draft 3-minute office rescue alert; auto-closes once booked, sent/voided, dismissed, or past' },
   { emitter: 'unsent-estimate-drafts', files: ['services/estimate-stuck-alert.js'], prefixes: ['unsent-estimate-drafts:'], kind: 'periodic',
     decision: 'expire, capped: daily morning digest of unsent estimate drafts aged >=24h; closes automatically once all drafts are sent, superseded, or archived' },
+  { emitter: 'outbound-comms-catcher', files: ['services/outbound-comms-catcher.js'], prefixes: ['outbound-comms-catcher:'], kind: 'periodic',
+    decision: 'expire, capped: daytime cross-channel outbound-comms defect alert (auto-after-human clash, 5m SMS burst, or customer confusion reply); 3-week trial ends 2027-01-09 ET' },
 ];
 
 const parseMeta = (metadata) => {
@@ -708,7 +737,8 @@ const quietNarrow = (cutoff) => (query) => query.where('created_at', '<', cutoff
   .whereRaw(`NOT (${KEPT_MONEY_DEDUPE_SQL})`, KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES)
   .whereRaw(`NOT ${KEEP_OPEN_QUOTE_LEAD_SQL}`)
   .whereRaw(`NOT ${KEEP_OPEN_ACCEPTED_UNBOOKED_SQL}`)
-  .whereRaw(`NOT ${KEEP_OPEN_ACTIVE_OVERLAP_SQL}`);
+  .whereRaw(`NOT ${KEEP_OPEN_ACTIVE_OVERLAP_SQL}`)
+  .whereRaw(`NOT ${KEEP_OPEN_CRITICAL_OPS_SQL}`);
 
 // Judge one page: tally the summary and return the rows to close. A row with a recent sign of life is kept for now,
 // a row of a periodic emitter is held.
@@ -722,6 +752,7 @@ function planQuietPage(rows, now, summary) {
       || isKeptOpenQuoteLead(row, meta)
       || isKeptAcceptedUnbooked(row, meta)
       || isKeptActiveOverlap(row, meta)
+      || isKeptCriticalOps(row, meta)
     ) continue;
     if (nowMs - lastActivityMs(row, meta, nowMs) <= QUIET_HOURS * HOUR_MS) summary.kept.refreshed += 1;
     else if (ringRiskFor(row)?.kind === 'periodic') summary.held.periodic += 1;
@@ -846,10 +877,12 @@ module.exports = {
   KEEP_OPEN_QUOTE_LEAD_SQL,
   KEEP_OPEN_ACCEPTED_UNBOOKED_SQL,
   KEEP_OPEN_ACTIVE_OVERLAP_SQL,
+  KEEP_OPEN_CRITICAL_OPS_SQL,
   isKeptMoneyRow,
   isKeptOpenQuoteLead,
   isKeptAcceptedUnbooked,
   isKeptActiveOverlap,
+  isKeptCriticalOps,
   QUIET_HOURS,
   QUIET_RESOLUTION,
   QUIET_BY,

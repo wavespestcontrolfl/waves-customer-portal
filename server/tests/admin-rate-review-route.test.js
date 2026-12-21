@@ -97,6 +97,19 @@ const ROW = '3f1d2a6e-9b7c-4d21-8e5a-0c4b9a1f2d33';
 
 afterAll(() => { delete process.env.GATE_RATE_REVIEW; });
 
+test('a batch says in plain words why "Prepare notices" left a line out', async () => {
+  mockGetBatch.mockResolvedValue({ batchKey: '2026-12', approvalDigest: 'abc', rows: [
+    { id: 'known', flags: ['past_due', 'notice_hold:no_future_visit'] }, { id: 'new code', flags: ['notice_hold:not_listed_yet'] }, { id: 'not held', flags: ['past_due'] }, { id: 'no flags' },
+  ] });
+  await withServer(async (base) => {
+    const { body } = await call(base, 'GET', '/api/admin/rate-review/batches/2026-12');
+    expect(body.approvalDigest).toBe('abc');
+    expect(body.rows.map((row) => row.notice_hold_label)).toEqual([
+      'No upcoming visit of this plan is on the schedule to carry the new rate.', 'Held for review.', null, null,
+    ]);
+  });
+});
+
 describe('gate off', () => {
   test.each([
     ['GET', '/batches'], ['GET', '/batches/2026-12'], ['POST', '/batches/2026-12/build'], ['POST', '/batches/2026-12/digest'],

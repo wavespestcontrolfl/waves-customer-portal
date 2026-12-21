@@ -24,38 +24,44 @@ const {
   convertInventoryQuantity,
   normalizeInventoryUnit,
 } = require('./inventory-units');
-const { numberOrNull, packageMeasureClash } = require('./product-costing');
+const { numberOrNull, packageMeasure, packageMeasureClash } = require('./product-costing');
+const logger = require('./logger');
 
-function calculateInventoryCost({ product, deductedAmount, inventoryUnit, amount, amountUnit }) {
+function costFromUnitRate(product, deductedAmount, inventoryUnit, unitWeightOpt) {
   const costPerUnit = numberOrNull(product?.cost_per_unit);
-  if (Number.isFinite(costPerUnit) && costPerUnit >= 0) {
-    const costUnit = product.cost_unit || inventoryUnit;
-    const costQuantity = convertInventoryQuantity(deductedAmount, inventoryUnit, costUnit);
-    if (costQuantity != null) {
-      return {
-        unitCost: costPerUnit,
-        costUsed: Number((costQuantity * costPerUnit).toFixed(4)),
-      };
-    }
-  }
+  if (!Number.isFinite(costPerUnit) || costPerUnit < 0) return null;
+  const costQuantity = convertInventoryQuantity(deductedAmount, inventoryUnit, product.cost_unit || inventoryUnit, unitWeightOpt);
+  return costQuantity != null
+    ? { unitCost: costPerUnit, costUsed: Number((costQuantity * costPerUnit).toFixed(4)) }
+    : null;
+}
 
+function isCountAgainstVolume(product, amountUnitDef, unitWeightOpt) {
+  if (amountUnitDef?.dimension !== 'count' || !unitWeightOpt || packageMeasure(product) !== 'volume') return false;
+  logger.warn(`[inventory-cost] Refused count-to-weight cost for volume package (${product?.name || product?.id || 'unknown'})`);
+  return true;
+}
+
+function costFromPackageShare(product, amount, amountUnit, unitWeightOpt) {
   const bestPrice = numberOrNull(product?.best_price);
   const unitSizeOz = numberOrNull(product?.unit_size_oz);
+  if (!Number.isFinite(bestPrice) || bestPrice < 0 || !Number.isFinite(unitSizeOz) || unitSizeOz <= 0) return null;
   const amountUnitDef = INVENTORY_UNITS[normalizeInventoryUnit(amountUnit)];
+  if (isCountAgainstVolume(product, amountUnitDef, unitWeightOpt)) return null;
   const canonicalOzUnit = amountUnitDef?.dimension === 'volume' ? 'fl_oz' : 'oz';
-  const usedOz = convertInventoryQuantity(amount, amountUnit, canonicalOzUnit);
-  if (
-    Number.isFinite(bestPrice) && bestPrice >= 0
-    && Number.isFinite(unitSizeOz) && unitSizeOz > 0
-    && usedOz != null && !packageMeasureClash(product, amountUnit)
-  ) {
-    return {
-      unitCost: Number((bestPrice / unitSizeOz).toFixed(4)),
-      costUsed: Number(((usedOz / unitSizeOz) * bestPrice).toFixed(4)),
-    };
-  }
+  const usedOz = convertInventoryQuantity(amount, amountUnit, canonicalOzUnit, unitWeightOpt);
+  if (usedOz == null || packageMeasureClash(product, amountUnit)) return null;
+  return {
+    unitCost: Number((bestPrice / unitSizeOz).toFixed(4)),
+    costUsed: Number(((usedOz / unitSizeOz) * bestPrice).toFixed(4)),
+  };
+}
 
-  return { unitCost: null, costUsed: null };
+function calculateInventoryCost({ product, deductedAmount, inventoryUnit, amount, amountUnit }) {
+  const unitWeightOpt = product?.unit_weight_oz != null ? { unitWeightOz: product.unit_weight_oz } : undefined;
+  return costFromUnitRate(product, deductedAmount, inventoryUnit, unitWeightOpt)
+    || costFromPackageShare(product, amount, amountUnit, unitWeightOpt)
+    || { unitCost: null, costUsed: null };
 }
 
 module.exports = { calculateInventoryCost };

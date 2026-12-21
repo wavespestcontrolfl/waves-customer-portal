@@ -89,7 +89,6 @@ export default function ScopeQuestionPrompt({ profile, question, answer, busy, o
           <Button
             key={a.value}
             size="sm"
-            variant={answer === a.value ? "primary" : "secondary"}
             disabled={busy}
             aria-pressed={answer === a.value}
             onClick={() => onAnswer(a.value)}

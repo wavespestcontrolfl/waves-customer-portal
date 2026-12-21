@@ -107,12 +107,12 @@ describe("PendingDraftsTab", () => {
   });
 
   it("locks every card while one mutation is in flight", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<PendingDraftsTab embedded />);
     await screen.findByText("Pat Customer");
     let finish;
     adminFetch.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     fireEvent.click(screen.getAllByText("Approve & send")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Send draft" }));
     // busyId names only d1, but d2's actions must lock too:
     // a second action would overwrite busyId and the first to finish
     // would re-enable everything with the other still pending.
@@ -125,26 +125,38 @@ describe("PendingDraftsTab", () => {
   });
 
   it("approve confirms, PUTs, and removes the card", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<PendingDraftsTab embedded />);
     await screen.findByText("Pat Customer");
     adminFetch.mockResolvedValueOnce({ success: true });
     fireEvent.click(screen.getAllByText("Approve & send")[0]);
+    expect(adminFetch).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Send draft" }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/drafts/d1/approve", { method: "PUT" }));
     await waitFor(() => expect(screen.queryByText("Pat Customer")).not.toBeInTheDocument());
     expect(screen.getByText("Sam Owner")).toBeInTheDocument();
   });
 
   it("a declined confirm sends nothing", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<PendingDraftsTab embedded />);
     await screen.findByText("Pat Customer");
     fireEvent.click(screen.getAllByText("Approve & send")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => {});
     expect(adminFetch).toHaveBeenCalledTimes(1); // only the initial list load
   });
 
+  it("does not send when a refresh replaces the draft during approval", async () => {
+    render(<PendingDraftsTab embedded />);
+    await screen.findByText("Pat Customer");
+    fireEvent.click(screen.getAllByText("Approve & send")[0]);
+    adminFetch.mockResolvedValueOnce({ drafts: [DRAFTS.drafts[1]], pendingCount: 1 });
+    await act(async () => refresh.callback());
+    expect(screen.queryByText("Pat Customer")).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Send draft" })));
+    expect(adminFetch.mock.calls.some(([, opts]) => opts?.method === "PUT")).toBe(false);
+  });
+
   it("revise sends the edited text through /revise", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<PendingDraftsTab embedded />);
     await screen.findByText("Sam Owner");
     fireEvent.click(screen.getAllByText("Revise")[1]);
@@ -152,6 +164,7 @@ describe("PendingDraftsTab", () => {
     fireEvent.change(textarea, { target: { value: "Tomorrow 9-11am. See you then." } });
     adminFetch.mockResolvedValueOnce({ success: true });
     fireEvent.click(screen.getByText("Send revised"));
+    fireEvent.click(screen.getByRole("button", { name: "Send revision" }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/drafts/d2/revise", {
       method: "PUT",
       body: JSON.stringify({ revisedResponse: "Tomorrow 9-11am. See you then." }),
@@ -159,13 +172,13 @@ describe("PendingDraftsTab", () => {
   });
 
   it("a 409 (already actioned elsewhere) reloads the live queue", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<PendingDraftsTab embedded />);
     await screen.findByText("Pat Customer");
     const conflict = Object.assign(new Error("Draft is no longer pending"), { status: 409 });
     adminFetch.mockRejectedValueOnce(conflict);
     adminFetch.mockResolvedValueOnce({ drafts: [], pendingCount: 0 });
     fireEvent.click(screen.getAllByText("Reject")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Reject draft" }));
     await waitFor(() => expect(screen.getByText("Draft is no longer pending")).toBeInTheDocument());
     await waitFor(() => expect(screen.getByText("No pending drafts", { exact: false })).toBeInTheDocument());
   });
@@ -226,26 +239,26 @@ describe("PendingDraftsTab", () => {
   });
 
   it("a terminal 422 (campaign retired) also reloads the live queue", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<PendingDraftsTab embedded />);
     await screen.findByText("Pat Customer");
     const ineligible = Object.assign(new Error("Campaign no longer eligible"), { status: 422 });
     adminFetch.mockRejectedValueOnce(ineligible);
     adminFetch.mockResolvedValueOnce({ drafts: [DRAFTS.drafts[1]], pendingCount: 1 });
     fireEvent.click(screen.getAllByText("Approve & send")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Send draft" }));
     await waitFor(() => expect(screen.getByText("Campaign no longer eligible")).toBeInTheDocument());
     await waitFor(() => expect(screen.queryByText("Pat Customer")).not.toBeInTheDocument());
     expect(screen.getByText("Sam Owner")).toBeInTheDocument();
   });
 
   it("a vanished lane filter falls back to All instead of stranding an empty view", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<PendingDraftsTab embedded />);
     await screen.findByText("Pat Customer");
     fireEvent.click(screen.getByText("Click follow-up 1")); // filter to Pat's lane
     expect(screen.queryByText("Sam Owner")).not.toBeInTheDocument();
     adminFetch.mockResolvedValueOnce({ success: true });
     fireEvent.click(screen.getByText("Reject")); // action the lane's last draft
+    fireEvent.click(screen.getByRole("button", { name: "Reject draft" }));
     await waitFor(() => expect(screen.queryByText("Pat Customer")).not.toBeInTheDocument());
     expect(screen.getByText("Sam Owner")).toBeInTheDocument(); // fell back to All
   });
@@ -352,7 +365,6 @@ describe("PendingDraftsTab", () => {
   });
 
   it("resumes polling after a revised draft is sent and unmounted", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<PendingDraftsTab embedded />);
     await screen.findByText("Pat Customer");
 
@@ -360,6 +372,7 @@ describe("PendingDraftsTab", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "Send this revision" } });
     adminFetch.mockResolvedValueOnce({ success: true });
     fireEvent.click(screen.getByText("Send revised"));
+    fireEvent.click(screen.getByRole("button", { name: "Send revision" }));
     await waitFor(() => expect(screen.queryByText("Pat Customer")).not.toBeInTheDocument());
 
     adminFetch.mockResolvedValueOnce({ drafts: [DRAFTS.drafts[1]], pendingCount: 1 });

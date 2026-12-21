@@ -81,8 +81,8 @@ const lookups = (fetcher) => fetcher.mock.calls
   .map((u) => Object.fromEntries(new URL(u, 'http://test').searchParams));
 
 async function addService(query, name) {
-  if (!screen.queryByPlaceholderText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
-  const box = screen.queryByPlaceholderText('Search services') || screen.getByPlaceholderText('Search to add service');
+  if (!screen.queryByLabelText('Search services')) fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
+  const box = screen.queryByLabelText('Search services') || screen.getByLabelText('Search to add service');
   fireEvent.change(box, { target: { value: query } });
   fireEvent.click(await screen.findByRole('button', { name: new RegExp(name, 'i') }));
 }
@@ -179,7 +179,7 @@ describe('the rodent trapping notice', () => {
     await screen.findByTestId('rodent-trapping-notice');
     const moved = futureDate(45);
     // The modal renders through a portal on document.body.
-    fireEvent.change(document.querySelector('input.waves-sq-date'), { target: { value: moved } });
+    fireEvent.change(document.querySelector('#new-appt-date'), { target: { value: moved } });
     await waitFor(() => expect(lookups(fetcher).map((q) => q.date)).toEqual([futureDate(30), moved]));
   });
 });

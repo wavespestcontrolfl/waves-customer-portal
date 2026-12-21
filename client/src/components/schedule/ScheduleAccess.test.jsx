@@ -128,6 +128,18 @@ describe('ScheduleAccessSection (Details)', () => {
     expect(screen.queryByLabelText('Neighborhood gate code')).not.toBeInTheDocument();
   });
 
+  it('says a code went to the home when the stop is in no neighborhood', async () => {
+    fetch.mockResolvedValueOnce(json(200, { accessCodes: [] }));
+    render(<ScheduleAccessSection service={SERVICE} variant="sheet" actions onChanged={vi.fn().mockResolvedValue(null)} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add gate code' }));
+    fireEvent.change(screen.getByLabelText('Neighborhood gate code'), { target: { value: '7777' } });
+    fetch.mockResolvedValueOnce(json(201, { status: 'active', scope: 'home' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved to this home.');
+  });
+
   it("shows the server's refusal and refreshes when the code changed under the screen", async () => {
     fetch.mockResolvedValueOnce(json(200, { accessCodes: [] }));
     const onChanged = vi.fn().mockResolvedValue(null);

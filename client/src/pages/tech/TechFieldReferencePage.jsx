@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, BookMarked, ChevronDown, ChevronRight, Search } from 'lucide-react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { useTechBasePath } from '../../components/tech/techBasePath';
 import { SPRAYERS } from '../../lib/protocol-mix-amounts';
 import { formatGenericTag } from '../../lib/approved-product-generics';
 import TechMixSafetySection from '../../components/tech/TechMixSafetySection';
+import ProtocolGlancePanel from '../../components/protocols/ProtocolGlancePanel';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -17,7 +17,7 @@ const SECTIONS = [
   { key: 'species', label: 'Pest ID' },
 ];
 
-function flattenReference(data) {
+function flattenReference(data, displayedPrograms = []) {
   const articles = (data.articles || []).map((item) => ({
     uid: `article:${item.id}`,
     kind: 'articles',
@@ -27,7 +27,7 @@ function flattenReference(data) {
     searchText: [item.title, item.category, item.summary, item.content, ...(item.tags || [])].join(' ').toLowerCase(),
     data: item,
   }));
-  const protocols = (data.protocols || []).map((item) => ({
+  const protocols = (data.protocols || []).filter(p => !displayedPrograms.includes(p.id)).map((item) => ({
     uid: `protocol:${item.id}`,
     kind: 'protocols',
     badge: 'Protocol',
@@ -88,7 +88,7 @@ function ProductSpreaderBlock({ spreader }) {
   if (!spreader) return null;
   const hasUntested = (spreader.rows || []).some((r) => r.basis !== 'tested' && r.basis !== 'field_tested');
   return (
-    <div style={{ padding: '8px 10px', border: '1px solid var(--tfx-border, #e7e5e4)', borderRadius: 4, display: 'grid', gap: 6 }}>
+    <div style={{ padding: '8px 10px', border: '1px solid var(--tf-line)', borderRadius: 10, display: 'grid', gap: 6 }}>
       <strong>Spreader Dial Settings ({spreader.spreader})</strong>
       {(spreader.rows || []).map((row, idx) => (
         <div key={`${row.lbPer1000}-${idx}`} style={{ display: 'grid', gap: 2 }}>
@@ -108,22 +108,68 @@ function ProductSpreaderBlock({ spreader }) {
   );
 }
 
-function ProductBody({ product }) {
+function ProductUseSitesBlock({ sites }) {
+  if (!Array.isArray(sites) || !sites.length) return null;
   return (
-    <div style={{ display: 'grid', gap: 8, marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>
+    <div style={{ padding: '8px 10px', border: '1px solid var(--tf-line)', borderRadius: 10, display: 'grid', gap: 6 }}>
+      <strong>Verified Use-Site Rates</strong>
+      {sites.map((row) => (
+        <div key={row.site} style={{ display: 'grid', gap: 2 }}>
+          <div>
+            <strong>{row.siteLabel}:</strong>{' '}
+            {row.rateMin === row.rateMax ? row.defaultRate : `${row.rateMin}–${row.rateMax}`} {row.unit}
+            {row.basis === 'per_1000' ? ' / 1,000 sq ft' : row.basis === 'per_gallon' ? ' / gal' : row.basis === 'per_100_bed' ? ' / 100 sq ft bed' : ''}
+            {row.carrierGalPer1000 ? ` (in ${row.carrierGalPer1000} gal/1k)` : ''}
+          </div>
+          {row.note && <div className="tf-muted">{row.note}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ProductWarnings({ product }) {
+  const highRiskWarning = /NON-SELECTIVE|Office only|Never/i.test(product.burnOrSiteWarning || '');
+  return (
+    <>
+      {product.techSelectable === false && (
+        <div className="tf-alert tf-error" style={{ padding: '8px 10px' }}>
+          Office only — hidden from residential technician pickers.
+        </div>
+      )}
+      {product.burnOrSiteWarning && (
+        <div className={`tf-alert ${highRiskWarning ? 'tf-error' : ''}`} style={{ padding: '8px 10px' }}>
+          {product.burnOrSiteWarning}
+        </div>
+      )}
       {product.restrictedUse && (
         <div className="tf-alert tf-error" style={{ padding: '8px 10px' }}>
           Restricted Use Pesticide (RUP) — check license and label before applying.
         </div>
       )}
-      {product.defaultRate ? (
-        <div>
-          <strong>Verified Label Rate:</strong> {product.defaultRate} {product.defaultUnit || ''}
-        </div>
-      ) : (
-        <div className="tf-alert" style={{ padding: '8px 10px' }}>
-          {product.rateNote || 'Check product label for current application rate.'}
-        </div>
+    </>
+  );
+}
+
+function ProductRateSummary({ product }) {
+  if (product.useSiteRates?.length > 0) return <ProductUseSitesBlock sites={product.useSiteRates} />;
+  if (product.defaultRate) {
+    return <div><strong>Verified Label Rate:</strong> {product.defaultRate} {product.defaultUnit || ''}</div>;
+  }
+  return (
+    <div className="tf-alert" style={{ padding: '8px 10px' }}>
+      {product.rateNote || 'Check product label for current application rate.'}
+    </div>
+  );
+}
+
+function ProductBody({ product }) {
+  return (
+    <div style={{ display: 'grid', gap: 8, marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>
+      <ProductWarnings product={product} />
+      <ProductRateSummary product={product} />
+      {product.netBagWeightLb > 0 && (
+        <div><strong>Bag net weight:</strong> {product.netBagWeightLb} lb</div>
       )}
       <ProductSpreaderBlock spreader={product.spreader} />
       {product.formulation && <div><strong>Formulation:</strong> {product.formulation}</div>}
@@ -136,12 +182,12 @@ function ProductBody({ product }) {
       {(product.labelUrl || product.sdsUrl) && (
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
           {product.labelUrl && (
-            <a href={product.labelUrl} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>
+            <a href={product.labelUrl} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--tf-ocean)', fontWeight: 600, textDecoration: 'underline', minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>
               Product Label
             </a>
           )}
           {product.sdsUrl && (
-            <a href={product.sdsUrl} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>
+            <a href={product.sdsUrl} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--tf-ocean)', fontWeight: 600, textDecoration: 'underline', minHeight: 44, display: 'inline-flex', alignItems: 'center' }}>
               SDS Sheet
             </a>
           )}
@@ -169,7 +215,7 @@ function ReferenceMixList({ mixRates }) {
           ? SPRAYERS.filter((s) => row.sprayers.includes(s.key)).map((s) => `${s.label}: ${formatRefMixAmount(row.perGallon.amount * s.gallons, row.perGallon.unit, row.perGallon.amountMax ? row.perGallon.amountMax * s.gallons : 0)}`)
           : [];
         return (
-          <div key={`${row.product}-${idx}`} style={{ padding: '6px 8px', border: '1px solid var(--tfx-border, #e7e5e4)', borderRadius: 4 }}>
+          <div key={`${row.product}-${idx}`} style={{ padding: '8px 10px', border: '1px solid var(--tf-line)', borderRadius: 10 }}>
             <div>
               <strong>{row.product}</strong>
               {row.generic ? <span className="tf-muted">{formatGenericTag(row.generic)}</span> : null}
@@ -190,7 +236,7 @@ function ReferenceMixList({ mixRates }) {
 function ProtocolVisitBlock({ visit }) {
   const facts = visit.labelFacts;
   return (
-    <div style={{ borderTop: '1px solid var(--tfx-border, #e7e5e4)', paddingTop: 8, display: 'grid', gap: 4 }}>
+    <div style={{ borderTop: '1px solid var(--tf-line)', paddingTop: 8, display: 'grid', gap: 4 }}>
       <strong>
         Visit {visit.visit}
         {visit.month ? ` (${visit.month})` : ''}
@@ -279,17 +325,17 @@ function ReferenceItemCard({ item, expanded, onToggle }) {
           textAlign: 'left',
           cursor: 'pointer',
           color: 'inherit',
-          minHeight: 44,
+          minHeight: 48,
         }}
       >
         <span style={{ minWidth: 0, flex: 1 }}>
-          <strong style={{ display: 'block', fontSize: 15 }}>{item.title}</strong>
-          <span className="tf-muted" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4, fontSize: 13 }}>
+          <strong style={{ display: 'block', fontSize: 16 }}>{item.title}</strong>
+          <span className="tf-muted" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4, fontSize: 14 }}>
             <span className="tf-tag">{item.badge}</span>
             {item.subtitle && <span>{item.subtitle}</span>}
           </span>
         </span>
-        {expanded ? <ChevronDown size={18} aria-hidden="true" /> : <ChevronRight size={18} aria-hidden="true" />}
+        <span aria-hidden="true" style={{ fontSize: 14, fontWeight: 700, paddingTop: 2, color: 'var(--tf-ocean)' }}>{expanded ? 'Hide' : 'Show'}</span>
       </button>
 
       {expanded && item.kind === 'articles' && <ArticleBody article={item.data} />}
@@ -310,10 +356,22 @@ export default function TechFieldReferencePage() {
   const [section, setSection] = useState('all');
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState(null);
+  const [glanceProgramKeys, setGlanceProgramKeys] = useState([]);
   const [data, setData] = useState({ articles: [], protocols: [], products: [], species: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
+  const sectionStripRef = useRef(null);
+
+  useEffect(() => {
+    const strip = sectionStripRef.current;
+    const activeBtn = strip?.querySelector('[aria-pressed="true"]');
+    if (!strip || !activeBtn) return;
+    const bounds = strip.getBoundingClientRect();
+    const item = activeBtn.getBoundingClientRect();
+    if (item.left < bounds.left + 8) strip.scrollLeft -= bounds.left + 8 - item.left;
+    else if (item.right > bounds.right - 36) strip.scrollLeft += item.right - bounds.right + 36;
+  }, [section]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -347,7 +405,7 @@ export default function TechFieldReferencePage() {
     return () => controller.abort();
   }, [retryKey]);
 
-  const buckets = useMemo(() => flattenReference(data), [data]);
+  const buckets = useMemo(() => flattenReference(data, glanceProgramKeys), [data, glanceProgramKeys]);
   const visibleItems = useMemo(() => {
     const pool = buckets[section] || buckets.all;
     const needle = query.trim().toLowerCase();
@@ -356,120 +414,82 @@ export default function TechFieldReferencePage() {
   }, [buckets, section, query]);
 
   return (
-    <div className="tf-page">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+    <div className="tf-page" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         <button
           type="button"
-          className="tf-button"
+          className="tf-button tf-btn-outline"
           onClick={() => navigate(backPath)}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 44 }}
         >
-          <ArrowLeft size={16} aria-hidden="true" /> Tools
+          Tools
         </button>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <h1 style={{ margin: 0, fontSize: 20 }}>Field Reference</h1>
-          <p className="tf-muted" style={{ margin: 0, fontSize: 13 }}>
-            Approved SOPs, product labels, protocols, and pest ID
-          </p>
-        </div>
-        <BookMarked size={22} aria-hidden="true" />
+        <h1 style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 20, fontWeight: 700 }}>Protocols</h1>
       </div>
 
-      <div style={{ position: 'relative', marginBottom: 12 }}>
-        <Search
-          size={16}
-          aria-hidden="true"
-          style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', opacity: 0.6 }}
-        />
-        <input
-          type="search"
-          aria-label="Search field reference"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search SOPs, products, protocols, pests..."
-          style={{
-            width: '100%',
-            minHeight: 44,
-            padding: '10px 12px 10px 36px',
-            borderRadius: 8,
-            border: '1px solid var(--tfx-border, #d6d3d1)',
-            fontSize: 16,
-            boxSizing: 'border-box',
-          }}
-        />
-      </div>
+      <ProtocolGlancePanel searchParams={searchParams} query={query} onQueryChange={setQuery} onCatalogKeys={setGlanceProgramKeys} />
 
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }} role="group" aria-label="Reference sections">
-        {SECTIONS.map((tab) => {
-          const active = section === tab.key;
-          const count = (buckets[tab.key] || []).length;
-          return (
+      <section aria-label="More results" style={{ display: 'grid', gap: 12, paddingTop: 8, minWidth: 0 }}>
+        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>More results</h2>
+        <div className="tf-mix-tabs-wrap tf-mix-tabs-wrap--page">
+          <div ref={sectionStripRef} className="tf-mix-tabs u-scroll-strip" role="group" aria-label="Reference sections">
+            {SECTIONS.map((tab) => {
+              const active = section === tab.key;
+              const count = (buckets[tab.key] || []).length;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => { setSection(tab.key); setExpandedId(null); }}
+                  className={`tf-chip tf-mix-tab${active ? ' tf-chip-active' : ''}`}
+                >
+                  {tab.label} ({count})
+                </button>
+              );
+            })}
             <button
-              key={tab.key}
               type="button"
-              aria-pressed={active}
-              onClick={() => { setSection(tab.key); setExpandedId(null); }}
-              className="tf-button"
-              style={{
-                minHeight: 40,
-                padding: '6px 12px',
-                fontWeight: active ? 600 : 400,
-                background: active ? 'var(--tfx-accent, #1c1917)' : undefined,
-                color: active ? 'var(--tfx-on-accent, #ffffff)' : undefined,
-              }}
+              aria-pressed={section === 'mix-safety'}
+              onClick={() => { setSection('mix-safety'); setExpandedId(null); }}
+              className={`tf-chip tf-mix-tab${section === 'mix-safety' ? ' tf-chip-active' : ''}`}
             >
-              {tab.label} ({count})
+              Mix safety
             </button>
-          );
-        })}
-        <button
-          type="button"
-          aria-pressed={section === 'mix-safety'}
-          onClick={() => { setSection('mix-safety'); setExpandedId(null); }}
-          className="tf-button"
-          style={{
-            minHeight: 40,
-            padding: '6px 12px',
-            fontWeight: section === 'mix-safety' ? 600 : 400,
-            background: section === 'mix-safety' ? 'var(--tfx-accent, #1c1917)' : undefined,
-            color: section === 'mix-safety' ? 'var(--tfx-on-accent, #ffffff)' : undefined,
-          }}
-        >
-          Mix safety
-        </button>
-      </div>
-
-      {section === 'mix-safety' && <TechMixSafetySection query={query} />}
-      {section !== 'mix-safety' && loading && <div className="tf-card" style={{ padding: 16 }}>Loading field reference…</div>}
-      {section !== 'mix-safety' && error && (
-        <div role="alert" className="tf-alert tf-error">
-          <div>Could not load field reference: {error}</div>
-          <button type="button" className="tf-button" onClick={() => setRetryKey((k) => k + 1)}>
-            Try again
-          </button>
+          </div>
         </div>
-      )}
 
-      {section !== 'mix-safety' && !loading && !error && visibleItems.length === 0 && (
-        <div className="tf-card tf-muted" style={{ padding: 20, textAlign: 'center' }}>
-          {query.trim()
-            ? 'No matching field reference items.'
-            : (section === 'articles' ? 'No approved field SOPs yet.' : 'No field reference items available.')}
-        </div>
-      )}
+        {section === 'mix-safety' && <TechMixSafetySection query={query} />}
+        {section !== 'mix-safety' && loading && <div className="tf-card" style={{ padding: 16 }}>Loading</div>}
+        {section !== 'mix-safety' && error && (
+          <div role="alert" className="tf-alert tf-error">
+            <div>Could not load field reference: {error}</div>
+            <button type="button" className="tf-button" style={{ marginTop: 8 }} onClick={() => setRetryKey((k) => k + 1)}>
+              Try again
+            </button>
+          </div>
+        )}
 
-      {section !== 'mix-safety' && !loading && !error && visibleItems.length > 0 && (
-        <div style={{ display: 'grid', gap: 10 }}>
-          {visibleItems.map((item) => (
-            <ReferenceItemCard
-              key={item.uid}
-              item={item}
-              expanded={expandedId === item.uid}
-              onToggle={() => setExpandedId((prev) => (prev === item.uid ? null : item.uid))}
-            />
-          ))}
-        </div>
-      )}
+        {section !== 'mix-safety' && !loading && !error && visibleItems.length === 0 && (
+          <div className="tf-card tf-muted" style={{ padding: 20, textAlign: 'center' }}>
+            {query.trim()
+              ? 'No matching field reference items.'
+              : (section === 'articles' ? 'No approved field SOPs yet.' : 'No field reference items available.')}
+          </div>
+        )}
+
+        {section !== 'mix-safety' && !loading && !error && visibleItems.length > 0 && (
+          <div style={{ display: 'grid', gap: 10 }}>
+            {visibleItems.map((item) => (
+              <ReferenceItemCard
+                key={item.uid}
+                item={item}
+                expanded={expandedId === item.uid}
+                onToggle={() => setExpandedId((prev) => (prev === item.uid ? null : item.uid))}
+              />
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

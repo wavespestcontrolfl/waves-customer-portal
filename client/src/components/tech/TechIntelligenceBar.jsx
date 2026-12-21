@@ -19,7 +19,6 @@ import TechSnapId from './TechSnapId';
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // Waves Admin look (DECISIONS 2026-10-03): ink and stone surfaces; `teal` is the ink accent.
 const D = { bg: '#fafaf9', card: '#ffffff', border: '#d6d3d1', teal: '#1c1917', green: '#1c1917', amber: '#854d0e', text: '#1c1917', muted: '#57534e', white: '#fff' };
-const MIC_PALETTE = { accent: D.teal, muted: D.muted, red: '#dc2626', card: D.bg };
 const FONT = "'Roboto', system-ui, sans-serif";
 // Owner-reported bug (#5218 was the admin fix, this is the owner-approved
 // tech-bar follow-up): the composer was a single-line <input>, so dictated
@@ -134,7 +133,6 @@ function TechComposerRow({
             disabled={loading || attachmentsLoading}
             size={32}
             title="Dictate question"
-            palette={MIC_PALETTE}
           />
         </>
       )}
@@ -200,7 +198,6 @@ function TechFollowUpRow({
         disabled={loading || attachmentsLoading}
         size={32}
         title="Dictate follow-up"
-        palette={MIC_PALETTE}
       />
       <button type="button" onClick={onSubmit} disabled={!canSend} style={{
         padding: '7px 12px', background: D.teal, color: D.white, border: 'none', borderRadius: 4, fontSize: 14, fontWeight: 500,

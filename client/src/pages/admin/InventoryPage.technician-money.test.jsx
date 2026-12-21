@@ -75,13 +75,14 @@ describe('Inventory Products tab', () => {
     for (const heading of ['Best Price', 'Unit Cost', 'Vendor', 'Status']) {
       expect(screen.queryByRole('columnheader', { name: heading })).not.toBeInTheDocument();
     }
-    expect(screen.queryByRole('button', { name: 'Priced' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Needs Price' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Filters/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Priced/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Needs Price/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Needs Price')).not.toBeInTheDocument();
     expect(screen.queryByText('Priced')).not.toBeInTheDocument();
     // The stock columns stay.
     expect(screen.getByRole('columnheader', { name: 'Stock' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Low Stock' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Low Stock/ })).toBeInTheDocument();
   });
 
   it('still shows an admin the price columns and the priced filters', async () => {
@@ -91,8 +92,9 @@ describe('Inventory Products tab', () => {
     for (const heading of ['Best Price', 'Unit Cost', 'Vendor', 'Status']) {
       expect(screen.getByRole('columnheader', { name: heading })).toBeInTheDocument();
     }
-    expect(screen.getByRole('button', { name: 'Priced' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Needs Price' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Filters/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Priced/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Needs Price/ })).toBeInTheDocument();
   });
 });
 
@@ -101,13 +103,13 @@ describe('Inventory Forecast tab', () => {
     mount('tab=forecast', 'technician');
     await screen.findByText('Synthetic stock product');
     expect(screen.getByText(/Pat Example/)).toBeInTheDocument();
-    expect(screen.getByText('2030-01-10')).toBeInTheDocument();
+    expect(screen.getByText('1/10/2030')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/undefined|null/);
   });
 
   it('shows a plan error without a customer name', async () => {
     mount('tab=forecast', 'technician');
     await screen.findByText('Plan errors');
-    expect(screen.getByText(/2030-01-11/)).toHaveTextContent('2030-01-11: Plan unavailable');
+    expect(screen.getByText(/1\/11\/2030/)).toHaveTextContent('1/11/2030: Plan unavailable');
   });
 });

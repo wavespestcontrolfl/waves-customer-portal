@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import DocumentRequestsPage from "./DocumentRequestsPage";
@@ -10,6 +10,9 @@ import DocumentRequestsPage from "./DocumentRequestsPage";
 // no code change (main runs 41018887505 and 41019750762, 2026-10-30).
 vi.setConfig({ testTimeout: 30000 });
 configure({ asyncUtilTimeout: 5000 });
+// These two cases render multiple full pages or inspect all row actions.
+// A busy local run took 60 seconds even with the pager lookup scoped.
+const FULL_PAGE_TIMEOUT = 120000;
 
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
@@ -71,6 +74,11 @@ function mockList(total) {
   });
 }
 
+// Limit accessible-name checks to the pager instead of every action in 100 rows.
+function pageButton(name) {
+  return within(screen.getByText(/^Showing \d+–\d+ of \d+$/).parentElement).getByRole("button", { name });
+}
+
 it("pages through a queue longer than 100 rows", async () => {
   mockList(101);
   mount();
@@ -78,16 +86,16 @@ it("pages through a queue longer than 100 rows", async () => {
   expect(rowTitles()).toHaveLength(100);
   expect(lastParams().get("page")).toBe("1");
   expect(lastParams().get("limit")).toBe("100");
-  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  expect(pageButton("Previous")).toBeDisabled();
 
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(pageButton("Next"));
   await screen.findByText("Showing 101–101 of 101");
   expect(lastParams().get("page")).toBe("2");
   expect(rowTitles()).toHaveLength(1);
   expect(screen.getByText("Agreement 101")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+  expect(pageButton("Next")).toBeDisabled();
 
-  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  fireEvent.click(pageButton("Previous"));
   await screen.findByText("Showing 1–100 of 101");
   expect(lastParams().get("page")).toBe("1");
   expect(rowTitles()).toHaveLength(100);
@@ -101,11 +109,11 @@ it("hides the page buttons when everything fits on one page", async () => {
   expect(screen.queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
 });
 
-it("returns to page 1 when the search text changes or is cleared", async () => {
+it("returns to page 1 when the search text changes or is cleared", { timeout: FULL_PAGE_TIMEOUT }, async () => {
   mockList(101);
   mount();
   await screen.findByText("Showing 1–100 of 101");
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(pageButton("Next"));
   await screen.findByText("Showing 101–101 of 101");
 
   fireEvent.change(screen.getByLabelText("Search requests"), { target: { value: "agreement" } });
@@ -113,7 +121,7 @@ it("returns to page 1 when the search text changes or is cleared", async () => {
   expect(lastParams().get("page")).toBe("1");
   await screen.findByText("Showing 1–100 of 101");
 
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(pageButton("Next"));
   await screen.findByText("Showing 101–101 of 101");
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   await waitFor(() => expect(lastParams().get("search")).toBeNull());
@@ -125,7 +133,7 @@ it("returns to page 1 when the status tab changes", async () => {
   mockList(101);
   mount();
   await screen.findByText("Showing 1–100 of 101");
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(pageButton("Next"));
   await screen.findByText("Showing 101–101 of 101");
 
   fireEvent.click(screen.getByRole("button", { name: "Signed" }));
@@ -134,7 +142,7 @@ it("returns to page 1 when the status tab changes", async () => {
   await screen.findByText("Showing 1–100 of 101");
 });
 
-it("goes to the last page when a reload returns a page past the end", async () => {
+it("goes to the last page when a reload returns a page past the end", { timeout: FULL_PAGE_TIMEOUT }, async () => {
   adminFetch.mockImplementation((path) => {
     if (path === "/admin/contracts/requests/stats") return Promise.resolve(response({ stats: {} }));
     if (path.startsWith("/admin/contracts/requests?")) {
@@ -147,7 +155,7 @@ it("goes to the last page when a reload returns a page past the end", async () =
   });
   mount();
   await screen.findByText("Showing 1–100 of 101");
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(pageButton("Next"));
   await waitFor(() => expect(listPaths().map((path) => new URL(`http://x${path}`).searchParams.get("page"))).toEqual(["1", "2", "1"]));
   await screen.findByText("Showing 1–100 of 100");
   expect(rowTitles()).toHaveLength(100);
@@ -171,7 +179,7 @@ it("keeps page 2 when a late page-1 response lands after the user moved on", asy
   fireEvent(window, new Event("focus"));
   await waitFor(() => expect(listCalls).toBe(2));
 
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(pageButton("Next"));
   await screen.findByText("Showing 101–101 of 101");
   expect(lastParams().get("page")).toBe("2");
 
@@ -192,10 +200,10 @@ it("keeps the current page after a row action reloads the list", async () => {
   });
   mount();
   await screen.findByText("Showing 1–100 of 101");
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(pageButton("Next"));
   await screen.findByText("Showing 101–101 of 101");
-  fireEvent.click(screen.getByRole("button", { name: "Link", exact: true }));
-  await screen.findByText("Fresh link ready");
+  fireEvent.click(screen.getByRole("button", { name: "New link", exact: true }));
+  await screen.findByText("Replacement link ready");
   await waitFor(() => expect(listPaths()).toHaveLength(3));
   expect(lastParams().get("page")).toBe("2");
   expect(screen.getByText("Showing 101–101 of 101")).toBeInTheDocument();
@@ -211,22 +219,22 @@ it("a row action that finishes after the user changed page reloads the current p
   });
   mount();
   await screen.findByText("Showing 1–100 of 101");
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(pageButton("Next"));
   await screen.findByText("Showing 101–101 of 101");
-  fireEvent.click(screen.getByRole("button", { name: "Link", exact: true }));
-  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  fireEvent.click(screen.getByRole("button", { name: "New link", exact: true }));
+  fireEvent.click(pageButton("Previous"));
   await screen.findByText("Showing 1–100 of 101");
 
   await act(async () => {
     link.resolve(response({ signingUrl: "https://example.test/sign/abc" }));
     await link.promise;
   });
-  await screen.findByText("Fresh link ready");
+  await screen.findByText("Replacement link ready");
   await waitFor(() => expect(listPaths()).toHaveLength(4));
   // The action's reload asked for page 1, the page on screen; page 2 never comes back.
   expect(lastParams().get("page")).toBe("1");
   expect(screen.getByText("Showing 1–100 of 101")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+  expect(pageButton("Previous")).toBeDisabled();
 });
 
 async function freshLink() {
@@ -240,8 +248,8 @@ async function freshLink() {
   });
   mount();
   await screen.findByText("Agreement 1");
-  fireEvent.click(screen.getByRole("button", { name: "Link", exact: true }));
-  await screen.findByText("Fresh link ready");
+  fireEvent.click(screen.getByRole("button", { name: "New link", exact: true }));
+  await screen.findByText("Replacement link ready");
   await screen.findByText("https://example.test/sign/abc");
 }
 

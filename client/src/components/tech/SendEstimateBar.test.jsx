@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useWrapUp } from './FastCompleteWrapUp';
 import SendEstimateBar from './SendEstimateBar';
+import { AdminPortalShellContext } from './fieldPortal';
 import { fieldFindingContextFromContext } from './FastCompleteSpeedParts';
 import { SavedView } from './FastCompleteParts';
 import FieldFindingPreviewCard from '../admin/FieldFindingPreviewCard';
@@ -52,14 +53,33 @@ describe('SendEstimateBar', () => {
     expect(screen.queryByRole('region', { name: 'Send an estimate' })).toBeNull();
   });
 
+  test('scrolls estimate choices without changing the selection and explains unlisted work', () => {
+    setRole('admin');
+    render(<AdminPortalShellContext.Provider value="admin-shell-v2">
+      <Harness request={makeRequest()} fieldFindingContext={{ ownedServiceKeys: [] }} />
+    </AdminPortalShellContext.Provider>);
+    const row = screen.getByRole('group', { name: 'estimate services' });
+    Object.defineProperties(row, { scrollWidth: { value: 900 }, clientWidth: { value: 250 } });
+    row.scrollBy = vi.fn();
+    fireEvent.scroll(row);
+    fireEvent.click(screen.getByRole('button', { name: 'Scroll estimate services right' }));
+    expect(row.scrollBy).toHaveBeenCalledWith({ left: 200 });
+    expect(wrapUp.fields().fieldSpotFlag).toBeFalsy();
+    fireEvent.click(screen.getByRole('button', { name: 'Other · office review' }));
+    expect(screen.getByText(/work outside the list/)).toBeTruthy();
+    expect(screen.queryByText('Yard area to review')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Send an estimate office note'), { target: { value: 'Review front beds' } });
+    expect(wrapUp.fields().fieldSpotFlag).toMatchObject({ serviceKey: 'other', note: 'Review front beds' });
+  });
+
   test('hides owned services, asks grass note only when missing, uploads optional photo, and shows zero prices', async () => {
     setRole('admin');
     const request = makeRequest();
     render(<Harness request={request} fieldFindingContext={{ ownedServiceKeys: ['pest_control'], hasGrassType: false }} />);
 
     expect(screen.getByRole('region', { name: 'Send an estimate' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
     expect(document.body.textContent).not.toMatch(/\$/);
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 
     expect(screen.queryByRole('button', { name: 'Pest Control' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
@@ -91,7 +111,7 @@ describe('SendEstimateBar', () => {
     const request = makeRequest(async () => { throw new Error('offline'); });
     render(<Harness request={request} fieldFindingContext={{ ownedServiceKeys: [], hasGrassType: true }} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
     expect(screen.queryByText(/Grass type note/i)).toBeNull();
 
@@ -111,7 +131,10 @@ describe('SendEstimateBar', () => {
     const uploadMock = vi.fn(() => new Promise((r) => { resolveUpload = r; }));
     render(<Harness request={makeRequest(uploadMock)} />);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
+    // Tapping the same chip again unselects it cleanly
+    fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
+    expect(wrapUp.fields().fieldSpotFlag).toBeUndefined();
     fireEvent.click(screen.getByRole('button', { name: 'Lawn Care' }));
     fireEvent.change(screen.getByLabelText('Yard finding photo'), {
       target: { files: [new File(['img'], 'lawn.jpg', { type: 'image/jpeg' })] },

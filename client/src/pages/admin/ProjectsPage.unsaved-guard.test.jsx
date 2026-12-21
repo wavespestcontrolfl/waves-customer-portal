@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,18 +9,10 @@ vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
 vi.mock("../../components/tech/CreateProjectModal", () => ({ default: () => null }));
 vi.mock("../../components/tech/WdoIntelligenceBar", () => ({ default: () => null }));
 vi.mock("../../components/tech/WdoSignaturePad", () => ({ default: () => null }));
-vi.mock("../../components/tech/ProjectFindingFieldInput", () => ({
-  default: ({ field, id, value, onChange }) => <input id={id} aria-label={field.label} value={value} onChange={(event) => onChange(event.target.value)} />,
-  hasCatalogBackedProjectFields: () => false,
-  normalizeApplicationRows: (value) => Array.isArray(value) ? value : [],
-}));
 vi.mock("../ProjectReportViewPage", () => ({ parseSections: () => null, TERMITE_COMPLIANCE_SECTIONS: {} }));
 
 import ProjectsPage from "./ProjectsPage";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
-
-configure({ asyncUtilTimeout: 5000 });
-vi.setConfig({ testTimeout: 15000 });
 
 const PROMPT = "Discard unsaved report edits?";
 
@@ -65,14 +57,20 @@ function renderPage(entry = "/admin/projects?projectId=project-1", extra = null)
 }
 
 async function editTitle(value = "Unsaved synthetic title") {
-  const title = await screen.findByLabelText("Report title");
-  await waitFor(() => expect(title).toHaveValue("Synthetic inspection 1"));
+  await waitFor(() => expect(screen.getByLabelText("Report title")).toHaveValue("Synthetic inspection 1"));
+  const title = screen.getByLabelText("Report title");
   fireEvent.change(title, { target: { value } });
   return title;
 }
 
 const openRow = (n) => fireEvent.click(screen.getByText(`Synthetic customer ${n}`).closest("button"));
 const closeButton = () => screen.getByRole("button", { name: "Close" });
+async function answer(name) {
+  const popup = await screen.findByRole("dialog");
+  expect(popup).toHaveTextContent(PROMPT);
+  fireEvent.click(within(popup).getByRole("button", { name }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+}
 
 function fireBeforeUnload() {
   const event = new Event("beforeunload", { cancelable: true });
@@ -96,28 +94,26 @@ afterEach(() => {
 
 describe("Reports page unsaved edits guard", () => {
   it("asks before the × closes a report with unsaved edits, and keeps them on Cancel", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     renderPage();
     await editTitle();
     fireEvent.click(closeButton());
-    expect(confirm).toHaveBeenCalledWith(PROMPT);
+    await answer("Cancel");
     expect(screen.getByLabelText("Report title")).toHaveValue("Unsaved synthetic title");
 
-    confirm.mockReturnValue(true);
     fireEvent.click(closeButton());
+    await answer("Discard edits");
     await waitFor(() => expect(screen.queryByLabelText("Report title")).toBeNull());
   });
 
   it("asks before another report replaces one with unsaved edits", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     renderPage();
     await editTitle();
     openRow(2);
-    expect(confirm).toHaveBeenCalledWith(PROMPT);
+    await answer("Cancel");
     expect(screen.getByLabelText("Report title")).toHaveValue("Unsaved synthetic title");
 
-    confirm.mockReturnValue(true);
     openRow(2);
+    await answer("Discard edits");
     await waitFor(() => expect(screen.getByLabelText("Report title")).toHaveValue("Synthetic inspection 2"));
   });
 
@@ -134,16 +130,16 @@ describe("Reports page unsaved edits guard", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
     openRow(2);
     await waitFor(() => expect(screen.getByLabelText("Report title")).toHaveValue("Synthetic inspection 2"));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
 
     // A discarded report leaves no stale flag behind.
     fireEvent.change(screen.getByLabelText("Report title"), { target: { value: "Edit to discard" } });
     fireEvent.click(closeButton());
-    expect(confirm).toHaveBeenCalledTimes(1);
+    await answer("Discard edits");
     await waitFor(() => expect(screen.queryByLabelText("Report title")).toBeNull());
     openRow(1);
     await screen.findByLabelText("Report title");
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).not.toHaveBeenCalled();
     expect(fireBeforeUnload().defaultPrevented).toBe(false);
   });
 
@@ -208,5 +204,32 @@ describe("Reports page unsaved edits guard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(confirmLeaveIfGuarded()).toBe(true));
     expect(fireBeforeUnload().defaultPrevented).toBe(false);
+  });
+});
+
+describe("Reports page open report", () => {
+  it("follows the address only: a list reload during a switch never reopens the earlier report", async () => {
+    renderPage();
+    await editTitle("Saved synthetic title");
+    const answerFor = fetch.getMockImplementation();
+    let releaseList;
+    fetch.mockImplementation(async (url, options = {}) => {
+      if (!releaseList && String(url).startsWith("/api/admin/projects?")) await new Promise((resolve) => { releaseList = resolve; });
+      return answerFor(url, options);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    // A save reloads the list. Hold that reload until the switch below.
+    await waitFor(() => expect(releaseList).toBeTypeOf("function"));
+    const opens = (id) => fetch.mock.calls.filter(([url, options]) => url === `/api/admin/projects/${id}` && !options?.method).length;
+    const opensBefore = opens("project-1");
+
+    openRow(2);
+    await act(async () => {
+      releaseList();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(screen.getByLabelText("Report title")).toHaveValue("Synthetic inspection 2"));
+    expect(opens("project-1")).toBe(opensBefore);
+    expect(opens("project-2")).toBe(1);
   });
 });

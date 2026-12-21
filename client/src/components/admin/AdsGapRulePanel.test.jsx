@@ -225,4 +225,19 @@ describe('AdsGapRulePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Back to automatic' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
   });
+
+  it('hides the 7-day rule editor when releaseOnly is true even in shadow mode, showing only active holds', async () => {
+    const heldShadow = payload({
+      campaigns: [
+        { id: 'camp-1', campaign_name: 'Test Search Campaign', budget_mode: 'stop', daily_budget_current: 0.05, daily_budget_base: 5, hold: { mode: 'stop', until: '2026-11-06', set_at: '2026-10-29T14:00:00Z', set_by: 'owner' } },
+      ],
+    });
+    route({ 'GET /admin/ads/gap-rule': () => json(heldShadow) });
+    render(<AdsGapRulePanel releaseOnly />);
+    expect(await screen.findByText('Active budget holds')).toBeInTheDocument();
+    expect(screen.getByText('Legacy manual hold')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Weekday limit')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Keep ads off until this date' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to automatic' })).toBeInTheDocument();
+  });
 });

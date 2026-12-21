@@ -1,7 +1,7 @@
 import { useOutletContext } from 'react-router-dom';
 import TechFieldShell from '../../components/tech/TechFieldShell';
 import { TechBasePathContext } from '../../components/tech/techBasePath';
-import { FieldPortalClassContext } from '../../components/tech/fieldPortal';
+import { AdminPortalShellContext, FieldPortalClassContext } from '../../components/tech/fieldPortal';
 import useStaffDocumentsAvailable from '../../hooks/useStaffDocumentsAvailable';
 
 // Layout route for /admin/today. The technician field workspace lives inside
@@ -18,6 +18,7 @@ export default function TodayShell() {
   const documentsAvailable = useStaffDocumentsAvailable(true);
   return (
     <TechBasePathContext.Provider value="/admin/today">
+      <AdminPortalShellContext.Provider value="">
       <FieldPortalClassContext.Provider value="tech-field-portal">
       <TechFieldShell
         techRole={user?.role}
@@ -25,6 +26,7 @@ export default function TodayShell() {
         documentsAvailable={documentsAvailable === true}
       />
       </FieldPortalClassContext.Provider>
+      </AdminPortalShellContext.Provider>
     </TechBasePathContext.Provider>
   );
 }

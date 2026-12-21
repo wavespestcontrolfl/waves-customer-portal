@@ -7,7 +7,15 @@ beforeAll(async () => {
     await Promise.allSettled(queue);
   }
 }, 30_000);
-//
+
+// Testing Library gives up on findBy and waitFor after 1 second. On a busy machine (many lanes on
+// one Mac, a loaded CI runner) a page that works can need longer. A broken test still fails, only
+// later. The limits for a whole test and a hook are in vite.config.js.
+if (typeof document !== 'undefined') {
+  const { configure } = await import('@testing-library/react');
+  configure({ asyncUtilTimeout: 5000 });
+}
+
 // jsdom does not implement window.matchMedia. The liquid-glass scene
 // (useGlassSurface → applyGlassScene / attachGlassPointerFx) reads it for the
 // prefers-reduced-motion check, and glass now mounts unconditionally on every

@@ -131,19 +131,19 @@ export default function PickModelDialog({ target, catalog, onClose, onPick }) {
     <Dialog open onClose={onClose} size="md">
       <DialogHeader>
         <DialogTitle>{target.title}</DialogTitle>
-        {target.subtitle && <p className="m-0 mt-1 text-13 text-ink-secondary">{target.subtitle}</p>}
-        <p className="m-0 mt-1 text-13 text-ink-tertiary">Now: {modelLabel(catalog, target.current)}</p>
+        {target.subtitle && <p className="m-0 mt-1 text-14 text-ink-secondary">{target.subtitle}</p>}
+        <p className="m-0 mt-1 text-14 text-ink-tertiary">Now: {modelLabel(catalog, target.current)}</p>
       </DialogHeader>
       <DialogBody className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-11 u-label text-ink-secondary">
+        <label className="flex flex-col gap-1 text-14 u-label text-ink-secondary">
           {catalogOnly ? "Filter" : "Search"} {target.accepts.providers.map((p) => PROVIDER_LABEL[p] || p).join(" and ")}
           <span className="relative block">
             <Search size={14} strokeWidth={2} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="fable 5.1, opus 5, gemini 3.8…" className="pl-8" />
+            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} className="pl-8" />
           </span>
         </label>
         {problem && (
-          <div className="text-13 text-alert-fg" role="alert">
+          <div className="text-14 text-alert-fg" role="alert">
             {problem}
           </div>
         )}
@@ -173,7 +173,7 @@ export default function PickModelDialog({ target, catalog, onClose, onPick }) {
         )}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
       </DialogFooter>
@@ -188,7 +188,7 @@ function CatalogOnlyResults({ q, target, matches, probing, choose, deepBlocked, 
   return (
     <div className="flex flex-col gap-3">
       {target.canUnpin && (
-        <Button size="sm" variant="secondary" onClick={() => onPick({ id: UNPIN, label: "Unpinned", provider: null })} className="self-start">
+        <Button size="sm" onClick={() => onPick({ id: UNPIN, label: "Unpinned", provider: null })} className="self-start">
           {target.unpinLabel}
         </Button>
       )}
@@ -209,18 +209,18 @@ function LiveSearchPanel({ q, target, typed, searching, results, newest, suggest
   return (
     <>
       {unavailable.length > 0 && (
-        <div className="text-13 text-ink-secondary">
+        <div className="text-14 text-ink-secondary">
           Not searched live: {unavailable.map((u) => `${PROVIDER_LABEL[u.provider] || u.provider} (${UNAVAILABLE_REASON[u.reason] || u.reason})`).join(", ")}.
         </div>
       )}
       {capUnverified && (results?.length > 0 || newest?.some((g) => g.items.length > 0)) && (
-        <div className="text-13 text-alert-fg" role="alert">
+        <div className="text-14 text-alert-fg" role="alert">
           This lane needs image input. Provider lists do not say whether a model accepts images, so only pick one you know does.
         </div>
       )}
       {typed ? (
         searching && !results ? (
-          <div className="text-13 text-ink-secondary" role="status">
+          <div className="text-14 text-ink-secondary" role="status">
             Searching…
           </div>
         ) : results && results.length === 0 ? (
@@ -231,13 +231,13 @@ function LiveSearchPanel({ q, target, typed, searching, results, newest, suggest
       ) : (
         <div className="flex flex-col gap-3">
           {target.canUnpin && (
-            <Button size="sm" variant="secondary" onClick={() => onPick({ id: UNPIN, label: "Unpinned", provider: null })} className="self-start">
+            <Button size="sm" onClick={() => onPick({ id: UNPIN, label: "Unpinned", provider: null })} className="self-start">
               {target.unpinLabel}
             </Button>
           )}
           {suggestions.length > 0 && (
             <div className="flex flex-col gap-1">
-              <span className="text-11 uppercase tracking-label text-ink-secondary">Can run this lane</span>
+              <span className="text-14 text-ink-secondary">Can run this lane</span>
               <ResultList items={suggestions} probing={probing} onChoose={choose} deepBlocked={deepBlocked} />
             </div>
           )}
@@ -247,13 +247,13 @@ function LiveSearchPanel({ q, target, typed, searching, results, newest, suggest
               if (!items.length) return null;
               return (
                 <div key={group.provider} className="flex flex-col gap-1">
-                  <span className="text-11 uppercase tracking-label text-ink-secondary">Newest from {PROVIDER_LABEL[group.provider] || group.provider}</span>
+                  <span className="text-14 text-ink-secondary">Newest from {PROVIDER_LABEL[group.provider] || group.provider}</span>
                   <ResultList items={items} probing={probing} onChoose={choose} deepBlocked={deepBlocked} />
                 </div>
               );
             })}
           {searching && !newest && (
-            <div className="text-13 text-ink-tertiary" role="status">
+            <div className="text-14 text-ink-tertiary" role="status">
               Loading the newest models…
             </div>
           )}
@@ -271,15 +271,15 @@ function ResultList({ items, probing, onChoose, deepBlocked }) {
         return (
           <li key={`${m.provider}:${m.id}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
             <span className="flex flex-col">
-              <span className="text-13 text-zinc-900">{m.label || m.id}</span>
-              <span className="text-11 text-ink-tertiary u-nums">
+              <span className="text-14 text-zinc-900">{m.label || m.id}</span>
+              <span className="text-14 text-ink-tertiary u-nums">
                 {PROVIDER_LABEL[m.provider] || m.provider}
                 {m.createdAt ? ` · ${m.createdAt.slice(0, 10)}` : ""}
                 {m.status === "unavailable" ? " · no adapter yet" : ""}
               </span>
-              {deepBlocked(m) && <span className="text-11 text-ink-secondary">Only deep-audit lanes can run this model.</span>}
+              {deepBlocked(m) && <span className="text-14 text-ink-secondary">Only deep-audit lanes can run this model.</span>}
             </span>
-            <Button size="sm" variant="secondary" onClick={() => onChoose(m)} disabled={!!probing || blocked}>
+            <Button size="sm" onClick={() => onChoose(m)} disabled={!!probing || blocked}>
               {probing === m.id ? "Checking…" : "Use"}
             </Button>
           </li>

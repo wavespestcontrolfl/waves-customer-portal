@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { lazy } from 'react';
 import {
   isChunkError, isStaleChunkReloadPending, missingCodeIsNewVersion, staffTab, trackStaffImport,
@@ -48,7 +49,7 @@ function missingPanelDialog(name) {
           <MissingPanelCode />
         </DialogBody>
         <DialogFooter>
-          <Button variant="secondary" className="min-h-11" onClick={onClose}>Close</Button>
+          <Button variant="ghost" className="min-h-11" onClick={onClose}>Close</Button>
         </DialogFooter>
       </Dialog>
     );
@@ -71,10 +72,5 @@ export function MissingPanelCode() {
   let message = 'This part of the page did not load. Check your connection and try again.';
   if (offline) message = 'This part of the page did not load: this device is offline.';
   else if (newVersion) message = 'This part of the page did not load: the portal has a new version.';
-  return (
-    <PortalReloadPrompt
-      message={message}
-      className="flex flex-wrap items-center gap-3 rounded-sm border-hairline border-zinc-300 bg-white px-4 py-3 font-sans text-sm text-zinc-900"
-    />
-  );
+  return <PortalReloadPrompt message={message} />;
 }

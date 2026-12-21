@@ -36,7 +36,7 @@ const schema = `sms_commitments_${randomUUID().replaceAll('-', '')}`;
 const TABLES = ['customers', 'customer_properties', 'property_preferences', 'sms_log', 'call_log',
   'call_commitments', 'data_hygiene_source_extractions', 'data_hygiene_proposals', 'data_hygiene_sensitive_vault',
   'conversations', 'messages', 'notifications', 'audit_log',
-  'emails', 'email_messages', 'estimates', 'estimate_deposits', 'invoices', 'payments', 'payment_methods', 'payers', 'setup_fee_claims', 'annual_prepay_terms', 'scheduled_services', 'job_status_history', 'reschedule_log', 'system_settings', 'leads', 'messaging_audit_log'];
+  'emails', 'email_messages', 'estimates', 'estimate_deposits', 'invoices', 'payments', 'payment_methods', 'payers', 'setup_fee_claims', 'annual_prepay_terms', 'scheduled_services', 'service_requests', 'job_status_history', 'reschedule_log', 'system_settings', 'leads', 'messaging_audit_log'];
 let mockPg;
 let admin;
 // A property the customer no longer has: with it on file their scoped asks
@@ -4983,6 +4983,247 @@ postgres('SMS commitments on PostgreSQL', () => {
         audits = await mockPg('audit_log').where({ action: 'sms_commitment.on_track.shadow' });
         expect(audits).toHaveLength(1);
       });
+    });
+  });
+
+  describe('obsolete pre-churn scheduling dismissal & merged-alert lifecycle', () => {
+    test('adopts and closes a former owner alert after customer merge, while keeping mixed-owner merge-undo alerts open', async () => {
+      const churnedAt = etDateString(new Date(message.created_at.getTime() + 3 * 86400000));
+      const now = new Date(message.created_at.getTime() + 5 * 86400000);
+      const otherCustomerId = randomUUID();
+      await mockPg('customers').insert({
+        id: otherCustomerId, first_name: 'Other', last_name: 'Owner',
+        phone: '+12025550177', active: true,
+      });
+
+      // Case 1: commitment created on otherCustomerId, alert keyed on otherCustomerId,
+      // then customer merged into message.customer_id (which is now inactive/churned).
+      const obsoleteId = randomUUID();
+      await mockPg('customers').where({ id: message.customer_id }).update({ active: false, churned_at: churnedAt });
+      await mockPg('call_commitments').insert({
+        id: obsoleteId,
+        sms_log_id: message.id,
+        party: 'waves',
+        kind: 'schedule_visit',
+        status: 'open',
+        commitment_key: `obsolete-merge-${obsoleteId}`,
+        description: 'Reschedule my spray',
+        evidence: JSON.stringify([{ quote: 'Reschedule my spray', sms_log_id: message.id }]),
+        sms_context: JSON.stringify({ basis: 'request', customer_id: otherCustomerId, source_at: message.created_at.toISOString() }),
+        due_at: new Date(message.created_at.getTime() + 3600000),
+      });
+      const [mergedAlert] = await mockPg('notifications').insert({
+        recipient_type: 'admin',
+        category: 'sms_commitment_overdue',
+        title: 'Overdue ask',
+        body: 'Reschedule my spray',
+        link: `/admin/customers?customerId=${otherCustomerId}`,
+        metadata: JSON.stringify({
+          dedupeKey: `sms-commitment-customer:${otherCustomerId}`,
+          customerId: otherCustomerId,
+          commitment_id: obsoleteId,
+          commitment_ids: [obsoleteId],
+          sms_log_id: message.id,
+        }),
+      }).returning('id');
+
+      const out = await refreshSmsCommitments({ conn: mockPg, now, verify: jest.fn() });
+      expect(out.dismissed).toBe(1);
+      expect((await mockPg('call_commitments').where({ id: obsoleteId }).first()).status).toBe('dismissed');
+      expect((await mockPg('notifications').where({ id: mergedAlert.id }).first()).done_at).not.toBeNull();
+
+      // Case 2: merge-undo mixed-owner alert (keyed on message.customer_id, listing both
+      // message.customer_id's obsolete commitment AND otherCustomerId's still-open commitment).
+      const obsoleteId2 = randomUUID();
+      const otherSmsId = randomUUID();
+      const otherPromiseId = randomUUID();
+      await mockPg('sms_log').insert({
+        ...message, id: otherSmsId, customer_id: otherCustomerId, from_phone: '+12025550177',
+        message_body: 'Please call me about ants',
+      });
+      await mockPg('call_commitments').insert([
+        {
+          id: obsoleteId2, sms_log_id: message.id, party: 'waves', kind: 'schedule_visit', status: 'open',
+          commitment_key: `obsolete-mixed-${obsoleteId2}`, description: 'Reschedule my spray',
+          evidence: JSON.stringify([{ quote: 'Reschedule my spray', sms_log_id: message.id }]),
+          sms_context: JSON.stringify({ basis: 'request', customer_id: message.customer_id, source_at: message.created_at.toISOString() }),
+          due_at: new Date(message.created_at.getTime() + 3600000),
+        },
+        {
+          id: otherPromiseId, sms_log_id: otherSmsId, party: 'waves', kind: 'callback', status: 'open',
+          commitment_key: `other-open-${otherPromiseId}`, description: 'Call me back',
+          evidence: JSON.stringify([{ quote: 'Please call me about ants', sms_log_id: otherSmsId }]),
+          sms_context: JSON.stringify({ basis: 'request', customer_id: otherCustomerId, source_at: message.created_at.toISOString() }),
+          due_at: new Date(now.getTime() + 86400000),
+        },
+      ]);
+      const [mixedAlert] = await mockPg('notifications').insert({
+        recipient_type: 'admin',
+        category: 'sms_commitment_overdue',
+        title: 'Mixed alert',
+        body: 'Two promises',
+        link: `/admin/customers?customerId=${message.customer_id}`,
+        metadata: JSON.stringify({
+          dedupeKey: `sms-commitment-customer:${message.customer_id}`,
+          customerId: message.customer_id,
+          commitment_id: obsoleteId2,
+          commitment_ids: [obsoleteId2, otherPromiseId],
+          sms_log_id: message.id,
+        }),
+      }).returning('id');
+
+      // Consecutive refreshes must defer and preserve BOTH commitment IDs on the mixed-owner alert.
+      const verifySpy = jest.fn(async () => ({ verdict: 'open', reason: 'open', evidence_hash: 'x', retry_after: null }));
+      for (let i = 0; i < 2; i += 1) {
+        const outMixed = await refreshSmsCommitments({ conn: mockPg, now, verify: verifySpy });
+        expect(outMixed.dismissed || 0).toBe(0);
+        expect((await mockPg('call_commitments').where({ id: obsoleteId2 }).first()).status).toBe('open');
+        const alertRow = await mockPg('notifications').where({ id: mixedAlert.id }).first();
+        expect(alertRow.done_at).toBeNull();
+        const meta = typeof alertRow.metadata === 'string' ? JSON.parse(alertRow.metadata) : alertRow.metadata;
+        expect(meta.commitment_ids.sort()).toEqual([obsoleteId2, otherPromiseId].sort());
+      }
+      expect(verifySpy).not.toHaveBeenCalled();
+    });
+
+    test('keeps pre-churn scheduling request open for unresolved confirmed misses and defers without deadlock when a visit is locked', async () => {
+      const churnedAt = etDateString(new Date(message.created_at.getTime() + 3 * 86400000));
+      const now = new Date(message.created_at.getTime() + 5 * 86400000);
+      await mockPg('customers').where({ id: message.customer_id }).update({ active: false, churned_at: churnedAt });
+
+      const visitId = randomUUID();
+      await mockPg('scheduled_services').insert({
+        id: visitId,
+        customer_id: message.customer_id,
+        property_id: context.properties[0].id,
+        service_type: 'General Pest',
+        scheduled_date: etDateString(new Date(message.created_at.getTime() - 2 * 86400000)),
+        window_start: '09:00:00',
+        status: 'no_show',
+      });
+      const missLogId = randomUUID();
+      await mockPg('reschedule_log').insert({
+        id: missLogId,
+        scheduled_service_id: visitId,
+        customer_id: message.customer_id,
+        reason_code: 'customer_noshow',
+        miss_confirmed_at: new Date(message.created_at.getTime() + 86400000),
+        resolved_at: null,
+      });
+
+      const commitmentId = randomUUID();
+      await mockPg('call_commitments').insert({
+        id: commitmentId,
+        sms_log_id: message.id,
+        party: 'waves',
+        kind: 'schedule_visit',
+        status: 'open',
+        commitment_key: `obsolete-miss-${commitmentId}`,
+        description: 'Rebook my missed visit',
+        evidence: JSON.stringify([{ quote: 'Rebook my missed visit', sms_log_id: message.id }]),
+        sms_context: JSON.stringify({ basis: 'request', customer_id: message.customer_id, source_at: message.created_at.toISOString() }),
+        due_at: new Date(message.created_at.getTime() + 3600000),
+      });
+
+      const verifyKeep = jest.fn(async () => ({ verdict: 'open', reason: 'still open', evidence_hash: 'h1', retry_after: null }));
+      const outConfirmedMiss = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyKeep });
+      expect(outConfirmedMiss.dismissed || 0).toBe(0);
+      expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('open');
+      expect(verifyKeep).toHaveBeenCalledTimes(1);
+
+      // Once the confirmed miss is resolved, a concurrent visit lock must defer
+      // cleanly via NOWAIT (zero deadlock/error) without verifying or dismissing.
+      await mockPg('reschedule_log').where({ id: missLogId }).update({ resolved_at: now, resolution: 'handled' });
+      const verifyContended = jest.fn(async () => ({ verdict: 'open', reason: 'should not run', evidence_hash: 'h2', retry_after: null }));
+      const lockTrx = await mockPg.transaction();
+      try {
+        await lockTrx('scheduled_services').where({ id: visitId }).forUpdate().first('id');
+        const outContended = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyContended });
+        expect(outContended.dismissed || 0).toBe(0);
+        expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('open');
+        expect(verifyContended).not.toHaveBeenCalled();
+      } finally {
+        await lockTrx.rollback();
+      }
+
+      // After the visit lock clears, the next tick dismisses cleanly.
+      const outCleared = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyContended });
+      expect(outCleared.dismissed).toBe(1);
+      expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('dismissed');
+    });
+
+    test('preserves requests when a past-dated visit is held or a manual no_show lacks a resolved reschedule_log entry', async () => {
+      const churnedAt = etDateString(new Date(message.created_at.getTime() + 3 * 86400000));
+      const now = new Date(message.created_at.getTime() + 5 * 86400000);
+      await mockPg('customers').where({ id: message.customer_id }).update({ active: false, churned_at: churnedAt });
+
+      const commitmentId = randomUUID();
+      await mockPg('call_commitments').insert({
+        id: commitmentId,
+        sms_log_id: message.id,
+        party: 'waves',
+        kind: 'schedule_visit',
+        status: 'open',
+        commitment_key: `obsolete-held-noshow-${commitmentId}`,
+        description: 'Reschedule my visit',
+        evidence: JSON.stringify([{ quote: 'Reschedule my visit', sms_log_id: message.id }]),
+        sms_context: JSON.stringify({ basis: 'request', customer_id: message.customer_id, source_at: message.created_at.toISOString() }),
+        due_at: new Date(message.created_at.getTime() + 3600000),
+      });
+
+      // Case 1: past-dated held visit still needs rescheduling to release the hold.
+      const heldVisitId = randomUUID();
+      await mockPg('scheduled_services').insert({
+        id: heldVisitId,
+        customer_id: message.customer_id,
+        property_id: context.properties[0].id,
+        service_type: 'General Pest',
+        scheduled_date: etDateString(new Date(message.created_at.getTime() - 3 * 86400000)),
+        window_start: '09:00:00',
+        status: 'confirmed',
+        held_at: new Date(message.created_at.getTime() - 2 * 86400000),
+      });
+      const verifyOpen = jest.fn(async () => ({ verdict: 'open', reason: 'still open', evidence_hash: 'h-hold', retry_after: null }));
+      const outHeld = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyOpen });
+      expect(outHeld.dismissed || 0).toBe(0);
+      expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('open');
+
+      // Case 2: once the held visit is cancelled, a manual no_show with no reschedule_log entry yet still blocks dismissal.
+      await mockPg('scheduled_services').where({ id: heldVisitId }).update({ status: 'cancelled', held_at: null });
+      const noShowVisitId = randomUUID();
+      await mockPg('scheduled_services').insert({
+        id: noShowVisitId,
+        customer_id: message.customer_id,
+        property_id: context.properties[0].id,
+        service_type: 'General Pest',
+        scheduled_date: etDateString(new Date(message.created_at.getTime() - 1 * 86400000)),
+        window_start: '09:00:00',
+        status: 'no_show',
+      });
+      await mockPg('job_status_history').insert({
+        id: randomUUID(),
+        job_id: noShowVisitId,
+        from_status: 'confirmed',
+        to_status: 'no_show',
+        transitioned_by: randomUUID(),
+        transitioned_at: new Date(message.created_at.getTime() + 3600000),
+      });
+      const outManualNoShow = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyOpen });
+      expect(outManualNoShow.dismissed || 0).toBe(0);
+      expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('open');
+
+      // Once a matching customer_noshow entry is resolved after the mark, dismissal succeeds.
+      await mockPg('reschedule_log').insert({
+        id: randomUUID(),
+        scheduled_service_id: noShowVisitId,
+        customer_id: message.customer_id,
+        reason_code: 'customer_noshow',
+        resolved_at: now,
+        resolution: 'handled',
+      });
+      const outResolved = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyOpen });
+      expect(outResolved.dismissed).toBe(1);
+      expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('dismissed');
     });
   });
 

@@ -13,6 +13,7 @@ import {
   stepReentry,
   wrapUpBilling,
   wrapUpFields,
+  wrapUpFooterStatus,
 } from './fast-complete-wrap-up';
 
 const base = { sendSms: true, includePayLink: true, willInvoice: false, willReview: true, reviewTiming: 'auto', reviewCustomAt: '', adjusted: '', ext: null, int: null, seeds: null };
@@ -136,5 +137,52 @@ describe('Visit-1 trapping same-day exclusion helper', () => {
     expect(sameDayExclusionPromptCopy({ serviceKey: 'rodent_inspection' })).toMatch(/Rodent inspection complete/);
     expect(sameDayExclusionPromptCopy({ serviceKey: 'rodent_trapping', visitNumber: 1 })).toMatch(/Visit-1 trapping complete/);
     expect(sameDayExclusionPromptCopy({ serviceKey: 'lawn_care' })).toBeNull();
+  });
+});
+
+describe('wrapUpFooterStatus', () => {
+  const mk = (view = {}) => ({
+    enabled: true,
+    view: {
+      choice: { sendSms: true, includePayLink: true, requestReview: true, spotFlag: null },
+      willReview: true,
+      suppression: null,
+      willInvoice: false,
+      payerBanner: null,
+      spotFlagEnabled: true,
+      composer: { reviewCustomNote: '', reviewDelayDays: '', reviewChannel: '', reviewFollowupCount: '', followups: [] },
+      ...view,
+    },
+  });
+
+  test('returns empty arrays on untouched default wrap-up', () => {
+    expect(wrapUpFooterStatus(mk())).toEqual({ warnings: [], notes: [] });
+    expect(wrapUpFooterStatus({ enabled: false })).toEqual({ warnings: [], notes: [] });
+  });
+
+  test('flags manual OFF toggles as warnings without false-warning suppressed reviews', () => {
+    expect(wrapUpFooterStatus(mk({
+      choice: { sendSms: false, includePayLink: true, requestReview: false, spotFlag: null },
+      willReview: false,
+    })).warnings).toEqual(['Completion text is OFF', 'Review ask is OFF']);
+
+    // Already-reviewed / suppressed customer should NOT trigger Review ask is OFF warning
+    expect(wrapUpFooterStatus(mk({
+      willReview: false,
+      suppression: 'already_reviewed',
+    })).warnings).toEqual([]);
+
+    // Invoicing visit with pay link unchecked warns
+    expect(wrapUpFooterStatus(mk({
+      willInvoice: true,
+      choice: { sendSms: true, includePayLink: false, requestReview: true, spotFlag: null },
+    })).warnings).toEqual(['Pay link is OFF']);
+  });
+
+  test('surfaces selected estimate, queued follow-ups, and custom review notes', () => {
+    expect(wrapUpFooterStatus(mk({
+      choice: { sendSms: true, includePayLink: true, requestReview: true, spotFlag: { serviceKey: 'lawn_care' } },
+      composer: { reviewCustomNote: 'Swept webs', reviewDelayDays: '', reviewChannel: '', reviewFollowupCount: '', followups: [{ id: 'f1', delayDays: '7', text: 'Checking in.' }] },
+    })).notes).toEqual(['Estimate: Lawn Care', '1 follow-up text queued', 'Custom review text']);
   });
 });

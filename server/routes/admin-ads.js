@@ -86,6 +86,7 @@ const HOLD_SWITCH = 'use the hold switch (POST/DELETE /campaigns/:id/hold)';
 const RESERVED_METADATA_KEYS = new Map([
   ['budget_hold', HOLD_SWITCH],
   ['budget_hold_cleared', HOLD_SWITCH],
+  ['route_fill_stop', 'Route Fill writes it atomically with budget changes'],
   ['lsa_customer_id', 'the daily Local Services sync writes it'],
   ['performance_max_present', 'the daily Local Services sync writes it'],
 ]);
@@ -833,6 +834,16 @@ router.get('/health', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// GET /api/admin/ads/route-fill — read-only autonomous Route Fill status, monthly spend watch,
+// safety guards, and separated watch-only vs real Google budget change history (owner 2026-12-20).
+let _routeFillStatus;
+function getRouteFillStatus() { return _routeFillStatus || (_routeFillStatus = require('../services/ads/route-fill-status')); }
+router.get('/route-fill', async (req, res, next) => {
+  try {
+    return res.json(await getRouteFillStatus().buildRouteFillStatus());
+  } catch (err) { return next(err); }
+});
+
 // GET /api/admin/ads/results?period=30d|90d|180d — the read-only Ad results card (owner 2026-11-23, plan v2): per
 // campaign and ET day, spend, leads, paid customers (plan or one-time), 90-day paid, and cancels.
 // The window covers today and the days before it, like /service-lines.
@@ -846,6 +857,7 @@ router.get('/results', async (req, res, next) => {
     const out = await require('../services/ads/ad-results').adResults({
       since: etDateString(addETDays(now, -(days - 1))),
       until: etDateString(now),
+      includeResponse: true,
     });
     return res.json({ period: `${days}d`, ...out });
   } catch (err) { return next(err); }

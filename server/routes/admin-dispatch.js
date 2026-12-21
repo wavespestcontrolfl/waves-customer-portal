@@ -938,8 +938,35 @@ router.get('/:serviceId/promises', async (req, res, next) => {
 router.get('/:serviceId/agreement-status', async (req, res, next) => {
   try {
     const svc = await db('scheduled_services')
-      .where({ id: req.params.serviceId })
-      .first('id', 'customer_id', 'technician_id', 'service_type', 'service_key_snapshot', 'source_estimate_id', 'status', 'scheduled_date');
+      .leftJoin('customer_properties as cp', 'cp.id', 'scheduled_services.property_id')
+      .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
+      .where('scheduled_services.id', req.params.serviceId)
+      .first(
+        'scheduled_services.id',
+        'scheduled_services.customer_id',
+        'scheduled_services.technician_id',
+        'scheduled_services.service_type',
+        'scheduled_services.service_key_snapshot',
+        'scheduled_services.source_estimate_id',
+        'scheduled_services.status',
+        'scheduled_services.scheduled_date',
+        'scheduled_services.property_id',
+        'scheduled_services.service_address_line1',
+        'scheduled_services.service_address_line2',
+        'scheduled_services.service_address_city',
+        'scheduled_services.service_address_state',
+        'scheduled_services.service_address_zip',
+        'cp.address_line1 as property_address_line1',
+        'cp.address_line2 as property_address_line2',
+        'cp.city as property_city',
+        'cp.state as property_state',
+        'cp.zip as property_zip',
+        'c.address_line1 as customer_address_line1',
+        'c.address_line2 as customer_address_line2',
+        'c.city as customer_city',
+        'c.state as customer_state',
+        'c.zip as customer_zip',
+      );
     if (!svc) return res.status(404).json({ error: 'Service not found' });
     const ownershipError = completionOwnershipError({
       role: req.techRole,
@@ -1975,7 +2002,20 @@ router.patch('/:serviceId/note', async (req, res, next) => {
     // technicianCurrentVisitFilter) rather than the live one — still
     // fenced to the technician's own, non-dead, in-window rows.
     await db.transaction(async (trx) => {
-      await lockOwnedLiveVisit(trx, req, req.params.serviceId, ['id'], { allowCompleted: true });
+      const lockedVisit = await lockOwnedLiveVisit(
+        trx,
+        req,
+        req.params.serviceId,
+        ['id', 'customer_id', 'property_id', 'scheduled_date', 'window_start', 'status', 'technician_id', 'notes'],
+        { allowCompleted: true },
+      );
+      await require('../services/scheduling/schedule-notes-and-alerts').assertSafeScheduleNoteWrite(
+        trx,
+        req,
+        lockedVisit,
+        text,
+        { mode: 'note_only', notesChanged: true },
+      );
       const updated = await trx('scheduled_services')
         .where({ id: req.params.serviceId })
         .update({ notes: text, updated_at: new Date() })
@@ -4517,6 +4557,24 @@ router.post('/:serviceId/schedule-followup', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /:serviceId/followup-visit-line?visitId= — the Waves-written line a Wrap-up follow-up text adds for a booked
+// visit of this customer ("Add the visit to this text"). Admin only, as the composer is; the completion re-derives it.
+router.get('/:serviceId/followup-visit-line', requireAdmin, async (req, res, next) => {
+  try {
+    const { isUuid } = require('../services/reservice-office-request');
+    const { serviceId } = req.params;
+    const visitId = String(req.query.visitId || '');
+    if (!require('../config/feature-gates').visitFollowupComposerLive()) return res.status(403).json({ error: 'Not available' });
+    if (!isUuid(serviceId) || !isUuid(visitId)) return res.status(400).json({ error: 'serviceId and visitId are required' });
+    const svc = await db('scheduled_services').where({ id: serviceId }).first('customer_id');
+    const visit = svc?.customer_id
+      ? await require('../services/post-visit-followup').attachedVisitLine(db, { visitId, customerId: svc.customer_id })
+      : null;
+    if (!visit) return res.status(404).json({ error: 'That visit is not on this customer\'s schedule.' });
+    res.json({ visitId: visit.visitId, line: visit.line, date: visit.date, noun: visit.noun });
+  } catch (err) { next(err); }
+});
+
 // POST /:serviceId/photo-analysis/draft — AI-describe the attached
 // completion photos for the customer report (owner spec 2026-06-12;
 // standardized on the Lawn Gemini 4 Neon -> 3.8 Flash -> GPT-6.2 Sol chain
@@ -5559,7 +5617,7 @@ const fastCompleteVoiceFillGate = (req, res, next) => (
   require('../config/feature-gates').fastCompleteVoiceFillLive() ? next() : res.status(404).json({ enabled: false })
 );
 // The audio policy (containers, 15 MB cap, multer handling) is field dictation's own: services/dictation-upload.js.
-const { dictationAudioUpload, dictationClipType } = require('../services/dictation-upload');
+const { dictationAudioUpload, dictationClipType, formatCaptureTelemetry } = require('../services/dictation-upload');
 const voiceFillClipParse = dictationAudioUpload({ error: 'Recording too large (15 MB max)', code: 'clip_too_large' });
 // Ownership before the body is read: a technician never uploads against a visit that is not theirs.
 const voiceFillClipOwner = async (req, res, next) => {
@@ -5581,8 +5639,9 @@ router.post('/:serviceId/fast-complete/voice-fill/clip', fastCompleteVoiceFillGa
       durationSeconds: Number(req.body?.duration_seconds) || 0,
     });
     const size = `bytes=${req.file.buffer.length} type=${baseType}`;
+    const captureMeta = formatCaptureTelemetry(req);
     if (!result.ok) {
-      logger.info(`[voice-fill] clip service=${req.params.serviceId} tech=${req.technicianId} sheet=${sheet} ${size} ok=false reason=${result.reason}`);
+      logger.info(`[voice-fill] clip service=${req.params.serviceId} tech=${req.technicianId} sheet=${sheet} ${size} ok=false reason=${result.reason}${captureMeta}`);
       if (VOICE_FILL_CLIP_UNAVAILABLE.has(result.reason)) return res.status(502).json({ error: 'Voice fill is unavailable right now. Keep typing.' });
       if (result.reason === 'clip_too_long') return res.status(413).json({ error: 'That was too long to fill at once. Say it in shorter pieces.', code: 'clip_too_long' });
       // Nothing was said: an empty fill, so the sheet simply stays as it is.
@@ -5591,7 +5650,7 @@ router.post('/:serviceId/fast-complete/voice-fill/clip', fastCompleteVoiceFillGa
       return res.status(status).json({ error: result.reason, code: result.reason });
     }
     const counts = VoiceFill.fillCounts(result.fill);
-    logger.info(`[voice-fill] clip service=${req.params.serviceId} tech=${req.technicianId} sheet=${sheet} ${size} chars=${result.chars} ok=true products=${counts.products} visitFields=${counts.visitFields} unclear=${counts.unclear} customerNote=${counts.hasCustomerNote} officeNote=${counts.hasOfficeNote}`);
+    logger.info(`[voice-fill] clip service=${req.params.serviceId} tech=${req.technicianId} sheet=${sheet} ${size} chars=${result.chars} ok=true products=${counts.products} visitFields=${counts.visitFields} unclear=${counts.unclear} customerNote=${counts.hasCustomerNote} officeNote=${counts.hasOfficeNote}${captureMeta}`);
     return res.json({ enabled: true, ...result.fill });
   } catch (err) { next(err); }
 });
@@ -5664,23 +5723,31 @@ router.post('/:serviceId/field-finding-photo', fieldFindingPhotoLimiter, voiceFi
 // the audit line carries sizes only. Silence answers { text: '' }.
 router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceFillGate, voiceFillDictationLimiter, voiceFillClipOwner, voiceFillClipParse, async (req, res, next) => {
   try {
+    const totalStart = Date.now();
     const VoiceFill = require('../services/fast-complete-voice-fill');
+    const { loadVisitRecordName, formatVisitNoteTranscript } = require('../utils/visit-dictation-format');
     if (!req.file || !req.file.buffer?.length) return res.status(400).json({ error: 'No audio provided', code: 'no_audio' });
     const { baseType, filename } = dictationClipType(req.file);
     if (!filename) return res.status(415).json({ error: `Unsupported audio type: ${baseType || 'unknown'}`, code: 'bad_audio_type' });
+    const durationSeconds = Number(req.body?.duration_seconds) || 0;
     const result = await VoiceFill.transcribeVisitClip({
-      serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename,
-      durationSeconds: Number(req.body?.duration_seconds) || 0,
+      serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename, durationSeconds,
     });
-    const size = `bytes=${req.file.buffer.length} type=${baseType}`;
+    const size = `bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds}`;
+    const captureMeta = formatCaptureTelemetry(req);
+    const timings = result.timings || { ctxMs: 0, transcribeMs: 0 };
     if (!result.ok) {
-      logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=false reason=${result.reason}`);
+      logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=false reason=${result.reason} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
       if (result.reason === 'nothing_heard') return res.json({ text: '' });
       if (VOICE_FILL_VISIT_REASONS.has(result.reason)) return voiceFillVisitRefusal(res, result.reason);
       return res.status(502).json({ error: 'Transcription unavailable. Type your notes instead.' });
     }
-    logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=true chars=${result.text.length}`);
-    return res.json({ text: result.text });
+    const formatStart = Date.now();
+    const recordName = await loadVisitRecordName(req.params.serviceId, db, req);
+    const formatted = formatVisitNoteTranscript(result.text, { recordName });
+    const formatMs = Date.now() - formatStart;
+    logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=true chars=${formatted.payload.text.length} cleaned=${formatted.cleaned} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} formatMs=${formatMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
+    return res.json(formatted.payload);
   } catch (err) { next(err); }
 });
 
@@ -6246,10 +6313,11 @@ async function seriesNoticeDayOnly({ result, serviceId, customerId, newDate, sta
 // The day-only series row's body, or null (then today's row renders). Resets `state` to the window copy when the row fails.
 async function renderSeriesDayBody({ state, templateKey, vars, serviceId }) {
   const dayMove = require('../services/day-only-move-notice');
+  const { applyGuardedSeriesCopy } = require('../services/save-sms-preview');
   const key = state.dayOnly ? dayMove.seriesDayKey(templateKey) : null;
   const body = key ? await dayMove.renderDayRow(key, vars, { workflow: 'dispatch_series_reschedule', entity_type: 'scheduled_service', entity_id: serviceId }) : null;
   if (state.dayOnly && !body) dayMove.dayFellBack(state, state.keep);
-  return body;
+  return body ? applyGuardedSeriesCopy(body, templateKey) : null;
 }
 
 function farFutureConflictFeed(dueConflicts, preserved, cardOnly) {
@@ -6684,7 +6752,7 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
         // count as a scheduling notice) never picks this series notice up,
         // and keeps enforcing the pre-move window after a customer-notified
         // series move (codex P1).
-        const notice = seriesNoticeIdentity({ result, newDate, startForText });
+        const notice = seriesNoticeIdentity({ result, newDate, startForText }); notice.slotMeta.staff_action_confirmation = STAFF_REPLY_CLEARING_SERIES_SURFACES.has(markers.source_surface);
         // sendOutcome: the sender reports a DEFERRED send (send window,
         // provider hold) separately from a definitive non-send, and
         // providerAccepted once ANY recipient's handoff succeeded — read in
@@ -6709,16 +6777,12 @@ async function applySeriesMoveEffects({ result, serviceId, newDate, newWindow, n
               state: dayState, templateKey: notice.templateKey, serviceId, vars: { first_name: firstName, start_date: displayDate, ...nameVars },
             });
             if (dayBody) return dayBody;
-            return renderRequiredTemplate(notice.templateKey, {
-              first_name: firstName,
-              start_date: displayDate,
-              window_text: windowText,
-              ...nameVars,
-            }, {
-              workflow: 'dispatch_series_reschedule',
-              entity_type: 'scheduled_service',
-              entity_id: serviceId,
-            });
+            const rendered = await renderRequiredTemplate(
+              notice.templateKey,
+              { first_name: firstName, start_date: displayDate, window_text: windowText, ...nameVars },
+              { workflow: 'dispatch_series_reschedule', entity_type: 'scheduled_service', entity_id: serviceId },
+            );
+            return require('../services/save-sms-preview').applyGuardedSeriesCopy(rendered, notice.templateKey);
           }, notice.messageType, 'appointment',
           require('../services/day-only-move-notice').withDayMeta(
             { scheduled_service_id: serviceId, series_move_id: seriesMoveId, reasonText, ...notice.slotMeta }, dayState, notice.slotMeta.rendered_slot_ms,
@@ -6822,6 +6886,7 @@ const RECONCILE_SURFACES = ['dispatch_board', 'edit_modal', 'sms_reply', 'custom
 // Surfaces whose series text is an authenticated staff action (quiet-hours
 // exempt); every customer-driven surface stays inside the send window.
 const STAFF_SERIES_SURFACES = new Set(['dispatch_board', 'edit_modal', 'quick_move', 'rain_out_batch']);
+const STAFF_REPLY_CLEARING_SERIES_SURFACES = new Set(['dispatch_board', 'edit_modal']);
 // Which series_moves rows a reconcile pass selects by surface and age. Default
 // (gate off): every reconcile surface older than `olderThanMs`, exactly as
 // before. `heldTexts` (GATE_SERIES_MOVE_TEXT_COALESCE) adds staff moves whose
@@ -7367,6 +7432,62 @@ async function runPlannedVisitMove({ plan, serviceId, newDate, reasonCode, reaso
   return applyVisitMoveEffects({ result, plan, serviceId, newDate, notifyCustomer, reasonText, actor });
 }
 
+function parseRawWindowBounds(newWindow) {
+  if (typeof newWindow === 'string') {
+    const [start, end] = newWindow.split('-');
+    return { windowStart: start ? start.trim() : null, windowEnd: end ? end.trim() : null };
+  }
+  return { windowStart: newWindow?.start || null, windowEnd: newWindow?.end || null };
+}
+
+async function recordBadPairOverrideIfNeeded({ req, serviceId, newDate, newWindow, technicianId }) {
+  try {
+    const { sharedArrivalWindowsLive } = require('../services/scheduling/shared-arrival-windows');
+    const { windowStart, windowEnd } = parseRawWindowBounds(newWindow);
+    if (!sharedArrivalWindowsLive() || !newDate || !windowStart) return;
+    const { checkBadPairWarning } = require('../services/scheduling/bad-pair-warning');
+    const warning = await checkBadPairWarning(db, {
+      date: newDate, windowStart, windowEnd, serviceId, technicianId, excludeServiceIds: [serviceId],
+    });
+    if (!warning) return;
+    const { auditScheduleBadPairOverride, ipFromReq, uaFromReq } = require('../services/audit-log');
+    await auditScheduleBadPairOverride({
+      actor_id: req?.technicianId || null,
+      service_id: serviceId,
+      date: newDate,
+      window_start: windowStart,
+      reason: warning.reason,
+      stop_count: warning.stopCount ?? null,
+      distance_miles: warning.distanceMiles ?? null,
+      surface: 'dispatch_board',
+      ip_address: ipFromReq(req),
+      user_agent: uaFromReq(req),
+    });
+  } catch (err) {
+    logger.warn(`[dispatch] bad-pair override audit skipped: ${err.message}`);
+  }
+}
+
+async function applySeriesMoveEffectsWithAudit(args) {
+  const effects = await applySeriesMoveEffects(args);
+  await recordBadPairOverrideIfNeeded({
+    req: args.req,
+    serviceId: args.serviceId,
+    newDate: args.newDate,
+    newWindow: args.newWindow,
+    technicianId: args.result?.technicianId,
+  });
+  return effects;
+}
+
+async function moveVisitForStaffWithAudit({ req, serviceId, newDate, newWindow, reasonCode, reasonText, notifyCustomer, operationKey, body, actor }) {
+  const moved = await moveVisitForStaff({ serviceId, newDate, newWindow, reasonCode, reasonText, notifyCustomer, operationKey, body, actor });
+  if (moved.status === 200) {
+    await recordBadPairOverrideIfNeeded({ req, serviceId, newDate, newWindow, technicianId: body?.technicianId });
+  }
+  return moved;
+}
+
 router.post('/:serviceId/reschedule', async (req, res, next) => {
   try {
     const { newWindow, reasonCode, reasonText, notifyCustomer, scope } = req.body;
@@ -7410,9 +7531,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
       : null;
 
     const pastDateError = pastRescheduleDateError(req.body.newDate);
-    if (pastDateError) {
-      return res.status(400).json({ error: pastDateError });
-    }
+    if (pastDateError) return res.status(400).json({ error: pastDateError });
     // The validator's normalized YYYY-MM-DD — downstream (rebooker, reminder
     // sync) must never see a raw suffix ('2026-08-14Tgarbage' passes the
     // guard's date-part check but would still hit the PG DATE cast, codex P1).
@@ -7465,7 +7584,7 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
           : {}),
         qualityDates,
       });
-      const effects = await applySeriesMoveEffects({
+      const effects = await applySeriesMoveEffectsWithAudit({ req,
         result,
         serviceId: req.params.serviceId,
         newDate,
@@ -7491,7 +7610,8 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
       });
     }
 
-    const moved = await moveVisitForStaff({
+    const moved = await moveVisitForStaffWithAudit({
+      req,
       serviceId: req.params.serviceId,
       newDate,
       newWindow,

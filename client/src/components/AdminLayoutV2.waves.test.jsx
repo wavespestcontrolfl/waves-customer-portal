@@ -7,6 +7,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminLayoutV2 from "./AdminLayoutV2";
+import AdminCommandHeader from "./admin/AdminCommandHeader";
 import { Button } from "./ui";
 import { adminFetch } from "../utils/admin-fetch";
 
@@ -28,12 +29,12 @@ vi.mock("./admin/GlobalCommandPalette", async () => {
   };
 });
 
-function mountAt(initialPath) {
+function mountAt(initialPath, scheduleElement = <div>Schedule body</div>) {
   return render(
     <MemoryRouter initialEntries={[initialPath]}>
       <Routes>
         <Route path="/admin" element={<AdminLayoutV2 />}>
-          <Route path="schedule" element={<div>Schedule body</div>} />
+          <Route path="schedule" element={scheduleElement} />
           <Route path="more" element={<div>More body</div>} />
           <Route path="dashboard" element={<div>Dashboard body</div>} />
         </Route>
@@ -83,6 +84,23 @@ describe("Waves Admin shell chrome & scoping", () => {
     expect(activeTab).toHaveAttribute("aria-current", "page");
   });
 
+  it("pairs the phone bar title with a compacted or sr-only command header heading", async () => {
+    viewport.mobile = true;
+    const { container, unmount } = mountAt(
+      "/admin/schedule",
+      <AdminCommandHeader title="Schedule" sections={[{ key: "day", label: "Day" }]} activeKey="day" />,
+    );
+    const heading = await screen.findByRole("heading", { level: 1, name: "Schedule" });
+    expect(within(container.querySelector(".admin-mobile-topbar")).getByText("Schedule")).toHaveClass("admin-mobile-title");
+    expect(heading.closest(".waves-repeat-heading")).toBeTruthy();
+    unmount();
+
+    const emptyHeader = mountAt("/admin/schedule", <AdminCommandHeader title="Schedule" />);
+    const srHeading = await screen.findByRole("heading", { level: 1, name: "Schedule" });
+    expect(srHeading).toHaveClass("sr-only");
+    expect(emptyHeader.container.querySelector(".ui-workspace-command")).toBeNull();
+  });
+
   it("renders desktop airy sidebar with branded header and active workspace link", async () => {
     viewport.mobile = false;
     mountAt("/admin/dashboard");
@@ -106,7 +124,9 @@ describe("Waves Admin shell chrome & scoping", () => {
       </>,
     );
     expect(screen.getByRole("button", { name: "Save" })).toHaveClass("ui-btn-primary");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("ui-btn-secondary");
     expect(screen.getByRole("button", { name: "Cancel" })).not.toHaveClass("ui-btn-primary");
+    expect(screen.getByRole("button", { name: "Delete" })).not.toHaveClass("ui-btn-secondary");
     expect(screen.getByRole("button", { name: "More" })).not.toHaveClass("ui-btn-primary");
     expect(screen.getByRole("button", { name: "Delete" })).not.toHaveClass("ui-btn-primary");
   });

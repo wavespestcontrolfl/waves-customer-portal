@@ -14,10 +14,12 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input,
+  Field,
+  SearchInput,
   Select,
   Textarea,
 } from "../../../components/ui";
+import MobileListFilters from "../../../components/admin/MobileListFilters";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { CATEGORIES, formatDate, parseArray } from "./config";
 
@@ -204,20 +206,19 @@ function KnowledgeEntryDetail({
         <CardFooter className="ui-record-actions flex-wrap">
           <Button onClick={() => { setEditing(true); setEditContent(selected.content); }}>Edit</Button>
           <Button
-            variant="secondary"
             aria-pressed={Boolean(selected.visible_to_techs)}
             loading={busy(`tech:${selected.id}`)}
             onClick={() => onToggleTech(selected)}
           >
             {selected.visible_to_techs ? "Hide from techs" : "Visible to techs"}
           </Button>
-          <Button variant="secondary" loading={busy(`verify:${selected.id}`)} onClick={() => onVerify(selected.id)}>
+          <Button loading={busy(`verify:${selected.id}`)} onClick={() => onVerify(selected.id)}>
             Verify
           </Button>
-          <Button variant="secondary" loading={busy(`flag:${selected.id}`)} onClick={() => onFlag(selected.id)}>
+          <Button loading={busy(`flag:${selected.id}`)} onClick={() => onFlag(selected.id)}>
             Flag
           </Button>
-          <Button variant="danger" onClick={(event) => onDelete(event, selected)}>
+          <Button variant="ghost" onClick={(event) => onDelete(event, selected)}>
             Delete
           </Button>
         </CardFooter>
@@ -232,16 +233,16 @@ function ArticleRowCard({ entry, selectedId, canEdit, readOnly, onSelect }) {
     : (entry.last_verified_at ? formatDate(entry.last_verified_at) : "never");
 
   return (
-    <Card className={selectedId === entry.id ? "border-zinc-900" : undefined}>
+    <Card className={`min-w-0 max-w-full${selectedId === entry.id ? " border-zinc-900" : ""}`}>
       <Button
         variant="ghost"
-        className="h-auto min-h-11 w-full justify-start rounded-md px-4 py-3 text-left"
+        className="h-auto min-h-11 w-full max-w-full min-w-0 justify-start whitespace-normal [overflow-wrap:anywhere] rounded-md px-4 py-3 text-left"
         aria-pressed={selectedId === entry.id}
         onClick={() => onSelect(entry)}
       >
-        <span className="flex min-w-0 flex-1 items-start justify-between gap-3">
-          <span className="min-w-0">
-            <span className="block break-words text-ui-body font-medium text-zinc-900">
+        <span className="flex w-full min-w-0 flex-1 items-start justify-between gap-3">
+          <span className="min-w-0 flex-1">
+            <span className="block break-words [overflow-wrap:anywhere] text-ui-body font-medium text-zinc-900">
               {entry.title}
             </span>
             <span className="mt-2 flex flex-wrap gap-2">
@@ -263,14 +264,36 @@ function ArticleRowCard({ entry, selectedId, canEdit, readOnly, onSelect }) {
   );
 }
 
-function BrowseToolbar({ view, onSwitchView, onOpenCreate }) {
+function BrowseToolbar({ view, isMobile, onSwitchView, onOpenCreate }) {
+  if (isMobile) {
+    return (
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <Select
+          aria-label="Article collection"
+          density="touch"
+          className="min-w-0 flex-1"
+          value={view}
+          onChange={(event) => onSwitchView(event.target.value)}
+        >
+          {ARTICLE_VIEWS.map((item) => (
+            <option key={item.key} value={item.key}>{item.label}</option>
+          ))}
+        </Select>
+        {onOpenCreate && (
+          <Button density="touch" className="shrink-0" onClick={onOpenCreate}>
+            <Plus size={16} aria-hidden className="mr-1.5" />
+            New article
+          </Button>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Article collection">
+      <div className="flex md:flex-wrap gap-2 u-mobile-slider" role="group" aria-label="Article collection">
         {ARTICLE_VIEWS.map((item) => (
           <Button
             key={item.key}
-            variant={view === item.key ? "primary" : "secondary"}
             aria-pressed={view === item.key}
             onClick={() => onSwitchView(item.key)}
           >
@@ -288,42 +311,65 @@ function BrowseToolbar({ view, onSwitchView, onOpenCreate }) {
   );
 }
 
-function BrowseFilters({ selected, view, searchQuery, setSearchQuery, filterCategory, setFilterCategory, filterStatus, setFilterStatus }) {
-  return (
-    <div
-      className={`mb-3 grid grid-cols-2 gap-3 ${
-        selected ? "" : "md:grid-cols-[minmax(0,1fr)_minmax(0,180px)_minmax(0,160px)]"
-      }`}
+function BrowseFilters({ isMobile, view, searchQuery, setSearchQuery, filterCategory, setFilterCategory, filterStatus, setFilterStatus }) {
+  const controlDensity = isMobile ? "touch" : undefined;
+  const showStatus = view !== "ops-rules";
+  const categorySelect = (
+    <Select
+      aria-label="Category"
+      density={controlDensity}
+      value={filterCategory}
+      onChange={(event) => setFilterCategory(event.target.value)}
     >
-      <Input
+      <option value="">All Categories</option>
+      {CATEGORIES.map((category) => (
+        <option key={category} value={category}>{category}</option>
+      ))}
+    </Select>
+  );
+  const statusSelect = showStatus ? (
+    <Select
+      aria-label="Status"
+      density={controlDensity}
+      value={filterStatus}
+      onChange={(event) => setFilterStatus(event.target.value)}
+    >
+      <option value="">All Status</option>
+      <option value="active">Active</option>
+      <option value="flagged">Flagged</option>
+      <option value="archived">Archived</option>
+    </Select>
+  ) : null;
+  if (isMobile) {
+    const activeFilterCount = Number(Boolean(filterCategory)) + Number(Boolean(showStatus && filterStatus));
+    return (
+      <MobileListFilters
+        className="mb-3"
+        search={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchLabel="Search knowledge base"
+        activeFilterCount={activeFilterCount}
+        onClearFilters={() => {
+          setFilterCategory("");
+          if (showStatus) setFilterStatus("");
+        }}
+      >
+        <Field label="Category">{categorySelect}</Field>
+        {statusSelect && <Field label="Status">{statusSelect}</Field>}
+      </MobileListFilters>
+    );
+  }
+  return (
+    <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,180px)_minmax(0,160px)]">
+      <SearchInput
         aria-label="Search knowledge base"
-        className={selected ? "col-span-2" : "col-span-2 md:col-span-1"}
+        density={controlDensity}
+        className="col-span-2 md:col-span-1"
         value={searchQuery}
         onChange={(event) => setSearchQuery(event.target.value)}
-        placeholder="Search knowledge base..."
       />
-      <Select
-        aria-label="Category"
-        value={filterCategory}
-        onChange={(event) => setFilterCategory(event.target.value)}
-      >
-        <option value="">All Categories</option>
-        {CATEGORIES.map((category) => (
-          <option key={category} value={category}>{category}</option>
-        ))}
-      </Select>
-      {view !== "ops-rules" && (
-        <Select
-          aria-label="Status"
-          value={filterStatus}
-          onChange={(event) => setFilterStatus(event.target.value)}
-        >
-          <option value="">All Status</option>
-          <option value="active">Active</option>
-          <option value="flagged">Flagged</option>
-          <option value="archived">Archived</option>
-        </Select>
-      )}
+      {categorySelect}
+      {statusSelect}
     </div>
   );
 }
@@ -339,7 +385,7 @@ function BrowseListBody({ loading, loadError, onRetry, entries, searchQuery, sel
     );
   }
   return (
-    <div className="grid gap-2" aria-label="Knowledge base entries">
+    <div className="grid min-w-0 grid-cols-1 gap-2" aria-label="Knowledge base entries">
       {entries.map((entry) => (
         <ArticleRowCard
           key={entry.id}
@@ -367,14 +413,14 @@ function BrowsePagination({ page, total, loading, hidden, onPageChange }) {
       </span>
       <div className="flex items-center gap-2">
         <Button
-          variant="secondary"
+          variant="ghost"
           disabled={loading || page <= 1}
           onClick={() => onPageChange(page - 1)}
         >
           Previous
         </Button>
         <Button
-          variant="secondary"
+          variant="ghost"
           disabled={loading || page >= totalPages}
           onClick={() => onPageChange(page + 1)}
         >
@@ -393,6 +439,7 @@ export default function BrowseTab({
   initialView = "written",
   onOpenCreate,
   refreshToken = 0,
+  statsNode,
 }) {
   const [view, setView] = useState(canEdit ? initialView : "written");
   const [page, setPage] = useState(1);
@@ -622,23 +669,21 @@ export default function BrowseTab({
 
   return (
     <>
+      <BrowseFilters
+        isMobile={isMobile} view={view}
+        searchQuery={searchQuery} setSearchQuery={setSearchQuery}
+        filterCategory={filterCategory} setFilterCategory={setFilterCategory}
+        filterStatus={filterStatus} setFilterStatus={setFilterStatus}
+      />
+
+      {statsNode}
+
       {canEdit && (
-        <BrowseToolbar view={view} onSwitchView={switchView} onOpenCreate={onOpenCreate} />
+        <BrowseToolbar view={view} isMobile={isMobile} onSwitchView={switchView} onOpenCreate={onOpenCreate} />
       )}
 
       <div className={`grid gap-4 ${selected ? "md:grid-cols-2" : "grid-cols-1"}`}>
         <div className="min-w-0">
-          <BrowseFilters
-            selected={selected}
-            view={view}
-            searchQuery={searchQuery}
-            setSearchQuery={setSearchQuery}
-            filterCategory={filterCategory}
-            setFilterCategory={setFilterCategory}
-            filterStatus={filterStatus}
-            setFilterStatus={setFilterStatus}
-          />
-
           <div className="mb-2 text-ui-caption text-ink-secondary u-nums">
             {total} entries
           </div>
@@ -696,7 +741,7 @@ function DeleteEntryDialog({ entry, busy, error, onClose, onConfirm }) {
       )}
       <DialogFooter>
         <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-        <Button variant="danger" loading={busy} onClick={onConfirm}>Delete</Button>
+        <Button loading={busy} onClick={onConfirm}>Delete</Button>
       </DialogFooter>
     </Dialog>
   );

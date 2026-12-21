@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // Multi-day time grid (5-day or 7-day Week views).
 // Each column is a calendar day; appointments stack inside their column at
@@ -18,7 +20,8 @@ import {
   pointerWithin,
 } from '@dnd-kit/core';
 import { Check, ChevronLeft, ChevronRight, CloudRain, Leaf } from 'lucide-react';
-import { cn } from '../ui';
+import { Button, buttonStyles, cn } from '../ui';
+import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './seriesMove';
 import { etStartOfWeek } from '../../lib/timezone';
@@ -155,30 +158,6 @@ function weekWithMove(week, svc, fromDate, toDate, toMin) {
   return { ...week, days };
 }
 
-// Flat-color appointment blocks. Mirrors TimeGridDay's palette so the
-// week/5-day grid reads identically to the single-day swimlane view.
-function statusBlockClasses(status) {
-  switch (status) {
-    case 'completed': return 'bg-zinc-200 text-zinc-500';
-    case 'skipped':   return 'bg-alert-bg text-alert-fg';
-    case 'on_site':   return 'bg-zinc-900 text-white';
-    case 'en_route':  return 'text-white';
-    case 'confirmed': return 'text-white';
-    default:          return 'text-white';
-  }
-}
-
-function statusBlockFill(status) {
-  switch (status) {
-    case 'en_route':  return '#1E40AF';
-    case 'on_site':   return null;
-    case 'completed': return null;
-    case 'skipped':   return null;
-    case 'confirmed': return '#3B82F6';
-    default:          return '#3B82F6';
-  }
-}
-
 function isLawnService(service) {
   return /lawn|turf/.test(String(service?.serviceType || '').toLowerCase());
 }
@@ -246,7 +225,7 @@ function computeLanes(services) {
 // onEdit, so the chip is the cue, not the control (Codex #3799 pre-push).
 function CloseoutOwedChip() {
   return (
-    <span className="inline-flex items-center h-4 px-1 rounded-xs bg-alert-bg text-alert-fg text-10 font-medium uppercase tracking-label whitespace-nowrap">
+    <span className="inline-flex items-center min-h-5 px-1 rounded-md bg-alert-bg text-alert-fg text-14 font-medium whitespace-nowrap">
       Closeout owed
     </span>
   );
@@ -274,11 +253,12 @@ function VisitNameRow({ service, onViewCustomer, owesCompletion, showPrepaid = t
       >
         {service.customerName || 'Unassigned'}
       </button>
+      <VisitDetailsButton service={service} />
       {owesCompletion?.(service) && <CloseoutOwedChip />}
       {showPrepaid && service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && (
         <span
           className="inline-flex items-center shrink-0 rounded-full uppercase tracking-label font-medium"
-          style={{ height: 18, padding: '0 6px', background: '#DCFCE7', color: '#166534', fontSize: 14 }}
+          style={{ height: 18, padding: '0 6px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
           title="Prepaid"
         >$</span>
       )}
@@ -302,7 +282,7 @@ function AppointmentQuickActions({ service, onComplete, onTreatmentPlan }) {
             e.stopPropagation();
             onComplete(service);
           }}
-          className="h-5 w-5 inline-flex items-center justify-center rounded-xs bg-zinc-900/90 text-white border-hairline border-white/25 u-focus-ring"
+          className="h-5 w-5 inline-flex items-center justify-center rounded-xs bg-[var(--waves-gold)] text-[color:var(--waves-gold-ink)] border-hairline border-[var(--waves-gold-border)] u-focus-ring"
           title="Complete visit"
           aria-label={`Complete ${service.customerName || 'visit'}`}
         >
@@ -317,7 +297,7 @@ function AppointmentQuickActions({ service, onComplete, onTreatmentPlan }) {
             e.stopPropagation();
             onTreatmentPlan(service);
           }}
-          className="h-5 w-5 inline-flex items-center justify-center rounded-xs bg-white/90 text-zinc-800 border-hairline border-zinc-300 u-focus-ring"
+          className="h-5 w-5 inline-flex items-center justify-center rounded-xs bg-[var(--waves-gold)] text-[color:var(--waves-gold-ink)] border-hairline border-[var(--waves-gold-border)] u-focus-ring"
           title="Treatment plan"
           aria-label="Open treatment plan"
         >
@@ -354,9 +334,9 @@ function AppointmentBlock({ service, top, height, laneIdx = 0, laneCount = 1, on
         onEdit?.(service);
       }}
       className={cn(
-        'absolute px-1.5 py-0.5 rounded-[3px] cursor-grab active:cursor-grabbing select-none overflow-hidden text-14 leading-tight u-focus-ring',
+        'absolute px-1.5 py-0.5 rounded-md cursor-grab active:cursor-grabbing select-none overflow-hidden text-14 leading-tight u-focus-ring',
         statusBlockClasses(service.status),
-        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-zinc-900',
+        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-[var(--waves-ocean)]',
       )}
       style={{
         top,
@@ -369,7 +349,7 @@ function AppointmentBlock({ service, top, height, laneIdx = 0, laneCount = 1, on
       title={`${service.customerName || 'Unassigned'} · ${serviceDisplayName(service)} · ${service.windowStart || ''}${service.technicianName ? ' · ' + service.technicianName : ''}`}
     >
       <div className={compact ? 'flex items-center gap-1' : undefined}>
-        <div className={cn('opacity-90 truncate', compact && 'shrink-0')}>
+        <div className={cn('truncate', compact && 'shrink-0')}>
           {(() => {
             const min = parseHHMM(service.windowStart);
             return min == null ? '' : minutesToLabel(min);
@@ -384,7 +364,7 @@ function AppointmentBlock({ service, top, height, laneIdx = 0, laneCount = 1, on
       </div>
       <AppointmentQuickActions service={service} onComplete={onComplete} onTreatmentPlan={onTreatmentPlan} />
       {height > SLOT_HEIGHT && (
-        <div className="opacity-80 truncate">
+        <div className="truncate">
           {serviceDisplayName(service)}{service.technicianName ? ` · ${service.technicianName}` : ''}
         </div>
       )}
@@ -429,7 +409,7 @@ function SlotDroppable({ date, slotIdx, onCreateStart }) {
       )}
       style={{
         height: SLOT_HEIGHT,
-        borderTop: `1px solid ${isHour ? '#E4E4E7' : '#F4F4F5'}`,
+        borderTop: `1px solid ${isHour ? 'var(--border-strong, #e4e4e7)' : 'var(--border-default, #f4f4f5)'}`,
       }}
     />
   );
@@ -439,7 +419,7 @@ function AnytimeStrip({ services, dayLabel, scheduledDate, onEdit, onTreatmentPl
   return (
     <div
       className="px-2 py-1.5 bg-zinc-50 flex flex-col gap-1 overflow-y-auto"
-      style={{ height: ANYTIME_HEADER_HEIGHT, borderBottom: '1px solid #E4E4E7' }}
+      style={{ height: ANYTIME_HEADER_HEIGHT, borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
     >
       {services.length > 0 && (
         <div className="text-14 uppercase tracking-label text-ink-tertiary">
@@ -517,11 +497,11 @@ function DayColumn({ day, onEdit, onComplete, onTreatmentPlan, onViewCustomer, o
   return (
     <div
       className="flex-1 relative"
-      style={{ minWidth: COL_MIN_WIDTH, borderRight: '1px solid #E4E4E7' }}
+      style={{ minWidth: COL_MIN_WIDTH, borderRight: '1px solid var(--border-default, #e4e4e7)' }}
     >
       <div
         className="sticky top-0 z-10 bg-white px-3 py-2 text-14 text-zinc-500 flex items-center justify-between"
-        style={{ height: DAY_HEADER_HEIGHT, borderBottom: '1px solid #E4E4E7' }}
+        style={{ height: DAY_HEADER_HEIGHT, borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
       >
         <span className="flex items-center gap-1.5 min-w-0">
           <span className="truncate">
@@ -556,8 +536,8 @@ function DayColumn({ day, onEdit, onComplete, onTreatmentPlan, onViewCustomer, o
             style={{
               top: selTop,
               height: selHeight,
-              background: 'rgba(24, 24, 27, 0.08)',
-              borderLeft: '2px solid #18181B',
+              background: 'var(--waves-ice)',
+              borderLeft: '2px solid var(--waves-ocean)',
             }}
           />
         )}
@@ -602,11 +582,11 @@ function TimeAxis({ headerHeight }) {
   return (
     <div
       className="bg-white sticky left-0 z-20"
-      style={{ width: TIME_AXIS_WIDTH, borderRight: '1px solid #E4E4E7' }}
+      style={{ width: TIME_AXIS_WIDTH, borderRight: '1px solid var(--border-default, #e4e4e7)' }}
     >
       <div
         className="bg-white"
-        style={{ height: headerHeight, borderBottom: '1px solid #E4E4E7' }}
+        style={{ height: headerHeight, borderBottom: '1px solid var(--border-default, #e4e4e7)' }}
       />
       <div className="relative" style={{ height: GRID_HEIGHT }}>
         {Array.from({ length: SLOT_COUNT }).map((_, idx) => {
@@ -648,19 +628,19 @@ function RailItem({ service, dayLabel, onEdit, onTreatmentPlan, onViewCustomer, 
         onEdit?.(service);
       }}
       className={cn(
-        'px-2 py-2 rounded-[3px] cursor-grab active:cursor-grabbing select-none text-14 leading-tight u-focus-ring',
+        'px-2 py-2 rounded-md cursor-grab active:cursor-grabbing select-none text-14 leading-tight u-focus-ring',
         statusBlockClasses(service.status),
-        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-zinc-900',
+        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-[var(--waves-ocean)]',
       )}
-      style={{ background: statusBlockFill(service.status) || undefined, border: `1px solid ${statusBlockFill(service.status) || '#E4E4E7'}`, ...dragStyle }}
+      style={{ background: statusBlockFill(service.status) || undefined, border: `1px solid ${statusBlockFill(service.status) || 'var(--border-default, #e4e4e7)'}`, ...dragStyle }}
       title={`${service.customerName || 'Unassigned'} · ${serviceDisplayName(service)} · ${dayLabel} ${timeLabel}`}
     >
-      <div className="u-nums opacity-90 mb-0.5">
+      <div className="u-nums mb-0.5">
         {dayLabel} · {timeLabel}
       </div>
       <VisitNameRow service={service} onViewCustomer={onViewCustomer} owesCompletion={owesCompletion} />
       {serviceDisplayName(service) && (
-        <div className="truncate opacity-90">{serviceDisplayName(service)}</div>
+        <div className="truncate">{serviceDisplayName(service)}</div>
       )}
       {isLawnService(service) && onTreatmentPlan && (
         <button
@@ -670,7 +650,7 @@ function RailItem({ service, dayLabel, onEdit, onTreatmentPlan, onViewCustomer, 
             e.stopPropagation();
             onTreatmentPlan(service);
           }}
-          className="mt-1 h-7 w-full inline-flex items-center justify-center gap-1 rounded-xs bg-zinc-900 text-white text-14 uppercase tracking-label u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'mt-1 w-full gap-1' })}
         >
           <Leaf size={12} strokeWidth={1.75} />
           Plan
@@ -692,14 +672,14 @@ function UnassignedRail({ items, onEdit, onTreatmentPlan, onViewCustomer, owesCo
         'bg-zinc-50 flex-shrink-0 sticky left-0 z-30 transition-all',
         isOver && 'bg-zinc-100',
       )}
-      style={{ width: collapsed ? 36 : 180, borderRight: '1px solid #E4E4E7' }}
+      style={{ width: collapsed ? 36 : 180, borderRight: '1px solid var(--border-default, #e4e4e7)' }}
     >
       <div
         className="sticky top-0 z-10 bg-zinc-50 flex items-center justify-between gap-2"
         style={{
           height: 36,
           padding: collapsed ? '0' : '0 12px',
-          borderBottom: '1px solid #E4E4E7',
+          borderBottom: '1px solid var(--border-default, #e4e4e7)',
         }}
       >
         {collapsed ? (
@@ -718,7 +698,7 @@ function UnassignedRail({ items, onEdit, onTreatmentPlan, onViewCustomer, owesCo
             <div className="flex items-center gap-2">
               {/* Count rendered in waves-blue + bold so the dispatcher can
                   spot a non-zero unassigned backlog at a glance. */}
-              <span className="u-nums text-14 font-bold text-waves-blue" style={{ color: '#2E7DB3' }}>{items.length}</span>
+              <span className="u-nums text-14 font-bold text-[color:var(--waves-ocean)]">{items.length}</span>
               <button
                 type="button"
                 onClick={onToggleCollapsed}
@@ -1044,7 +1024,7 @@ export default function TimeGridDays({
       // re-renders it and stays open; nothing moved, nothing to revert.
       setStatus(null);
       if (parseSeriesAckError(err)?.code === SERIES_ACK_REQUIRED) throw err;
-      alert('Reschedule failed: ' + apiErrorMessage(err));
+      showScheduleSaveNotice('Reschedule failed: ' + apiErrorMessage(err));
       setOptimistic(null);
       setPending(null);
       return;
@@ -1081,9 +1061,9 @@ export default function TimeGridDays({
     return (
       <div className="py-10 text-center text-14 text-alert-fg">
         <div>Failed to load this week: {loadError.message || String(loadError)}</div>
-        <button type="button" className="underline mt-2" onClick={() => setRetryKey((key) => key + 1)}>
+        <Button variant="primary" density="comfortable" type="button" className="min-h-11" onClick={() => setRetryKey((key) => key + 1)}>
           Retry
-        </button>
+        </Button>
       </div>
     );
   }
@@ -1098,7 +1078,7 @@ export default function TimeGridDays({
   return (
     <div
       className="bg-white rounded-md overflow-hidden"
-      style={{ border: '1px solid #E4E4E7' }}
+      style={{ border: '1px solid var(--border-default, #e4e4e7)' }}
     >
       <DndContext
         sensors={sensors}
@@ -1146,12 +1126,12 @@ export default function TimeGridDays({
         <div
           role="status"
           className="px-3 py-2 text-14 text-ink-secondary flex flex-wrap items-center gap-3"
-          style={{ borderTop: '1px solid #E4E4E7' }}
+          style={{ borderTop: '1px solid var(--border-default, #e4e4e7)' }}
         >
           <span>{status.text}</span>
-          <button type="button" className="underline" hidden={!status.retry} onClick={reloadWeek}>
+          <Button variant="primary" density="comfortable" type="button" className="min-h-11" hidden={!status.retry} onClick={reloadWeek}>
             Refresh
-          </button>
+          </Button>
         </div>
       )}
       <RescheduleConfirmModal

@@ -33,6 +33,12 @@ const { lawnProtocols } = require('../services/lawn-program');
 const { validateRule } = require('../services/service-report/lawn-watering-rule');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
+// The writes below save who made a change from req.adminUser. Sign-in names that
+// person req.technician, so without this every one of them saved "admin" or nobody.
+router.use((req, _res, next) => {
+  req.adminUser = { id: req.technicianId, name: req.technician?.name };
+  next();
+});
 // 2026-08-25 role lockdown: technicians keep DAY-TO-DAY stock operations —
 // product list, movements, stock adjustments, service-usage logging, and
 // the planning reads (forecast / unit review / restock). Everything touching
@@ -693,6 +699,7 @@ function mapProduct(product, vendorPricing = []) {
   return {
     id: product.id,
     name: product.name,
+    active: product.active !== false,
     category: product.category,
     subcategory: product.subcategory || null,
     activeIngredient: product.active_ingredient,
@@ -703,10 +710,6 @@ function mapProduct(product, vendorPricing = []) {
     bestPrice: product.best_price ? parseFloat(product.best_price) : null,
     bestVendor: product.best_vendor,
     needsPricing: product.needs_pricing,
-    bestVendorPricingId: product.best_vendor_pricing_id || null,
-    bestPriceAmountCached: product.best_price_amount_cached != null ? parseFloat(product.best_price_amount_cached) : null,
-    bestPriceVendorIdCached: product.best_price_vendor_id_cached || null,
-    bestPriceUpdatedAt: product.best_price_updated_at || null,
     bestPriceStatus: product.best_price_status || null,
     costPerUnit: product.cost_per_unit != null ? parseFloat(product.cost_per_unit) : null,
     costUnit: product.cost_unit || null,
@@ -963,16 +966,48 @@ function protocolTemplateCounts() {
   };
 }
 
+// Review placeholders: inactive rows with no price yet (e.g. a Hermes report
+// pending or rejected in the review queue). The list never shows them, so a
+// search never matches on them either.
+function hidePlaceholderPrices() {
+  this.where('vendor_pricing.is_active', false)
+    .whereNull('vendor_pricing.price')
+    .whereNull('vendor_pricing.price_amount');
+}
+
+// One search word matches any of these. SKU and vendor are the owner's
+// (stripOwnerPricing hides both), so they never decide what a technician finds.
+const PRODUCT_SEARCH_COLUMNS = ['name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
+function productMatchesWord(word, isAdminRequest) {
+  const like = `%${word}%`;
+  return function matchesWord() {
+    for (const column of PRODUCT_SEARCH_COLUMNS) this.orWhereILike(column, like);
+    if (!isAdminRequest) return;
+    this.orWhereILike('sku', like).orWhereExists(function soldByVendor() {
+      this.select(db.raw('1')).from('vendor_pricing')
+        .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
+        .whereRaw('vendor_pricing.product_id = products_catalog.id')
+        .whereNot(hidePlaceholderPrices)
+        .where((row) => row.whereILike('vendors.name', like).orWhereILike('vendor_pricing.vendor_sku', like));
+    });
+  };
+}
+
 function buildInventoryListQuery(params, isAdminRequest) {
   const { search, category, stock, sort = 'name' } = params;
   // A technician's list carries no price or pricing flag, so a sort or a
   // filter on one would give the hidden value back as an order or a subset.
   const needsPricing = isAdminRequest ? params.needsPricing : undefined;
-  let query = db('products_catalog').orderBy(isAdminRequest && sort === 'price' ? 'best_price' : 'name');
+  let query = db('products_catalog');
+  // A linked product lists first, then products matched by name: a link opens
+  // past page one, and a picker that shows a few rows keeps the one typed.
+  if (UUID_RE.test(String(params.productId || ''))) query = query.orderByRaw('(id = ?) DESC', [params.productId]);
+  if (search) query = query.orderByRaw('CASE WHEN name ILIKE ? THEN 0 ELSE 1 END', [`%${String(search).trim()}%`]);
+  query = query.orderBy(isAdminRequest && sort === 'price' ? 'best_price' : 'name').orderBy('id');
   if (!isAdminRequest) query = query.where('tech_selectable', true);
-  if (search) query = query.where(function () {
-    this.whereILike('name', `%${search}%`).orWhereILike('active_ingredient', `%${search}%`);
-  });
+  for (const word of String(search || '').split(/\s+/).filter(Boolean)) {
+    query = query.where(productMatchesWord(word, isAdminRequest));
+  }
   if (category) query = query.where('category', category);
   if (needsPricing === 'true') query = query.where('needs_pricing', true);
   // "Priced" is the card's rule (GET /stats): a reviewed price. A product
@@ -1006,14 +1041,9 @@ router.get('/', async (req, res, next) => {
     const productIds = products.map(p => p.id);
     const pricing = productIds.length ? await db('vendor_pricing')
       .whereIn('product_id', productIds)
-      // Hide review placeholders — inactive rows with no price yet (e.g. a Hermes
-      // report pending/rejected in the review queue) — so they don't surface here as
-      // a bogus $0 vendor price (this consumer coerces p.price || 0).
-      .whereNot(function hidePlaceholders() {
-        this.where('vendor_pricing.is_active', false)
-          .whereNull('vendor_pricing.price')
-          .whereNull('vendor_pricing.price_amount');
-      })
+      // Placeholders would surface here as a bogus $0 vendor price (this
+      // consumer coerces p.price || 0).
+      .whereNot(hidePlaceholderPrices)
       .join('vendors', 'vendor_pricing.vendor_id', 'vendors.id')
       .select('vendor_pricing.*', 'vendors.name as vendor_name')
       .orderBy('vendor_pricing.price') : [];
@@ -1038,37 +1068,11 @@ router.get('/', async (req, res, next) => {
     });
   });
 
-    // Stats
-    const stats = await db('products_catalog').select(
-      db.raw('COUNT(*) as total'),
-      db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
-      db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
-      db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
-    ).first();
-
-    const categories = await db('products_catalog').select('category')
-      .count('* as count').groupBy('category').orderBy('count', 'desc');
-
-    // Pending approvals count (table may not exist yet)
-    let pendingApprovals = 0;
-    try {
-      const [r] = await db('price_approvals').where({ status: 'pending' }).count('* as count');
-      pendingApprovals = parseInt(r.count);
-    } catch { /* table not created yet */ }
-
     res.json({
       products: products.map(p => {
         const mapped = mapProduct(p, pricingMap[p.id] || []);
         return isAdminRequest ? mapped : stripOwnerPricing(mapped);
       }),
-      stats: {
-        total: parseInt(stats?.total || 0),
-        priced: isAdminRequest ? parseInt(stats?.priced || 0) : null,
-        needsPrice: isAdminRequest ? parseInt(stats?.needs_price || 0) : null,
-        avgPrice: isAdminRequest && stats?.avg_price ? parseFloat(stats.avg_price).toFixed(2) : null,
-        pendingApprovals,
-      },
-      categories: categories.map(c => ({ name: c.category, count: parseInt(c.count) })),
       total: parseInt(totalCount),
     });
   } catch (err) { next(err); }
@@ -1787,28 +1791,6 @@ router.get('/price-sync/mappings/export', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.get('/price-sync/manual-seed-template', async (req, res) => {
-  const headers = [
-    'internal_product_id',
-    'vendor_id',
-    'vendor_connection_id',
-    'distributor_product_map_id',
-    'price_amount',
-    'currency',
-    'price_type',
-    'source_type',
-    'availability_status',
-    'branch_id',
-    'branch_name',
-    'normalized_unit_price',
-    'landed_unit_price',
-    'expires_at',
-    'confidence_score',
-    'notes',
-  ];
-  res.json({ filename: 'manual_seed_price_template.csv', csv: rowsToCsv(headers, []) });
-});
-
 router.post('/price-sync/mappings/import', async (req, res, next) => {
   try {
     const rows = parseMappingRows(req.body);
@@ -2156,16 +2138,6 @@ router.post('/price-sync/auto-map', async (req, res, next) => {
   }
 });
 
-router.post('/price-sync/manual-seed/import', async (req, res) => {
-  const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
-  res.status(202).json({
-    accepted: false,
-    rowsReceived: rows.length,
-    message: 'Manual seed import endpoint is reserved for the seed import worker. No prices were written in this control-layer build.',
-    rowErrors: rows.map((_, index) => ({ row: index + 1, error: 'Import worker not enabled yet' })),
-  });
-});
-
 router.get('/price-sync/review-queue', async (req, res, next) => {
   try {
     const rows = await db('price_approval_events as pae')
@@ -2455,50 +2427,6 @@ router.put('/:productId/pricing', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /:productId/pricing/refresh — queue an on-demand price refresh request
-router.post('/:productId/pricing/refresh', async (req, res, next) => {
-  try {
-    const { vendorId, notes } = req.body;
-    if (!vendorId) return res.status(400).json({ error: 'vendorId required' });
-
-    const [product, vendor] = await Promise.all([
-      db('products_catalog').where({ id: req.params.productId }).first(),
-      db('vendors').where({ id: vendorId }).first(),
-    ]);
-    if (!product) return res.status(404).json({ error: 'Product not found' });
-    if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
-
-    const sourceType = vendor.sync_method || (vendor.price_scraping_enabled ? 'public_scraper' : 'manual');
-    let request = null;
-    try {
-      [request] = await db('price_refresh_requests').insert({
-        product_id: product.id,
-        vendor_id: vendor.id,
-        source_type: sourceType,
-        notes: notes || null,
-        requested_by: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null,
-        metadata: {
-          productName: product.name,
-          vendorName: vendor.name,
-          syncMethod: vendor.sync_method || null,
-          credentialStatus: vendor.credential_status || null,
-        },
-      }).returning('*');
-    } catch {
-      // Older installs may not have the queue table yet.
-    }
-
-    res.status(202).json({
-      success: true,
-      request,
-      message: `${vendor.name} refresh queued for ${product.name}`,
-      actionRequired: ['portal_connector', 'approved_feed', 'approved_integration', 'api'].includes(sourceType)
-        ? 'Connector credentials/feed setup may be required before this can run automatically.'
-        : null,
-    });
-  } catch (err) { next(err); }
-});
-
 // =========================================================================
 // GET /approvals — pending price approvals queue
 // =========================================================================
@@ -2601,7 +2529,7 @@ router.post('/approvals/:id/reject', async (req, res, next) => {
     // price and catalog winner already applied.
     const claimed = await db('price_approvals').where({ id: req.params.id, status: 'pending' }).update({
       status: 'rejected', reviewed_by: req.adminUser?.name || 'admin',
-      reviewed_at: new Date(), notes: req.body.notes || null,
+      reviewed_at: new Date(), ...(req.body?.notes ? { notes: req.body.notes } : {}),
     });
     if (!claimed) return res.status(409).json({ error: 'Approval was already decided; refresh the queue' });
     res.json({ success: true });
@@ -2795,7 +2723,7 @@ router.post('/:productId/adjust', async (req, res, next) => {
   try {
     const body = req.body || {};
     const result = await inventoryOperations.adjustStock(req.params.productId, {
-      movementType: body.movementType || 'correction', quantity: body.quantity, unit: body.unit,
+      movementType: body.movementType || 'correction', quantity: body.quantity, setTotal: body.setTotal, unit: body.unit,
       lotNumber: body.lotNumber, reason: body.reason, note: body.note,
     }, { actorId: req.technicianId, source: 'admin_manual_adjustment', allowConversion: false, idempotencyKey: body.idempotencyKey });
     res.json({ success: true, product: mapProduct(result.product), movement: result.movement, ...(result.replayed ? { replayed: true } : {}) });
@@ -2878,6 +2806,9 @@ router.get('/service-usage', async (req, res, next) => {
         id: u.id, productId: u.product_id, productName: u.product_name,
         usageAmount: u.usage_amount, usageUnit: u.usage_unit,
         usagePer1000sf: u.usage_per_1000sf, isPrimary: u.is_primary,
+        // The edit form saves this back; left out, every edit erased the notes
+        // and the [usage:...] costing tags in them (product-costing.js).
+        notes: u.notes || null,
         bestPrice: u.best_price, bestVendor: u.best_vendor,
         costSource: costLine.source || 'missing',
         costWarning: costLine.warning || null,
@@ -2895,15 +2826,19 @@ router.get('/service-usage', async (req, res, next) => {
 // =========================================================================
 router.post('/service-usage', async (req, res, next) => {
   try {
-    const { serviceType, productId, usageAmount, usageUnit, usagePer1000sf, isPrimary } = req.body;
+    const { serviceType, productId, usageAmount, usageUnit, usagePer1000sf, isPrimary, notes } = req.body;
     if (!serviceType || !productId) return res.status(400).json({ error: 'serviceType and productId required' });
     await db('service_product_usage').insert({
       service_type: serviceType, product_id: productId,
-      usage_amount: usageAmount, usage_unit: usageUnit,
-      usage_per_1000sf: usagePer1000sf, is_primary: isPrimary || false,
+      usage_amount: nonNegativeOrNull(usageAmount, 'Amount'), usage_unit: usageUnit,
+      usage_per_1000sf: nonNegativeOrNull(usagePer1000sf, 'Per 1000 sf'), is_primary: isPrimary || false,
+      notes: notes || null,
     });
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
 });
 
 // =========================================================================
@@ -2913,34 +2848,6 @@ router.delete('/service-usage/:id', async (req, res, next) => {
   try {
     await db('service_product_usage').where({ id: req.params.id }).del();
     res.json({ success: true });
-  } catch (err) { next(err); }
-});
-
-// =========================================================================
-// GET /scrape-jobs — scrape job history
-// =========================================================================
-router.get('/scrape-jobs', async (req, res, next) => {
-  try {
-    const jobs = await db('price_scrape_jobs')
-      .join('vendors', 'price_scrape_jobs.vendor_id', 'vendors.id')
-      .select('price_scrape_jobs.*', 'vendors.name as vendor_name')
-      .orderBy('created_at', 'desc').limit(50);
-    res.json({ jobs });
-  } catch (err) { next(err); }
-});
-
-// =========================================================================
-// POST /scrape-jobs/:vendorId/trigger — manual scrape (no scraper connected)
-// =========================================================================
-// No price scraper is connected. This used to record a job "completed" with
-// zero results and mark the vendor scraped, which counted on the Scrape Jobs
-// card although nothing ran (metrics audit 2026-11-01). It now records nothing
-// and its message (the Scrape tab's toast) says so.
-router.post('/scrape-jobs/:vendorId/trigger', async (req, res, next) => {
-  try {
-    const vendor = await db('vendors').where({ id: req.params.vendorId }).first();
-    if (!vendor) return res.status(404).json({ error: 'Vendor not found' });
-    res.json({ scraped: false, message: `Price scraping is not connected yet. Nothing was scraped for ${vendor.name}, and no job was recorded.` });
   } catch (err) { next(err); }
 });
 
@@ -2984,16 +2891,13 @@ router.post('/aliases', async (req, res, next) => {
 // =========================================================================
 router.get('/stats', async (req, res, next) => {
   try {
-    const [productStats] = await db('products_catalog').select(
+    const [productStats] = await db('products_catalog')
+      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).select(
       db.raw('COUNT(*) as total_products'),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
       db.raw('COUNT(*) FILTER (WHERE inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold) as low_stock'),
       db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
-    );
-    const [vendorStats] = await db('vendors').select(
-      db.raw('COUNT(*) as total_vendors'),
-      db.raw("COUNT(*) FILTER (WHERE price_scraping_enabled = true) as scraping_enabled"),
     );
 
     // A count that cannot be read is null, and the page shows it as unknown:
@@ -3011,18 +2915,12 @@ router.get('/stats', async (req, res, next) => {
       db.raw("COUNT(*) FILTER (WHERE status = 'approved') as approved"),
       db.raw("COUNT(*) FILTER (WHERE status = 'rejected') as rejected"),
     ))[0]);
-    const scrapeStats = await countOrNull('scrape jobs', async () => (await db('price_scrape_jobs').select(
-      db.raw('COUNT(*) as total_jobs'),
-      db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed"),
-      db.raw("COUNT(*) FILTER (WHERE status = 'failed') as failed"),
-    ))[0]);
     // The badge counts what the Restock tab's active queue lists.
     const restockOpen = await countOrNull('restock', countActiveRestockRequests);
 
     // Technician projection (codex P2): only what their UI renders —
     // product totals, low stock, and open restock counts. Pricing averages
-    // and the vendor/approval/scrape aggregates belong to hidden owner-only
-    // workspaces.
+    // and the approval counts belong to hidden owner-only workspaces.
     if (req.techRole !== 'admin') {
       return res.json({
         products: {
@@ -3033,9 +2931,7 @@ router.get('/stats', async (req, res, next) => {
           lowStock: parseInt(productStats.low_stock || 0),
           avgPrice: null,
         },
-        vendors: null,
         approvals: null,
-        scrapeJobs: null,
         restockRequests: { open: restockOpen },
       });
     }
@@ -3047,9 +2943,7 @@ router.get('/stats', async (req, res, next) => {
         lowStock: parseInt(productStats.low_stock || 0),
         avgPrice: productStats.avg_price,
       },
-      vendors: { total: parseInt(vendorStats.total_vendors), scrapingEnabled: parseInt(vendorStats.scraping_enabled) },
       approvals: approvalStats ? { pending: parseInt(approvalStats.pending || 0), approved: parseInt(approvalStats.approved || 0), rejected: parseInt(approvalStats.rejected || 0) } : null,
-      scrapeJobs: scrapeStats ? { total: parseInt(scrapeStats.total_jobs || 0), completed: parseInt(scrapeStats.completed || 0), failed: parseInt(scrapeStats.failed || 0) } : null,
       restockRequests: { open: restockOpen },
     });
   } catch (err) { next(err); }
@@ -3080,6 +2974,12 @@ router.get('/waveguard-forecast', async (req, res, next) => {
 
 // A technician's request may ask for at most this many standard packs.
 const TECH_RESTOCK_MAX_PACKS = 20;
+
+// The vendor and order number in this refusal are the owner's (owner 2026-10-03, "narrow").
+function withoutOrderDetails(err) {
+  if (err.code === 'auto_order_live') err.message = 'An order for this product is already out. Tell the office if you need it sooner.';
+  throw err;
+}
 
 // POST /waveguard-forecast/:productId/restock-request — save projected demand.
 router.post('/waveguard-forecast/:productId/restock-request', async (req, res, next) => {
@@ -3123,7 +3023,8 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
         requestedQuantity: quantity, ...(standard.unit ? { unit: standard.unit } : {}),
         priority: 'high', allowDuplicate: false,
         reason: `Job card: ${standard.name} (visit ${visitId.slice(0, 8)})`,
-      }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'waveguard_inventory_forecast' });
+      }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'waveguard_inventory_forecast' })
+        .catch(withoutOrderDetails);
       return res.json({ success: true, existing: result.existing, restockRequest: result.restockRequest });
     }
     const result = await inventoryOperations.createRestockRequest(req.params.productId, {
@@ -3959,16 +3860,52 @@ router.post('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// DELETE /:id — delete a product
+// Records a product delete would drop (stock movements, restock requests and
+// usage lines cascade) or leave without a product (the rest are set to null).
+// The opening count written with a new product is not history, so a product
+// added by mistake can still go. The server sets that source on create only;
+// the reason beside it can be typed by anyone who adjusts stock.
+const isNotOpeningStock = (q) => q.whereRaw("COALESCE(metadata->>'source', '') <> 'admin_product_create'");
+const PRODUCT_RECORDS = [
+  ['product_inventory_movements', 'stock movements', isNotOpeningStock],
+  ['service_products', 'service records'],
+  ['lawn_protocol_product_actuals', 'service records'],
+  ['property_nutrient_ledger', 'service records'],
+  ['service_product_usage', 'product usage lines'],
+  ['lawn_protocol_products', 'lawn protocols'],
+  ['service_outline_packet_products', 'service outlines'],
+  ['product_restock_requests', 'restock requests'],
+  ['purchase_receipt_lines', 'purchase receipts'],
+];
+async function productRecordLabels(trx, productId) {
+  const labels = new Set();
+  for (const [table, label, only = () => {}] of PRODUCT_RECORDS) {
+    if (await trx(table).where({ product_id: productId }).modify(only).first('id')) labels.add(label);
+  }
+  return [...labels];
+}
+
+// DELETE /:id — delete a product that has no records yet. Its vendor prices
+// go with it (the foreign key cascades), in the one transaction.
 router.delete('/:id', async (req, res, next) => {
   try {
-    const product = await db('products_catalog').where({ id: req.params.id }).first();
-    if (!product) return res.status(404).json({ error: 'Product not found' });
-
-    await db('vendor_pricing').where({ product_id: req.params.id }).del().catch(() => {});
-    await db('products_catalog').where({ id: req.params.id }).del();
+    const refusal = await db.transaction(async (trx) => {
+      const product = await trx('products_catalog').where({ id: req.params.id }).forUpdate().first('id', 'name');
+      if (!product) return { status: 404, error: 'Product not found' };
+      const labels = await productRecordLabels(trx, product.id);
+      if (labels.length) {
+        return { status: 409, error: `${product.name} has ${new Intl.ListFormat('en').format(labels)}. Deleting it would lose them, so it was not deleted.` };
+      }
+      await trx('products_catalog').where({ id: product.id }).del();
+      return null;
+    });
+    if (refusal) return res.status(refusal.status).json({ error: refusal.error });
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) {
+    // A record table that blocks the delete itself (label limits, application history).
+    if (err.code === '23503') return res.status(409).json({ error: 'Other saved records use this product, so it was not deleted.' });
+    next(err);
+  }
 });
 
 // =========================================================================
@@ -3977,19 +3914,22 @@ router.delete('/:id', async (req, res, next) => {
 // =========================================================================
 router.put('/service-usage/:id', async (req, res, next) => {
   try {
-    const { serviceType, productId, usageAmount, usageUnit, usagePer1000sf, isPrimary, notes } = req.body;
+    const { productId, usageAmount, usageUnit, usagePer1000sf, isPrimary, notes } = req.body;
     const upd = { updated_at: new Date() };
-    if (serviceType !== undefined) upd.service_type = serviceType;
     if (productId !== undefined) upd.product_id = productId;
-    if (usageAmount !== undefined) upd.usage_amount = usageAmount;
+    if (usageAmount !== undefined) upd.usage_amount = nonNegativeOrNull(usageAmount, 'Amount');
     if (usageUnit !== undefined) upd.usage_unit = usageUnit;
-    if (usagePer1000sf !== undefined) upd.usage_per_1000sf = usagePer1000sf;
+    if (usagePer1000sf !== undefined) upd.usage_per_1000sf = nonNegativeOrNull(usagePer1000sf, 'Per 1000 sf');
     if (isPrimary !== undefined) upd.is_primary = isPrimary;
     if (notes !== undefined) upd.notes = notes;
 
-    await db('service_product_usage').where({ id: req.params.id }).update(upd);
+    const saved = await db('service_product_usage').where({ id: req.params.id }).update(upd);
+    if (!saved) return res.status(404).json({ error: 'This product usage line was removed. Reload the tab.' });
     res.json({ success: true });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    next(err);
+  }
 });
 
 // =========================================================================

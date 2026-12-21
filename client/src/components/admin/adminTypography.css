@@ -1,0 +1,44 @@
+/* Keep legacy admin screens, including dialogs on body, on the same type
+   scale as the comfortable workspace. Leave printed documents, larger
+   headings, chart labels and icon-only indicators at their designed size. */
+@media screen {
+  :where(html.admin-app, .admin-shell-v2) :where(button) { font-size: 14px; }
+  :is(html.admin-app, .admin-shell-v2) [data-ui-density="legacy"] {
+    --ui-body-size: 14px;
+    --ui-label-size: 14px;
+    --ui-caption-size: 14px;
+    --ui-field-size: 16px;
+    --ui-label-case: none;
+    --ui-label-tracking: 0;
+  }
+  :is(html.admin-app, .admin-shell-v2) :is(
+    .text-11, .text-12, .text-13, .text-xs,
+    .text-\[11px\], .text-\[12px\], .text-\[13px\],
+    .ui-table, .u-label, .btn[data-surface="admin"]
+  ) {
+    font-size: 14px;
+  }
+  @media (max-width: 640px) {
+    html.admin-app .tab-pill-scroll-inner > button { font-size: 14px !important; }
+  }
+  @media (min-width: 640px) {
+    :is(html.admin-app, .admin-shell-v2) .sm\:text-13 { font-size: 14px; }
+  }
+  @media (min-width: 768px) {
+    :is(html.admin-app, .admin-shell-v2) :is(.md\:text-11, .md\:text-12, .md\:text-13) { font-size: 14px; }
+  }
+  :is(html.admin-app, .admin-shell-v2) :is(.u-label, .uppercase:not(input, textarea)) {
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  :is(html.admin-app, .admin-shell-v2) :is(input, textarea, select).ui-control {
+    font-size: 16px;
+  }
+  /* Legacy JSX also sets small text directly on the element. */
+  html.admin-app :is(
+    [style*="font-size: 10px"], [style*="font-size: 11px"],
+    [style*="font-size: 12px"], [style*="font-size: 13px"]
+  ):not(svg, svg *, [aria-hidden="true"], [aria-hidden="true"] *, input, select, textarea) {
+    font-size: 14px !important;
+  }
+}

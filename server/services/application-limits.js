@@ -93,7 +93,7 @@ function filterNitrogenBlackoutLimits(rawNitrogenLimits, opts = {}) {
 // declares both would be silently held to the wrong window: refuse it when the module loads.
 function assertRollingIsCountOnly(entries) {
   for (const entry of entries) {
-    if (entry.yearWindow && entry.annualAmount) {
+    if (entry.yearWindow && entry.annualAmount && entry.annualAmount.yearWindow !== entry.yearWindow) {
       throw new Error(`lawn-v13-count-caps: "${entry.name}" declares yearWindow "${entry.yearWindow}" and annualAmount; a rolling window is supported for the yearly count only. Remove one, or build the rolling amount reader first.`);
     }
   }

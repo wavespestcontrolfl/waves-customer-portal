@@ -70,6 +70,7 @@ const LINES = Object.freeze({ pest: 'general', lawn: 'lawn' });
 // Core Corridor 32-ZIP service areas for Tech #2 pest route fill (owner 2026-11-29).
 const CORE_CORRIDOR_AREAS = Object.freeze(['bradenton_west', 'north_river', 'ranch', 'sarasota', 'university']);
 const DEFAULT_ROUTE_FILL_WORKDAYS = Object.freeze([1, 2, 3, 4]);
+const CAPACITY_WINDOW_DAYS = 14;
 
 // Weekday of an ET calendar-date string (0 = Sunday). Noon UTC keeps the date's own weekday whatever the zone or DST.
 const weekdayOf = (date) => new Date(`${date}T12:00:00Z`).getUTCDay();
@@ -418,6 +419,112 @@ async function loadPestRouteFillWindow(conn, now, record) {
   return evaluatePestRouteFillWindow(windowInput);
 }
 
+function techWorksWeekday(techWorkDays, weekday, sundayLimit) {
+  if (weekday === 0 && sundayLimit <= 0) return false;
+  if (Array.isArray(techWorkDays) && techWorkDays.length > 0) return techWorkDays.includes(weekday);
+  return true;
+}
+
+function countOrphanedStopsLeft(stops, date, assignableSet, absent) {
+  return stops.filter((s) => {
+    if (s.date !== date || s.done) return false;
+    const tid = idOf(s.technicianId);
+    return tid === null || !assignableSet.has(tid) || absent.has(`${tid}:${date}`);
+  }).length;
+}
+
+function evaluateCapacityDay(date, { eligibleTechIds, assignableSet, workDaysByTech, absent, limits, stops }) {
+  const wd = weekdayOf(date);
+  const sundayLimit = Number(limits.sunday_limit ?? 0);
+  const reservedLimit = reserveCallbackLimit(limitFor(date, limits));
+  const dayStops = stops.filter((s) => s.date === date);
+  let [dayTechOpen, dayBooked, staffedTechDays, staffedCapacity] = [0, 0, 0, 0];
+  for (const techId of eligibleTechIds) {
+    if (absent.has(`${techId}:${date}`)) continue;
+    if (!techWorksWeekday(workDaysByTech[techId], wd, sundayLimit)) continue;
+    const techCount = dayStops.filter((s) => idOf(s.technicianId) === techId).length;
+    staffedTechDays += 1;
+    staffedCapacity += reservedLimit;
+    dayBooked += techCount;
+    dayTechOpen += Math.max(0, reservedLimit - techCount);
+  }
+  const orphaned = countOrphanedStopsLeft(dayStops, date, assignableSet, absent);
+  return { openStops: Math.max(0, dayTechOpen - orphaned), staffedCapacity, bookedStops: dayBooked + orphaned, staffedTechDays, sundayOpen: 0 };
+}
+
+/**
+ * Pure 14-day per-tech open-stop capacity evaluator for a service line ('pest' | 'lawn').
+ * Window is next 14 days starting tomorrow. Blank work_days means unrestricted (all 7 days, matching
+ * GATE_TECH_WORK_DAYS and owner 2026-12-20); explicit work_days limits staffed days (including Sunday).
+ * Sundays count only when sunday_limit > 0 and the tech works Sunday.
+ */
+function evaluateLineCapacity14d(rawInput, line = 'pest') {
+  const cardLine = LINES[line];
+  if (!cardLine) throw new Error(`Unknown route-fill line: ${line}`);
+  const cfg = Object.assign({
+    dates: [], limits: {}, lineOff: [], blackout: new Set(), absent: new Set(),
+    techIds: [], workDaysByTech: {}, stops: [], territory: [], tick: null,
+  }, rawInput);
+  const lineOffSet = new Set(cfg.lineOff);
+  const assignableSet = new Set(cfg.techIds.map(String));
+  const ctx = {
+    eligibleTechIds: [...assignableSet].filter((id) => !lineOffSet.has(`${id}:${cardLine}`)),
+    assignableSet, workDaysByTech: cfg.workDaysByTech, absent: cfg.absent, limits: cfg.limits, stops: cfg.stops,
+  };
+  let [openStops, staffedCapacity, bookedStops, staffedTechDays, sundayOpen] = [0, 0, 0, 0, 0];
+  for (const date of cfg.dates) {
+    if (cfg.blackout.has(date)) continue;
+    const d = evaluateCapacityDay(date, ctx);
+    openStops += d.openStops;
+    staffedCapacity += d.staffedCapacity;
+    bookedStops += d.bookedStops;
+    staffedTechDays += d.staffedTechDays;
+    sundayOpen += d.sundayOpen;
+  }
+  return {
+    line, dates: cfg.dates, tick: cfg.tick, open_stops: openStops, staffed_capacity: staffedCapacity,
+    booked_stops: bookedStops, staffed_tech_days: staffedTechDays, sunday_open: sundayOpen,
+    status: staffedTechDays === 0 ? 'unscheduled' : 'ok',
+    core_corridor_zips: coreCorridorZips(cfg.territory),
+  };
+}
+
+async function loadWorkDaysByTech(conn, techIds) {
+  if (!techIds.length) return {};
+  const { normalizeWorkDays } = require('../technician-eligibility');
+  const parseDays = typeof normalizeWorkDays === 'function'
+    ? normalizeWorkDays
+    : (v) => (Array.isArray(v) ? v.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : null);
+  const rows = await conn('technicians').whereIn('id', techIds).select('id', 'work_days');
+  const out = {};
+  for (const r of rows || []) out[String(r.id)] = resolveWorkDaysRow(r.work_days, parseDays);
+  return out;
+}
+
+/** Loads the next 14 days (starting tomorrow ET) and evaluates per-tech open-stop capacity for each requested line. */
+async function loadLineCapacity14d(conn, now, lines = Object.keys(LINES)) {
+  const { normalizeGapSettings } = require('./budget-manager');
+  const todayEt = etDateString(now);
+  const hourEt = String(etParts(now).hour).padStart(2, '0');
+  const tick = `${todayEt}T${hourEt}`;
+  const dates = Array.from({ length: CAPACITY_WINDOW_DAYS }, (_, i) => etDateString(addETDays(now, i + 1)));
+  const elig = await readEligibility(conn, dates);
+  const [stops, territory, targets, lineOff, workDaysByTech] = await Promise.all([
+    readStops(conn, dates),
+    conn('territory_zips').select('zip', 'area', 'technician_id').then((rs) => rs.map((r) => ({ zip: r.zip, area: r.area, technicianId: idOf(r.technician_id) }))),
+    conn('ad_targets').first(),
+    readLineOff(conn, elig.techIds),
+    loadWorkDaysByTech(conn, elig.techIds),
+  ]);
+  const sharedInput = {
+    tick, dates, techIds: elig.techIds, absent: elig.absent, blackout: elig.blackout,
+    stops, territory, lineOff, workDaysByTech, limits: normalizeGapSettings(targets?.metadata),
+  };
+  const byLine = {};
+  for (const line of lines) byLine[line] = evaluateLineCapacity14d(sharedInput, line);
+  return { tick, dates, core_corridor_zips: coreCorridorZips(territory), lines: byLine };
+}
+
 function buildRouteAreas(input) {
   const techIds = (input.techIds || []).map(String);
   const ctx = {
@@ -751,10 +858,13 @@ module.exports = {
   LINES,
   CORE_CORRIDOR_AREAS,
   DEFAULT_ROUTE_FILL_WORKDAYS,
+  CAPACITY_WINDOW_DAYS,
   coreCorridorZips,
   nextLineWorkdays,
   evaluatePestRouteFillWindow,
   loadPestRouteFillWindow,
+  evaluateLineCapacity14d,
+  loadLineCapacity14d,
   buildRouteAreas,
   loadRouteAreasInput,
   recordRouteAreas,

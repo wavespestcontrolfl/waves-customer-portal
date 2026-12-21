@@ -21,6 +21,7 @@ const { accountingGlLive } = require('../config/feature-gates');
 const ledger = require('../services/accounting/ledger');
 const rules = require('../services/accounting/posting-rules');
 const statements = require('../services/accounting/statements');
+const csvExport = require('../services/accounting/csv-export');
 const reconciliation = require('../services/accounting/reconciliation');
 const periods = require('../services/accounting/periods');
 const vendors = require('../services/accounting/vendors');
@@ -167,7 +168,11 @@ router.post('/journal-entries', requireFullAccess, async (req, res) => {
     const idempotencyKey = requireSubmissionIdempotencyKey(req);
     const { entry, created } = await ledger.postJournalEntry(
       { ...(req.body || {}), idempotencyKey },
-      actorContext(req),
+      {
+        ...actorContext(req),
+        allowSoftClosed: Boolean(req.body?.allowSoftClosed ?? req.body?.allow_soft_closed),
+        softClosedReason: req.body?.softClosedReason ?? req.body?.soft_closed_reason ?? req.body?.reason ?? '',
+      },
     );
     res.status(created ? 201 : 200).json({ entry, created });
   } catch (err) {
@@ -193,6 +198,8 @@ router.post('/journal-entries/:id/reverse', requireFullAccess, async (req, res) 
     const result = await ledger.reverseJournalEntry(req.params.id, {
       reversalDate: req.body?.reversalDate || null,
       reason: req.body?.reason || '',
+      allowSoftClosed: Boolean(req.body?.allowSoftClosed ?? req.body?.allow_soft_closed),
+      softClosedReason: req.body?.softClosedReason ?? req.body?.soft_closed_reason ?? req.body?.reason ?? '',
       ...actorContext(req),
     });
     res.status(201).json(result);
@@ -324,6 +331,21 @@ router.get('/reports/1099', async (req, res) => {
     res.json(await statements.get1099VendorSummary({ year: req.query.year || null }));
   } catch (err) {
     fail(res, '1099Summary', err);
+  }
+});
+
+router.get('/reports/:reportType/export.csv', async (req, res) => {
+  try {
+    const { filename, csv } = await csvExport.exportAccountingReportCsv({
+      reportType: req.params.reportType,
+      query: req.query || {},
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(csv);
+  } catch (err) {
+    fail(res, 'exportReportCsv', err);
   }
 });
 

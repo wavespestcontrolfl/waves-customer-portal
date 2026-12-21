@@ -318,8 +318,8 @@ export default function ProtocolTankSheet({ plan, safetyRules = [] }) {
         ))}
         {productRules.map((rule) => <p key={rule} className="text-alert-fg">{rule}</p>)}
         {seasonalCountyRules.length > 0 && (
-          <details open={isPrint} className="rounded-sm border border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
-            <summary className="cursor-pointer text-12 font-medium text-ink-primary">
+          <details open={isPrint} className="rounded-lg border border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
+            <summary className="cursor-pointer text-14 font-medium text-ink-primary">
               Seasonal &amp; county rules ({seasonalCountyRules.length})
             </summary>
             <div className="mt-2 space-y-1.5">
@@ -391,7 +391,7 @@ export default function ProtocolTankSheet({ plan, safetyRules = [] }) {
   return (
     <>
       <Card className="p-4">
-        <div className="waves-field-no-print mb-4 flex justify-end"><Button variant="secondary" onClick={() => window.print()}>Print mixing reference</Button></div>
+        <div className="waves-field-no-print mb-4 flex justify-end"><Button onClick={() => window.print()}>Print mixing reference</Button></div>
         <FieldDocumentBody className="field-document-scroll protocol-tank-document">
           {renderSheet(false)}
         </FieldDocumentBody>

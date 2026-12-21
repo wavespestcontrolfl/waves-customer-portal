@@ -36,6 +36,7 @@ const VALID_BUCKETS = new Set(['hot_click', 'stale_draft', 'quiet_caller', 'winb
 const WINBACK_TEMPLATE_KEY = 'lead.followup_winback';
 const MAX_WINBACK_BATCH = 20;
 const WINBACK_WEEKLY_WINDOW_DAYS = 7;
+const WINBACK_CHECKS_AT_ONCE = 5;
 const WINBACK_COOLDOWN_DAYS = 90;
 const WINBACK_MIN_AGE_DAYS = 14;
 const WINBACK_MAX_AGE_DAYS = 90;
@@ -567,14 +568,20 @@ async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH, opts) {
       'l.city', 'l.next_follow_up_at', 'l.created_at',
     );
 
+  // The checks take about 8 queries per lead, so they run side by side. Who gets the email is decided afterwards, in
+  // list order: the first lead of an address that passed, whichever check ended first.
+  const open = rows.filter((lead) => !dismissed.has(String(lead.id)) && normalizeEmail(lead.email));
+  const blocked = [];
+  for (let start = 0; start < open.length; start += WINBACK_CHECKS_AT_ONCE) {
+    blocked.push(...await Promise.all(open.slice(start, start + WINBACK_CHECKS_AT_ONCE)
+      .map((lead) => winbackEmailBlockReason(conn, lead, normalizeEmail(lead.email), now, opts))));
+  }
+
   const eligible = [];
   const seenEmails = new Set();
-  for (const lead of rows) {
-    if (dismissed.has(String(lead.id))) continue;
+  for (const [index, lead] of open.entries()) {
     const email = normalizeEmail(lead.email);
-    if (!email || seenEmails.has(email)) continue;
-    const blocked = await winbackEmailBlockReason(conn, lead, email, now, opts);
-    if (blocked) continue;
+    if (blocked[index] || seenEmails.has(email)) continue;
     seenEmails.add(email);
     const track = classifyTrack(lead);
     eligible.push({

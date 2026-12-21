@@ -180,7 +180,7 @@ describe("Email draft and navigation preservation", () => {
     mount(); await compose();
     fireEvent.click(screen.getByRole("button", { name: "Quick Links", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: /^Lawn treatment/ }));
-    expect(screen.getByRole("textbox", { name: "Search customer" })).toHaveValue("recipient@example.invalid");
+    expect(screen.getByRole("searchbox", { name: "Search customer" })).toHaveValue("recipient@example.invalid");
     expect(screen.getByRole("radio", { name: "Email only" })).toBeChecked();
     fireEvent.click(await screen.findByRole("button", { name: /Guide Fixture/ }));
     fireEvent.click(screen.getByRole("button", { name: "Send by email" }));
@@ -263,7 +263,7 @@ describe("Email draft and navigation preservation", () => {
       await waitFor(() => expect(latestInbox().get("category")).toBe(category));
       expect(latestInbox().get("page")).toBe("1");
     }
-    fireEvent.change(screen.getByPlaceholderText("Search emails..."), { target: { value: "fixture & notes" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search emails" }), { target: { value: "fixture & notes" } });
     fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
     await waitFor(() => expect(Object.fromEntries(latestInbox())).toEqual({ page: "1", limit: "50", is_archived: "true", search: "fixture & notes" }));
   });
@@ -342,7 +342,7 @@ describe("Email draft and navigation preservation", () => {
     expect(window.location.hash).toBe("#tab=email");
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Reply", exact: true })).not.toBeInTheDocument());
     await waitFor(() => expect(document.activeElement).toBe(mode === "remount"
-      ? screen.getByPlaceholderText("Search emails...")
+      ? screen.getByRole("searchbox", { name: "Search emails" })
       : screen.getByRole("button", { name: (name) => name.startsWith("Open email:") && name.includes((mode === "single" ? a : b).subject) })));
     view.unmount();
     window.history.back();
@@ -357,7 +357,7 @@ describe("Email draft and navigation preservation", () => {
     await waitFor(() => expect(window.location.search).toBe("?tag=fixture"));
     expect(window.location.pathname).toBe("/admin/communications");
     expect(window.history.state.idx).toBe(1);
-    await waitFor(() => expect(screen.getByPlaceholderText("Search emails...")).toHaveFocus());
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: "Search emails" })).toHaveFocus());
   });
 
   it("restores focus to the opened row when browser Back closes the conversation", async () => {
@@ -544,6 +544,30 @@ describe("Email draft and navigation preservation", () => {
     fireEvent.change(reply, { target: { value: "Owner edited while waiting" } });
     await act(async () => finish(response({ reply_draft: "Late synthetic suggestion" })));
     expect(reply).toHaveValue("Owner edited while waiting");
+  });
+
+  it("shows the sent reply in the conversation before the mail sync has it", async () => {
+    mount(); const reply = await open(a);
+    fireEvent.change(reply, { target: { value: "Example answer to the customer" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+    const history = screen.getByRole("region", { name: "Email history" });
+    expect(await within(history).findByText("Example answer to the customer")).toBeInTheDocument();
+    expect(within(history).getByText("You")).toBeInTheDocument();
+    expect(reply).toHaveValue("");
+  });
+
+  it("shows the AI draft wait on the email that asked for it, and starts no second one meanwhile", async () => {
+    let finish;
+    draftResponse = () => new Promise((resolve) => { finish = resolve; });
+    mount(); await open(a);
+    fireEvent.click(screen.getByRole("button", { name: /AI draft/ }));
+    expect(screen.getByRole("button", { name: /AI draft/ })).toBeDisabled();
+    await open(b);
+    const other = screen.getByRole("button", { name: /AI draft/ });
+    expect(other).not.toHaveAttribute("aria-busy", "true");
+    expect(other).toBeDisabled();
+    await act(async () => finish(response({ reply_draft: "Late synthetic suggestion" })));
+    expect(other).toBeEnabled();
   });
 
   it("does not restore a discarded reply when an AI draft returns late", async () => {

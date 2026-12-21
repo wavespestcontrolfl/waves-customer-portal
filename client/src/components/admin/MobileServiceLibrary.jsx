@@ -1,38 +1,34 @@
-// Mobile-only Service Library views. Rendered from ServiceLibraryPage when
-// viewport < 768px. The menu exposes three drill-in views plus the parent
-// Services hub's Treatment Plans workspace:
-//   - Categories       — services grouped by `category`, item counts + subcategory counts
+// Mobile-only Service Library views. Rendered inside ServiceLibraryPage's
+// shared workspace header when viewport < 768px:
+//   - All Services     — default searchable catalog, filterable by status and `category`
 //   - Discounts        — list from GET /admin/discounts with % / $ suffix
-//   - All Services     — flat list from GET /admin/services (+ Create Service CTA)
-//
-// Treatment Plans delegates to ServiceLibraryPage so desktop and mobile
-// use the same URL-addressable workflow.
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  Library,
   Percent,
   Plus,
 } from "lucide-react";
-import AdminCommandHeader from "./AdminCommandHeader";
 import {
   ActionFeedback,
   Button,
-  Card,
-  CardBody,
   Checkbox,
   Field,
   Input,
   Select,
   UiSurface,
+  SearchInput,
 } from "../ui";
-import { SERVICE_CATEGORY_LABELS as CATEGORY_LABELS } from "../../constants/serviceCategories";
+import { SERVICE_CATEGORIES, SERVICE_CATEGORY_LABELS as CATEGORY_LABELS } from "../../constants/serviceCategories";
+import { changedFields } from "../../lib/formChanges";
 import { buildMobileServicePayload } from "../../lib/serviceLibraryPayload";
-import { cleanSearchInput, matchesRecordQuery } from "@search-query";
+import SaveActions from "../../pages/admin/service-library/SaveActions";
+import useRecords from "../../pages/admin/service-library/useRecords";
+import { cleanSearchInput } from "@search-query";
 import { filterAndRankServices } from "@service-search";
 import { rankDiscounts } from "../../lib/catalog-search";
+import MobileListFilters from "./MobileListFilters";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -46,12 +42,14 @@ async function aFetch(path, opts = {}) {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.error || `HTTP ${response.status}`);
+    throw Object.assign(new Error(body?.error || `HTTP ${response.status}`), {
+      code: body?.code,
+    });
   }
   return response.json();
 }
 
-async function fetchAllServices(params = new URLSearchParams()) {
+async function fetchAllServices(params) {
   const rows = [];
   let offset = 0;
   let total = 0;
@@ -71,124 +69,55 @@ async function fetchAllServices(params = new URLSearchParams()) {
 
 // Shared row styling for the drill-in lists.
 const rowChrome =
-  "flex min-h-[64px] items-center gap-3 bg-white border-hairline border-zinc-200 rounded-sm px-3 no-underline";
+  "ui-card flex min-h-[64px] items-center gap-3 bg-white border-hairline border-zinc-200 rounded-[14px] px-3 no-underline";
 const editPanelChrome =
-  "bg-zinc-50 border-hairline border-zinc-200 rounded-md p-4 flex flex-col gap-4 text-ui-body";
+  "ui-card bg-zinc-50 border-hairline border-zinc-200 rounded-[14px] p-4 flex flex-col gap-4 text-ui-body";
 
 function saveButtonLabel(saving, isNew) {
   if (saving) return "Saving…";
   return isNew ? "Create" : "Save";
 }
 
-function SearchBar({ value, onChange, placeholder }) {
+function SearchBar({ value, onChange, label }) {
   return (
-    <Input
-      type="search"
-      inputMode="search"
+    <SearchInput
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      aria-label={placeholder}
+      aria-label={label}
       className="mb-3"
     />
   );
 }
 
-function Header({ title, onBack, onAdd, centerTitle = false }) {
+function Header({ title, onBack, onAdd, showAdd = true, addVariant = "primary", centerTitle = false }) {
   return (
-    <div className="mb-3 flex min-h-11 items-center justify-between">
+    <div className="mb-3 flex min-h-12 items-center justify-between">
       {" "}
       <Button
-        type="button"
         onClick={onBack}
         aria-label="Back"
         variant="ghost"
-        className="w-11 px-0"
+        className="min-w-12 px-0"
       >
         <ChevronLeft size={20} aria-hidden />
       </Button>
       {centerTitle && (
-        <div className="flex-1 text-center text-18 font-medium text-zinc-900">
+        <h2 className="m-0 flex-1 text-center text-18 font-medium text-zinc-900">
           {title}
-        </div>
+        </h2>
       )}
-      {onAdd ? (
+      {showAdd && onAdd ? (
         <Button
-          type="button"
+          variant={addVariant}
           onClick={onAdd}
           aria-label="Add"
-          className="w-11 px-0"
+          className="min-w-12 px-0"
         >
           <Plus size={20} aria-hidden />
         </Button>
       ) : (
-        <div className="h-11 w-11" />
+        <div className="h-12 w-12" />
       )}
-    </div>
-  );
-}
-
-function LargeTitle({ children }) {
-  return (
-    <h1 className="m-0 mb-4 text-22 font-medium tracking-normal text-zinc-900">
-      {children}
-    </h1>
-  );
-}
-
-// ── Menu (top of stack) ─────────────────────────────────────────────────
-function MenuView({ onNav, onOpenProtocols }) {
-  const items = [
-    { key: "categories", label: "Categories", hint: "Group services by type" },
-    {
-      key: "discounts",
-      label: "Discounts",
-      hint: "Percentage & dollar discounts",
-    },
-    {
-      key: "services",
-      label: "Services",
-      hint: "Every service in the library",
-    },
-    {
-      key: "protocols",
-      label: "Treatments",
-      hint: "Seasonal treatment products and instructions",
-    },
-  ];
-  return (
-    <div className="mx-auto max-w-[640px] pb-10 pt-0">
-      {" "}
-      <AdminCommandHeader title="Services" icon={Library} />
-      <div className="flex flex-col gap-2">
-        {items.map((it) => (
-          <button
-            key={it.key}
-            type="button"
-            onClick={() => {
-              if (it.key === "protocols") onOpenProtocols?.();
-              else onNav(it.key);
-            }}
-            className={`${rowChrome} justify-between cursor-pointer hover:bg-zinc-50 text-left`}
-          >
-            {" "}
-            <div className="flex-1 min-w-0">
-              {" "}
-              <div className="text-16 font-medium text-ink-primary">
-                {it.label}
-              </div>{" "}
-              <div className="mt-1 truncate text-ui-caption text-ink-tertiary">
-                {it.hint}
-              </div>{" "}
-            </div>{" "}
-            <ChevronRight
-              size={20}
-              aria-hidden
-              className="text-ink-secondary"
-            />
-          </button>
-        ))}
-      </div>{" "}
     </div>
   );
 }
@@ -207,217 +136,30 @@ function Thumb({ icon }) {
   );
 }
 
-// ── Categories view ─────────────────────────────────────────────────────
-function CategoriesView({ onBack }) {
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const [query, setQuery] = useState("");
-  const [expandedKey, setExpandedKey] = useState(null);
-
-  useEffect(() => {
-    let current = true;
-    setLoading(true);
-    setLoadError(false);
-    fetchAllServices(new URLSearchParams({ is_active: "true" }))
-      .then((rows) => {
-        if (current) setServices(rows);
-      })
-      .catch(() => {
-        if (current) setLoadError(true);
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [loadAttempt]);
-
-  const groups = useMemo(() => {
-    // Group services by `category`. Count distinct subcategories within each
-    // and keep the underlying service rows for the expanded panel.
-    const map = new Map();
-    for (const s of services) {
-      const key = s.category || "other";
-      if (!map.has(key)) map.set(key, { key, services: [], subs: new Set() });
-      const g = map.get(key);
-      g.services.push(s);
-      if (s.subcategory) g.subs.add(s.subcategory);
-    }
-    return Array.from(map.values())
-      .map((g) => ({
-        key: g.key,
-        label: CATEGORY_LABELS[g.key] || g.key,
-        itemCount: g.services.length,
-        subCount: g.subs.size,
-        services: g.services,
-        subs: Array.from(g.subs).sort(),
-      }))
-      .filter((g) => matchesRecordQuery([g.label, g.key, ...g.subs], query))
-      .sort((a, b) => b.itemCount - a.itemCount);
-  }, [services, query]);
-
-  return (
-    <div className="mx-auto max-w-[640px] px-4 pb-10 pt-4">
-      {" "}
-      <Header title="Categories" onBack={onBack} />{" "}
-      <LargeTitle>Categories</LargeTitle>{" "}
-      <SearchBar
-        value={query}
-        onChange={setQuery}
-        placeholder="Search Categories"
-      />
-      {loading ? (
-        <div className="p-10 text-center text-ui-body text-ink-secondary">
-          Loading…
-        </div>
-      ) : loadError ? (
-        <ActionFeedback
-          error
-          onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
-          className="my-4"
-        >
-          Could not load categories.
-        </ActionFeedback>
-      ) : groups.length === 0 ? (
-        <div className="p-10 text-center text-ui-body text-ink-secondary">
-          No categories
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {groups.map((g) => {
-            const isOpen = expandedKey === g.key;
-            return (
-              <div key={g.key} className="flex flex-col gap-2">
-                {" "}
-                <button
-                  type="button"
-                  onClick={() => setExpandedKey(isOpen ? null : g.key)}
-                  aria-expanded={isOpen}
-                  className={`${rowChrome} justify-between text-left u-focus-ring`}
-                >
-                  {" "}
-                  <Thumb />{" "}
-                  <div className="flex-1 min-w-0">
-                    {" "}
-                    <div className="truncate text-16 font-medium text-ink-primary">
-                      {g.label}
-                    </div>{" "}
-                    <div className="mt-1 truncate text-ui-caption text-ink-tertiary">
-                      {g.subCount} subcategor{g.subCount === 1 ? "y" : "ies"}
-                    </div>{" "}
-                  </div>{" "}
-                  <div className="flex items-center gap-1 text-ui-body text-ink-secondary">
-                    {" "}
-                    <span className="u-nums">
-                      {g.itemCount} item{g.itemCount === 1 ? "" : "s"}
-                    </span>{" "}
-                    <ChevronRight
-                      size={18}
-                      aria-hidden
-                      className={
-                        isOpen
-                          ? "rotate-90 transition-transform"
-                          : "transition-transform"
-                      }
-                    />
-                  </div>{" "}
-                </button>
-                {isOpen && <CategoryDetail group={g} />}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function CategoryDetail({ group }) {
-  // Group services by subcategory so the panel mirrors how Virginia thinks
-  // about the catalog. "—" header is used when subcategory is null.
-  const bySub = useMemo(() => {
-    const map = new Map();
-    for (const s of group.services) {
-      const k = s.subcategory || "";
-      if (!map.has(k)) map.set(k, []);
-      map.get(k).push(s);
-    }
-    for (const arr of map.values()) {
-      arr.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-    }
-    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [group]);
-
-  return (
-    <Card className="bg-zinc-50">
-      <CardBody className="space-y-4">
-        {" "}
-        <div className="text-ui-caption text-ink-tertiary">
-          Categories are set per service. Edit a service from{" "}
-          <span className="font-medium text-zinc-900">All Services</span>{" "}to move it.
-        </div>
-        {bySub.map(([sub, svcs]) => (
-          <div key={sub || "__none__"} className="flex flex-col gap-1">
-            {" "}
-            <div className="text-ui-caption font-medium text-ink-secondary">
-              {sub || "Uncategorized"}
-            </div>
-            {svcs.map((s) => (
-              <div
-                key={s.id}
-                className="flex min-h-11 items-center justify-between rounded-sm border-hairline border-zinc-200 bg-white px-3"
-              >
-                {" "}
-                <span className="truncate text-ui-body text-ink-primary">
-                  {s.name}
-                </span>{" "}
-                <span className="u-nums text-ui-body text-ink-tertiary">
-                  {s.pricing_type === "fixed" && s.base_price
-                    ? `$${Number(s.base_price).toFixed(0)}`
-                    : s.pricing_type === "variable" ||
-                        s.pricing_type === "quoted"
-                      ? "Variable"
-                      : "—"}
-                </span>{" "}
-              </div>
-            ))}
-          </div>
-        ))}
-      </CardBody>
-    </Card>
-  );
+// The open record keeps its place until it is closed, also when its latest copy no longer fits the list.
+function withOpenRecord(records, found, openId) {
+  const open = records.find((record) => record.id === openId);
+  if (!open || found.includes(open)) return found;
+  return records.filter((record) => record === open || found.includes(record));
 }
 
 // ── Discounts view ──────────────────────────────────────────────────────
-function DiscountsView({ onBack }) {
-  const [discounts, setDiscounts] = useState([]);
-  const [loading, setLoading] = useState(true);
+const fetchDiscounts = () =>
+  aFetch("/admin/discounts").then((data) => (Array.isArray(data) ? data : []));
+
+function DiscountsView({ onBack, onSecondaryNav }) {
+  const { records: discounts, loading, error: loadError, reload: load, showSaved } = useRecords(fetchDiscounts);
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [creating, setCreating] = useState(false);
-  const [loadError, setLoadError] = useState("");
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setLoadError("");
-    return aFetch("/admin/discounts")
-      .then((d) => {
-        // Endpoint returns a raw array.
-        setDiscounts(Array.isArray(d) ? d : d.discounts || []);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setLoadError(err?.message || "Failed to load discounts");
-        setLoading(false);
-      });
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const [saving, setSaving] = useState(false);
+  const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-discount", "Add Discount");
+  const loadLatest = () => {
+    setSaving(true);
+    return fetchDiscounts()
+      .then((rows) => showSaved(rows.find((d) => d.id === expandedId)))
+      .finally(() => setSaving(false));
+  };
 
   const formatAmount = (d) => {
     const amt = Number(d.amount || 0);
@@ -437,34 +179,35 @@ function DiscountsView({ onBack }) {
     return amt ? String(amt) : "—";
   };
 
-  const list = rankDiscounts(
+  const found = rankDiscounts(
     discounts.filter((d) => d.is_active !== false),
     query,
     formatAmount,
   );
+  const list = withOpenRecord(discounts, found, expandedId);
 
   return (
-    <div className="mx-auto max-w-[640px] px-4 pb-10 pt-4">
-      {" "}
+    // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.
+    <fieldset disabled={saving} className="m-0 mx-auto min-w-0 max-w-[640px] border-0 p-0 pb-10">
       <Header
         title="Discounts"
         centerTitle
         onBack={onBack}
-        onAdd={() => {
-          setCreating(true);
-          setExpandedId(null);
-        }}
+        showAdd={!onSecondaryNav}
+        addVariant={creating || expandedId !== null ? "secondary" : "primary"}
+        onAdd={openCreateForm}
       />{" "}
       <SearchBar
         value={query}
         onChange={setQuery}
-        placeholder="Search discounts"
+        label="Search discounts"
       />
       {creating && (
         <div className="mb-3">
-          {" "}
           <DiscountEditPanel
             discount={null}
+            saving={saving}
+            setSaving={setSaving}
             onCancel={() => setCreating(false)}
             onSaved={async () => {
               await load();
@@ -479,7 +222,7 @@ function DiscountsView({ onBack }) {
           className="p-6 text-center text-ui-body text-alert-fg"
         >
           <div>{loadError}</div>
-          <Button onClick={load} className="mt-3">
+          <Button variant="secondary" onClick={load} className="mt-3">
             Retry
           </Button>
         </div>
@@ -497,23 +240,19 @@ function DiscountsView({ onBack }) {
             const isOpen = expandedId === d.id;
             return (
               <div key={d.id} className="flex flex-col gap-2">
-                {" "}
                 <button
                   type="button"
                   onClick={() => setExpandedId(isOpen ? null : d.id)}
                   aria-expanded={isOpen}
                   className={`${rowChrome} justify-between text-left u-focus-ring`}
                 >
-                  {" "}
                   <Thumb icon={<Percent size={18} aria-hidden />} />{" "}
                   <div className="flex-1 min-w-0">
-                    {" "}
                     <div className="truncate text-16 font-medium text-ink-primary">
                       {d.name}
                     </div>{" "}
                   </div>{" "}
                   <div className="flex items-center gap-1 text-ui-body text-ink-primary">
-                    {" "}
                     <span className="u-nums font-medium">
                       {formatAmount(d)}
                     </span>{" "}
@@ -530,12 +269,13 @@ function DiscountsView({ onBack }) {
                 </button>
                 {isOpen && (
                   <DiscountEditPanel
+                    key={d.updated_at}
                     discount={d}
+                    saving={saving}
+                    setSaving={setSaving}
+                    onLoadLatest={loadLatest}
                     onCancel={() => setExpandedId(null)}
-                    onSaved={async () => {
-                      await load();
-                      setExpandedId(null);
-                    }}
+                    onSaved={() => load().then(() => setExpandedId(null))}
                   />
                 )}
               </div>
@@ -543,7 +283,7 @@ function DiscountsView({ onBack }) {
           })}
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }
 
@@ -555,7 +295,7 @@ const DISCOUNT_TYPES = [
   { value: "free_service", label: "Free service" },
 ];
 
-function DiscountEditPanel({ discount, onCancel, onSaved }) {
+function DiscountEditPanel({ discount, saving, setSaving, onLoadLatest, onCancel, onSaved }) {
   const isNew = !discount?.id;
   const availableDiscountTypes = DISCOUNT_TYPES.filter(
     (type) =>
@@ -570,11 +310,19 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
     discount?.amount != null ? String(discount.amount) : "0",
   );
   const [isActive, setIsActive] = useState(discount?.is_active !== false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [outdated, setOutdated] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
+    const payload = {
+      name: name.trim(),
+      discount_type: discountType,
+      amount: amount === "" ? null : Number(amount),
+      is_active: isActive,
+    };
+    const changes = isNew ? payload : changedFields(discount, payload);
+    if (!Object.keys(changes).length) return onCancel();
     setSaving(true);
     setError(null);
     try {
@@ -582,20 +330,20 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
         isNew ? "/admin/discounts" : `/admin/discounts/${discount.id}`,
         {
           method: isNew ? "POST" : "PUT",
-          body: JSON.stringify({
-            name: name.trim(),
-            discount_type: discountType,
-            amount: amount === "" ? 0 : Number(amount),
-            is_active: isActive,
-          }),
+          // The server refuses a change made on an older copy than its own.
+          body: JSON.stringify({ ...changes, expected_updated_at: discount?.updated_at }),
         },
       );
       await onSaved();
     } catch (err) {
       setError(err.message || "Save failed");
+      setOutdated(err.code === "record_changed");
+    } finally {
       setSaving(false);
     }
   };
+  // The latest copy opens a new editor. Until it is here, this one keeps what was typed.
+  const loadLatest = () => onLoadLatest().catch(() => setError("The latest values did not load. Try again."));
 
   return (
     <form onSubmit={submit} className={editPanelChrome}>
@@ -659,55 +407,135 @@ function DiscountEditPanel({ discount, onCancel, onSaved }) {
         onChange={(e) => setIsActive(e.target.checked)}
       />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="flex gap-2 justify-end pt-1">
-        {" "}
-        <Button
-          type="button"
-          onClick={onCancel}
-          disabled={saving}
-          variant="secondary"
-        >
-          Cancel
-        </Button>{" "}
-        <Button type="submit" loading={saving}>
-          {saveButtonLabel(saving, isNew)}
-        </Button>{" "}
-      </div>{" "}
+      <SaveActions
+        outdated={outdated}
+        onLoadLatest={loadLatest}
+        label={saveButtonLabel(saving, isNew)}
+        saving={saving}
+        onCancel={onCancel}
+      />
     </form>
   );
 }
 
 // ── All Services view ───────────────────────────────────────────────────
-function AllServicesView({ onBack }) {
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
+// Lists only the categories the shown services use, each with its count.
+function CategoryFilter({ id, services, value, onChange, ...rest }) {
+  const counts = {};
+  for (const s of services) {
+    const key = s.category || "other";
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  const known = SERVICE_CATEGORIES.map((c) => c.value);
+  const keys = [
+    ...known.filter((key) => counts[key]),
+    ...Object.keys(counts).filter((key) => !known.includes(key)).sort(),
+  ];
+  return (
+    <Select
+      id={id}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label="Category"
+      {...rest}
+    >
+      <option value="">All Categories ({services.length})</option>
+      {keys.map((key) => (
+        <option key={key} value={key}>
+          {CATEGORY_LABELS[key] || key} ({counts[key]})
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+function useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, key, label) {
+  const onAdd = useCallback(() => {
+    setCreating(true);
+    setExpandedId(null);
+  }, [setCreating, setExpandedId]);
+  useEffect(() => {
+    if (!onSecondaryNav) return undefined;
+    onSecondaryNav({
+      actions: [{ key, label, icon: Plus, onClick: onAdd, disabled: saving }],
+    });
+    return () => onSecondaryNav(null);
+  }, [onSecondaryNav, onAdd, saving, key, label]);
+  return onAdd;
+}
+
+// Each status button: what it reads, and which rows fit it. The latest copy of an open service may not.
+const STATUSES = {
+  active: { label: "Active", params: { is_active: "true" }, fits: (s) => s.is_active !== false && !s.is_archived },
+  inactive: { label: "Inactive", params: { is_active: "false" }, fits: (s) => s.is_active === false && !s.is_archived },
+  all: { label: "All", fits: (s) => !s.is_archived },
+  archived: { label: "Archived", params: { is_archived: "true" }, fits: (s) => s.is_archived },
+};
+
+function ServiceListFilters({
+  query, onQueryChange, services, category, onCategoryChange,
+  status, onStatusChange, disabled,
+}) {
+  const activeFilterCount = Number(Boolean(category)) + Number(status !== "active");
+  return (
+    <MobileListFilters
+      className="mb-3"
+      search={query}
+      onSearchChange={onQueryChange}
+      searchLabel="Search All Services"
+      activeFilterCount={activeFilterCount}
+      onClearFilters={() => {
+        onCategoryChange("");
+        if (status !== "active") onStatusChange("active");
+      }}
+      disabled={disabled}
+    >
+      <Field label="Category">
+        <CategoryFilter services={services} value={category} onChange={onCategoryChange} />
+      </Field>
+      <div className="space-y-1.5">
+        <div className="ui-label">Status</div>
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Service status">
+          {Object.entries(STATUSES).map(([key, { label }]) => (
+            <Button
+              key={key}
+              variant="secondary"
+              aria-pressed={status === key}
+              onClick={() => onStatusChange(key)}
+              className={
+                status === key
+                  ? "w-full px-2 waves-pill-selected underline underline-offset-4"
+                  : "w-full px-2"
+              }
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </MobileListFilters>
+  );
+}
+
+function AllServicesView({ onSecondaryNav }) {
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [status, setStatus] = useState("active");
+  const [category, setCategory] = useState("");
   const [creating, setCreating] = useState(false);
-  const [loadError, setLoadError] = useState("");
-
-  const load = useCallback(() => {
-    setLoading(true);
-    setLoadError("");
-    const params = new URLSearchParams();
-    if (status === "active") params.set("is_active", "true");
-    if (status === "inactive") params.set("is_active", "false");
-    if (status === "archived") params.set("is_archived", "true");
-    return fetchAllServices(params)
-      .then((rows) => {
-        setServices(rows);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setLoadError(err?.message || "Failed to load services");
-        setLoading(false);
-      });
-  }, [status]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const [saving, setSaving] = useState(false);
+  const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-service", "Add Service");
+  // The list is hidden while it is read, and only the newest read counts, so no editor opens on a
+  // copy about to be replaced.
+  const { params, fits } = STATUSES[status];
+  const fetchShown = useCallback(() => fetchAllServices(params), [params]);
+  const { records: services, loading, error: loadError, reload: load, showSaved } = useRecords(fetchShown);
+  const loadLatest = () => {
+    setSaving(true);
+    return fetchAllServices({ include_archived: "true" })
+      .then((rows) => showSaved(rows.find((s) => s.id === expandedId)))
+      .finally(() => setSaving(false));
+  };
 
   const formatDuration = (m) => {
     const n = Number(m || 0);
@@ -726,30 +554,29 @@ function AllServicesView({ onBack }) {
   };
 
   const cleanedQuery = cleanSearchInput(query);
-  const list = cleanedQuery
-    ? filterAndRankServices(services, cleanedQuery, { includeDescription: true })
-    : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  const shown = services.filter(fits);
+  const found = cleanedQuery
+    ? filterAndRankServices(shown, cleanedQuery, { includeDescription: true })
+    : shown.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  // A category none of the shown services has is no filter, so the list always matches the dropdown.
+  const shownCategory = shown.some((s) => (s.category || "other") === category) ? category : "";
+  const inCategory = found.filter((s) => !shownCategory || (s.category || "other") === shownCategory);
+  const list = withOpenRecord(services, inCategory, expandedId);
 
   return (
-    <div className="mx-auto max-w-[640px] px-4 pb-10 pt-4">
-      {" "}
-      <Header title="All services" centerTitle onBack={onBack} />{" "}
-      <Button
-        type="button"
-        onClick={() => {
-          setCreating(true);
-          setExpandedId(null);
-        }}
-        variant="secondary"
-        className="mt-2 w-full"
-      >
-        Create Service
-      </Button>
+    // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.
+    <fieldset disabled={saving} className="m-0 mx-auto min-w-0 max-w-[640px] border-0 p-0 pb-10">
+      {!onSecondaryNav && (
+        <Button variant={creating || expandedId !== null ? "secondary" : "primary"} onClick={openCreateForm} className="mb-3 w-full">
+          Add Service
+        </Button>
+      )}
       {creating && (
-        <div className="mt-3">
-          {" "}
+        <div className="mb-3">
           <ServiceEditPanel
             service={null}
+            saving={saving}
+            setSaving={setSaving}
             onCancel={() => setCreating(false)}
             onSaved={async () => {
               setCreating(false);
@@ -759,41 +586,26 @@ function AllServicesView({ onBack }) {
           />{" "}
         </div>
       )}
-      <div className="mt-3">
-        {" "}
-        <SearchBar
-          value={query}
-          onChange={setQuery}
-          placeholder="Search All Services"
-        />{" "}
-      </div>{" "}
-      <div className="mb-3 grid grid-cols-4 gap-2">
-        {[
-          ["active", "Active"],
-          ["inactive", "Inactive"],
-          ["all", "All"],
-          ["archived", "Archived"],
-        ].map(([key, label]) => (
-          <Button
-            key={key}
-            variant={status === key ? "primary" : "secondary"}
-            onClick={() => {
-              setStatus(key);
-              setExpandedId(null);
-            }}
-            className="w-full px-1"
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
+      <ServiceListFilters
+        query={query}
+        onQueryChange={setQuery}
+        services={shown}
+        category={shownCategory}
+        onCategoryChange={setCategory}
+        status={status}
+        onStatusChange={(key) => {
+          setStatus(key);
+          setExpandedId(null);
+        }}
+        disabled={saving}
+      />
       {loadError ? (
         <div
           role="alert"
           className="p-6 text-center text-ui-body text-alert-fg"
         >
           <div>{loadError}</div>
-          <Button type="button" onClick={load} className="mt-3">
+          <Button variant="secondary" onClick={load} className="mt-3">
             Retry
           </Button>
         </div>
@@ -813,30 +625,22 @@ function AllServicesView({ onBack }) {
             const isOpen = expandedId === s.id;
             return (
               <div key={s.id} className="flex flex-col gap-2">
-                {" "}
                 <button
                   type="button"
                   onClick={() => setExpandedId(isOpen ? null : s.id)}
                   aria-expanded={isOpen}
                   className={`${rowChrome} justify-between py-2 text-left u-focus-ring`}
                 >
-                  {" "}
                   <Thumb />{" "}
                   <div className="flex-1 min-w-0">
-                    {" "}
                     <div className="truncate text-16 font-medium text-ink-primary">
                       {s.name}
                     </div>
-                    {(duration || s.is_archived) && (
-                      <div className="mt-1 truncate text-ui-caption text-ink-tertiary">
-                        {[duration, s.is_archived && "Archived"]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </div>
-                    )}
+                    <div className="mt-1 truncate text-ui-caption text-ink-tertiary">
+                      {[CATEGORY_LABELS[s.category || "other"] || s.category, duration, s.is_archived && "Archived"].filter(Boolean).join(" · ")}
+                    </div>
                   </div>{" "}
                   <div className="flex items-center gap-2">
-                    {" "}
                     <span className="u-nums text-ui-body font-medium text-ink-primary">
                       {price}
                     </span>{" "}
@@ -853,12 +657,13 @@ function AllServicesView({ onBack }) {
                 </button>
                 {isOpen && (
                   <ServiceEditPanel
+                    key={s.updated_at}
                     service={s}
+                    saving={saving}
+                    setSaving={setSaving}
+                    onLoadLatest={loadLatest}
                     onCancel={() => setExpandedId(null)}
-                    onSaved={async () => {
-                      await load();
-                      setExpandedId(null);
-                    }}
+                    onSaved={() => load().then(() => setExpandedId(null))}
                   />
                 )}
               </div>
@@ -866,7 +671,7 @@ function AllServicesView({ onBack }) {
           })}
         </div>
       )}
-    </div>
+    </fieldset>
   );
 }
 
@@ -876,15 +681,13 @@ const PRICING_TYPES = [
   { value: "quoted", label: "Quoted" },
 ];
 
-function ServiceEditPanel({ service, onCancel, onSaved }) {
-  const originalService = useRef(service);
+function ServiceEditPanel({ service, saving, setSaving, onLoadLatest, onCancel, onSaved }) {
   const isNew = !service?.id;
   const isArchived = !!service?.is_archived;
   const [name, setName] = useState(service?.name || "");
+  // Some services have no duration on purpose, so a stored blank opens as a blank.
   const [duration, setDuration] = useState(
-    service?.default_duration_minutes != null
-      ? String(service.default_duration_minutes)
-      : "60",
+    String((isNew ? 60 : service.default_duration_minutes) ?? ""),
   );
   const [pricingType, setPricingType] = useState(
     service?.pricing_type || "variable",
@@ -909,17 +712,40 @@ function ServiceEditPanel({ service, onCancel, onSaved }) {
     !!service?.requires_customer_notice,
   );
   const [closeoutTouched, setCloseoutTouched] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  const [outdated, setOutdated] = useState(false);
   const toggleCloseout = (setter, value) => {
     setCloseoutTouched(true);
     setter(value);
   };
 
-  const submit = async (e) => {
-    e.preventDefault();
+  const send = async (changes) => {
     setSaving(true);
     setError(null);
+    try {
+      await aFetch(
+        isNew ? "/admin/services" : `/admin/services/${service.id}`,
+        {
+          method: isNew ? "POST" : "PUT",
+          // The server refuses a change made on an older copy than its own.
+          body: JSON.stringify({ ...changes, expected_updated_at: service?.updated_at }),
+        },
+      );
+      await onSaved();
+    } catch (err) {
+      setError(err.message || "Save failed");
+      setOutdated(err.code === "record_changed");
+    } finally {
+      setSaving(false);
+    }
+  };
+  // The latest copy opens a new editor. Until it is here, this one keeps what was typed.
+  const loadLatest = () => onLoadLatest().catch(() => setError("The latest values did not load. Try again."));
+
+  const submit = (e) => {
+    e.preventDefault();
+    // Left alone, a new service takes its rules from its category. The server marks an old one's
+    // rules "manual" when one of them is sent.
     const closeoutPayload = closeoutTouched
       ? {
           requires_service_report: requiresServiceReport,
@@ -928,66 +754,30 @@ function ServiceEditPanel({ service, onCancel, onSaved }) {
             requiredPhotoCount === "" ? 0 : Number(requiredPhotoCount),
           requires_customer_signature: requiresCustomerSignature,
           requires_customer_notice: requiresCustomerNotice,
-          closeout_requirements_source: "manual",
+          ...(isNew && { closeout_requirements_source: "manual" }),
         }
-      : isNew
-        ? {}
-        : {
-            requires_service_report: requiresServiceReport,
-            requires_application_log: requiresApplicationLog,
-            required_photo_count:
-              requiredPhotoCount === "" ? 0 : Number(requiredPhotoCount),
-            requires_customer_signature: requiresCustomerSignature,
-            requires_customer_notice: requiresCustomerNotice,
-            closeout_requirements_source:
-              service?.closeout_requirements_source || "inferred_v1",
-          };
-    try {
-      await aFetch(
-        isNew ? "/admin/services" : `/admin/services/${service.id}`,
-        {
-          method: isNew ? "POST" : "PUT",
-          body: JSON.stringify(buildMobileServicePayload({
-            service,
-            originalService: originalService.current,
-            isNew,
-            name,
-            duration,
-            pricingType,
-            basePrice,
-            isActive,
-            closeoutPayload,
-          })),
-        },
-      );
-      await onSaved();
-    } catch (err) {
-      setError(err.message || "Save failed");
-      setSaving(false);
-    }
+      : {};
+    const payload = buildMobileServicePayload({
+      originalService: service,
+      isNew,
+      name,
+      duration,
+      pricingType,
+      basePrice,
+      isActive,
+      closeoutPayload,
+    });
+    if (Object.keys(payload).length) send(payload);
+    else onCancel();
   };
 
-  const restore = async () => {
-    setSaving(true);
-    setError(null);
-    try {
-      await aFetch(`/admin/services/${service.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_archived: false, is_active: true }),
-      });
-      await onSaved();
-    } catch (err) {
-      setError(err.message || "Restore failed");
-      setSaving(false);
-    }
-  };
+  const restore = () => send({ is_archived: false, is_active: true });
 
   return (
     <form onSubmit={submit} className={editPanelChrome}>
-      {isNew && (
+      {isNew ? (
         <div className="text-16 font-medium text-ink-primary">New Service</div>
-      )}
-      {!isNew && (
+      ) : (
         <div className="bg-white border-hairline border-zinc-200 rounded-sm px-3 py-2">
           {" "}
           <div className="text-ui-caption font-medium text-ink-tertiary">
@@ -1101,52 +891,49 @@ function ServiceEditPanel({ service, onCancel, onSaved }) {
         />
       </div>
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="flex gap-2 justify-end pt-1">
-        {isArchived && (
-          <Button
-            type="button"
-            onClick={restore}
-            disabled={saving}
-            variant="secondary"
-          >
-            Restore
-          </Button>
-        )}
-        <Button
-          type="button"
-          onClick={onCancel}
-          disabled={saving}
-          variant="secondary"
-        >
-          Cancel
-        </Button>{" "}
-        <Button type="submit" loading={saving}>
-          {saveButtonLabel(saving, isNew)}
-        </Button>{" "}
-      </div>{" "}
+      {isArchived && !outdated && (
+        <Button onClick={restore}>
+          Restore
+        </Button>
+      )}
+      <SaveActions
+        outdated={outdated}
+        onLoadLatest={loadLatest}
+        label={saveButtonLabel(saving, isNew)}
+        saving={saving}
+        onCancel={onCancel}
+      />
     </form>
   );
 }
 
 // ── Root mobile component ───────────────────────────────────────────────
+function resolveMobileView(value) {
+  return value === "discounts" ? value : "services";
+}
+
 export default function MobileServiceLibrary({
-  initialView = "menu",
-  onOpenProtocols,
+  initialView = "services",
+  resetToken = 0,
+  onBackToCatalog,
+  onSecondaryNav,
 }) {
-  const [view, setView] = useState(initialView); // 'menu' | 'categories' | 'discounts' | 'services'
-  const onBack = () => setView("menu");
+  const [view, setView] = useState(() => resolveMobileView(initialView));
 
   useEffect(() => {
-    setView(initialView || "menu");
-  }, [initialView]);
+    setView(resolveMobileView(initialView));
+  }, [initialView, resetToken]);
 
-  let content = <MenuView onNav={setView} onOpenProtocols={onOpenProtocols} />;
-  if (view === "categories") content = <CategoriesView onBack={onBack} />;
-  if (view === "discounts") content = <DiscountsView onBack={onBack} />;
-  if (view === "services") content = <AllServicesView onBack={onBack} />;
+  const backToCatalog = () => {
+    if (view === "discounts" && onBackToCatalog) onBackToCatalog();
+    else setView("services");
+  };
+
+  let content = <AllServicesView onSecondaryNav={onSecondaryNav} />;
+  if (view === "discounts") content = <DiscountsView onBack={backToCatalog} onSecondaryNav={onSecondaryNav} />;
   return (
     <UiSurface
-      density="comfortable"
+      density="touch"
       className="min-w-0 text-ui-body text-zinc-900"
     >
       {content}

@@ -148,6 +148,16 @@ const detail = {
               role: "admin",
               name: "Fixture operator",
             };
+          else if (url.pathname === "/api/admin/reviews/praise-cards")
+            body = { cards: [] };
+          else if (url.pathname === "/api/admin/communications/name-check" && req.method() === "POST")
+            body = { fixes: [] };
+          else if (url.pathname === "/api/admin/misting-records/customers/customer-a/records")
+            body = {};
+          else if (url.pathname === "/api/admin/customers/customer-a/contact-access")
+            body = { enabled: false, contacts: [] };
+          else if (url.pathname === "/api/admin/customers/customer-a/reminder-contacts")
+            body = { reminderContacts: [] };
           else if (url.pathname === "/api/admin/notifications/unread-count")
             body = { count: 0 };
           else if (url.pathname === "/api/admin/communications/link-library")
@@ -292,15 +302,20 @@ const detail = {
         await waitForFonts(page);
         await page.screenshot({ path: `${output}/${device}-directory.png` });
         if (device === "mobile") {
-          const opener = page.getByRole("button", { name: /add customer/i });
+          const opener = page.getByRole("button", { name: "New customer", exact: true });
+          const bounds = await opener.boundingBox();
+          assert.equal(bounds.width, width - 32, "New customer spans the phone toolbar");
+          assert.equal(bounds.height, 44, "New customer stays on one line");
           await opener.click();
           const form = page.getByRole("dialog", { name: "New customer" });
-          await form.getByLabel("First name", { exact: true }).fill("Avery");
-          await form.getByLabel("Phone number", { exact: true }).fill("9415550100");
-          for (const label of ["First name", "Last name", "Phone number", "Email address", "Address line 1", "Address line 2", "Property label", "City", "State", "ZIP"]) {
-            const control = form.getByLabel(label, { exact: true });
+          // A required field's label ends in " *".
+          const labelText = (label) => new RegExp(`^${label}( \\*)?$`);
+          await form.getByLabel(labelText("First name")).fill("Avery");
+          await form.getByLabel(labelText("Phone number")).fill("9415550100");
+          for (const label of ["First name", "Last name", "Phone number", "Email address", "Address", "Unit, suite or apartment", "Property label", "City", "State", "ZIP"]) {
+            const control = form.getByLabel(labelText(label));
             assert.ok(await control.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 16));
-            assert.ok(await form.locator("label").filter({ hasText: new RegExp(`^${label}$`) }).isVisible(), `${label} keeps its visible label`);
+            assert.ok(await form.locator("label").filter({ hasText: labelText(label) }).isVisible(), `${label} keeps its visible label`);
           }
           const nativeButtons = await form.locator("button").evaluateAll((buttons) => buttons.filter((button) => {
             const style = getComputedStyle(button);
@@ -312,25 +327,15 @@ const detail = {
           await form.waitFor({ state: "hidden" });
         }
         if (historyScenario) {
-          await page.getByRole("searchbox", { name: "Search customers" }).fill("Sample");
+          await page.getByRole("searchbox", { name: /^(Customers search|Search)$/ }).fill("Sample");
           await page.getByRole("button", { name: "Open Zed Sample customer profile" }).waitFor();
           const ranked = await page.getByRole("button", { name: /^Open .+ customer profile$/ }).allTextContents();
           assert.ok(ranked[0].includes("Zed"), "Directory preserves exact-name ranking before alphabetical broad matches");
           await page.screenshot({ path: `${output}/${device}-name-search.png` });
           scenario.nameSearch = { preservesServerRank: true };
-          await page.getByRole("searchbox", { name: "Search customers" }).fill("");
+          await page.getByRole("searchbox", { name: /^(Customers search|Search)$/ }).fill("");
           await page.getByRole("button", { name: "Open Avery Sample customer profile" }).waitFor();
         }
-        await page.getByLabel("Actions for Avery Sample").click();
-        await page
-          .getByRole("button", { name: "Edit customer", exact: true })
-          .click();
-        await page
-          .getByRole("textbox", { name: "First name", exact: true })
-          .waitFor();
-        await page
-          .getByRole("textbox", { name: "First name", exact: true })
-          .fill("Draft name");
         await page
           .getByRole("button", { name: "Open Avery Sample customer profile" })
           .click();
@@ -436,13 +441,13 @@ const detail = {
           await page.getByText("Historical activity 100", { exact: true }).waitFor();
           await page.getByRole("button", { name: "Load older activity", exact: true }).click();
           await page.getByText("Older side gate note", { exact: true }).waitFor();
-          await page.getByRole("combobox", { name: "Filter activity" }).selectOption("interaction");
+          await page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Notes & interactions" }).click();
           await page.getByText("Older side gate note", { exact: true }).waitFor();
           assert.equal(await page.getByText("Historical activity 1", { exact: true }).count(), 0);
           await page.getByRole("searchbox", { name: "Search activity" }).fill("side gate");
           await page.waitForResponse((response) => new URL(response.url()).searchParams.get("search") === "side gate");
           await page.getByText("Older side gate note", { exact: true }).waitFor();
-          await page.getByRole("combobox", { name: "Filter activity" }).scrollIntoViewIfNeeded();
+          await page.getByRole("group", { name: "Show" }).scrollIntoViewIfNeeded();
           await page.screenshot({ path: `${output}/${device}-history-filter.png` });
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
           scenario.history = { pages: 3, events: 105, fullHistoryFilter: true, search: true };
@@ -451,74 +456,63 @@ const detail = {
           .getByRole("button", { name: "All customers", exact: true })
           .click();
         await page
-          .getByRole("textbox", { name: "First name", exact: true })
+          .getByRole("button", { name: "Open Avery Sample customer profile" })
           .waitFor();
-        assert.equal(
-          await page
-            .getByRole("textbox", { name: "First name", exact: true })
-            .inputValue(),
-          "Draft name",
-          "Directory draft survives the real route transition",
-        );
-        await page.getByRole("button", { name: "Cancel", exact: true }).click();
+        // An old record link opens the one record view in the page.
         await page.goto(base + "?customer360=overlay&customerId=customer-a");
-        await page
-          .locator(".c360-header-" + device)
-          .getByText("Avery Sample", { exact: true })
-          .waitFor();
+        const record = page.locator(".c360-embedded");
+        await record.getByRole("tab", { name: "Billing", exact: true }).waitFor();
+        assert.equal(await page.getByRole("dialog").count(), 0, "Old record links open no record");
         await waitForFonts(page);
-        await page.screenshot({ path: `${output}/${device}-overlay.png` });
-        const overlay = page.locator(".c360-panel");
-        const navigationBefore = await overlay.evaluate((node) => ({ scroll: node.scrollTop, top: node.querySelector(".c360-section-navigation").getBoundingClientRect().top }));
-        await overlay.evaluate((node) => { node.scrollTop = node.scrollHeight; });
-        await page.waitForTimeout(100);
-        const navigationAfter = await overlay.evaluate((node) => ({ scroll: node.scrollTop, top: node.querySelector(".c360-section-navigation").getBoundingClientRect().top }));
-        assert.ok(navigationAfter.scroll > navigationBefore.scroll, "The overlay scroll regression exercises a scrolled panel");
-        assert.ok(Math.abs(navigationBefore.top - navigationAfter.top - (navigationAfter.scroll - navigationBefore.scroll)) <= 1, "Overlay tabs move with content beneath the persistent header");
-        const closeOverlay = device === "mobile"
-          ? page.locator(".c360-mobile-actionbar").getByRole("button", { name: "Back", exact: true })
-          : overlay.getByRole("button", { name: "Close", exact: true });
-        assert.ok(await closeOverlay.evaluate((node) => {
+        await page.screenshot({ path: `${output}/${device}-old-link.png` });
+        const panel = record.locator(".c360-panel");
+        const scrolled = await panel.evaluate((node) => { node.scrollTop = node.scrollHeight; return node.scrollTop; });
+        assert.ok(scrolled > 0, "The record scroll check exercises a scrolled panel");
+        assert.ok(await record.getByRole("button", { name: "All customers", exact: true }).evaluate((node) => {
           const rect = node.getBoundingClientRect();
           return node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
-        }), "The persistent overlay close control remains reachable after scrolling");
-        await page.screenshot({ path: `${output}/${device}-overlay-scrolled.png` });
-        await overlay.evaluate((node) => { node.scrollTop = 0; });
-        await page
+        }), "All customers stays reachable after scrolling");
+        await page.screenshot({ path: `${output}/${device}-old-link-scrolled.png` });
+        await panel.evaluate((node) => { node.scrollTop = 0; });
+        await record.getByRole("tab", { name: "Billing", exact: true }).click();
+        await record
           .getByText("Billing paused since", { exact: false })
           .scrollIntoViewIfNeeded();
         await page.screenshot({
           path: `${output}/${device}-billing-review.png`,
         });
-        await page.getByRole("tab", { name: "Comms", exact: true }).click();
-        await page
+        await record.getByRole("button", { name: "Message", exact: true }).click();
+        const messages = page.getByRole("dialog", { name: "Conversation with Avery Sample" });
+        await messages
           .getByText("Synthetic call summary", { exact: true })
           .waitFor();
         if (historyScenario) {
-          await page.getByRole("button", { name: "Load older messages", exact: true }).click();
-          await page.getByText("Historical customer text 98", { exact: true }).waitFor();
-          await page.getByRole("button", { name: "Load older messages", exact: true }).click();
-          await page.getByText("Historical customer text 103", { exact: true }).waitFor();
-          await page.getByRole("combobox", { name: "Filter communication history" }).selectOption("voice");
-          await page.getByText("Synthetic call summary", { exact: true }).waitFor();
-          assert.equal(await page.getByText("Historical customer text 103", { exact: true }).count(), 0);
-          await page.getByRole("combobox", { name: "Filter communication history" }).scrollIntoViewIfNeeded();
+          await messages.getByRole("button", { name: "Load older messages", exact: true }).click();
+          await messages.getByText("Historical customer text 98", { exact: true }).waitFor();
+          await messages.getByRole("button", { name: "Load older messages", exact: true }).click();
+          await messages.getByText("Historical customer text 103", { exact: true }).waitFor();
+          await messages.getByRole("combobox", { name: "Filter communication history" }).selectOption("voice");
+          await messages.getByText("Synthetic call summary", { exact: true }).waitFor();
+          assert.equal(await messages.getByText("Historical customer text 103", { exact: true }).count(), 0);
+          await messages.getByRole("combobox", { name: "Filter communication history" }).scrollIntoViewIfNeeded();
           await page.screenshot({ path: `${output}/${device}-message-history.png` });
           scenario.messages = { pages: 3, messages: 105, channelFilter: true };
         }
-        await page
+        await messages.getByRole("button", { name: "Back to customer" }).click();
+        await record.getByRole("tab", { name: "Contacts", exact: true }).click();
+        await record
           .getByRole("combobox", { name: "Default bill-to" })
           .selectOption("__new__");
-        await page.getByLabel("Payer name *").fill("Local draft payer");
-        await page
-          .locator(".c360-recipient-overrides")
+        await record.getByLabel("Payer name *").fill("Local draft payer");
+        await record
+          .getByRole("button", { name: /^(Save recipients|Recipients saved)$/ })
           .scrollIntoViewIfNeeded();
         await page.screenshot({
           path: `${output}/${device}-recipients-review.png`,
         });
-        await page.getByRole("button", { name: "Cancel", exact: true }).click();
-        await page.keyboard.press("Escape");
-        await page.locator(".c360-panel").waitFor({ state: "detached" });
+        await record.getByRole("button", { name: "Cancel", exact: true }).click();
+        await record.getByRole("button", { name: "All customers", exact: true }).click();
+        await record.waitFor({ state: "detached" });
         scenario.overflow = await page.evaluate(
           () => document.documentElement.scrollWidth > innerWidth,
         );
@@ -539,10 +533,10 @@ const detail = {
         .flatMap((item) => item.writes)
         .every(
           (write) =>
-            write.path === "/api/admin/communications/messages/read" &&
+            ["/api/admin/communications/messages/read", "/api/admin/communications/name-check"].includes(write.path) &&
             write.method === "POST",
         ),
-      "Only synthetic read acknowledgments are expected",
+      "Only synthetic read acknowledgments and greeting checks are expected",
     );
     outcome.passed = true;
     console.log(JSON.stringify(report));

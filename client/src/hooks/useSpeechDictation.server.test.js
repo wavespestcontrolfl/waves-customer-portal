@@ -622,4 +622,107 @@ describe("useSpeechDictation with server dictation off", () => {
     expect(alert).not.toHaveBeenCalled();
     expect(UNSENT_MESSAGE).toBeTruthy();
   });
+
+  it("silent WavesAdmin/1.10 native bridge never blocks phone mic tap on a 6-second glasses timeout", async () => {
+    const posted = [];
+    window.webkit = {
+      messageHandlers: {
+        wavesAdmin: {
+          // Simulates WavesAdmin/1.10 where glassesStatus is silently ignored (default: break).
+          postMessage: (msg) => { posted.push(msg); },
+        },
+      },
+    };
+    try {
+      stubServer();
+      const { result } = renderHook(() => useSpeechDictation(vi.fn()));
+      await waitFor(() => expect(result.current.mode).toBe("upload"));
+
+      const t0 = Date.now();
+      await act(async () => { result.current.toggle(); });
+      await waitFor(() => expect(result.current.listening).toBe(true));
+      expect(Date.now() - t0).toBeLessThan(1000);
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(1);
+      expect(posted.some((m) => m.type === "glassesStatus")).toBe(false);
+    } finally {
+      delete window.webkit;
+    }
+  });
+
+  it("cancel() while starting clears starting immediately and stops any late stream without leaving a live recorder", async () => {
+    stubServer();
+    let resolveStream;
+    const stop = vi.fn();
+    navigator.mediaDevices.getUserMedia.mockImplementationOnce(() => new Promise((r) => { resolveStream = r; }));
+    const { result } = renderHook(() => useSpeechDictation(vi.fn()));
+    await waitFor(() => expect(result.current.mode).toBe("upload"));
+
+    act(() => { result.current.toggle(); });
+    await waitFor(() => expect(result.current.starting).toBe(true));
+    act(() => { result.current.cancel(); });
+    expect(result.current.starting).toBe(false);
+
+    await act(async () => { resolveStream({ getTracks: () => [{ stop }] }); });
+    expect(result.current.listening).toBe(false);
+    expect(FakeRecorder.instances).toHaveLength(0);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends privacy-safe numeric capture telemetry headers without adding FormData keys or device labels", async () => {
+    const fetchMock = stubServer();
+    const audioTrack = {
+      stop: vi.fn(),
+      label: "Adam's iPhone Built-in Mic",
+      getSettings: () => ({ sampleRate: 48000, echoCancellation: true, noiseSuppression: true, autoGainControl: false }),
+    };
+    navigator.mediaDevices.getUserMedia.mockResolvedValueOnce({
+      getTracks: () => [audioTrack],
+      getAudioTracks: () => [audioTrack],
+    });
+    const { result } = renderHook(() => useSpeechDictation(vi.fn()));
+    await waitFor(() => expect(result.current.mode).toBe("upload"));
+
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(result.current.listening).toBe(true));
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(postsTo(fetchMock)).toHaveLength(1));
+
+    const [, opts] = postsTo(fetchMock)[0];
+    expect([...opts.body.keys()].sort()).toEqual(["audio", "duration_seconds"]);
+    expect(opts.headers["X-Dictation-Tap-Start-Ms"]).toMatch(/^\d+$/);
+    expect(opts.headers["X-Dictation-Sample-Rate"]).toBe("48000");
+    expect(opts.headers["X-Dictation-Audio-Ec"]).toBe("1");
+    expect(opts.headers["X-Dictation-Audio-Ns"]).toBe("1");
+    expect(opts.headers["X-Dictation-Audio-Agc"]).toBe("0");
+    expect(opts.headers["X-Dictation-Audio-Route"]).toBe("builtin");
+    expect(JSON.stringify(opts.headers)).not.toMatch(/iPhone|Adam/);
+  });
+
+  it("surfaces inline empty-transcript and mic-unavailable feedback when inlineRetry is enabled instead of silent swallow or alert", async () => {
+    stubServer({ clip: yes({ text: "" }) });
+    const onTranscript = vi.fn();
+    const { result } = renderHook(() => useSpeechDictation(onTranscript, { inlineRetry: true }));
+    await waitFor(() => expect(result.current.mode).toBe("upload"));
+
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(result.current.listening).toBe(true));
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(result.current.failedClip).toEqual({
+      message: "No speech heard. Tap the mic and try again.",
+      retryable: false,
+      kind: "empty",
+    }));
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+
+    // Mic unavailable with inlineRetry shows inline feedback without calling alert().
+    navigator.mediaDevices.getUserMedia.mockRejectedValueOnce(Object.assign(new Error("permission denied"), { name: "NotAllowedError" }));
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(result.current.failedClip).toEqual({
+      message: "Microphone unavailable: permission denied",
+      retryable: false,
+      kind: "mic",
+    }));
+    expect(alert).not.toHaveBeenCalled();
+  });
 });

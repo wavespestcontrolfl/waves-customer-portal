@@ -154,7 +154,7 @@ function BillsTable({ bills, categories, busy, onChange, onDelete }) {
                 />
               </TD>
               <TD>
-                <Button variant="secondary" aria-label={`Remove ${b.label}`} disabled={busy} onClick={() => onDelete(b)}>
+                <Button variant="ghost" aria-label={`Remove ${b.label}`} disabled={busy} onClick={() => onDelete(b)}>
                   Remove
                 </Button>
               </TD>
@@ -388,8 +388,8 @@ function HomeOfficeBox() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button type="submit" variant="primary" disabled={busy || loading}>Save home office</Button>
-            {saved && <Button variant="secondary" disabled={busy || loading} onClick={remove}>Remove {year}</Button>}
-            {loading && error && <Button variant="secondary" onClick={load}>Try again</Button>}
+            {saved && <Button variant="ghost" disabled={busy || loading} onClick={remove}>Remove {year}</Button>}
+            {loading && error && <Button onClick={load}>Try again</Button>}
           </div>
         </form>
         {notice && <div className="text-sm text-ink-secondary">{notice}</div>}

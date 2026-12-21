@@ -243,3 +243,11 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
     expect(mockDb).not.toHaveBeenCalled();
   });
 });
+
+it('caps recurring tree and shrub plans at the lawn rate', () => {
+  const { resolveCommissionRateBps } = require('../services/dynamic-sales-ladder');
+  expect(resolveCommissionRateBps({
+    effectivePlans90d: 24, serviceCategory: 'tree_shrub', isRecurring: true,
+    priorMonthQualityScore: 90, asOfDate: '2027-02-01',
+  }).rateBps).toBe(1300);
+});

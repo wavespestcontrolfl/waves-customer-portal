@@ -342,7 +342,7 @@ describe('generate and read', () => {
     fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
     await generate({ note: 'Treated the kitchen and around the outside of the house.' });
     expect(screen.queryByText('Suggested from your note')).toBeNull();
-    expect(screen.queryByText('Tip for the customer')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Tips' })).toBeNull();
     expect(screen.queryByRole('button', { name: /Pet bowls up overnight/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
     await waitFor(() => expect(request.bodies('/complete')).toHaveLength(1));
@@ -594,10 +594,12 @@ describe('generate and read', () => {
     fireEvent.click(screen.getByRole('button', { name: "Home — didn't speak with them" }));
     expect(screen.getByRole('button', { name: "Home — didn't speak with them" }).getAttribute('aria-pressed')).toBe('true');
 
-    // 1-tap quick-pick tip shows full copy and auto-pairs linked Waves blog post (no Write your own or Pick 1 optional).
+    // Search-only Tips shows zero quick-pick chips before typing; search pick shows full copy and auto-pairs linked Waves blog post.
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
     expect(screen.queryByText('Pick 1 (optional)')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Warm porch bulbs' }));
+    expect(screen.queryByRole('button', { name: /Warm porch bulbs/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Search tips'), { target: { value: 'porch' } });
+    fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
     expect(screen.getByRole('button', { name: /Warm porch bulbs/ }).textContent).toContain('reduce night bugs and spider webs.');
     expect(screen.getByText('Paired from tip')).toBeTruthy();
     expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
@@ -631,10 +633,12 @@ describe('generate and read', () => {
       blog: () => blogPromise,
     });
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByRole('button', { name: 'Warm porch bulbs' });
+    const tipSearch = await screen.findByLabelText('Search tips');
+    expect(screen.queryByRole('button', { name: /Warm porch bulbs/ })).toBeNull();
 
-    // Pick tip BEFORE /blog-posts resolves
-    fireEvent.click(screen.getByRole('button', { name: 'Warm porch bulbs' }));
+    // Pick tip via search BEFORE /blog-posts resolves
+    fireEvent.change(tipSearch, { target: { value: 'porch' } });
+    fireEvent.click(screen.getByRole('button', { name: /Warm porch bulbs/ }));
     expect(screen.queryByText('Paired from tip')).toBeNull();
 
     // Now resolve /blog-posts -> paired post appears automatically
@@ -680,7 +684,7 @@ describe('generate and read', () => {
     );
     expect(await screen.findByText('Ghost Ants in Sarasota Kitchens')).toBeTruthy();
     expect(screen.queryByText('Paired from tip')).toBeNull();
-    expect(within(screen.getByRole('region', { name: 'Blog post for the customer' })).getByText('1 picked')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Blog post' })).getByText('1 picked')).toBeTruthy();
     unmount();
 
     // Undo preserves saved blogPostId immediately even if the blog lookup fails

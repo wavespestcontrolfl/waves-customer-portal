@@ -345,6 +345,11 @@ const requestedPaths = () => fetch.mock.calls.map(([url]) => String(url).replace
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 describe("Settings audit fixes", () => {
+  it("links System info to Tool Health for admins", async () => {
+    mount("system");
+    expect(await screen.findByRole("link", { name: "Tool Health" })).toHaveAttribute("href", "/admin/tool-health");
+  });
+
   it.each([
     "integrations",
     "gates",
@@ -360,6 +365,7 @@ describe("Settings audit fixes", () => {
     mount(tab);
     expect(await screen.findByText("Company info")).toBeInTheDocument();
     await settle();
+    expect(screen.queryByRole("link", { name: "Tool Health" })).not.toBeInTheDocument();
     expect(requestedPaths().filter((p) => p !== "/health" && p !== "/admin/auth/me")).toEqual([]);
   });
 
@@ -872,19 +878,15 @@ describe("Settings hardening (Track 3)", () => {
   });
 
   it("blocks tab switch when Operating Costs has unsaved changes and user cancels confirmation", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
-    try {
-      mount("operating-costs");
-      fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "1999" } });
-      fireEvent.click(screen.getByRole("button", { name: "General" }));
-      expect(confirmSpy).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Operating costs", { exact: true })).toBeInTheDocument();
-      confirmSpy.mockReturnValue(true);
-      fireEvent.click(screen.getByRole("button", { name: "General" }));
-      expect(await screen.findByText("Company info")).toBeInTheDocument();
-    } finally {
-      confirmSpy.mockRestore();
-    }
+    mount("operating-costs");
+    fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "1999" } });
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Operating costs", { exact: true })).toBeInTheDocument();
+    expect(screen.getByLabelText("Office payroll")).toHaveValue(1999);
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByText("Company info")).toBeInTheDocument();
   });
 
   it("shows GBP OAuth error banner and strips OAuth query params via history.replaceState", async () => {

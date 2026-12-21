@@ -5,11 +5,12 @@ import useModalFocus from "../../../hooks/useModalFocus";
 import ServiceLinesCard from "../ServiceLinesCard";
 import TerritoryReadoutCard from "../TerritoryReadoutCard";
 import AddressAutocomplete from "../../../components/AddressAutocomplete";
+import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import { TECH_LINE_NUMBERS } from "../../../constants/techLines";
 import { etDateString, formatETDate } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import {
-  API_BASE, D, MONO,
+  API_BASE, D, MONO, tint,
   adminFetch, sCard, sBtn, sBadge, sInput, fmt, errMessage, ymdOnly,
   readStaffProfile, LoadFailedNotice,
 } from "./staffShared";
@@ -254,7 +255,7 @@ function TechEstimatePermissionSwitches({ form, setForm }) {
   );
 }
 
-export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onOpenPayroll = null }) {
+export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onOpenPayroll = null, mobileActionTarget }) {
   const [techs, setTechs] = useState([]);
   const [loading, setLoading] = useState(true);
   // A failed roster read is not an empty team: the empty-state invitation to
@@ -628,6 +629,13 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
     (shiftHoursEnabled && !!shiftHoursProblem(form)) ||
     !!rampProblem;
 
+  const openAdd = () => {
+    setShowAdd(true);
+    setEditingId(null);
+    setForm(EMPTY_TECH_FORM);
+    setShowPayrollSection(false);
+  };
+
   return (
     <div>
       {" "}
@@ -644,17 +652,11 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
           Technicians
         </div>{" "}
         {isAdmin && (
-          <button
-            onClick={() => {
-              setShowAdd(true);
-              setEditingId(null);
-              setForm(EMPTY_TECH_FORM);
-              setShowPayrollSection(false);
-            }}
-            style={sBtn(D.teal, D.white)}
-          >
-            + Add Technician
-          </button>
+          <AdminMobileAction target={mobileActionTarget} label="Add Technician" onClick={openAdd}>
+            <button onClick={openAdd} style={sBtn(D.teal, D.white)}>
+              + Add Technician
+            </button>
+          </AdminMobileAction>
         )}{" "}
       </div>
       {loadFailed && (
@@ -894,8 +896,8 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
                           }))
                         }
                         style={{
-                          ...sBtn(on ? D.green : "transparent", on ? D.white : D.muted),
-                          border: `1px solid ${on ? D.green : D.border}`,
+                          ...sBtn(on ? "var(--waves-ice)" : "transparent", on ? D.teal : D.muted),
+                          border: `1px solid ${on ? "var(--waves-ice-border)" : D.border}`,
                           minWidth: 44,
                         }}
                       >
@@ -1391,14 +1393,11 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
       />
       {/* Tech list */}
       <div style={sCard}>
-        {" "}
-        <div style={{ overflowX: "auto" }}>
+        <div className="ui-records-table staff-roster" style={{ overflowX: "auto" }}>
         <table
           style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}
         >
-          {" "}
           <thead>
-            {" "}
             <tr>
               {["Photo", "Name", "Phone", "Email", "Status", "Actions"].map(
                 (h) => (
@@ -1418,8 +1417,8 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
                   </th>
                 ),
               )}
-            </tr>{" "}
-          </thead>{" "}
+            </tr>
+          </thead>
           <tbody>
             {techs.map((t) => (
               <TeamTechRow
@@ -1450,8 +1449,9 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
               />
             ))}
             {techs.length === 0 && !loadFailed && (
-              <tr>
+              <tr className="ui-table-row">
                 <td
+                  className="ui-table-cell"
                   colSpan={6}
                   style={{ padding: 20, textAlign: "center", color: D.muted }}
                 >
@@ -1459,7 +1459,7 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
                 </td>
               </tr>
             )}
-          </tbody>{" "}
+          </tbody>
         </table></div>{" "}
       </div>
       {isAdmin && serviceLinesEnabled && (
@@ -1535,18 +1535,6 @@ function licenseBadgeInfo(tech) {
 const ROW_CELL_STYLE = { padding: "10px 12px", borderBottom: `1px solid ${D.border}` };
 const ROW_SUB_LINE = { fontSize: 14, fontWeight: 400, color: D.muted, marginTop: 2 };
 
-function rowBtnStyle(color) {
-  return {
-    padding: "4px 10px",
-    background: "transparent",
-    border: `1px solid ${D.border}`,
-    borderRadius: 6,
-    color,
-    fontSize: 14,
-    cursor: "pointer",
-  };
-}
-
 function TechAvatar({ tech }) {
   if (tech.avatar_url) {
     return (
@@ -1611,7 +1599,7 @@ function OnboardingReadinessStrip({ tech, status, payrollAvailable, onOpenPayrol
             fontSize: 12,
             padding: "2px 6px",
             borderRadius: 4,
-            background: item.done ? `${D.green}18` : `${D.amber}18`,
+            background: item.done ? tint(D.green, 10) : tint(D.amber, 10),
             color: item.done ? D.green : D.amber,
             fontWeight: 500,
           }}
@@ -1665,12 +1653,12 @@ function TechRowActions({
   const canPhoto = isAdmin || t.id === ownStaffId;
   const photoOpacity = uploadingId !== null && uploadingId !== t.id ? 0.4 : uploadingId === t.id ? 0.6 : 1;
   return (
-    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+    <div className="u-mobile-slider flex gap-2 sm:flex-wrap">
       {isAdmin && (
         <>
-          <button onClick={() => onEdit(t)} style={rowBtnStyle(D.teal)}>Edit</button>
-          <button onClick={() => onEarnings(t)} style={rowBtnStyle(D.green)}>Earnings</button>
-          <button onClick={() => onCapabilities(t)} style={rowBtnStyle(D.teal)}>Capabilities</button>
+          <button onClick={() => onEdit(t)} style={sBtn(D.teal, D.white)}>Edit</button>
+          <button onClick={() => onEarnings(t)} style={sBtn(D.teal, D.white)}>Earnings</button>
+          <button onClick={() => onCapabilities(t)} style={sBtn(D.teal, D.white)}>Capabilities</button>
         </>
       )}
       {canPhoto && (
@@ -1678,7 +1666,7 @@ function TechRowActions({
           onClick={() => onPhoto(t.id)}
           disabled={uploadingId !== null}
           style={{
-            ...rowBtnStyle(D.teal),
+            ...sBtn(D.teal, D.white),
             cursor: uploadingId !== null ? "wait" : "pointer",
             opacity: photoOpacity,
           }}
@@ -1689,15 +1677,7 @@ function TechRowActions({
       {t.hire_action === "hire" && (
         <button
           onClick={(event) => onHire(t, event)}
-          style={{
-            padding: "4px 10px",
-            background: D.teal,
-            border: `1px solid ${D.teal}`,
-            borderRadius: 6,
-            color: D.white,
-            fontSize: 14,
-            cursor: "pointer",
-          }}
+          style={sBtn(D.teal, D.white)}
         >
           Hired
         </button>
@@ -1706,7 +1686,7 @@ function TechRowActions({
         <button
           onClick={(event) => (t.active ? onDeactivate(t, event) : onActivate(t))}
           title={t.employment_status === "prospective" ? "Marks this hire as started. They sign in with their linked Google account or set a password via Forgot password on the admin login." : undefined}
-          style={rowBtnStyle(t.active ? D.amber : D.green)}
+          style={t.active ? sBtn("transparent", D.muted) : sBtn(D.teal, D.white)}
         >
           {t.active ? "Deactivate" : "Activate"}
         </button>
@@ -1729,7 +1709,7 @@ function TechDetailsCell({ tech: t, isAdmin, status, workDaysEnabled, shiftHours
   const workDaysText = workDaysEnabled ? describeWorkDays(t.work_days) : "";
   const shiftHoursText = shiftHoursEnabled ? describeShiftHours(t.shift_start, t.shift_end) : "";
   return (
-    <td style={{ ...ROW_CELL_STYLE, color: D.heading, fontWeight: 500 }}>
+    <td className="ui-table-cell" style={{ ...ROW_CELL_STYLE, color: D.heading, fontWeight: 500 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
         <span>{t.name}</span>
         {t.role === "admin" && <span style={sBadge(D.border, D.text)}>Admin</span>}
@@ -1759,8 +1739,8 @@ function TechStatusCell({ tech: t, status }) {
   const statusLabel = status === "active" ? "Active" : status === "prospective" ? "Prospective" : "Inactive";
   const showCapabilities = Boolean(t.capability_summary && (t.field_dispatchable || t.employment_status === "prospective"));
   return (
-    <td style={ROW_CELL_STYLE}>
-      <span style={sBadge(statusTone + "22", statusTone)}>{statusLabel}</span>
+    <td className="ui-table-cell" style={ROW_CELL_STYLE}>
+      <span style={sBadge(tint(statusTone), statusTone)}>{statusLabel}</span>
       {t.employment_status === "active" && (
         <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
           {t.field_dispatchable ? "Field dispatchable" : "Office only"}
@@ -1803,8 +1783,8 @@ function TeamTechRow({
     : null;
 
   return (
-    <tr style={{ opacity: status === "inactive" ? 0.5 : 1 }}>
-      <td style={ROW_CELL_STYLE}>
+    <tr className="ui-table-row" style={{ opacity: status === "inactive" ? 0.5 : 1 }}>
+      <td className="ui-table-cell" style={ROW_CELL_STYLE}>
         <TechAvatar tech={t} />
       </td>
       <TechDetailsCell
@@ -1816,15 +1796,15 @@ function TeamTechRow({
         payrollAvailable={payrollAvailable}
         onOpenPayroll={onOpenPayroll}
       />
-      <td style={{ ...ROW_CELL_STYLE, color: D.muted, fontFamily: MONO, fontSize: 14 }}>
+      <td className="ui-table-cell" style={{ ...ROW_CELL_STYLE, color: D.muted, fontFamily: MONO, fontSize: 14 }}>
         {t.phone || "\u2014"}
         {formattedTwilio && <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>Line {formattedTwilio}</div>}
       </td>
-      <td style={{ ...ROW_CELL_STYLE, color: D.muted, fontSize: 14 }}>
+      <td className="ui-table-cell" style={{ ...ROW_CELL_STYLE, color: D.muted, fontSize: 14 }}>
         {t.email || "\u2014"}
       </td>
       <TechStatusCell tech={t} status={status} />
-      <td style={ROW_CELL_STYLE}>
+      <td className="ui-table-cell" style={ROW_CELL_STYLE}>
         <TechRowActions
           tech={t}
           isAdmin={isAdmin}
@@ -2629,11 +2609,11 @@ function EarningsModal({ tech, onClose, showToast }) {
             style={{
               marginTop: 12,
               padding: "8px 12px",
-              background: "#FEF3C7",
+              background: D.amberBg,
               border: `1px solid ${D.amber}`,
               borderRadius: 6,
               fontSize: 14,
-              color: "#78350F",
+              color: D.amberInk,
             }}
           >
             No pay rate configured — using fallback $

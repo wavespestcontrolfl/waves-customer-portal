@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { Link, useOutletContext } from 'react-router-dom';
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, MessageCircle, MoreHorizontal } from 'lucide-react';
+// admin-ui-standard: v1
+import { Button } from '../ui';
+import { CalendarDays, ChevronLeft, ChevronRight, ClipboardCheck, MessageCircle, MoreHorizontal } from 'lucide-react';
 import { formatETDateOnly, formatETTime, isETToday } from '../../lib/timezone';
 import { formatWindow, sortByWindow } from './MobileDispatchList';
 import { onSiteTimeOf } from '../../lib/on-site-time';
@@ -46,8 +46,7 @@ export function selectRouteFocus(params) {
   const activeStops = remaining.filter((s) => ACTIVE_STATUSES.has(normStatus(s)));
   if (activeStops.length === 1) {
     const stop = activeStops[0];
-    const next = remaining[0] === stop && isUnambiguousSingleTech(sorted, remaining) ? remaining[1] : null;
-    return { kind: 'active', stop, next, doneCount, totalCount, leftCount: remaining.length };
+    return { kind: 'active', stop, doneCount, totalCount, leftCount: remaining.length };
   }
   if (activeStops.length > 1) {
     const onSiteCount = activeStops.filter((s) => normStatus(s) === 'on_site').length;
@@ -128,7 +127,7 @@ function FocusFrame({ label, doneCount, totalCount, leftCount, activeCount, rout
   );
 }
 
-function MultiActiveBody({ focus }) {
+function MultiActiveBody({ focus, onSelectStop }) {
   const breakdown = [focus.onSiteCount && `${focus.onSiteCount} on site`, focus.enRouteCount && `${focus.enRouteCount} en route`].filter(Boolean).join(' · ');
   return (
     <>
@@ -138,7 +137,21 @@ function MultiActiveBody({ focus }) {
       </div>
       <h2 className="route-focus-address">{focus.stops.length} active visits</h2>
       <div className="route-focus-multi-list">
-        {focus.stops.map((s) => <span key={s.id} className="route-focus-multi-chip">{String(s.customerName || '').trim() || 'Unassigned'} · {normStatus(s) === 'on_site' ? 'On site' : 'En route'}</span>)}
+        {focus.stops.map((s) => {
+          const label = `${String(s.customerName || '').trim() || 'Unassigned'} · ${normStatus(s) === 'on_site' ? 'On site' : 'En route'}`;
+          return onSelectStop ? (
+            <button
+              key={s.id}
+              type="button"
+              className="route-focus-multi-chip cursor-pointer border-0 u-focus-ring"
+              onClick={() => onSelectStop(s)}
+            >
+              {label}
+            </button>
+          ) : (
+            <span key={s.id} className="route-focus-multi-chip">{label}</span>
+          );
+        })}
       </div>
     </>
   );
@@ -159,10 +172,10 @@ function FocusActions({ stop, rawName, isAdmin, isMobile, onMessage, onReviewVis
   const canMessage = Boolean(onMessage && customerMessageHref(stop, { requireCustomerId: !isAdmin }));
   const primaryAction = isMobile ? onReviewVisit : onViewStop;
   return (
-    <div className="route-focus-actions">
-      {canMessage && <button type="button" className="route-focus-btn route-focus-btn--message" onClick={() => onMessage(stop)} title="Message customer" aria-label={rawName ? `Message ${rawName}` : 'Message customer'}><MessageCircle size={18} strokeWidth={2.2} aria-hidden="true" /><span>Message</span></button>}
-      {primaryAction && <button type="button" className="route-focus-btn route-focus-btn--primary" onClick={() => primaryAction(stop)}>{isMobile ? 'Review visit' : 'View stop'}</button>}
-      {onOpenStopMenu && <button type="button" className="route-focus-btn route-focus-btn--more" onClick={() => onOpenStopMenu(stop)} aria-haspopup="dialog" aria-label={rawName ? `More actions for ${rawName}` : 'More actions'}><MoreHorizontal size={20} strokeWidth={2.2} aria-hidden="true" /></button>}
+    <div className="route-focus-actions u-mobile-slider">
+      {canMessage && <Button variant="primary" density="comfortable" className="flex-1 min-w-fit min-h-12 gap-2 px-2 whitespace-nowrap" onClick={() => onMessage(stop)} title="Message customer" aria-label={rawName ? `Message ${rawName}` : 'Message customer'}><MessageCircle size={18} strokeWidth={2.2} aria-hidden="true" /><span>Message</span></Button>}
+      {primaryAction && <Button variant="primary" density="comfortable" className="flex-1 min-w-fit min-h-12 px-2 whitespace-nowrap" onClick={() => primaryAction(stop)}>{isMobile ? 'Review visit' : 'View stop'}</Button>}
+      {onOpenStopMenu && <Button variant="primary" density="comfortable" className="shrink-0 w-12 min-h-12 px-0" onClick={() => onOpenStopMenu(stop)} aria-haspopup="dialog" aria-label={rawName ? `More actions for ${rawName}` : 'More actions'}><MoreHorizontal size={20} strokeWidth={2.2} aria-hidden="true" /></Button>}
     </div>
   );
 }
@@ -176,7 +189,8 @@ function streetOf(stop) {
 function VisitCard({ focus, isMobile, verifiedRole, onReviewVisit, onViewStop, onMessage, onOpenStopMenu }) {
   const isAdmin = verifiedRole === 'admin';
   const routeContext = !isAdmin ? ' · My route' : '';
-  if (focus.kind === 'multi_active') return <FocusFrame label="Active visits summary" doneCount={focus.doneCount} totalCount={focus.totalCount} leftCount={focus.leftCount} activeCount={focus.stops.length} routeContext={routeContext}><MultiActiveBody focus={focus} /></FocusFrame>;
+  const selectActiveStop = isMobile ? onReviewVisit : onViewStop;
+  if (focus.kind === 'multi_active') return <FocusFrame label="Active visits summary" doneCount={focus.doneCount} totalCount={focus.totalCount} leftCount={focus.leftCount} activeCount={focus.stops.length} routeContext={routeContext}><MultiActiveBody focus={focus} onSelectStop={selectActiveStop} /></FocusFrame>;
   const { stop, kind } = focus;
   const rawName = String(stop.customerName || '').trim();
   const street = streetOf(stop);
@@ -200,35 +214,12 @@ function VisitCard({ focus, isMobile, verifiedRole, onReviewVisit, onViewStop, o
   );
 }
 
-function ReplyShortcut({ unread, replies }) {
-  const needsReply = replies?.total;
-  const isFallback = !replies;
-  const label = isFallback
-    ? `${unread} unread ${unread === 1 ? 'conversation needs' : 'conversations need'} a reply`
-    : `${needsReply} ${needsReply === 1 ? 'chat needs' : 'chats need'} a reply`;
-
-  return (
-    <Link to="/admin/communications?needsResponse=true#tab=sms">
-      <MessageCircle size={19} aria-hidden="true" />
-      <span>{label}</span>
-      {replies?.unread > 0 && <strong>{replies.unread} unread</strong>}
-      <ChevronRight size={18} aria-hidden="true" />
-    </Link>
-  );
-}
-
-function RouteShortcuts({ focus, inlineVisit, unread, verifiedRole, services, owesCompletion, onReviewVisit }) {
-  const outlet = useOutletContext();
-  const replies = verifiedRole === 'admin' ? outlet?.needsReplyConversations : null;
-  const showReplies = (replies?.total ?? unread) > 0;
+function PendingCloseouts({ services, owesCompletion, onReviewVisit }) {
   const owed = owesCompletion ? services.filter(owesCompletion) : [];
-  const next = focus.next;
-  const needsAttention = showReplies || owed.length > 0;
-  if (!next && !needsAttention) return null;
+  if (!owed.length) return null;
   return (
-    <div className={inlineVisit ? 'route-shortcuts phone-today-alerts' : 'route-shortcuts'}>
-      {needsAttention && <h3 className={inlineVisit ? 'sr-only' : undefined}>Needs attention</h3>}
-      {showReplies && <ReplyShortcut unread={unread} replies={replies} />}
+    <div className="route-shortcuts">
+      <h3>Needs attention</h3>
       {owed.map((stop) => (
         <button key={stop.id} type="button" onClick={() => onReviewVisit(stop)}>
           <ClipboardCheck aria-hidden="true" size={19} />
@@ -236,13 +227,6 @@ function RouteShortcuts({ focus, inlineVisit, unread, verifiedRole, services, ow
           <ChevronRight aria-hidden="true" size={18} />
         </button>
       ))}
-      {next && <>
-        <h3>Up next</h3>
-        <button type="button" onClick={() => onReviewVisit(next)}>
-          <span>{streetOf(next)}<small>{[next.customerName, formatWindow(next)].filter(Boolean).join(' · ')}</small></span>
-          <ChevronRight aria-hidden="true" size={18} />
-        </button>
-      </>}
     </div>
   );
 }
@@ -262,25 +246,11 @@ export function PendingDayControls({ date, onShiftDay, onToday }) {
 }
 
 export default function RouteFocus({ children, layout, ...props }) {
-  const [expanded, setExpanded] = useState(false);
   const { focus, inlineVisit } = layout ?? selectRouteLayout(props);
   if (!focus) return children ?? null;
-  if (inlineVisit) return <>{children}<RouteShortcuts {...props} focus={focus} inlineVisit={inlineVisit} /></>;
-  const compact = props.isMobile && Boolean(children);
   return <>
-    <VisitCard {...props} focus={focus} />
-    {compact && <>
-      <RouteShortcuts {...props} focus={focus} />
-      <div className="route-date-controls">
-        {props.onShiftDay && <button type="button" aria-label="Previous day" onClick={() => props.onShiftDay(-1)}><ChevronLeft aria-hidden="true" size={21} /></button>}
-        <button type="button" className="route-calendar" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <CalendarDays aria-hidden="true" size={19} />
-          <span>Calendar &amp; search<small>{formatETDateOnly(props.date, { weekday: 'short', month: 'short', day: 'numeric' })}</small></span>
-          <ChevronDown aria-hidden="true" size={18} />
-        </button>
-        {props.onShiftDay && <button type="button" aria-label="Next day" onClick={() => props.onShiftDay(1)}><ChevronRight aria-hidden="true" size={21} /></button>}
-      </div>
-    </>}
-    {(!compact || expanded) && children}
+    {!inlineVisit && <VisitCard {...props} focus={focus} />}
+    {children}
+    {props.isMobile && children && <PendingCloseouts {...props} />}
   </>;
 }

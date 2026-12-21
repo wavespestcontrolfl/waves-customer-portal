@@ -17,7 +17,7 @@ const { gsmSafeName } = require('./messaging/gsm-normalize');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const { isClosedHoliday } = require('./scheduling/holidays');
-const { etDateString, parseETDateTime, addETDays, etParts, etCalendarDayOf } = require('../utils/datetime-et');
+const { etDateString, parseETDateTime, addETDays, etParts, etCalendarDayOf, formatETDayDate, dateOnlyString } = require('../utils/datetime-et');
 
 const FOLLOWUP_MESSAGE_TYPE = 'post_visit_followup';
 const FOLLOWUP_ENTRY_POINT = 'post_visit_followup';
@@ -196,6 +196,69 @@ function composerCopyViolations(middle, opts = {}) {
   return { ok: errors.length === 0, errors, warnings, clean, rendered, renderedTemplate, segmentCount: seg.segmentCount, charCount: rendered.length };
 }
 
+// The follow-up visit a text may name ("Add the visit to this text", owner 2026-12-20): a live, upcoming visit of the
+// SAME customer. The line is Waves-written like the greeting, so the typed-text rules (no clock times) never see it.
+// The hour rides only when a customer screen would show it (time-promise loadTimeDisplay); a failed read says the day.
+const ATTACHED_VISIT_COLUMNS = ['id', 'customer_id', 'status', 'scheduled_date', 'window_start', 'is_callback'];
+// The statuses GET /admin/schedule/next-visit treats as off the schedule.
+const ATTACHED_VISIT_ENDED = ['cancelled', 'rescheduled', 'completed', 'skipped', 'no_show'];
+const attachedVisitKey = (visit) => `${dateOnlyString(visit.scheduled_date)}|${visit.window_start || ''}`;
+
+async function loadAttachedVisit(conn, { visitId, customerId, now = new Date() }) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(visitId || '')) || !customerId) return null;
+  const visit = await conn('scheduled_services').where({ id: visitId }).first(ATTACHED_VISIT_COLUMNS);
+  if (!visit || String(visit.customer_id) !== String(customerId) || ATTACHED_VISIT_ENDED.includes(String(visit.status || ''))) return null;
+  return dateOnlyString(visit.scheduled_date) >= etDateString(now) ? visit : null;
+}
+
+async function attachedVisitLine(database, { visitId, customerId, now = new Date() }) {
+  const conn = database || db;
+  const visit = await loadAttachedVisit(conn, { visitId, customerId, now });
+  if (!visit) return null;
+  const date = dateOnlyString(visit.scheduled_date);
+  const day = formatETDayDate(parseETDateTime(`${date}T12:00`));
+  const shown = (await require('./time-promise').loadTimeDisplay(conn, [visit], now)).get(visit.id);
+  const start = String(visit.window_start || '').slice(0, 5);
+  const hour = start && shown && shown.showHour && !shown.failed
+    ? `, arriving ${require('../utils/sms-time-format').spokenArrivalWindow(start)}` : '';
+  const noun = visit.is_callback === true ? 're-service' : 'visit';
+  return { visitId: visit.id, key: attachedVisitKey(visit), date, noun, line: `Your ${noun} is set for ${day}${hour}.` };
+}
+
+// Every visit the completion's follow-up texts name, resolved once: Map<visit id, { line, key }>. A visit that is not
+// this customer's, has ended or is in the past refuses the completion (the text would promise nothing real).
+async function resolveAttachedVisits(conn, { items, customerId, allowed }) {
+  const out = new Map();
+  const named = allowed && Array.isArray(items) ? items : [];
+  for (const id of new Set(named.map((i) => i?.attachVisitId).filter(Boolean).map(String))) {
+    const visit = await attachedVisitLine(conn, { visitId: id, customerId });
+    if (!visit) throw operationalError('The follow-up visit named in the text is no longer on the schedule. Book it again or turn off "Add the visit to this text".', 409, 'visit_followup_visit_missing');
+    out.set(id, visit);
+  }
+  return out;
+}
+
+// A follow-up's text and, when it names a visit, that visit: the line rides after the typed sentence. A text that
+// would send on or after the visit day, or runs past two parts with the line, is refused.
+function followupBodyWithVisit({ rendered, visit, slot, dayKey }) {
+  if (!visit) return { body: rendered };
+  const body = `${rendered} ${visit.line}`;
+  if (dayKey >= visit.date) {
+    throw operationalError(`Follow-up #${slot} would send on or after the visit it names - send it sooner or turn off "Add the visit to this text".`);
+  }
+  if (countSegments(body).segmentCount > 2) throw operationalError(`Follow-up #${slot} is too long with the visit line (max 2 text parts / 306 chars).`);
+  return { body, attachVisitId: visit.visitId, attachVisitKey: visit.key };
+}
+
+// Before a queued text goes: the visit it names must still be live on the day and hour the text says, and that
+// day must still be ahead - a text held or retried into the visit day would announce a visit already under way.
+async function attachedVisitStop(meta, conn) {
+  if (!meta.attach_visit_id) return null;
+  const visit = await loadAttachedVisit(conn, { visitId: meta.attach_visit_id, customerId: meta.customer_id });
+  if (!visit || attachedVisitKey(visit) !== meta.attach_visit_key) return 'attached_visit_changed';
+  return dateOnlyString(visit.scheduled_date) > etDateString(new Date()) ? null : 'attached_visit_day_reached';
+}
+
 function nextValidSendDayET(startYmd) {
   let ymd = startYmd;
   for (let i = 0; i < 10; i += 1) {
@@ -290,7 +353,7 @@ function validateReviewFields({ body, requestReview, serviceDate, firstName, tec
   return { reviewCustomNote: check.clean, reviewDelayDays, reviewSendAt, ...extras };
 }
 
-function validateFollowupItems({ items, pendingFollowups, reviewDelayedDay, serviceDate, firstName, techName, now }) {
+function validateFollowupItems({ items, pendingFollowups, reviewDelayedDay, serviceDate, firstName, techName, now, attachedVisits }) {
   if (!Array.isArray(items) || !items.length) return [];
   const pending = Array.isArray(pendingFollowups) ? pendingFollowups : [];
   if (pending.length + items.length > MAX_PENDING_FOLLOWUPS_PER_CUSTOMER) {
@@ -311,7 +374,10 @@ function validateFollowupItems({ items, pendingFollowups, reviewDelayedDay, serv
       throw operationalError(`Follow-up #${idx + 1} lands on the same day (${dayKey}) as another scheduled text — pick a different day.`);
     }
     usedDays.add(dayKey);
-    return { slot: idx + 1, delayDays, middle: check.clean, body: check.rendered, scheduledFor, expiresAt: new Date(scheduledFor.getTime() + FOLLOWUP_EXPIRY_HOURS * 3600000) };
+    return {
+      slot: idx + 1, delayDays, middle: check.clean, scheduledFor, expiresAt: new Date(scheduledFor.getTime() + FOLLOWUP_EXPIRY_HOURS * 3600000),
+      ...followupBodyWithVisit({ rendered: check.rendered, visit: attachedVisits?.get(String(item?.attachVisitId)), slot: idx + 1, dayKey }),
+    };
   });
 }
 
@@ -326,7 +392,7 @@ function validateVisitComposerPayload(opts = {}) {
   const base = { serviceDate: opts.serviceDate, firstName: opts.firstName, techName: opts.techName, now };
   const rev = validateReviewFields({ ...base, body, requestReview: Boolean(opts.requestReview), closing: opts.closing || DEFAULT_CLOSING, hasEmail: opts.hasEmail !== false });
   const followups = opts.allowFollowups === false ? [] : validateFollowupItems({
-    ...base, items: body.visitFollowups, pendingFollowups: opts.pendingFollowups,
+    ...base, items: body.visitFollowups, pendingFollowups: opts.pendingFollowups, attachedVisits: opts.attachedVisits,
     reviewDelayedDay: rev.reviewSendAt ? etDateString(rev.reviewSendAt) : null,
   });
   return { active: true, ...rev, followups };
@@ -383,6 +449,7 @@ async function enqueueVisitFollowups({ customerId, scheduledServiceId, serviceRe
         followup_slot: item.slot, delay_days: item.delayDays, expires_at: item.expiresAt.toISOString(), enqueued_at: enqueuedAt,
         refresh_customer_phone: Boolean(recipientIsAccountHolder), recipient_role: recipientIsAccountHolder ? 'primary' : 'service_contact',
         resolve_from_by_customer: true, created_by_admin_id: adminUserId ? String(adminUserId) : null, followup_middle: item.middle,
+        ...(item.attachVisitId ? { attach_visit_id: String(item.attachVisitId), attach_visit_key: item.attachVisitKey } : {}),
       };
       // Leave sms_log.admin_user_id null so GATE_SMS_SEND_WINDOW (8 AM-8 PM ET) always applies;
       // operator attribution lives in metadata.created_by_admin_id.
@@ -457,6 +524,13 @@ async function checkRecipientStillAuthorized(meta, conn) {
   return null;
 }
 
+// What live state stops a queued text, first hit wins: who it goes to, the visit it names, what the customer said since.
+async function liveSendStop(meta, conn) {
+  return (await checkRecipientStillAuthorized(meta, conn))
+    || (await attachedVisitStop(meta, conn))
+    || checkRecentCustomerReplyOrFriction(meta.customer_id, meta.enqueued_at, meta.to_phone, conn);
+}
+
 async function recheckPostVisitFollowup(meta = {}, conn = db) {
   const pre = preDbRecheckBlock(meta, new Date());
   if (pre) return pre;
@@ -470,10 +544,8 @@ async function recheckPostVisitFollowup(meta = {}, conn = db) {
     const newer = await conn('scheduled_services').where({ customer_id: meta.customer_id, status: 'completed' })
       .where('id', '!=', svc.id).where('scheduled_date', '>', svc.scheduled_date).first('id');
     if (newer) return { eligible: false, reason: 'newer_visit' };
-    const recipientStop = await checkRecipientStillAuthorized(meta, conn);
-    if (recipientStop) return { eligible: false, reason: recipientStop };
-    const replyStop = await checkRecentCustomerReplyOrFriction(meta.customer_id, meta.enqueued_at, meta.to_phone, conn);
-    return replyStop ? { eligible: false, reason: replyStop } : { eligible: true };
+    const stop = await liveSendStop(meta, conn);
+    return stop ? { eligible: false, reason: stop } : { eligible: true };
   } catch (err) {
     logger.warn(`[post-visit-followup] recheck failed for visit ${meta.scheduled_service_id} (${err?.code || err?.name || 'db_error'})`);
     return { eligible: false, retryable: true, reason: 'recheck_failed' };
@@ -583,7 +655,7 @@ async function loadCustomerComposerDetails(customerId, serviceId, database) {
   const emailContact = require('./customer-contact').getServiceContact(customer);
   const contactEmail = emailContact?.email || customer.email || '';
   const emailRecipientName = emailContact?.name || customer.name || recipient.name || '';
-  return { recipient, pending, customerId: customer.id, customerEmail: String(contactEmail).trim(), emailRecipientName };
+  return { recipient, pending, customerId: customer.id, customerEmail: String(contactEmail).trim(), emailRecipientName, customerFirstName: customer.first_name, customerLastName: customer.last_name, customerTier: customer.waveguard_tier || null };
 }
 
 async function loadCompletionComposerContext(serviceId, database) {
@@ -626,8 +698,9 @@ async function prepareForCompletion(opts = {}) {
   if (!hasComposerInputs(body)) return { ...EMPTY_PLAN, active: true };
   const ctx = await loadCompletionComposerContext(opts.serviceId, opts.database || db);
   const closing = require('./review-ask-drafter').__private.pickDay0Closing({ customerId: ctx.customerId });
+  const attachedVisits = await resolveAttachedVisits(opts.database, { items: body.visitFollowups, customerId: ctx.customerId, allowed: allowFollowups });
   const plan = validateVisitComposerPayload({
-    body, actor: opts.actor, requestReview: reqReview, allowFollowups,
+    body, actor: opts.actor, requestReview: reqReview, allowFollowups, attachedVisits,
     serviceDate: ctx.serviceDate, firstName: ctx.recipient.name, hasEmail: Boolean(ctx.customerEmail),
     techName: ctx.techName || opts.actor?.technician?.name || '', closing, pendingFollowups: ctx.pending,
   });
@@ -765,6 +838,8 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
     : {};
   return {
     ...base, ...aiFields, pendingFollowups, composerPestChips,
+    composerServiceId: String(serviceId),
+    composerCustomer: { id: ctx.customerId, firstName: ctx.customerFirstName, lastName: ctx.customerLastName, tier: ctx.customerTier },
     composerFirstName: firstToken(ctx.recipient.name),
     composerTechName: firstToken(ctx.visit?.tech_name),
     composerClosing: require('./review-ask-drafter').__private.pickDay0Closing({ customerId: ctx.customerId }),
@@ -780,6 +855,6 @@ module.exports = {
   composerCopyViolations, nextValidSendDayET, computeDelayedSendAtET, validateVisitComposerPayload,
   listPendingFollowupsForCustomer, enqueueVisitFollowups, cancelPendingFollowupsForVisit,
   recheckPostVisitFollowup, resolveCustomReviewBodyAtSend, resolveCustomReviewBodyForSend,
-  prepareForCompletion, structuredNotesFields, reviewEnrollOverrides, packetComposerNotes, askContextInsertColumn,
+  prepareForCompletion, attachedVisitLine, structuredNotesFields, reviewEnrollOverrides, packetComposerNotes, askContextInsertColumn,
   clearPlanReviewFields, enqueueForCompletedVisit, enqueueForCompletedVisitOrRelease, previewComposerContext,
 };

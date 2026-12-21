@@ -1,6 +1,8 @@
+// admin-ui-standard: v1
 import React, { useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
-import { Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input } from '../ui';
+import { formatPhone } from '../../lib/formatPhone';
+import { ActionFeedback, Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input } from '../ui';
 
 const ACCESS_LABELS = {
   none: 'No login',
@@ -58,28 +60,27 @@ function buildAccessPayload(editing, nextLevel, verificationMethod, note) {
 
 function ContactAccessRow({ contact, onEdit }) {
   const displayName = contact.name || `Contact #${contact.slot}`;
-  const badgeTone = contact.accessLevel === 'full_access' ? 'strong' : 'neutral';
+  const badgeTone = contact.accessLevel === 'full_access' ? 'accent' : 'neutral';
   return (
-    <div className="px-3 py-2.5 bg-zinc-50 border-hairline border-zinc-200 rounded-sm mb-1.5">
+    <div className="px-3 py-3 bg-zinc-50 border-hairline border-zinc-200 rounded-sm mb-2">
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-ui-label font-medium text-zinc-900 break-words">{displayName}</span>
+            <span className="text-14 font-medium text-zinc-900 break-words">{displayName}</span>
             <Badge tone={badgeTone}>{ACCESS_LABELS[contact.accessLevel] || 'No login'}</Badge>
             {contact.role && (
-              <span className="text-ui-caption text-ink-secondary capitalize">{String(contact.role).replace(/_/g, ' ')}</span>
+              <span className="text-14 text-ink-secondary capitalize">{String(contact.role).replace(/_/g, ' ')}</span>
             )}
           </div>
           {contact.phone && (
-            <div className="text-ui-label text-ink-secondary break-all mt-0.5">{contact.phone}</div>
+            <div className="text-14 text-ink-secondary mt-1">{formatPhone(contact.phone)}</div>
           )}
-          <div className="text-ui-label text-ink-secondary mt-0.5">{contactSubline(contact)}</div>
+          <div className="text-14 text-ink-secondary mt-1">{contactSubline(contact)}</div>
         </div>
         {contact.phoneKey && (
           <Button
-            variant="secondary"
-            size="sm"
-            className="self-start shrink-0"
+            variant="primary"
+            className="w-full sm:w-auto sm:self-start shrink-0"
             onClick={() => onEdit(contact)}
             aria-label={`Manage app access for ${displayName}`}
           >
@@ -95,11 +96,11 @@ function VerificationFields({ verificationMethod, note, saving, onMethodChange, 
   return (
     <>
       <fieldset className="border-0 p-0 m-0 space-y-2">
-        <legend className="p-0 text-ui-label font-medium text-zinc-900 mb-1.5">
+        <legend className="p-0 text-14 font-medium text-zinc-900 mb-2">
           Primary holder verification
         </legend>
         {VERIFICATION_CHOICES.map((opt) => (
-          <label key={opt.value} className="flex items-center gap-2.5 text-ui-label text-zinc-900 cursor-pointer">
+          <label key={opt.value} className="flex items-center gap-3 text-14 text-zinc-900 cursor-pointer">
             <input
               type="radio"
               name="contact-verification-method"
@@ -107,14 +108,14 @@ function VerificationFields({ verificationMethod, note, saving, onMethodChange, 
               checked={verificationMethod === opt.value}
               disabled={saving}
               onChange={() => onMethodChange(opt.value)}
-              className="h-4 w-4 accent-zinc-900"
+              className="h-4 w-4 accent-[color:var(--waves-ocean)]"
             />
             <span>{opt.label}</span>
           </label>
         ))}
       </fieldset>
       <label className="block">
-        <span className="text-ui-label font-medium text-zinc-900 block mb-1">
+        <span className="text-14 font-medium text-zinc-900 block mb-1">
           Verification note
         </span>
         <Input
@@ -124,7 +125,6 @@ function VerificationFields({ verificationMethod, note, saving, onMethodChange, 
           disabled={saving}
           onChange={(e) => onNoteChange(e.target.value)}
           placeholder="Spoke with primary holder on file; confirmed access"
-          className="block w-full bg-white text-ui-body text-ink-primary border-hairline border-zinc-300 rounded-sm h-10 px-2.5 focus:outline-none focus:border-zinc-900"
         />
       </label>
     </>
@@ -142,21 +142,21 @@ function ContactAccessDialog({
           <DialogHeader onClose={onClose}>
             <div className="min-w-0">
               <DialogTitle>Manage app access</DialogTitle>
-              <div className="text-ui-label text-ink-secondary break-words mt-0.5">
-                {editing.name || `Contact #${editing.slot}`} · {editing.phone}
+              <div className="text-14 text-ink-secondary break-words mt-1">
+                {editing.name || `Contact #${editing.slot}`} · {formatPhone(editing.phone)}
               </div>
             </div>
           </DialogHeader>
           <DialogBody className="space-y-4">
             <fieldset className="border-0 p-0 m-0 space-y-2">
-              <legend className="p-0 text-ui-label font-medium text-zinc-900 mb-2">Access level</legend>
+              <legend className="p-0 text-14 font-medium text-zinc-900 mb-2">Access level</legend>
               {ACCESS_CHOICES.map((choice) => {
                 const disabledChoice = saving || (choice.value === 'full_access' && !editing.eligibleForFullAccess);
                 return (
                   <label
                     key={choice.value}
-                    className={`flex items-start gap-2.5 p-2.5 rounded-sm border-hairline ${
-                      nextLevel === choice.value ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-200 bg-white'
+                    className={`flex items-start gap-3 p-3 rounded-sm border-hairline ${
+                      nextLevel === choice.value ? 'border-[color:var(--waves-ocean)] bg-[color:var(--waves-ice)]' : 'border-zinc-200 bg-white'
                     } ${disabledChoice ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
                   >
                     <input
@@ -166,17 +166,17 @@ function ContactAccessDialog({
                       checked={nextLevel === choice.value}
                       disabled={disabledChoice}
                       onChange={() => onLevelChange(choice.value)}
-                      className="mt-1 h-4 w-4 accent-zinc-900"
+                      className="mt-1 h-4 w-4 accent-[color:var(--waves-ocean)]"
                     />
                     <span className="min-w-0">
-                      <span className="block text-ui-label font-medium text-zinc-900">{choice.title}</span>
-                      <span className="block text-ui-label text-ink-secondary">{choice.desc}</span>
+                      <span className="block text-14 font-medium text-zinc-900">{choice.title}</span>
+                      <span className="block text-14 text-ink-secondary">{choice.desc}</span>
                     </span>
                   </label>
                 );
               })}
               {!editing.eligibleForFullAccess && (
-                <div className="text-ui-label text-ink-secondary">
+                <div className="text-14 text-ink-secondary">
                   Tenants and managed-property occupants cannot be granted full account access.
                 </div>
               )}
@@ -190,10 +190,10 @@ function ContactAccessDialog({
                 onNoteChange={onNoteChange}
               />
             )}
-            {modalErr && <div role="alert" className="text-ui-label text-alert-fg">{modalErr}</div>}
+            {modalErr && <div role="alert" className="text-14 text-alert-fg">{modalErr}</div>}
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" onClick={onClose} disabled={saving}>Cancel</Button>
+            <Button variant="ghost" onClick={onClose} disabled={saving}>Cancel</Button>
             <Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving...' : 'Save access'}</Button>
           </DialogFooter>
         </form>
@@ -208,6 +208,7 @@ function useContactAccessList(customerId, isAdmin, refreshKey) {
   const [loadErr, setLoadErr] = useState('');
   const [statusNotice, setStatusNotice] = useState('');
   const seqRef = useRef(0);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!isAdmin || !customerId) return;
@@ -228,9 +229,9 @@ function useContactAccessList(customerId, isAdmin, refreshKey) {
         setContacts([]);
         setLoadErr(e?.message || 'Could not load contact app access');
       });
-  }, [customerId, isAdmin, refreshKey]);
+  }, [customerId, isAdmin, refreshKey, attempt]);
 
-  return { enabled, contacts, setContacts, loadErr, statusNotice, setStatusNotice, seqRef };
+  return { enabled, contacts, setContacts, loadErr, retryLoad: () => setAttempt((n) => n + 1), statusNotice, setStatusNotice, seqRef };
 }
 
 function saveErrorMessage(err) {
@@ -238,7 +239,7 @@ function saveErrorMessage(err) {
 }
 
 export default function Customer360ContactAccessCard({ customerId, isAdmin, refreshKey }) {
-  const { enabled, contacts, setContacts, loadErr, statusNotice, setStatusNotice, seqRef } = useContactAccessList(customerId, isAdmin, refreshKey);
+  const { enabled, contacts, setContacts, loadErr, retryLoad, statusNotice, setStatusNotice, seqRef } = useContactAccessList(customerId, isAdmin, refreshKey);
   const [editing, setEditing] = useState(null);
   const [nextLevel, setNextLevel] = useState('view_only');
   const [verificationMethod, setVerificationMethod] = useState('');
@@ -274,7 +275,7 @@ export default function Customer360ContactAccessCard({ customerId, isAdmin, refr
       if (seqRef.current !== seq) return;
       if (Array.isArray(res?.contacts)) setContacts(res.contacts);
       setEditing(null);
-      setStatusNotice(`Updated app access for ${editing.name || editing.phone}.`);
+      setStatusNotice(`Updated app access for ${editing.name || formatPhone(editing.phone)}.`);
     } catch (err) {
       if (seqRef.current === seq) setModalErr(saveErrorMessage(err));
     } finally {
@@ -284,11 +285,11 @@ export default function Customer360ContactAccessCard({ customerId, isAdmin, refr
 
   return (
     <div className="mt-3" data-testid="contact-access-card">
-      <div className="text-ui-caption ui-label text-ink-tertiary mb-1.5">
+      <div className="text-16 font-semibold mb-2">
         App access (on-location contacts)
       </div>
-      {loadErr && <div role="alert" className="text-ui-label text-alert-fg mb-1.5">{loadErr}</div>}
-      {statusNotice && <div role="status" className="text-ui-label text-zinc-900 mb-1.5">{statusNotice}</div>}
+      {loadErr && <ActionFeedback error onRetry={retryLoad}>{loadErr}</ActionFeedback>}
+      {statusNotice && <div role="status" className="text-14 text-zinc-900 mb-2">{statusNotice}</div>}
       {contacts.map((contact) => (
         <ContactAccessRow
           key={`${contact.slot}-${contact.phoneKey || contact.email || contact.name}`}

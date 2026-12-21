@@ -1,0 +1,619 @@
+/* admin-ui-standard: v1 */
+/* Waves Admin Notification Bell drawer & card tokens (light + dark).
+ * Scoped to .admin-bell-panel (portaled onto document.body) and
+ * .admin-bell-trigger so Customer Portal glass bell stays 100% untouched. */
+
+.admin-bell-trigger {
+  color: var(--text-secondary, #475569);
+  border-radius: 10px;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.admin-bell-trigger:hover {
+  background-color: var(--surface-hover, #edf5fb);
+  color: var(--waves-navy, #1b2c5b);
+}
+
+html.admin-app[data-admin-theme="dark"] .admin-bell-trigger {
+  color: #cbd5e1;
+}
+
+html.admin-app[data-admin-theme="dark"] .admin-bell-trigger:hover {
+  background-color: rgba(148, 163, 184, 0.14);
+  color: #f8fafc;
+}
+
+.admin-bell-panel {
+  --bell-bg: #ffffff;
+  --bell-page: #f3f7fa;
+  --bell-surface-soft: #eef4f9;
+  --bell-unread-bg: #eef7fe;
+  --bell-border: #d7e4ef;
+  --bell-border-strong: #bfd2e2;
+  --bell-text: #1b2c5b;
+  --bell-body: #334155;
+  --bell-muted: #64748b;
+  --bell-accent: #065a8c;
+  --bell-accent-hover: #054973;
+  --bell-accent-soft: #e3f5fd;
+  --bell-danger: #b91c1c;
+  --bell-danger-bg: rgba(185, 28, 28, 0.1);
+  --bell-shadow: -4px 0 24px rgba(27, 44, 91, 0.14);
+
+  position: fixed;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bell-bg);
+  color: var(--bell-text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
+  --bell-bg: #161b22;
+  --bell-page: #10141a;
+  --bell-surface-soft: #1f2631;
+  --bell-unread-bg: rgba(56, 189, 248, 0.11);
+  --bell-border: #2a3340;
+  --bell-border-strong: #3b4759;
+  --bell-text: #f1f5f9;
+  --bell-body: #cbd5e1;
+  --bell-muted: #94a3b8;
+  --bell-accent: #38bdf8;
+  --bell-accent-hover: #0284c7;
+  --bell-accent-soft: rgba(56, 189, 248, 0.16);
+  --bell-danger: #f87171;
+  --bell-danger-bg: rgba(248, 113, 113, 0.16);
+  --bell-shadow: -6px 0 28px rgba(0, 0, 0, 0.55);
+}
+
+.admin-bell-panel--desktop {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  max-width: 420px;
+  border-left: 1px solid var(--bell-border);
+  box-shadow: var(--bell-shadow);
+}
+
+.admin-bell-panel--mobile {
+  top: calc(52px + env(safe-area-inset-top, 0px));
+  left: 0;
+  right: 0;
+  bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+}
+
+.admin-bell-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--bell-border);
+  background: var(--bell-bg);
+  flex-shrink: 0;
+}
+
+.admin-bell-panel--desktop .admin-bell-header {
+  padding-top: calc(14px + env(safe-area-inset-top, 0px));
+  padding-right: calc(16px + env(safe-area-inset-right, 0px));
+}
+
+.admin-bell-panel--desktop .admin-bell-scroll {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.admin-bell-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--bell-text);
+}
+
+.admin-bell-panel--mobile .admin-bell-title {
+  font-size: 20px;
+}
+
+.admin-bell-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.admin-bell-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--bell-muted);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.admin-bell-close:hover {
+  background: var(--bell-surface-soft);
+  color: var(--bell-text);
+}
+
+.admin-bell-scroll {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  background: var(--bell-page);
+}
+
+.admin-bell-status {
+  padding: 10px 16px;
+  font-size: 14px;
+  color: var(--bell-text);
+  background: var(--bell-accent-soft);
+  border-bottom: 1px solid var(--bell-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.admin-bell-push-strip {
+  padding: 14px 16px;
+  background: var(--bell-surface-soft);
+  border-bottom: 1px solid var(--bell-border);
+  display: grid;
+  gap: 8px;
+}
+
+.admin-bell-push-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--bell-text);
+}
+
+.admin-bell-push-body {
+  font-size: 14px;
+  color: var(--bell-body);
+}
+
+.admin-bell-group-band {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--bell-text);
+  background: var(--bell-surface-soft);
+  border-bottom: 1px solid var(--bell-border);
+}
+
+.admin-bell-list {
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.admin-bell-card {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--bell-border);
+  background: var(--bell-bg);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.admin-bell-card--unread {
+  background: var(--bell-unread-bg);
+  border-color: var(--bell-border-strong);
+}
+
+.admin-bell-card--clickable {
+  cursor: pointer;
+}
+
+.admin-bell-card--clickable:hover {
+  border-color: var(--bell-accent);
+}
+
+.admin-bell-icon-box {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--bell-surface-soft);
+  color: var(--bell-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.admin-bell-card--unread .admin-bell-icon-box {
+  background: var(--bell-accent-soft);
+}
+
+.admin-bell-card-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.admin-bell-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.admin-bell-card-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--bell-text);
+  line-height: 1.32;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.admin-bell-card--unread .admin-bell-card-title {
+  font-weight: 700;
+}
+
+.admin-bell-unread-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--bell-accent);
+  flex-shrink: 0;
+}
+
+.admin-bell-chip {
+  font-size: 14px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  color: var(--bell-text);
+  background: var(--bell-surface-soft);
+}
+
+.admin-bell-chip--broken {
+  color: var(--bell-danger);
+  background: var(--bell-danger-bg);
+}
+
+.admin-bell-chip--needs {
+  color: var(--bell-accent);
+  background: var(--bell-accent-soft);
+}
+
+.admin-bell-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 3px;
+  font-size: 14px;
+  color: var(--bell-muted);
+}
+
+.admin-bell-source {
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--bell-text);
+  line-height: 1.4;
+}
+
+.admin-bell-body {
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--bell-body);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.admin-bell-customer {
+  margin-top: 4px;
+  font-size: 14px;
+  color: var(--bell-muted);
+}
+
+.admin-bell-customer a {
+  color: var(--bell-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.admin-bell-customer a:hover {
+  text-decoration: underline;
+}
+
+.admin-bell-full-detail {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bell-surface-soft);
+  border: 1px solid var(--bell-border);
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--bell-text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Unified Waves Admin button grammar */
+.admin-bell-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.admin-bell-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.admin-bell-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.admin-bell-panel--mobile .admin-bell-btn {
+  padding: 0 12px;
+}
+
+.admin-bell-btn--ghost {
+  background: transparent;
+  color: var(--bell-muted);
+  border: 1px solid transparent;
+  padding-inline: 10px;
+}
+
+.admin-bell-btn--ghost:hover:not(:disabled) {
+  background: var(--bell-surface-soft);
+  color: var(--bell-text);
+}
+
+.admin-bell-btn--primary,
+.admin-bell-btn--secondary,
+.admin-bell-btn--close {
+  background: var(--waves-gold);
+  color: var(--waves-gold-ink);
+  border: 1px solid var(--waves-gold-border);
+}
+
+.admin-bell-btn:is(.admin-bell-btn--primary, .admin-bell-btn--secondary, .admin-bell-btn--close):hover:not(:disabled) {
+  background: var(--waves-gold-hover);
+  color: var(--waves-gold-ink);
+}
+
+.admin-bell-btn--close {
+  margin-left: auto;
+}
+
+.admin-bell-btn--more {
+  background: transparent;
+  color: var(--bell-muted);
+  border: 1px solid transparent;
+  padding-inline: 10px;
+}
+
+.admin-bell-btn--more:hover:not(:disabled),
+.admin-bell-btn--more[aria-expanded="true"] {
+  background: var(--bell-surface-soft);
+  color: var(--bell-text);
+}
+
+.admin-bell-btn--link {
+  background: transparent;
+  color: var(--bell-accent);
+  border: 1px solid transparent;
+  padding-inline: 10px;
+}
+
+.admin-bell-btn--link:hover:not(:disabled) {
+  background: var(--bell-accent-soft);
+}
+
+.admin-bell-confirm-prompt {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--bell-text);
+  line-height: 1.4;
+}
+
+.admin-bell-error {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--bell-danger);
+  line-height: 1.4;
+}
+
+.admin-bell-more-panel {
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--bell-surface-soft);
+  border: 1px solid var(--bell-border);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.admin-bell-more-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.admin-bell-panel--mobile :is(.admin-bell-actions, .admin-bell-more-actions) {
+  flex-wrap: nowrap;
+  align-items: stretch;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.admin-bell-panel--mobile :is(.admin-bell-actions, .admin-bell-more-actions) > .admin-bell-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  padding: 8px 12px;
+}
+
+.admin-bell-panel--mobile :is(.admin-bell-actions, .admin-bell-more-actions):has(> :nth-child(3)) > .admin-bell-btn {
+  flex: 1 0 auto;
+  max-width: 85%;
+}
+
+.admin-bell-panel--mobile :is(.admin-bell-scroll, .admin-bell-push-strip, .admin-bell-footer-block, .admin-bell-done-row, .admin-bell-empty) > .admin-bell-btn {
+  width: 100%;
+}
+
+.admin-bell-panel--mobile .admin-bell-scroll {
+  padding-bottom: 84px;
+  scroll-padding-bottom: 84px;
+}
+
+.admin-bell-claude-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.admin-bell-claude-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bell-text);
+}
+
+.admin-bell-claude-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--bell-border-strong);
+  background: var(--bell-bg);
+  color: var(--bell-text);
+  font-size: 16px;
+  line-height: 1.4;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.admin-bell-claude-hint {
+  font-size: 14px;
+  color: var(--bell-muted);
+  line-height: 1.4;
+}
+
+.admin-bell-voicemail {
+  margin-top: 8px;
+}
+
+.admin-bell-empty {
+  padding: 48px 20px;
+  text-align: center;
+  color: var(--bell-muted);
+  font-size: 14px;
+}
+
+.admin-bell-footer-block {
+  padding: 8px 16px;
+  text-align: center;
+}
+
+.admin-bell-done-list {
+  margin-top: 8px;
+  text-align: left;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.admin-bell-done-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--bell-border);
+  background: var(--bell-bg);
+}
+
+.admin-bell-panel--mobile .admin-bell-done-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.admin-bell-panel--mobile .admin-bell-done-title {
+  white-space: normal;
+}
+
+.admin-bell-done-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bell-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-bell-done-sub {
+  font-size: 14px;
+  color: var(--bell-muted);
+}
+
+.admin-bell-settings-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 12px;
+  color: var(--bell-accent);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 10px;
+}
+
+.admin-bell-settings-link:hover {
+  background: var(--bell-accent-soft);
+}

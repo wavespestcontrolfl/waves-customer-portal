@@ -49,7 +49,6 @@ beforeEach(async () => {
   localStorage.setItem('waves_admin_token', 'test-token');
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
   window.history.replaceState({}, '', '/?completionImprovements=1');
-  vi.stubGlobal('alert', vi.fn());
   delayPlan = false;
   mixAmount = 15;
   planResolvers = [];
@@ -280,7 +279,7 @@ it.each([
   mount();
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
   fireEvent.click(await screen.findByRole('button', { name: /complete & send recap/i }));
-  expect(alert).toHaveBeenCalledWith(expect.stringContaining(message));
+  expect(screen.getByRole('dialog', { name: 'Confirmation' }).textContent).toContain(message);
   expect(submit).not.toHaveBeenCalled();
 });
 
@@ -298,7 +297,7 @@ it('does not count retired lawn actions that the submitted report removes', asyn
   fireEvent.click(await screen.findByRole('button', { name: /complete & send recap/i }));
 
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
-  expect(alert.mock.calls.flat().join(' ')).not.toContain('Shorten these before submitting');
+  expect(screen.queryByText(/Shorten these before submitting/)).toBeNull();
   expect(submit.mock.calls[0][1]).toMatchObject({
     protocolActionsCompleted: [], technicianNotes: activeMarker,
   });
@@ -320,7 +319,7 @@ it('does not validate a long retired specialty marker that is excluded from the 
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
 
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
-  expect(alert.mock.calls.flat().join(' ')).not.toContain('Shorten these before submitting');
+  expect(screen.queryByText(/Shorten these before submitting/)).toBeNull();
   expect(submit.mock.calls[0][1]).toMatchObject({
     protocolActionsCompleted: [], technicianNotes: '',
   });
@@ -432,7 +431,8 @@ it.each([false, true])('requires visit facts beyond a typed treatment target: co
   fireEvent.change((await screen.findAllByPlaceholderText('Synthetic target'))[0], { target: { value: 'Ants' } });
   const generate = () => screen.getAllByRole('button', { name: /generate ai/i });
   fireEvent.click(generate()[0]);
-  expect(alert).toHaveBeenCalledOnce();
+  expect(screen.getAllByRole('dialog', { name: 'Confirmation' })).toHaveLength(1);
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'OK' })); });
   expect(fetch.mock.calls.some(([url]) => url.includes('generate-report'))).toBe(false);
   fireEvent.change(screen.getAllByPlaceholderText('Synthetic work')[0], { target: { value: 'Inspected the kitchen.' } });
   fireEvent.click(generate()[0]);
@@ -576,7 +576,7 @@ it('prunes an out-of-line tip restored after the current lawn library has loaded
     selectedTipIds: ['moisture_ac_drip', 'lawn_water_morning'], areasServiced: ['Front yard'],
   }));
   mount();
-  await screen.findByPlaceholderText('Search tips…');
+  await waitFor(() => { const box = screen.getByLabelText('Search tips'); if (box.placeholder) throw new Error('tips still loading'); return box; });
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
   await screen.findByText('Assessment confirmed');
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
@@ -882,7 +882,7 @@ it.each(['calculated', 'manual-amount', 'manual-unit', 'spoons', 'partial-zones'
   const added = { id: 'manual-product', name: 'Fixture optional product', category: 'adjuvant', rate_unit: 'fl_oz' };
   render(<CompletionPanel service={service} products={[...catalog, added]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2));
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: added.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: added.name } });
   fireEvent.click(screen.getByText(added.name));
   await waitFor(() => expect(totals()).toHaveLength(3));
   fireEvent.change(screen.getAllByPlaceholderText('Rate')[2], { target: { value: '1' } });
@@ -926,7 +926,7 @@ it('a hand-added row read in tsp follows a visit-area change in tsp', async () =
   const panel = () => <CompletionPanel service={service} products={[...catalog, added]} onClose={() => {}} onSubmit={submit} />;
   const view = render(panel());
   await waitFor(() => expect(totals()).toHaveLength(2));
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: added.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: added.name } });
   fireEvent.click(screen.getByText(added.name));
   await waitFor(() => expect(totals()).toHaveLength(3));
   fireEvent.change(screen.getAllByPlaceholderText('Rate')[2], { target: { value: '1' } });
@@ -957,7 +957,7 @@ it('a manually added product with a catalog per-1k rate prefills its rate and de
   const added = { id: 'manual-talak', name: 'Fixture bifenthrin', category: 'insecticide', rate_unit: 'fl_oz', default_rate_per_1000: '0.5000', min_label_rate_per_1000: 0.25, max_label_rate_per_1000: 1 };
   render(<CompletionPanel service={service} products={[...catalog, added]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2));
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: added.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: added.name } });
   fireEvent.click(screen.getByText(added.name));
   await waitFor(() => expect(totals()).toHaveLength(3));
   expect(screen.getAllByPlaceholderText('Rate')[2].value).toBe('0.5');
@@ -983,7 +983,7 @@ it('a per-gallon product derives its total from gallons mixed, and shares them a
   await waitFor(() => expect(totals()).toHaveLength(2));
   let count = 2;
   for (const product of [taurus, surfactant]) {
-    fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: product.name } });
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: product.name } });
     fireEvent.click(screen.getByText(product.name));
     count += 1;
     await waitFor(() => expect(totals()).toHaveLength(count));
@@ -1016,12 +1016,12 @@ it('a per-gallon product added after the gallons were typed joins the same tank'
   const surfactant = { id: 'manual-surf', name: 'Fixture surfactant', category: 'adjuvant', default_unit: 'fl_oz/gal', default_rate: '0.5' };
   render(<CompletionPanel service={service} products={[...catalog, taurus, surfactant]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: taurus.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: taurus.name } });
   fireEvent.click(screen.getByText(taurus.name));
   await waitFor(() => expect(totals()).toHaveLength(3));
   fireEvent.change(screen.getAllByPlaceholderText('Gal')[0], { target: { value: '25' } });
   await waitFor(() => expect(totals()[2].value).toBe('20'));
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: surfactant.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: surfactant.name } });
   fireEvent.click(screen.getByText(surfactant.name));
   await waitFor(() => expect(totals()).toHaveLength(4));
   expect(screen.getAllByPlaceholderText('Gal')[1].value).toBe('25');
@@ -1038,7 +1038,7 @@ it('a corrected tank volume cascades to followers and spares a row with its own 
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
   let count = 2;
   for (const product of [taurus, surfactant]) {
-    fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: product.name } });
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: product.name } });
     fireEvent.click(screen.getByText(product.name));
     count += 1;
     await waitFor(() => expect(totals()).toHaveLength(count));
@@ -1070,7 +1070,7 @@ it('a follower given its own gallons does not drag the tank\'s other followers',
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
   let count = 2;
   for (const product of [a, b, c]) {
-    fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: product.name } });
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: product.name } });
     fireEvent.click(screen.getByText(product.name));
     count += 1;
     await waitFor(() => expect(totals()).toHaveLength(count));
@@ -1118,7 +1118,7 @@ it('leaving per-gallon clears the tank on a non-lawn row too', async () => {
   const shrubs = { ...service, serviceType: 'Tree & Shrub Care', completionProfile: { serviceKey: 'tree_shrub', requiresProducts: true }, waveguardTier: null };
   const added = { id: 'manual-demand', name: 'Fixture foliar product', category: 'insecticide', default_unit: 'fl_oz/gal', default_rate: '0.8' };
   render(<CompletionPanel service={shrubs} products={[added]} onClose={() => {}} onSubmit={submit} />);
-  fireEvent.change(await screen.findByPlaceholderText('Search products...'), { target: { value: added.name } });
+  fireEvent.change(await screen.findByLabelText('Search products'), { target: { value: added.name } });
   fireEvent.click(screen.getByText(added.name));
   await waitFor(() => expect(totals()).toHaveLength(1));
   fireEvent.change(screen.getAllByPlaceholderText('Gal')[0], { target: { value: '25' } });
@@ -1140,7 +1140,7 @@ it('changing the amount unit withdraws a derived tank total', async () => {
   const added = { id: 'manual-taurus', name: 'Fixture termiticide', category: 'insecticide', default_unit: 'fl_oz/gal', default_rate: '0.8' };
   render(<CompletionPanel service={service} products={[...catalog, added]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: added.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: added.name } });
   fireEvent.click(screen.getByText(added.name));
   await waitFor(() => expect(totals()).toHaveLength(3));
   fireEvent.change(screen.getAllByPlaceholderText('Gal')[0], { target: { value: '25' } });
@@ -1168,7 +1168,7 @@ it('a tank dose survives an application-area and a method change', async () => {
   const added = { id: 'manual-taurus', name: 'Fixture termiticide', category: 'insecticide', default_unit: 'fl_oz/gal', default_rate: '0.8' };
   render(<CompletionPanel service={service} products={[...catalog, added]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: added.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: added.name } });
   fireEvent.click(screen.getByText(added.name));
   await waitFor(() => expect(totals()).toHaveLength(3));
   fireEvent.change(screen.getAllByPlaceholderText('Gal')[0], { target: { value: '25' } });
@@ -1186,7 +1186,7 @@ it('a fractional tank dose keeps its precision', async () => {
   const added = { id: 'manual-micro', name: 'Fixture micro dose', category: 'insecticide', default_unit: 'fl_oz/gal', default_rate: '0.03' };
   render(<CompletionPanel service={service} products={[...catalog, added]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: added.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: added.name } });
   fireEvent.click(screen.getByText(added.name));
   await waitFor(() => expect(totals()).toHaveLength(3));
   fireEvent.change(screen.getAllByPlaceholderText('Gal')[0], { target: { value: '0.5' } });
@@ -1202,7 +1202,7 @@ it('a new product seeds from the tank owner, not a detached row', async () => {
   render(<CompletionPanel service={service} products={[...catalog, a, b, c]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
   const add = async (product, expected) => {
-    fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: product.name } });
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: product.name } });
     fireEvent.click(screen.getByText(product.name));
     await waitFor(() => expect(totals()).toHaveLength(expected));
   };
@@ -1226,7 +1226,7 @@ it('a tank total survives product-area and visit-area changes', async () => {
   const added = { id: 'manual-taurus', name: 'Fixture termiticide', category: 'insecticide', default_unit: 'fl_oz/gal', default_rate: '0.8' };
   render(<CompletionPanel service={service} products={[...catalog, added]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: added.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: added.name } });
   fireEvent.click(screen.getByText(added.name));
   await waitFor(() => expect(totals()).toHaveLength(3));
   fireEvent.change(screen.getAllByPlaceholderText('Gal')[0], { target: { value: '25' } });
@@ -1271,7 +1271,7 @@ it('the shared tank survives removing the row that owned it', async () => {
   render(<CompletionPanel service={service} products={[...catalog, a, b, c]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
   const add = async (product, expected) => {
-    fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: product.name } });
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: product.name } });
     fireEvent.click(screen.getByText(product.name));
     await waitFor(() => expect(totals()).toHaveLength(expected));
   };
@@ -1299,7 +1299,7 @@ it('the tank survives its owner changing rate unit, and a detached row still can
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
   let count = 2;
   for (const product of [a, b, c]) {
-    fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: product.name } });
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: product.name } });
     fireEvent.click(screen.getByText(product.name));
     count += 1;
     await waitFor(() => expect(totals()).toHaveLength(count));
@@ -1328,7 +1328,7 @@ it('a row converted to per-gallon joins the tank, and clearing the tank frees it
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
   let count = 2;
   for (const product of [a, b]) {
-    fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: product.name } });
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: product.name } });
     fireEvent.click(screen.getByText(product.name));
     count += 1;
     await waitFor(() => expect(totals()).toHaveLength(count));
@@ -1375,7 +1375,7 @@ it('a rate unit moving off per-gallon does not strand the tank total', async () 
   const added = { id: 'manual-taurus', name: 'Fixture termiticide', category: 'insecticide', default_unit: 'fl_oz/gal', default_rate: '0.8' };
   render(<CompletionPanel service={service} products={[...catalog, added]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2), { timeout: 5000 });
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: added.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: added.name } });
   fireEvent.click(screen.getByText(added.name));
   await waitFor(() => expect(totals()).toHaveLength(3));
   fireEvent.change(screen.getAllByPlaceholderText('Gal')[0], { target: { value: '25' } });
@@ -1623,7 +1623,7 @@ it.each([[false], [true]])('a group member added by hand BEFORE the group is app
   render(<CompletionPanel service={service} products={[...catalog, ...mix.map(({ applicationMethod, applicationMode, prefillAmount, group, ...row }) => row)]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2));
   // Recognition first, by the product search: a broadcast-style row with the catalog rate and a derived total.
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: 'Mix rec' } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Mix rec' } });
   fireEvent.click(screen.getByText('Mix rec', { selector: 'button, div, span, li' }));
   await waitFor(() => expect(totals()).toHaveLength(3));
   expect(totals()[2].value).not.toBe('');
@@ -1923,7 +1923,7 @@ it('a removed default re-added under a plan outage is applied, not skipped (pre-
   await screen.findByText('Lawn plan unavailable.');
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
   await waitFor(() => expect(totals()).toHaveLength(1));
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: products[0].name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: products[0].name } });
   fireEvent.click(screen.getByText(products[0].name));
   await waitFor(() => expect(totals()).toHaveLength(2));
   totals().forEach((input) => {
@@ -2231,7 +2231,7 @@ it('a palm feed added by hand never takes or follows the shared lawn area under 
   const palm = { id: 'palm-feed', name: 'Fixture 8-0-12 Palm', category: 'fertilizer', application_method: 'granular_broadcast', rate_unit: 'lb', default_rate_per_1000: 1.3 };
   render(<CompletionPanel service={service} products={[...catalog, palm]} onClose={() => {}} onSubmit={submit} />);
   await waitFor(() => expect(totals()).toHaveLength(2));
-  fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: palm.name } });
+  fireEvent.change(screen.getByLabelText('Search products'), { target: { value: palm.name } });
   fireEvent.click(screen.getByText(palm.name));
   await waitFor(() => expect(totals()).toHaveLength(3));
   expect(screen.getAllByPlaceholderText('Sq ft')[2].value).toBe('');

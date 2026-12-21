@@ -1,0 +1,112 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import TimeTrackingPage from "./TimeTrackingPage";
+import NewsletterPage from "./NewsletterPage";
+import AccountingPage from "./AccountingPage";
+
+vi.mock("../../components/staffDocuments/Library", () => ({ default: () => null }));
+vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
+
+beforeEach(() => {
+  vi.stubGlobal("innerWidth", 390);
+  localStorage.setItem("waves_admin_token", "synthetic-token");
+  localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture", role: "admin" }));
+  vi.stubGlobal("fetch", vi.fn(async (url) => Response.json({
+    available: String(url).endsWith("/staff-documents/availability"),
+    documents: [], technicians: [], entries: [], allTechs: [], subscribers: [], sends: [], counts: {},
+  })));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  window.history.replaceState({}, "", "/");
+});
+
+it.each([
+  ["team", /Add Technician/],
+  ["entries", /Add missed shift/i],
+  ["documents", /Upload Document/],
+  ["subscribers", /Add Subscriber/],
+])("places one mobile action before the %s navigation", async (tab, name) => {
+  const newsletter = tab === "subscribers";
+  render(<MemoryRouter initialEntries={["/?tab=" + tab]}>
+    {newsletter ? <NewsletterPage /> : <TimeTrackingPage />}
+  </MemoryRouter>);
+  const nav = screen.getByRole("navigation", { name: newsletter ? "Newsletter section" : "Staff section" });
+  const button = await screen.findByRole("button", { name });
+  expect(button.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  if (tab === "documents") {
+    fireEvent.click(button);
+    expect(await screen.findByPlaceholderText("Document title")).toBeVisible();
+    expect(screen.getAllByRole("button", { name })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show archived" }));
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  }
+});
+
+it("keeps the roster creation action hidden for technicians", async () => {
+  localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture", role: "technician" }));
+  render(<MemoryRouter initialEntries={["/?tab=team"]}><TimeTrackingPage /></MemoryRouter>);
+  expect(await screen.findByText("Technicians")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Add Technician/ })).toBeNull();
+});
+
+it("hides the duplicate empty document action only on phones", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ available: false, documents: [], technicians: [] })));
+  render(<MemoryRouter initialEntries={["/?tab=documents"]}><TimeTrackingPage /></MemoryRouter>);
+  expect(await screen.findByText("No documents yet")).toBeVisible();
+  expect(screen.getByRole("button", { name: /Upload Document/ })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Upload First Document/ })).toBeNull();
+  vi.stubGlobal("innerWidth", 1280);
+  fireEvent(window, new Event("resize"));
+  expect(await screen.findByRole("button", { name: /Upload First Document/ })).toBeVisible();
+});
+
+it("moves only the active ledger action above the tabs on phones", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    enabled: true, accounts: [], entries: [], vendors: [], periods: [],
+  })));
+  window.history.replaceState({}, "", "/admin/accounting?tab=coa");
+  render(<AccountingPage />);
+  const nav = await screen.findByRole("tablist");
+  for (const [tab, name] of [
+    ["Chart of Accounts", /New Account/],
+    ["Journal Entries", /New Journal Entry/],
+    ["Vendors & Close Books", /Add Vendor/],
+  ]) {
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
+    const button = await screen.findByRole("button", { name });
+    expect(button.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /New Account|New Journal Entry|Add Vendor/ })).toHaveLength(1);
+  }
+  vi.stubGlobal("innerWidth", 1280);
+  fireEvent(window, new Event("resize"));
+  const inline = await screen.findByRole("button", { name: /Add Vendor/ });
+  expect(nav.compareDocumentPosition(inline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("clears both journal dates without clearing the mobile search", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ enabled: true, accounts: [], entries: [] })));
+  window.history.replaceState({}, "", "/admin/accounting?tab=journal");
+  render(<AccountingPage />);
+  const search = await screen.findByRole("searchbox", { name: "Search journal entries" });
+  expect(search).not.toHaveAttribute("placeholder");
+  fireEvent.change(search, { target: { value: "fixture" } });
+  const toggle = screen.getByRole("button", { name: /^Filters/ });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(toggle);
+  fireEvent.change(screen.getByLabelText("Journal from date"), { target: { value: "2026-01-01" } });
+  fireEvent.change(screen.getByLabelText("Journal to date"), { target: { value: "2026-01-31" } });
+  expect(toggle).toHaveTextContent("2");
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(search).toHaveValue("fixture");
+  const url = fetch.mock.calls.map(([path]) => path).filter(path => path.includes("journal-entries")).at(-1);
+  const params = new URL(url, window.location.origin).searchParams;
+  expect(params.get("search")).toBe("fixture");
+  expect(params.has("from") || params.has("to")).toBe(false);
+});

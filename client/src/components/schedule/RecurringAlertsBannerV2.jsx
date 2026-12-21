@@ -1,3 +1,5 @@
+import { showScheduleSaveNotice } from './ScheduleSaveNotice';
+// admin-ui-standard: v1
 // client/src/components/schedule/RecurringAlertsBannerV2.jsx
 // Monochrome V2 of RecurringAlertsBanner. Strict 1:1 on data and behavior:
 //   - GET  /admin/schedule/recurring-alerts  (fetch list)
@@ -6,7 +8,7 @@
 // Visual changes: banner uses alert-bg/alert-fg (these ARE alerts requiring
 // action); warning emoji dropped; action buttons flatten to zinc+alert pattern.
 import { useState, useEffect, useCallback } from 'react';
-import { Button, cn } from '../ui';
+import { Button, cn, useConfirmDialog } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -28,9 +30,9 @@ function adminFetch(path, options = {}) {
   });
 }
 
-export default function RecurringAlertsBannerV2() {
+function useRecurringAlerts() {
   const [alerts, setAlerts] = useState([]);
-  const [expanded, setExpanded] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [busyId, setBusyId] = useState(null);
 
   const load = useCallback(async () => {
@@ -43,6 +45,11 @@ export default function RecurringAlertsBannerV2() {
   useEffect(() => { load(); }, [load]);
 
   const act = async (row, action) => {
+    if (action === 'cancel' || action === 'let_lapse') {
+      const label = action === 'cancel' ? 'Record cancellation' : 'Let lapse';
+      const subject = [row.customerName, row.serviceType].filter(Boolean).join(' · ') || 'this plan';
+      if (!(await confirm(`${label} for ${subject}?`, { confirmLabel: label }))) return;
+    }
     setBusyId(row.id);
     try {
       await adminFetch(`/admin/schedule/recurring-alerts/${row.id}/action`, {
@@ -51,29 +58,36 @@ export default function RecurringAlertsBannerV2() {
       });
       await load();
     } catch (e) {
-      window.alert('Failed: ' + e.message);
+      showScheduleSaveNotice('Failed: ' + e.message);
     }
     setBusyId(null);
   };
 
+  return { alerts, act, busyId, confirmDialog };
+}
+
+export default function RecurringAlertsBannerV2() {
+  const [expanded, setExpanded] = useState(false);
+  const { alerts, act, busyId, confirmDialog } = useRecurringAlerts();
   if (!alerts.length) return null;
   const annualCount = alerts.filter((a) => a.source === 'annual_prepay').length;
   const recurringCount = alerts.length - annualCount;
 
   return (
     <div className="bg-alert-bg border-hairline border-alert-fg/30 rounded-sm p-3 mb-3">
+      {confirmDialog}
       <button
         type="button"
         onClick={() => setExpanded((e) => !e)}
-        className="w-full flex items-center justify-between u-focus-ring"
+        className="w-full min-h-11 flex items-center justify-between u-focus-ring"
       >
-        <span className="text-13 font-medium text-alert-fg">
+        <span className="text-14 font-medium text-alert-fg">
           {alerts.length} {annualCount === 0 ? 'recurring ' : ''}plan{alerts.length === 1 ? '' : 's'} {alerts.length === 1 ? 'needs' : 'need'} review
         </span>
         <span className="u-label text-alert-fg">{expanded ? 'Hide' : 'Review'}</span>
       </button>
       {(annualCount > 0 || recurringCount > 0) && (
-        <div className="mt-1 text-11 text-alert-fg/80">
+        <div className="mt-1 text-14 text-alert-fg/80">
           {recurringCount > 0 ? `${recurringCount} recurring plan${recurringCount === 1 ? '' : 's'}` : ''}
           {recurringCount > 0 && annualCount > 0 ? ' · ' : ''}
           {annualCount > 0 ? `${annualCount} annual prepay` : ''}
@@ -88,41 +102,41 @@ export default function RecurringAlertsBannerV2() {
               className="bg-white border-hairline border-zinc-200 rounded-sm p-3 flex flex-wrap items-center gap-3"
             >
               <div className="flex-1 min-w-[200px]">
-                <div className="text-13 font-medium text-ink-primary">{a.customerName || 'Customer'}</div>
-                <div className="text-11 text-ink-secondary mt-0.5">
+                <div className="text-14 font-medium text-ink-primary">{a.customerName || 'Customer'}</div>
+                <div className="text-14 text-ink-secondary mt-0.5">
                   {a.source === 'annual_prepay'
                     ? `${a.serviceType} · term ends ${a.termEnd || '—'} · last scheduled ${a.lastVisitDate || '—'}`
                     : `${a.serviceType} · ${a.pattern} · last visit ${a.lastVisitDate || '—'} · ${a.remainingVisits ?? 0} pending`}
                 </div>
               </div>
-              <div className="flex flex-wrap justify-end gap-2">
+              <div className="u-mobile-slider flex min-w-0 gap-2 [&>button]:shrink-0 [&>button]:min-h-11">
                 {a.source === 'annual_prepay' ? (
                   <>
-                    <Button size="sm" variant="secondary" disabled={busyId === a.id} onClick={() => act(a, 'contacted')}>
+                    <Button density="comfortable" variant="primary" disabled={busyId === a.id} onClick={() => act(a, 'contacted')}>
                       Contacted
                     </Button>
-                    <Button size="sm" variant="primary" disabled={busyId === a.id} onClick={() => act(a, 'renew')}>
+                    <Button density="comfortable" variant="primary" disabled={busyId === a.id} onClick={() => act(a, 'renew')}>
                       Renew
                     </Button>
-                    <Button size="sm" variant="secondary" disabled={busyId === a.id} onClick={() => act(a, 'switch_plan')}>
+                    <Button density="comfortable" variant="primary" disabled={busyId === a.id} onClick={() => act(a, 'switch_plan')}>
                       Switch
                     </Button>
-                    <Button size="sm" variant="ghost" disabled={busyId === a.id} onClick={() => act(a, 'cancel')}>
+                    <Button density="comfortable" variant="ghost" disabled={busyId === a.id} onClick={() => act(a, 'cancel')}>
                       Cancel
                     </Button>
                   </>
                 ) : (
                   <>
                     <Button
-                      size="sm"
-                      variant="secondary"
+                      density="comfortable"
+                      variant="primary"
                       disabled={busyId === a.id}
                       onClick={() => act(a, 'extend')}
                     >
                       +4 visits
                     </Button>
                     <Button
-                      size="sm"
+                      density="comfortable"
                       variant="primary"
                       disabled={busyId === a.id}
                       onClick={() => act(a, 'convert_ongoing')}
@@ -130,7 +144,7 @@ export default function RecurringAlertsBannerV2() {
                       Convert to ongoing
                     </Button>
                     <Button
-                      size="sm"
+                      density="comfortable"
                       variant="ghost"
                       disabled={busyId === a.id}
                       onClick={() => act(a, 'let_lapse')}
