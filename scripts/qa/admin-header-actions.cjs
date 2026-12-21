@@ -78,14 +78,55 @@ async function checkWaves(page, width, report) {
       assert.ok(main.start <= 2 && main.end <= 2, JSON.stringify(main));
       await checkPhoneRows(page);
     }
+    await checkActionRows(page, width);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     await page.screenshot({ path: path.join(output, `waves-${width}-${theme}.png`), fullPage: true });
     report.scenarios.push({ width, theme, main, sub });
   }
 }
 
+async function checkActionRows(page, width) {
+  for (const title of ['Payers', 'Long workspace heading for mobile']) {
+    const visible = await page.locator(`[data-case="${title}"] .ui-command-actions`).evaluate(row => {
+      const [a, b] = [...row.children].map(button => button.getBoundingClientRect());
+      return Math.abs(a.top - b.top) < 2 && (a.right <= b.left || b.right <= a.left)
+        && row.scrollWidth <= row.clientWidth + 1;
+    });
+    assert.ok(visible, `${width}: ${title} actions must fit side by side`);
+  }
+  const host = page.locator('[data-slider="long"]');
+  for (const maxWidth of width < 768 ? [''] : ['', '360px']) {
+    await host.evaluate((el, limit) => { el.style.maxWidth = limit; }, maxWidth);
+    const row = host.locator('.ui-command-actions');
+    const metrics = await row.evaluate(el => {
+      const buttons = [...el.children];
+      return {
+        intact: buttons.length === 3 && buttons.every(b => b.offsetHeight >= 44 && b.offsetTop === buttons[0].offsetTop &&
+          getComputedStyle(b).whiteSpace === 'nowrap' && b.scrollWidth <= b.clientWidth + 1),
+        overflow: el.scrollWidth > el.clientWidth + 1,
+        scroll: getComputedStyle(el).overflowX,
+      };
+    });
+    assert.ok(metrics.intact, `${width}: buttons and labels stay on one line`);
+    assert.equal(metrics.overflow, width < 768 || !!maxWidth, `${width}: only tight rows overflow`);
+    if (!metrics.overflow) continue;
+    assert.equal(metrics.scroll, 'auto');
+    const buttons = row.locator('button');
+    await buttons.first().focus();
+    for (const [key, index] of [['Tab', 1], ['Tab', 2], ['Shift+Tab', 1], ['Shift+Tab', 0]]) {
+      await page.keyboard.press(key);
+      assert.ok(await buttons.nth(index).evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const group = el.parentElement.getBoundingClientRect();
+        return document.activeElement === el && box.left >= group.left - 1 && box.right <= group.right + 1;
+      }), `${width}: ${key} reveals action ${index + 1}`);
+    }
+  }
+  await host.evaluate(el => { el.style.maxWidth = ''; });
+}
+
 async function checkPhoneRows(page) {
-  for (const title of ['Contracts', 'Payers']) {
+  for (const title of ['Contracts', 'Payers', 'Long workspace heading for mobile']) {
     const group = page.locator(`[data-case="${title}"] .ui-command-actions`);
     const sizes = await group.evaluate(el => [...el.children].map(button =>
       button.offsetWidth / el.closest('.ui-workspace-command').clientWidth));
@@ -149,16 +190,21 @@ async function main() {
         return { title: el.dataset.case, headingWidth: heading.width, headingHeight: heading.height, headingTop: heading.top, headingBottom: heading.bottom, headingRight: heading.right, groupRight: group.right - parseFloat(groupStyle.paddingRight),
           primaryLeft: primary.left, primaryRight: primary.right, primaryTop: primary.top, primaryBottom: primary.bottom,
           secondaryTop: buttons[1]?.getBoundingClientRect().top,
+          isWorkspacePair: Boolean(el.querySelector('.ui-workspace-command')) && buttons.length === 2,
           styles: buttons.map(button => { const style = getComputedStyle(button); return { height: button.getBoundingClientRect().height, font: style.fontSize, transform: style.textTransform, radius: style.borderRadius }; }) };
       }));
       for (const row of metrics) {
         assert.ok(row.headingWidth > 24 && row.headingHeight > 0, `${width}: ${row.title} title stays visible and is not sized as an icon`);
-        assert.ok(Math.abs(row.groupRight - row.primaryRight) < 2, `${width}: ${row.title} primary must align right`);
         assert.ok(row.styles.every(style => style.height >= 44 && style.font === '14px' && style.transform === 'none' && style.radius === '4px'), JSON.stringify(row));
+        if (row.isWorkspacePair) {
+          assert.ok(Math.abs(row.secondaryTop - row.primaryTop) < 2, `${width}: ${row.title} pair stays side by side`);
+          if (width < 768) continue;
+        }
+        assert.ok(Math.abs(row.groupRight - row.primaryRight) < 2, `${width}: ${row.title} primary must align right`);
         if (width < 1024) {
           assert.ok(Math.abs((row.primaryTop + row.primaryBottom) - (row.headingTop + row.headingBottom)) < 2, `${row.title} primary must align with the title center`);
           assert.ok(row.headingRight <= row.primaryLeft, `${row.title} title stays left`);
-          if (row.secondaryTop) assert.ok(row.secondaryTop >= row.primaryBottom, `${row.title} secondary follows primary`);
+          if (row.secondaryTop && !row.isWorkspacePair) assert.ok(row.secondaryTop >= row.primaryBottom, `${row.title} secondary follows primary`);
         }
       }
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${width}: no page overflow`);
@@ -170,7 +216,7 @@ async function main() {
       await page.screenshot({ path: path.join(output, `headers-${width}.png`), fullPage: true });
       await page.screenshot({ path: path.join(output, `viewport-${width}.png`) });
       report.scenarios.push({ width, headers: metrics.length });
-      if (width === 390 || width === 1440) await checkWaves(page, width, report);
+      if ([390, 768, 820, 1440].includes(width)) await checkWaves(page, width, report);
       await page.close();
     }
     assert.deepEqual(report.errors, []);
@@ -180,6 +226,6 @@ async function main() {
     await browser?.close();
     await server.close();
   }
-  console.log('Headers passed at seven widths. Waves sliders passed in light and dark at 390px and 1440px.');
+  console.log('Headers passed at seven widths. Waves sliders passed in light and dark at 390, 768, 820 and 1440px.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
