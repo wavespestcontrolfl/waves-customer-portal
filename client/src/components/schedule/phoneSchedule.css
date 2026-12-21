@@ -106,7 +106,6 @@
 .rain-cloud__drop:nth-of-type(4) { animation-delay: .4s; }
 .rain-cloud--forecast { animation: rain-cloud-drift 4s ease-in-out infinite; }
 .rain-cloud--forecast .rain-cloud__body { fill: none; stroke: currentColor; stroke-width: 1.8; }
-.phone-day-stop[data-next-visit] .rain-cloud { color: white; }
 @keyframes rain-cloud-drop { 0% { transform: translateY(-3px); opacity: 0; } 40% { opacity: 1; } 100% { transform: translateY(4px); opacity: 0; } }
 @keyframes rain-cloud-drift { 50% { transform: translateX(4px); } }
 @media (prefers-reduced-motion: reduce) { .rain-cloud, .rain-cloud__drop { animation: none; } }

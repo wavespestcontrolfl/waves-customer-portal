@@ -656,12 +656,12 @@ function ServiceListRow({ svc, selected, onSelect }) {
         <div className="flex items-center gap-2 font-medium">
           <span className="truncate">{cleanName(svc)}</span>
           {svc.is_archived && (
-            <Badge className={selected ? "bg-zinc-700 text-white" : undefined}>
+            <Badge className={selected ? "!text-white" : undefined}>
               Archived
             </Badge>
           )}
           {svc.is_waveguard && (
-            <Badge tone={selected ? "neutral" : "strong"}>WG</Badge>
+            <Badge tone="strong" className={selected ? "!text-white" : undefined}>WG</Badge>
           )}
         </div>
         <div

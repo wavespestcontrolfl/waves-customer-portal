@@ -317,12 +317,14 @@ function StopTechButton({ service, technicians, onRefresh, primaryBtnClass, btnS
 
 // Rain at the stop, drawn at the two lines the figure already uses: an outline
 // cloud that drifts from 40% ("in the forecast"), a filled cloud with falling
-// drops from 50% ("coming"). Under 40% the figure stands alone.
+// drops from 50% ("coming"). Under 40% the figure stands alone. It sits inside
+// the figure's own span, so it takes that span's colour and its white chip on
+// the highlighted next visit.
 function RainCloud({ rain }) {
   if (!(rain >= 40)) return null;
   const coming = rain >= 50;
   return (
-    <svg className={`rain-cloud ${coming ? 'rain-cloud--coming text-alert-fg' : 'rain-cloud--forecast'}`} viewBox="0 0 26 22" width="20" height="17"
+    <svg className={`rain-cloud ${coming ? 'rain-cloud--coming' : 'rain-cloud--forecast'}`} viewBox="0 0 26 22" width="20" height="17"
       role="img" aria-label={coming ? 'Rain coming' : 'Rain in the forecast'}>
       <path className="rain-cloud__body" d="M7 12a4 4 0 0 1 1-8 6 6 0 0 1 11 2 3.5 3.5 0 0 1 0 6z" />
       {coming && [9, 13, 17].map((x) => <path key={x} className="rain-cloud__drop" d={`M${x} 15v3`} />)}
@@ -344,9 +346,9 @@ function VisitSummary({ service, compact }) {
             <span className={rain >= 50 ? 'text-alert-fg font-bold' : rain >= 40 ? 'font-bold' : undefined}
               title={`${rain}% chance of rain at this stop`}>
               {`${compact ? '' : ' · '}${rain}% rain`}
+              <RainCloud rain={rain} />
             </span>
           )}
-          <RainCloud rain={rain} />
         </span>
       )}
     </>

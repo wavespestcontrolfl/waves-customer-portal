@@ -520,6 +520,10 @@ describe('MobileDispatchList drive legs', () => {
     // Owner 2026-12-20: a drifting cloud from 40%, a raining cloud from 50%,
     // and no cloud below 40%. The figure itself stays on every stop.
     expect(low.parentElement.querySelector('.rain-cloud')).toBeNull();
+    // Each cloud sits inside its figure, so it shares the figure's colour and
+    // the white chip the highlighted next visit puts behind a red figure.
+    expect(screen.getByText('· 60% rain', { exact: false }).querySelector('.rain-cloud--coming')).not.toBeNull();
+    expect(screen.getByText('· 45% rain', { exact: false }).querySelector('.rain-cloud--forecast')).not.toBeNull();
     const forecast = screen.getByRole('img', { name: 'Rain in the forecast' });
     expect(forecast).toHaveClass('rain-cloud--forecast');
     expect(forecast.querySelectorAll('.rain-cloud__drop')).toHaveLength(0);
