@@ -131,7 +131,7 @@ import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constan
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
-import { callViaBridge } from "../../components/admin/CallBridgeLink";
+import { callViaBridge, useConversationCall } from "../../components/admin/CallBridgeLink";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 
@@ -942,8 +942,7 @@ function ConversationViewV2({
   const hasInbound = Array.isArray(thread.messages) && thread.messages.some((m) => m.direction === "inbound");
   const canMarkSpam = !profileCustomerId && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
   const { spamTagged, canNotSpam } = spamTagState(thread, { canAct: !!contactPhone && typeof onNotSpam === "function" });
-  // Customer likes become badges on our quoted text, and the
-  // customer's newest text gets the like button.
+  const { callViaBridge, callDialog } = useConversationCall(thread, canCall);
   const likeView = useConversationView(messages, compact, highlightMessageId, thread.unread, olderHistory);
   return (
     <div className="flex flex-col h-full">
@@ -1104,6 +1103,7 @@ function ConversationViewV2({
           );
         })}
       </div>{" "}
+      {callDialog}
       {likeView.olderHistory}
     </div>
   );

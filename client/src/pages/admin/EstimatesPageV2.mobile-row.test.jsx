@@ -75,11 +75,13 @@ describe("MobileEstimateRow accessibility", () => {
     expect(screen.getByRole("dialog")).toHaveStyle({ zIndex: "120" });
   });
   it("does not open the stale snapshot when live contact lookup fails", async () => {
-    const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
     fetch.mockRejectedValue(new Error("Contact lookup unavailable"));
     renderRow();
     fireEvent.click(screen.getByRole("button", { name: "SMS" }));
-    await waitFor(() => expect(alert).toHaveBeenCalledWith("Contact lookup unavailable"));
+    const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(dialog).toHaveTextContent("Contact lookup unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
     expect(openMessages).not.toHaveBeenCalled();
   });
 
