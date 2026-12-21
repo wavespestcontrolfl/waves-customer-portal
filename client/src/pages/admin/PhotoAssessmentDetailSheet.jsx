@@ -38,6 +38,7 @@ import {
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { stageOf } from "./PhotoAssessmentsPage";
+import { ReportEdits } from "./PhotoAssessmentReportEdits";
 
 const TYPE_LABELS = { lawn: "Lawn Assessment", pest: "Pest Identification", tree_shrub: "Tree & Shrub Assessment" };
 
@@ -456,17 +457,29 @@ function FunnelTimelineRows({ assessment }) {
   );
 }
 
+// Report tab for a type with a customer report page: the edits staff may
+// make, then the page as the customer gets it.
+function CustomerReport({ type, data, onChanged }) {
+  return (
+    <>
+      <ReportEdits type={type} data={data} onChanged={onChanged} />
+      {/* A save stamps edited_at, so the frame is a new one and loads the page with the saved edits. */}
+      <ReportPreview key={data.edits?.edited_at || "unedited"} type={type} id={data.assessment.id} />
+    </>
+  );
+}
+
 // Report / Tech tab content (and the Details-tab funnel timeline) per
 // assessment type — one lookup instead of a type branch per tab. Unknown
 // types fall back to the lawn panels (the page only ever opens known types).
 const TYPE_PANELS = {
   lawn: {
-    report: (data) => <ReportPreview type="lawn" id={data.assessment.id} />,
+    report: (data, onChanged) => <CustomerReport type="lawn" data={data} onChanged={onChanged} />,
     tech: (data) => <LawnTechView contract={data.tech_view?.contract} />,
     timeline: (assessment) => <FunnelTimelineRows assessment={assessment} />,
   },
   pest: {
-    report: (data) => <ReportPreview type="pest" id={data.assessment.id} />,
+    report: (data, onChanged) => <CustomerReport type="pest" data={data} onChanged={onChanged} />,
     tech: (data) => <PestTechView techView={data.tech_view} />,
     timeline: (assessment) => <FunnelTimelineRows assessment={assessment} />,
   },
@@ -580,7 +593,7 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
               <Tab value="photos">Photos ({data.photos?.length || 0})</Tab>
               <Tab value="details">Details</Tab>
             </TabList>
-            <TabPanel value="report" className="pt-3">{panels.report(data)}</TabPanel>
+            <TabPanel value="report" className="pt-3">{panels.report(data, () => { load(); onChanged(); })}</TabPanel>
             <TabPanel value="tech" className="pt-3">{panels.tech(data)}</TabPanel>
             <TabPanel value="photos" className="pt-3">
               {data.photos?.length ? (

@@ -6337,6 +6337,30 @@
       }
     },
     {
+      "id": "25d8e20a3c0bd0da7fee6a7e",
+      "module": "PhotoAssessmentReportEdits.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/PhotoAssessmentReportEdits.jsx",
+        "line": 19,
+        "handler": "post"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "sAhoQdLDZIvRMR-48SDl1YZAd5CM8VSD-3mLh6oGV7M",
+      "evidence": [
+        "client/src/pages/admin/PhotoAssessmentReportEdits.test.jsx",
+        "server/tests/admin-photo-assessments.test.js"
+      ],
+      "exception": {
+        "review": "Report edit controls, 2026-12-21. Edit report and Update link in the assessment sheet's Report tab: traced from post() to POST /admin/photo-assessments/:type/:id/edits (adminAuthenticate + requireAdmin; refused 409 unless the report is releasable, 400 for an edit outside the owner's list or a summary the customer-copy screen refuses) and the existing POST /admin/photo-assessments/:type/:id/generate-link (same guards).",
+        "reason": "Staff-only edits to the working draft of the customer report, and a refresh of the link already issued. Neither call sends anything to a customer. No assistant tool is added."
+      }
+    },
+    {
       "id": "25e079bcd2aa2107027860af",
       "module": "AdsPage.jsx",
       "ui": {
