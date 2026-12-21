@@ -19,6 +19,7 @@ import {
   SearchInput,
 } from "../../components/ui";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
+import AdminSectionNav from "../../components/admin/AdminSectionNav";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
 const AUDIENCE_PREVIEW_TEMPLATE_KEYS = ["app_intro"];
@@ -276,6 +277,16 @@ function SendHistoryPanel({ messages, loading }) {
     </Card>
   );
 }
+
+// The five views. The row slides on a phone; the shared section row keeps the picked view in sight
+// when a link elsewhere switches it, and when the screen turns or resizes.
+const TEMPLATE_VIEWS = [
+  { key: "templates", label: "Templates" },
+  { key: "history", label: "Send History" },
+  { key: "issues", label: "Issues" },
+  { key: "suppressions", label: "Suppressions" },
+  { key: "deliverability", label: "Deliverability" },
+];
 
 function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
   return (
@@ -1065,7 +1076,7 @@ function BlockEditor({ blocks, onChange, variables }) {
                 <span className="whitespace-nowrap text-14 text-ink-tertiary">Block {index + 1}</span>
               </div>
               <div className="flex gap-1">
-                <Button size="sm" variant="ghost" onClick={() => moveBlock(index, -1)}>
+                <Button size="sm" variant="ghost" className="min-w-11" onClick={() => moveBlock(index, -1)}>
                   Up
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => moveBlock(index, 1)}>
@@ -1795,13 +1806,11 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
     <div className="space-y-4">
       {dialog}
       <div className="flex items-center gap-2">
-        <div className="u-scroll-strip -m-1 flex min-w-0 flex-1 gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Email template views">
-          <Button aria-pressed={activeView === "templates"} onClick={() => setActiveView("templates")}>Templates</Button>
-          <Button aria-pressed={activeView === "history"} onClick={() => setActiveView("history")}>Send History</Button>
-          <Button aria-pressed={activeView === "issues"} onClick={() => setActiveView("issues")}>Issues</Button>
-          <Button aria-pressed={activeView === "suppressions"} onClick={() => setActiveView("suppressions")}>Suppressions</Button>
-          <Button aria-pressed={activeView === "deliverability"} onClick={() => setActiveView("deliverability")}>Deliverability</Button>
-        </div>
+        <AdminSectionNav workspace items={TEMPLATE_VIEWS} active={activeView} label="Email template views" className="u-scroll-strip -m-1 flex min-w-0 flex-1 gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+          {TEMPLATE_VIEWS.map(({ key, label }) => (
+            <Button key={key} aria-current={activeView === key ? "page" : undefined} onClick={() => setActiveView(key)}>{label}</Button>
+          ))}
+        </AdminSectionNav>
         <SectionCreateButton target={mobileActionTarget}
           onClick={() => {
             setActiveView("templates");
