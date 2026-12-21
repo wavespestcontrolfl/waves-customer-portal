@@ -134,6 +134,22 @@ router.post('/intakes/:intakeId/turf-preview', async (req, res, next) => {
   }
 });
 
+function scopeCalculateEstimateBody(intake, rawBody = {}) {
+  return {
+    ...(rawBody || {}),
+    options: {
+      ...(rawBody?.options || {}),
+      address: intake.submitted_address,
+      existingCustomerId: intake.customer_id || undefined,
+      moveId: undefined,
+      moveEstimateId: undefined,
+    },
+    lead: undefined,
+    operatorFirstVisitDiscount: undefined,
+    operatorSetupFeeWaiver: undefined,
+  };
+}
+
 router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
   try {
     const intake = await walkup.loadScopedIntake({
@@ -142,19 +158,7 @@ router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
       isAdmin: req.techRole === 'admin',
     });
     if (req.techRole !== 'admin') walkup.assertNoForbiddenTechPricingAdjustments(req.body || {});
-    req.body = {
-      ...(req.body || {}),
-      options: {
-        ...(req.body?.options || {}),
-        address: intake.submitted_address,
-        existingCustomerId: undefined,
-        moveId: undefined,
-        moveEstimateId: undefined,
-      },
-      lead: undefined,
-      operatorFirstVisitDiscount: undefined,
-      operatorSetupFeeWaiver: undefined,
-    };
+    req.body = scopeCalculateEstimateBody(intake, req.body);
     if (req.techRole !== 'admin') {
       const origJson = res.json.bind(res);
       res.json = (payload) => {
@@ -208,4 +212,5 @@ router.post('/intakes/:intakeId/send', (req, res, next) => answer(req, res, next
   })
 )));
 
+router.scopeCalculateEstimateBody = scopeCalculateEstimateBody;
 module.exports = router;

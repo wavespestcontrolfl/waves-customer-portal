@@ -329,6 +329,52 @@ describe('GUARD 1: any-hour SMS exemption (send-window + twilio isStillValid bou
 });
 
 describe('GUARD 2: prior STOP / opt-out falls back to email + office alert', () => {
+  test('SMS blocked by actual suppression code SUPPRESSED_OPT_OUT falls back to email + office alert', async () => {
+    const now = new Date('2026-12-21T03:00:00.000Z');
+    mockState.intakes.push({
+      id: INTAKE_ID,
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      estimate_id: EST_ID,
+      submitted_first_name: 'Pat',
+      submitted_last_name: 'Suppressed',
+      submitted_email: 'pat.suppressed@example.com',
+      consent_phone_normalized: '+19415550198',
+      consent_at: new Date(now.getTime() - 10 * 60 * 1000),
+      typed_by_tech: false,
+      send_count: 0,
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
+    mockState.estimates.push({
+      id: EST_ID,
+      customer_id: CUST_ID,
+      customer_phone: '+19415550198',
+      customer_email: 'pat.suppressed@example.com',
+      status: 'draft',
+    });
+    const sendMock = jest.fn()
+      .mockResolvedValueOnce({ sent: false, channels: { sms: { ok: false, code: 'SUPPRESSED_OPT_OUT', error: 'STOP suppression' } } })
+      .mockResolvedValueOnce({ sent: true, channels: { email: { ok: true } } });
+
+    const out = await walkup.sendWalkupEstimate({
+      intakeId: INTAKE_ID,
+      technician: TECH,
+      channel: 'sms',
+      now: () => now,
+      sendEstimate: sendMock,
+    });
+
+    expect(sendMock).toHaveBeenCalledTimes(2);
+    expect(sendMock.mock.calls[0][1]).toBe('sms');
+    expect(sendMock.mock.calls[1][1]).toBe('email');
+    expect(out.stoppedSms).toBe(true);
+    expect(out.fallbackEmailed).toBe(true);
+    expect(out.sent).toBe(true);
+    expect(mockState.raiseAdminAlertCalls).toHaveLength(1);
+    expect(mockState.raiseAdminAlertCalls[0].spec.why).toContain('STOP');
+  });
+
   test('SMS blocked by STOP routes to email and rings office alert', async () => {
     const now = new Date('2026-12-21T03:00:00.000Z');
     mockState.intakes.push({
@@ -530,13 +576,146 @@ describe('GUARD 5: consent version, pricing restrictions, caps, scope & 2h unsen
     })).rejects.toMatchObject({ status: 400, code: 'INVALID_CONSENT_VERSION' });
   });
 
-  test('rejects tech discounts, setup-fee waivers, and overrides', () => {
+  test('rejects tech discounts, setup-fee waivers, overrides, and replay-carrier discounts (real recompute check)', async () => {
     expect(() => walkup.assertNoForbiddenTechPricingAdjustments({ manualDiscount: { amount: 25 } }))
       .toThrow(/Technicians cannot apply discounts/);
     expect(() => walkup.assertNoForbiddenTechPricingAdjustments({ options: { waiveSetupFee: true } }))
       .toThrow(/Technicians cannot apply discounts/);
     expect(() => walkup.assertNoForbiddenTechPricingAdjustments({ estimateData: { inputs: { discountPct: 10 } } }))
       .toThrow(/Technicians cannot apply discounts/);
+
+    // P1 replay carriers read by serverRecomputeFromEstimateData:
+    const replayBypassPayloads = [
+      { estimateData: { engineRequest: { profile: { homeSqFt: 2000 }, selectedServices: ['PEST'], options: { manualDiscount: { type: 'PERCENT', value: 100 } } } } },
+      { estimateData: { engineInputs: { manualDiscount: { type: 'PERCENT', value: 100 } } } },
+      { estimateData: { result: { manualDiscount: { type: 'FIXED', value: 50 } } } },
+      { estimateData: { engineRequest: { options: { serviceSpecificDiscounts: [{ key: 'pest_promo', amount: 25 }] } } } },
+      { estimateData: { engineInputs: { serviceSpecificCredits: [{ key: 'credit_1', amount: 25 }] } } },
+      { estimateData: { operatorPriceAdjustment: { type: 'FIXED', value: 40 } } },
+    ];
+    for (const payload of replayBypassPayloads) {
+      expect(() => walkup.assertNoForbiddenTechPricingAdjustments(payload))
+        .toThrow(/Technicians cannot apply discounts/);
+    }
+
+    // Prove the real serverRecomputeFromEstimateData WOULD have applied engineInputs.manualDiscount
+    // if assertNoForbiddenTechPricingAdjustments had not blocked it before persistence.
+    const realPersistence = jest.requireActual('../services/admin-estimate-persistence');
+    let capturedV1Input = null;
+    await realPersistence.serverRecomputeFromEstimateData(
+      {
+        engineInputs: {
+          address: '100 Main St, Bradenton, FL 34205',
+          manualDiscount: { type: 'PERCENT', value: 100 },
+          services: { pest: { enabled: true } },
+        },
+      },
+      {
+        generateEstimate: (input) => {
+          capturedV1Input = input;
+          return { recurring: { services: [], grandTotal: 0 }, oneTime: { services: [], total: 0 } };
+        },
+        needsSync: () => false,
+        mapV1ToLegacyShape: (x) => x,
+        withTrustedCatalogPricing: async (x) => x,
+      },
+    );
+    expect(capturedV1Input.manualDiscount).toEqual({ type: 'PERCENT', value: 100 });
+
+    // Clean NONE default values from EstimateToolViewV2 remain allowed.
+    expect(() => walkup.assertNoForbiddenTechPricingAdjustments({
+      estimateData: {
+        inputs: { manualDiscountType: 'NONE', manualDiscountValue: '', serviceSpecificDiscountKeys: [], linePriceOverrides: {} },
+        engineRequest: { options: { manualDiscount: { type: 'NONE', value: 0 } } },
+      },
+    })).not.toThrow();
+  });
+
+  test('P1: matched open lead with an existing office/other-tech draft is never passed to createOrReuseAdminEstimate', async () => {
+    const now = new Date('2026-12-20T18:00:00.000Z');
+    const officeLeadId = '66666666-6666-4666-8666-666666666666';
+    const officeDraftId = '77777777-7777-4777-8777-777777777777';
+    mockState.leads.push({
+      id: officeLeadId,
+      customer_id: CUST_ID,
+      phone: '+19415550188',
+      status: 'new',
+      estimate_id: officeDraftId,
+    });
+    mockState.intakes.push({
+      id: INTAKE_ID,
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      lead_id: officeLeadId,
+      estimate_id: null,
+      submitted_first_name: 'Matched',
+      submitted_last_name: 'Lead',
+      submitted_address: '200 Main St, Bradenton, FL 34205',
+      consent_phone_normalized: '+19415550188',
+      had_existing_customer_match: false,
+      had_open_lead_match: true,
+      customer_was_created: false,
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
+
+    await walkup.saveWalkupEstimate({
+      intakeId: INTAKE_ID,
+      technician: TECH,
+      body: { estimateData: {} },
+      now: () => now,
+    });
+
+    expect(mockState.createEstimateCalls).toHaveLength(1);
+    expect(mockState.createEstimateCalls[0].body.leadId).toBeUndefined();
+    expect(mockState.createEstimateCalls[0].body.customerId).toBe(CUST_ID);
+
+    // Even when had_open_lead_match=false, if the lead already gained an estimate_id, leadId is omitted.
+    mockState.createEstimateCalls.length = 0;
+    const secondIntakeId = '88888888-8888-4888-8888-888888888888';
+    mockState.intakes.push({
+      id: secondIntakeId,
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      lead_id: officeLeadId,
+      estimate_id: null,
+      submitted_first_name: 'Race',
+      submitted_last_name: 'Lead',
+      submitted_address: '200 Main St, Bradenton, FL 34205',
+      consent_phone_normalized: '+19415550188',
+      had_existing_customer_match: false,
+      had_open_lead_match: false,
+      customer_was_created: true,
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
+    await walkup.saveWalkupEstimate({
+      intakeId: secondIntakeId,
+      technician: TECH,
+      body: { estimateData: {} },
+      now: () => now,
+    });
+    expect(mockState.createEstimateCalls).toHaveLength(1);
+    expect(mockState.createEstimateCalls[0].body.leadId).toBeUndefined();
+  });
+
+  test('P2: calculate-estimate preview derives existingCustomerId strictly from scoped intake', () => {
+    const router = require('../routes/tech-walkup-estimates');
+    const scoped = router.scopeCalculateEstimateBody(
+      { submitted_address: '123 Palm Ave, Bradenton, FL 34209', customer_id: CUST_ID },
+      {
+        options: {
+          address: '999 Spoofed St',
+          existingCustomerId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          moveId: 'move-1',
+        },
+        lead: { leadId: 'spoofed-lead' },
+      },
+    );
+    expect(scoped.options.address).toBe('123 Palm Ave, Bradenton, FL 34209');
+    expect(scoped.options.existingCustomerId).toBe(CUST_ID);
+    expect(scoped.options.moveId).toBeUndefined();
+    expect(scoped.lead).toBeUndefined();
   });
 
   test('enforces 3-send cap per intake and cross-tech 404 isolation', async () => {
