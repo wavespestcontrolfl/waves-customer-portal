@@ -1806,7 +1806,6 @@ export function SmsTab({
   useEffect(() => () => toSearchAbortRef.current?.abort(), []);
   const smsRequestRef = useRef(null);
   const deepLinkRequestRef = useRef(0);
-  const composerRef = useRef(null);
   const toInputRef = useRef(null);
   const [composeOpen, setComposeOpen] = useState(false);
   const activeThreadRef = useRef(activeThread);
@@ -3709,8 +3708,8 @@ export function SmsTab({
     if (sending || uploading || hearing) return;
     setComposeOpen(true);
     selectSmsRecipient(contactPhone, ourNumber, customerId, replyTo);
-    returnToThreads();
-    setTimeout(() => composerRef.current?.scrollIntoView?.({ behavior: "smooth" }), 100);
+    // The chat stays open; its reply box sits under it. Focus inside the tap, so an iPhone shows its keyboard.
+    smsComposerRef.current?.focus();
   };
 
   const messageTypes = [
@@ -3892,6 +3891,17 @@ export function SmsTab({
   // "All" lists the texts that wait for a reply first.
   const waiting = filteredThreads.filter((t) => statusFilter === "all" && t.needsReply).length;
 
+  // An open chat comes first and its reply box sits under it, as in a messaging app.
+  const chatOpen = !customer && smsView === "conversation" && !!activeThread;
+  const listControls = (
+    <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError} shown={filteredThreads.length}
+      refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
+      markAllRead={{ offered: canMarkAllRead, busy: bulkReadBusy, run: markAllReadFromList }}
+      search={{ value: smsSearch, onChange: (e) => {
+        smsSearchRef.current = e.target.value.trim();
+        setSmsSearch(e.target.value);
+      } }} />
+  );
   return (
     <div className={customer ? undefined : "staff-inbox-sms"}>
       {spamDialog}
@@ -3906,10 +3916,24 @@ export function SmsTab({
           <ThreadBookingLink view={smsView} thread={activeThread} {...recipientIdentity} />
         </>
       )}
+      {chatOpen && <>
+        {listControls}
+        <Card className="p-5 mb-5">
+          <ConversationReadError error={listReadError} />
+          <ConversationViewV2 key={smsThreadKey(activeThread.contactPhone)} active={active} shortcuts={recordLinks.header} compact={compact}
+            olderHistory={renderLoadMore("Load older SMS history")} thread={activeThread} messages={activeThread.messages.slice().reverse()}
+            highlightMessageId={highlightMessageId} onReply={handleThreadReply} onBack={returnToThreads} onOpenProfile={(id) => setSelected360Id(id)}
+            onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined} onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
+            onLiked={handleLiked} onTriageThread={handleTriageThread} triageDisabled={smsIsTechnicianRole}
+            triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
+            isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
+          />{" "}
+        </Card>
+      </>}
       {/* Compose */}
       <Card id="sms-compose-v2" className={cn("p-5 mb-5 staff-inbox-composer", !composerOpen && "staff-inbox-composer-collapsed")}>
         {recoveryWarning && <ActionFeedback error>{recoveryWarning}</ActionFeedback>}
-        <fieldset ref={composerRef} disabled={sending} className="m-0 min-w-0 border-0 p-0">
+        <fieldset disabled={sending} className="m-0 min-w-0 border-0 p-0">
         {" "}
         {customer && <h3 className="mb-4 text-18 font-medium">Text message</h3>}
         <ThreadLockNotice threadLock={threadLock} onOverride={() => setThreadLock(null)} />
@@ -4544,13 +4568,7 @@ export function SmsTab({
         </fieldset>
       </Card>
       {!customer && <>
-      <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError} shown={filteredThreads.length}
-        refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
-        markAllRead={{ offered: canMarkAllRead, busy: bulkReadBusy, run: markAllReadFromList }}
-        search={{ value: smsSearch, onChange: (e) => {
-          smsSearchRef.current = e.target.value.trim();
-          setSmsSearch(e.target.value);
-        } }} />
+      {!chatOpen && listControls}
       {pendingRead && (
         <div
           role="status"
@@ -4562,20 +4580,8 @@ export function SmsTab({
           </button>
         </div>
       )}
-      {/* Thread list / conversation / log */}
-      {smsView === "conversation" && activeThread ? (
-        <Card className="p-5">
-          <ConversationReadError error={listReadError} />
-          <ConversationViewV2 key={smsThreadKey(activeThread.contactPhone)} active={active} shortcuts={recordLinks.header} compact={compact}
-            olderHistory={renderLoadMore("Load older SMS history")} thread={activeThread} messages={activeThread.messages.slice().reverse()}
-            highlightMessageId={highlightMessageId} onReply={handleThreadReply} onBack={returnToThreads} onOpenProfile={(id) => setSelected360Id(id)}
-            onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined} onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
-            onLiked={handleLiked} onTriageThread={handleTriageThread} triageDisabled={smsIsTechnicianRole}
-            triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
-            isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
-          />{" "}
-        </Card>
-      ) : smsView === "threads" ? (
+      {/* Thread list / log */}
+      {chatOpen ? null : smsView === "threads" ? (
         <Card className="phone-inbox-list">
           <ConversationReadError error={listReadError} />
           <div className="md:max-h-[600px] md:overflow-y-auto">
