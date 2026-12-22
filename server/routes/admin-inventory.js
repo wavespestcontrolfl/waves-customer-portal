@@ -19,7 +19,7 @@ const { applyInventoryUnitFix, looksLiquidProduct } = require('../services/inven
 const {
   calcLandedCost,
   convertToOz,
-  costLineFromUsage,
+  costLineWithBlockWeight,
   countUnitsCompatible,
   normalizeQuantityToOz,
   parsePackCount,
@@ -2710,7 +2710,7 @@ router.get('/protocol-health', async (req, res, next) => {
       .join('products_catalog', 'service_product_usage.product_id', 'products_catalog.id')
       .select('service_product_usage.*', 'products_catalog.name as product_name',
         'products_catalog.best_price', 'products_catalog.cost_per_unit',
-        'products_catalog.cost_unit', 'products_catalog.unit_size_oz',
+        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.unit_weight_oz',
         'products_catalog.container_size', 'products_catalog.inventory_unit')
       .orderBy('service_type');
 
@@ -2720,7 +2720,7 @@ router.get('/protocol-health', async (req, res, next) => {
       if (!summary[line]) return;
       servicesByLine[line] = servicesByLine[line] || new Set();
       servicesByLine[line].add(row.service_type);
-      const costLine = costLineFromUsage(row);
+      const costLine = costLineWithBlockWeight(row);
       summary[line].cogsRows += 1;
       summary[line].totalCost += costLine.cost || 0;
       if (costLine.warning) {
@@ -2831,14 +2831,14 @@ router.get('/service-usage', async (req, res, next) => {
       .select('service_product_usage.*', 'products_catalog.name as product_name',
         'products_catalog.best_price', 'products_catalog.best_vendor',
         'products_catalog.container_size', 'products_catalog.cost_per_unit',
-        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.inventory_unit')
+        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.unit_weight_oz', 'products_catalog.inventory_unit')
       .orderBy('service_type');
 
     // Group by service type
     const grouped = {};
     usage.forEach(u => {
       if (!grouped[u.service_type]) grouped[u.service_type] = { serviceType: u.service_type, products: [], totalCost: 0 };
-      const costLine = costLineFromUsage(u);
+      const costLine = costLineWithBlockWeight(u);
       const cost = costLine.cost || 0;
       grouped[u.service_type].products.push({
         id: u.id, productId: u.product_id, productName: u.product_name,
