@@ -1816,9 +1816,9 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // tomorrow (owner 2026-12-21); a text about a later visit still shows in the technician's list. techLine: the technician
 // line the text came to; its holder gets a card and a banner from tech-line.js, so this alert leaves that one phone to it.
 // A text about money or a card rings no technician: its words are the office's (owner 2026-11-29).
-async function phonesThatRing(triggerKey, users, customerId, techLine, message) {
+async function phonesThatRing(triggerKey, users, customerId, techLine, payload) {
   if (triggerKey !== 'sms_reply') return users;
-  if (require('./tech-visit-texts').isBillingBody(message)) return users.filter((u) => u.role !== 'technician');
+  if (require('./tech-visit-texts').isBillingBody(payload?.message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();
   const holder = techLine ? await require('./tech-line').technicianForLine(techLine) : null;
   const { technicianHasVisitSoon } = require('./technician-visit-scope');
@@ -1940,7 +1940,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     const prefsByUser = new Map(prefs.map((p) => [p.admin_user_id, p]));
     // No row = the trigger's default (on, or off for quietByDefault triggers).
     const anyBellEnabled = bellWanted(trigger, activeAdmins, prefs);
-    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine, payload?.message))
+    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine, payload))
       .filter((u) => (prefsByUser.get(u.id) || defaultPreference(trigger)).push_enabled !== false)
       .map((u) => u.id);
     let bellWritten = false;
