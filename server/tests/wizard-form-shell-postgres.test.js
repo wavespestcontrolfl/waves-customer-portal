@@ -437,6 +437,10 @@ postgres('untouched web-form shell drafts and the quote wizard (live Postgres)',
         await automationWrites(id);
         await trx('estimates').where({ id }).update({ updated_at: new Date(Date.now() + 1000) });
       }],
+      ['was written by someone before the automation priced it', async (id) => {
+        await trx('estimates').where({ id }).update({ is_priority: true, updated_at: new Date(Date.now() - 1000) });
+        await automationWrites(id);
+      }],
       ['was written with no record of who did it', (id) => trx('estimates').where({ id }).update({ updated_at: new Date() })],
       ['got a price', (id) => trx('estimates').where({ id }).update({ monthly_total: 59 })],
       ['has a lead staff moved on', (id) => ownLead(id, { status: 'contacted' })],

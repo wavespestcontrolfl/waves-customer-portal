@@ -12,6 +12,7 @@
  * the text, unless quote-text-stops.js finds a reason not to.
  */
 
+const { isDeepStrictEqual } = require('node:util');
 const db = require('../models/db');
 const logger = require('./logger');
 const { openingEntryForService, displayedPerApplication, moneyCents } = require('./estimate-pricing-bundle-utils');
@@ -122,6 +123,13 @@ async function deliver({ to, body, leadId, providerPreSendCheck }) {
   });
 }
 
+// The customer can change the quote on its page while the text waits. The number
+// goes only while the page still leads with it.
+async function stillThePrice(conn, { estimate_id: id, details: { price } }) {
+  const quote = await conn('estimates').where({ id }).first('annual_total', 'onetime_total', 'estimate_data');
+  return isDeepStrictEqual(textPriceOf(quote?.estimate_data?.sendSnapshot?.pricingBundle, quote), price);
+}
+
 // null = clear to send. A check that fails is a stop.
 const stopFor = (conn, row) => quoteTextStop(conn, {
   estimateId: row.estimate_id, phoneDigits: row.phone_digits, openStatuses: row.details.published ? ['sent', 'viewed'] : ['draft'],
@@ -132,9 +140,10 @@ const stopFor = (conn, row) => quoteTextStop(conn, {
 
 // Sends one claimed row's text. Returns its outcome; 'sending' = not known.
 async function sendClaimed(row) {
-  const { serviceLabel, price, link, published } = row.details;
+  const { serviceLabel, link, published } = row.details;
   const stop = await stopFor(db, row);
   if (stop) return { outcome: stop };
+  const price = row.details.price && await stillThePrice(db, row) ? row.details.price : null;
   const lead = await db('leads').where({ id: row.lead_id }).first('first_name');
   const url = published
     ? await require('./short-url').shortenOrPassthrough(link, { kind: 'estimate', entityType: 'estimates', entityId: row.estimate_id })
@@ -143,7 +152,8 @@ async function sendClaimed(row) {
   if (!body) return { outcome: 'template_off' };
   // Asked again by the sender, right before the provider call.
   const providerPreSendCheck = async ({ dbi } = {}) => {
-    const late = await stopFor(dbi || db, row);
+    const late = await stopFor(dbi || db, row)
+      || (price && !(await stillThePrice(dbi || db, row)) ? 'price_changed' : null);
     return late ? { ok: false, code: late.toUpperCase(), reason: `Quote text stopped: ${late}` } : { ok: true };
   };
   const result = await deliver({ to: row.to_phone, body, leadId: row.lead_id, providerPreSendCheck })

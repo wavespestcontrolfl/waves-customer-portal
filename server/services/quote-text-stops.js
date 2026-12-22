@@ -11,6 +11,7 @@
 
 const { ADDRESS_UNVERIFIED_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 const { toE164 } = require('../utils/phone');
+const { KEY_PREFIX: FIRST_VISIT_KEY_PREFIX } = require('./estimate-first-visit-request');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
 const { HUMAN_REPLY_TYPES } = require('./sms-suggest-mode');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
@@ -54,6 +55,11 @@ async function quoteTextStop(conn, { estimateId, phoneDigits, openStatuses }) {
     ['paid', () => conn('estimate_deposits').where({ estimate_id: estimateId })],
     ['opted_out', () => conn('messaging_suppression').where({ active: true, phone: toE164(phoneDigits) })],
     ['they_texted', () => byPhone(deliveredTexts(conn).where({ direction: 'inbound' }).where('created_at', '>=', since), 'from_phone')],
+    // On the quote page or in the portal: a change or a callback, a new measurement, another service.
+    ['they_asked', () => recent('service_requests').where((q) => q.whereIn('customer_id', customerIds).orWhere({ estimate_id: estimateId }))],
+    ['they_asked', () => conn('activity_log').where({ estimate_id: estimateId, action: 'estimate_customer_still_deciding' })],
+    ['they_asked', () => conn('notifications').where({ recipient_type: 'admin' })
+      .whereRaw("metadata->>'dedupeKey' = ?", [`${FIRST_VISIT_KEY_PREFIX}${estimateId}`])],
     ['called', () => whereNotSandboxCall(recent('call_log'))
       .where((q) => q.whereRaw(last10Is('from_phone'), [phoneDigits]).orWhereRaw(last10Is('to_phone'), [phoneDigits]))],
     // Scheduled and in-flight replies count: a person is on it.

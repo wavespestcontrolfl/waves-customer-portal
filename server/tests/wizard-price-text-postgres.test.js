@@ -55,10 +55,20 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     await database?.destroy();
   });
 
+  // The page's frozen prices, as the publication writes them.
+  const PAGE = {
+    services: [{ key: 'pest_control', defaultFrequencyKey: 'quarterly', frequencies: [{
+      key: 'quarterly', annual: 432, monthly: 36, perTreatment: 108, visitsPerYear: 4,
+      perServiceTreatments: [{ service: 'pest_control', perTreatment: 108, displayPrice: 108, visitsPerYear: 4 }],
+    }] }],
+    setupFee: { service: 'waveguard_setup', amount: 99 },
+    firstVisitFees: [{ service: 'waveguard_setup', amount: 99 }],
+  };
   const estimate = async (fields = {}) => {
     const [row] = await trx('estimates').insert({
       customer_id: customerId, customer_phone: phone, customer_name: 'Sam Sample', address: '12 Sample St, Parrish, FL 34219',
-      status: 'sent', source: 'quote_wizard', monthly_total: 36, annual_total: 432, created_at: new Date(), ...fields,
+      status: 'sent', source: 'quote_wizard', monthly_total: 36, annual_total: 432, created_at: new Date(),
+      estimate_data: JSON.stringify({ sendSnapshot: { pricingBundle: PAGE } }), ...fields,
     }).returning('id');
     return row.id;
   };
@@ -126,6 +136,15 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     ['a deposit was paid', 'paid', () => trx('estimate_deposits').insert({ estimate_id: quoteId, amount: 49, stripe_payment_intent_id: `pi_${digits}` })],
     ['the phone opted out', 'opted_out', () => trx('messaging_suppression').insert({ phone, reason: 'opt_out_keyword', active: true })],
     ['they texted us', 'they_texted', () => text({ direction: 'inbound', from_phone: phone, status: 'received' })],
+    ['they asked for a change or a callback on the quote page', 'they_asked', () => trx('service_requests')
+      .insert({ customer_id: customerId, estimate_id: quoteId, category: 'estimate', subject: 'Call me' })],
+    ['they asked for something in the portal', 'they_asked', () => trx('service_requests')
+      .insert({ customer_id: customerId, category: 'other', subject: 'A question' })],
+    ['they said they are still deciding', 'they_asked', () => trx('activity_log')
+      .insert({ customer_id: customerId, estimate_id: quoteId, action: 'estimate_customer_still_deciding', description: 'Still deciding' })],
+    ['they asked for a first visit', 'they_asked', async () => require('../services/estimate-first-visit-request').raiseFirstVisitRequestBell({
+      estimate: await trx('estimates').where({ id: quoteId }).first(), request: { days: ['mon'], window: 'morning' }, trx,
+    })],
     ['they called us', 'called', () => trx('call_log').insert({ direction: 'inbound', from_phone: phone, to_phone: '+19415550000', twilio_call_sid: `CA${digits}` })],
     ['staff called them', 'called', () => trx('call_log').insert({ direction: 'outbound', from_phone: '+19415550000', to_phone: phone, twilio_call_sid: `CA${digits}` })],
     ['staff texted them', 'staff_contact', () => text({ direction: 'outbound', to_phone: phone, status: 'sent', message_type: 'manual' })],
@@ -182,6 +201,24 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     expect(await run(18.1)).toEqual({ sent: 1 });
     expect(sent[0].body).toContain('your Waves quote for Pest Control is ready');
     expect(sent[0].body).not.toContain('$');
+  });
+
+  const changeOnPage = () => trx('estimates').where({ id: quoteId })
+    .update({ annual_total: 392, monthly_total: 32.67, estimate_data: JSON.stringify({ sendSnapshot: {} }) });
+
+  test('the quote changed on its page while the text waited: the text goes with no number', async () => {
+    await priceShown();
+    await changeOnPage();
+    expect(await run()).toEqual({ sent: 1 });
+    expect(sent[0].body).toContain('your Waves quote for Pest Control is ready');
+    expect(sent[0].body).not.toContain('$');
+  });
+
+  test('the quote changed while the text was on its way out: the last check stops it', async () => {
+    await priceShown();
+    beforeProvider = changeOnPage;
+    expect(await run()).toEqual({ not_sent: 1 });
+    expect(sent).toHaveLength(0);
   });
 
   test('one text a day for a phone, also when nobody knows whether the first went', async () => {

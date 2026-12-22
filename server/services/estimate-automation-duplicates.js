@@ -375,12 +375,18 @@ const WEB_FORM_SHELL_SOURCE = 'lead_webhook';
 const CLARIFY_WAIT_WINDOW_MS = 7 * 86400000;
 
 // The form's own automation stamps its write with the row's own updated_at, in
-// one UPDATE. Any later write by anyone moves updated_at, and the two differ.
+// one UPDATE. Any later write by anyone moves updated_at, and the two differ. A
+// row someone else already wrote gets no stamp, so it stays touched for good.
+const ONLY_AUTOMATION_WROTE_SQL = `(updated_at = created_at
+    OR estimate_data->'automation'->>'systemWriteAt' = extract(epoch from updated_at)::text)`;
 function systemWriteFields(conn, estimateData) {
+  const data = JSON.stringify(estimateData);
   return {
     estimate_data: conn.raw(
-      "jsonb_set(?::jsonb, '{automation,systemWriteAt}', to_jsonb(extract(epoch from now())::text))",
-      [JSON.stringify(estimateData)],
+      `CASE WHEN ${ONLY_AUTOMATION_WROTE_SQL}
+        THEN jsonb_set(?::jsonb, '{automation,systemWriteAt}', to_jsonb(extract(epoch from now())::text))
+        ELSE ?::jsonb END`,
+      [data, data],
     ),
     updated_at: conn.fn.now(),
   };
@@ -395,8 +401,7 @@ const UNTOUCHED_SHELL_SQL = `(${DRAFT_ELIGIBLE_SQL}
 // that lead: still new, unassigned, no activity by a person.
 const FRESH_FORM_SHELL_SQL = `(${DRAFT_UNUSED_SQL}
   AND created_at >= ?
-  AND (updated_at = created_at
-    OR estimate_data->'automation'->>'systemWriteAt' = extract(epoch from updated_at)::text)
+  AND ${ONLY_AUTOMATION_WROTE_SQL}
   AND NOT EXISTS (
     SELECT 1 FROM leads l
      WHERE l.estimate_id = estimates.id
