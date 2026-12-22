@@ -103,6 +103,7 @@ import { computeDispatchInlineIds, mergeScheduleFeedReminders } from "../../comp
 import ScheduleBlockModal from "../../components/schedule/ScheduleBlockModal";
 import ScheduleListView from "../../components/schedule/ScheduleListView";
 import { getAdminUser } from "../../lib/adminAuth";
+import { formatPhone } from "../../lib/formatPhone";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
 import useIsMobile from "../../hooks/useIsMobile";
 import { ActionFeedback, Button, cn, useConfirmDialog } from "../../components/ui";
@@ -545,7 +546,25 @@ function RainOutRouteDialog({ open, initialDate, todayDate, technicians, onClose
 
 export { buildScheduleMessageTarget };
 
+// The number a technician's text leaves from, named in the sheet and sent with the text (owner 2026-12-21).
+function useTechnicianSender(target, isAdmin) {
+  const [sender, setSender] = useState(null);
+  const phone = target?.customer.phone;
+  const customerId = target?.customer.id;
+  const skip = isAdmin || !phone || Boolean(target?.onSiteVisitId);
+  useEffect(() => {
+    setSender(null);
+    if (skip) return undefined;
+    let live = true;
+    adminFetch(`/admin/communications/sender?${new URLSearchParams({ phone, ...(customerId ? { customerId } : {}) })}`)
+      .then((r) => { if (live && r?.fromNumber) setSender(r.fromNumber); }).catch(() => {});
+    return () => { live = false; };
+  }, [skip, phone, customerId]);
+  return sender;
+}
+
 function ScheduleMessageSheet({ target, isAdmin, onClose }) {
+  const sender = useTechnicianSender(target, isAdmin);
   const quickReplies = useMemo(
     () => (target && !target.onSiteVisitId ? buildScheduleQuickReplies(target.greetingFirstName) : null),
     [target],
@@ -555,7 +574,8 @@ function ScheduleMessageSheet({ target, isAdmin, onClose }) {
     <CustomerSmsPanel
       key={target.onSiteVisitId ? `onsite:${target.onSiteVisitId}:${target.customer.phone}` : (target.customer.id || target.customer.phone)}
       customer={target.customer}
-      subtitle={target.subtitle}
+      subtitle={sender ? [target.subtitle, `From ${formatPhone(sender)}`].filter(Boolean).join(" · ") : target.subtitle}
+      fromNumber={sender || undefined}
       onSiteVisitId={target.onSiteVisitId || null}
       quickReplies={quickReplies}
       link={target.link}

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { CalendarDays, ClipboardList, Link2, MessageSquare, Navigation, Phone, UserRound, XCircle } from 'lucide-react';
-import { Button, buttonStyles, UiSurface } from '../ui';
+import { Button, UiSurface } from '../ui';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { callViaBridge } from '../admin/CallBridgeLink';
@@ -13,6 +13,7 @@ import { Sheet, SheetBody } from '../ui/Sheet';
 import useLinkLibrary from '../../hooks/useLinkLibrary';
 import { codeTitle, visitLinkForCode } from '../../lib/quickLinkCodes';
 import InlineTechPicker from './InlineTechPicker';
+import { callFromTechLine } from './techLineCall';
 import { stopSubtitle } from './timeWindow';
 import { cancelPermissionsFor, canRescheduleVisit } from './visitActions';
 
@@ -200,9 +201,9 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
               <Phone {...iconProps} /> Call
             </Button>
           ) : (
-            <a href={`tel:${phone}`} className={buttonStyles({ density: 'touch' })} onClick={rowAction()}>
+            <Button onClick={rowAction(() => setTimeout(() => callFromTechLine(service, phone, name), 0))}>
               <Phone {...iconProps} /> Call
-            </a>
+            </Button>
           ))}
         </div>
         <DayStopActions key={dayActions?.visit.id} actions={dayActions} onClose={onClose}
