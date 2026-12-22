@@ -12,7 +12,7 @@
 // sheet can't be added twice: /complete keeps only the first row per product.
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import useModalFocus from '../../hooks/useModalFocus';
-import { Button, Input, cn } from '../ui';
+import { Button, SearchInput, cn } from '../ui';
 import {
   byName, categoryLabel, isOutOfStock, lawnProductGroup, productGroup, rankProducts, usualAmountText,
 } from '../../lib/fast-complete-products';
@@ -28,10 +28,6 @@ export function WarningIcon() {
 
 function CheckIcon() {
   return <svg {...iconProps} width={20} height={20}><path d="m5 12 5 5 9-10" /></svg>;
-}
-
-function SearchIcon() {
-  return <svg {...iconProps} width={20} height={20} strokeWidth={2}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>;
 }
 
 // The lists the picker browses: "Used most" in the server's order (most
@@ -138,7 +134,6 @@ function BrowseLists({ lists, showOther, groupProps, titles }) {
 // of the search, and the Arena granules went on three visits).
 const NO_PRODUCTS = [];
 function InlineProductSearch({ line, products, waiting = NO_PRODUCTS, waitingNote = null, commonProducts, onSheetIds, locked, onPick }) {
-  const searchId = useId();
   const [query, setQuery] = useState('');
   const lawn = line === 'lawn';
   const lists = useMemo(() => pickerLists(products, commonProducts, lawn ? lawnProductGroup : productGroup), [products, commonProducts, lawn]);
@@ -156,14 +151,9 @@ function InlineProductSearch({ line, products, waiting = NO_PRODUCTS, waitingNot
   }, [q, hasResults]);
   return (
     <div className="tech-product-search tech-product-search--inline">
-      <label htmlFor={searchId} className="sr-only">Search products</label>
-      <SearchIcon />
-      <Input
-        id={searchId}
-        type="search"
-        enterKeyHint="search"
-        autoComplete="off"
-        className="tech-visit-control tech-product-search-input !pr-10"
+      <SearchInput
+        density="touch"
+        aria-label="Search products"
         disabled={locked}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
@@ -201,7 +191,6 @@ export default function FastCompleteProductPicker({ variant, ...props }) {
 
 function ProductPickerDialog({ variant, line = 'pest', products, commonProducts, onSheetIds, anchorRef, onPick, onClose }) {
   const titleId = useId();
-  const searchId = useId();
   // Escape and Tab stay in the picker; the sheet's own Escape waits under it,
   // and focus goes back to "+ Other product" when it closes.
   const dialogRef = useModalFocus(true, onClose);
@@ -244,15 +233,10 @@ function ProductPickerDialog({ variant, line = 'pest', products, commonProducts,
         <Button type="button" variant="ghost" className="tech-visit-action tech-visit-close" aria-label="Close product list" onClick={onClose}>×</Button>
       </div>
       <div className="tech-product-search">
-        <label htmlFor={searchId} className="sr-only">Search products</label>
-        <SearchIcon />
-        <Input
+        <SearchInput
           ref={searchRef}
-          id={searchId}
-          type="search"
-          enterKeyHint="search"
-          autoComplete="off"
-          className="tech-visit-control tech-product-search-input !pr-10"
+          density="touch"
+          aria-label="Search products"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

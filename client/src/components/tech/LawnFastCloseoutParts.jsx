@@ -12,7 +12,7 @@ function sameProductSet(rows, items) {
 }
 
 function focusProductSearch(openPicker) {
-  const inline = document.querySelector('.tech-product-search--inline .tech-product-search-input');
+  const inline = document.querySelector('.tech-product-search--inline input');
   if (inline) { inline.focus(); return; }
   openPicker?.();
 }
