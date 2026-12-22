@@ -218,6 +218,37 @@ const modeToggleForRow = (row) => {
   if (!isFixedCopy(row)) return modeToggle(row.mode);
   return row.mode === "shadow" ? null : { next: "shadow", label: "Back to shadow" };
 };
+// What each review decision does, as its confirmation states it.
+const PROFILE_REVIEW = {
+  approve: {
+    verb: "Approve",
+    description: "It becomes the live voice guidance for the phone agent (and any future consumer). The previous approved version is superseded.",
+    confirmLabel: "Approve — make this the live voice",
+  },
+  revoke: {
+    verb: "Revoke",
+    description: "The phone agent goes back to its base voice until the next green profile auto-applies.",
+    confirmLabel: "Revoke — back to base voice",
+  },
+  reject: {
+    verb: "Reject",
+    description: "The phone agent keeps the voice it has now. A rejected profile cannot be approved later.",
+    confirmLabel: "Reject profile",
+  },
+};
+const PROPOSAL_REVIEW = {
+  accept: {
+    verb: "Accept",
+    description: "This records your go-ahead — the change itself still ships as a new prompt version you review as a PR. Nothing changes today.",
+    confirmLabel: "Accept — worth building",
+  },
+  dismiss: {
+    verb: "Dismiss",
+    description: "The proposal leaves this page and cannot be accepted later. Another one for this failure needs new evidence first.",
+    confirmLabel: "Dismiss proposal",
+  },
+};
+
 // What a switch does, by the mode it leaves and the mode it enters.
 const MODE_CHANGE_EFFECT = {
   "shadow>suggest": "New drafts for this message type show up as review cards in Messages. Nothing is sent until a person sends it.",
@@ -797,28 +828,10 @@ export default function AgentShadowDraftsPage() {
   }, [refreshAfterWrite]);
 
   const reviewProfile = useCallback((row, action, trigger) => {
-    if (action === "approve") {
-      requestConfirmation({
-        title: `Approve voice profile v${row.version}?`,
-        description: "It becomes the live voice guidance for the phone agent (and any future consumer). The previous approved version is superseded.",
-        confirmLabel: "Approve — make this the live voice",
-        run: () => applyProfileReview(row, action),
-      }, trigger);
-      return;
-    }
-    if (action === "revoke") {
-      requestConfirmation({
-        title: `Revoke voice profile v${row.version}?`,
-        description: "The phone agent goes back to its base voice until the next green profile auto-applies.",
-        confirmLabel: "Revoke — back to base voice",
-        run: () => applyProfileReview(row, action),
-      }, trigger);
-      return;
-    }
+    const { verb, ...copy } = PROFILE_REVIEW[action];
     requestConfirmation({
-      title: `Reject voice profile v${row.version}?`,
-      description: "The phone agent keeps the voice it has now. A rejected profile cannot be approved later.",
-      confirmLabel: "Reject profile",
+      ...copy,
+      title: `${verb} voice profile v${row.version}?`,
       run: () => applyProfileReview(row, action),
     }, trigger);
   }, [applyProfileReview, requestConfirmation]);
@@ -966,19 +979,10 @@ export default function AgentShadowDraftsPage() {
   }, [refreshAfterWrite]);
 
   const reviewProposal = useCallback((proposal, action, trigger) => {
-    if (action === "accept") {
-      requestConfirmation({
-        title: `Accept this patch proposal (${cellLabel(proposal.surface, proposal.failure_mode)})?`,
-        description: "This records your go-ahead — the change itself still ships as a new prompt version you review as a PR. Nothing changes today.",
-        confirmLabel: "Accept — worth building",
-        run: () => applyProposalReview(proposal, action),
-      }, trigger);
-      return;
-    }
+    const { verb, ...copy } = PROPOSAL_REVIEW[action];
     requestConfirmation({
-      title: `Dismiss this patch proposal (${cellLabel(proposal.surface, proposal.failure_mode)})?`,
-      description: "The proposal leaves this page and cannot be accepted later. Another one for this failure needs new evidence first.",
-      confirmLabel: "Dismiss proposal",
+      ...copy,
+      title: `${verb} this patch proposal (${cellLabel(proposal.surface, proposal.failure_mode)})?`,
       run: () => applyProposalReview(proposal, action),
     }, trigger);
   }, [applyProposalReview, requestConfirmation]);
