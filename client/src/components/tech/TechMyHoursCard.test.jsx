@@ -44,11 +44,11 @@ describe('TechMyHoursCard', () => {
     render(<TechMyHoursCard />);
     fireEvent.click(screen.getByRole('button', { name: 'My hours' }));
     await screen.findByText(/Week total/);
-    expect(screen.getByRole('button', { name: 'Later week' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Earlier week' }));
+    expect(screen.getByRole('button', { name: 'Later' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Earlier' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/tech/timetracking/my-hours?weekStart=2026-10-26', expect.anything()));
     expect(await screen.findByText('No hours recorded this week.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Later week' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Later' })).toBeEnabled();
   });
 
   it('shows the error when the hours cannot be read', async () => {
@@ -64,7 +64,7 @@ describe('TechMyHoursCard', () => {
     render(<TechMyHoursCard />);
     fireEvent.click(screen.getByRole('button', { name: 'My hours' }));
     expect(await screen.findByText(/Week total: 8h 00m on shift/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Hide my hours' }));
+    fireEvent.click(screen.getByRole('button', { name: 'My hours' }));
     shift = 540;
     fireEvent.click(screen.getByRole('button', { name: 'My hours' }));
     expect(await screen.findByText(/Week total: 9h 00m on shift/)).toBeInTheDocument();

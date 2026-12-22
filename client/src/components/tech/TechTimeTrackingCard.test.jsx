@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechTimeTrackingCard from './TechTimeTrackingCard';
 
@@ -33,47 +33,62 @@ describe('TechTimeTrackingCard', () => {
     expect(screen.queryByRole('button', { name: 'Clock in' })).not.toBeInTheDocument();
   });
 
-  it('omits unused Start break and Start job controls when clocked in, while allowing active legacy timers to end', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(response(200, {
-        clockedIn: true,
-        onBreak: false,
-        currentJob: null,
-        todaySummary: { shiftMinutes: 42, jobCount: 0 },
-        truckClockInActive: true,
-      }))
-      .mockResolvedValueOnce(response(200, {
-        clockedIn: true,
-        onBreak: true,
-        currentJob: null,
-        todaySummary: { shiftMinutes: 42, jobCount: 0 },
-        truckClockInActive: true,
-      }))
-      .mockResolvedValueOnce(response(200, {
-        clockedIn: true,
-        onBreak: false,
-        currentJob: { id: 'j-1', jobId: 'visit-1' },
-        todaySummary: { shiftMinutes: 42, jobCount: 1 },
-        truckClockInActive: true,
-        truckClockOutActive: true,
-      }));
+  const status = (over = {}) => ({
+    clockedIn: false, onBreak: false, currentJob: null, todaySummary: { shiftMinutes: 0, jobCount: 0 },
+    truckTracksMe: true, truckClockOutActive: true, ...over,
+  });
+  const show = (bodies, stopStatus = 'confirmed') => {
+    const fetchMock = vi.fn();
+    bodies.forEach((body) => fetchMock.mockResolvedValueOnce(response(200, body)));
     vi.stubGlobal('fetch', fetchMock);
+    render(<TechTimeTrackingCard nextStop={{ id: 'visit-1', status: stopStatus, customerName: 'River Home' }} />);
+  };
+  const clockButton = () => screen.queryByRole('button', { name: /^Clock (in|out)$/ })?.textContent;
 
-    render(<TechTimeTrackingCard nextStop={{ id: 'visit-1', status: 'on_site', customerName: 'River Home' }} />);
+  it.each([
+    ['no truck, not on shift: Clock in', { truckTracksMe: false }, 'Not on shift yet', /Truck GPS is not tracking your shift/, 'Clock in'],
+    ['no truck, on shift: Clock out', { truckTracksMe: false, clockedIn: true }, 'On shift', /Truck GPS is not tracking your shift/, 'Clock out'],
+    ['truck, not on shift: GPS does it', {}, 'Not on shift yet', /starts your shift at your first stop/, undefined],
+    ['truck, at a stop with no shift: Clock in', {}, 'Not on shift yet', /has not started your shift/, 'Clock in', 'on_site'],
+    ['truck, a stop left after clock-out: Clock in', { todaySummary: { shiftMinutes: 300, jobCount: 4 } }, 'Shift ended', /Clock in again before your next stop/, 'Clock in'],
+    ['truck, on shift: GPS ends it', { clockedIn: true }, 'On shift', /ends it after your last stop/, undefined, 'on_site'],
+    ['truck, on shift, automatic clock-out off: Clock out', { clockedIn: true, truckClockOutActive: false }, 'On shift', /Truck GPS started it/, 'Clock out'],
+  ])('%s', async (_, over, line, note, button, stopStatus) => {
+    show([status(over)], stopStatus);
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(clockButton()).toBe(button);
+  });
+
+  it('shows no button once the shift has ended and no stop is left', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => response(200, status({ todaySummary: { shiftMinutes: 438, jobCount: 4 } }))));
+    render(<TechTimeTrackingCard nextStop={null} />);
+    expect(await screen.findByText('Shift ended')).toBeInTheDocument();
+    expect(clockButton()).toBeUndefined();
+  });
+
+  it('keeps the clock by hand inside My hours for a technician the truck tracks', async () => {
+    show([status()]);
+    await screen.findByText('Not on shift yet');
+    fireEvent.click(screen.getByRole('button', { name: 'My hours' }));
+    expect(await screen.findByText(/Did GPS miss work time/)).toBeInTheDocument();
+    expect(clockButton()).toBe('Clock in');
+  });
+
+  it('omits unused Start break and Start job controls when clocked in, while allowing active legacy timers to end', async () => {
+    const onShift = (over) => status({ clockedIn: true, truckTracksMe: false, ...over });
+    show([onShift(), onShift({ onBreak: true }), onShift({ currentJob: { id: 'j-1', jobId: 'visit-1' } })], 'on_site');
 
     expect(await screen.findByRole('button', { name: 'Clock out' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Start break' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Start job/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Mark on site/i })).not.toBeInTheDocument();
-    expect(screen.getByText(/Truck GPS clocks you in at your first stop/)).toBeInTheDocument();
-    expect(screen.queryByText(/handles normal route shifts/)).not.toBeInTheDocument();
 
     window.dispatchEvent(new Event('focus'));
     expect(await screen.findByRole('button', { name: 'End break' })).toBeInTheDocument();
 
     window.dispatchEvent(new Event('focus'));
     expect(await screen.findByRole('button', { name: 'End River Home' })).toBeInTheDocument();
-    expect(screen.getByText(/Truck GPS handles normal route shifts/)).toBeInTheDocument();
   });
 
   it('reloads its status when the window regains focus', async () => {

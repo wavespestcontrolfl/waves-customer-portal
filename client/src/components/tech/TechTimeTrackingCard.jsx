@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
+import { formatETTime } from '../../lib/timezone';
+import TechMyHoursCard from './TechMyHoursCard';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -40,137 +42,110 @@ async function request(path, options = {}) {
   return data;
 }
 
-// The card draws in the admin look of the Today page (field workspace):
-// neutral surfaces, monochrome secondary buttons, red only for an error.
-const P = {
-  card: 'var(--surface-primary, #ffffff)', border: 'var(--border-default, #e7e5e4)', text: 'var(--text-primary, #1c1917)',
-  muted: 'var(--text-secondary, #57534e)', green: 'var(--text-primary, #1c1917)',
-  amber: '#854D0E', red: '#A32D2D',
-};
-
-function actionStyle(disabled) {
-  return {
-    flex: 1,
-    minHeight: 44,
-    padding: '6px 12px',
-    borderRadius: 4,
-    border: '0.5px solid var(--border-strong, #d6d3d1)',
-    background: 'transparent',
-    color: disabled ? 'var(--text-quaternary, #a8a29e)' : P.text,
-    // The live admin action style (ui-workspace .ui-action): 14px, sentence
-    // case — the 14px readability floor on a tech's phone (Codex #5786).
-    fontSize: 14,
-    fontWeight: 500,
-    cursor: disabled ? 'not-allowed' : 'pointer',
-  };
-}
-
-const SECTION_STYLE = { background: P.card, border: `0.5px solid ${P.border}`, borderRadius: 6, padding: '12px 14px', marginBottom: 12 };
-const TITLE_STYLE = { color: P.text, fontSize: 14, fontWeight: 500 };
-
 function customerLabel(service) {
   return service?.customerName || service?.customer_name || 'next stop';
 }
 
-function statusSubtitle(clockedIn, onBreak, currentJob) {
-  if (!clockedIn) return 'Clocked out';
-  if (onBreak) return 'Clocked in · on break';
-  return currentJob ? 'Clocked in · job running' : 'Clocked in';
+function hoursLabel(minutes) {
+  const total = Math.round(Number(minutes) || 0);
+  return total >= 60 ? `${Math.floor(total / 60)} h ${total % 60} m` : `${total} m`;
 }
 
-function gpsClockGuidance(status) {
-  if (!status?.truckClockInActive) return null;
-  if (status.truckClockOutActive) {
-    return 'Truck GPS handles normal route shifts. Use this for ride-alongs, shop/supplier starts, or extra work.';
-  }
-  return 'Truck GPS clocks you in at your first stop. Tap Clock out when your day ends, or Clock in for ride-alongs and shop starts.';
+function shiftLine({ clockedIn, onBreak, shiftStart, todaySummary }) {
+  if (onBreak) return 'On break';
+  if (clockedIn) return shiftStart ? `On shift since ${formatETTime(new Date(shiftStart))}` : 'On shift';
+  return Number(todaySummary?.shiftMinutes) > 0 ? 'Shift ended' : 'Not on shift yet';
 }
 
-function primaryClockAction(clockedIn) {
-  return clockedIn
-    ? { key: 'Clock out', path: '/clock-out', busyLabel: 'Clocking out…', label: 'Clock out' }
-    : { key: 'Clock in', path: '/clock-in', busyLabel: 'Clocking in…', label: 'Clock in' };
+// The truck's GPS sets the shift for a technician whose own truck is linked. `action`
+// is a step GPS cannot do for this person. `byHand` is the backup inside My hours, for
+// work GPS cannot see: a shop or supplier stop, or a tracker fault.
+function clockSteps({ clockedIn, truckTracksMe, truckClockOutActive, todaySummary }, nextStop) {
+  const next = clockedIn ? 'out' : 'in';
+  if (!truckTracksMe) return { note: 'Truck GPS is not tracking your shift. Clock in and out here.', action: next, byHand: null };
+  if (clockedIn && !truckClockOutActive) return { note: 'Truck GPS started it.', action: next, byHand: null };
+  if (clockedIn) return { note: 'Truck GPS ends it after your last stop.', action: null, byHand: next };
+  const ended = Number(todaySummary?.shiftMinutes) > 0;
+  // GPS starts one shift a day, so a stop left after clock-out takes a tap.
+  if (ended && nextStop) return { note: 'Clock in again before your next stop.', action: next, byHand: null };
+  // At the first stop with no shift: a tracker fault. A tap that comes before the GPS start is
+  // saved is safe: truck-start-apply moves it back to the arrival.
+  if (nextStop?.status === 'on_site') return { note: 'Truck GPS has not started your shift.', action: next, byHand: null };
+  return { note: ended ? null : 'Truck GPS starts your shift at your first stop.', action: null, byHand: next };
 }
 
-function LegacyActiveTimers({ clockedIn, onBreak, currentJob, nextStop, disabled, style, act }) {
+const CLOCK_ACTIONS = {
+  in: { key: 'Clock in', path: '/clock-in', busyLabel: 'Clocking in…' },
+  out: { key: 'Clock out', path: '/clock-out', busyLabel: 'Clocking out…' },
+};
+
+function ClockButton({ step, busy, act, primary = false }) {
+  const action = CLOCK_ACTIONS[step];
+  return (
+    <div className="tf-actions">
+      <button type="button" className={`tf-button${primary ? ' tf-primary' : ''}`} disabled={Boolean(busy)} onClick={() => act(action.key, action.path, { location: true })}>
+        {busy === action.key ? action.busyLabel : action.key}
+      </button>
+    </div>
+  );
+}
+
+function LegacyActiveTimers({ clockedIn, onBreak, currentJob, nextStop, disabled, act }) {
   const nextStopIsCurrent = Boolean(currentJob && nextStop && String(currentJob.jobId) === String(nextStop.id));
   const showEndJob = clockedIn && !onBreak && Boolean(currentJob);
   return (
     <>
       {clockedIn && onBreak && (
-        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-          <button type="button" disabled={disabled} onClick={() => act('Break ended', '/end-break')} style={style}>
+        <div className="tf-actions">
+          <button type="button" disabled={disabled} className="tf-button" onClick={() => act('Break ended', '/end-break')}>
             End break
           </button>
         </div>
       )}
       {showEndJob && (
-        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-          <button type="button" disabled={disabled} onClick={() => act('Job ended', '/end-job', { location: true })} style={style}>
+        <div className="tf-actions">
+          <button type="button" disabled={disabled} className="tf-button" onClick={() => act('Job ended', '/end-job', { location: true })}>
             End {nextStopIsCurrent ? customerLabel(nextStop) : 'current job'}
           </button>
         </div>
       )}
       {currentJob && !nextStopIsCurrent && (
-        <div style={{ color: P.amber, fontSize: 14, marginTop: 8 }}>
-          A different job timer is running. End it before closing out.
-        </div>
+        <p className="tf-alert">A different job timer is running. End it before closing out.</p>
       )}
     </>
   );
 }
 
 function ClockCardBody({ status, nextStop, busy, feedback, act }) {
-  const clockedIn = status.clockedIn === true;
-  const currentJob = status.currentJob || null;
-  const onBreak = status.onBreak === true;
-  const jobCount = Number(status.todaySummary?.jobCount || 0);
-  const gpsNote = gpsClockGuidance(status);
-  const action = primaryClockAction(clockedIn);
+  const { note, action } = clockSteps(status, nextStop);
   const disabled = Boolean(busy);
-  const style = actionStyle(disabled);
-  const subtitle = statusSubtitle(clockedIn, onBreak, currentJob);
-  const shiftMinutes = Math.round(Number(status.todaySummary?.shiftMinutes || 0));
-
+  const minutes = status.todaySummary?.shiftMinutes;
   return (
-    <section style={SECTION_STYLE}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: gpsNote ? 6 : 10 }}>
+    <section className="tf-card tf-card-main" aria-label="Your shift" data-first={action === 'in' && (nextStop || !(minutes > 0)) ? 'true' : undefined}>
+      <div className="flex items-center justify-between gap-2">
         <div>
-          <div style={TITLE_STYLE}>Time Clock</div>
-          <div style={{ color: clockedIn ? P.green : P.muted, fontSize: 14, marginTop: 2 }}>{subtitle}</div>
+          <strong className="tf-shift-line">{shiftLine(status)}</strong>
+          {note && <p className="tf-muted">{note}</p>}
         </div>
-        <div style={{ color: P.muted, fontSize: 14, textAlign: 'right' }}>
-          {shiftMinutes} shift min
-          {jobCount > 0 && <><br />{jobCount} jobs</>}
-        </div>
+        {minutes > 0 && <span className="tf-tag shrink-0">{hoursLabel(minutes)}</span>}
       </div>
-
-      {gpsNote && (
-        <div style={{ color: P.muted, fontSize: 14, lineHeight: 1.4, marginBottom: 10 }}>
-          {gpsNote}
-        </div>
-      )}
-
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" disabled={disabled} onClick={() => act(action.key, action.path, { location: true })} style={style}>
-          {busy === action.key ? action.busyLabel : action.label}
-        </button>
-      </div>
-
+      {action && <ClockButton step={action} busy={busy} act={act} primary />}
       <LegacyActiveTimers
-        clockedIn={clockedIn}
-        onBreak={onBreak}
-        currentJob={currentJob}
-        nextStop={nextStop}
-        disabled={disabled}
-        style={style}
-        act={act}
+        clockedIn={status.clockedIn === true} onBreak={status.onBreak === true} currentJob={status.currentJob || null}
+        nextStop={nextStop} disabled={disabled} act={act}
       />
-      {feedback && (
-        <div role={feedback.isError ? 'alert' : 'status'} style={{ color: feedback.isError ? P.red : P.green, fontSize: 14, marginTop: 8 }}>
-          {feedback.text}
-        </div>
-      )}
+      {feedback && <p role={feedback.isError ? 'alert' : 'status'} className={`tf-alert${feedback.isError ? ' tf-error' : ''}`}>{feedback.text}</p>}
+    </section>
+  );
+}
+
+function ClockCard({ loading, status, load, feedback, ...body }) {
+  if (loading) return <section className="tf-card tf-card-main"><p role="status" className="tf-muted">Loading your shift…</p></section>;
+  if (status) return <ClockCardBody status={status} feedback={feedback} {...body} />;
+  return (
+    <section className="tf-card tf-card-main">
+      <p role="alert" className="tf-alert tf-error">{feedback?.text || 'Your shift status is unavailable.'}</p>
+      <div className="tf-actions"><button type="button" className="tf-button" onClick={load}>Retry</button></div>
     </section>
   );
 }
@@ -231,26 +206,18 @@ export default function TechTimeTrackingCard({ nextStop }) {
   // reload until it settles, at any page move (lib/reloadHolds.js).
   const act = (...args) => holdReloadWhileSending('time-clock', () => sendPunch(...args));
 
-  if (loading) {
-    return (
-      <section style={SECTION_STYLE}>
-        <div style={TITLE_STYLE}>Time Clock</div>
-        <div role="status" style={{ color: P.muted, fontSize: 14, marginTop: 4 }}>Loading time clock…</div>
-      </section>
-    );
-  }
-  if (!status) {
-    return (
-      <section style={SECTION_STYLE}>
-        <div style={TITLE_STYLE}>Time Clock</div>
-        <div role="alert" style={{ color: P.red, fontSize: 14, marginTop: 8 }}>
-          {feedback?.text || 'Time clock status is unavailable.'}
-        </div>
-        <button type="button" onClick={load} style={{ ...actionStyle(false), marginTop: 10, width: '100%' }}>
-          Retry
-        </button>
-      </section>
-    );
-  }
-  return <ClockCardBody status={status} nextStop={nextStop} busy={busy} feedback={feedback} act={act} />;
+  const byHand = status ? clockSteps(status, nextStop).byHand : null;
+  return (
+    <>
+      <ClockCard loading={loading} status={status} nextStop={nextStop} busy={busy} feedback={feedback} act={act} load={load} />
+      <TechMyHoursCard>
+        {byHand && (
+          <div className="tf-by-hand">
+            <p className="tf-muted">Did GPS miss work time, such as a shop or supplier stop? Use the clock by hand.</p>
+            <ClockButton step={byHand} busy={busy} act={act} />
+          </div>
+        )}
+      </TechMyHoursCard>
+    </>
+  );
 }
