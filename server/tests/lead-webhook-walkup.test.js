@@ -18,6 +18,7 @@ const mockDbState = {
   technician: null,
   fieldLeadSource: { id: 'ls-field-obs' },
   existingCustomer: null,
+  linkText: null,
   inserts: {},
 };
 
@@ -40,6 +41,7 @@ function mockMakeChain(table) {
       if (table === 'technicians') return mockDbState.technician;
       if (table === 'lead_sources' && chain._where.channel === 'field_observation') return mockDbState.fieldLeadSource;
       if (table === 'customers') return mockDbState.existingCustomer;
+      if (table === 'walkup_link_texts') return mockDbState.linkText;
       return null;
     }),
     insert: jest.fn((payload) => {
@@ -159,6 +161,7 @@ beforeEach(() => {
   mockDbState.technician = null;
   mockDbState.fieldLeadSource = { id: 'ls-field-obs' };
   mockDbState.existingCustomer = null;
+  mockDbState.linkText = null;
   mockDbState.inserts = {};
 });
 
@@ -237,6 +240,16 @@ describe('resolveWalkupTech, resolveWalkupLeadSourceId & walkupBellSource', () =
 });
 
 describe('POST /api/leads walkup attribution', () => {
+  test('a form with no code finds the technician whose phone texted this number the link', async () => {
+    mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
+    mockDbState.linkText = { technician_id: TECH_UUID, outcome: 'sent', sent_at: new Date() };
+    expect((await post(walkupBody())).statusCode).toBe(200);
+    const [lead] = mockDbState.inserts.leads;
+    expect(lead.assigned_to).toBe(TECH_UUID);
+    expect(JSON.parse(lead.extracted_data).walkup_tech).toMatchObject({ id: TECH_UUID, via: 'text' });
+    expect(triggerNotification).toHaveBeenCalledWith('new_lead', expect.objectContaining({ source: 'Texted quote link (Jordan)' }));
+  });
+
   test('active walkup_tech_id sets assigned_to, extracted_data.walkup_tech, note, and bell source', async () => {
     mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee' };
     const res = await post(walkupBody({ walkup_tech_id: TECH_UUID }));

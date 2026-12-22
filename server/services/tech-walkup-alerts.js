@@ -27,21 +27,24 @@ function intakeRecordLink(intake) {
   return `/admin/customers?customerId=${encodeURIComponent(intake.customer_id)}`;
 }
 
-async function ringExistingMatchAlert({ intake, technicianName, hasExistingCustomer, hasOpenLead, hasUnknownAddressMatch = false, hasAdLead = false, dedupe = {} }) {
+async function ringExistingMatchAlert({ intake, technicianName, hasExistingCustomer, hasOpenLead, hasUnknownAddressMatch = false, hasAdLead = false, why, dedupe = {} }) {
   try {
     const who = prospectName(intake);
-    const kind = hasUnknownAddressMatch
-      ? 'unverified address match'
-      : (hasExistingCustomer ? 'existing customer' : (hasOpenLead ? 'open lead' : (hasAdLead ? 'ad lead' : 'existing record')));
+    const [, reason] = [
+      [why, why],
+      [hasUnknownAddressMatch, 'logged a walk-up whose address could not be matched for certain'],
+      [hasExistingCustomer, 'logged a walk-up matching an existing customer'],
+      [hasOpenLead, 'logged a walk-up matching an open lead'],
+      [hasAdLead, 'logged a walk-up matching an ad lead'],
+      [true, 'logged a walk-up matching an existing record'],
+    ].find(([applies]) => applies);
     await raiseAdminAlert('lead', {
       area: 'Leads',
       action: fitAction('Leads', who, [
         (n) => `review walk-up credit for ${n}`,
         (n) => `check walk-up match ${n}`,
       ]),
-      why: hasUnknownAddressMatch
-        ? `${techFirst(technicianName)} logged a walk-up whose address could not be matched for certain; Sold by stayed blank for office review.`
-        : `${techFirst(technicianName)} logged a walk-up matching an ${kind}; Sold by stayed blank for office review.`,
+      why: `${techFirst(technicianName)} ${reason}; Sold by stayed blank for office review.`,
       severity: 'needs-you',
       link: intakeRecordLink(intake),
       subject: intake.lead_id

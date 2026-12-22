@@ -40,6 +40,7 @@ const {
   formatSmsUnavailableSentence,
   normalizeWalkupTechId,
   resolveWalkupTech,
+  resolveFormTech,
   resolveWalkupLeadSourceId,
   walkupBellSource,
   resolveLeadCityAndLocation,
@@ -469,7 +470,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     const signHostNote = signHost
       ? `Saw our yard sign at: ${signHost} (neighbor page; that home gets a $25 thank-you credit after a new customer's first service)`
       : '';
-    const walkupTech = await resolveWalkupTech(walkupTechId);
+    const walkupTech = await resolveFormTech({ walkupTechId, formName, rawPhone });
     const walkupTechNote = walkupScanNote(walkupTech);
     // The quiz pages' three tap answers (services/lead-quiz.js): fixed tokens,
     // never typed text. They ride on the lead's extracted_data, both Customer
@@ -1758,7 +1759,7 @@ function normalizeSignHost(value) {
 }
 
 async function resolveUnverifiedHoldAttribution(heldIntake) {
-  const walkupTech = await resolveWalkupTech(heldIntake.walkupTechId);
+  const walkupTech = await resolveFormTech(heldIntake);
   const baseLeadSourceId = await resolveLeadSourceId(heldIntake.leadSource, heldIntake.utmContent);
   const leadSourceId = await resolveWalkupLeadSourceId({
     walkupTech,

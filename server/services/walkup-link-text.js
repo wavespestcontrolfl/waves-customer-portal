@@ -18,6 +18,7 @@ const { holderTurnedTextsOff } = require('./assessment-report-text');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const STAFF_DAILY_LIMIT = 20;
 const FIRST_REPLY_STANDS_DOWN_MS = 14 * DAY_MS;
+const CREDIT_MS = 14 * DAY_MS;
 const MESSAGE_TYPE = 'walkup_quote_link';
 const LINK = 'https://www.wavespestcontrol.com/walkup/?utm_source=tech_walkup&utm_medium=sms';
 const BODY = `Waves: here is the quote link you asked for: ${LINK} Reply STOP to opt out.`;
@@ -102,4 +103,24 @@ async function hasRecentLinkText(phone, database = db) {
   return Boolean(normalized && await asked(database, FIRST_REPLY_STANDS_DOWN_MS).where({ phone: normalized }).first('id'));
 }
 
-module.exports = { sendLink, hasRecentLinkText, LinkTextRefusal, CONSENT_TEXT, BODY, STAFF_DAILY_LIMIT };
+/**
+ * The technician whose phone texted this number its quote link: { id, name, role, via: 'text', late }, or null. The
+ * newest text decides, also when an office login sent it or its outcome is unknown: those credit nobody. A sent text
+ * counts for 14 days (owner 2026-12-21); after that `late` is true and the office decides. A failed lookup is null.
+ */
+async function technicianOfLinkText(phone, database = db) {
+  const normalized = toE164(phone);
+  if (!normalized) return null;
+  try {
+    const newest = await database('walkup_link_texts').where({ phone: normalized }).whereIn('outcome', ['claimed', 'sent'])
+      .orderBy('created_at', 'desc').first('technician_id', 'outcome', 'sent_at');
+    if (newest?.outcome !== 'sent' || !newest.technician_id) return null;
+    const tech = await require('./lead-webhook-intake').resolveWalkupTech(newest.technician_id, { database });
+    return tech && { ...tech, via: 'text', late: Date.now() - new Date(newest.sent_at).getTime() > CREDIT_MS };
+  } catch (err) {
+    logger.warn(`[walkup-link-text] technician lookup failed: ${err.code || err.name || 'error'}`);
+    return null;
+  }
+}
+
+module.exports = { sendLink, hasRecentLinkText, technicianOfLinkText, LinkTextRefusal, CONSENT_TEXT, BODY, STAFF_DAILY_LIMIT };
