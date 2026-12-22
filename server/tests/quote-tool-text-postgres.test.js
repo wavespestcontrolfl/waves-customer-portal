@@ -251,9 +251,9 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
 
   test('they book a one-time visit with another phone: only the signed link of the quote stops its text', async () => {
     await priceShown();
-    await bookingStarted({ phone: '9415550199', estimateId: quoteId, estimateToken: 'made-up' });
+    await bookingStarted({ phone: '9415550199', pricing_estimate_id: quoteId, estimate_token: 'made-up' });
     expect((await row()).outcome).toBeNull();
-    await bookingStarted({ phone: '9415550199', estimateId: quoteId, estimateToken: mintEstimateHandoffToken(quoteId) });
+    await bookingStarted({ phone: '9415550199', pricing_estimate_id: quoteId, estimate_token: mintEstimateHandoffToken(quoteId) });
     expect(await row()).toMatchObject({ outcome: 'checkout_started' });
   });
 

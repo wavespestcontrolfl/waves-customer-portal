@@ -81,14 +81,14 @@ async function dropWaiting(to, conn = db) {
 }
 
 // They started to book a one-time visit: the booking page keeps no record of that
-// itself (booking.js /capture-intent). This quote's text never goes. Never throws.
-async function bookingStarted({ phone, estimateId, estimateToken }) {
+// itself (booking.js /capture-intent, whose body this takes). This quote's text never goes. Never throws.
+async function bookingStarted({ new_customer: contact, phone, pricing_estimate_id: estimateId, estimate_token: estimateToken }) {
   try {
     // Also a row on its way out: the last check sees it is no longer 'sending'.
     // Their quote's text too when they book with another phone (its signed link proves the quote).
     const { verifyEstimateHandoffToken } = require('../utils/estimate-handoff-token');
     const theirs = (q) => (verifyEstimateHandoffToken(estimateId, estimateToken) ? q.orWhere({ estimate_id: estimateId }) : q);
-    await db(TEXTS).where((q) => theirs(q.where({ phone_digits: last10(phone) })))
+    await db(TEXTS).where((q) => theirs(q.where({ phone_digits: last10(contact?.phone || phone) })))
       .where((q) => q.whereNull('outcome').orWhere({ outcome: 'sending' }))
       .update({ outcome: 'checkout_started', decided_at: new Date() });
   } catch (err) {
