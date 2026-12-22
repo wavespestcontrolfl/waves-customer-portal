@@ -166,13 +166,16 @@ function sanitizeNotificationPayload(triggerKey, payload = {}) {
   if (TRIGGER_REGISTRY[triggerKey]?.allowContactDetails) return payload;
   const clean = sanitizeNotificationValue(payload);
   // Decided on the words as they came: the cleaned copy can lose the card or account number that made it a billing text.
-  if (CUSTOMER_TEXT_TRIGGERS.has(triggerKey) && isBillingText(payload?.message)) return { ...clean, billing: true };
+  if (CUSTOMER_TEXT_TRIGGERS.has(triggerKey)) return { ...clean, billing: isBillingText(payload?.message) };
   return clean;
 }
 
 // The technician-visible alerts that quote a customer's text.
 const CUSTOMER_TEXT_TRIGGERS = new Set(['sms_reply', 'appointment_reschedule_intent']);
 const isBillingText = (words) => require('./tech-visit-texts').isBillingBody(words);
+// `billing` is what the row stored. A row from before it was stored has none: a masked number in it ("***9012") can be a card or
+// an account as well as a phone, so its words are held back.
+const aboutBilling = (billing, words) => billing === true || isBillingText(words) || (billing === undefined && String(words || '').includes('***'));
 
 // Emoji strip (owner ruling 2026-07-30, see utils/strip-emoji.js) applies
 // here too: this `built` object also feeds the Web Push payload, which never
@@ -199,7 +202,7 @@ function sanitizeBuiltNotification(built = {}, trigger = {}) {
 function technicianCopy(triggerKey, payload) {
   const trigger = TRIGGER_REGISTRY[triggerKey];
   // A reschedule request that also talks about money: the request and the visit stay, the customer's words go.
-  if (triggerKey === 'appointment_reschedule_intent' && (payload?.billing || isBillingText(payload?.message))) {
+  if (triggerKey === 'appointment_reschedule_intent' && aboutBilling(payload?.billing, payload?.message)) {
     const noWords = { ...payload, message: require('./tech-visit-texts').BILLING_NOTE };
     const { title, body, link } = sanitizeBuiltNotification(trigger.build(noWords), trigger);
     return { title, body, link, payload: noWords };
@@ -217,7 +220,7 @@ function technicianCopy(triggerKey, payload) {
 // (owner 2026-11-29; the Messages page hides the same texts).
 function technicianTextRow(row, meta) {
   const words = [row.body, row.detail, meta.payload?.message].filter(Boolean).join('\n');
-  if (!meta.payload?.billing && !isBillingText(words)) return row;
+  if (!aboutBilling(meta.payload?.billing, words)) return row;
   const { message: _message, ...payload } = meta.payload || {};
   return { ...row, body: require('./tech-visit-texts').BILLING_NOTE, detail: null, metadata: { ...meta, payload } };
 }
@@ -226,7 +229,7 @@ function technicianTextRow(row, meta) {
 // customer's words; `billing` was set on the row from the words before they were cleaned.
 function technicianFollowupRow(row, meta) {
   const quoted = [...`${row.body || ''}\n${row.detail || ''}`.matchAll(/“([^”]*)/g)].map((m) => m[1]).join('\n');
-  if (!meta.billing && !isBillingText(quoted)) return row;
+  if (!aboutBilling(meta.billing, quoted)) return row;
   return { ...row, body: require('./tech-visit-texts').BILLING_NOTE, detail: null };
 }
 
@@ -243,10 +246,11 @@ function technicianRowCopy(row) {
   const quoting = TEXT_ROW_COPIES[meta?.triggerKey];
   if (quoting) return quoting(row, meta);
   const omits = TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length;
-  if (omits && !meta.payload) return { ...row, body: null };
+  if (omits && !meta.payload) return { ...row, body: null, detail: null };
   const copy = technicianCopy(meta?.triggerKey, meta?.payload);
   if (!copy) return row;
-  return { ...row, title: copy.title, body: copy.body, link: copy.link, metadata: { ...meta, payload: copy.payload } };
+  // `detail` can hold a long body in full (applyAdminBrevityGuard), so the stored one goes with the stored body.
+  return { ...row, title: copy.title, body: copy.body, detail: null, link: copy.link, metadata: { ...meta, payload: copy.payload } };
 }
 
 // A call alert opens the call it is about: the Calls tab reads

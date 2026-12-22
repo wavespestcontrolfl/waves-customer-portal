@@ -48,6 +48,8 @@ describe('technician billing-SMS privacy filter (owner 2026-11-29)', () => {
     ['pay by check', { message_type: 'inbound', body: 'I will do it by check, under the mat' }],
     ['check given for an amount', { message_type: 'inbound', body: 'I gave him a check for 125.00' }],
     ['accepts checks question', { message_type: 'inbound', body: 'Do you accept checks for lawn service?' }],
+    ['money sent question', { message_type: 'inbound', body: 'Did you get the money I sent?' }],
+    ['declined transaction', { message_type: 'inbound', body: 'My bank says the transaction was declined' }],
     ['PayPal question', { message_type: 'inbound', body: 'Can I use PayPal?' }],
     ['check in the mail', { message_type: 'inbound', body: 'My check is in the mail.' }],
     ['past due ACH transfer', { message_type: 'inbound', body: 'Account is past due, sending ACH transfer today.' }],
