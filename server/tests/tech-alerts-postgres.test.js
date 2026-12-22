@@ -75,7 +75,7 @@ describeDb('technician alerts on PostgreSQL', () => {
     await sendClockNotices(at('08:15'));
     await sendClockNotices(at('08:17'));
     expect(await cards(id)).toEqual([expect.objectContaining({
-      type: 'tech_clock_notice', message: 'Tap Clock in to start your shift.', payload: { headline: 'You are not clocked in' },
+      type: 'tech_clock_notice', message: 'Tap Clock in to start your shift.', payload: { headline: 'You are not clocked in', kind: 'not_clocked_in' },
     })]);
     expect(PushService.sendToAdminUser.mock.calls.filter(([to]) => to === id)).toEqual([[id, expect.objectContaining({
       title: 'You are not clocked in', expiresAt: at('09:15').toISOString(), // a phone that was off never gets it hours later
@@ -250,5 +250,54 @@ describeDb('technician alerts on PostgreSQL', () => {
     expect(await technicianHasVisitSoon(other, customerId, now)).toBe(false);
     // The list row and every other customer alert keep the wider route rule: any visit that is not cancelled.
     expect(await technicianServicesCustomer({ techRole: 'technician', technicianId }, customerId)).toBe(status !== 'cancelled');
+  });
+
+  test('a card carries its visits as they are now: only the caller\'s own, never an ended, held or old one', async () => {
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    const { attachCardVisits } = require('../services/tech-notice-visits');
+    const day = (n) => etDateString(addETDays(new Date(), n));
+    const [technicianId, other, customerId] = [await makeTech(), await makeTech(), randomUUID()];
+    customerIds.push(customerId);
+    const phone = `+1941${String(Date.now()).slice(-7)}`;
+    await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Sample', phone, address_line1: '1 Sample St', city: 'Sampleton', state: 'FL', zip: '34200' });
+    const add = async (extra = {}) => {
+      const id = randomUUID();
+      await db('scheduled_services').insert({
+        id, technician_id: technicianId, customer_id: customerId, scheduled_date: day(2), service_type: 'Fixture Pest', status: 'confirmed', window_start: '09:00', ...extra,
+      });
+      return id;
+    };
+    const [mine, stamped, theirs, cancelled, skipped, held, picking, old] = [
+      await add(), await add({ service_address_line1: '9 Rental Rd', service_address_city: 'Venice' }), await add({ technician_id: other }),
+      await add({ status: 'cancelled' }), await add({ status: 'skipped' }), await add({ held_at: new Date() }),
+      await add({ customer_pick_by: new Date(Date.now() + 86400000), window_start: null }), await add({ scheduled_date: day(-20) }),
+    ];
+    const card = (type, payload) => ({ id: randomUUID(), type, payload });
+    const cards = [
+      card('visit_rescheduled', { visit_id: mine }), card('follow_through_tracking', { visit_id: mine }),
+      card('storm_watch_alert', { job_id: mine }), card('weather_safety_advisory', { job_id: mine }),
+      card('customer_visit_photos', { scheduled_service_id: mine, visit_id: theirs }), card('lawn_watering_tech_note', { service_id: mine }),
+      card('tech_line_sms', { reply_visit_id: mine }), card('tech_open_visit_nudge', { visit_ids: [mine, theirs, stamped], carryover_ids: [old] }),
+      ...[theirs, cancelled, skipped, held, picking, old].map((id) => card('visit_assigned', { visit_id: id })),
+      card('visit_assigned', { visit_id: 'not-an-id' }), card('tech_clock_notice', {}),
+    ];
+    const holdGate = process.env.GATE_VISIT_HOLD;
+    process.env.GATE_VISIT_HOLD = 'true';
+    let reads = 0;
+    const count = () => { reads += 1; };
+    db.on('query', count);
+    const out = await attachCardVisits(cards, technicianId, db).finally(() => {
+      db.removeListener('query', count);
+      if (holdGate === undefined) delete process.env.GATE_VISIT_HOLD; else process.env.GATE_VISIT_HOLD = holdGate;
+    });
+    expect(reads).toBe(1);
+    expect(out.map((c) => (c.visits || []).map((v) => v.id))).toEqual([
+      ...Array(7).fill([mine]), [mine, stamped], ...Array(8).fill([]),
+    ]);
+    expect(out[0].visits[0]).toEqual({
+      id: mine, date: day(2), status: 'confirmed', customerId, customerName: 'Test Sample', customerFirstName: 'Test', customerPhone: phone,
+      serviceType: 'Fixture Pest', windowStart: '09:00:00', windowEnd: null, address: '1 Sample St, Sampleton, FL 34200',
+    });
+    expect(out[7].visits[1].address).toBe('9 Rental Rd, Venice, FL 34200');
   });
 });
