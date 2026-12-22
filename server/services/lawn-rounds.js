@@ -285,7 +285,15 @@ function datesMoveSeries(row, fromDateStr, toDateStr) {
   return !!to && to !== dateOnly(fromDateStr) && !roundsRowMoveIsOneOff(row, to);
 }
 
+// Quick Move's plan rule, for its commit (rain-out.js) and its Intelligence Bar card (quick-move-tools.js): a recurring
+// visit's date change shifts the whole plan, except a lawn rounds one-off (size rule, owner 2026-10-31: 7 days or
+// fewer inside the round moves only this visit).
+function quickMoveShiftsPlan(row, toDate) {
+  return process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true' && !!row.is_recurring && datesMoveSeries(row, row.scheduled_date, toDate);
+}
+
 module.exports = {
+  quickMoveShiftsPlan,
   LAWN_ROUNDS_9,
   ROUNDS_ONE_OFF_MAX_DAYS,
   roundsRegularDate,

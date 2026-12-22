@@ -3784,3 +3784,10 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner found it very hard to respond to emails on a phone, asked whether a signature is included (it was added on send but never shown), and called talk to text extremely important (owner OK 2026-12-22).
 **Retained** Send, schedule, draft recovery and unknown-outcome rules. Send, Close, Discard and AI draft wait while spoken words are on their way. The signature is still edited in Gmail; `GET /api/admin/email/signature` only reads it. The email frame keeps its sandbox, so HTML emails get an estimated height and a long one scrolls inside its frame.
 **Next** Reply all, Cc, Bcc and forward; then attachments and undo send.
+
+## 2026-12-22 — Vendor logos in Inventory
+
+**Decision** The Integrations logo tile becomes the shared `BrandLogo` (20, 28 and 40px), and `BrandName` puts it beside a written name. Inventory uses it for vendors, price sync, approvals, products, vendor prices, restock requests and vendor pickers. Price Match uses it beside each competitor. `client/src/lib/brandLogos.js` matches the vendor's own website first, then its exact name; anything else shows its first letter.
+**Why** The owner asked for logos wherever admin lists a brand, as Integrations does. Files ship in `client/public/brands`, so no logo service sees the vendor list.
+**Retained** Data, endpoints and accessible names. Browser menus show words only, so the picked vendor's logo sits beside the menu.
+**Next** Brands we already hold logos for (social, ads, AI engines, saved cards, lead sources), then money screens, then equipment and products.

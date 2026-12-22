@@ -316,7 +316,7 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
   const { catalog, services, products, reference, selected, detail, params, retry } =
     useFieldLibrary({ month, grass, stage, selection, productId, onCatalogKeys });
   const choices = productSearch(products, query);
-  const { needle, matches, visible } = serviceSearch(services, query);
+  const { visible } = serviceSearch(services, query);
   const top = React.useRef(null);
   function pick(s) {
     top.current?.scrollIntoView?.({ block: "start" });
@@ -324,23 +324,25 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
     if (s !== selected) setStage("");
     reset();
   }
-  function openProduct(p) {
+  function openProduct(p, asked = query) {
     setSelection(""); setStage(""); setProductId(p.id);
-    const exact = namedProduct([p], query);
-    setAnswer({ topic: exact && topicFor(query) === "Mix rate" ? "Mix rate" : "Label", question: p.choiceQuestion ?? query });
+    const exact = namedProduct([p], asked);
+    setAnswer({ topic: exact && topicFor(asked) === "Mix rate" ? "Mix rate" : "Label", question: p.choiceQuestion ?? asked });
     setMessage(""); change("");
   }
-  function ask(e) {
-    e.preventDefault();
-    const kind = topicFor(query);
-    const exact = namedProduct(choices, query);
+  // Runs on the keyboard's Go key and as soon as dictated words arrive; there is no Search button (owner 2026-12-21).
+  function ask(asked) {
+    const kind = topicFor(asked);
+    const found = productSearch(products, asked);
+    const exact = namedProduct(found, asked);
+    const { needle, matches } = serviceSearch(services, asked);
     if (needle && matches.length === 1) pick(matches[0]);
     else if (exact && selected) setMessage("Select the product to leave this service.");
-    else if (exact) openProduct(exact);
-    else if (choices.length) setMessage("Choose the exact product.");
+    else if (exact) openProduct(exact, asked);
+    else if (found.length) setMessage("Choose the exact product.");
     else if (!matches.length && kind && (reference || selected?.available)) {
       top.current.scrollIntoView?.({ block: "start" });
-      setAnswer({ topic: reference && kind !== "Mix rate" ? "Label" : kind, question: query });
+      setAnswer({ topic: reference && kind !== "Mix rate" ? "Label" : kind, question: asked });
       setMessage(""); change("");
     } else setMessage("Choose a service or product.");
   }
@@ -350,15 +352,14 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
       choose={t => { setAnswer({ topic: t, question: query || question }); setMessage(""); change(""); }} />
     <Filters {...{ catalog, grass }}
       chooseGrass={value => { setGrass(value); reset(); }}>
-      <form data-own-mic="true" onSubmit={ask} className="flex w-full items-center gap-2" aria-label="Protocol search">
-        <SearchInput aria-label="Search protocols" value={query} density="comfortable" className="flex-1 min-h-12"
-          onChange={e => type(e.target.value)} />
-        <DictationButton size={48} title="Dictate search" onAppend={said => type(query ? query + " " + said : said)} />
-        <Button type="submit" variant="primary" density="comfortable" className="min-h-12 shrink-0 px-4">Search</Button>
+      <form data-own-mic="true" onSubmit={e => { e.preventDefault(); ask(query); }} className="w-full" aria-label="Protocol search">
+        <SearchInput aria-label="Search protocols" value={query} density="comfortable" className="min-h-12"
+          onChange={e => type(e.target.value)}
+          mic={<DictationButton size={44} title="Dictate search" onAppend={said => { const asked = query ? query + " " + said : said; type(asked); ask(asked); }} />} />
       </form>
     </Filters>
     {message && <p role="status" className="pg-muted">{message}</p>}
-    <ProductChoices products={choices} pick={openProduct} />
+    <ProductChoices products={choices} pick={p => openProduct(p)} />
     {catalog.data && !choices.length && !visible.length && <p className="pg-muted">No matching services.</p>}
     <ServiceDownloads {...{ visible, selected, pick, params, setMessage }} />
   </div>;
