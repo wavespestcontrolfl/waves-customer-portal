@@ -1,19 +1,18 @@
 // admin-ui-standard: v1
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState } from "react";
 import { ActionFeedback, Field, Input, Select } from "../../../components/ui";
 import { etDateString } from "../../../lib/timezone";
 import ActionSlider from "../../../components/admin/ActionSlider";
 import AccountRegisterSheet from "./AccountRegisterSheet";
-import StatementView from "./StatementView";
-import { getJson, downloadCsv } from "./api";
+import StatementView, { StatementFeedback } from "./StatementView";
+import { downloadCsv } from "./api";
 import { STATEMENT_MODELS } from "./statementModels";
-import { previousMonth, statementPeriods } from "./statementPeriods";
+import { statementPeriods } from "./statementPeriods";
+import useReport from "./useReport";
 
 const POINT_IN_TIME = new Set(["balance-sheet", "trial-balance"]);
-const PACKET = "monthly-packet";
 
-function reportQueryString(reportType, { from, to, basis, month }) {
-  if (reportType === PACKET) return `?month=${encodeURIComponent(month)}`;
+function reportQueryString(reportType, { from, to, basis }) {
   if (POINT_IN_TIME.has(reportType)) return `?asOf=${encodeURIComponent(to)}`;
   const range = `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
   return reportType === "pnl" ? `${range}&basis=${encodeURIComponent(basis)}` : range;
@@ -84,55 +83,22 @@ function ExportActions({ reportType, range, basis, disabled, onError }) {
   );
 }
 
-// Loads one report for one query. A response that arrives after the query changed is dropped.
-function useReport(reportType, query, ready) {
-  const key = `${reportType}${query}`;
-  const [result, setResult] = useState({ key: null });
-  const requestRef = useRef(0);
-  const load = useCallback(async () => {
-    const request = ++requestRef.current;
-    if (!ready) return;
-    setResult({ key: null });
-    let next;
-    try {
-      next = { key, data: await getJson(`/reports/${reportType}${query}`) };
-    } catch (err) {
-      next = { key, error: err.message || "Could not load statement." };
-    }
-    if (request === requestRef.current) setResult(next);
-  }, [key, reportType, query, ready]);
-  useEffect(() => {
-    load();
-    return () => { requestRef.current += 1; };
-  }, [load]);
-  return { ...(result.key === key ? result : {}), reload: load };
-}
-
-function StatementFeedback({ ready, data, error, onRetry }) {
-  if (!ready) return <ActionFeedback>Choose the dates to see this statement.</ActionFeedback>;
-  if (error) return <ActionFeedback error onRetry={onRetry}>{error}</ActionFeedback>;
-  return data ? null : <ActionFeedback>Loading statement...</ActionFeedback>;
-}
-
-function hasDates(reportType, { from, to, month }) {
-  if (reportType === PACKET) return Boolean(month);
+function hasDates(reportType, { from, to }) {
   return Boolean(to && (from || POINT_IN_TIME.has(reportType)));
 }
 
-export default function ReportsTab({ reportType = "pnl", linkedMonth = null }) {
+export default function ReportsTab({ reportType = "pnl" }) {
   const today = etDateString(new Date());
   const periods = statementPeriods(today);
   const [period, setPeriod] = useState(periods[0].key);
   const [customRange, setCustomRange] = useState({ from: "", to: "" });
   const [basis, setBasis] = useState("accrual");
-  const [month, setMonth] = useState(linkedMonth || previousMonth(today));
   const [exportError, setExportError] = useState("");
   const [account, setAccount] = useState(null);
-  useEffect(() => { if (linkedMonth) setMonth(linkedMonth); }, [linkedMonth]);
 
   const range = periods.find((option) => option.key === period) || customRange;
-  const ready = hasDates(reportType, { ...range, month });
-  const query = reportQueryString(reportType, { ...range, basis, month });
+  const ready = hasDates(reportType, range);
+  const query = reportQueryString(reportType, { ...range, basis });
   const { data, error, reload } = useReport(reportType, query, ready);
   // A register can show accrual entries only, so cash-basis figures have none that match them.
   const canOpenAccounts = !(reportType === "pnl" && basis === "cash");
@@ -145,23 +111,17 @@ export default function ReportsTab({ reportType = "pnl", linkedMonth = null }) {
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 items-end gap-3 md:flex md:flex-wrap">
-        {reportType === PACKET ? (
-          <Field label="Month" className="col-span-2"><Input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></Field>
-        ) : (
-          <>
-            <PeriodControls
-              reportType={reportType}
-              period={period}
-              periods={periods}
-              onPeriodChange={changePeriod}
-              range={range}
-              onRangeChange={setCustomRange}
-              basis={basis}
-              onBasisChange={setBasis}
-            />
-            <ExportActions reportType={reportType} range={range} basis={basis} disabled={!ready} onError={setExportError} />
-          </>
-        )}
+        <PeriodControls
+          reportType={reportType}
+          period={period}
+          periods={periods}
+          onPeriodChange={changePeriod}
+          range={range}
+          onRangeChange={setCustomRange}
+          basis={basis}
+          onBasisChange={setBasis}
+        />
+        <ExportActions reportType={reportType} range={range} basis={basis} disabled={!ready} onError={setExportError} />
       </div>
       {exportError ? <ActionFeedback error>{exportError}</ActionFeedback> : null}
       <StatementFeedback ready={ready} data={data} error={error} onRetry={reload} />
