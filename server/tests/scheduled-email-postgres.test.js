@@ -51,6 +51,7 @@ const restoreKeyMigration = require('../models/migrations/20261022160000_schedul
 const sweepIndexMigration = require('../models/migrations/20261022170000_scheduled_emails_sweep_indexes');
 const cancelledIndexMigration = require('../models/migrations/20261022180000_scheduled_emails_cancelled_index_drop_restore_key');
 const copiesMigration = require('../models/migrations/20261222180000_scheduled_emails_cc_bcc');
+const forwardMigration = require('../models/migrations/20261222181000_scheduled_emails_forward');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('scheduled emails on PostgreSQL', () => {
@@ -82,12 +83,13 @@ jest.setTimeout(30000);
     await sweepIndexMigration.up(database);
     await cancelledIndexMigration.up(database);
     await copiesMigration.up(database);
+    await forwardMigration.up(database);
     // Minimal stand-ins for the tables the sender reads beside its own.
     await database.schema.createTable('notifications', (t) => {
       t.increments('id'); t.string('recipient_type'); t.jsonb('metadata');
       t.timestamp('done_at', { useTz: true }); t.string('done_by', 64); t.text('resolution'); t.timestamp('read_at', { useTz: true });
     });
-    await database.schema.createTable('emails', (t) => { t.uuid('id').primary(); t.string('message_id'); });
+    await database.schema.createTable('emails', (t) => { t.uuid('id').primary(); t.string('message_id'); t.string('gmail_id'); t.string('subject'); t.string('from_address'); t.text('body_html'); t.timestamp('received_at'); });
     await database.schema.createTable('job_health', (t) => {
       t.string('job_name').primary(); t.timestamp('last_started_at', { useTz: true }); t.timestamp('last_finished_at', { useTz: true });
       t.integer('last_duration_ms'); t.string('last_status'); t.text('last_error'); t.timestamp('last_success_at', { useTz: true });
@@ -144,6 +146,26 @@ jest.setTimeout(30000);
     gmail.sendMessage.mockResolvedValue({ id: 'gmail-fixture-copies' });
     await sendDueScheduledEmails();
     expect(gmail.sendMessage.mock.calls[0][5]).toMatchObject(copies);
+  });
+
+  test('a scheduled forward reads the original when it goes out', async () => {
+    const forwardEmailId = randomUUID();
+    const { body } = await queue({ forwardEmailId, body: null, draftText: undefined });
+    expect((await call('GET', '/scheduled')).body.emails[0]).toMatchObject({ forwardEmailId });
+    await makeDue(body.scheduled.id);
+    await sendDueScheduledEmails();
+    expect(gmail.sendMessage).not.toHaveBeenCalled();
+    expect(await row(body.scheduled.id)).toMatchObject({ status: 'scheduled', last_error: expect.stringContaining('no longer here') });
+
+    await database('emails').insert({ id: forwardEmailId, gmail_id: 'g-original', subject: 'Original', from_address: 'pat@example.invalid', body_html: '<p>Original text</p>', received_at: new Date() });
+    await makeDue(body.scheduled.id);
+    gmail.listMessageFiles = jest.fn(async () => [{ filename: 'plan.pdf', contentType: 'application/pdf', size: 3, load: async () => Buffer.from('pdf') }]);
+    gmail.sendMessage.mockResolvedValue({ id: 'gmail-fixture-forward' });
+    await sendDueScheduledEmails();
+    expect(gmail.listMessageFiles).toHaveBeenCalledWith('g-original');
+    const { forward } = gmail.sendMessage.mock.calls[0][5];
+    expect(forward.html).toContain('<p>Original text</p>');
+    expect(forward.attachments).toEqual([{ filename: 'plan.pdf', contentType: 'application/pdf', content: Buffer.from('pdf') }]);
   });
 
   test('a bad Cc address queues nothing, and voids the key so a late copy cannot queue', async () => {

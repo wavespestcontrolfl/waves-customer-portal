@@ -39,15 +39,16 @@ function pruneIdempotencyCache(now = Date.now()) {
   }
 }
 
-async function performGmailSend({ to, cc, bcc, subject, body, threadId, inReplyTo }) {
+async function performGmailSend({ to, cc, bcc, subject, body, threadId, inReplyTo, forwardEmailId }) {
   try {
     const gmailClient = require('./gmail-client');
     const signed = await appendSavedGmailSignatureHtml(body, gmailClient, logger, 'send');
     if (!signed.ok) {
       return { status: 502, json: { status: 'failed', error: signed.error } };
     }
+    const forward = await require('./forward-original').loadForward(forwardEmailId, gmailClient);
     const result = await gmailClient.sendMessage(to, subject || '(no subject)', signed.html, threadId, inReplyTo,
-      ...(cc || bcc ? [{ cc, bcc }] : []));
+      ...([cc, bcc, forward].some(Boolean) ? [{ cc, bcc, forward }] : []));
     // Log only the provider message id — no recipient address, even masked.
     if (!result?.id) return { status: 202, json: { status: 'outcome_unknown', error: 'Check the Sent folder before retrying.' } };
     logger.info(`[email] Sent email: ${result.id}`);
@@ -57,7 +58,7 @@ async function performGmailSend({ to, cc, bcc, subject, body, threadId, inReplyT
     logger.error(`[email] Send outcome: ${unknown ? 'unknown' : 'failed'}`);
     return {
       status: unknown ? 202 : 502,
-      json: { status: unknown ? 'outcome_unknown' : 'failed', error: unknown ? 'Check the Sent folder before retrying.' : 'The email was not accepted. Try again.' },
+      json: { status: unknown ? 'outcome_unknown' : 'failed', error: unknown ? 'Check the Sent folder before retrying.' : err.operatorMessage || 'The email was not accepted. Try again.' },
     };
   }
 }
