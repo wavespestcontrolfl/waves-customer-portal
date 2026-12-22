@@ -9,7 +9,29 @@ const {
   exitDateOf,
   monthKeysEndingAt,
   planRateOf,
+  planRevenueKept,
 } = require('../services/recurring-plans-bridge');
+
+describe('planRevenueKept', () => {
+  const live = { active: true, pipeline_stage: 'active_customer', monthly_rate: '50', waveguard_tier: 'Bronze', conversion_date: '2025-06-01' };
+  const left = { active: false, pipeline_stage: 'churned', monthly_rate: null, churn_mrr: '30', conversion_date: '2025-06-01' };
+
+  test('weighs who stayed by plan rate, among those on a plan 12 months ago', () => {
+    expect(planRevenueKept([
+      live,
+      { ...left, churned_at: '2026-03-10' },
+      { ...left, churned_at: '2025-11-01' }, // left before the window
+      { ...live, conversion_date: '2026-02-01' }, // joined inside it
+      { ...live, monthly_rate: '0' }, // no plan price: a one-time customer
+      { ...left, pipeline_stage: 'active_customer', churned_at: null }, // exit day unknown
+    ], '2026-12-22')).toEqual({ since: '2025-12-22', customers: 2, monthly: 80, keptCustomers: 1, keptMonthly: 50, pct: 62.5 });
+  });
+
+  test('has no percentage when nobody was on a plan 12 months ago, and reads a leap day', () => {
+    expect(planRevenueKept([{ ...live, conversion_date: '2026-02-01' }], '2026-12-22').pct).toBeNull();
+    expect(planRevenueKept([], '2028-02-29').since).toBe('2027-02-28');
+  });
+});
 
 describe('recurring-plans-bridge pure reconstruction', () => {
   test('monthKeysEndingAt builds ascending YYYY-MM-01 keys ending at current month', () => {

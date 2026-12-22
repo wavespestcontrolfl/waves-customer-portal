@@ -3777,3 +3777,11 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** Reject, Dismiss, Resume and the shadow/suggest switch now use the tab's existing confirmation, as Approve, Accept and Enable auto-send already did (owner OK 2026-12-22). Each dialog states the effect: a rejected profile or dismissed proposal cannot be brought back, and Resume makes paid AI calls.
 **Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
 **Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.
+
+## 2026-12-22 — Dashboard numbers: cost to win and kept count plan customers only
+
+**Decision** The one cost to win a customer is now all paid marketing in the last 90 days over the plan customers it won, on the scorecard, the Leads page and the Intelligence Bar. The first-year profit beside it counts the same plan customers. The scorecard's kept row reads "Plan revenue kept": of what plans were worth a month 12 months ago, the share still on a plan.
+**Why** The owner is moving to a short dashboard of growth numbers (approved 2026-12-22). One-time customers made winning a customer look cheaper and keeping one look easier than they are.
+**Supersedes** The 2026-12-20 cost over every customer won.
+**Retained** The Retention section's tile still counts every customer over the chosen dates. Plan rates are today's or the one saved at cancellation, so price changes are not counted.
+**Revisit if** plan rates are stored by month far enough back to read 12 months of real history.

@@ -3461,7 +3461,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               />{" "}
             </>
           )}
-          <MetricCard label="Cost per customer" value={fmtMoney(ov.cpa)} sub="Last 90 days" />{" "}
+          <MetricCard label="Cost per plan customer" value={fmtMoney(ov.cpa)} sub="Last 90 days" />{" "}
           <MetricCard
             label="Average speed to lead"
             value={
