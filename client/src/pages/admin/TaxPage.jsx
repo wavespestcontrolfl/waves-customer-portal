@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { AGING_LABELS } from "../../lib/aging-buckets";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
+import { humanize } from "../../components/admin/customer360/activity";
 import {
   MoneyHeader,
   MoneySectionCard,
@@ -207,6 +208,8 @@ const STATUS_COLORS = {
   dismissed: "var(--text-secondary)",
 };
 const FILING_STATUS_OPTIONS = ["upcoming", "prepared", "filed", "paid", "late", "skipped"];
+// The words of the Add equipment form's Method picker, for the badge on each row.
+const DEPRECIATION_METHOD_LABELS = { section_179: "Section 179", MACRS: "MACRS", SL: "Straight line", bonus_100: "100% bonus" };
 const PAYROLL_FILING_STATUS_OPTIONS = ["upcoming", "prepared", "filed", "paid", "late"];
 const TAX_SECTIONS = [
   {
@@ -334,17 +337,6 @@ export function TaxRatesTab() {
     return <TaxReadFeedback read={read} label="tax rates" />;
   return (
     <div>
-      {" "}
-      <h2
-        style={{
-          fontSize: 18,
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          marginBottom: 12,
-        }}
-      >
-        Florida Sales Tax Rates by County
-      </h2>{" "}
       {rates.length === 0 && (
         <Card className="p-6 text-zinc-500">No tax rates are available.</Card>
       )}
@@ -450,7 +442,7 @@ export function TaxRatesTab() {
               marginBottom: 8,
             }}
           >
-            Staged Rates (not yet in effect)
+            Staged rates (not yet in effect)
           </div>
           {rates
             .filter((r) => r.status === "staged")
@@ -490,7 +482,7 @@ export function TaxRatesTab() {
               marginBottom: 8,
             }}
           >
-            Historical Rates
+            Historical rates
           </div>
           {rates
             .filter((r) => r.status === "superseded")
@@ -590,25 +582,6 @@ function ServiceTaxabilityTab() {
           {actionError}
         </ActionFeedback>
       )}{" "}
-      <h2
-        style={{
-          fontSize: 18,
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          marginBottom: 4,
-        }}
-      >
-        Service Taxability Matrix
-      </h2>{" "}
-      <div
-        style={{
-          fontSize: 14,
-          color: "var(--text-secondary)",
-          marginBottom: 14,
-        }}
-      >
-        Click a service to toggle FL sales tax collection
-      </div>
       {services.length === 0 && (
         <Card className="p-6 text-zinc-500">
           No service taxability records are available.
@@ -621,33 +594,18 @@ function ServiceTaxabilityTab() {
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 12,
+            gap: "4px 12px",
             padding: "10px 14px",
             marginBottom: 4,
             cursor: "pointer",
             opacity: toggling === s.id ? 0.5 : 1,
           }}
-          variant="secondary"
-          className="!flex flex-wrap !h-auto w-full text-left whitespace-normal"
+          aria-pressed={!!s.isTaxable}
+          className="!flex flex-wrap !h-auto w-full !justify-start text-left whitespace-normal"
           type="button"
           disabled={!!pendingAction}
         >
-          {" "}
-          <span
-            style={{
-              width: 10,
-              height: 10,
-              borderRadius: "50%",
-              background: s.isTaxable ? "var(--text-primary)" : "var(--text-tertiary)",
-              flexShrink: 0,
-            }}
-          />{" "}
-          <div
-            style={{
-              flex: 1,
-            }}
-          >
-            {" "}
+          <div className="flex-1 max-sm:basis-full">
             <span
               style={{
                 fontSize: 14,
@@ -657,18 +615,9 @@ function ServiceTaxabilityTab() {
             >
               {s.serviceLabel}
             </span>{" "}
-            <span
-              style={{
-                fontSize: 14,
-                color: "var(--text-secondary)",
-                marginLeft: 8,
-              }}
-            >
-              {s.serviceKey}
-            </span>{" "}
           </div>{" "}
           <Badge tone="neutral">{s.isTaxable ? "Taxable" : "Exempt"}</Badge>
-          {s.taxCategory && <Badge tone="neutral">{s.taxCategory}</Badge>}
+          {s.taxCategory && <Badge tone="neutral">{humanize(s.taxCategory)}</Badge>}
           {s.flStatuteRef && (
             <span
               style={{
@@ -828,35 +777,7 @@ export function EquipmentTab() {
         <VehicleUseDialog vehicle={vehicle} onCancel={() => setVehicle(null)} onSave={confirmVehicleUse} />
       )}
       {actionError && !showAdd && <ActionFeedback error className="mb-4 whitespace-pre-wrap">{actionError}</ActionFeedback>}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 14,
-        }}
-      >
-        {" "}
-        <div>
-          {" "}
-          <h2
-            style={{
-              fontSize: 18,
-              fontWeight: 500,
-              color: "var(--text-primary)",
-            }}
-          >
-            Equipment & Depreciation Register
-          </h2>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-            }}
-          >
-            Section 179 & MACRS tracking
-          </div>{" "}
-        </div>{" "}
+      <div className="flex justify-end empty:hidden" style={{ marginBottom: 14 }}>
         <MobileCreateAction
           onClick={() => setShowAdd(!showAdd)}
           type="button"
@@ -864,8 +785,8 @@ export function EquipmentTab() {
           className="min-w-11"
           disabled={!!pendingAction}
         >
-          + Add Equipment
-        </MobileCreateAction>{" "}
+          + Add equipment
+        </MobileCreateAction>
       </div>
       {/* Summary */}
       <div
@@ -877,9 +798,9 @@ export function EquipmentTab() {
         }}
       >
         {" "}
-        <StatCard label="Total Cost" value={fmtM(totalCost)} />{" "}
+        <StatCard label="Total cost" value={fmtM(totalCost)} />{" "}
         <StatCard
-          label="Book Value"
+          label="Book value"
           value={fmtM(totalBookVal)}
           color={"var(--text-primary)"}
         />{" "}
@@ -922,7 +843,7 @@ export function EquipmentTab() {
             </Field>
           </div>{" "}
           <div>
-            <Field label="Make/Model" className="min-w-0">
+            <Field label="Make and model" className="min-w-0">
               <Input
                 value={form.makeModel}
                 onChange={(e) =>
@@ -967,7 +888,7 @@ export function EquipmentTab() {
             </Field>
           </div>{" "}
           <div>
-            <Field label="Purchase Date" className="min-w-0">
+            <Field label="Purchase date" className="min-w-0">
               <Input
                 type="date"
                 value={form.purchaseDate}
@@ -1022,8 +943,8 @@ export function EquipmentTab() {
                 {" "}
                 <option value="section_179">Section 179</option>
                 <option value="MACRS">MACRS</option>
-                <option value="SL">Straight Line</option>
-                <option value="bonus_100">100% Bonus</option>{" "}
+                <option value="SL">Straight line</option>
+                <option value="bonus_100">100% bonus</option>{" "}
               </Select>
             </Field>
           </div>{" "}
@@ -1126,7 +1047,7 @@ export function EquipmentTab() {
       )}
       {!equipment.some((e) => e.active) && (
         <Card className="p-6 text-zinc-500">
-          No equipment recorded. Use Add Equipment to record an asset.
+          No equipment recorded. Use Add equipment to record an asset.
         </Card>
       )}
       {equipment
@@ -1160,8 +1081,8 @@ export function EquipmentTab() {
               >
                 {e.name}
               </span>{" "}
-              <Badge tone="neutral">{e.assetCategory}</Badge>{" "}
-              <Badge tone="neutral">{e.depreciationMethod}</Badge>{" "}
+              <Badge tone="neutral">{humanize(e.assetCategory)}</Badge>{" "}
+              <Badge tone="neutral">{DEPRECIATION_METHOD_LABELS[e.depreciationMethod] || e.depreciationMethod}</Badge>{" "}
               {e.assetCategory === "vehicle" &&
                 !(e.businessUseConfirmed && e.luxuryAutoExempt) && (
                   <Button
@@ -1449,7 +1370,7 @@ export function ExpensesTab() {
           }}
         >
           {" "}
-          <Field label="Business Expenses" className="min-w-0">
+          <Field label="Tax year" className="min-w-0">
             <Select
               value={yearFilter}
               onChange={(e) => setYearFilter(e.target.value)}
@@ -1666,7 +1587,7 @@ export function ExpensesTab() {
               marginBottom: 8,
             }}
           >
-            By Schedule C Category
+            By Schedule C category
           </div>
           {summary.map((c, i) => (
             <Card
@@ -1713,7 +1634,7 @@ export function ExpensesTab() {
                   color: "var(--text-secondary)",
                 }}
               >
-                {c.count} items
+                {c.count === 1 ? "1 item" : `${c.count} items`}
               </span>{" "}
             </Card>
           ))}
@@ -1873,16 +1794,6 @@ export function FilingCalendarTab() {
           {actionError}
         </ActionFeedback>
       )}{" "}
-      <h2
-        style={{
-          fontSize: 18,
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          marginBottom: 14,
-        }}
-      >
-        Tax Filing Calendar
-      </h2>
       {/* Upcoming */}
       <div
         style={{
@@ -1891,7 +1802,7 @@ export function FilingCalendarTab() {
           marginBottom: 8,
         }}
       >
-        Upcoming Deadlines
+        Upcoming deadlines
       </div>
       {upcoming.length === 0 && (
         <div
@@ -1944,7 +1855,7 @@ export function FilingCalendarTab() {
                   STATUS_COLORS[f.status] === "var(--waves-ring-alert)" ? "alert" : "neutral"
                 }
               >
-                {f.status}
+                {humanize(f.status)}
               </Badge>{" "}
               <span className="u-nums"
                 style={{
@@ -1956,8 +1867,8 @@ export function FilingCalendarTab() {
                 {du > 0
                   ? `${du}d`
                   : du === 0
-                    ? "TODAY"
-                    : `${Math.abs(du)}d OVERDUE`}
+                    ? "Today"
+                    : `${Math.abs(du)}d overdue`}
               </span>{" "}
             </div>{" "}
             <div
@@ -2050,7 +1961,7 @@ export function FilingCalendarTab() {
               }}
             >
               {" "}
-              <Badge tone="neutral">{f.status}</Badge>{" "}
+              <Badge tone="neutral">{humanize(f.status)}</Badge>{" "}
               <span
                 style={{
                   fontSize: 14,
@@ -2273,40 +2184,12 @@ export function AdvisorTab() {
           {actionError}
         </ActionFeedback>
       )}{" "}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between", flexWrap: "wrap", gap: 8,
-          alignItems: "center",
-          marginBottom: 16,
-        }}
-      >
-        {" "}
-        <div>
-          {" "}
-          <h2
-            style={{
-              fontSize: 18,
-              fontWeight: 500,
-              color: "var(--text-primary)",
-            }}
-          >
-            Tax Advisor
-          </h2>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-            }}
-          >
-            Sunday reports use portal records and filing dates.
-          </div>{" "}
-        </div>{" "}
+      <div className="flex justify-end" style={{ marginBottom: 16 }}>
         <Button
           onClick={handleRunAdvisor}
           disabled={!!pendingAction}
           type="button"
-          className="min-w-11"
+          className="min-w-11 max-sm:w-full"
           loading={pendingAction === "handleRunAdvisor"}
         >
           {"Run AI review"}
@@ -2336,7 +2219,7 @@ export function AdvisorTab() {
                 color: "var(--text-primary)",
               }}
             >
-              Action Items
+              Action items
             </div>
             <div className="flex items-center gap-2 u-mobile-slider max-md:basis-full" role="group" aria-label="Action item status">
             {["new", "reviewed", "acted_on", "dismissed"].map((s) => (
@@ -2350,7 +2233,7 @@ export function AdvisorTab() {
                 className="min-w-11"
                 disabled={!!pendingAction}
               >
-                {s.replace("_", " ")}{" "}
+                {humanize(s)}{" "}
                 {alertCounts[s] ? `(${alertCounts[s]})` : ""}
               </Button>
             ))}
@@ -2381,9 +2264,9 @@ export function AdvisorTab() {
                       : "neutral"
                   }
                 >
-                  {a.priority}
+                  {humanize(a.priority)}
                 </Badge>{" "}
-                <Badge tone="neutral">{a.type}</Badge>{" "}
+                <Badge tone="neutral">{humanize(a.type)}</Badge>{" "}
                 <span
                   style={{
                     fontSize: 14,
@@ -2431,7 +2314,7 @@ export function AdvisorTab() {
                     className="min-w-11"
                     disabled={!!pendingAction}
                   >
-                    Mark Reviewed
+                    Mark reviewed
                   </Button>
                 )}
                 {(a.status === "new" || a.status === "reviewed") && (
@@ -2507,7 +2390,7 @@ export function AdvisorTab() {
                   marginBottom: 8,
                 }}
               >
-                Regulation Changes Found
+                Regulation changes found
               </div>
               {r.regulationChanges.map((rc, i) => (
                 <Card
@@ -2577,7 +2460,7 @@ export function AdvisorTab() {
                   marginBottom: 8,
                 }}
               >
-                Savings Opportunities
+                Savings opportunities
               </div>
               {r.savingsOpportunities.map((s, i) => (
                 <Card
@@ -2603,7 +2486,7 @@ export function AdvisorTab() {
                           : "neutral"
                       }
                     >
-                      {s.priority}
+                      {humanize(s.priority)}
                     </Badge>{" "}
                     <span
                       style={{
@@ -2656,7 +2539,7 @@ export function AdvisorTab() {
                   marginBottom: 8,
                 }}
               >
-                Deduction Gaps
+                Deduction gaps
               </div>
               {r.deductionGaps.map((d, i) => (
                 <Card
@@ -2715,7 +2598,7 @@ export function AdvisorTab() {
                   marginBottom: 8,
                 }}
               >
-                Compliance Alerts
+                Compliance alerts
               </div>
               {r.complianceAlerts.map((a, i) => (
                 <Card
@@ -2736,7 +2619,7 @@ export function AdvisorTab() {
                         : "neutral"
                     }
                   >
-                    {a.severity}
+                    {humanize(a.severity)}
                   </Badge>{" "}
                   <span
                     style={{
@@ -2769,37 +2652,11 @@ export function AdvisorTab() {
           style={{
             padding: 40,
             textAlign: "center",
+            fontSize: 14,
+            color: "var(--text-secondary)",
           }}
         >
-          {" "}
-          <div
-            style={{
-              fontSize: 48,
-              marginBottom: 12,
-            }}
-          >
-            AI
-          </div>{" "}
-          <div
-            style={{
-              fontSize: 15,
-              fontWeight: 500,
-              color: "var(--text-primary)",
-              marginBottom: 6,
-            }}
-          >
-            No Advisor Reports Yet
-          </div>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-              maxWidth: 400,
-              margin: "0 auto",
-            }}
-          >
-            The next Sunday report will appear here.
-          </div>{" "}
+          No advisor reports yet. The next Sunday report will appear here.
         </div>
       )}
     </div>
@@ -2816,26 +2673,6 @@ function ExemptionsTab() {
     return <TaxReadFeedback read={read} label="exemptions" />;
   return (
     <div>
-      {" "}
-      <h2
-        style={{
-          fontSize: 18,
-          fontWeight: 500,
-          color: "var(--text-primary)",
-          marginBottom: 4,
-        }}
-      >
-        Tax Exemption Certificates
-      </h2>{" "}
-      <div
-        style={{
-          fontSize: 14,
-          color: "var(--text-secondary)",
-          marginBottom: 14,
-        }}
-      >
-        DR-14 exemption certificates for tax-exempt customers
-      </div>
       {exemptions.length === 0 ? (
         <div
           style={{
@@ -2845,8 +2682,7 @@ function ExemptionsTab() {
             fontSize: 14,
           }}
         >
-          No exemption certificates on file. Add one when a customer provides a
-          DR-14.
+          No DR-14 exemption certificates on file.
         </div>
       ) : (
         exemptions.map((e) => (
@@ -2879,7 +2715,7 @@ function ExemptionsTab() {
               <Badge tone="neutral">
                 {e.verified ? "Verified" : "Unverified"}
               </Badge>{" "}
-              <Badge tone="neutral">{e.exemptionType}</Badge>{" "}
+              <Badge tone="neutral">{humanize(e.exemptionType)}</Badge>{" "}
             </div>{" "}
             <div
               style={{
