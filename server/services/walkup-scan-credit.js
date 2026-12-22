@@ -114,7 +114,7 @@ async function ringWalkupScanReview(scan, { customerId, firstName, lastName, dat
       hasOpenLead: verdict === 'open_lead',
       hasAdLead: verdict === 'ad_lead',
       hasUnknownAddressMatch: verdict === 'unknown',
-      ...(verdict === 'late_text' ? { why: 'texted a quote link more than 14 days ago' } : {}),
+      textedLink: walkupTech.via === 'text' ? { late: walkupTech.late, onlyLate: verdict === 'late_text' } : null,
       dedupe: { dedupeKey: `walkup-scan-match:${customerId}:${walkupTech.id}`, dedupeWindowMs: SAME_SCAN_MS },
     });
   } catch (err) {

@@ -27,24 +27,25 @@ function intakeRecordLink(intake) {
   return `/admin/customers?customerId=${encodeURIComponent(intake.customer_id)}`;
 }
 
-async function ringExistingMatchAlert({ intake, technicianName, hasExistingCustomer, hasOpenLead, hasUnknownAddressMatch = false, hasAdLead = false, why, dedupe = {} }) {
+async function ringExistingMatchAlert({ intake, technicianName, hasExistingCustomer, hasOpenLead, hasUnknownAddressMatch = false, hasAdLead = false, textedLink = null, dedupe = {} }) {
   try {
     const who = prospectName(intake);
-    const [, reason] = [
-      [why, why],
-      [hasUnknownAddressMatch, 'logged a walk-up whose address could not be matched for certain'],
-      [hasExistingCustomer, 'logged a walk-up matching an existing customer'],
-      [hasOpenLead, 'logged a walk-up matching an open lead'],
-      [hasAdLead, 'logged a walk-up matching an ad lead'],
-      [true, 'logged a walk-up matching an existing record'],
+    const [, match] = [
+      [textedLink?.onlyLate, ''],
+      [hasUnknownAddressMatch, ' with an unconfirmed address match'],
+      [hasExistingCustomer, ' matching an existing customer'],
+      [hasOpenLead, ' matching an open lead'],
+      [hasAdLead, ' matching an ad lead'],
+      [true, ' matching an existing record'],
     ].find(([applies]) => applies);
+    const did = textedLink ? `texted a quote link${textedLink.late ? ' over 14 days ago' : ''}` : 'logged a walk-up';
     await raiseAdminAlert('lead', {
       area: 'Leads',
       action: fitAction('Leads', who, [
         (n) => `review walk-up credit for ${n}`,
         (n) => `check walk-up match ${n}`,
       ]),
-      why: `${techFirst(technicianName)} ${reason}; Sold by stayed blank for office review.`,
+      why: `${techFirst(technicianName)} ${did}${match}; Sold by stayed blank.`,
       severity: 'needs-you',
       link: intakeRecordLink(intake),
       subject: intake.lead_id

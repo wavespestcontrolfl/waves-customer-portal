@@ -8,7 +8,6 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { resolveFormTech } = require('../services/lead-webhook-intake');
 const { checkWalkupScan, stampWalkupScan, ringWalkupScanReview, walkupScanNote } = require('../services/walkup-scan-credit');
 const { autoFillSoldBy } = require('../services/estimate-sold-by');
-const adminAlerts = require('../services/tech-walkup-alerts');
 
 jest.setTimeout(60000);
 const PHONE = '+19415550177';
@@ -54,18 +53,21 @@ postgres('credit for a texted quote link', () => {
     expect(await autoFillSoldBy(trx, await trx('estimates').where({ id: estimate }).first())).toMatchObject({ sold_by_source: 'scan', sold_by_technician_id: tech });
   });
 
-  it('after 14 days the office decides, and its alert says why', async () => {
-    const ring = jest.spyOn(adminAlerts, 'ringExistingMatchAlert').mockResolvedValue();
-    await text({}, 14 * 24 + 1);
-    const { customerId, scan } = await submit(await form());
-    expect(scan.verdict).toBe('late_text');
-    await ringWalkupScanReview(scan, { customerId, firstName: 'Sample', lastName: 'Customer', database: trx });
-    expect(ring.mock.calls[0][0]).toMatchObject({ why: 'texted a quote link more than 14 days ago', hasExistingCustomer: false });
-  });
-
-  it('an existing customer goes to the office, however new the text', async () => {
-    await text();
-    expect((await submit(await form(), { account: undefined })).scan.verdict).toBe('existing_customer');
+  // The real alert rules run (110 characters, one sentence); a break would throw here and nothing would ring.
+  it.each([
+    ['late_text', 15 * 24, {}, 'Christopher texted a quote link over 14 days ago; Sold by stayed blank.'],
+    ['existing_customer', 2, { account: undefined }, 'Christopher texted a quote link matching an existing customer; Sold by stayed blank.'],
+    ['existing_customer', 15 * 24, { account: undefined }, 'Christopher texted a quote link over 14 days ago matching an existing customer; Sold by stayed blank.'],
+    ['ad_lead', 15 * 24, { leadSource: { channel: 'paid' } }, 'Christopher texted a quote link over 14 days ago matching an ad lead; Sold by stayed blank.'],
+    ['unknown', 15 * 24, null, 'Christopher texted a quote link over 14 days ago with an unconfirmed address match; Sold by stayed blank.'],
+  ])('%s after %s hours: the office decides, and reads that it was a text and how old', async (verdict, hours, customer, why) => {
+    const notify = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockResolvedValue({});
+    await trx('technicians').where({ id: tech }).update({ name: 'Christopher Sample' });
+    await text({}, hours);
+    const { customerId, scan } = await submit(await form(), customer || {});
+    if (customer) expect(scan.verdict).toBe(verdict);
+    await ringWalkupScanReview({ ...scan, verdict }, { customerId, firstName: 'Sample', lastName: 'Customer', database: trx });
+    expect(notify.mock.calls.map((call) => call[2])).toEqual([why]);
   });
 
   it('nobody for another number, another form, or no text', async () => {
