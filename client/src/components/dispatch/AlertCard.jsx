@@ -158,10 +158,43 @@ const RECORD_ID_KEY = /(?:^id|_ids?|Ids?)$/;
 const UUID_VALUE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE_VALUE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/;
 
-function isReadableFact([key, value]) {
+const MONEY_KEY = /^(?:amount|feeAmount)$/;
+const invoiceHref = (id) => `/admin/invoices?invoice=${encodeURIComponent(id)}`;
+
+function isReadableKey(key, value) {
   if (key === 'source' || SENTENCE_KEYS.includes(key) || RECORD_ID_KEY.test(key)) return false;
-  if (value === null || value === '' || typeof value === 'object') return false;
-  return !UUID_VALUE.test(String(value));
+  return value !== null && value !== undefined && value !== '' && !UUID_VALUE.test(String(value));
+}
+
+// One payload value in words: dollars for an amount, plain words for a code, and a nested value's own readable parts.
+function factText(key, value) {
+  if (Array.isArray(value)) return value.filter((v) => isReadableKey('', v)).map((v) => factText(key, v)).filter(Boolean).join('; ');
+  if (value && typeof value === 'object') {
+    return Object.entries(value).filter(([k, v]) => isReadableKey(k, v))
+      .map(([k, v]) => `${plainWords(k)} ${factText(k, v)}`).join(', ');
+  }
+  if (MONEY_KEY.test(key) && Number.isFinite(Number(value))) return `$${Number(value).toFixed(2)}`;
+  return CODE_VALUE.test(value) ? plainWords(value) : String(value);
+}
+
+// Setup-fee money the office must bill by hand, and what is already billed (setup-fee-obligation.js): one line each.
+const MONEY_LIST_LABEL = { setupFeeParked: 'Setup fee to bill', existingSetupCharges: 'Setup fee already billed' };
+
+function payloadFacts(payload) {
+  return Object.entries(payload).filter(([key, value]) => isReadableKey(key, value)).flatMap(([key, value]) => {
+    if (MONEY_LIST_LABEL[key] && Array.isArray(value)) {
+      return value.map((row) => ({
+        label: MONEY_LIST_LABEL[key], text: factText('amount', row?.amount), href: row?.invoiceId ? invoiceHref(row.invoiceId) : null,
+      }));
+    }
+    return [{ label: plainWords(key), text: factText(key, value) }];
+  }).filter(({ text }) => text);
+}
+
+function payloadSentences(payload) {
+  return SENTENCE_KEYS.map((key) => payload[key])
+    .filter((text) => typeof text === 'string' && text.trim())
+    .map((text) => (CODE_VALUE.test(text) ? plainWords(text) : text));
 }
 
 // The records a payload names by id, as links: the id itself says nothing to a dispatcher.
@@ -169,7 +202,7 @@ function payloadRecordLinks(alert) {
   const { invoiceId, invoiceIds, customerId } = alert.payload || {};
   const invoices = [...new Set([invoiceId, ...(Array.isArray(invoiceIds) ? invoiceIds : [])].filter(Boolean))];
   const links = invoices.map((id, i) => ({
-    href: `/admin/invoices?invoice=${encodeURIComponent(id)}`,
+    href: invoiceHref(id),
     label: invoices.length > 1 ? `Open invoice ${i + 1}` : 'Open invoice',
   }));
   if (customerId) links.push({ href: `/admin/customers?customerId=${encodeURIComponent(customerId)}`, label: 'Open customer' });
@@ -181,10 +214,8 @@ function GenericBody({ alert }) {
   // invisible until the UI catches up: its sentences first, then its plain
   // facts, then links to the records it names.
   const payload = alert.payload || {};
-  const sentences = SENTENCE_KEYS.map((key) => payload[key])
-    .filter((text) => typeof text === 'string' && text.trim())
-    .map((text) => (CODE_VALUE.test(text) ? plainWords(text) : text));
-  const facts = Object.entries(payload).filter(isReadableFact);
+  const sentences = payloadSentences(payload);
+  const facts = payloadFacts(payload);
   const links = payloadRecordLinks(alert);
   return (
     <div className="text-14 text-ink-primary">
@@ -198,10 +229,11 @@ function GenericBody({ alert }) {
       {sentences.map((text) => <p key={text} className="[overflow-wrap:anywhere]">{text}</p>)}
       {facts.length > 0 && (
         <dl className="mt-1 text-ink-secondary">
-          {facts.map(([key, value]) => (
-            <div key={key} className="flex gap-2">
-              <dt>{plainWords(key)}:</dt>
-              <dd className="min-w-0 [overflow-wrap:anywhere]">{CODE_VALUE.test(value) ? plainWords(value) : String(value)}</dd>
+          {facts.map(({ label, text, href }, i) => (
+            <div key={`${label}-${i}`} className="flex flex-wrap items-center gap-x-2">
+              <dt>{label}:</dt>
+              <dd className="min-w-0 [overflow-wrap:anywhere]">{text}</dd>
+              {href && <dd><a href={href} className="inline-flex min-h-11 items-center text-ink-primary underline underline-offset-2">Open invoice</a></dd>}
             </div>
           ))}
         </dl>
@@ -454,6 +486,21 @@ const PRETTY_HEADER_LABEL = {
   tech_out_overflow: 'Needs a decision',
 };
 
+const isTrackingAlert = (alert) => alert?.payload?.source === 'no_show_detector';
+
+function alertHeaderLabel(alert) {
+  return isTrackingAlert(alert) ? 'Missing tracking' : PRETTY_HEADER_LABEL[alert?.type] || plainWords(alert?.type);
+}
+
+// The words a card shows, so the Alerts page search finds it by what is on screen.
+export function alertCardWords(alert) {
+  const payload = alert?.payload || {};
+  const words = [alertHeaderLabel(alert), ...payloadSentences(payload)];
+  // Only the fallback body prints the payload's facts.
+  if (!isTrackingAlert(alert) && !TYPE_RENDERERS[alert?.type]) words.push(...payloadFacts(payload).map(({ label, text }) => `${label}: ${text}`));
+  return words.join(' ');
+}
+
 function buildAlertCardButtons({
   alert, isNotClosedOut, showOpenJob, showOpenCloseout, canDecide,
   resolving, deciding, onOpenJob, onOpenCloseout, onDecide, onResolve,
@@ -524,7 +571,7 @@ function AlertCardFooter(props) {
 
 export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout, onDecide }) {
   const severity = SEVERITY[alert.severity] || { ...SEVERITY.info, label: alert.severity };
-  const tracking = alert.payload?.source === 'no_show_detector';
+  const tracking = isTrackingAlert(alert);
   const Body = tracking ? TrackingBody : (TYPE_RENDERERS[alert.type] || GenericBody);
   const [resolving, setResolving] = useState(false);
   const [resolveError, setResolveError] = useState(null);
@@ -582,7 +629,7 @@ export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout,
             {severity.label}
           </span>
           <span className="text-14 font-bold text-ink-secondary break-words">
-            {tracking ? 'Missing tracking' : PRETTY_HEADER_LABEL[alert.type] || plainWords(alert.type)}
+            {alertHeaderLabel(alert)}
           </span>
         </div>
         <span className="text-14 text-ink-secondary flex-shrink-0 u-nums">

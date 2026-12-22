@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Bell, ChevronRight } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import AlertCard from "../../components/dispatch/AlertCard";
+import AlertCard, { alertCardWords } from "../../components/dispatch/AlertCard";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, SearchInput, UiSurface, buttonStyles, useConfirmDialog } from "../../components/ui";
 import { useDispatchAlerts } from "../../hooks/useDispatchAlerts";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -40,7 +40,7 @@ function dispatchAlertSearchText(alert) {
   return [
     alert?.type, alert?.severity, alert?.tech_name, alert?.customer_first_name, alert?.customer_last_name,
     alert?.service_type, alert?.scheduled_date, p.tech_name, p.techName, p.customer_name,
-    p.customer_first_name, p.customer_last_name, p.service_type, p.message, p.date,
+    p.customer_first_name, p.customer_last_name, p.service_type, p.date, alertCardWords(alert),
     Array.isArray(p.issues) ? p.issues.join(" ") : "",
   ].filter(Boolean).join(" ");
 }

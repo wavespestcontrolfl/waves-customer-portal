@@ -357,6 +357,23 @@ describe("AdminAlertsPage", () => {
     expect(screen.getByText("No loaded board alerts match your search.")).toBeInTheDocument();
   });
 
+  it("finds Board alerts by the words on their cards", () => {
+    const alert = (id, type, payload = {}) => ({ id, type, severity: "warn", created_at: new Date().toISOString(), payload });
+    mockUseDispatchAlerts.mockReturnValue({ ...DEFAULT_DISPATCH, total: 2, alerts: [
+      alert("b-1", "setup_fee_office_billing", { amount: 99 }), alert("b-2", "visit_closeout_review", { detail: "Owes a review ask." }),
+    ] });
+    renderAlerts("/admin/alerts?tab=dispatch");
+    const search = (value) => fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value } });
+    for (const words of ["setup fee needs", "$99.00"]) {
+      search(words);
+      expect(screen.getByText("Setup fee needs billing")).toBeInTheDocument();
+      expect(screen.queryByText("Closeout needs review")).toBeNull();
+    }
+    search("review ask");
+    expect(screen.getByText("Closeout needs review")).toBeInTheDocument();
+    expect(screen.queryByText("Setup fee needs billing")).toBeNull();
+  });
+
   it("tells the header bell to re-read its count after Done, Open and Mark all read", async () => {
     const onChanged = vi.fn();
     window.addEventListener("waves:sms-unread-changed", onChanged);

@@ -239,6 +239,29 @@ describe('unknown alert type', () => {
     expect(screen.getByRole('link', { name: 'Open customer' }).getAttribute('href')).toBe('/admin/customers?customerId=cust-1');
     expect(container.textContent).not.toMatch(/7f0c2f0e|record_payment|\[/);
   });
+
+  it('keeps the setup-fee amounts the office bills by hand, in dollars, with the invoices that already bill part of it', () => {
+    const show = (type, payload) => render(<AlertCard alert={{ id: type, type, severity: 'warn', created_at: new Date().toISOString(), payload }} />);
+    const parked = show('visit_closeout_review', { payment: 'office_required', setupFeeParked: [{ amount: 99, seriesId: 's-1', alertId: 'a-1' }, { amount: 49.5, seriesId: 's-2', alertId: 'a-2' }] });
+    expect(parked.container.textContent).toContain('Setup fee to bill:$99.00');
+    expect(parked.container.textContent).toContain('Setup fee to bill:$49.50');
+    parked.unmount();
+
+    const { container } = show('setup_fee_office_billing', { amount: 59, feeAmount: 99, existingSetupCharges: [{ invoiceId: 'inv-9', amount: 40 }] });
+    expect(container.textContent).toContain('Amount:$59.00');
+    expect(container.textContent).toContain('Setup fee already billed:$40.00');
+    expect(screen.getByRole('link', { name: 'Open invoice' }).getAttribute('href')).toBe('/admin/invoices?invoice=inv-9');
+  });
+
+  it('shows the readable parts of a nested field it does not know', () => {
+    const { container } = render(<AlertCard alert={{
+      id: 'a', type: 'some_future_type', severity: 'info', created_at: new Date().toISOString(),
+      payload: { limits: [{ name: 'Nitrogen', totalAmount: 4, rowId: 'x-1' }], zones: ['front', 'back'] },
+    }} />);
+    expect(container.textContent).toContain('Limits:Name Nitrogen, Total amount 4');
+    expect(container.textContent).toContain('Zones:front; back');
+    expect(container.textContent).not.toMatch(/x-1|\{/);
+  });
 });
 
 // "Visit not closed out" (services/not-closed-out.js, owner 2026-10-03): the card
