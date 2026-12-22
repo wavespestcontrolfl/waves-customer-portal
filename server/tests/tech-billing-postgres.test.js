@@ -136,6 +136,12 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect(await bells()).toHaveLength(1);
     expect((await voidIt()).status).toBe(200);
     expect(await bells()).toHaveLength(1);
+
+    // Somebody else's void lands first: this request loses and must not take the credit.
+    const raced = await invoiceFor(mockTech.id);
+    const hold = jest.spyOn(renewals, 'acquireTermiteGateAtEntry').mockImplementationOnce(async (conn) => { await conn('invoices').where({ id: raced.id }).update({ status: 'void' }); });
+    try { expect((await request('POST', `/invoices/${raced.id}/void`)).status).toBe(409); } finally { hold.mockRestore(); }
+    expect(await bells()).toHaveLength(1);
   });
 
   test('a tapped annual prepay rings with who took it; an ordinary visit tap and an admin\'s tap do not', async () => {

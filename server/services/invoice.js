@@ -12268,6 +12268,7 @@ const InvoiceService = {
       await require("./tech-billing").fenceTechRoute(trx, billingTech, updated.customer_id);
       invoice = updated;
     });
+    require("./tech-billing").noteCommitted(billingTech, invoice);
     await require("./project-report-hold").closeClearedHoldBells(clearedWdoHoldProjectIds);
     await alertIfMembershipDuesCoverageReleased(invoice, { releasedBy: "voided" });
     await stopInvoiceFollowupSequence(id, "invoice_voided");
