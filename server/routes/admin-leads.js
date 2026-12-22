@@ -21,6 +21,7 @@ const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
 const { nanpPhoneProblem } = require('../utils/phone');
 const { leadServiceDisplay, catalogNameIndex } = require('../utils/lead-service-display');
+const { HEARD_ABOUT_OPTIONS, heardAboutHistory, sanitizeHeardAbout, staffHeardAboutUpdate } = require('../services/heard-about');
 const { DIALED_PHONE_SQL, joinFirstContactLine, sourceEvidenceLabelSql, withSourceEvidence } = require('../services/lead-source-evidence');
 const { projectRelatedVisits } = require('../services/related-visit-links');
 const { withQuotePath, quotePathReport } = require('../services/lead-quote-paths');
@@ -121,6 +122,7 @@ const createLeadSchema = Joi.object({
   is_residential: Joi.boolean(),
   is_commercial: Joi.boolean(),
   notes: Joi.string().trim().max(5000).allow('', null),
+  heard_about: Joi.string().valid(...HEARD_ABOUT_OPTIONS).allow('', null),
   // Builder termite warranty the prospect holds today (new-construction
   // takeover leads). Provider is a data field — competitor names belong here,
   // never in code or customer copy. Expiry is a DATE-shaped string; the
@@ -133,6 +135,15 @@ const createLeadSchema = Joi.object({
     return value;
   }).allow('', null),
 }).unknown(true);
+
+function leadUpdateDescription(current, updates) {
+  if (updates.status && updates.status !== current.status) return `Status: ${current.status} → ${updates.status}`;
+  const { updated_at: _at, heard_about_prompt: _prompt, ...edited } = updates;
+  const { heard_about: heardAbout, ...others } = edited;
+  const parts = Object.keys(others).length || heardAbout === undefined ? [`Lead updated: ${Object.keys(others).join(', ')}`] : [];
+  if (heardAbout !== undefined) parts.push(heardAboutHistory(current.heard_about, heardAbout));
+  return parts.join('. ');
+}
 
 // The signed-in staff member's name for lead history. technicians has one `name`
 // column (no first_name / last_name), so reading those wrote "undefined " or "".
@@ -1103,7 +1114,7 @@ router.post('/', async (req, res, next) => {
     const {
       first_name, last_name, phone, email, address, city, zip,
       lead_source_id, lead_type, service_interest, urgency,
-      is_residential, is_commercial, notes,
+      is_residential, is_commercial, notes, heard_about,
       builder_warranty_provider, builder_warranty_expires_on,
     } = validated;
 
@@ -1121,6 +1132,7 @@ router.post('/', async (req, res, next) => {
       is_commercial: is_commercial === true,
       builder_warranty_provider: builder_warranty_provider || null,
       builder_warranty_expires_on: builder_warranty_expires_on || null,
+      heard_about: sanitizeHeardAbout(heard_about),
       first_contact_at: new Date(),
       first_contact_channel: 'manual',
       status: 'new',
@@ -1451,6 +1463,7 @@ router.put('/:id', async (req, res, next) => {
       if (updates.email !== undefined && updates.email !== currentEmailKey) {
         updates.email_confirmed_at = new Date();
       }
+      Object.assign(updates, staffHeardAboutUpdate(req.body, current));
       const statusChanged = updates.status && updates.status !== current.status;
       // Match booking/conversion semantics: first win owns the timestamp.
       // Reopening and retrying a manual win never re-dates earned revenue.
@@ -1465,9 +1478,7 @@ router.put('/:id', async (req, res, next) => {
       await trx('lead_activities').insert({
         lead_id: req.params.id,
         activity_type: statusChanged ? 'status_change' : 'updated',
-        description: statusChanged
-          ? `Status: ${current.status} → ${updates.status}`
-          : `Lead updated: ${Object.keys(updates).filter(k => k !== 'updated_at').join(', ')}`,
+        description: leadUpdateDescription(current, updates),
         performed_by: performedBy,
         metadata: JSON.stringify({ ...updates, ...(statusChanged ? { previous_status: current.status } : {}) }),
       });

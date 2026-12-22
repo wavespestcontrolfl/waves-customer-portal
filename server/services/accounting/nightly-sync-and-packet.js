@@ -229,7 +229,7 @@ async function runMonthlyClosePacket({ month = null, now = new Date(), conn = db
   const label = monthLabel(packet.month);
   const why = packet.exceptions.length
     ? `${packet.exceptions.length} close exception${packet.exceptions.length === 1 ? '' : 's'} to check before filing DR-15.`
-    : 'Profit and loss, DR-15 sales tax, and Stripe clearing are ready in Reports.';
+    : 'Profit and loss, DR-15 sales tax, and Stripe clearing are ready on the Close page.';
   // Category 'tax' keeps the monthly close packet in KEEP_UNTIL_SETTLED_CATEGORIES so it never
   // silently expires via quiet-72h before DR-15 filing; area 'Billing' matches admin-alert-compose AREAS.
   const alert = await raiseAdminAlert('tax', {
@@ -237,7 +237,7 @@ async function runMonthlyClosePacket({ month = null, now = new Date(), conn = db
     action: `review ${label} close packet`,
     why,
     severity: 'needs-you',
-    link: `/admin/accounting?tab=reports&report=monthly-packet&month=${encodeURIComponent(packet.month)}`,
+    link: `/admin/accounting?tab=close&month=${encodeURIComponent(packet.month)}`,
     subject: { type: 'check', id: dedupeKey },
     doneWhen: 'monthly_packet_reviewed',
     who: 'person',

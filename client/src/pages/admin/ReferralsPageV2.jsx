@@ -116,8 +116,6 @@ function Stat({ label, value, sub }) {
         style={{
           color: D.muted,
           fontSize: 14,
-          textTransform: "uppercase",
-          letterSpacing: 1,
           marginBottom: 6,
         }}
       >
@@ -176,9 +174,7 @@ function Badge({ status }) {
         fontSize: 14,
         fontFamily: MONO,
         fontWeight: state === "active" || state === "alert" ? 500 : 400,
-        textTransform: "uppercase",
         color,
-        letterSpacing: "0.04em",
       }}
     >
       <span
@@ -212,8 +208,6 @@ function MilestoneBadge({ level }) {
         borderRadius: 3,
         background: D.bg,
         color: c,
-        textTransform: "uppercase",
-        letterSpacing: 0.5,
       }}
     >
       {label}
@@ -229,8 +223,6 @@ const thSt = {
   fontWeight: 500,
   color: D.muted,
   borderBottom: `1px solid ${D.border}`,
-  textTransform: "uppercase",
-  letterSpacing: "0.5px",
 };
 const thR = { ...thSt, textAlign: "right" };
 const recordRow = "ui-table-row max-[1100px]:!px-0 last:!border-b-0";
@@ -258,7 +250,7 @@ function ReferralSearch({ className = "", ...props }) {
   return (
     <span className={`relative block min-w-0 ${className}`}>
       <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-      <input {...props} type="search" enterKeyHint="search" autoComplete="off" style={{ ...inputSt, paddingLeft: 40, minHeight: 44, fontSize: 16 }} />
+      <input {...props} type="search" enterKeyHint="search" autoComplete="off" style={{ ...inputSt, paddingLeft: 40, paddingRight: 40, minHeight: 44, fontSize: 16 }} />
     </span>
   );
 }
@@ -449,21 +441,20 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
 
+  const searchSeq = useRef(0); // only the newest text's answer shows, never older rows under new text
   const runSearch = async (q) => {
+    const seq = ++searchSeq.current;
     setSearch(q);
-    if (q.trim().length < 2) {
-      setResults([]);
-      return;
-    }
+    setResults([]);
+    if (q.trim().length < 2) return;
     try {
       const r = await af(
         `/admin/customers?search=${encodeURIComponent(q.trim())}&limit=8`,
       );
-      setResults(
-        (r.customers || []).filter((c) => c.id !== item.customerId),
-      );
-    } catch {
-      setResults([]);
+      if (seq !== searchSeq.current) return;
+      setResults((r.customers || []).filter((c) => c.id !== item.customerId));
+    } catch (e) {
+      if (seq === searchSeq.current) flash("Error: " + e.message);
     }
   };
 

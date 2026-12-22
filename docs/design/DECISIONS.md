@@ -3801,3 +3801,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Supersedes** The 2026-12-20 cost over every customer won.
 **Retained** The Retention section's tile still counts every customer over the chosen dates. Plan rates are today's or the one saved at cancellation, so price changes are not counted.
 **Revisit if** plan rates are stored by month far enough back to read 12 months of real history.
+
+## 2026-12-22: the dashboard opens on Key numbers
+
+Owner: the dashboard shows far too much; it should open on the few numbers that grow Waves, and stay interactive.
+
+- `/admin/dashboard` opens on **Key numbers**: today at a glance (revenue per technician, stops done, overdue visits, overdue invoices, leads waiting), then five numbers: recurring revenue this month, revenue per route day, cost to win a plan customer, plan revenue kept, and profit after the owner's pay. Picking a number fills one chart, which also shows as a table. On a phone the chart opens under its row.
+- The five earlier sections are unchanged under **All reports**. A `?tab=` link that names one still opens it; any other opens Key numbers.
+- Fill Open Hours moved from the dashboard to the Schedule tab, admins only, where the hours are.
+- A number that is loading, unavailable or empty says so and never shows zero. A profit month stored without the owner's pay is labelled that way. A paid source that won no plan customer leads the cost list with no bar.
+- "Where $100 went" shows the costs Waves stores by month. Marketing has no line of its own there, so it sits in "Everything else" with vehicles and insurance.

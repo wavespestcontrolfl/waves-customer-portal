@@ -180,7 +180,7 @@ async function main() {
 
       await page.getByRole('button', { name: 'Credentials' }).click();
       await page.getByText('Synthetic operating license', { exact: true }).waitFor();
-      await page.getByRole('button', { name: '+ Add Credential' }).click();
+      await page.getByRole('button', { name: 'Add credential' }).click();
       await page.getByRole('dialog', { name: 'Add credential' }).waitFor();
       await page.screenshot({ path: path.join(output, `${name}-credential-dialog.png`), fullPage: true });
       await page.getByRole('button', { name: 'Cancel' }).click();
