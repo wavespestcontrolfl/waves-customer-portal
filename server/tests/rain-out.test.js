@@ -1292,6 +1292,50 @@ describe('rain-out service', () => {
       expect(emitDispatchJobUpdate).not.toHaveBeenCalled();
     });
 
+    // An approved Intelligence Bar card (quick_move): the writer is bound to what the card showed.
+    describe('bound to an approved card', () => {
+      const approved = (over) => ({
+        expect: { status: 'confirmed', scheduled_date: '2026-06-11', window_start: '09:00', window_end: '10:00', technician_id: 'tech-1', visit_id: null },
+        occurrences: null, conflictSnapshot: [], moveGuard: jest.fn(), ...over,
+      });
+
+      test('a plan move carries the shown visits, overlaps and guard to the series writer', async () => {
+        process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+        wireRecurring();
+        const card = approved({ occurrences: [{ id: 'svc-1' }] });
+        await RainOut.commit({ ...DAY_MOVE_ARGS, approved: card });
+        expect(SmartRebooker.rescheduleSeries.mock.calls[0][5]).toMatchObject({
+          expectOccurrences: card.occurrences, expectConflictSnapshot: [], moveGuard: card.moveGuard,
+          expectAnchor: { scheduled_date: '2026-06-11', window_start: '09:00', window_end: '10:00' },
+        });
+        // A technician pin there would demand one technician for every later visit; the guard checks this visit's.
+        expect(SmartRebooker.rescheduleSeries.mock.calls[0][5].expectAnchor).not.toHaveProperty('technician_id');
+      });
+
+      test('guard: a plan that cannot shift as shown moves nothing, never this visit alone', async () => {
+        process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+        wireRecurring();
+        SmartRebooker.rescheduleSeries.mockRejectedValueOnce(Object.assign(new Error('The recurring dates or windows changed.'), { statusCode: 409 }));
+        const result = await RainOut.commit({ ...DAY_MOVE_ARGS, approved: approved({ occurrences: [{ id: 'svc-1' }] }) });
+        expect(result.ok).toBe(false);
+        expect(result.results[0]).toMatchObject({ ok: false, statusCode: 409 });
+        expect(SmartRebooker.reschedule).not.toHaveBeenCalled();
+      });
+
+      test('a single move carries the shown slot into the write; one that now moves its plan is refused', async () => {
+        wireRecurring();
+        const card = approved();
+        await RainOut.commit({ ...DAY_MOVE_ARGS, approved: card });
+        expect(SmartRebooker.reschedule.mock.calls[0][5]).toMatchObject({ expect: card.expect, expectConflictSnapshot: [], moveGuard: card.moveGuard, visitPolicy: 'single' });
+        SmartRebooker.reschedule.mockClear();
+        process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+        wireRecurring();
+        expect((await RainOut.commit({ ...DAY_MOVE_ARGS, approved: approved() })).results[0]).toMatchObject({ ok: false, statusCode: 409 });
+        expect(SmartRebooker.reschedule).not.toHaveBeenCalled();
+        expect(SmartRebooker.rescheduleSeries).not.toHaveBeenCalled();
+      });
+    });
+
     // Size rule (owner 2026-10-31, lawn_rounds_9 only): a move of 7 days or fewer inside the round
     // moves only this visit; a bigger one, or one that leaves the round, keeps the series shift.
     describe('lawn rounds size rule', () => {

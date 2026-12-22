@@ -46,7 +46,7 @@ function push({ sha = codeSha, refs = ['refs/heads/feature'], env = {}, hook = p
   const run = spawnSync('bash', [hook, 'origin'], {
     cwd: work, encoding: 'utf8', timeout: 60000,
     input: refs.map((ref) => `refs/heads/feature ${sha} ${ref} ${ZERO}\n`).join(''),
-    env: cleanEnv({ HOME: home, SKIP_CODEX_REVIEW: '1', SKIP_PR_OVERLAP: '1', ...env }),
+    env: cleanEnv({ HOME: home, SKIP_CODEX_REVIEW: '1', SKIP_PR_OVERLAP: '1', RUN_RELATED_TESTS_LOCALLY: '1', ...env }),
   });
   const rows = fs.existsSync(logFile()) && fs.statSync(logFile()).isFile()
     ? fs.readFileSync(logFile(), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
@@ -169,6 +169,14 @@ describe('pre-push check log', () => {
     fs.rmSync(logFile());
     expect(push({ sha: docsSha, env: { SKIP_RELATED_TESTS: '1', SKIP_AI_FENCES: '1', SKIP_MIGRATION_GUARD: '1' } })
       .rows.filter((r) => ['related-tests', 'ai-fences', 'migration-guard', 'split-cap'].includes(r.check))).toEqual([]);
+  });
+
+  test('GitHub runs the related tests: a normal push does not run them here and writes no line', () => {
+    setScript('related-tests', reports('blocked', 'server tests failed', 1));
+    const run = push({ env: { RUN_RELATED_TESTS_LOCALLY: '' } });
+    expect(run.status).toBe(0);
+    expect(run.row('related-tests')).toBeUndefined();
+    expect(run.output).toContain('GitHub runs the related tests for this push');
   });
 
   test('one commit pushed to two branches is one line per check', () => {

@@ -93,6 +93,29 @@ describe('auditGateEnv', () => {
     });
   });
 
+  test('validates the shadow, live and version-number gates by what each reader accepts', () => {
+    const shadowOnly = ['GATE_AUTO_DISPATCH_MULTIDAY_SOLVER', 'GATE_RECURRING_BIRTH_CORRIDOR', 'GATE_ALERT_CLEAR_AGENT', 'GATE_PHOTO_PRIVACY'];
+    const shadowOrTrue = ['GATE_SMS_UNANSWERED_REPLY', 'GATE_PROMISE_RECORD_EVIDENCE', 'GATE_PREPAY_MINT_PRICE_HOLD'];
+    const invalid = (name, value) => auditGateEnv({ [name]: value }).invalid;
+    for (const name of [...shadowOnly, ...shadowOrTrue, 'GATE_SERVICE_LINE_MAP']) {
+      for (const ok of ['shadow', 'off', 'false']) expect(invalid(name, ok)).toEqual([]);
+      expect(invalid(name, 'maybe')).toEqual([`${name}=maybe`]);
+    }
+    for (const name of shadowOnly) for (const bad of ['true', 'live']) expect(invalid(name, bad)).toEqual([`${name}=${bad}`]);
+    for (const name of shadowOrTrue) {
+      expect(invalid(name, 'true')).toEqual([]);
+      expect(invalid(name, 'live')).toEqual([`${name}=live`]);
+    }
+    expect(invalid('GATE_SERVICE_LINE_MAP', 'live')).toEqual([]);
+    expect(invalid('GATE_SERVICE_LINE_MAP', 'true')).toEqual(['GATE_SERVICE_LINE_MAP=true']);
+    // These two readers compare the raw string, so a capital letter reads as off.
+    for (const name of ['GATE_ALERT_CLEAR_AGENT', 'GATE_SMS_UNANSWERED_REPLY']) expect(invalid(name, 'Shadow')).toEqual([`${name}=Shadow`]);
+    for (const ok of ['161', '7']) expect(invalid('GATE_SMS_VOICE_PROFILE_PIN', ok)).toEqual([]);
+    for (const bad of ['0', '-3', '5.5', 'v161', 'true', '1234567890']) {
+      expect(invalid('GATE_SMS_VOICE_PROFILE_PIN', bad)).toEqual([`GATE_SMS_VOICE_PROFILE_PIN=${bad}`]);
+    }
+  });
+
   test('flags loose boolean gates with garbage values while accepting extraKnownGates', () => {
     const res = auditGateEnv(
       {

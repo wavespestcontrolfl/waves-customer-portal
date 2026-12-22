@@ -8,7 +8,7 @@ const state = {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/knowledge/wiki-qa', () => ({ query: jest.fn(), lookup: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({
-  adminAuthenticate: (req, _res, next) => { req.techRole = req.headers['x-role'] || 'technician'; req.technicianId = 'tech-1'; next(); },
+  adminAuthenticate: (req, res, next) => { if (req.headers['x-role'] === 'signed-out') return res.status(401).json({ error: 'Sign in' }); req.techRole = req.headers['x-role'] || 'technician'; req.technicianId = 'tech-1'; return next(); },
   requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 jest.mock('../models/db', () => jest.fn((table) => {
@@ -231,8 +231,17 @@ describe('GET /api/tech/knowledge/reference', () => {
       const nonchem = body.protocols.find((p) => p.id === 'field_nonchemical');
       expect(nonchem.visits.map((v) => v.visitType)).toEqual(['Mud Dauber Nest Removal', 'Web Sweep', 'Wildlife Trapping — Refer Out']);
 
-      // Species: approved entries present
-      expect(Array.isArray(body.species)).toBe(true);
+      // Species: approved entries, each with its fully credited pictures
+      const ant = body.species.find((s) => s.id === 'ghost-ant');
+      expect(ant.libraryPhotos.length).toBeGreaterThan(0);
+      for (const photo of body.species.flatMap((s) => s.libraryPhotos)) {
+        expect(photo.author).toBeTruthy();
+        expect(photo.license).toMatch(/^(CC|Public domain)/);
+        expect(photo.licenseUrl).toMatch(/^https:/);
+        expect(photo.source).toMatch(/^https:/);
+      }
+      const noPicture = body.species.find((s) => s.id === 'american-cockroach');
+      expect(noPicture.libraryPhotos).toEqual([]);
     });
   });
 
@@ -245,6 +254,29 @@ describe('GET /api/tech/knowledge/reference', () => {
       expect(body.protocols).toEqual([]);
       expect(body.species).toEqual([]);
       expect(body.products.map((p) => p.name)).toEqual(['Demand CS']);
+    });
+  });
+});
+
+describe('GET /api/tech/knowledge/species-photos/:id', () => {
+  const get = (base, id, role = 'technician') => fetch(`${base}/api/tech/knowledge/species-photos/${id}`, { headers: { 'x-role': role } });
+
+  test('serves the large and small picture to staff, cached on that phone only', async () => {
+    await withServer(async (base) => {
+      const large = await get(base, 'ghost-ant-1');
+      const small = await get(base, 'ghost-ant-1?size=small');
+      expect([large.status, small.status]).toEqual([200, 200]);
+      expect(large.headers.get('content-type')).toBe('image/webp');
+      expect(large.headers.get('cache-control')).toBe('private, max-age=86400');
+      expect((await small.arrayBuffer()).byteLength).toBeLessThan((await large.arrayBuffer()).byteLength);
+    });
+  });
+
+  test('refuses a signed-out request, an unknown id and a path', async () => {
+    await withServer(async (base) => {
+      expect((await get(base, 'ghost-ant-1', 'signed-out')).status).toBe(401);
+      expect((await get(base, 'nope-1')).status).toBe(404);
+      expect((await get(base, encodeURIComponent('../species-catalog-v1/index.json'))).status).toBe(404);
     });
   });
 });

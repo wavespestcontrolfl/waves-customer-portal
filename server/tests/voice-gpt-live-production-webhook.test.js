@@ -23,6 +23,10 @@ jest.mock('../middleware/spam-block', () => ({
 jest.mock('../services/call-routing-config', () => ({
   getCallRoutingConfig: jest.fn(),
 }));
+jest.mock('../services/tech-line', () => ({
+  ...jest.requireActual('../services/tech-line'),
+  ringTargetForLine: jest.fn(async () => null),
+}));
 jest.mock('../services/voice-route-decision', () => ({
   decideVoiceRoute: jest.fn(),
 }));
@@ -489,6 +493,22 @@ describe('/voice answers-first & /call-complete backstop routing', () => {
     await voiceHandler(req, resFull);
     expect(resFull.body).not.toContain('<Connect');
     expect(resFull.body).toContain('<Record');
+  });
+
+  test('a tech line whose cell does not ring (holder off today) rings the office list, never the answers-first agent', async () => {
+    process.env.GATE_TECH_LINES = 'true';
+    try {
+      decideVoiceRoute.mockReturnValue({ action: 'agent', reason: 'after_hours' });
+      setupWebhookDb({ budgetUsd: 5 });
+      const res = mockRes();
+      await handlerFor('/voice')({
+        query: {},
+        headers: { host: 'portal.example.com', 'x-forwarded-proto': 'https' },
+        body: { CallSid: 'CA-tech-off-1', From: '+19415550100', To: '+19412077661', CallStatus: 'ringing', Direction: 'inbound' },
+      }, res);
+      expect(res.body).toContain('+19415550142');
+      expect(res.body).not.toContain('<Connect');
+    } finally { delete process.env.GATE_TECH_LINES; }
   });
 
   test('/call-complete no-answer backstop connects to live stream, and fails open to voicemail when budget is full', async () => {

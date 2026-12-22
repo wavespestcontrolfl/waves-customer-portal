@@ -1422,7 +1422,9 @@ describe('fulfillment proof', () => {
     const completed = { ...commitment, kind: 'technician_follow_up' };
     expect(admissibleWitness(visit, scheduled)).toBe(false);
     expect(admissibleWitness({ ...visit, created_at: after }, scheduled)).toBe(true);
-    expect(admissibleWitness({ ...visit, status: 'rescheduled', booked_at: after }, scheduled)).toBe(true);
+    // Moved after the request keeps it; merely confirmed does not (owner 2026-12-22).
+    expect(admissibleWitness({ ...visit, moved_at: after }, scheduled)).toBe(true);
+    expect(admissibleWitness({ ...visit, booked_at: after }, scheduled)).toBe(false);
     expect(admissibleWitness({ ...visit, status: 'completed', completed_at: before }, completed)).toBe(false);
     expect(admissibleWitness({ ...visit, status: 'completed', completed_at: after }, completed)).toBe(true);
     expect(admissibleWitness({ ...visit, status: 'completed', created_at: after, completed_at: before }, completed)).toBe(false);
@@ -1436,7 +1438,8 @@ describe('fulfillment proof', () => {
       const active = ['en_route', 'on_site', 'completed'].includes(status);
       expect(admissibleWitness(visit, scheduled)).toBe(false);
       expect(admissibleWitness({ ...visit, created_at: after }, scheduled)).toBe(active);
-      expect(admissibleWitness({ ...visit, booked_at: after }, scheduled)).toBe(active);
+      expect(admissibleWitness({ ...visit, moved_at: after }, scheduled)).toBe(active);
+      expect(admissibleWitness({ ...visit, booked_at: after }, scheduled)).toBe(false);
     },
   );
 
