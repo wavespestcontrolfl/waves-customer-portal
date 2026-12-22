@@ -163,6 +163,9 @@ describe("invoice list paging", () => {
     section("Paid");
     type("drafts");
     await waitFor(() => expect([latest().get("status"), latest().get("search")]).toEqual(["draft", null]));
+    // Only voided invoices can be archived, so the Paid filter would hide every one.
+    type("archived");
+    await waitFor(() => expect([latest().get("archived"), latest().get("status")]).toEqual(["only", null]));
     type("");
     await waitFor(() => expect(latest().get("status")).toBe("paid"));
   });

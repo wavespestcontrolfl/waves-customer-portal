@@ -1057,7 +1057,8 @@ export function buildInvoiceListParams({
   // A typed "overdue" or "paid" is a status, and it outranks the open section's.
   const typed = splitInvoiceStatusWords(query);
   if (typed.archived || section === "archived") params.set("archived", "only");
-  const status = typed.status || (["all", "archived"].includes(section) ? "" : section);
+  const sectionStatus = typed.archived || ["all", "archived"].includes(section) ? "" : section;
+  const status = typed.status || sectionStatus;
   if (status) params.set("status", status);
   if (typed.text) params.set("search", typed.text);
   if (customerFilterId) params.set("customerId", customerFilterId);

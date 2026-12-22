@@ -503,7 +503,7 @@ export default function DocumentTemplatesPage({ mobileActionTarget }) {
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
               <SearchInput
-                className="[&_input]:!pr-12 [&_input::-webkit-search-cancel-button]:hidden"
+                className="[&_input]:!pr-20 [&_input::-webkit-search-cancel-button]:hidden"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 aria-label="Search templates"
@@ -515,7 +515,7 @@ export default function DocumentTemplatesPage({ mobileActionTarget }) {
                   size="sm"
                   aria-label="Clear template search"
                   onClick={() => setSearch("")}
-                  className="absolute right-0 top-1/2 min-h-11 min-w-11 -translate-y-1/2 px-2 text-ink-secondary hover:text-zinc-900"
+                  className="absolute right-9 top-1/2 min-h-11 min-w-11 -translate-y-1/2 px-2 text-ink-secondary hover:text-zinc-900"
                 >
                   <X size={16} />
                 </Button>

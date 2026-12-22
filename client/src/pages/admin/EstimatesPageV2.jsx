@@ -2595,6 +2595,7 @@ function EstimatePipelineViewV2({
           <div hidden={tableControlsEnabled} className="mb-3 relative">
             {" "}
             <SearchInput
+              className="[&_input]:!pr-20 [&_input::-webkit-search-cancel-button]:hidden"
               value={search}
               onChange={(ev) => setSearch(ev.target.value)}
               aria-label="Search estimates"
@@ -2605,7 +2606,7 @@ function EstimatePipelineViewV2({
                 variant="ghost"
                 onClick={() => setSearch("")}
                 aria-label="Clear search"
-                className="absolute right-2 top-1/2 h-9 w-9 -translate-y-1/2 px-0"
+                className="absolute right-10 top-1/2 h-9 w-9 -translate-y-1/2 px-0"
               >
                 {" "}
                 <X size={14} strokeWidth={1.75} aria-hidden />{" "}
