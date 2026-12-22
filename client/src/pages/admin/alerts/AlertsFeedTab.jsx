@@ -225,8 +225,6 @@ function FeedBody({ loading, failed, hasMore, visible, normalizedQuery, note, bu
   return <div className="space-y-2">{rows}</div>;
 }
 
-const notificationPath = (item, step) => `/admin/notifications/${encodeURIComponent(item.id)}/${step}`;
-
 // What each button on a Feed row does. `showNote(item, text, error)` answers beside that row.
 function useFeedHandlers({ feed, showNote, refreshDone }) {
   const navigate = useNavigate();
@@ -239,13 +237,13 @@ function useFeedHandlers({ feed, showNote, refreshDone }) {
   };
 
   const logTap = (item, actionId) => {
-    adminFetch(notificationPath(item, "button-tap"), { method: "POST", keepalive: true, body: JSON.stringify({ actionId }) }).catch(() => {});
+    adminFetch(`/admin/notifications/${encodeURIComponent(item.id)}/button-tap`, { method: "POST", keepalive: true, body: JSON.stringify({ actionId }) }).catch(() => {});
   };
 
   const open = (item, href) => {
     if (!item.read_at) {
       // The bell in the header re-reads its count once the server has the read.
-      adminFetch(notificationPath(item, "read"), { method: "PUT" }).then(notifyUnreadChanged).catch(() => {});
+      adminFetch(`/admin/notifications/${encodeURIComponent(item.id)}/read`, { method: "PUT" }).then(notifyUnreadChanged).catch(() => {});
       feed.setItems((prev) => prev.map((row) => (row.id === item.id ? { ...row, read_at: new Date().toISOString() } : row)));
     }
     navigate(href);
@@ -261,7 +259,7 @@ function useFeedHandlers({ feed, showNote, refreshDone }) {
     setBusyId(item.id);
     showNote(null);
     try {
-      await adminFetch(notificationPath(item, "done"), { method: "PUT", body: JSON.stringify({ version: item.version }) });
+      await adminFetch(`/admin/notifications/${encodeURIComponent(item.id)}/done`, { method: "PUT", body: JSON.stringify({ version: item.version }) });
       closeRow(item);
     } catch (err) {
       const changed = err?.status === 409;
@@ -277,7 +275,7 @@ function useFeedHandlers({ feed, showNote, refreshDone }) {
     showNote(null);
     let answer;
     try {
-      answer = await adminFetch(notificationPath(item, `actions/${encodeURIComponent(action.id)}`), { method: "POST", body: JSON.stringify({ version: item.version }) });
+      answer = await adminFetch(`/admin/notifications/${encodeURIComponent(item.id)}/actions/${encodeURIComponent(action.id)}`, { method: "POST", body: JSON.stringify({ version: item.version }) });
     } catch (err) {
       if (err?.status !== 409) return "failed";
       showNote(item, refusedActionNote(err.details));
