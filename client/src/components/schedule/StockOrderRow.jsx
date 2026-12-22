@@ -3,6 +3,7 @@
 // beside the weather and plan warnings, worst first. With no low product it is the plain readiness strip.
 import { Minus, Plus } from 'lucide-react';
 import { Button, cn } from '../ui';
+import ProductPhoto from '../ProductPhoto';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import { useStockOrders } from './StockOrders';
 
@@ -48,6 +49,7 @@ function StockTile({ item, stockOrders, onOpen, wide }) {
       style={{ width: wide ? '100%' : '86%', minHeight: 56 }}
       data-testid={`stock-tile-${item.productId}`}
     >
+      <ProductPhoto url={item.order?.photoUrl} size={44} />
       <button type="button" onClick={onOpen} className="relative block min-w-0 flex-1 min-h-11 border-0 bg-transparent p-0 text-left text-14 leading-5 u-focus-ring">
         <span className="block font-semibold text-ink-primary line-clamp-2">{item.name}</span>
         <span className={cn('block', state.error || hold ? 'text-alert-fg' : !onList && 'text-ink-secondary')} role={state.error ? 'alert' : undefined}>{line}</span>

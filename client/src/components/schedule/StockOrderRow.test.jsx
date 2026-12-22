@@ -55,6 +55,15 @@ describe('low-stock row', () => {
     expect(await screen.findByLabelText('5 on the order list')).toBeTruthy();
   });
 
+  it('shows the product photo, and only the name when there is none or it will not load', () => {
+    render(page([readiness([taurus({ photoUrl: 'https://signed.example/taurus' }), taurus({}, { productId: 'cross', name: 'Crosscheck' })])]));
+    const [photo, ...rest] = document.querySelectorAll('img');
+    expect([photo.src, rest.length]).toEqual(['https://signed.example/taurus', 0]);
+    fireEvent.error(photo);
+    expect(document.querySelector('img')).toBeNull();
+    expect(screen.getByText('Taurus SC')).toBeTruthy();
+  });
+
   it('two quick taps send one order', async () => {
     let finish;
     adminFetch.mockReturnValue(new Promise((resolve) => { finish = resolve; }));

@@ -2,7 +2,9 @@ const express = require('express');
 const { parse: parseCsvSync } = require('csv-parse/sync');
 const router = express.Router();
 const db = require('../models/db');
+const multer = require('multer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const productPhotos = require('../services/product-photos');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
 const { countActiveRestockRequests, restockMeta } = require('../services/inventory-restock-queue');
@@ -1073,10 +1075,10 @@ router.get('/', async (req, res, next) => {
   });
 
     res.json({
-      products: products.map(p => {
-        const mapped = mapProduct(p, pricingMap[p.id] || []);
+      products: await Promise.all(products.map(async (p) => {
+        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), photoUrl: await productPhotos.productPhotoUrl(p.photo_s3_key) };
         return isAdminRequest ? mapped : stripOwnerPricing(mapped);
-      }),
+      })),
       total: parseInt(totalCount),
     });
   } catch (err) { next(err); }
@@ -1237,6 +1239,20 @@ router.patch('/lawn-outline-facts/:id', async (req, res, next) => {
     });
     res.status(outcome.status).json(outcome.body);
   } catch (err) {
+    next(err);
+  }
+});
+
+// POST /:id/photo — the office's photo of a product, one image in the `photo` field (admin-only). Staff see it, never customers.
+const onePhoto = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024, files: 1 } }).single('photo');
+const readPhoto = (req, res, next) => onePhoto(req, res, (err) => (err instanceof multer.MulterError
+  ? res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'The photo is larger than 15 MB' : 'Send one photo' }) : next(err)));
+router.post('/:id/photo', requireAdmin, readPhoto, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid product id' });
+    res.json({ success: true, ...(await productPhotos.setProductPhoto(req.params.id, req.file)) });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
     next(err);
   }
 });

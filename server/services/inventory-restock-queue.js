@@ -192,7 +192,7 @@ function restockOrderView(row, showSpend, officeDetail = true) {
 function orderProducts(isAdmin) {
   const query = db('products_catalog as pc')
     .where(function activeProducts() { this.where('pc.active', true).orWhereNull('pc.active'); })
-    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.inventory_on_hand', 'pc.low_stock_threshold', 'pc.inventory_unit', 'pc.container_size');
+    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.inventory_on_hand', 'pc.low_stock_threshold', 'pc.inventory_unit', 'pc.container_size', 'pc.photo_s3_key');
   return isAdmin ? query : query.where('pc.tech_selectable', true);
 }
 
@@ -221,9 +221,10 @@ function changeableRequest(requests, orderSize, { isAdmin }) {
 async function orderStateFor(productIds, viewer) {
   if (!productIds.length) return new Map();
   const products = await withRequests(await orderProducts(viewer.isAdmin).whereIn('pc.id', productIds));
-  return new Map(products.map(({ product, orderSize, requests }) => [
-    String(product.id), { orderSize, onList: onListLabel(requests, viewer), request: changeableRequest(requests, orderSize, viewer) },
-  ]));
+  return new Map(await Promise.all(products.map(async ({ product, orderSize, requests }) => [String(product.id), {
+    orderSize, onList: onListLabel(requests, viewer), request: changeableRequest(requests, orderSize, viewer),
+    photoUrl: await require('./product-photos').productPhotoUrl(product.photo_s3_key),
+  }])));
 }
 
 // Each product with its size and its live requests.
