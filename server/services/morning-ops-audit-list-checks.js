@@ -174,6 +174,11 @@ async function fridayAdLine(conn, nowDate, loadResults = adResults) {
 }
 
 module.exports = {
+  num,
+  usd,
+  plural,
+  hashIds,
+  didNotReport,
   declinedCardSql,
   checkDeclinedCards,
   checkAiSpend,

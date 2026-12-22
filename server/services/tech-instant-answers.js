@@ -20,7 +20,7 @@ const { redactAccessCodes } = require('./context-aggregator');
 const { liveStops } = require('./visit-tech-relay');
 const { readHomeNote } = require('./home-note');
 const { buildCallbackPhotoAnchor } = require('./waves-vision-field');
-const { evaluateArrivalPromises, evaluateCompanionServices, evaluatePreRollGate } = require('./tech-pre-roll-gate');
+const { evaluateArrivalPromises, evaluateCompanionServices, evaluatePreRollGate, openArrivalPromises } = require('./tech-pre-roll-gate');
 
 // The tech day plan order: dispatch.js jobs, stops-ahead.js and
 // visit-tech-relay.js sort the same way (route_order, window start, created).
@@ -49,6 +49,26 @@ function arrivedMs(row) {
   return Number.isFinite(t) ? t : -Infinity;
 }
 
+// The visit row every answer reads, with the customer's name and address.
+const stopColumns = (conn) => [
+  'scheduled_services.id',
+  'scheduled_services.customer_id',
+  'scheduled_services.technician_id',
+  'scheduled_services.status',
+  'scheduled_services.track_state',
+  'scheduled_services.service_type',
+  'scheduled_services.scheduled_date',
+  'scheduled_services.window_start',
+  'scheduled_services.window_end',
+  'scheduled_services.arrived_at',
+  'scheduled_services.notes',
+  'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2', 'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
+  'customers.first_name',
+  'customers.last_name',
+  conn.raw('COALESCE(scheduled_services.service_address_line1, customers.address_line1) as address_line1'),
+  conn.raw('COALESCE(scheduled_services.service_address_city, customers.city) as city'),
+];
+
 // The stop the tech is at (newest arrival first), else the next open stop of
 // today's route. Returns the visit row (with customer name and address) or null.
 // A stop is what the tech day route counts as one: the shared live-stop
@@ -64,24 +84,7 @@ async function pickStop(conn, technicianId, now = new Date()) {
     .whereNotNull('scheduled_services.customer_id');
   const rows = await liveStops(query, conn, 'scheduled_services.')
     .orderByRaw(DAY_PLAN_ORDER)
-    .select(
-      'scheduled_services.id',
-      'scheduled_services.customer_id',
-      'scheduled_services.technician_id',
-      'scheduled_services.status',
-      'scheduled_services.track_state',
-      'scheduled_services.service_type',
-      'scheduled_services.scheduled_date',
-      'scheduled_services.window_start',
-      'scheduled_services.window_end',
-      'scheduled_services.arrived_at',
-      'scheduled_services.notes',
-      'scheduled_services.property_id', 'scheduled_services.source_estimate_id', 'scheduled_services.service_address_line1', 'scheduled_services.service_address_line2', 'scheduled_services.service_address_city', 'scheduled_services.service_address_zip',
-      'customers.first_name',
-      'customers.last_name',
-      conn.raw('COALESCE(scheduled_services.service_address_line1, customers.address_line1) as address_line1'),
-      conn.raw('COALESCE(scheduled_services.service_address_city, customers.city) as city')
-    );
+    .select(...stopColumns(conn));
   const list = Array.isArray(rows) ? rows : [];
   const onSite = list.filter(atStop);
   if (onSite.length) return onSite.reduce((best, r) => (arrivedMs(r) > arrivedMs(best) ? r : best));
@@ -259,6 +262,49 @@ async function stopAnswer(conn, kind, stop, now = new Date()) {
   };
 }
 
+// Said aloud, so it fails closed: a sentence that names a code, or still holds a masked value or a run of digits, is
+// left out whole. What stays is the place, cut at a word.
+const SPOKEN_FACT_CHARS = 120;
+const NOT_SPOKEN = /\[|\b(?:codes?|passcodes?|pass ?words?|pins?|combos?|combinations?|key ?pads?|lock ?box(?:es)?)\b|(?:\d[\s-]?){3,}|[#*]\s?\d|\d\s?[#*]/i;
+// The access and pet notes also hold leftovers of old calls ("caller was on her way"), so only a sentence about the way
+// in, or about an animal, is said.
+const WAY_IN_WORDS = /\b(?:gates?|gated|doors?|doorbell|bell|knock|keys?|unlock(?:ed)?|call ?box|entry|entrance|enter|lanai|side yard|back ?yard|fence|garage)\b/i;
+const PET_WORDS = /\b(?:dogs?|cats?|pupp(?:y|ies)|kittens?|birds?|chickens?|horses?|rabbits?|tortoises?|turtles?|\d+ pets?)\b/i;
+function spokenFact(value, about = /./) {
+  const safe = redactAccessCodes(String(value || '')).replace(PHONE_RE, '[redacted]')
+    .split(/[\n;]+|(?<=[.!?])\s+/).map((part) => part.replace(/\s+/g, ' ').trim())
+    .filter((part) => part && about.test(part) && !NOT_SPOKEN.test(part)).join('. ').replace(/([.!?])\. /g, '$1 ');
+  if (safe.length <= SPOKEN_FACT_CHARS) return safe;
+  const cut = safe.slice(0, SPOKEN_FACT_CHARS + 1);
+  return cut.slice(0, Math.max(cut.lastIndexOf(' '), 0));
+}
+
+// The facts worth hearing on arrival at one visit, most important first, for services/spoken-alerts.js: a short code
+// and the sentence. The caller keeps the code and never stores or logs the sentence. A part that cannot be read is
+// left out.
+async function houseFacts(conn, visitId) {
+  const stop = await conn('scheduled_services')
+    .leftJoin('customers', 'customers.id', 'scheduled_services.customer_id')
+    .where('scheduled_services.id', visitId).whereNotNull('scheduled_services.customer_id')
+    .first(...stopColumns(conn));
+  if (!stop) return [];
+  const [facts, promises, home] = await Promise.all([
+    deterministicVisitFacts(stop, conn).catch(() => null),
+    openArrivalPromises(conn, stop).catch(() => []),
+    readHomeNote(stop, { conn }).catch(() => null),
+  ]);
+  return [
+    ['pet', 'Pets', facts?.access?.pets, PET_WORDS],
+    ['way_in', 'Way in', facts?.access?.accessNotes, WAY_IN_WORDS],
+    ['parking', 'Parking', facts?.access?.parkingNotes],
+    ['promise', 'We promised', promises[0]],
+    ['house_note', 'House note', home?.note?.body],
+  ].flatMap(([code, label, value, about]) => {
+    const text = spokenFact(value, about);
+    return text ? [{ code, say: `${label}: ${text}` }] : [];
+  });
+}
+
 async function answer(conn, kind, { technicianId, now = new Date() } = {}) {
   if (!Object.prototype.hasOwnProperty.call(INSTANT_ANSWER_KINDS, kind)) {
     throw new Error(`Unknown instant answer kind: ${kind}`);
@@ -271,4 +317,4 @@ async function answer(conn, kind, { technicianId, now = new Date() } = {}) {
   return { kind, title: body.title, lines: body.lines, ...(body.photos ? { photos: body.photos } : {}), visitId: stop.id };
 }
 
-module.exports = { INSTANT_ANSWER_KINDS, pickStop, answer, _test: { DAY_PLAN_ORDER } };
+module.exports = { INSTANT_ANSWER_KINDS, pickStop, answer, houseFacts, _test: { DAY_PLAN_ORDER, spokenFact, WAY_IN_WORDS, PET_WORDS } };

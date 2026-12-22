@@ -55,7 +55,6 @@ import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
 import CalendarRemindersStrip, { EditReminderModal } from '../../components/schedule/CalendarRemindersStrip';
 import { computeTechInlineReminders } from '../../components/schedule/inlineReminders';
 import TechFieldVisit from './TechFieldVisit';
-import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
 import { useCloseStopVoiceCommand } from '../../components/tech/wavesVoiceCommands';
 import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
 import TimecardSignoffCard from '../../components/tech/TimecardSignoffCard';
@@ -86,6 +85,7 @@ import { pruneRecapClipDrafts } from '../../lib/completion-resume-store';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import useSavedFastCompletions, { projectReportTool, savedAtLabel, withSavedCompletions } from '../../hooks/useSavedFastCompletions';
 import TechServicePhotosModal from '../../components/tech/TechServicePhotosModal';
+import { useGlassesActiveStop } from '../../hooks/useGlassesStopPhotos';
 import TechTreatmentZoneModal from '../../components/tech/TechTreatmentZoneModal';
 import { detectServiceCategory } from '../../lib/service-colors';
 import TechTimeTrackingCard from '../../components/tech/TechTimeTrackingCard';
@@ -97,6 +97,7 @@ import TechEstimateSheet from '../../components/tech/TechEstimateSheet';
 import useTechEstimateSetup from '../../components/tech/useTechEstimates';
 import VisualNotesPanel from '../../components/tech/VisualNotesPanel';
 import { useFeatureFlag, useFeatureFlagReady } from '../../hooks/useFeatureFlag';
+import { ReportFieldsFailed, useReportFields } from '../../hooks/useReportFields';
 import {
   bindStaffSocketTokenExpiry,
   clearStaffDeviceData,
@@ -982,7 +983,7 @@ export default function TechHomePage({ section = 'today' }) {
   const selectedVisit = findSelectedStop(stops, selectedVisitKey);
   const selectedTargetService = resolveSelectedService(selectedVisit, selectedVisitKey);
   // The stop the tech is at: of the stops on site, the one arrived at last.
-  const fieldNextStop = currentStopOf(stops);
+  const fieldNextStop = useGlassesActiveStop(currentStopOf(stops), { loading, error: scheduleError });
   // Reconcile FORWARD to the most advanced live member (codex r4): a sibling
   // that an admin/GPS signal already put on site pulls the whole stop to
   // on_site; the server's on-site path accepts an en_route primary.
@@ -1105,16 +1106,7 @@ export default function TechHomePage({ section = 'today' }) {
     setContinueProjectId(null);
     fetchSchedule();
   }, [fetchSchedule, projectEditorDirty, confirm]);
-  const [projectTypesRegistry, setProjectTypesRegistry] = useState(null);
-  useEffect(() => {
-    if (!continueProjectId || projectTypesRegistry) return;
-    fetch(`${API}/api/admin/projects/types`, {
-      headers: { Authorization: `Bearer ${getAdminAuthToken()}` },
-    })
-      .then((r) => r.json())
-      .then((d) => setProjectTypesRegistry(d.types || {}))
-      .catch(() => setProjectTypesRegistry({}));
-  }, [continueProjectId, projectTypesRegistry]);
+  const reportFields = useReportFields(Boolean(continueProjectId));
   const openProjectOrContinue = useCallback((service) => {
     // Terminal guard (Codex P1 + r3, stricter than DispatchPageV2's
     // projectCompletionIsClosed on purpose): a completed visit, a closed
@@ -1400,9 +1392,10 @@ export default function TechHomePage({ section = 'today' }) {
                 Loading report…
               </div>
             )}>
+              <ReportFieldsFailed fields={reportFields} card className="mb-3" />
               <ProjectDetail
                 projectId={continueProjectId}
-                typesRegistry={projectTypesRegistry}
+                typesRegistry={reportFields.registry}
                 onDirtyChange={setProjectEditorDirty}
                 onClose={closeProjectEditor}
                 onChanged={() => fetchSchedule()}
@@ -1833,10 +1826,6 @@ function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect 
 function MoreResources({ documentsAvailable, base, visitSearch }) {
   return (
     <>
-      <section className="tf-card tf-card-main tf-more-ask" aria-label="Ask Waves AI">
-        <label className="tf-more-ask-label" htmlFor="tech-intelligence-prompt">Ask Waves AI</label>
-        <div className="tf-existing"><TechIntelligenceBar /></div>
-      </section>
       <section className="tf-tools-group" aria-label="Resources">
         <h2 className="tf-tools-group-title">Resources</h2>
         <div className="tf-card tf-tool-group-card">

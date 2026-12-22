@@ -127,16 +127,16 @@ describe('changing a staged photo from the notes box', () => {
   });
   afterAll(() => { delete process.env.GATE_NOTE_BOX_PHOTOS; });
 
-  test('dark: both routes answer 404 and change nothing', async () => {
+  test('dark: the description answers 404 and changes nothing; delete works without the gate', async () => {
     delete process.env.GATE_NOTE_BOX_PHOTOS;
     await withServer(async (baseUrl) => {
       const patch = await call(baseUrl, 'PATCH', { body: { caption: 'New words' } });
       expect(patch.status).toBe(404);
       expect(await patch.json()).toEqual({ enabled: false });
-      expect((await call(baseUrl, 'DELETE')).status).toBe(404);
+      expect(stagedPhoto().caption).toBe('Ants at the porch');
+      expect((await call(baseUrl, 'DELETE')).status).toBe(200);
     });
-    expect(stagedPhoto().caption).toBe('Ants at the porch');
-    expect(deletedKeys()).toEqual([]);
+    expect(stagedPhoto()).toBeUndefined();
   });
 
   test('the visit\'s technician changes the description, under the visit lock first', async () => {

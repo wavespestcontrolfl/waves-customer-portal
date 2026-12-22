@@ -180,6 +180,7 @@ describe('service identity and label evidence', () => {
     expect(station.json.mock.calls[0][0].revision).toMatch(/^[0-9a-f]{10}$/);
     expect(station.json.mock.calls[0][0].generatedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(station.headers['Cache-Control']).toContain('no-store');
+    expect(station.json.mock.calls[0][0].labels).toMatchObject({ sections: ['Safety', 'Steps', 'If needed', 'Notes'] });
   });
 
   test('selects the actual month and rejects an unknown service in a configured category', async () => {

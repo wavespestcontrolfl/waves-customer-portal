@@ -1,3 +1,4 @@
+import { TECHNICIAN_HOME } from '../lib/fieldView';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { refetchFlags } from '../hooks/useFeatureFlag';
@@ -91,7 +92,7 @@ export default function AdminResetPasswordPage() {
       }
       navigate(
         data.user?.role === 'technician'
-          ? '/admin/today'
+          ? TECHNICIAN_HOME
           : '/admin/settings?passwordChanged=1',
         { replace: true },
       );

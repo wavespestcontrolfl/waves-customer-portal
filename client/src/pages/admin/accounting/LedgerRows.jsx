@@ -1,9 +1,11 @@
 // admin-ui-standard: v1
 import React, { useId } from "react";
 import { ChevronRight } from "lucide-react";
-import { cn } from "../../../components/ui";
+import { Checkbox, cn } from "../../../components/ui";
 
-const ROW = "flex w-full min-h-12 cursor-pointer items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-14 text-[var(--text-primary)] hover:bg-[var(--surface-hover)] u-focus-ring";
+// A row that cannot be used right now keeps its shape and drops the pointer and hover cues.
+const STILL_ROW = "flex w-full min-h-12 items-center gap-3 border-0 bg-transparent px-4 py-2 text-left text-14 text-[var(--text-primary)]";
+const ROW = `${STILL_ROW} cursor-pointer hover:bg-[var(--surface-hover)] u-focus-ring`;
 const LINE = "border-0 border-t border-solid border-[var(--border-subtle)] first:border-t-0";
 
 function RowText({ title, meta, amount, strong }) {
@@ -47,6 +49,39 @@ export function AccountRow({ title, meta, amount, onOpen }) {
       >
         <RowText title={title} meta={meta} amount={amount} />
       </button>
+    </div>
+  );
+}
+
+// A row that opens a record: in place of the list, or in a popup when `popup` is set.
+export function RecordRow({ title, meta, amount, onOpen, popup = false, disabled = false }) {
+  return (
+    <div className={LINE}>
+      <button
+        type="button"
+        className={disabled ? STILL_ROW : ROW}
+        aria-haspopup={popup ? "dialog" : undefined}
+        disabled={disabled}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onOpen();
+        }}
+      >
+        <RowText title={title} meta={meta} amount={amount} />
+        <ChevronRight size={16} strokeWidth={1.9} aria-hidden className="shrink-0 text-[var(--text-secondary)]" />
+      </button>
+    </div>
+  );
+}
+
+// A row ticked as a whole: the box and its text are one target.
+export function TickRow({ label, title, meta, amount, checked, disabled = false, onChange }) {
+  return (
+    <div className={LINE}>
+      <label className={disabled ? STILL_ROW : ROW}>
+        <Checkbox aria-label={label} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+        <RowText title={title} meta={meta} amount={amount} />
+      </label>
     </div>
   );
 }
