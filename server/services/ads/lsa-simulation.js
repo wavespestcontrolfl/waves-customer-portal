@@ -39,7 +39,8 @@ const et = (col) => `(${col} at time zone 'America/New_York')`;
 // SQL about the lead `ld` of a call. A lead became a customer when it is won and a visit is still on the calendar or an
 // invoice is paid: a won lead that cancelled every visit and paid nothing is not a customer. The first sale is the first
 // visit with a price (a free check does not count), else the first paid invoice.
-const visits = (day) => `from scheduled_services s where s.customer_id = ld.customer_id and s.status not in ('cancelled', 'no_show') and s.scheduled_date >= ${day}`;
+const NO_STOP = NOT_A_ROUTE_STOP_STATUSES.map((status) => `'${status}'`).join(', ');
+const visits = (day) => `from scheduled_services s where s.customer_id = ld.customer_id and s.status not in (${NO_STOP}) and s.scheduled_date >= ${day}`;
 const paid = (since) => `from invoices i where i.customer_id = ld.customer_id and i.status = 'paid' and i.created_at >= ${since} - interval '1 day'`;
 const customerSql = (day, since) => `coalesce(ld.status = 'won' and (exists (select 1 ${visits(day)}) or exists (select 1 ${paid(since)})), false)`;
 const firstSaleSql = (day, since) => `coalesce(
@@ -73,13 +74,14 @@ const CALLERS_SQL = `
     ${customerSql('k.et::date', 'k.created_at')} as won, ${firstSaleSql('k.et::date', 'k.created_at')} as first_sale
   from linked k left join leads ld on ld.id = k.lead_id order by k.created_at`;
 
-/** The real ad during the run: every lead Google charged and did not credit back. `answered` null = no call matched yet. */
+/** The real ad during the run: every phone lead Google charged and did not credit back. `answered` null = no call matched
+ * yet. A message or a booking is no call, so it is not in the comparison with a practice ad that only knows calls. */
 const REAL_SQL = `
   select to_char(${et('x.lead_created_at')}, 'YYYY-MM-DD') as date, extract(hour from ${et('x.lead_created_at')})::int as hour,
     extract(minute from ${et('x.lead_created_at')})::int as minute, case when cl.id is null then null else cl.answered_by = 'human' end as answered,
     ${customerSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as won, ${firstSaleSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as first_sale
   from lsa_leads x left join call_log cl on cl.id = x.call_log_id left join leads ld on ld.id = x.lead_id
-  where x.charged is true and coalesce(x.credit_state, '') <> 'CREDITED' and ${et('x.lead_created_at')}::date between :start::date and :end::date
+  where x.lead_type = 'calls' and x.charged is true and coalesce(x.credit_state, '') <> 'CREDITED' and ${et('x.lead_created_at')}::date between :start::date and :end::date
   order by x.lead_created_at`;
 
 /** Stops on Matt's days, Monday to Thursday, by week. Every stop counts: he is filled first, Adam takes the rest. */
@@ -87,7 +89,7 @@ const MATT_SQL = `
   select to_char(date_trunc('week', s.scheduled_date), 'YYYY-MM-DD') as week,
     count(distinct (s.scheduled_date, coalesce(s.visit_id::text, s.customer_id::text || ' ' || coalesce(s.window_start::text, ''))))::int as booked
   from scheduled_services s
-  where s.customer_id is not null and s.status not in (${NOT_A_ROUTE_STOP_STATUSES.map((status) => `'${status}'`).join(', ')})
+  where s.customer_id is not null and s.status not in (${NO_STOP})
     and s.scheduled_date between :from::date and :to::date and extract(isodow from s.scheduled_date) <= 4
   group by 1`;
 
@@ -115,12 +117,16 @@ async function loadMattWeeks(conn, today) {
 }
 
 async function loadCampaign(conn, today) {
-  const row = await conn('ad_campaigns').where({ platform: 'google_lsa' }).orderBy('created_at').select('id', 'status', 'daily_budget_current', 'metadata', 'updated_at').first();
+  const [row, job] = await Promise.all([
+    conn('ad_campaigns').where({ platform: 'google_lsa' }).orderBy('created_at').select('id', 'status', 'daily_budget_current', 'metadata').first(),
+    // The last sync that worked. Not the campaign's updated_at: an edit on the Ads page moves that without any new cost.
+    conn('job_health').where({ job_name: 'google-lsa-sync' }).first('last_success_at'),
+  ]);
   if (!row) return null;
   const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {};
   const weekBudget = Number(row.daily_budget_current) * 7;
   return {
-    id: row.id, status: row.status, performanceMax: meta.performance_max_present === true, syncedOn: etDateString(new Date(row.updated_at)), weekBudget,
+    id: row.id, status: row.status, performanceMax: meta.performance_max_present === true, syncedOn: job?.last_success_at ? etDateString(new Date(job.last_success_at)) : null, weekBudget,
     otherBudget: today < PLAN.followFrom && Math.round(weekBudget) !== Math.round(PLAN.weekBudget) ? Math.round(weekBudget) : null,
   };
 }
@@ -150,7 +156,7 @@ async function realAd(conn, campaign, today) {
   ]);
   const cost = new Map(costs.map((c) => [c.date, Number(c.cost)]));
   const days = [];
-  for (let date = PLAN.start; date <= today && date <= RUN_END; date = P.addDays(date, 1)) days.push({ date, spend: date < campaign.syncedOn ? cost.get(date) || 0 : null });
+  for (let date = PLAN.start; date <= today && date <= RUN_END; date = P.addDays(date, 1)) days.push({ date, spend: campaign.syncedOn && date < campaign.syncedOn ? cost.get(date) || 0 : null });
   const done = rows.filter((r) => r.date < today);
   return {
     kind: 'real', days, calls: rows.map(publicCall),

@@ -89,13 +89,13 @@ describe('lsa simulation: the lines of the morning email', () => {
 });
 
 // A database that answers with these rows: callers for the practice ad, leads and costs for the real ad, Matt's booked stops.
-function fakeConn({ callers = [], leads = [], costs = [], campaign = {}, matt = [] }) {
-  const row = { id: 1, status: 'paused', daily_budget_current: '42.86', metadata: {}, updated_at: '2026-12-23T11:10:00Z', ...campaign };
+function fakeConn({ callers = [], leads = [], costs = [], campaign = {}, matt = [], syncedAt = '2026-12-23T11:10:00Z' }) {
+  const row = { id: 1, status: 'paused', daily_budget_current: '42.86', metadata: {}, ...campaign };
   const query = (answer) => {
     const q = { where: () => q, whereBetween: () => q, orderBy: () => q, first: async () => answer, select: () => (Array.isArray(answer) ? Promise.resolve(answer) : q) };
     return q;
   };
-  return Object.assign((table) => query(table === 'ad_campaigns' ? row : costs), {
+  return Object.assign((table) => query({ ad_campaigns: row, job_health: { last_success_at: syncedAt } }[table] || costs), {
     raw: (sql, bindings) => (bindings ? Promise.resolve({ rows: bindings.start ? leads : bindings.from ? matt : callers }) : sql),
   });
 }
@@ -148,7 +148,7 @@ describe('lsa simulation: rows from the database', () => {
   });
 
   test('the comparison ends on Jan 17 and is gone after the last email: a new limit would not fit those days', async () => {
-    const read = (now) => buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2027-01-20', 160), campaign: { status: 'active', updated_at: now } }), now: new Date(now) });
+    const read = (now) => buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2027-01-20', 160), campaign: { status: 'active' }, syncedAt: now }), now: new Date(now) });
     const last = await read('2027-01-18T10:30:00Z');
     expect([last.doneDays, last.ad.days.at(-1).date, last.expected.enough.calls.high]).toEqual([21, '2027-01-17', 21]);
     const after = await read('2027-01-19T10:30:00Z');
@@ -161,7 +161,8 @@ describe('lsa simulation: rows from the database', () => {
       callers: dailyCallers('2026-12-31', 130),
       leads: [lead('2026-12-28', { won: true, first_sale: '99.50' }), lead('2026-12-29', { answered: false }), lead('2026-12-30', { answered: null }), lead('2026-12-31')],
       costs: [{ date: '2026-12-28', cost: '60.00' }, { date: '2026-12-29', cost: '58.00' }, { date: '2026-12-30', cost: '12.00' }],
-      campaign: { status: 'active', updated_at: '2026-12-30T11:10:00Z' }, // the last sync ran on the morning of Dec 30
+      campaign: { status: 'active', updated_at: '2026-12-31T05:30:00Z' }, // the office renamed the ad on Dec 31, before the sync
+      syncedAt: '2026-12-30T11:10:00Z', // the last sync ran on the morning of Dec 30
     });
     const data = await buildLsaSimulation({ conn, now: new Date('2026-12-31T17:00:00Z') });
     expect([data.doneDays, data.rangeDays, data.expected.enough.calls.high]).toEqual([3, 3, 3]);
@@ -169,6 +170,13 @@ describe('lsa simulation: rows from the database', () => {
     expect(data.ad.days.map((d) => d.spend)).toEqual([60, 58, null, null]);
     expect(data.text.today).toBe('Today, Dec 31: 9:30 AM answered');
     expect(data.text.sum).toBe('Real ad, Dec 28 to Dec 30: 3 paid calls, $118 until Dec 29, 1 missed, 1 new customer, $100 first-visit sales');
+  });
+
+  test('without one sync that worked, no cost is shown', async () => {
+    const conn = fakeConn({ callers: dailyCallers('2026-12-31', 130), costs: [{ date: '2026-12-28', cost: '60.00' }], campaign: { status: 'active' }, syncedAt: null });
+    const { ad, text } = await buildLsaSimulation({ conn, now: new Date('2026-12-31T17:00:00Z') });
+    expect([ad.costUntil, ad.days.map((d) => d.spend)]).toEqual([null, [null, null, null, null]]);
+    expect(text.sum).toContain('cost not in yet');
   });
 
   test('warns when the budget in Google is not the budget of the plan', async () => {

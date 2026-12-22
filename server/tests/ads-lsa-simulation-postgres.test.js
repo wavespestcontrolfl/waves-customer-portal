@@ -19,7 +19,7 @@ const TABLES = {
   leads: 'phone varchar, created_at timestamptz, deleted_at timestamptz, status varchar, service_interest varchar, customer_id uuid',
   scheduled_services: 'customer_id uuid, visit_id uuid, status text, scheduled_date date, window_start time, estimated_price numeric',
   invoices: 'customer_id uuid, status varchar, created_at timestamptz, total numeric',
-  lsa_leads: 'call_log_id uuid, lead_id uuid, charged boolean, credit_state text, lead_created_at timestamptz',
+  lsa_leads: 'call_log_id uuid, lead_id uuid, lead_type text, charged boolean, credit_state text, lead_created_at timestamptz',
 };
 const add = async (table, row) => { const id = randomUUID(); await db(table).insert({ id, ...row }); return id; };
 
@@ -73,6 +73,8 @@ describeOrSkip('lsa simulation SQL (PostgreSQL)', () => {
   test.each([
     ['a visit that stands', { visits: [['2026-12-03', 'confirmed', 120]] }, true, 120],
     ['only cancelled visits and nothing paid', { visits: [['2026-12-03', 'cancelled', 120], ['2026-12-05', 'no_show', 120]] }, false, 0],
+    ['only skipped and rescheduled visits', { visits: [['2026-12-03', 'skipped', 120], ['2026-12-05', 'rescheduled', 120]] }, false, 0],
+    ['a rescheduled visit, then the new one', { visits: [['2026-12-03', 'rescheduled', 120], ['2026-12-10', 'pending', 90]] }, true, 90],
     ['only a paid invoice', { invoices: [['paid', 75]] }, true, 75],
     ['only an unpaid invoice', { invoices: [['sent', 75]] }, false, 0],
     ['a free check first, then a visit with a price', { visits: [['2026-12-03', 'completed', 0], ['2026-12-10', 'pending', 89.5]] }, true, 89.5],
@@ -106,10 +108,11 @@ describeOrSkip('lsa simulation SQL (PostgreSQL)', () => {
     expect(rows.sort((a, b) => a.week.localeCompare(b.week))).toEqual([{ week: '2027-01-18', booked: 4 }, { week: '2027-01-25', booked: 2 }]);
   });
 
-  test('the real ad: only leads that cost money, by the Florida date, with the match to our call', async () => {
+  test('the real ad: only phone leads that cost money, by the Florida date, with the match to our call', async () => {
     const lead_id = await person('+19415550110', { visits: [['2027-01-05', 'pending', 150]] });
     const missed = await call('+19415550111', { answered_by: 'missed' });
-    const lead = (lead_created_at, over = {}) => add('lsa_leads', { charged: true, lead_created_at, ...over });
+    const lead = (lead_created_at, over = {}) => add('lsa_leads', { lead_type: 'calls', charged: true, lead_created_at, ...over });
+    for (const lead_type of ['messages', 'bookings']) await lead('2026-12-28T16:00:00Z', { lead_type });
     await lead('2026-12-28T04:30:00Z'); // still Dec 27 in Florida
     await lead('2026-12-28T15:12:00Z', { lead_id });
     await lead('2026-12-29T15:00:00Z', { charged: false });
