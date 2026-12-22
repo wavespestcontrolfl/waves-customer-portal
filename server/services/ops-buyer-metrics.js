@@ -385,14 +385,54 @@ async function returnVisitRate(db, now) {
   };
 }
 
+/**
+ * Job profit per paid technician hour, last 12 months, from the time clock: the job profit of the visits a technician
+ * completed on the days they clocked a shift / the hours of those shifts. Null until the time clock has shifts.
+ */
+async function profitPerPaidHour(db, now) {
+  const window = trailingWindow(now, YEAR_DAYS);
+  const { rows: [row] } = await db.raw(`
+    WITH shifts AS (
+      SELECT technician_id, ${STAFF_WORK_DATE_SQL} AS work_date, SUM(duration_minutes) AS minutes FROM time_entries
+      WHERE entry_type = 'shift' AND status IN ('completed', 'edited') AND ${STAFF_WORK_DATE_SQL} BETWEEN ?::date AND ?::date
+      GROUP BY 1, 2)
+    SELECT (SELECT SUM(minutes) FROM shifts) AS minutes,
+      (SELECT SUM(sr.gross_profit) FROM service_records sr LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
+        JOIN shifts ON shifts.technician_id = ${TECH_SQL} AND shifts.work_date = sr.service_date
+        WHERE sr.status = 'completed') AS profit`, [window.from, window.to]);
+  const hours = round(num(row.minutes) / 60, 1);
+  return { window, paidHours: hours, value: hours > 0 ? round(num(row.profit) / hours, 2) : null };
+}
+
+/**
+ * Starting figures for the Profit tab's hire calculator: the average stop's revenue and products over 12 months (free returns
+ * count: a hire drives to those too), and the labor rate, vehicle and insurance costs saved in Settings (company_financials).
+ */
+async function hireInputs(db, now) {
+  const window = trailingWindow(now, YEAR_DAYS);
+  const row = await completedStopsBase(db, window.from, window.to).whereNotNull('sr.revenue').select(
+    db.raw(`COUNT(DISTINCT ${STOP_KEY_SQL}) AS stops`), db.raw('SUM(sr.revenue) AS revenue'), db.raw('SUM(sr.material_cost) AS products'),
+  ).first();
+  const costs = await db('company_financials').orderBy('effective_date', 'desc').first();
+  return {
+    window,
+    revenuePerStop: ratio(row.revenue, row.stops, 2),
+    productsPerStop: ratio(row.products, row.stops, 2),
+    hourlyCost: costs ? num(costs.loaded_labor_rate) : null,
+    truckMonthly: costs ? num(costs.vehicle_cost_per_month) + num(costs.insurance_cost_per_month) : null,
+  };
+}
+
 const METRICS = Object.freeze([
   ['ownerReliance', ownerReliance],
   ['revenuePerRouteDay', revenuePerRouteDayMetric],
   ['routeFill', routeFill],
   ['returnVisitRate', returnVisitRate],
+  ['profitPerPaidHour', profitPerPaidHour],
+  ['hireInputs', hireInputs],
 ]);
 
-/** The four metrics. A metric that fails is null with an entry in `errors`; the others still return. */
+/** The six metrics. A metric that fails is null with an entry in `errors`; the others still return. */
 async function buildOpsBuyerMetrics({ db, now = new Date() }) {
   const result = { generatedFor: etDateString(now), errors: {} };
   for (const [key, compute] of METRICS) {

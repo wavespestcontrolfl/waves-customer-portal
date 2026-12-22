@@ -213,7 +213,12 @@ describe('buildOpsBuyerMetrics', () => {
       });
       return builder;
     };
-    db.raw = (sql) => sql;
+    // A raw fragment comes back as is; the paid-hours read is a whole raw query and gets its own rows.
+    db.raw = (sql) => {
+      if (!sql.includes('WITH shifts AS')) return sql;
+      if (tables.shifts instanceof Error) throw tables.shifts;
+      return Promise.resolve({ rows: tables.shifts });
+    };
     return db;
   };
 
@@ -223,8 +228,10 @@ describe('buildOpsBuyerMetrics', () => {
       time_entries: [{ minutes: '0', shifts: '0' }],
       // The stand-in answers every service_records query with this one row: the revenue query reads its totals, the
       // stop query sees one completed stop.
-      service_records: [{ revenue_year: '1000', revenue_quarter: '400', days_year: '10', days_quarter: '4', stop_key: 'k1', flagged: true }],
+      service_records: [{ revenue_year: '1000', revenue_quarter: '400', days_year: '10', days_quarter: '4', stop_key: 'k1', flagged: true, stops: '10', revenue: '1000', products: '80' }],
       scheduled_services: [{ stops: '5' }],
+      shifts: [{ minutes: '600', profit: '450' }],
+      company_financials: [{ loaded_labor_rate: '30', vehicle_cost_per_month: '700', insurance_cost_per_month: '200' }],
     });
     const out = await svc.buildOpsBuyerMetrics({ db, now: new Date('2026-11-26T15:00:00Z') });
     expect(out.ownerReliance).toBeNull();
@@ -233,13 +240,15 @@ describe('buildOpsBuyerMetrics', () => {
     expect(out.revenuePerRouteDay.last12Months).toMatchObject({ revenue: 1000, routeDays: 10, revenuePerRouteDay: 100 });
     expect(out.revenuePerRouteDay.last90Days).toMatchObject({ revenue: 400, routeDays: 4, revenuePerRouteDay: 100 });
     expect(out.returnVisitRate).toMatchObject({ returnVisits: 1, completedStops: 1, rate: 1 });
+    expect(out.profitPerPaidHour).toMatchObject({ paidHours: 10, value: 45 });
+    expect(out.hireInputs).toMatchObject({ revenuePerStop: 100, productsPerStop: 8, hourlyCost: 30, truckMonthly: 900 });
   });
 
-  test('every query failing still returns a body with four nulls, never throws', async () => {
+  test('every query failing still returns a body with six nulls, never throws', async () => {
     const boom = new Error('db down');
-    const db = fakeDb({ technicians: boom, service_records: boom, scheduled_services: boom, time_entries: boom });
+    const db = fakeDb({ technicians: boom, service_records: boom, scheduled_services: boom, time_entries: boom, shifts: boom, company_financials: boom });
     const out = await svc.buildOpsBuyerMetrics({ db });
-    expect([out.ownerReliance, out.revenuePerRouteDay, out.routeFill, out.returnVisitRate]).toEqual([null, null, null, null]);
-    expect(Object.keys(out.errors)).toHaveLength(4);
+    expect([out.ownerReliance, out.revenuePerRouteDay, out.routeFill, out.returnVisitRate, out.profitPerPaidHour, out.hireInputs]).toEqual(Array(6).fill(null));
+    expect(Object.keys(out.errors)).toHaveLength(6);
   });
 });

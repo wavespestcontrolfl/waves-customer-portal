@@ -8,11 +8,11 @@ import { RowLink } from "./RowLink";
 // lowest projected balance. Without a bank balance the two lows are a net change, not a balance, and say so.
 const money = (v) => (v == null ? "—" : `${v < 0 ? "-" : ""}${fmtMoney(Math.abs(v))}`);
 
-function CashStat({ label, value, sub, alert = false }) {
+function CashStat({ label, value, format = money, sub, alert = false }) {
   return (
     <div className="waves-surface-tile p-3 text-14 text-ink-secondary">
       <div className="font-medium">{label}</div>
-      <div className={cn("mt-1 text-20 font-semibold u-nums", alert ? "text-alert-fg" : "text-zinc-900")}>{money(value)}</div>
+      <div className={cn("mt-1 text-20 font-semibold u-nums", alert ? "text-alert-fg" : "text-zinc-900")}>{format(value)}</div>
       {sub && <div className="mt-1">{sub}</div>}
     </div>
   );
@@ -34,18 +34,26 @@ function LowStat({ kind, low, missing, opening }) {
   );
 }
 
+const months = (v) => (v == null ? "—" : v.toFixed(1));
+
 function bankNote(opening) {
   if (opening.bank_usd == null) return "bank feed unavailable";
   return opening.partial ? "partial bank feed" : null;
 }
 
 export default function CashRunwayCard({ data }) {
-  const { opening, lowest = {} } = data;
+  const { opening, lowest = {}, months_of_cash: cash } = data;
   return (
     <UiSurface>
-      <div className="grid grid-cols-2 gap-2 md:gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 md:gap-3 lg:grid-cols-5">
         <CashStat label="Checking Balance" value={opening.bank_usd} sub={bankNote(opening)} alert={opening.bank_usd < 0} />
         <CashStat label="Card Balance Owed" value={opening.card_owed_usd} sub={opening.card_owed_usd == null ? "card feed unavailable" : opening.card_partial && "partial card feed"} />
+        <CashStat
+          label="Months of Cash"
+          value={cash?.months}
+          format={months}
+          sub={cash ? cash.with_hire != null && `${months(cash.with_hire)} with the planned hire` : "balances not fully known"}
+        />
         <LowStat kind="Booked" low={lowest.booked} opening={opening} />
         <LowStat kind="Expected" low={lowest.expected} opening={opening} missing={data.expected_available === false && "needs prior-year receipts"} />
       </div>

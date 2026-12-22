@@ -437,4 +437,34 @@ postgres('ops buyer metrics (live Postgres)', () => {
       expect(routeFill).toMatchObject({ routeDaysAvailable: 0, fillRatio: null });
     });
   });
+
+  describe('job profit per paid hour', () => {
+    const perHour = async () => (await svc.buildOpsBuyerMetrics({ db: trx, now: NOW })).profitPerPaidHour;
+
+    it('is null until the time clock has a shift, whatever the visits earned', async () => {
+      await record('2037-11-02', { technician_id: owner, revenue: 100, gross_profit: 60 });
+      expect(await perHour()).toMatchObject({ paidHours: 0, value: null });
+    });
+
+    it('counts a technician only on the days they clocked, and each visit once under two shifts', async () => {
+      await shift(owner, '2037-11-02T14:00:00Z', 120);
+      await shift(owner, '2037-11-02T18:00:00Z', 120);
+      await shift(owner, '2037-11-03T14:00:00Z', 480, { status: 'voided' });
+      await record('2037-11-02', { technician_id: owner, revenue: 200, gross_profit: 120 });
+      await record('2037-11-03', { technician_id: owner, revenue: 200, gross_profit: 500 }); // no paid shift that day
+      await record('2037-11-02', { technician_id: other, revenue: 200, gross_profit: 700 }); // never clocked
+      expect(await perHour()).toMatchObject({ paidHours: 4, value: 30 });
+    });
+  });
+
+  it('hire inputs: the average stop over 12 months, a grouped visit once, free returns counted, and the costs saved in Settings', async () => {
+    const visitId = await group('2037-11-05');
+    await record('2037-11-05', { technician_id: owner, revenue: 60, material_cost: 6 }, { visit_id: visitId });
+    await record('2037-11-05', { technician_id: owner, revenue: 40, material_cost: 4 }, { visit_id: visitId });
+    await record('2037-11-06', { technician_id: owner, revenue: 200, material_cost: 20 });
+    await record('2037-11-07', { technician_id: owner, revenue: 0, material_cost: 9 }); // a free return still takes a stop
+    await trx('company_financials').insert({ effective_date: '2037-11-01', loaded_labor_rate: 31, vehicle_cost_per_month: 700, insurance_cost_per_month: 300 });
+    const { hireInputs } = await svc.buildOpsBuyerMetrics({ db: trx, now: NOW });
+    expect(hireInputs).toMatchObject({ revenuePerStop: 100, productsPerStop: 13, hourlyCost: 31, truckMonthly: 1000 });
+  });
 });

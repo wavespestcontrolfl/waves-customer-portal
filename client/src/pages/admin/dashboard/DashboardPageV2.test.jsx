@@ -113,6 +113,7 @@ const FIXTURES = {
     expected_available: true,
     lowest: { booked: { week_start: "2026-08-10", usd: 4200 }, expected: { week_start: "2026-07-20", usd: 9800 } },
   },
+  "/admin/dashboard/profit-by-zip": { zips: [{ zip: "00001", revenue: 5400, profit: 3100, visits: 60, callbacks: 2, cancels: 1 }] },
   "/admin/dashboard/compare": {
     deltas: { revenue: 230.6 },
     period: { series: [] },
@@ -446,7 +447,7 @@ describe("DashboardPageV2 sections", () => {
     expect(screen.getByText("$120.0k")).toBeInTheDocument();
     expect(within(screen.getByLabelText("Buyer view")).getByText("$31.0k")).toBeInTheDocument();
     expect(within(screen.getByLabelText("Buyer view")).queryByText("61.2%")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(7);
+    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(8);
     expect(screen.getByText("94.1%")).toBeInTheDocument();
     // Office cost per stop: the stored-snapshot card, with the owner-time note while it is not counted.
     expect(document.getElementById("profit")).toContainElement(
@@ -598,7 +599,8 @@ describe("DashboardPageV2 sections", () => {
     adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")
       ? Promise.resolve({ ...CORE_KPIS, service }) : fetchFixture(path, options));
     renderPage();
-    expect(await screen.findByText("4 callbacks · $58 cost")).toBeInTheDocument();
+    expect(await screen.findByText("4 callbacks · $19 each")).toBeInTheDocument();
+    expect(screen.getByText("industry 3% · $57 each")).toBeInTheDocument();
     expect(screen.getByText("1 not costed")).toBeInTheDocument();
     cleanup();
     adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")
