@@ -208,18 +208,20 @@ function oneTimeBits(bundle, { planQuoted }) {
   const priced = (row) => Number(row?.amount) > 0;
   const say = (row, fallback) => `${promptSafeUntrusted(row.label || row.name, 60) || fallback} ${fmtMoney(row.amount)}`;
   const listed = bundle.firstVisitFees?.length ? bundle.firstVisitFees : [bundle.setupFee];
-  const fees = [...listed, bundle.rodentBaitSetupFee, bundle.mistingInstallFee].filter(priced);
+  const fees = [...listed, bundle.rodentBaitSetupFee, bundle.mistingInstallFee, bundle.palmLabTestFee].filter(priced);
   const feeServices = new Set(fees.map((fee) => fee.service).filter(Boolean));
   const breakdown = bundle.oneTimeBreakdown || {};
   const work = (breakdown.items || []).filter((row) => Number(row?.amount) && !feeServices.has(row.service));
-  const bits = fees.map((fee) => `one-time setup charge${planQuoted ? ' with the plan' : ''}: ${say(fee, 'setup')}`
+  const bits = fees.map((fee) => `one-time charge${planQuoted ? ' with the plan' : ''}: ${say(fee, 'setup')}`
     + (fee.waivedWithPrepay === true ? ' (waived if they prepay the year)' : ''));
   if (breakdown.quoteRequired === true) {
     bits.push('some one-time work still needs a price from the office — do NOT state a one-time total');
     return bits;
   }
   // Discounts are rows with a negative amount, so the sum of the rows is what the page totals.
-  const total = Math.round(work.reduce((sum, row) => sum + Number(row.amount), 0) * 100) / 100;
+  // An older one-time-only estimate has no rows at all: the page shows the bundle's anchor price.
+  const itemized = Math.round(work.reduce((sum, row) => sum + Number(row.amount), 0) * 100) / 100;
+  const total = !planQuoted && !fees.length && !(breakdown.items || []).length ? Number(bundle.anchorOneTimePrice) : itemized;
   if (!(total > 0)) return bits;
   const names = work.filter(priced).map((row) => promptSafeUntrusted(row.label || row.name, 60)).filter(Boolean).slice(0, 6).join(', ');
   const instead = planQuoted && breakdown.choiceAligned === true;
@@ -233,6 +235,7 @@ async function pricedBits(row) {
   const { buildPricingBundle, estimateRendersMonthlyBilling } = require('../../routes/estimate-public');
   const bundle = await buildPricingBundle(row) || {};
   const lines = planLines(row, bundle, await estimateRendersMonthlyBilling(row));
+  if (bundle.quoteRequired === true) return []; // the page asks for an office price instead of showing one
   const hasPlan = Number(row.monthly_total) > 0 || Number(row.annual_total) > 0;
   if (hasPlan && !lines.length) return [];
   return [

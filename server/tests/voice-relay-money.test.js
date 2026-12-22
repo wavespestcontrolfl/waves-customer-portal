@@ -197,7 +197,7 @@ describe('get_open_estimates — SENT-price doctrine', () => {
     expect(out).not.toContain('$498');
     expect(out).not.toMatch(/per year/i);
     // The setup charge is named as what it is, and said once.
-    expect(out).toContain('one-time setup charge with the plan: WaveGuard setup $99 (waived if they prepay the year)');
+    expect(out).toContain('one-time charge with the plan: WaveGuard setup $99 (waived if they prepay the year)');
     expect(out).not.toMatch(/one-time work/);
     expect(out).toMatch(/prices the estimate was SENT at/);
     expect(out).toMatch(/never re-price/i);
@@ -418,7 +418,7 @@ describe('get_open_estimates — SENT-price doctrine', () => {
     const out = await say({ onetime_total: 328, show_one_time_option: true }, {
       oneTimeBreakdown: { items: [{ service: 'one_time_pest', label: 'One-Time Pest Control', amount: 229 }], total: 229, choiceAligned: true },
     });
-    expect(out).toContain('one-time setup charge with the plan: WaveGuard setup $99');
+    expect(out).toContain('one-time charge with the plan: WaveGuard setup $99');
     expect(out).toContain('OR, instead of the plan, one-time work (One-Time Pest Control) totalling $229');
     expect(out).not.toContain('$328');
   });
@@ -430,6 +430,23 @@ describe('get_open_estimates — SENT-price doctrine', () => {
     });
     expect(out).toContain('one-time work (Wood Treatment) totalling $1465.40');
     expect(out).not.toMatch(/instead of the plan|do NOT state a price/);
+  });
+
+  test('an older one-time-only estimate with no rows speaks the anchor price; a plan never adds it', async () => {
+    const bare = { firstVisitFees: [], setupFee: null, oneTimeBreakdown: { items: [], total: 0 }, anchorOneTimePrice: 175 };
+    expect(await say({ monthly_total: null, annual_total: null, onetime_total: 175 }, { ...bare, frequencies: [] }))
+      .toContain('one-time work totalling $175');
+    expect(await say({}, bare)).not.toContain('$175');
+    expect(await say({ monthly_total: null, annual_total: null }, { ...bare, frequencies: [], anchorOneTimePrice: null }))
+      .toMatch(/do NOT state a price for this one/);
+  });
+
+  test('up-front fees outside firstVisitFees are named; an estimate waiting on an office price states none', async () => {
+    const palmLabTestFee = { service: 'palm_lethal_bronzing_lab_test', label: 'UF Lethal Bronzing Lab Test', amount: 85 };
+    expect(await say({}, { palmLabTestFee })).toContain('one-time charge with the plan: UF Lethal Bronzing Lab Test $85');
+    const out = await say({}, { quoteRequired: true });
+    expect(out).toMatch(/do NOT state a price for this one/);
+    expect(out).not.toMatch(/\$\d/);
   });
 
   test('one-time work that still needs an office price states no one-time total', async () => {
