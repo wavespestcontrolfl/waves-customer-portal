@@ -1,14 +1,9 @@
-import { useState, useEffect, useCallback, useId, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { DashboardTab } from "./referrals/DashboardTab";
 import { PayoutsTab } from "./referrals/PayoutsTab";
-import { createPortal } from "react-dom";
 import { EMPTY_REFERRAL, QueueSection, SubmitAction, SubmitDialog } from "./referrals/ReferralQueue";
-import {
-  Search,
-  Gift,
-  Settings,
-} from "lucide-react";
+import { Gift, Search } from "lucide-react";
 import { AnalyticsTab } from "./referrals/AnalyticsTab";
 import { PromotersTab } from "./referrals/PromotersTab";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -16,7 +11,7 @@ import { PageFrame } from "./referrals/parts";
 import { getAdminUser } from "../../lib/adminAuth";
 import { SettingsTab } from "./referrals/SettingsTab";
 import useIsMobile from "../../hooks/useIsMobile";
-import useModalFocus from "../../hooks/useModalFocus";
+import { ConvertDialog, EnrollDialog, customerDisplayName } from "./referrals/CustomerDialogs";
 import { formatETDate } from "../../lib/timezone";
 
 const API = import.meta.env.VITE_API_URL || "/api";
@@ -49,14 +44,6 @@ const selectedChoice = {
   color: D.teal,
   fontWeight: 600,
 };
-const unselectedChoice = {
-  border: `1px solid ${D.inputBorder}`,
-  background: D.card,
-  color: D.muted,
-  fontWeight: 500,
-};
-const MONO = "'JetBrains Mono', monospace";
-
 function af(path, opts = {}) {
   return fetch(`${API}${path}`, {
     headers: {
@@ -78,170 +65,8 @@ function af(path, opts = {}) {
   });
 }
 
-// Customer search rows are camelCase (mapCustomerListRow); a missing part must not print "undefined".
-const customerDisplayName = (c) =>
-  [c.firstName, c.lastName].filter(Boolean).join(" ");
-
-const fc = (c) => "$" + (c / 100).toFixed(2);
 const fd = (d) => "$" + parseFloat(d || 0).toFixed(2);
 
-// Zinc ramp — the label carries the milestone, not a colour.
-const MILESTONE_COLORS = {
-  none: D.muted,
-  advocate: D.muted,
-  ambassador: D.text,
-  champion: D.heading,
-};
-const MILESTONE_LABELS = {
-  none: "--",
-  advocate: "Advocate",
-  ambassador: "Ambassador",
-  champion: "Champion",
-};
-
-function Stat({ label, value, sub }) {
-  return (
-    <div
-      style={{
-        background: D.card,
-        border: `1px solid ${D.border}`,
-        borderRadius: 14,
-        padding: "16px 20px",
-        flex: "1 1 0",
-        minWidth: 130,
-      }}
-    >
-      {" "}
-      <div
-        style={{
-          color: D.muted,
-          fontSize: 14,
-          textTransform: "uppercase",
-          letterSpacing: 1,
-          marginBottom: 6,
-        }}
-      >
-        {label}
-      </div>{" "}
-      <div
-        style={{
-          fontFamily: MONO,
-          fontSize: 24,
-          fontWeight: 500,
-          color: D.heading,
-        }}
-      >
-        {value}
-      </div>
-      {sub && (
-        <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>{sub}</div>
-      )}
-    </div>
-  );
-}
-
-function Badge({ status }) {
-  const state =
-    {
-      active: "active",
-      pending: "queued",
-      contacted: "queued",
-      estimated: "queued",
-      pending_service: "queued",
-      signed_up: "complete",
-      credited: "complete",
-      applied: "complete",
-      earned: "complete",
-      paid: "complete",
-      expired: "complete",
-      sms_failed: "alert",
-      rejected: "alert",
-    }[status] || "complete";
-  const color =
-    state === "alert"
-      ? D.red
-      : state === "active"
-        ? D.heading
-        : state === "queued"
-          ? D.text
-          : D.muted;
-  const filled = state === "active" || state === "alert";
-  const dotColor = state === "alert" ? D.alertDot : color;
-  return (
-    <span
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 6,
-        fontSize: 14,
-        fontFamily: MONO,
-        fontWeight: state === "active" || state === "alert" ? 500 : 400,
-        textTransform: "uppercase",
-        color,
-        letterSpacing: "0.04em",
-      }}
-    >
-      <span
-        aria-hidden="true"
-        style={{
-          width: 5,
-          height: 5,
-          flex: "0 0 5px",
-          borderRadius: "50%",
-          boxSizing: "border-box",
-          background: filled ? dotColor : "transparent",
-          border: filled ? "none" : `1px solid ${color}`,
-        }}
-      />
-      {status?.replaceAll("_", " ")}
-    </span>
-  );
-}
-
-function MilestoneBadge({ level }) {
-  const c = MILESTONE_COLORS[level] || D.muted;
-  const label = MILESTONE_LABELS[level] || level;
-  if (level === "none")
-    return <span style={{ color: D.muted, fontSize: 14 }}>--</span>;
-  return (
-    <span
-      style={{
-        fontSize: 14,
-        fontWeight: 500,
-        padding: "2px 10px",
-        borderRadius: 3,
-        background: D.bg,
-        color: c,
-        textTransform: "uppercase",
-        letterSpacing: 0.5,
-      }}
-    >
-      {label}
-    </span>
-  );
-}
-
-// Shared styles
-const thSt = {
-  padding: "10px 14px",
-  textAlign: "left",
-  fontSize: 14,
-  fontWeight: 500,
-  color: D.muted,
-  borderBottom: `1px solid ${D.border}`,
-  textTransform: "uppercase",
-  letterSpacing: "0.5px",
-};
-const thR = { ...thSt, textAlign: "right" };
-const recordRow = "ui-table-row max-[1100px]:!px-0 last:!border-b-0";
-const recordCell = "ui-table-cell max-[1100px]:!p-0 [overflow-wrap:anywhere]";
-const rowStyle = { borderBottom: `1px solid ${D.border}` };
-const tdSt = {
-  padding: "10px 14px",
-  fontSize: 14,
-  color: D.text,
-};
-const tdR = { ...tdSt, textAlign: "right", fontFamily: MONO };
 const inputSt = {
   width: "100%",
   minHeight: 44,
@@ -311,37 +136,6 @@ const touch = (isMobile) =>
         justifyContent: "center",
       }
     : null;
-
-// Persistent failure text shown inside the control that failed (the page-level
-// flash banner clears in 3 s and sits behind the full-screen mobile dialogs).
-const errorSt = {
-  padding: "8px 12px",
-  borderRadius: 10,
-  background: D.redBg,
-  border: `1px solid ${D.redBorder}`,
-  color: D.red,
-  fontSize: 14,
-  marginTop: 10,
-};
-
-// A customer search result: a native button so Tab reaches it and Enter or
-// Space picks it, drawn like the plain row it replaces.
-const resultBtnSt = (isMobile, padding) => ({
-  display: "block",
-  width: "100%",
-  boxSizing: "border-box",
-  padding,
-  background: "none",
-  border: "none",
-  borderBottom: `1px solid ${D.border}`,
-  borderRadius: 0,
-  textAlign: "left",
-  font: "inherit",
-  fontSize: 14,
-  color: D.text,
-  cursor: "pointer",
-  ...(isMobile ? { minHeight: 44 } : {}),
-});
 
 // The flat 6-tab bar is grouped into parent sections, each revealing its leaf
 // tabs in a sub-row. `tab` still holds the LEAF key, so every {tab === "..."}
@@ -872,7 +666,6 @@ function ErrorRow({ what, onRetry }) {
 const PROMOTERS_PAGE_SIZE = 50;
 
 export default function ReferralsPageV2() {
-  const isMobile = useIsMobile();
   // `?tab=queue` (the new-referral bell row's link) opens that tab on first render.
   const [searchParams] = useSearchParams();
   const [tab, setTab] = useState(() => {
@@ -924,8 +717,6 @@ export default function ReferralsPageV2() {
   const [enrollError, setEnrollError] = useState("");
   const [approvingId, setApprovingId] = useState(null);
   const [payoutError, setPayoutError] = useState(null); // { id, message }
-  const convertTitleId = useId();
-  const enrollTitleId = useId();
   const tierSelectRef = useRef(null);
 
   const closeConvert = () => {
@@ -944,11 +735,6 @@ export default function ReferralsPageV2() {
     setCustSearch("");
     setCustResults([]);
   };
-  // Focus moves into the dialog on open, Tab stays inside, Escape closes, and
-  // focus returns to the control that opened it (shared hook, same as ui/Dialog).
-  const convertDialogRef = useModalFocus(Boolean(convertModal), closeConvert);
-  const enrollDialogRef = useModalFocus(enrollModal, closeEnroll);
-
   const load = useCallback(() => {
     setLoading(true);
     const FAILED = Symbol("failed");
@@ -1121,6 +907,16 @@ export default function ReferralsPageV2() {
     } catch (e) {
       flash("Error: " + e.message);
     }
+  };
+
+  // Editing after a pick is handled in searchCustomers. The picked result unmounts, so focus moves to the next field.
+  const pickConvertCustomer = (c) => {
+    custReq.current += 1;
+    setConvertModal((m) => ({ ...m, customerId: c.id }));
+    setCustSearch(customerDisplayName(c));
+    setCustResults([]);
+    setConvertError("");
+    tierSelectRef.current?.focus();
   };
 
   const handleConvert = async () => {
@@ -1361,301 +1157,11 @@ export default function ReferralsPageV2() {
       {/* ANALYTICS */}
       {tab === "analytics" && <AnalyticsTab analytics={analytics} failed={analyticsError} onRetry={loadAnalytics} />}
       {/* CONVERT MODAL */}
-      {convertModal && createPortal(
-        <div
-          className="ui-dialog"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.7)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 999,
-              }}
-          onClick={closeConvert}
-        >
-          {" "}
-          <div
-            ref={convertDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={convertTitleId}
-            style={{
-              background: D.card,
-              borderRadius: 14,
-              padding: 28,
-              width: 420,
-              border: `1px solid ${D.border}`,
-              ...(isMobile
-                ? {
-                    width: "100%",
-                    maxWidth: "none",
-                    height: "100%",
-                    maxHeight: "none",
-                    borderRadius: 0,
-                    boxSizing: "border-box",
-                    overflowY: "auto",
-                    paddingTop: "calc(28px + env(safe-area-inset-top, 0px))",
-                    paddingBottom: "calc(28px + env(safe-area-inset-bottom, 0px))",
-                    paddingLeft: "calc(28px + env(safe-area-inset-left, 0px))",
-                    paddingRight: "calc(28px + env(safe-area-inset-right, 0px))",
-                  }
-                : {}),
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {" "}
-            <div
-              id={convertTitleId}
-              style={{
-                fontSize: 18,
-                fontWeight: 500,
-                color: D.heading,
-                marginBottom: 16,
-              }}
-            >
-              Convert Referral
-            </div>{" "}
-            <div style={{ fontSize: 14, color: D.muted, marginBottom: 16 }}>
-              Converting: {convertModal.name}
-            </div>{" "}
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {" "}
-              <div>
-                {" "}
-                <ReferralSearch
-                  id="ref-convert-customer"
-                  aria-label="Customer Search"
-                  autoFocus
-                  value={custSearch}
-                  onChange={(e) => searchCustomers(e.target.value)}
-                />
-                {custResults.length > 0 && (
-                  <div
-                    style={{
-                      background: D.bg,
-                      border: `1px solid ${D.border}`,
-                      borderRadius: 8,
-                      marginTop: 4,
-                      maxHeight: 150,
-                      overflow: "auto",
-                    }}
-                  >
-                    {custResults.map((c) => (
-                      <button
-                        type="button"
-                        key={c.id}
-                        onClick={() => {
-                          custReq.current += 1;
-                          setConvertModal((m) => ({ ...m, customerId: c.id }));
-                          setCustSearch(customerDisplayName(c));
-                          setCustResults([]);
-                          setConvertError("");
-                          // The pressed result unmounts; keep focus in the form.
-                          tierSelectRef.current?.focus();
-                        }}
-                        style={resultBtnSt(isMobile, "8px 12px")}
-                      >
-                        {customerDisplayName(c)}{" "}
-                        <span style={{ color: D.muted }}>({c.phone})</span>{" "}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>{" "}
-              <div>
-                {" "}
-                <label
-                  htmlFor="ref-convert-tier"
-                  style={{ display: "block", fontSize: 14, color: D.muted, marginBottom: 4 }}
-                >
-                  WaveGuard Tier
-                </label>{" "}
-                <select
-                  id="ref-convert-tier"
-                  ref={tierSelectRef}
-                  value={convertModal.tier}
-                  onChange={(e) =>
-                    setConvertModal((m) => ({ ...m, tier: e.target.value }))
-                  }
-                  style={{ ...inputSt, appearance: "auto" }}
-                >
-                  {" "}
-                  <option value="">Select tier...</option>{" "}
-                  <option value="Platinum">Platinum</option>{" "}
-                  <option value="Gold">Gold</option>{" "}
-                  <option value="Silver">Silver</option>{" "}
-                  <option value="Bronze">Bronze</option>{" "}
-                  <option value="One-Time">One-Time</option>{" "}
-                </select>{" "}
-              </div>{" "}
-              <div>
-                {" "}
-                <label
-                  htmlFor="ref-convert-value"
-                  style={{ display: "block", fontSize: 14, color: D.muted, marginBottom: 4 }}
-                >
-                  Monthly Value ($)
-                </label>{" "}
-                <input
-                  id="ref-convert-value"
-                  type="number"
-                  placeholder="e.g. 79"
-                  value={convertModal.monthlyValue}
-                  onChange={(e) =>
-                    setConvertModal((m) => ({
-                      ...m,
-                      monthlyValue: e.target.value,
-                    }))
-                  }
-                  style={inputSt}
-                />{" "}
-              </div>{" "}
-              {convertError && (
-                <div role="alert" style={errorSt}>
-                  {convertError}
-                </div>
-              )}
-              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                {" "}
-                <button
-                  onClick={handleConvert}
-                  disabled={convertPending}
-                  style={{
-                    ...btnPrimary,
-                    flex: 1,
-                    ...touch(isMobile),
-                    ...(convertPending ? { opacity: 0.6, cursor: "default" } : {}),
-                  }}
-                >
-                  {convertPending ? "Converting..." : "Convert"}
-                </button>{" "}
-                <button
-                  onClick={closeConvert}
-                  disabled={convertPending}
-                  style={{ ...btnQuiet, ...touch(isMobile) }}
-                >
-                  Cancel
-                </button>{" "}
-              </div>{" "}
-            </div>{" "}
-          </div>{" "}
-        </div>,
-        document.body,
-      )}
-      {/* ENROLL MODAL */}
-      {enrollModal && createPortal(
-        <div
-          className="ui-dialog"
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.7)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 999,
-              }}
-          onClick={closeEnroll}
-        >
-          {" "}
-          <div
-            ref={enrollDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={enrollTitleId}
-            style={{
-              background: D.card,
-              borderRadius: 14,
-              padding: 28,
-              width: 400,
-              border: `1px solid ${D.border}`,
-              ...(isMobile
-                ? {
-                    width: "100%",
-                    maxWidth: "none",
-                    height: "100%",
-                    maxHeight: "none",
-                    borderRadius: 0,
-                    boxSizing: "border-box",
-                    overflowY: "auto",
-                    paddingTop: "calc(28px + env(safe-area-inset-top, 0px))",
-                    paddingBottom: "calc(28px + env(safe-area-inset-bottom, 0px))",
-                    paddingLeft: "calc(28px + env(safe-area-inset-left, 0px))",
-                    paddingRight: "calc(28px + env(safe-area-inset-right, 0px))",
-                  }
-                : {}),
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {" "}
-            <div
-              id={enrollTitleId}
-              style={{
-                fontSize: 18,
-                fontWeight: 500,
-                color: D.heading,
-                marginBottom: 16,
-              }}
-            >
-              Enroll Customer as Promoter
-            </div>{" "}
-            <ReferralSearch
-              aria-label="Search customers to enroll"
-              autoFocus
-              value={custSearch}
-              onChange={(e) => searchCustomers(e.target.value)}
-              className="mb-2"
-            />
-            {custResults.length > 0 && (
-              <div
-                style={{
-                  background: D.bg,
-                  border: `1px solid ${D.border}`,
-                  borderRadius: 8,
-                  maxHeight: 200,
-                  overflow: "auto",
-                }}
-              >
-                {custResults.map((c) => (
-                  <button
-                    type="button"
-                    key={c.id}
-                    onClick={() => handleEnroll(c.id)}
-                    disabled={enrollPending}
-                    style={{
-                      ...resultBtnSt(isMobile, "10px 14px"),
-                      ...(enrollPending ? { opacity: 0.6, cursor: "default" } : {}),
-                    }}
-                  >
-                    {customerDisplayName(c)}{" "}
-                    <span style={{ color: D.muted }}>({c.phone})</span>{" "}
-                  </button>
-                ))}
-              </div>
-            )}
-            {enrollPending && (
-              <div role="status" style={{ fontSize: 14, color: D.muted, marginTop: 8 }}>
-                Enrolling...
-              </div>
-            )}
-            {enrollError && (
-              <div role="alert" style={errorSt}>
-                {enrollError}
-              </div>
-            )}
-            <button
-              onClick={closeEnroll}
-              disabled={enrollPending}
-              style={{ ...btnQuiet, marginTop: 12, width: "100%", ...touch(isMobile) }}
-            >
-              Cancel
-            </button>{" "}
-          </div>{" "}
-        </div>,
-        document.body,
-      )}
+      {convertModal && <ConvertDialog draft={convertModal} onDraft={(change) => setConvertModal((m) => ({ ...m, ...change }))}
+        search={custSearch} onSearch={searchCustomers} results={custResults} onPick={pickConvertCustomer} tierRef={tierSelectRef}
+        pending={convertPending} error={convertError} onConvert={handleConvert} onClose={closeConvert} />}
+      {enrollModal && <EnrollDialog search={custSearch} onSearch={searchCustomers} results={custResults} onPick={handleEnroll}
+        pending={enrollPending} error={enrollError} onClose={closeEnroll} />}
     </PageFrame>
   );
 }
