@@ -942,7 +942,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   }
   // quick_move: who, the old and new slot, the technician, each overlap, the later plan visits, and the text with its
   // words or "No text to the customer" (quick-move-tools.js cardLines).
-  if (toolName === 'quick_move' && preview?.preview === true && preview?.quick_move === true) {
+  if (toolName === 'quick_move' && preview?.quick_move === true) {
     for (const line of require('./quick-move-tools').cardLines(preview)) push(line.kind, line.text);
   }
   // repair_closeout: one effect per planned step (server-owned labels), plus
