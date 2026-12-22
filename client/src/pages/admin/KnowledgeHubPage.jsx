@@ -1,6 +1,7 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
-import { Library, MessageSquare } from "lucide-react";
+import { Library, MessageSquare, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   ActionFeedback,
@@ -13,6 +14,7 @@ import {
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import BrowseTab from "./knowledge-base/BrowseTab";
 import CompanyFactsTab from "./knowledge-base/company-facts/CompanyFactsTab";
+import { ARTICLE_VIEWS } from "./knowledge-base/config";
 import CreateTab from "./knowledge-base/CreateTab";
 import KnowledgeQuestionDialog from "./knowledge/KnowledgeQuestionDialog";
 import { HealthCheck } from "./knowledge/KnowledgeReader";
@@ -87,6 +89,29 @@ function useFeedback() {
 // No Health issue asked for an article.
 const NO_ARTICLE = {};
 
+// Actions come first. The section row shows only when there is more than one section. `office` is
+// the office's Articles tab: it adds New article and the collections as the second row.
+function KnowledgeHeader({ tabs, tab, onTab, office, view, onView, onAsk, onCreate }) {
+  const ask = { label: "Ask a question", icon: MessageSquare, onClick: onAsk };
+  const create = { label: "New article", icon: Plus, onClick: onCreate };
+  return (
+    <AdminCommandHeader
+      variant="workspace"
+      title="Knowledge"
+      icon={Library}
+      actions={office ? [create, ask] : [ask]}
+      sections={tabs.length > 1 ? tabs : []}
+      activeKey={tab}
+      onSectionChange={onTab}
+      ariaLabel="Knowledge sections"
+      secondarySections={office ? ARTICLE_VIEWS : []}
+      secondaryActiveKey={view}
+      onSecondaryChange={onView}
+      secondaryAriaLabel="Article collection"
+    />
+  );
+}
+
 function CreateArticleDialog({ open, isMobile, showFeedback, onClose, onCreated }) {
   if (!open) return null;
   return (
@@ -127,11 +152,14 @@ export default function KnowledgeHubPage() {
   const [refreshToken, setRefreshToken] = useState(0);
   // The article a Health issue asked for: { id, collection }.
   const [articleToOpen, setArticleToOpen] = useState(NO_ARTICLE);
-  // The Articles tab's question about unsaved typing, asked before another section replaces it.
+  const [articleView, setArticleView] = useState(initialArticleView);
+  // The Articles tab's question about unsaved typing, asked before another section or collection replaces it.
   const leaveArticlesRef = useRef(null);
+  const leaveArticles = (move) => (leaveArticlesRef.current ? leaveArticlesRef.current(move) : move());
 
   const showTab = (nextTab, open = NO_ARTICLE) => {
     setArticleToOpen(open);
+    setArticleView(open.collection || "written");
     const next = new URLSearchParams(searchParams);
     next.delete("area");
     next.delete("kbTab");
@@ -140,7 +168,11 @@ export default function KnowledgeHubPage() {
     else next.set("tab", nextTab);
     setSearchParams(next, { replace: true });
   };
-  const setTab = (nextTab) => (leaveArticlesRef.current ? leaveArticlesRef.current(() => showTab(nextTab)) : showTab(nextTab));
+  // The opener takes focus first, so it gets it back when the popup closes.
+  const opening = (show) => (event) => {
+    event.currentTarget.focus({ preventScroll: true });
+    show(true);
+  };
 
   if (wantsTokensRedirect) {
     return <Navigate to="/admin/settings?tab=integrations" replace />;
@@ -169,27 +201,20 @@ export default function KnowledgeHubPage() {
         }}
       />
 
-      <AdminCommandHeader
-        variant="workspace"
-        title="Knowledge"
-        icon={Library}
-        sections={tabs}
-        activeKey={tab}
-        onSectionChange={setTab}
-        ariaLabel="Knowledge sections"
-        action={{
-          label: "Ask a question",
-          icon: MessageSquare,
-          onClick: (event) => {
-            event.currentTarget.focus({ preventScroll: true });
-            setShowQA(true);
-          },
-        }}
-        navGridClassName={tabs.length > 1 ? "grid-cols-3" : "grid-cols-1"}
+      <KnowledgeHeader
+        tabs={tabs}
+        tab={tab}
+        onTab={(nextTab) => leaveArticles(() => showTab(nextTab))}
+        office={isAdminRole && tab === "articles"}
+        view={articleView}
+        onView={(key) => leaveArticles(() => setArticleView(key))}
+        onAsk={opening(setShowQA)}
+        onCreate={opening(setShowCreate)}
       />
 
       {feedback && (
-        <div className="pointer-events-none fixed bottom-5 right-5 z-[300] max-w-sm rounded-md border-hairline border-zinc-200 bg-white px-4 py-3 shadow-lg">
+        // At the top: the phone's tab bar and Safari cover the bottom of the screen.
+        <div className="pointer-events-none fixed right-[calc(20px+env(safe-area-inset-right,0px))] top-[calc(20px+env(safe-area-inset-top,0px))] z-[300] max-w-[calc(100vw-40px)] rounded-md border-hairline border-zinc-200 bg-white px-4 py-3 shadow-lg">
           <ActionFeedback error={feedback.error}>{feedback.message}</ActionFeedback>
         </div>
       )}
@@ -201,9 +226,8 @@ export default function KnowledgeHubPage() {
           showFeedback={showFeedback}
           isMobile={isMobile}
           canEdit={isAdminRole}
-          initialView={articleToOpen.collection || initialArticleView}
+          view={articleView}
           openId={articleToOpen.id}
-          onOpenCreate={isAdminRole ? () => setShowCreate(true) : undefined}
           refreshToken={refreshToken}
           leaveGuardRef={leaveArticlesRef}
         />

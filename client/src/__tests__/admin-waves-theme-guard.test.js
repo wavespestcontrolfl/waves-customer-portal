@@ -119,6 +119,8 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/BankingPage.jsx',
   'components/admin/CashForecastTab.jsx',
   'pages/admin/LawnAssessmentPanel.jsx',
+  'pages/admin/KnowledgeHubPage.jsx',
+  'pages/admin/knowledge-base/BrowseTab.jsx',
   'components/lawn/LawnVisitReview.jsx',
   'pages/admin/DiscountsTabs.jsx',
   'pages/admin/MixSafetySection.jsx',

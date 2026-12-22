@@ -15,6 +15,23 @@ export const CATEGORIES = [
   "general",
 ];
 
+// The Articles collections, as the header's second row names them.
+export const ARTICLE_VIEWS = [
+  { key: "written", label: "Written" },
+  { key: "lawn-archive", label: "Lawn notes" },
+  { key: "ops-rules", label: "Ops rules" },
+  { key: "research", label: "Research" },
+];
+
+const SPECIAL_LABELS = { sops: "SOPs", apis: "APIs" };
+// A stored key as plain words: "pest-ecology" reads "Pest ecology", "very_high" reads "Very high".
+export function plainLabel(value) {
+  const key = String(value || "");
+  const words = key.replace(/[-_]+/g, " ").trim();
+  return SPECIAL_LABELS[key] || words.charAt(0).toUpperCase() + words.slice(1);
+}
+export const confidenceLabel = (value) => (value === "unverified" ? "Unverified" : `${plainLabel(value)} confidence`);
+
 export function parseArray(value) {
   if (Array.isArray(value)) return value;
   if (typeof value !== "string") return [];
@@ -35,6 +52,8 @@ export const ADMIN_ARTICLE_THEME = {
   "--safe-md-accent": "var(--waves-navy)",
   "--safe-md-link-rule": "var(--waves-ocean)",
 };
+// Article text at the admin reading size (the shared reader sets 15px for the public pages).
+export const ADMIN_ARTICLE_TEXT = "[&_p]:text-[16px] [&_ul]:text-[16px] [&_ol]:text-[16px]";
 
 export function formatDate(value, includeTime = false) {
   if (!value) return "Never";
