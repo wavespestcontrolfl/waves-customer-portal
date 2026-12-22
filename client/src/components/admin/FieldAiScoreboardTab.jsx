@@ -1,5 +1,8 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle } from '../ui';
+import { CompactStatSummary } from './CompactStatSummary';
+import { formatETDateOnly } from '../../lib/timezone';
 
 const GRASS_CHOICES = [
   { key: 'st_augustine', label: 'St. Augustine' },
@@ -9,6 +12,12 @@ const GRASS_CHOICES = [
   { key: 'mixed', label: 'Mixed' },
 ];
 const GRASS_LABELS = Object.fromEntries(GRASS_CHOICES.map((g) => [g.key, g.label]));
+// Where the grass type on file came from. A source not listed here shows no note.
+const GRASS_SOURCES = { estimate: 'from the estimate', photo_ai: 'from a photo', staff: 'set by staff', admin: 'set by staff' };
+// A text link a finger can hit: 44 px tall.
+const TEXT_LINK = 'inline-flex min-h-11 items-center text-ui-body font-medium text-ink-primary underline';
+// Five answers on a phone: two on the first row, three on the second, both rows full width. One row from 1024 px.
+const GRASS_ANSWERS = 'grid grid-cols-6 gap-2 [&>*:nth-child(-n+2)]:col-span-3 [&>*:nth-child(n+3)]:col-span-2 lg:flex lg:shrink-0';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const authHeaders = (token) => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
 
@@ -28,11 +37,11 @@ function FlagPhotoCard({ photo, onClose }) {
         <Button type="button" variant="ghost" onClick={onClose}>Close</Button>
       </CardHeader>
       <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-start">
-        <img src={photo.url} alt={photo.label} className="max-h-64 rounded-lg border border-zinc-200 object-contain" />
-        <div className="space-y-2 text-sm">
+        <img src={photo.url} alt={photo.label} className="max-h-64 rounded-lg border-hairline border-zinc-200 object-contain" />
+        <div className="space-y-2 text-ui-body">
           {photo.note && <p className="text-ink-primary">{photo.note}</p>}
           {photo.serviceId && (
-            <a className="font-medium text-zinc-900 underline" href={scheduleVisitHref(photo.serviceId, photo.serviceDate)}>Open flagged visit</a>
+            <a className={TEXT_LINK} href={scheduleVisitHref(photo.serviceId, photo.serviceDate)}>Open flagged visit</a>
           )}
         </div>
       </CardBody>
@@ -40,24 +49,12 @@ function FlagPhotoCard({ photo, onClose }) {
   );
 }
 
-function ScoreTile({ label, value, detail, warn = false }) {
-  return (
-    <Card>
-      <CardBody className="space-y-1">
-        <p className="text-sm font-medium text-ink-secondary">{label}</p>
-        <p className={`text-2xl font-semibold tabular-nums ${warn ? 'text-red-700' : 'text-ink-primary'}`}>{value}</p>
-        {detail && <p className="text-sm text-ink-secondary">{detail}</p>}
-      </CardBody>
-    </Card>
-  );
-}
-
-function techStopTileProps(board) {
+function techStopItem(board) {
   const tech = board.targetTechnician;
-  if (!tech) return { label: 'Tech paid stops (this wk)', value: 'Unavailable', detail: 'No active field technician configured' };
+  if (!tech) return { label: 'Technician paid stops (this week)', value: 'Unavailable', sub: 'No active field technician configured' };
   const paid = board.mattPaidStopsThisWeek ?? 0;
   const target = board.mattTargetStopsPerWeek ?? 48;
-  return { label: `${tech.name} paid stops (this wk)`, value: `${paid} / ${target}` };
+  return { label: `${tech.name} paid stops (this week)`, value: `${paid} / ${target}` };
 }
 
 function ScoreboardGrid({ board }) {
@@ -65,17 +62,23 @@ function ScoreboardGrid({ board }) {
   const total = cu.totalVisits ?? 0;
   const rate = cu.ratePct ?? 0;
   const target = cu.targetPct ?? 70;
-  const unmeasured = cu.unmeasuredVisits > 0 ? ` (${cu.unmeasuredVisits} no zoom EXIF)` : '';
+  const unmeasured = cu.unmeasuredVisits > 0 ? ` (${cu.unmeasuredVisits} with no zoom data)` : '';
   const callbacks = board.freeLawnCallbacks90d ?? 0;
-  const techTile = techStopTileProps(board);
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <ScoreTile label="Usable close-ups (30d)" value={`${rate}%`} detail={`${cu.usableVisits ?? 0} of ${total} lawn stops verified${unmeasured} · target ≥${target}%`} warn={total > 0 && rate < target} />
-      <ScoreTile label="Free lawn callbacks (90d)" value={callbacks} detail="Judged by real callbacks first" warn={callbacks >= 6} />
-      <ScoreTile label="Tree & Shrub logged (90d)" value={`${board.treeShrubLogged90d ?? 0} / ${board.treeShrubTotal90d ?? 0}`} detail="Completed stops with products logged" />
-      <ScoreTile label={techTile.label} value={techTile.value} detail={techTile.detail} />
-    </div>
+    <CompactStatSummary columns={4} ariaLabel="Field AI scoreboard" items={[
+      { label: 'Usable close-ups (30 days)', value: `${rate}%`, sub: `${cu.usableVisits ?? 0} of ${total} lawn stops verified${unmeasured} · target ${target}% or more`, alert: total > 0 && rate < target },
+      { label: 'Free lawn callbacks (90 days)', value: callbacks, alert: callbacks >= 6 },
+      { label: 'Tree & Shrub logged (90 days)', value: `${board.treeShrubLogged90d ?? 0} / ${board.treeShrubTotal90d ?? 0}`, sub: 'Completed stops with products logged' },
+      techStopItem(board),
+    ]} />
   );
+}
+
+function currentGrass(lawn) {
+  const grass = GRASS_LABELS[lawn.currentGrass] || lawn.currentGrass;
+  if (!grass) return 'No grass type on file';
+  const source = GRASS_SOURCES[lawn.grassSource];
+  return source ? `Current: ${grass} (${source})` : `Current: ${grass}`;
 }
 
 function EveningSpotCheckCard({ check, asOfDate }) {
@@ -83,21 +86,21 @@ function EveningSpotCheckCard({ check, asOfDate }) {
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between gap-2">
-        <CardTitle>Evening spot-check (through {check.endsOn})</CardTitle>
+        <CardTitle>Evening spot-check (through {formatETDateOnly(check.endsOn)})</CardTitle>
         <Badge className="shrink-0 whitespace-nowrap">{check.stops.length} flagged today</Badge>
       </CardHeader>
       <CardBody>
         {check.stops.length === 0 ? (
-          <p className="text-sm text-ink-secondary">No curative sprays or skipped lawn photos on non-admin routes for {asOfDate}.</p>
+          <p className="text-ui-body text-ink-secondary">No curative sprays or skipped lawn photos on non-admin routes for {formatETDateOnly(asOfDate)}.</p>
         ) : (
           <div className="divide-y divide-zinc-200">
             {check.stops.map((s) => (
-              <div key={s.serviceId} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                <div>
-                  <p className="text-sm font-medium text-ink-primary">{s.customerName} · {s.serviceType}</p>
-                  <p className="text-sm text-ink-secondary">{s.techName} · {s.reasons.join(' · ')}</p>
+              <div key={s.serviceId} className="flex flex-col py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                <div className="min-w-0">
+                  <p className="break-words text-ui-body font-medium text-ink-primary">{s.customerName} · {s.serviceType}</p>
+                  <p className="text-ui-body text-ink-secondary">{s.techName} · {s.reasons.join(' · ')}</p>
                 </div>
-                <a className="text-sm font-medium text-zinc-900 underline" href={scheduleVisitHref(s.serviceId, asOfDate)}>Review stop</a>
+                <a className={`${TEXT_LINK} shrink-0`} href={scheduleVisitHref(s.serviceId, asOfDate)}>Review stop</a>
               </div>
             ))}
           </div>
@@ -116,22 +119,22 @@ function GrassLockCard({ grass, savingId, onConfirm, onRefresh }) {
       </CardHeader>
       <CardBody>
         {grass.lawns.length === 0 ? (
-          <p className="text-sm text-ink-secondary">All active recurring lawns have owner-confirmed grass types.</p>
+          <p className="text-ui-body text-ink-secondary">All active recurring lawns have owner-confirmed grass types.</p>
         ) : (
           <div className="divide-y divide-zinc-200">
             {grass.lawns.map((lawn) => (
-              <div key={lawn.customerId} className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-3 min-w-0">
+              <div key={lawn.customerId} className="flex flex-col gap-2.5 py-3 xl:flex-row xl:items-center xl:justify-between">
+                <div className="flex min-w-0 items-center gap-3">
                   {lawn.latestPhotoUrl
-                    ? <img src={lawn.latestPhotoUrl} alt={lawn.customerName} className="h-14 w-14 rounded-lg object-cover border border-zinc-200 shrink-0" />
-                    : <div className="h-14 w-14 rounded-lg border border-zinc-200 bg-zinc-50 flex items-center justify-center text-sm text-ink-secondary shrink-0">None</div>}
+                    ? <img src={lawn.latestPhotoUrl} alt={lawn.customerName} className="h-14 w-14 shrink-0 rounded-lg border-hairline border-zinc-200 object-cover" />
+                    : <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border-hairline border-zinc-200 bg-zinc-50 text-center text-ui-caption leading-tight text-ink-secondary">No photo</div>}
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-ink-primary truncate">{lawn.customerName}</p>
-                    <p className="text-sm text-ink-secondary truncate">{lawn.address || 'No address'}</p>
-                    <p className="text-sm text-ink-secondary">Current: {GRASS_LABELS[lawn.currentGrass] || lawn.currentGrass || 'Blank'} ({lawn.grassSource})</p>
+                    <p className="break-words text-ui-body font-medium text-ink-primary">{lawn.customerName}</p>
+                    <p className="break-words text-ui-body text-ink-secondary">{lawn.address || 'No address'}</p>
+                    <p className="text-ui-body text-ink-secondary">{currentGrass(lawn)}</p>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className={GRASS_ANSWERS}>
                   {GRASS_CHOICES.map((g) => (
                     <Button key={g.key} type="button" aria-pressed={lawn.currentGrass === g.key} disabled={savingId === lawn.customerId} onClick={() => onConfirm(lawn.customerId, g.key, lawn.confirmedAsOf ?? null)}>{g.label}</Button>
                   ))}

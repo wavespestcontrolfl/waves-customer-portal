@@ -515,6 +515,7 @@ async function recordManualPayment(id, {
   recordedByTechnicianId = null,
   // The dispatch checkout's Cash / Check tender (see checkoutTender above): its receipt goes through the automatic receipt queue.
   checkoutTender = false,
+  billingTech, // a technician's own payment (tech-billing.js): their route is proved again under lock before this commits
 } = {}) {
   // A receipt nobody tapped for (the Zelle reconciler, or the dispatch checkout) goes through the automatic receipt queue.
   const queueReceipt = sendReceipt && (automated || checkoutTender);
@@ -653,10 +654,9 @@ async function recordManualPayment(id, {
   // missing on a transient DB failure — with no alert and no sweep (the
   // dashboard gap-fallback only rescues Stripe-PI invoices). Either both
   // commit or the operator gets a retryable error and nothing changed.
-  let settledPaymentId = null;
   // The cash this call booked (the part, or the remainder of a part-paid invoice): the paid flip resets amount_paid, so the row read after it
   // no longer says what was owed.
-  let settledAmount = null;
+  let settledAmount = null, settledPaymentId = null;
   const updatedInvoice = await db.transaction(async (trx) => {
     const prelocked = await lockInvoiceOwnerCustomerFirst(trx, invoice);
     if (prelocked?.ownerId) invoice.customer_id = prelocked.ownerId;
@@ -818,10 +818,9 @@ async function recordManualPayment(id, {
       approvedCloseoutTarget,
       approvedCloseoutVisit,
     });
+    await require('./tech-billing').fenceTechRoute(trx, billingTech, locked.customer_id);
     if (!settled) return null;
-    settledPaymentId = settled.paymentId;
-    settledAmount = settled.settledAmount;
-    receiptQueued = settled.receiptQueued;
+    ({ paymentId: settledPaymentId, settledAmount, receiptQueued } = settled);
     return settled.invoice;
   });
 
@@ -862,6 +861,7 @@ async function recordManualPayment(id, {
     const current = await db('invoices').where({ id }).first();
     throw refusal(409, 'Invoice status changed before payment could be recorded', { currentStatus: current?.status });
   }
+  require('./tech-billing').noteCommitted(billingTech, { ...updatedInvoice, settledAmount, settledPaymentId });
 
   if (partCents != null) {
     // A part payment ends here: no receipt, no reminder stop (reminders continue for the remainder), no review ask, closeout, pause clear,
@@ -906,7 +906,7 @@ async function recordManualPayment(id, {
   });
 
   const final = await db('invoices').where({ id }).first();
-  return { invoice: final, receipt, closeout };
+  return { invoice: final, receipt, closeout, settledAmount };
 }
 
 module.exports = {

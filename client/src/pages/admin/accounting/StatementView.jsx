@@ -1,12 +1,32 @@
 // admin-ui-standard: v1
 import React, { useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { Card } from "../../../components/ui";
+import { ActionFeedback, Card, cn } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { formatCents } from "./api";
 import { AccountRow, DisclosureRow, FigureRow } from "./LedgerRows";
 
 const percentOf = (cents, revenue) => (revenue > 0 ? `${((cents / revenue) * 100).toFixed(1)}%` : null);
+
+function RevenueSplit({ parts, revenue }) {
+  return (
+    <div className="min-w-0 flex-1 basis-80">
+      <div aria-hidden className="flex gap-[3px]">
+        {parts.filter((part) => part.cents > 0).map((part) => (
+          <div key={part.name} className={cn("h-3.5 min-w-[3px] rounded-xs", part.tone)} style={{ width: `${(part.cents / revenue) * 100}%` }} />
+        ))}
+      </div>
+      <ul className="m-0 mt-2 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-14">
+        {parts.map((part) => (
+          <li key={part.name} className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+            <span aria-hidden className={cn("h-2.5 w-2.5 rounded-xs", part.tone)} />
+            {part.name} <span className="font-medium text-[var(--text-primary)] u-nums">{percentOf(part.cents, revenue)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function StatementSummary({ model }) {
   return (
@@ -18,6 +38,7 @@ function StatementSummary({ model }) {
           <div className="text-14 text-[var(--text-secondary)] u-nums">{model.dates}</div>
           {model.status ? <div className="text-14 text-[var(--text-secondary)]">{model.status}</div> : null}
         </div>
+        {model.split ? <RevenueSplit parts={model.split} revenue={model.revenue} /> : null}
       </div>
       {model.alerts?.length ? (
         <ul role="alert" className="m-0 list-none space-y-1 p-0 text-14 font-medium text-alert-fg">
@@ -36,11 +57,17 @@ function GroupRow({ row, share, onOpenAccount }) {
   const figures = {
     title: row.name,
     meta: [row.code, row.note].filter(Boolean).join(", "),
-    amount: formatCents(row.amount_cents),
+    amount: row.text ?? formatCents(row.amount_cents),
     share,
   };
   if (row.id && onOpenAccount) return <AccountRow {...figures} onOpen={() => onOpenAccount(row)} />;
   return <FigureRow {...figures} indent />;
+}
+
+export function StatementFeedback({ ready, data, error, onRetry }) {
+  if (!ready) return <ActionFeedback>Choose the dates to see this statement.</ActionFeedback>;
+  if (error) return <ActionFeedback error onRetry={onRetry}>{error}</ActionFeedback>;
+  return data ? null : <ActionFeedback>Loading statement...</ActionFeedback>;
 }
 
 // Mount with a key per statement, so its open sections start fresh.

@@ -455,7 +455,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                         <Button
                           type="button"
                           onClick={() => deleteDraft(s.id)}
-                          className=""
+                          className="max-lg:col-span-full max-lg:justify-self-start"
                           variant="ghost"
                         >
                           Delete
@@ -465,7 +465,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                         <Button
                           type="button"
                           onClick={() => resumeSend(s)}
-                          className=""
+                          className="max-lg:col-span-full max-lg:justify-self-start"
                         >
                           {s.sending_stale ? "Recover stalled send" : "Resume"}
                         </Button>
@@ -474,7 +474,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                         <Button
                           type="button"
                           onClick={() => cancelSchedule(s.id)}
-                          className=""
+                          className="max-lg:col-span-full max-lg:justify-self-start"
                           variant="ghost"
                         >
                           Cancel schedule
@@ -606,7 +606,7 @@ function QuizResultsBreakdown({ data, onRetry }) {
                     </span>
                     <span className="flex-1 h-3 bg-zinc-100 rounded-sm overflow-hidden">
                       <span
-                        className="block h-full bg-zinc-900"
+                        className="block h-full bg-[var(--waves-ocean)]"
                         style={{
                           width: `${Math.round((a.count / max) * 100)}%`,
                         }}
@@ -703,7 +703,7 @@ function FeedbackBreakdown({ data, onRetry }) {
               </span>
               <span className="flex-1 h-3 bg-zinc-100 rounded-sm overflow-hidden">
                 <span
-                  className="block h-full bg-zinc-900"
+                  className="block h-full bg-[var(--waves-ocean)]"
                   style={{
                     width: `${Math.round((count / max) * 100)}%`,
                   }}
@@ -1205,7 +1205,7 @@ export function SubscribersView({ mobileActionTarget }) {
                 <span
                   className={cn(
                     "u-nums text-ui-body",
-                    active ? "text-zinc-300" : "text-ink-tertiary",
+                    active ? "text-current" : "text-ink-secondary",
                   )}
                 >
                   {count}

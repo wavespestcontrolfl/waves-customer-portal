@@ -153,6 +153,8 @@ function parseClipAnswer(data) {
   if (d.cleaned === true) out.cleaned = true;
   if (d.commands && typeof d.commands === "object") out.commands = d.commands;
   if (Array.isArray(d.suggestions) && d.suggestions.length) out.suggestions = d.suggestions;
+  // Only an admin login during the 7-day dictation pilot gets one (lib/dictationOutcome.js).
+  if (typeof d.pilotClipId === "string" && d.pilotClipId.trim()) out.pilotClipId = d.pilotClipId.trim();
   return out;
 }
 

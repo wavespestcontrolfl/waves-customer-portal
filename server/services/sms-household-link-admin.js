@@ -243,9 +243,14 @@ async function handleHouseholdLinkRoute(conn, req, res) {
   if (!HOUSEHOLD_UUID_RE.test(customerId)) return res.status(400).json({ error: 'Valid customerId UUID is required' });
   if (!['link', 'confirm', 'unlink'].includes(action)) return res.status(400).json({ error: 'action must be link, confirm, or unlink' });
   const actorId = req.technicianId || req.user?.id || 'admin';
-  const result = action === 'unlink'
-    ? await operatorUnlinkHouseholdContact(conn, { phone: body.phone, customerId, actorId })
-    : await operatorLinkHouseholdContact(conn, { action, phone: body.phone, customerId, contactName: body.contactName, role: body.role, actorId });
+  // The contact and any card waiting on it change together, under the number's lock the first step takes.
+  const result = await conn.transaction(async (trx) => {
+    const out = action === 'unlink'
+      ? await operatorUnlinkHouseholdContact(trx, { phone: body.phone, customerId, actorId })
+      : await operatorLinkHouseholdContact(trx, { action, phone: body.phone, customerId, contactName: body.contactName, role: body.role, actorId });
+    if (out.ok && action !== 'link') await require('./call-new-number-booking').settleNewNumberCards(trx, { phone: body.phone, customerId, action, actorId });
+    return out;
+  });
   return res.status(result.status || 200).json(result);
 }
 

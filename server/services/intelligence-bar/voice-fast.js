@@ -1,0 +1,534 @@
+'use strict';
+
+// The short path for a SPOKEN Intelligence Bar command (GATE_IB_VOICE_FAST, owner 2026-12-21). One small model call
+// says which action the words ask for; code then reads the days, times, amounts and codes from the words itself
+// (voice-words.js), finds the one customer and the one visit, and hands the bar the same tool call the long path
+// would make. The route proposes it the usual way, so every check, pin and confirm card is the bar's own.
+//   - The model never sees a customer record. It gets the words, a calendar and what kind of record is open on screen.
+//   - The model and the code read a value differently, or two people or visits fit = one short question, no card.
+//   - Anything else (an action not listed here, words left over, no price, the monthly limit, an error) = today's path,
+//     with the same words, once.
+
+const db = require('../../models/db');
+const logger = require('../logger');
+const MODELS = require('../../config/models');
+const { callAnthropic } = require('../llm/call');
+const { classifyAppointmentType } = require('../appointment-tagger');
+const TaskContext = require('./task-context');
+const Spend = require('./voice-spend');
+const Words = require('./voice-words');
+const { ACTIONS, SCHEMA, SYSTEM, UNITS, modelInput, longDay } = require('./voice-fields');
+const { TERMINAL_APPOINTMENT_STATUSES } = require('./proposal-pins');
+const { etDateString, dateOnlyString } = require('../../utils/datetime-et');
+
+const LANE = 'ib_voice_fast';
+const MAX_WORDS = 400; // characters: a longer dictation is not one short command
+const MAX_OUTPUT_TOKENS = 2000;
+const TIMEOUT_MS = 5000;
+const CODES = { gate_code: 'property_gate_code', community_gate_code: 'neighborhood_gate_code', garage_code: 'garage_code', lockbox_code: 'lockbox_code' };
+
+function clockText(time) {
+  if (!/^\d{1,2}:\d{2}/.test(time || '')) return time || '';
+  const [h, m] = time.split(':').map(Number);
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h >= 12 ? 'PM' : 'AM'}`;
+}
+const dollars = (n) => `$${Number(n).toFixed(2).replace(/\.00$/, '')}`;
+
+const bar = (reason) => ({ kind: 'full_bar', reason });
+const ask = (reason, question, choices = []) => ({ kind: 'ask', reason, question, choices: [...new Set(choices)].slice(0, 4) });
+const norm = (value) => String(value || '').toLowerCase().replace(/[’']s\b/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+const saidIn = (value, words) => {
+  const said = new Set(`${norm(words)} ${norm(Words.fold(words))}`.split(' '));
+  return norm(value).split(' ').every((word) => said.has(word));
+};
+
+// ── The people and visits the words name ────────────────────────────
+
+const nameOf = (c) => [c.first_name, c.last_name].filter(Boolean).join(' ');
+
+const VOWEL = { a: 'a', e: 'e', i: 'e', o: 'o', u: 'o' };
+// How a name sounds, roughly (its consonants and first vowel): speech to text writes John for Jon and Smith for Smyth.
+const soundOf = (name) => norm(name).split(' ').map((word) => word.replace(/ph/g, 'f').replace(/ck|c|q/g, 'k').replace(/z/g, 's').replace(/[hw]/g, '')
+  .replace(/y/g, 'i').replace(/v/g, 'f')
+  .replace(/(.)\1+/g, '$1').replace(/^([^aeiou]*)([aeiou])(.*)$/, (m, head, vowel, tail) => head + VOWEL[vowel] + tail.replace(/[aeiou]/g, ''))).join(' ');
+
+/** Customers whose full, first or last name is what was said, and the live ones whose name only sounds like it. */
+function namedLike(customers, said) {
+  const names = (c) => [nameOf(c), ...(said.includes(' ') ? [] : [c.first_name, c.last_name])].filter(Boolean);
+  const exact = customers.filter((c) => names(c).some((name) => norm(name) === said));
+  const alike = exact.length ? customers.filter((c) => c.active && !exact.includes(c) && names(c).some((name) => soundOf(name) === soundOf(said))) : [];
+  return { exact, alike };
+}
+
+async function allCustomers() {
+  return db('customers').whereNull('deleted_at').orderByRaw('active DESC NULLS LAST').select('id', 'first_name', 'last_name', 'address_line1', 'city', 'active');
+}
+
+/** The customer's open visits from today on, soonest first. */
+async function openVisits(customerId, now = new Date()) {
+  const rows = await db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', etDateString(now))
+    .whereNotIn('status', TERMINAL_APPOINTMENT_STATUSES).orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(60)
+    .select('id', 'scheduled_date', 'window_start', 'service_type', 'property_id');
+  return rows.map((row) => ({ ...row, date: dateOnlyString(row.scheduled_date), time: String(row.window_start || '').slice(0, 5) }));
+}
+
+async function visitById(id) {
+  return db('scheduled_services').where({ id }).first('id', 'customer_id');
+}
+
+const LOOKUPS = { allCustomers, openVisits, visitById, customerById: TaskContext.customerById };
+
+const POINTS_AT_SCREEN = /^(?:this|that|the|her|him|them|his|their)(?: (?:customer|one|house|home|client|person|lady|guy|visit|stop))?$/;
+
+const streetKey = (address) => (/^(?:\d+ )?[a-z0-9]+/.exec(norm(address)) || [''])[0];
+
+/** "Mary Smith at 88 Lake Drive": the house number and the street's first word, both said. "Mary Smith in Bradenton": the city. */
+function livingAt(found, street, words) {
+  if (!street) return found.filter((c) => norm(c.city) && ` ${norm(words)} `.includes(` in ${norm(c.city)} `));
+  return found.filter((c) => saidIn(street, words) && [streetKey(c.address_line1), streetKey(c.address_line1).replace(/^\d+ /, '')].includes(street));
+}
+
+async function findCustomer(fields, words, screen, find) {
+  if (!fields.person || POINTS_AT_SCREEN.test(norm(fields.person))) {
+    if (!screen.customerId) return ask('no_person', 'Which customer?');
+    if (!fields.open_record && !fields.person) return ask('no_person', `Do you mean ${screen.name}, the customer on your screen?`, [`Yes, ${screen.name}`]);
+    return { customer: { id: screen.customerId, name: screen.name } };
+  }
+  if (!saidIn(fields.person, words)) return bar('person_not_in_words');
+  const { exact, alike } = namedLike(await find.allCustomers(), norm(fields.person));
+  if (!exact.length) return bar('person_not_found');
+  const found = [...exact, ...alike];
+  // "This Smith" with a Smith on screen is that Smith.
+  const open = found.find((c) => String(c.id) === String(screen.customerId));
+  const street = streetKey(fields.street);
+  const there = livingAt(found, street, words);
+  if (street && there.length !== 1) return bar('street_not_matched');
+  const [one] = [there, found].find((list) => list.length === 1) || [fields.open_record && open];
+  if (one) return { customer: { id: one.id, name: nameOf(one), city: norm(one.city) } };
+  const label = (c) => [nameOf(c), c.address_line1, c.city].filter(Boolean).join(', ');
+  return ask('two_people', `More than one customer is named ${fields.person}. Which one?`, found.map(label));
+}
+
+// Words that name a visit in a way this file does not follow ("her March visit", "the last one", "both visits"). Without
+// them the next visit would be taken, so today's path gets the command. A price also stops at words for a single visit.
+const VISIT = '(?:visit|appointment|stop|service|one)';
+const OTHER_VISIT = new RegExp(`\\b(?:(?:last|final|second|third|fourth|fifth|2nd|3rd|4th|other|following|previous) (?:[a-z]+ ){0,2}${VISIT}|${VISIT} (?:after|before|in (?:march|may))|both|except|skip)\\b`);
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+// "Her March visit", "the January lawn visit": the month names the visit, it is not the day to move it to.
+const MONTH_VISIT = new RegExp(`\\b(${MONTHS.join('|')}) (?=(?:(?!to |for |on )[a-z]+ )?(?:visit|appointment|stop|service)\\b)`, 'i');
+const monthOfVisit = (words) => { const m = MONTH_VISIT.exec(words); return m ? MONTHS.indexOf(m[1].toLowerCase()) + 1 : null; };
+const MANY_VISITS = /\b(?:visits|appointments|stops|all|every|each|everything|rest of)\b/;
+const ONE_PRICE = new RegExp(`\\b(?:(?:next|first|upcoming) (?:[a-z]+ ){0,2}${VISIT}|just|only|once|one time|this time)\\b`);
+// "Just this visit" is the open one, and said so.
+const THIS_ONE = new RegExp(`\\b(?:just|only)(?: for)? (?=this (?:one )?${VISIT}\\b)|(?<=\\bthis (?:one )?${VISIT}) only\\b`, 'g');
+// "This visit" is the one open on the screen, also when its customer is named. With no visit of that customer open, it is
+// not a visit this file can pick.
+const THIS_VISIT = /\bthis (?:one )?(?:visit|one|appointment|stop|(service))\b/;
+function pointsAtVisit(words, customer, screen) {
+  const m = THIS_VISIT.exec(norm(words));
+  if (!m) return false;
+  return screen.visitId && String(customer.id) === String(screen.customerId) ? true : !m[1] && bar('visit_not_followed');
+}
+function visitNotFollowed(action, words) {
+  const said = norm(words);
+  return OTHER_VISIT.test(said) || (action === 'visit_price' ? ONE_PRICE.test(said.replace(THIS_ONE, '')) : MANY_VISITS.test(said));
+}
+
+// The same kind of service (pest, lawn, mosquito); a service with no kind of its own is matched by its name.
+function sameService(visit, service) {
+  const { tag } = classifyAppointmentType(service);
+  return tag === 'general' ? norm(visit.service_type).includes(norm(service)) : classifyAppointmentType(visit.service_type).tag === tag;
+}
+
+const visitText = (v) => `${v.service_type}, ${longDay(v.date)}${v.time ? ` at ${clockText(v.time)}` : ''}`;
+
+// One visit: the open one, else the next one that fits the service, day and time said. Two kinds of service, or the
+// same service at two homes, is a question.
+function pickVisit(visits, fields, said, screen) {
+  if (!visits.length) return bar('no_open_visit');
+  let fits = visits;
+  if (said.pointed || (fields.open_record && !fields.person && screen.visitId)) fits = fits.filter((v) => String(v.id) === String(screen.visitId));
+  if (fields.service) {
+    fits = fits.filter((v) => sameService(v, fields.service));
+  }
+  if (said.month) fits = fits.filter((v) => Number(v.date.slice(5, 7)) === said.month);
+  if (said.currentDay) fits = fits.filter((v) => said.currentDay.includes(v.date));
+  if (said.currentTime) fits = fits.filter((v) => said.currentTime.includes(v.time)); // a visit with no time on file is never "the three o'clock"
+  if (!fits.length) return ask('no_visit_fits', 'I found no visit like that. Which one?', visits.map(visitText));
+  // "Next Thursday" or "seven o'clock" can be two days or two hours: a visit on each is a question, not the first one.
+  const twoWays = (readings, key) => readings?.length > 1 && new Set(fits.map((v) => v[key])).size > 1;
+  if (twoWays(said.currentDay, 'date') || twoWays(said.currentTime, 'time')) return ask('two_visits', 'Which visit?', fits.map(visitText));
+  const kinds = new Map(fits.map((v) => [`${v.service_type}|${v.property_id || ''}`, v]).reverse());
+  if (kinds.size > 1) return ask('two_visits', 'Which visit?', [...kinds.values()].reverse().map(visitText));
+  return { visit: fits[0] };
+}
+
+// ── The values the words say ────────────────────────────────────────
+
+// The model's current and new value against the ones code read. Every value said must be used once, every value the
+// model gives must have been said, and of two values the new one comes last, after "to", "for", "on", "at" or "make it".
+const NEW_VALUE_NEXT = /\b(?:to|for|on|at|til|until|make (?:it|that|this)|(?:to|should) be)(?: the| a)? *$/;
+function matchValues({ said, current, wanted, folded, format, what }) {
+  const question = (values) => ask(`${what}_unclear`, `Which ${what}?`, values.flatMap((m) => m.readings).map(format));
+  if ([current, wanted].filter(Boolean).length !== said.length || said.some((m) => !m.readings.length)) return question(said);
+  const first = current ? said[0].readings : null;
+  const last = wanted ? said[said.length - 1] : null;
+  const wrong = (first && !first.includes(current)) || (last && !last.readings.includes(wanted));
+  const newNotLast = first && last && !NEW_VALUE_NEXT.test(folded.slice(0, last.index));
+  if (wrong || newNotLast) return question(said);
+  if (last && last.readings.length > 1) return question([last]);
+  return { wanted: wanted || null, current: first };
+}
+
+function readDayAndTime(fields, words, now) {
+  const month = monthOfVisit(words);
+  const folded = Words.fold(month ? words.replace(MONTH_VISIT, '') : words);
+  const day = Words.daysIn(folded, now);
+  const clock = Words.timesIn(day.rest);
+  if (day.unsupported || clock.unsupported) return bar('day_or_time_not_read');
+  const days = matchValues({ said: day.days, current: fields.current_day, wanted: fields.day, folded, format: longDay, what: 'day' });
+  if (days.kind) return days;
+  const times = matchValues({ said: clock.times, current: fields.current_time, wanted: fields.time, folded: day.rest, format: clockText, what: 'time' });
+  if (times.kind) return times;
+  return { month, day: days.wanted, currentDay: days.current, time: times.wanted && clockText(times.wanted), currentTime: times.current };
+}
+
+const oneAmount = (reason, amounts, format) => ask(reason, 'Which amount?', amounts.map(format));
+
+function readPrice(fields, words, now) {
+  const { amounts, unclear, unsupported } = Words.amountsIn(monthOfVisit(words) ? words.replace(MONTH_VISIT, '') : words, now);
+  if (unsupported) return bar('price_not_read');
+  if (unclear.length) return oneAmount('price_unclear', unclear[0], String);
+  const distinct = [...new Set(amounts)];
+  const fromTo = distinct.length === 2 && /\bfrom \$?[\d.]+ (?:dollars |bucks )?to \$?[\d.]+/.test(Words.fold(words));
+  const price = fromTo ? distinct[1] : distinct[0];
+  if (!distinct.length) return ask('no_price', 'What price for each visit?');
+  if ((distinct.length > 1 && !fromTo) || price !== fields.amount || !(price > 0)) return oneAmount('price_unclear', distinct, dollars);
+  return { price };
+}
+
+function readStock(fields, words, now) {
+  if (!fields.product || !saidIn(fields.product, words)) return bar('product_not_read');
+  if (fields.unit === 'other') return bar('unit_not_read');
+  const { rest } = Words.daysIn(Words.fold(words), now);
+  if (Words.numberNotRead(rest)) return bar('amount_not_read');
+  // A number in the product's own name ("Taurus 9.1") is not the amount.
+  const inName = Words.numbersIn(Words.fold(fields.product)).map((n) => n.value);
+  const numbers = Words.numbersIn(rest).filter((n) => !inName.includes(n.value));
+  if (!numbers.length) return ask('no_amount', `How much ${fields.product}, and in what unit?`);
+  if (!fields.unit) return ask('no_unit', `${numbers[0].value} what? Gallons, ounces, pounds?`);
+  const withUnit = numbers.filter((n) => new RegExp(`^ ?(?:${UNITS[fields.unit]})\\b`).test(rest.slice(n.end)));
+  if (numbers.length !== 1 || withUnit.length !== 1 || numbers[0].value !== fields.amount) {
+    return oneAmount('amount_unclear', numbers, (n) => `${n.value} ${fields.unit.replace('_', ' ')}`);
+  }
+  return { quantity: numbers[0].value };
+}
+
+const CODE_TALK = new RegExp(`\\b(?:the|a|an|is|to|his|her|their|new|now|changed|update|updated|set|save|front|back|side|main|driveway|property|house|gate|gates|garage|lockbox|keypad|door|code|codes|community|neighborhood|entry|for|oh|\\d+|${Words.NUMBER_WORDS.join('|')})\\b`, 'g');
+
+function readAccess(fields, words) {
+  const folded = Words.fold(words);
+  // "Oh" beside a digit that fold() left alone: a zero of the code, or just "oh".
+  if (/\b(?:pound|star|hash|asterisk|double|triple|oh \d+|\d+ oh)\b|[#*]/.test(folded)) return bar('code_not_read');
+  const said = Words.digitRuns(folded);
+  const input = {};
+  for (const [field, param] of Object.entries(CODES)) {
+    if (!fields[field]) continue;
+    const at = said.indexOf(fields[field]);
+    if (at < 0) return ask('code_unclear', 'Say the code again, one digit at a time?');
+    said.splice(at, 1);
+    input[param] = fields[field];
+  }
+  // A note that only repeats the code ("driveway gate code") is no note, and a code never goes into the note's free text.
+  const saved = Object.values(input);
+  const note = saved.length && !norm(fields.access_note).replace(CODE_TALK, '').trim() ? '' : fields.access_note;
+  if (Words.digitRuns(Words.fold(note)).some((run) => saved.includes(run))) return bar('code_in_note');
+  if (fields.pets) input.pet_details = fields.pets;
+  if (note) input.access_notes = note;
+  const notes = `${fields.pets} ${note}`;
+  const added = norm(notes).replace(/\b(?:there|is|are|a|an|the|and|has|have|on|in|do|to)\b/g, ' ').trim();
+  if (added && !saidIn(added, words)) return bar('note_not_in_words');
+  // "No dogs" must never be saved as "dogs".
+  const negatives = (value) => (String(value).toLowerCase().match(/\b(?:no|not|never|none|without|nobody|don['’]?t|doesn['’]?t|isn['’]?t|aren['’]?t|can['’]?t|won['’]?t)\b/g) || []).length;
+  if (negatives(notes) !== negatives(words)) return bar('note_negative_lost');
+  const inNotes = Words.digitRuns(Words.fold(notes));
+  if (said.some((run) => !inNotes.includes(run))) return ask('code_unclear', 'Which code goes where?');
+  return Object.keys(input).length ? { input } : bar('nothing_to_save');
+}
+
+// ── From fields to the bar's own tool call ──────────────────────────
+
+const call = (name, input) => ({ kind: 'action', toolUse: { name, input: Object.fromEntries(Object.entries(input).filter(([, v]) => v !== null && v !== undefined && v !== '')) } });
+
+// "Can we do his pest service Wednesday" about a customer whose pest visit is on the calendar most likely moves it.
+// Without a word that clearly books one more, ask: a second visit nobody wanted is a wrong card.
+const BOOKS_ONE_MORE = /\b(?:book|another|extra|additional|one more|new (?:visit|appointment)|add (?:a|an|another)|schedule (?:a|an|another))\b/;
+function alreadyBooked(fields, words, visits) {
+  if (BOOKS_ONE_MORE.test(norm(words))) return null;
+  const same = visits.find((v) => sameService(v, fields.service));
+  return same ? ask('already_booked', `There is already a visit: ${visitText(same)}. Move that one, or book another?`, ['Move that one', 'Book another']) : null;
+}
+
+const BUILD = {
+  async move_visit(fields, { said, visit }) {
+    if (!said.day && !said.time) return ask('no_day', 'What day and time should it move to?');
+    return call('reschedule_appointment', { appointment_id: visit.id, new_date: said.day || visit.date, new_time_window: said.time });
+  },
+  async book_visit(fields, { said, customer, words, now, find }) {
+    if (!fields.service) return ask('no_service', 'What service should I book?');
+    if (!saidIn(fields.service, words)) return bar('service_not_in_words');
+    if (!said.day) return ask('no_day', 'What day should I book it for?');
+    if (!said.time) return ask('no_time', 'What time should I book it for?');
+    if (fields.amount || /\$|\bdollars?\b|\bbucks\b/i.test(words)) return bar('booking_with_price');
+    return await alreadyBooked(fields, words, await find.openVisits(customer.id, now)) || call('create_appointment', { customer_id: customer.id, scheduled_date: said.day, service_type: fields.service, time_window: said.time });
+  },
+  async assign_technician(fields, { visit, words }) {
+    if (!fields.technician) return ask('no_technician', 'Which technician?');
+    if (!saidIn(fields.technician, words)) return bar('technician_not_in_words');
+    return call('assign_technician', { service_ids: [visit.id], technician_name: fields.technician });
+  },
+  async save_access(fields, { customer, words }) {
+    const read = readAccess(fields, words);
+    return read.input ? call('update_property_access', { customer_id: customer.id, ...read.input }) : read;
+  },
+  async visit_price(fields, { customer, visits, screen, words, now, pointed }) {
+    const day = Words.daysIn(Words.fold(words), now);
+    if (monthOfVisit(words)) return bar('price_of_one_visit');
+    if (day.days.length || day.unsupported) return bar('price_from_a_day');
+    const read = readPrice(fields, words, now);
+    if (read.kind) return read;
+    // "This visit" is one visit; a customer's name alone is every coming visit of that service.
+    // "Starting with this visit" is that visit and every later one: today's path, unless it is the next one anyway. "From 40
+    // dollars to 45" is the old price, not where it starts.
+    const onward = pointed && /\b(?:start|starting|starts|from(?! \d)|since|beginning|forward|on out|future|after|onward|onwards)\b/.test(norm(Words.fold(words)));
+    if (onward && String(visits[0]?.id) !== String(screen.visitId)) return bar('price_from_a_later_visit');
+    const { among, only } = pointed && !onward
+      ? { among: visits.filter((v) => String(v.id) === String(screen.visitId)), only: screen.visitId } : { among: visits, only: null };
+    const picked = pickVisit(among, fields, {}, screen);
+    if (!picked.visit) return picked;
+    return call('reprice_future_visits', { customer_id: customer.id, service: fields.service || picked.visit.service_type, new_price: read.price, appointment_id: only });
+  },
+};
+
+const STOCK = {
+  stock_add: (fields, quantity) => ['adjust_stock', { product_name: fields.product, movement_type: 'restock', quantity, unit: fields.unit }],
+  stock_lost: (fields, quantity) => ['adjust_stock', { product_name: fields.product, movement_type: 'damaged_lost', quantity, unit: fields.unit }],
+  stock_count: (fields, quantity) => ['adjust_stock', { product_name: fields.product, movement_type: 'correction', set_total: quantity, unit: fields.unit }],
+  restock_request: (fields, quantity) => ['create_restock_request', { product_name: fields.product, quantity, unit: fields.unit }],
+};
+const ON_A_VISIT = new Set(['move_visit', 'assign_technician']);
+const NEEDS_VISITS = new Set([...ON_A_VISIT, 'visit_price']);
+const MOVES = /\b(?:move|push|bump|slide|shift|reschedule|change)\b/i;
+const WITH_A_DAY = new Set(['move_visit', 'assign_technician', 'book_visit']);
+
+// The customer's visits on ctx, and for a move or a technician the one visit meant. Returns a question, today's path, or null.
+async function addVisits(fields, ctx, find) {
+  if (visitNotFollowed(fields.action, ctx.words)) return bar('visit_not_followed');
+  const pointed = pointsAtVisit(ctx.words, ctx.customer, ctx.screen);
+  if (pointed.kind) return pointed;
+  ctx.pointed = pointed;
+  ctx.visits = await find.openVisits(ctx.customer.id, ctx.now);
+  if (!ON_A_VISIT.has(fields.action)) return null;
+  const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed }, ctx.screen);
+  ctx.visit = picked.visit;
+  return picked.visit ? null : picked;
+}
+
+// "Visit" and "March visit" name no kind of service.
+const GENERIC_SERVICE = new RegExp(`\\b(?:${MONTHS.join('|')}|visits?|appointments?|stops?|jobs?|slot)\\b`, 'gi');
+// A model sometimes writes an empty field as "" with its quotes.
+function cleaned(answer) {
+  const fields = Object.fromEntries(Object.entries(answer || {}).map(([k, v]) => [k, typeof v === 'string' ? v.replace(/^["'\s]+|["'\s]+$/g, '') : v]));
+  return { ...fields, service: String(fields.service || '').replace(GENERIC_SERVICE, ' ').replace(/\s+/g, ' ').trim() };
+}
+
+// The numbers of a street address are not a time, a price or a code.
+const withoutStreet = (fields, words) => (fields.street ? words.replace(new RegExp(`\\b${streetKey(fields.street).replace(' ', '\\s+')}\\b`, 'i'), ' ') : words);
+
+function groundStock(fields, words, now) {
+  const heard = Words.daysIn(Words.fold(words), now);
+  // Stock that came in, was lost or was counted today is saved as now. Any other day, or a day to order by, is not on the card.
+  const today = etDateString(now);
+  const onlyToday = fields.action !== 'restock_request' && heard.days.every((d) => d.readings.length === 1 && d.readings[0] === today);
+  if (heard.unsupported || (heard.days.length && !onlyToday)) return bar('stock_with_a_day');
+  const read = readStock(fields, words, now);
+  return read.kind ? read : call(...STOCK[fields.action](fields, read.quantity));
+}
+
+// A day said with a technician is the day the visit is on, whichever field the model used.
+function readSaid(fields, words, now) {
+  if (fields.action !== 'assign_technician') return readDayAndTime(fields, words, now);
+  if (MOVES.test(words)) return bar('move_and_assign');
+  const on = { current_day: fields.current_day || fields.day, current_time: fields.current_time || fields.time, day: '', time: '' };
+  return readDayAndTime({ ...fields, ...on }, words, now);
+}
+
+// With stock, "the tube busted open" changes nothing on the card. A second request, a condition or a number does.
+const ANOTHER_REQUEST = /\d|\b(?:and|if|unless|then|also|but|not|text|call|email|tell|remind|order|request|move|book|cancel|assign|change|make)\b/;
+const FILLER = /\b(?:okay|ok|uh|um|hey|so|well|yeah|yes|alright|actually|please|thanks|thank you|now|oh)\b/g;
+
+// A new price is for every coming visit, so these add nothing to it.
+const ONWARD = /\b(?:(?:going|moving) forward|from (?:now|here) on(?: out)?)\b/g;
+
+/** Words the fields do not hold and the card would lose, or ''. "In Venice" stays, for ground() to compare with the customer's city. */
+function leftOver(fields) {
+  const left = norm(norm(fields.left_over).replace(FILLER, '').replace(fields.action === 'visit_price' ? ONWARD : /^over (?=in )/, ''));
+  return STOCK[fields.action] && !ANOTHER_REQUEST.test(left) ? '' : left;
+}
+
+// The fields each action puts on its card or checks. Anything else the model heard ("with Adam" on a move or a booking)
+// would be lost without a word: today's path.
+const DAY_AND_TIME = ['day', 'time', 'current_day', 'current_time'];
+const STOCK_FIELDS = ['product', 'amount', 'unit', 'day'];
+const USES = {
+  move_visit: ['person', 'street', 'service', ...DAY_AND_TIME],
+  book_visit: ['person', 'street', 'service', 'amount', ...DAY_AND_TIME],
+  assign_technician: ['person', 'street', 'service', 'technician', ...DAY_AND_TIME],
+  save_access: ['person', 'street', ...Object.keys(CODES), 'pets', 'access_note'],
+  visit_price: ['person', 'street', 'service', 'amount', 'day'],
+  stock_add: STOCK_FIELDS, stock_lost: STOCK_FIELDS, stock_count: STOCK_FIELDS, restock_request: STOCK_FIELDS,
+};
+const ALWAYS_READ = ['action', 'open_record', 'left_over'];
+const notUsed = (fields) => Object.keys(fields).some((key) => fields[key] && !ALWAYS_READ.includes(key) && !USES[fields.action].includes(key));
+
+/** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
+async function ground(answer, { words, screen = {}, now = new Date(), find = LOOKUPS }) {
+  const fields = cleaned(answer);
+  if (fields.action === 'full_bar' || !ACTIONS[fields.action]) return bar('model_full_bar');
+  const left = leftOver(fields);
+  if (!/^(?:in .*)?$/.test(left)) return bar('words_left_over');
+  if (notUsed(fields)) return bar('field_not_used');
+  if (STOCK[fields.action]) return groundStock(fields, words, now);
+  const person = await findCustomer(fields, words, screen, find);
+  if (!person.customer) return person;
+  if (!['', `in ${person.customer.city}`].includes(left)) return bar('words_left_over');
+  const ctx = { ...person, words: withoutStreet(fields, words), screen, now, find, said: {} };
+  if (WITH_A_DAY.has(fields.action)) {
+    ctx.said = readSaid(fields, ctx.words, now);
+    if (ctx.said.kind) return ctx.said;
+  }
+  if (NEEDS_VISITS.has(fields.action)) {
+    const stop = await addVisits(fields, ctx, find);
+    if (stop) return stop;
+  }
+  return BUILD[fields.action](fields, ctx);
+}
+
+/** The customer and visit open on the operator's screen, read by id: { customerId, visitId, name } or {}. */
+async function screenRecord(pageData, find = LOOKUPS) {
+  const { error, customer_id: who, appointment_id: stop } = TaskContext.pageIds(pageData || {});
+  if (error || !(who || stop)) return {};
+  const visit = stop ? await find.visitById(stop) : { id: null, customer_id: who };
+  if (!visit || (who && String(visit.customer_id) !== String(who))) return {};
+  const customer = await find.customerById(visit.customer_id);
+  return customer ? { customerId: customer.id, visitId: visit.id, name: nameOf(customer) } : {};
+}
+
+/** One paid call, inside the monthly limit: { fields, id } or { reason, id }. */
+async function decide(words, { screen, taskId, now }) {
+  const input = modelInput(words, { screen: screen.visitId ? 'one visit of one customer' : screen.customerId ? 'one customer' : '', now });
+  // Three characters a token reads high for English; the schema is sent as input too.
+  const maxInputTokens = Math.ceil((SYSTEM.length + input.length + JSON.stringify(SCHEMA).length) / 3) + 1000;
+  const maxTokens = MAX_OUTPUT_TOKENS;
+  const claim = await Spend.reserve({ lane: LANE, model: MODELS.VOICE_COMMAND, maxInputTokens, maxOutputTokens: Math.max(maxTokens, 8192), taskId, now });
+  if (claim.refused) return { reason: claim.refused };
+  const answer = await callAnthropic({ model: MODELS.VOICE_COMMAND, system: SYSTEM, text: input, jsonSchema: SCHEMA, maxTokens,
+    effort: 'low', timeoutMs: TIMEOUT_MS, laneId: 'ib_voice_fast', cacheTtl: 'none' });
+  await Spend.settle(claim, answer.usage);
+  return answer.ok ? { fields: answer.json, id: claim.id } : { reason: answer.reason || 'model_error', id: claim.id };
+}
+
+// The short path does not read the conversation. An answer to a question, or a command about someone or something already
+// talked about (it may correct a value the bar just said), needs it: today's path. `history` = the turns the bar would send.
+const turnText = (turn) => norm(typeof turn?.content === 'string' ? turn.content : JSON.stringify(turn?.content || ''));
+const asked = (history) => /\?/.test(JSON.stringify(history.filter((t) => t.role === 'assistant').slice(-1)));
+function talkedAbout(fields, history) {
+  if (!history.length) return false;
+  const subject = norm(fields.product || fields.person).split(' ').filter((w) => w.length > 1);
+  const before = new Set(history.map(turnText).join(' ').split(' '));
+  return !subject.length || subject.some((w) => before.has(w));
+}
+
+/** One spoken command. Never throws: any failure is today's path. */
+async function run({ words, pageData, history = [], taskId = null, now = new Date() }) {
+  let id = null;
+  try {
+    if (String(words).length > MAX_WORDS) return bar('too_long');
+    if (asked(history)) return bar('answers_a_question');
+    const screen = await screenRecord(pageData);
+    const decided = await decide(words, { screen, taskId, now });
+    id = decided.id || null;
+    if (!decided.fields) return { ...bar(decided.reason), id };
+    if (talkedAbout(decided.fields, history)) return { ...bar('follows_the_conversation'), id, action: decided.fields.action };
+    return { ...(await ground(decided.fields, { words, screen, now })), id, action: decided.fields.action };
+  } catch (err) {
+    logger.warn(`[ib-voice-fast] short path failed (${err?.code || err?.name || 'error'})`);
+    return { ...bar('error'), id };
+  }
+}
+
+/** Count how the command ended. Best effort: a count never fails a command. */
+async function record(result, { outcome, reason = result.reason, startedAt }) {
+  if (!result.id) return;
+  await Spend.finish(result.id, { action: result.action || null, outcome, reason, total_ms: Date.now() - startedAt })
+    .catch((err) => logger.warn(`[ib-voice-fast] outcome not saved (${err?.code || err?.name || 'error'})`));
+}
+
+// ── What the operator hears ─────────────────────────────────────────
+
+const day = (value) => longDay(dateOnlyString(value));
+const UNIT_SAID = { fl_oz: 'fluid ounces', oz: 'ounces', gal: 'gallons', qt: 'quarts', pt: 'pints', ml: 'milliliters', l: 'liters', lb: 'pounds', g: 'grams', kg: 'kilograms' };
+const amountSaid = (n, unit) => `${n} ${Number(n) === 1 ? (UNIT_SAID[unit] || unit).replace(/s$/, '') : UNIT_SAID[unit] || unit}`;
+const ACCESS_SAID = { property_gate_code: 'gate code', neighborhood_gate_code: 'community gate code', garage_code: 'garage code', lockbox_code: 'lockbox code', pet_details: 'pets', access_notes: 'way in' };
+const REPLACES = { pet_details: ', in place of any earlier pet note:' }; // a way-in note is added on top of the old ones instead
+const STOCK_SAID = { restock: 'Add', damaged_lost: 'Take off' };
+// The card's own words may carry record ids; those are never read out.
+const readable = (label) => !/\bid\b|[0-9a-f]{8}-[0-9a-f]{4}/i.test(label);
+const SAY = {
+  reschedule_appointment(input, card) {
+    const from = card.pinned_appointment;
+    const later = card.series_move?.visits?.length > 1 ? ` This is a plan: ${card.series_move.visits.length} visits move.` : '';
+    const was = `${day(from.scheduled_date)}${from.window_start ? ` at ${clockText(from.window_start)}` : ''}`;
+    return `Move ${from.customer_name}, ${from.service_type}, from ${was} to ${day(input.new_date)}${input.new_time_window ? ` at ${input.new_time_window}` : ', same time'}.${later}`;
+  },
+  create_appointment(input, card) {
+    const price = card.pinned_price?.amount != null ? `, ${dollars(card.pinned_price.amount)}` : '';
+    return `Book ${card.pinned_price?.service_name || input.service_type} for ${card.pinned_customer.name} on ${day(input.scheduled_date)} at ${input.time_window}${price}.`;
+  },
+  assign_technician(input, card) {
+    const [stop] = card.stops;
+    return `Give ${stop.customer}, ${stop.service_type}, ${day(stop.scheduled_date)}, to ${card.would_assign_to}.`;
+  },
+  // From what the card will save, not from what was asked: a full note or a code already on file is left out, with the reason.
+  update_property_access(input, { customer_name: name, would_update: saves = {}, kept = [] }) {
+    // Codes digit by digit, so they can be checked by ear.
+    const said = Object.entries(ACCESS_SAID).filter(([key]) => saves[key])
+      .map(([key, label]) => `${label}${REPLACES[key] || ''} ${/_code$/.test(key) ? saves[key].split('').join(' ') : `"${saves[key].replace('(new first line) ', '')}"`}`);
+    const left = kept.filter((line) => !/added as a new first line/.test(line))
+      .map((line) => ` ${line.replace(/^\w+(?=:)/, (key) => `The ${ACCESS_SAID[key] || 'rest'}`)}`.replace(/\.?$/, '.'));
+    return `${said.length ? `Save for ${name}: ${said.join(', ')}.` : `Nothing new to save for ${name}.`}${left.join('')}`;
+  },
+  adjust_stock(input, card) {
+    if (card.product_choices) return null; // the picker card asks which product
+    const now = `${amountSaid(card.stock_after, card.unit)} on hand after`;
+    if (input.set_total != null) return `Set ${card.product.name} to ${amountSaid(input.set_total, input.unit)}. That is ${now}.`;
+    return `${STOCK_SAID[input.movement_type]} ${amountSaid(input.quantity, input.unit)} of ${card.product.name}. That is ${now}.`;
+  },
+  create_restock_request: (input, card) => `Ask for ${amountSaid(card.requested_quantity, card.unit)} of ${card.product.name}. No order goes to a vendor.`,
+  reprice_future_visits(input, card) {
+    const n = card.visits.length;
+    return `Change ${card.customer_name}, ${card.service_label}, to ${dollars(input.new_price)} a visit. ${n} visit${n === 1 ? '' : 's'} change${n === 1 ? 's' : ''}.`;
+  },
+};
+
+/** The sentence read back with a card, made by code from the card's own preview and contract, never by a model. */
+function readBack({ name, input }, preview, card) {
+  const lines = card.contract?.effects || [];
+  let sentence = null;
+  try { sentence = SAY[name]?.(input, preview); } catch { /* the card's own lines say it below */ }
+  if (!sentence) sentence = `${[card.contract?.action_label, ...lines.filter((l) => l.kind !== 'comms' && readable(l.label)).slice(0, 3).map((l) => l.label)].filter(Boolean).join('. ')}.`;
+  const message = lines.some((l) => l.kind === 'comms') ? ' The customer gets a message, as the card says.' : '';
+  return `${sentence}${message} Nothing changes until you confirm.`;
+}
+
+module.exports = { run, record, readBack, ground, modelInput, screenRecord, LANE, SCHEMA, SYSTEM, ACTIONS };

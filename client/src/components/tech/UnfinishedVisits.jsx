@@ -1,48 +1,51 @@
 import { useEffect, useState } from 'react';
+import { Clock } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
 import { formatTimeWindow } from '../schedule/timeWindow';
+import { appointmentUrl, finishVisitUrl } from '../schedule/visitActions';
+import { NoticeButtons, NoticeCard } from './TechNoticeCards';
 
 const RECHECK_MS = 60000;
 
-export function UnfinishedPriorVisitsStrip({ visits = [] }) {
-  if (!Array.isArray(visits) || !visits.length) return null;
-  const onSite = visits.filter((v) => v.status === 'on_site');
-  const enRoute = visits.filter((v) => v.status === 'en_route');
-  const ordered = [...onSite, ...enRoute];
+const SHOWN = 3;
+
+// No X: it leaves when the visit is finished.
+function UnfinishedCard({ visit, busy }) {
+  const navigate = useNavigate();
   return (
-    <section className="tf-card" aria-label="Unfinished visits from prior days">
-      <div className="tf-card-top">
-        <strong>Unfinished visits ({ordered.length})</strong>
-        <span className="tf-muted">
-          {[onSite.length ? `${onSite.length} on site` : '', enRoute.length ? `${enRoute.length} en route` : ''].filter(Boolean).join(' · ')}
-        </span>
-      </div>
-      <div className="tf-list">
-        {ordered.map((visit) => {
-          const href = `/admin/dispatch?tab=schedule&date=${encodeURIComponent(visit.scheduledDate)}&completeService=${encodeURIComponent(visit.id)}&completeSheet=1`;
-          const badge = visit.status === 'on_site' ? 'On site' : 'En route';
-          return (
-            <div key={visit.id} className="tf-stop" style={{ cursor: 'default' }}>
-              <span className="tf-stop-copy">
-                <span className="tf-muted">
-                  <strong>{badge}</strong> · {[formatETDateOnly(visit.scheduledDate, { weekday: 'short', month: 'short', day: 'numeric' }), formatTimeWindow(visit.windowStart)].filter(Boolean).join(' · ')}
-                </span>
-                <strong>{visit.customerName}</strong>
-                <span className="tf-muted">{visit.serviceType}{visit.addressLine1 ? ` · ${visit.addressLine1}` : ''}</span>
-              </span>
-              <a className="tf-button tf-primary" style={{ width: 'auto', flex: 'none' }} href={href}>Finish</a>
-            </div>
-          );
-        })}
-      </div>
+    <NoticeCard icon={Clock} tone="warn" kind="Unfinished visit" title={visit.customerName}
+      time={formatETDateOnly(visit.scheduledDate, { weekday: 'short', month: 'short', day: 'numeric' })}
+      lines={[
+        [visit.status === 'on_site' ? 'Marked on site' : 'Marked en route', formatTimeWindow(visit.windowStart)].filter(Boolean).join(' · '),
+        [visit.serviceType, visit.addressLine1].filter(Boolean).join(' · '),
+      ]}>
+      <NoticeButtons label={visit.customerName} busy={busy} actions={[
+        { key: 'finish', label: 'Finish', run: () => navigate(finishVisitUrl(visit.id, visit.scheduledDate)) },
+        { key: 'open', label: 'Open visit', run: () => navigate(appointmentUrl(visit.id, visit.scheduledDate)) },
+      ]} />
+    </NoticeCard>
+  );
+}
+
+// One alert card per visit left open on an earlier day.
+export function UnfinishedPriorVisitsStrip({ visits = [], busy = false }) {
+  const [showAll, setShowAll] = useState(false);
+  if (!Array.isArray(visits) || !visits.length) return null;
+  const ordered = [...visits.filter((v) => v.status === 'on_site'), ...visits.filter((v) => v.status === 'en_route')];
+  const shown = showAll ? ordered : ordered.slice(0, SHOWN);
+  return (
+    <section className="tf-notice-stack" aria-label="Unfinished visits from prior days">
+      {shown.map((visit) => <UnfinishedCard key={visit.id} visit={visit} busy={busy} />)}
+      {ordered.length > shown.length && <button type="button" className="tf-button tf-primary" onClick={() => setShowAll(true)}>{`Show ${ordered.length - shown.length} more unfinished`}</button>}
     </section>
   );
 }
 
 // The same list for the pages that do not read the route themselves. The server sends a technician
 // their own visits only. It is read again while something is still open, so a finished visit leaves.
-export default function UnfinishedVisits() {
+export default function UnfinishedVisits({ busy }) {
   const [visits, setVisits] = useState([]);
   const [checks, setChecks] = useState(0);
   const waiting = visits.length > 0;
@@ -58,5 +61,5 @@ export default function UnfinishedVisits() {
     const timer = setInterval(() => { if (!document.hidden) setChecks((n) => n + 1); }, RECHECK_MS);
     return () => clearInterval(timer);
   }, [waiting]);
-  return <UnfinishedPriorVisitsStrip visits={visits} />;
+  return <UnfinishedPriorVisitsStrip visits={visits} busy={busy} />;
 }

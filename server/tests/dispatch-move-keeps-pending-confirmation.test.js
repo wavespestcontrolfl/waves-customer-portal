@@ -100,6 +100,8 @@ describeOrSkip('r2-reschedule-move-engine-reminders-1: silent dispatch move must
 
   afterAll(async () => {
     if (server) await new Promise((r) => server.close(r));
+    // Booked visits left behind are counted as real demand by suites that share this database (stock-outlook.db.test.js).
+    if (cust) await db('scheduled_services').where({ customer_id: cust.id }).del();
     if (db) await db.destroy();
   });
 

@@ -146,7 +146,7 @@ async function main() {
       // synthetic route fulfils immediately, so a listener installed after the
       // action can miss the response and time out on a page that behaved.
       const filteredApplications = page.waitForResponse((response) => response.url().includes('productName=Synthetic+treatment'));
-      await page.getByLabel('Product name').fill('Synthetic treatment');
+      await page.getByLabel('Search applications by product').fill('Synthetic treatment');
       await filteredApplications;
       const downloadPromise = page.waitForEvent('download');
       await page.getByRole('button', { name: 'Export for DACS' }).click();
@@ -154,8 +154,7 @@ async function main() {
       await page.screenshot({ path: path.join(output, `${name}-application-log.png`), fullPage: true });
 
       await page.getByRole('button', { name: 'Limits' }).click();
-      await page.getByLabel('Customer ID').fill('customer-1');
-      await page.getByRole('button', { name: 'Check Limits', exact: true }).click();
+      await page.getByRole('button', { name: 'Check limits for Example lawn customer' }).click();
       await page.getByText('Synthetic annual limit').waitFor();
 
       await page.getByRole('button', { name: 'Licenses' }).click();
@@ -166,7 +165,7 @@ async function main() {
       await page.screenshot({ path: path.join(output, `${name}-license-dialog.png`), fullPage: true });
       await page.setViewportSize({ width: 820, height: 360 });
       await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await page.getByRole('alert').filter({ hasText: "Couldn't save the license — HTTP 503" }).waitFor();
+      await page.getByRole('alert').filter({ hasText: "Couldn't save the license — Synthetic license save failure." }).waitFor();
       const licenseDialog = page.getByRole('dialog', { name: 'Edit license' });
       assert.equal(await page.getByLabel('License #').inputValue(), 'NEW-2');
       const footer = await licenseDialog.getByRole('button', { name: 'Save', exact: true }).boundingBox();
@@ -180,7 +179,7 @@ async function main() {
 
       await page.getByRole('button', { name: 'Credentials' }).click();
       await page.getByText('Synthetic operating license', { exact: true }).waitFor();
-      await page.getByRole('button', { name: '+ Add Credential' }).click();
+      await page.getByRole('button', { name: 'Add credential' }).click();
       await page.getByRole('dialog', { name: 'Add credential' }).waitFor();
       await page.screenshot({ path: path.join(output, `${name}-credential-dialog.png`), fullPage: true });
       await page.getByRole('button', { name: 'Cancel' }).click();

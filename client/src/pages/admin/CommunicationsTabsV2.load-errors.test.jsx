@@ -602,4 +602,25 @@ describe("finding a text template", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to text templates" }));
     expect(screen.queryByLabelText("Bill late text")).not.toBeInTheDocument();
   });
+
+  it("leaves no timer behind when the page closes right after Back and a link", async () => {
+    load();
+    const { unmount } = render(<SmsTemplatesTabV2 />);
+    const link = await screen.findByText("bill_late");
+    await open("Bill late");
+    const back = await screen.findByRole("button", { name: "Back to text templates" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(back);
+      fireEvent.click(link);
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      unmount();
+      const find = vi.spyOn(document, "getElementById");
+      vi.advanceTimersByTime(200);
+      expect(find).not.toHaveBeenCalledWith("sms-template-row-bill_late");
+      find.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

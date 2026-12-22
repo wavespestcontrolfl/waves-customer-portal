@@ -1825,6 +1825,8 @@ const StripeService = {
     // before any Stripe call (COLLECTION_HOLD_ACTIVE / _CHECK_FAILED,
     // retryable). No caller overrides it (a fee charge is always automatic).
     await assertNoCollectionHold(customerId);
+    // The same for a visit booked from a number nobody has confirmed (NEW_NUMBER_BOOKING_HOLD).
+    await require('./call-billing-payer-guard').assertVisitNumberConfirmed(db, metadata.scheduled_service_id, logger);
     if (!paymentMethodId) throw new Error('No payment method to charge');
     const amountCents = Math.round(Number(amountDollars) * 100);
     if (!Number.isFinite(amountCents) || amountCents <= 0) throw new Error('Invalid charge amount');
