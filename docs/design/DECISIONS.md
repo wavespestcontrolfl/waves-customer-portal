@@ -3772,6 +3772,11 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints, payloads, every existing confirmation, the exam poll, gate warnings and the intent filter's request. Reject and Dismiss still act without a confirmation; adding one is a behavior change and ships separately.
 **Revisit if** the page is still too long on a phone: it holds six sections, and splitting them into tabs must not hide a pending voice review.
 
+## 2026-12-22 — Quotes leads: one list, stages found by search
+
+**Decision** The owner asked for the List and Board buttons and the stage row (Open, All, New, Estimate sent and the rest) to go, because the top of Quotes was too messy. Leads is always the list and opens on open leads. Typing a stage, such as "estimate sent" or "lost", finds it through the existing search, which looks at every stage. The drag board is removed; a lead's stage changes from its row.
+**Retained** Endpoints, the row's stage picker, sort, paging, and links that name a stage or source. A stage from a link shows as text with a way to clear it.
+
 ## 2026-12-22 — Agents Shadow: every write asks first
 
 **Decision** Reject, Dismiss, Resume and the shadow/suggest switch now use the tab's existing confirmation, as Approve, Accept and Enable auto-send already did (owner OK 2026-12-22). Each dialog states the effect: a rejected profile or dismissed proposal cannot be brought back, and Resume makes paid AI calls.
