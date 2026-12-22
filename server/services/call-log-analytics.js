@@ -63,12 +63,25 @@ function confirmedGoogleCallEvidence(row) {
   const resourceName = String(row?.google_ads_call_resource_name || '').trim();
   const aggregateConfirmed = row?._google_ads_call_confirmed === true
     || row?._google_ads_call_confirmed === 'true';
-  if (!resourceName && !aggregateConfirmed) return null;
+  if (!resourceName && !aggregateConfirmed) return matchedLsaCallEvidence(row);
   return {
     kind: 'google_ads',
     label: 'Google Ads',
     detail: 'Matched call report',
     basis: 'Google Ads call reporting matched this call to an ad interaction.',
+  };
+}
+
+// Google forbids a tracking number on the Local Services profile, so those
+// calls ring the Bradenton office line. google-lsa-leads.js matches Google's own
+// lead list to the call by phone and time; that match proves the source.
+function matchedLsaCallEvidence(row) {
+  if (row?._lsa_call_matched !== true) return null;
+  return {
+    kind: 'google_ads',
+    label: 'Google LSA',
+    detail: 'Matched Local Services lead',
+    basis: 'Google’s Local Services lead list matched this call by phone number and time.',
   };
 }
 
@@ -221,7 +234,12 @@ function sourceRegistryQuery(conn) {
 }
 
 function addSourceRegistryJoin(query, conn, callAlias = 'cl') {
-  return query.leftJoin(sourceRegistryQuery(conn).as('call_source'), `${callAlias}.to_phone`, 'call_source.twilio_phone_number');
+  return query
+    .leftJoin(sourceRegistryQuery(conn).as('call_source'), `${callAlias}.to_phone`, 'call_source.twilio_phone_number')
+    // At most one row per call: lsa_leads_call_log_id_unique.
+    .leftJoin('lsa_leads as lsa_match', (join) => join
+      .on('lsa_match.call_log_id', `${callAlias}.id`)
+      .andOnVal('lsa_match.match_basis', 'phone_time'));
 }
 
 function sourceSelectColumns(conn) {
@@ -231,6 +249,7 @@ function sourceSelectColumns(conn) {
     'call_source.domain as _source_domain',
     'call_source.landing_page_url as _source_landing_page_url',
     conn.raw('call_source.is_active as _source_is_active'),
+    conn.raw('(lsa_match.id IS NOT NULL) as _lsa_call_matched'),
   ];
 }
 
@@ -242,6 +261,7 @@ function stripPrivateSourceColumns(row) {
   delete clean._source_landing_page_url;
   delete clean._source_is_active;
   delete clean._google_ads_call_confirmed;
+  delete clean._lsa_call_matched;
   return clean;
 }
 
@@ -259,6 +279,7 @@ function sourceSortExpression(conn, callAlias = 'cl') {
   return conn.raw(`CASE
     WHEN ${callAlias}.direction = 'outbound' THEN 'Outbound call'
     WHEN NULLIF(BTRIM(${callAlias}.google_ads_call_resource_name), '') IS NOT NULL THEN 'Google Ads'
+    WHEN lsa_match.id IS NOT NULL THEN 'Google LSA'
     WHEN ${callAlias}.metadata->>'numberType' = 'google_ads' THEN 'Google Ads'
     WHEN ${callAlias}.metadata->>'numberType' = 'google_lsa' THEN 'Google LSA'
     WHEN ${callAlias}.metadata->>'numberType' = 'facebook' THEN 'Meta Ads'
@@ -457,7 +478,7 @@ async function loadCurrentMonth(conn, now = new Date()) {
       'call_source.landing_page_url',
       'call_source.is_active',
     )
-    .groupByRaw("(NULLIF(BTRIM(cl.google_ads_call_resource_name), '') IS NOT NULL), cl.metadata->>'numberType', cl.metadata->>'location', cl.metadata->>'domain'");
+    .groupByRaw("(lsa_match.id IS NOT NULL), (NULLIF(BTRIM(cl.google_ads_call_resource_name), '') IS NOT NULL), cl.metadata->>'numberType', cl.metadata->>'location', cl.metadata->>'domain'");
   return shapeCurrentMonthRows(rows, window);
 }
 

@@ -39,6 +39,9 @@ describePg('call-log analytics SQL (PostgreSQL 16–18)', () => {
       t.uuid('id').primary(); t.string('twilio_phone_number'); t.string('name'); t.string('source_type');
       t.string('domain'); t.string('landing_page_url'); t.boolean('is_active'); t.timestamp('updated_at', { useTz: true });
     });
+    await db.schema.createTable('lsa_leads', (t) => {
+      t.uuid('id').primary(); t.uuid('call_log_id').unique(); t.string('match_basis');
+    });
     await db.schema.createTable('leads', (t) => {
       t.uuid('id').primary(); t.string('status'); t.string('twilio_call_sid'); t.uuid('customer_id'); t.timestamp('deleted_at', { useTz: true });
     });
@@ -89,6 +92,10 @@ describePg('call-log analytics SQL (PostgreSQL 16–18)', () => {
     rows.push({ id: randomUUID(), direction: 'outbound', from_phone: '+19412691697', to_phone: '+19415559992',
       source: null, twilio_call_sid: 'CAOUTBOUND', metadata: {}, created_at: new Date(month.startInstant.getTime() + 301 * 60000) });
     await db.batchInsert('call_log', rows, 100);
+    await db('lsa_leads').insert([
+      { id: randomUUID(), call_log_id: rows[254].id, match_basis: 'phone_time' },
+      { id: randomUUID(), call_log_id: rows[251].id, match_basis: 'ambiguous' },
+    ]);
   });
 
   afterAll(async () => {
@@ -116,12 +123,24 @@ describePg('call-log analytics SQL (PostgreSQL 16–18)', () => {
     expect(ascending.slice(0, 21).every((row) => sourceEvidence(row).kind === 'google_ads')).toBe(true);
     expect(sourceEvidence(ascending[0])).toEqual(expect.objectContaining({ detail: 'Matched call report' }));
     expect(sourceEvidence(ascending[21]).kind).toBe('google_business');
-    expect(ascending[22].direction).toBe('outbound');
-    expect(ascending.slice(23, 28).every((row) => sourceEvidence(row).kind === 'unknown')).toBe(true);
+    expect(sourceEvidence(ascending[22]).label).toBe('Google LSA');
+    expect(ascending[23].direction).toBe('outbound');
+    expect(ascending.slice(24, 28).every((row) => sourceEvidence(row).kind === 'unknown')).toBe(true);
     expect(ascending.slice(28).every((row) => sourceEvidence(row).kind === 'website')).toBe(true);
     const descending = await listQuery({ sort: 'source', order: 'desc' });
     expect(descending).toHaveLength(200);
     expect(descending.every((row) => sourceEvidence(row).kind === 'website')).toBe(true);
+  });
+
+  test('a call matched to a Google Local Services lead reads and counts as Google LSA', async () => {
+    const [matched] = await listQuery({ id: rows[254].id });
+    expect(sourceEvidence(matched)).toMatchObject({ kind: 'google_ads', label: 'Google LSA' });
+    const [unproven] = await listQuery({ id: rows[251].id });
+    expect(sourceEvidence(unproven).kind).toBe('unknown');
+    const ascending = await listQuery({ sort: 'source', order: 'asc' });
+    expect(ascending[22].id).toBe(rows[254].id);
+    const month = await loadCurrentMonth(db, now);
+    expect(month.sources.find((s) => s.label === 'Google LSA')).toMatchObject({ count: 1 });
   });
 
   test('received sorting is stable before LIMIT in both directions', async () => {
@@ -143,7 +162,7 @@ describePg('call-log analytics SQL (PostgreSQL 16–18)', () => {
     const result = await loadCurrentMonth(db, now);
     expect(result.total).toBe(256);
     expect(result.sources.reduce((sum, group) => sum + group.count, 0)).toBe(result.total);
-    expect(result.sources.filter((group) => group.kind === 'unknown').reduce((sum, group) => sum + group.count, 0)).toBe(5);
+    expect(result.sources.filter((group) => group.kind === 'unknown').reduce((sum, group) => sum + group.count, 0)).toBe(4);
     expect(JSON.stringify(result.sources)).not.toContain('+19995550123');
     expect(result.sources).toEqual(expect.arrayContaining([
       { kind: 'google_ads', label: 'Google Ads', detail: 'ZZZ custom Google placement', count: 20 },

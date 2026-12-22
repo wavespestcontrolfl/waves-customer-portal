@@ -176,7 +176,7 @@ function HealthCheckSection({ item, checking, checkError, healthLoadError, onRet
     : isSync ? "No sync yet" : "No check yet";
   const helpLine = item.syncOnly
     ? (item.id === "google_lsa"
-      ? "Last sync status only. Local Services Ads has no live key check."
+      ? "Last sync status only. Google LSA has no live key check."
       : "Last run status only. No live ping runs on check.")
     : isSync
       ? "Status reflects the latest scheduled sync."

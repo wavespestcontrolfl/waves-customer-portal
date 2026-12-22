@@ -344,7 +344,7 @@ const UNKNOWN = () => evidence('unknown', 'Source unknown', null, 'No verified s
 
 const GOOGLE_SOURCE_TYPES = new Map([
   ['google_ads', { label: 'Google Ads', fallback: 'Paid search', basis: 'The recorded lead source is a Google Ads source.' }],
-  ['google_lsa', { label: 'Google Local Services Ads', detail: 'Paid local services call', basis: 'The recorded lead source is Google Local Services Ads.' }],
+  ['google_lsa', { label: 'Google LSA', detail: 'Paid local services call', basis: 'The recorded lead source is Google Local Services Ads.' }],
 ]);
 
 const DIRECT_SOURCE_TYPES = new Map([
@@ -485,7 +485,7 @@ function sourceEvidenceLabelSql(db) {
     WHEN NOT ${callOriginSql}
       AND COALESCE(NULLIF(BTRIM(leads.fbclid), ''), NULLIF(BTRIM(leads.fbc), '')) IS NOT NULL THEN 'Meta Ads'
     WHEN ${sourceTypeSql} = 'google_ads' THEN 'Google Ads'
-    WHEN ${sourceTypeSql} = 'google_lsa' THEN 'Google Local Services Ads'
+    WHEN ${sourceTypeSql} = 'google_lsa' THEN 'Google LSA'
     WHEN ${sourceTypeSql} = 'gbp'
       OR (${sourceTypeSql} = 'website_organic' AND lead_sources.name ILIKE '%Google Business%') THEN 'Google Business Profile'
     WHEN ${callOriginSql} AND ${websiteOnlyCallSql}
