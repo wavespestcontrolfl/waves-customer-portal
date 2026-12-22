@@ -153,7 +153,7 @@ function pickVisit(visits, fields, said, screen) {
   }
   if (said.month) fits = fits.filter((v) => Number(v.date.slice(5, 7)) === said.month);
   if (said.currentDay) fits = fits.filter((v) => said.currentDay.includes(v.date));
-  if (said.currentTime) fits = fits.filter((v) => !v.time || said.currentTime.includes(v.time));
+  if (said.currentTime) fits = fits.filter((v) => said.currentTime.includes(v.time)); // a visit with no time on file is never "the three o'clock"
   if (!fits.length) return ask('no_visit_fits', 'I found no visit like that. Which one?', visits.map(visitText));
   // "Next Thursday" or "seven o'clock" can be two days or two hours: a visit on each is a question, not the first one.
   const twoWays = (readings, key) => readings?.length > 1 && new Set(fits.map((v) => v[key])).size > 1;
@@ -376,12 +376,28 @@ function leftOver(fields) {
   return STOCK[fields.action] && !ANOTHER_REQUEST.test(left) ? '' : left;
 }
 
+// The fields each action puts on its card or checks. Anything else the model heard ("with Adam" on a move or a booking)
+// would be lost without a word: today's path.
+const DAY_AND_TIME = ['day', 'time', 'current_day', 'current_time'];
+const STOCK_FIELDS = ['product', 'amount', 'unit', 'day'];
+const USES = {
+  move_visit: ['person', 'street', 'service', ...DAY_AND_TIME],
+  book_visit: ['person', 'street', 'service', 'amount', ...DAY_AND_TIME],
+  assign_technician: ['person', 'street', 'service', 'technician', ...DAY_AND_TIME],
+  save_access: ['person', 'street', ...Object.keys(CODES), 'pets', 'access_note'],
+  visit_price: ['person', 'street', 'service', 'amount', 'day'],
+  stock_add: STOCK_FIELDS, stock_lost: STOCK_FIELDS, stock_count: STOCK_FIELDS, restock_request: STOCK_FIELDS,
+};
+const ALWAYS_READ = ['action', 'open_record', 'left_over'];
+const notUsed = (fields) => Object.keys(fields).some((key) => fields[key] && !ALWAYS_READ.includes(key) && !USES[fields.action].includes(key));
+
 /** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
 async function ground(answer, { words, screen = {}, now = new Date(), find = LOOKUPS }) {
   const fields = cleaned(answer);
   if (fields.action === 'full_bar' || !ACTIONS[fields.action]) return bar('model_full_bar');
   const left = leftOver(fields);
   if (!/^(?:in .*)?$/.test(left)) return bar('words_left_over');
+  if (notUsed(fields)) return bar('field_not_used');
   if (STOCK[fields.action]) return groundStock(fields, words, now);
   const person = await findCustomer(fields, words, screen, find);
   if (!person.customer) return person;
@@ -464,6 +480,7 @@ const day = (value) => longDay(dateOnlyString(value));
 const UNIT_SAID = { fl_oz: 'fluid ounces', oz: 'ounces', gal: 'gallons', qt: 'quarts', pt: 'pints', ml: 'milliliters', l: 'liters', lb: 'pounds', g: 'grams', kg: 'kilograms' };
 const amountSaid = (n, unit) => `${n} ${Number(n) === 1 ? (UNIT_SAID[unit] || unit).replace(/s$/, '') : UNIT_SAID[unit] || unit}`;
 const ACCESS_SAID = { property_gate_code: 'gate code', neighborhood_gate_code: 'community gate code', garage_code: 'garage code', lockbox_code: 'lockbox code', pet_details: 'pets', access_notes: 'way in' };
+const REPLACES = { pet_details: ', in place of any earlier pet note:' }; // a way-in note is added on top of the old ones instead
 const STOCK_SAID = { restock: 'Add', damaged_lost: 'Take off' };
 // The card's own words may carry record ids; those are never read out.
 const readable = (label) => !/\bid\b|[0-9a-f]{8}-[0-9a-f]{4}/i.test(label);
@@ -482,11 +499,14 @@ const SAY = {
     const [stop] = card.stops;
     return `Give ${stop.customer}, ${stop.service_type}, ${day(stop.scheduled_date)}, to ${card.would_assign_to}.`;
   },
-  update_property_access(input, card) {
+  // From what the card will save, not from what was asked: a full note or a code already on file is left out, with the reason.
+  update_property_access(input, { customer_name: name, would_update: saves = {}, kept = [] }) {
     // Codes digit by digit, so they can be checked by ear.
-    const said = Object.entries(ACCESS_SAID).filter(([key]) => input[key])
-      .map(([key, name]) => `${name} ${/_code$/.test(key) ? input[key].split('').join(' ') : `"${input[key]}"`}`);
-    return `Save for ${card.customer_name}: ${said.join(', ')}.`;
+    const said = Object.entries(ACCESS_SAID).filter(([key]) => saves[key])
+      .map(([key, label]) => `${label}${REPLACES[key] || ''} ${/_code$/.test(key) ? saves[key].split('').join(' ') : `"${saves[key].replace('(new first line) ', '')}"`}`);
+    const left = kept.filter((line) => !/added as a new first line/.test(line))
+      .map((line) => ` ${line.replace(/^\w+(?=:)/, (key) => `The ${ACCESS_SAID[key] || 'rest'}`)}`.replace(/\.?$/, '.'));
+    return `${said.length ? `Save for ${name}: ${said.join(', ')}.` : `Nothing new to save for ${name}.`}${left.join('')}`;
   },
   adjust_stock(input, card) {
     if (card.product_choices) return null; // the picker card asks which product

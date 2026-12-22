@@ -55,6 +55,27 @@ describe('a card needs the words and the model to agree', () => {
   });
 });
 
+test.each([
+  ['Book Jane Doe for lawn with Adam on Thursday at three', { action: 'book_visit', person: 'Jane Doe', service: 'lawn', technician: 'Adam', day: '2026-12-24', time: '15:00' }],
+  ['Move Jane Doe to Thursday at three with Adam', move({ technician: 'Adam' })],
+  ['gate code for Jane Doe is 4 5 1 2 at three', { action: 'save_access', person: 'Jane Doe', gate_code: '4512', time: '15:00' }],
+  ['add 15 ounces of Bifen for Jane Doe', { action: 'stock_add', product: 'Bifen', amount: 15, unit: 'oz', person: 'Jane Doe' }],
+])("a detail the card would lose is today's path: %s", async (words, fields) => {
+  expect(await check(words, fields)).toMatchObject({ kind: 'full_bar', reason: 'field_not_used' });
+});
+
+describe('a visit with no time on file', () => {
+  const visit = (id, date, time) => ({ id, customer_id: 'jane', date, time, service_type: 'Quarterly Pest Control Service', property_id: null });
+  const said = 'Move Jane Doe\'s three o\'clock visit to Thursday at four';
+  const fields = move({ current_time: '15:00', time: '16:00' });
+  const withVisits = (...visits) => VoiceFast.ground({ ...empty, ...fields }, { words: said, screen: {}, now: World.NOW, find: { ...World.find, openVisits: async () => visits } });
+  test('is not the three o\'clock one', async () => {
+    const result = await withVisits(visit('no-time', '2026-12-22', ''), visit('at-three', '2026-12-23', '15:00'));
+    expect(result.toolUse.input.appointment_id).toBe('at-three');
+  });
+  test('alone is a question', async () => { expect((await withVisits(visit('no-time', '2026-12-22', ''))).kind).toBe('ask'); });
+});
+
 test('a day said with a technician picks the visit on that day', async () => {
   const result = await check('assign Adam to Robert Fielding on December 30th', { action: 'assign_technician', person: 'Robert Fielding', technician: 'Adam', day: '2026-12-30' });
   expect(result.toolUse).toEqual({ name: 'assign_technician', input: { service_ids: ['robert-pest'], technician_name: 'Adam' } });

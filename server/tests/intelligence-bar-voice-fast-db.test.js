@@ -15,7 +15,7 @@ suite('spoken commands, short path (scripted model)', () => {
   let db, server, origin, token, owner, MODELS, Spend, VoiceFast, addDays;
   const made = { customers: [], visits: [] };
   const originalEnv = { ...process.env };
-  const tag = crypto.randomUUID().slice(0, 6).replace(/\d/g, 'x');
+  const tag = crypto.randomUUID().slice(0, 6).replace(/\d/g, (d) => 'ghijklmnop'[d]);
   const name = `Fixture${tag}`;
 
   const empty = () => Object.fromEntries(Object.entries(VoiceFast.SCHEMA.properties).map(([k, v]) => [k, v.type === 'number' ? 0 : v.type === 'boolean' ? false : '']));
@@ -89,6 +89,7 @@ suite('spoken commands, short path (scripted model)', () => {
       }
       await db('reschedule_log').whereIn('scheduled_service_id', made.visits).del();
       await db('scheduled_services').whereIn('id', made.visits).del();
+      await db('customers').whereIn('id', made.customers).update({ deleted_at: db.fn.now(), active: false }); // a later run's name can sound like one of these
       if (made.technician) await db('technicians').where({ id: made.technician }).update({ active: false });
     } finally {
       if (db) await db.destroy();
@@ -152,6 +153,15 @@ suite('spoken commands, short path (scripted model)', () => {
       expect(body.response).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/); // no record id is read out
     }, 30000);
   });
+
+  test('the sentence says what the card saves, and what it leaves out', async () => {
+    const id = await customer('Gus', name);
+    await db('property_preferences').insert({ customer_id: id, access_notes: 'Key is under the mat.' });
+    mockModel.mockResolvedValueOnce(heard({ action: 'save_access', person: `Gus ${name}`, gate_code: '4512', pets: 'two big dogs', access_note: 'key is under the mat' }));
+    const { body } = await say(`Gate code for Gus ${name} is 4 5 1 2 and two big dogs and the key is under the mat`);
+    expect(body.pendingActions.map((card) => card.tool)).toEqual(['update_property_access']);
+    expect(body.response).toContain(`Save for Gus ${name}: gate code 4 5 1 2, pets, in place of any earlier pet note: "two big dogs". The way in: already holds this, left as is.`);
+  }, 30000);
 
   test('the same command sent twice is one paid call and one card', async () => {
     const id = await customer('Bea', name);
