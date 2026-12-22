@@ -262,6 +262,7 @@ describe('POST /api/leads walkup attribution', () => {
 
   test.each([
     ['the walk-up page under another form name', { form_name: 'Neighbor quote' }, true],
+    ['a code that cannot be read still wins', { walkup_tech_id: 'not-a-code' }, false],
     ['another form that borrows the name', { source: 'astro-contact', form_name: 'astro-walkup' }, false],
   ])('a texted link counts by where the form came from: %s', async (_label, extra, counts) => {
     mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };

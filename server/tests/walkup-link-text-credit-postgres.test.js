@@ -116,10 +116,10 @@ postgres('credit for a texted quote link', () => {
   it('a scanned code wins over a text, also the code of someone who left', async () => {
     await text();
     const scanned = await newTech({ name: 'Sample Bravo' });
-    const found = await form({ walkupTechId: scanned });
+    const found = await form({ walkupCode: scanned, walkupTechId: scanned });
     expect(found).toMatchObject({ id: scanned });
     expect(found.via).toBeUndefined();
     await trx('technicians').where({ id: scanned }).update({ active: false });
-    expect(await form({ walkupTechId: scanned })).toBeNull();
+    expect(await form({ walkupCode: scanned, walkupTechId: scanned })).toBeNull();
   });
 });

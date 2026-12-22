@@ -1903,7 +1903,7 @@ function buildLeadWebhookIntake(body = {}) {
     heardAboutPrompt: sanitizeHeardAboutPrompt(body.heard_about_prompt, heardAbout),
     // Exact key only, like `message` below — and kept OUT of `message`.
     signHost: normalizeSignHost(body.sign_host),
-    walkupTechId: normalizeWalkupTechId(body.walkup_tech_id),
+    walkupTechId: normalizeWalkupTechId(body.walkup_tech_id), walkupCode: body.walkup_tech_id,
     // Free-prose message body — the readiness gate's commercial-signal scan
     // reads it (a residential form whose own words describe a commercial
     // premises must park, not auto-price).
