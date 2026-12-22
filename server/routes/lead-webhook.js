@@ -1239,7 +1239,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
             }
             await refreshLeadTriageDraftEstimate({
               createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
-              intake, customer, body, phone: phoneFormatted, isNewCustomer,
+              intake, customer, body, phone: phoneFormatted, isNewCustomer, scan,
             });
             await db('lead_activities').insert({
               lead_id: leadRecord.id,
@@ -2378,6 +2378,7 @@ async function ringCustomerQuoteFormAlert(customer, { current, serviceInterest }
 module.exports = router;
 module.exports.flushPendingLeadFallbacks = flushPendingLeadFallbacks;
 module.exports._test = {
+  refreshLeadTriageDraftEstimate,
   leadCommercialSignalFromReadiness,
   commercialLeadFields,
   buildExistingCustomerLeadUpdates,
@@ -2424,7 +2425,7 @@ module.exports._test = {
 
 async function refreshLeadTriageDraftEstimate({
   createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
-  intake, customer, body, phone, isNewCustomer,
+  intake, customer, body, phone, isNewCustomer, scan,
 }) {
   if (!createdEstimateId || !triageServiceInterestUpdate) return;
   const triageReadiness = buildLeadTriageReadiness({
@@ -2451,4 +2452,10 @@ async function refreshLeadTriageDraftEstimate({
     }),
     updated_at: new Date(),
   });
+  // A scan credits the draft once it has a price, never the empty one: Sold by on an empty draft would stop the
+  // website price page from replacing it (untouchedWebFormShells).
+  const priced = [triageDraftEstimate?.monthly, triageDraftEstimate?.annual, triageDraftEstimate?.oneTimeTotal].some((amount) => amount > 0);
+  if (scan && priced) {
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(createdEstimateId, 'lead-triage', { walkupScan: scan });
+  }
 }

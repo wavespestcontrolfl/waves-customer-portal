@@ -206,9 +206,10 @@ postgres('Sold by from a scanned Quote QR code', () => {
     await review('new', again);
     await review(null, again);
     expect(ring).not.toHaveBeenCalled();
-    // Last week's scan, or two forms whose notes are both saved already, do not hide this one.
+    // Last week's scan, a scan a merge brought here, or two forms whose notes are both saved already, do not hide this one.
     const other = await customer();
     await credited(other, { created_at: new Date(Date.now() - 7 * 24 * 3600000) });
+    await credited(other, { extracted_data: { walkup_tech: { id, name: 'Sample Alpha', credit: 'new', customer_id: again } } });
     for (let i = 0; i < 2; i += 1) {
       await trx('customer_interactions').insert({
         customer_id: other, interaction_type: 'note', subject: 'Form submission', body: 'Walk-up QR scanned on site with Sample Alpha',

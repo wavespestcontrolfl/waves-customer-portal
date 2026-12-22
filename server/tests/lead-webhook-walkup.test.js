@@ -270,6 +270,27 @@ describe('POST /api/leads walkup attribution', () => {
     expect(JSON.parse(mockDbState.inserts.leads[0].extracted_data).walkup_tech).toEqual({ id: TECH_UUID, name: 'Jordan Lee' });
   });
 
+  test.each([
+    ['is credited when the triage prices it', 45, ['estimates-1']],
+    ['stays open to the website price page while it has no price', 0, []],
+  ])('an empty scanned draft %s', async (_what, monthly, credited) => {
+    const { autoFillSoldByBestEffort } = require('../services/estimate-sold-by');
+    const scan = { walkupTech: { id: TECH_UUID, name: 'Jordan Lee' }, verdict: 'new' };
+    const reprice = (patch) => {
+      require('../services/lead-estimate-automation').buildAutomatedLeadDraftEstimate
+        .mockResolvedValueOnce({ monthly, automation: { status: 'generated' } });
+      return router._test.refreshLeadTriageDraftEstimate({
+        createdEstimateId: 'estimates-1', createdEstimateServiceInterest: 'Pest Control', triageServiceInterestUpdate: 'Mosquito Control',
+        intake: {}, customer: {}, body: {}, phone: '+19415550188', isNewCustomer: true, ...patch,
+      });
+    };
+    await reprice({ scan });
+    expect(autoFillSoldByBestEffort.mock.calls.map(([id]) => id)).toEqual(credited);
+    if (credited.length) expect(autoFillSoldByBestEffort).toHaveBeenCalledWith('estimates-1', 'lead-triage', { walkupScan: scan });
+    await reprice({ scan: null });
+    expect(autoFillSoldByBestEffort).toHaveBeenCalledTimes(credited.length);
+  });
+
   test('unknown or inactive walkup_tech_id still succeeds 200 without failing lead intake', async () => {
     mockDbState.technician = null;
     const res = await post(walkupBody({ walkup_tech_id: TECH_UUID }));

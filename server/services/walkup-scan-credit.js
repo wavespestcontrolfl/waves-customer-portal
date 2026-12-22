@@ -84,6 +84,7 @@ async function alreadyCredited(database, walkupTech, customerId) {
     .where('created_at', '>=', new Date(Date.now() - SAME_SCAN_MS))
     .whereRaw(`${STAMP}->>'credit' = 'new'`)
     .whereRaw(`${STAMP}->>'id' = ?`, [walkupTech.id])
+    .whereRaw(`${STAMP}->>'customer_id' = ?`, [String(customerId)]) // not a lead a merge brought here
     .first('id'));
 }
 
