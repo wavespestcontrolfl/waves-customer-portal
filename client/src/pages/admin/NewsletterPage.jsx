@@ -52,10 +52,10 @@ import {
   Check,
   X,
   Star,
-  Search,
   GitMerge,
 } from "lucide-react";
 import { HistoryView, SubscribersView } from "./NewsletterTabs";
+import { WavesFace } from "../../components/WavesIcons";
 import EmailAutomationsPanelV2 from "./EmailAutomationsPanelV2";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
@@ -961,7 +961,7 @@ function EventInboxView() {
                 aria-label="Search"
                 className=""
               >
-                <Search size={13} strokeWidth={1.75} aria-hidden />
+                <WavesFace size={20} />
               </Button>
             </div>
           </div>

@@ -8,7 +8,7 @@ import { SearchInput } from './SearchInput';
 afterEach(cleanup);
 
 describe('SearchInput', () => {
-  it('is a magnifier-only search box with accessible name, no placeholder, and no visible label', () => {
+  it('marks an empty search box with only the Waves face, accessible name, no placeholder, and no visible label', () => {
     const onChange = vi.fn();
     const { container } = render(
       <SearchInput value="" onChange={onChange} type="text" placeholder="Search invoices" />,
@@ -19,7 +19,7 @@ describe('SearchInput', () => {
     expect(box).not.toHaveAttribute('placeholder');
     expect(container.querySelector('label')).toBeNull();
     expect(container).toHaveTextContent('');
-    const icon = container.querySelector('svg');
+    const icon = container.querySelector('[data-icon="waves-face"]');
     expect(icon).toBeInTheDocument();
     expect(icon).toHaveAttribute('aria-hidden', 'true');
     fireEvent.change(box, { target: { value: 'overdue' } });

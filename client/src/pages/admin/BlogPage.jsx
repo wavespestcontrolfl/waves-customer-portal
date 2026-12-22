@@ -4,9 +4,9 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
-  Search,
   Newspaper,
 } from "lucide-react";
+import { WavesFace } from "../../components/WavesIcons";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
@@ -299,7 +299,7 @@ function PostListFilters({
   return (
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
       <span className="relative block min-w-0 w-full sm:w-64">
-        <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
+        <WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary" />
         <input
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}

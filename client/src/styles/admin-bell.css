@@ -4,23 +4,17 @@
  * .admin-bell-trigger so Customer Portal glass bell stays 100% untouched. */
 
 .admin-bell-trigger {
-  color: var(--text-secondary, #475569);
+  color: var(--waves-navy, #1b2c5b);
   border-radius: 10px;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
 .admin-bell-trigger:hover {
   background-color: var(--surface-hover, #edf5fb);
-  color: var(--waves-navy, #1b2c5b);
-}
-
-html.admin-app[data-admin-theme="dark"] .admin-bell-trigger {
-  color: #cbd5e1;
 }
 
 html.admin-app[data-admin-theme="dark"] .admin-bell-trigger:hover {
   background-color: rgba(148, 163, 184, 0.14);
-  color: #f8fafc;
 }
 
 /* .admin-bell-tokens: the same colors for bell parts used on a page (Alerts Feed). */
