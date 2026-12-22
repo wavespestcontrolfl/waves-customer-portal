@@ -123,12 +123,15 @@ function staffHeardAboutUpdate(body, lead) {
   if (answer !== '' && !(typeof answer === 'string' && HEARD_ABOUT_OPTIONS.has(answer))) {
     throw Object.assign(new Error('Choose an answer from the list'), { statusCode: 400, isOperational: true });
   }
-  if (answer === (lead.heard_about || '')) return {};
+  // The same answer picked again is recorded too: it is now the staff's own.
+  if (answer === (lead.heard_about || '')) return answer ? { heard_about: answer } : {};
   return { heard_about: answer, heard_about_prompt: null };
 }
 
 const heardAboutLabel = (value) => HEARD_ABOUT_LABELS[value] || value || 'blank';
-const heardAboutHistory = (before, after) => `How they found us: ${heardAboutLabel(before)} → ${heardAboutLabel(after)}`;
+const heardAboutHistory = (before, after) => (before === after
+  ? `How they found us: ${heardAboutLabel(after)}, confirmed`
+  : `How they found us: ${heardAboutLabel(before)} → ${heardAboutLabel(after)}`);
 
 // Undoing a rejected call never removes an answer staff picked, even when it is
 // the same answer the call wrote. Lead history is the record of a staff edit.

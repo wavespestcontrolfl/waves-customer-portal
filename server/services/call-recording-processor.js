@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { STAFF_EDITED_HEARD_ABOUT_SQL, heardAboutFromCallReferral } = require('./heard-about');
+const { STAFF_EDITED_HEARD_ABOUT_SQL, heardAboutFillIfEmpty, heardAboutFromCallReferral } = require('./heard-about');
 const { applyAssignable, isAssignable, assertAssignableTechnician } = require('./technician-eligibility');
 const MODELS = require('../config/models');
 const twilio = require('twilio');
@@ -19067,7 +19067,8 @@ const CallRecordingProcessor = {
             if (composedLeadAddress && isEmpty(current?.address)) leadUpdates.address = composedLeadAddress;
             if (extracted.city && isEmpty(current?.city)) leadUpdates.city = extracted.city;
             if (extracted.zip && isEmpty(current?.zip)) leadUpdates.zip = extracted.zip;
-            if (callHeardAbout && isEmpty(current?.heard_about)) leadUpdates.heard_about = callHeardAbout;
+            // Offered always; each write below keeps an answer, or a cleared box, the lead has.
+            if (callHeardAbout) leadUpdates.heard_about = callHeardAbout;
             // Multi-service calls: matched_service is single-slot, so append the
             // requested families it doesn't cover ("pest and lawn" must not
             // price as pest-only). Fill-if-empty semantics unchanged.
@@ -19842,7 +19843,7 @@ const CallRecordingProcessor = {
                 currentStampedLeadId = String(leadId);
               }
             } else {
-              enriched = await enrichmentWrite.update(leadUpdates);
+              enriched = await enrichmentWrite.update({ ...leadUpdates, ...heardAboutFillIfEmpty(db, { heardAbout: callHeardAbout }) });
             }
             // A same-call row is excluded from the remint below because a
             // claim between lookup and write usually means an admin linked

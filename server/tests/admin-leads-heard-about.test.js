@@ -76,6 +76,14 @@ test('a cleared answer is saved as empty, not NULL, and stays on record as a sta
   expect(saved.update).not.toHaveProperty('heard_about');
 });
 
+test('the same answer picked again is recorded as staff\'s own and keeps the follow-up', async () => {
+  prime(lead({ heard_about: 'chatgpt', heard_about_prompt: 'ants' }));
+  expect((await send('PUT', '/lead-1', { heard_about: 'chatgpt' })).status).toBe(200);
+  expect(saved.update).not.toHaveProperty('heard_about_prompt');
+  expect(saved.activities[0].description).toBe('How they found us: ChatGPT, confirmed');
+  expect(JSON.parse(saved.activities[0].metadata)).toHaveProperty('heard_about', 'chatgpt');
+});
+
 test('an unlisted answer is refused, and other edits leave the answer alone', async () => {
   prime(lead({ heard_about: 'yelp' }));
   for (const bad of ['radio', false, 0, ['chatgpt'], {}]) {

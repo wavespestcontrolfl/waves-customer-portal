@@ -103,6 +103,11 @@ describe('wizard routes wire the answer into the lead writes (source pins)', () 
   });
 });
 
+test('a call read again never fills a box staff cleared, on the direct write', () => {
+  const calls = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
+  expect(calls).toMatch(/enrichmentWrite\.update\(\{ \.\.\.leadUpdates, \.\.\.heardAboutFillIfEmpty\(db, \{ heardAbout: callHeardAbout \}\) \}\)/);
+});
+
 test('a website form attaching to a call lead fills the answer only when the lead has none', () => {
   const webhook = fs.readFileSync(path.join(__dirname, '../routes/lead-webhook.js'), 'utf8');
   expect(webhook).toMatch(/const buildPrefillAttachFields = [\s\S]{0,1500}\.\.\.heardAboutFillIfEmpty\(db, \{ heardAbout, heardAboutPrompt \}\),/);

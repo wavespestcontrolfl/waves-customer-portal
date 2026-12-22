@@ -1579,6 +1579,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       debouncedSearch,
     ],
   );
+  // For a save that can finish after the filters or page have changed.
+  const loadLeadsRef = useRef(loadLeads);
+  loadLeadsRef.current = loadLeads;
   // A lead that leaves the list can empty the last page.
   useEffect(() => {
     if (pipelineLoadState !== "success") return;
@@ -1983,7 +1986,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const saveHeardAbout = async (leadId, answer) => {
     await adminFetch(`/admin/leads/${leadId}`, { method: "PUT", body: { heard_about: answer } });
     setLeads((rows) => rows.map((row) => (row.id === leadId ? { ...row, heard_about: answer, heard_about_prompt: null } : row)));
-    loadLeads({ silent: true });
+    loadLeadsRef.current({ silent: true });
     if (String(expandedLeadRef.current) === String(leadId)) loadLeadActivities(leadId, { silent: true });
   };
   const saveCallback = async (lead) => {
