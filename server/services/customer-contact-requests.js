@@ -125,6 +125,8 @@ async function askForContact(db, req, visitId, body) {
   await db.transaction(async (trx) => {
     const customer = await liveCustomer(trx, peek.customer_id).forShare().first(['id', 'first_name', 'last_name', 'company_name']);
     const visit = await Scope.lockOwnedLiveVisit(trx, req, visitId, ['id', 'customer_id', 'status']);
+    // Put on hold while this waited for the row.
+    if (!await scopedVisit(trx, req, visitId)) throw visitRefusal(req);
     if (!customer || String(visit.customer_id) !== String(customer.id)) throw refuse(409, 'This visit now belongs to another customer. Reload it.', { code: 'customer_changed' });
     if (Scope.isTechnicianRequest(req) && visit.status === 'completed') throw refuse(403, FINISHED);
     const [row] = await trx(TABLE).insert({
