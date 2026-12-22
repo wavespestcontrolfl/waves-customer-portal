@@ -46,6 +46,7 @@ describe('a card needs the words and the model to agree', () => {
     ['Move Brenda Miller to Thursday at three', move({ person: 'Brenda Miller' })],
     ['Move her to Thursday at three', move({ person: 'Jane Doe' })],
     ['gate code for Jane Doe is pound 4 5 1 2', { action: 'save_access', person: 'Jane Doe', gate_code: '4512' }],
+    ['gate code for Jane Doe oh oh 7 1', { action: 'save_access', person: 'Jane Doe', gate_code: '71' }],
     ['Move Jane Doe to Thursday after 3', move()],
     ['Jane Doe has no dogs', { action: 'save_access', person: 'Jane Doe', pets: 'dogs' }],
     ['Move Jane Doe to Thursday and put Miguel on it', { action: 'assign_technician', person: 'Jane Doe', technician: 'Miguel', day: '2026-12-24' }],

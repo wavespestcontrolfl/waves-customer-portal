@@ -227,8 +227,10 @@ function readStock(fields, words, now) {
 const CODE_TALK = new RegExp(`\\b(?:the|a|an|is|to|his|her|their|new|now|changed|update|updated|set|save|front|back|side|main|driveway|property|house|gate|gates|garage|lockbox|keypad|door|code|codes|community|neighborhood|entry|for|oh|\\d+|${Words.NUMBER_WORDS.join('|')})\\b`, 'g');
 
 function readAccess(fields, words) {
-  if (/\b(?:pound|star|hash|asterisk|double|triple)\b|[#*]/.test(words.toLowerCase())) return bar('code_not_read');
-  const said = Words.digitRuns(Words.fold(words));
+  const folded = Words.fold(words);
+  // "Oh" beside a digit that fold() left alone: a zero of the code, or just "oh".
+  if (/\b(?:pound|star|hash|asterisk|double|triple|oh \d+|\d+ oh)\b|[#*]/.test(folded)) return bar('code_not_read');
+  const said = Words.digitRuns(folded);
   const input = {};
   for (const [field, param] of Object.entries(CODES)) {
     if (!fields[field]) continue;
