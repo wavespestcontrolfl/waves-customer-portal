@@ -144,6 +144,43 @@ postgres('morning email checks on real tables', () => {
       expect(await lateBills()).toMatchObject({ dollarImpact: 70 });
     });
 
+    const visitBill = async (visit = {}) => {
+      await autopayOn();
+      await saveMethod();
+      const id = await invoice({ total: 70 });
+      const visitId = randomUUID();
+      await trx('scheduled_services').insert({
+        id: visitId, customer_id: customerId, scheduled_date: '2026-01-05', service_type: 'Synthetic', status: 'completed', ...visit,
+      });
+      await trx('invoices').where({ id }).update({ scheduled_service_id: visitId });
+      return visitId;
+    };
+
+    test('a customer billed by invoice stays in the late line', async () => {
+      const estimateId = randomUUID();
+      await trx('estimates').insert({
+        id: estimateId, status: 'accepted', bill_by_invoice: true,
+        estimate_data: JSON.stringify({ proposal: {
+          enabled: true, title: 'Synthetic', commercialTerms: { paymentTerms: 'net30' },
+          buildings: [{ name: 'A', lineItems: [{ description: 'Pest', quantity: 1, unitPrice: 70, frequency: 'monthly', amount: 70 }] }],
+        } }),
+      });
+      await visitBill({ source_estimate_id: estimateId });
+      expect(await neverTried()).toEqual([]);
+      expect(await lateBills()).toMatchObject({ dollarImpact: 70 });
+    });
+
+    test('a visit closed with "do not charge the saved card" stays in the late line', async () => {
+      const visitId = await visitBill();
+      expect(await neverTried()).toHaveLength(1);
+      await trx('service_records').insert({
+        customer_id: customerId, scheduled_service_id: visitId, service_date: '2026-01-05', service_type: 'Synthetic',
+        structured_notes: JSON.stringify({ cardChargeSkippedAtCloseout: { reason: 'check' } }),
+      });
+      expect(await neverTried()).toEqual([]);
+      expect(await lateBills()).toMatchObject({ dollarImpact: 70 });
+    });
+
     test('a payment recorded for the bill counts as a try', async () => {
       await autopayOn();
       await saveMethod();
@@ -166,6 +203,7 @@ postgres('morning email checks on real tables', () => {
     await alert('call-a');
     await alert('call-b', { done_at: NOW });
     await alert('call-c', { created_at: new Date(NOW.getTime() - 23 * 3600000) });
+    await alert('call-e', { metadata: JSON.stringify({ dedupeKey: 'call-booking-miss-date:call-e:1', call_log_id: 'call-e' }) });
     await alert('call-d', { metadata: JSON.stringify({ dedupeKey: 'something-else' }) });
     expect((await checkAgreedNotBooked(trx, NOW)).items).toEqual([expect.objectContaining({
       title: '1 caller agreed to a visit that is not booked', bucket: 'office', urgent48h: true,

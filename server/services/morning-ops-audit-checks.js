@@ -26,7 +26,7 @@ const {
   fridayAdLine,
 } = require('./morning-ops-audit-list-checks');
 const {
-  neverTriedAutopay, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive,
+  loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive,
 } = require('./morning-ops-audit-gap-checks');
 const {
   AD_FILLER_RECAP_START,
@@ -296,7 +296,7 @@ async function checkChurnAndPins(conn, nowDate) {
 
 // Bills listed in the failed-card line or the AutoPay line are left out, so one bill is listed once.
 async function lateBillItems(conn, today, nowDate) {
-  const never = neverTriedAutopay('invoices', nowDate);
+  const neverTried = (await loadNeverTriedBills(conn, nowDate)).map((bill) => bill.id);
   const overdueRes = await conn.raw(`
     SELECT COUNT(*)::int AS cnt, STRING_AGG(id::text, ',' ORDER BY id) AS ids,
            COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)), 0)::numeric AS open_total
@@ -305,8 +305,8 @@ async function lateBillItems(conn, today, nowDate) {
       AND status IN ('sent', 'viewed', 'overdue')
       AND GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) > 0
       AND due_date < ?::date - INTERVAL '7 days' AND NOT ${declinedCardSql('invoices')}
-      AND NOT ${never.sql}
-  `, [today, ...never.bindings]);
+      AND NOT (id = ANY(?::uuid[]))
+  `, [today, neverTried]);
   const ov = overdueRes?.rows?.[0];
   if (num(ov?.cnt) === 0) return [];
   return [{

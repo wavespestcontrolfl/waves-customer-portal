@@ -7,6 +7,8 @@
  */
 const { etDateString } = require('../utils/datetime-et');
 const { autopayActivePredicate } = require('./autopay-eligibility');
+const { billByInvoiceInvoice } = require('./bill-by-invoice');
+const { isInvoiceCardChargeSkippedAtCloseout } = require('./closeout-card-skip');
 const { githubGet, repoPath } = require('./intelligence-bar/github-ops-tools');
 const { num, usd, plural, hashIds, didNotReport } = require('./morning-ops-audit-list-checks');
 
@@ -18,42 +20,45 @@ const DEPLOY_WAIT_HOURS = 3;
 const DEPLOYED_FILE = /^((server|client|shared|packages|assets|video|scripts|docs\/seo)\/|docs\/gate-index\.md$|package(-lock)?\.json$|\.nvmrc$|deploy\/portal\.Dockerfile$)/;
 const GITHUB_MAX_FILES = 300;
 
-// AutoPay should have charged this bill and nothing ever tried. `sql` takes two bindings (a day and the AutoPay day).
-// Left out, because AutoPay is not meant to charge them: a yearly prepay, a bill for a visit still ahead, and a bill
-// made before the customer saved a card or bank account.
-function neverTriedAutopay(alias, nowDate) {
+// Late bills AutoPay should have charged and nothing ever tried. Left out, because AutoPay is not meant to charge them:
+// a yearly prepay, a visit still ahead, a bill older than the saved card or bank account, a customer billed by invoice,
+// and a visit closed with "do not charge the saved card".
+async function loadNeverTriedBills(conn, nowDate) {
+  const today = etDateString(nowDate);
   const active = autopayActivePredicate(nowDate);
-  return {
-    sql: `(${alias}.annual_prepay_term_id IS NULL
-      AND COALESCE(${alias}.service_date, ${alias}.due_date) < ?::date
-      AND EXISTS (
-        SELECT 1 FROM payment_methods saved
-        WHERE saved.customer_id = ${alias}.customer_id AND saved.autopay_enabled = true
-          AND saved.created_at <= ${alias}.created_at
-      )
-      AND NOT EXISTS (SELECT 1 FROM stripe_invoice_charge_attempts a WHERE a.invoice_id = ${alias}.id)
-      AND NOT EXISTS (
-        SELECT 1 FROM payments p
-        WHERE p.customer_id = ${alias}.customer_id
-          AND ${alias}.id::text IN (p.metadata->>'invoice_id', p.metadata->>'waves_invoice_id')
-      )
-      AND EXISTS (SELECT 1 FROM customers c WHERE c.id = ${alias}.customer_id AND ${active.sql}))`,
-    bindings: [etDateString(nowDate), active.binding],
-  };
-}
-
-async function checkAutopayNeverTried(conn, nowDate) {
-  const never = neverTriedAutopay('i', nowDate);
   const res = await conn.raw(`
-    SELECT i.id, GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0)::numeric AS open_total
+    SELECT i.*,
+           GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0)::numeric AS open_total
     FROM invoices i
+    JOIN customers c ON c.id = i.customer_id
     WHERE i.archived_at IS NULL
       AND i.status IN ('sent', 'viewed', 'overdue')
       AND GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) > 0
       AND i.due_date < ?::date - INTERVAL '7 days'
-      AND ${never.sql}
-  `, [etDateString(nowDate), ...never.bindings]);
-  const rows = res?.rows || [];
+      AND i.annual_prepay_term_id IS NULL
+      AND COALESCE(i.service_date, i.due_date) < ?::date
+      AND EXISTS (
+        SELECT 1 FROM payment_methods saved
+        WHERE saved.customer_id = c.id AND saved.autopay_enabled = true AND saved.created_at <= i.created_at
+      )
+      AND NOT EXISTS (SELECT 1 FROM stripe_invoice_charge_attempts a WHERE a.invoice_id = i.id)
+      AND NOT EXISTS (
+        SELECT 1 FROM payments p
+        WHERE p.customer_id = c.id AND i.id::text IN (p.metadata->>'invoice_id', p.metadata->>'waves_invoice_id')
+      )
+      AND ${active.sql}
+  `, [today, today, active.binding]);
+  const bills = [];
+  for (const row of res?.rows || []) {
+    const exempt = await billByInvoiceInvoice(conn, row)
+      || (await isInvoiceCardChargeSkippedAtCloseout(conn, row, { failClosed: true })).skipped;
+    if (!exempt) bills.push(row);
+  }
+  return bills;
+}
+
+async function checkAutopayNeverTried(conn, nowDate) {
+  const rows = await loadNeverTriedBills(conn, nowDate);
   if (!rows.length) return { items: [] };
   const total = rows.reduce((sum, r) => sum + num(r.open_total), 0);
   return {
@@ -69,12 +74,13 @@ async function checkAutopayNeverTried(conn, nowDate) {
   };
 }
 
-// call-booking-miss-watchdog.js rings these alerts and closes each one when the visit is booked or ruled out.
+// call-booking-miss-watchdog.js rings these alerts and closes each one when the visit is booked or ruled out. Its
+// "-date" alerts are left out: that visit is booked, only on another day.
 async function checkAgreedNotBooked(conn, nowDate) {
   const rows = await conn('notifications')
     .where({ recipient_type: 'admin' })
     .whereNull('done_at')
-    .whereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss%'")
+    .whereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss%' AND metadata->>'dedupeKey' NOT LIKE 'call-booking-miss-date:%'")
     .where('created_at', '<', new Date(nowDate.getTime() - BOOKING_WAIT_HOURS * HOUR_MS))
     .select(conn.raw("COALESCE(metadata->>'call_log_id', id::text) AS call_id"));
   const calls = [...new Set(rows.map((r) => r.call_id))];
@@ -119,4 +125,4 @@ async function checkCodeNotLive(nowDate, { running = process.env.RAILWAY_GIT_COM
   };
 }
 
-module.exports = { neverTriedAutopay, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive };
+module.exports = { loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive };
