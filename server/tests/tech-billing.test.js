@@ -68,7 +68,10 @@ beforeEach(() => {
   mockStaff = tech(true);
   mockState.onRoute = true;
   mockState.tables = { invoices: INVOICE, customers: { first_name: 'Diane', last_name: 'Dizon' } };
-  mockRecord.mockResolvedValue({ invoice: INVOICE, receipt: null, closeout: null, settledAmount: 120 });
+  mockRecord.mockImplementation(async (_id, { billingTech }) => {
+    if (billingTech) billingTech.committed = { ...INVOICE, settledAmount: 120 };
+    return { invoice: INVOICE, receipt: null, closeout: null, settledAmount: 120 };
+  });
   mockNotify.mockResolvedValue({ id: 'bell-1' });
   jest.spyOn(InvoiceService, 'voidInvoice').mockImplementation(async (_id, { billingTech } = {}) => {
     const invoice = { ...INVOICE, status: 'void' };
