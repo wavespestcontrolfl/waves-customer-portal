@@ -276,12 +276,12 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     expect(writes()).toEqual([]);
   });
 
-  it('technician: Message, a dialer Call and Quick links as codes, with nothing sent', async () => {
+  it('technician: Message, Call with no dialer link, and Quick links as codes, with nothing sent', async () => {
     renderDispatch('technician');
     const menu = await openMenu();
     expect(within(menu).getByRole('button', { name: 'Message' })).toBeInTheDocument();
-    expect(within(menu).getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+19415550101');
-    expect(within(menu).queryByRole('button', { name: 'Call' })).not.toBeInTheDocument();
+    expect(within(menu).getByRole('button', { name: 'Call' })).toBeInTheDocument();
+    expect(within(menu).queryByRole('link', { name: 'Call' })).not.toBeInTheDocument();
     expect(within(menu).queryByRole('button', { name: 'Reschedule' })).not.toBeInTheDocument();
     expect(within(menu).queryByRole('button', { name: 'Cancel appointment' })).not.toBeInTheDocument();
     expect(within(menu).queryByRole('button', { name: /^Text/ })).not.toBeInTheDocument();

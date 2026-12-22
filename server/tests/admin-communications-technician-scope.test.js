@@ -328,6 +328,6 @@ describe('a technician texts from an office line or its own line only (B16)', ()
 
   test('the send route judges the requested line through this rule', () => {
     const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'admin-communications.js'), 'utf8');
-    expect(src).toMatch(/const fromNumber = technicianAllowedFromNumber\(req, requestedFromNumber\);/);
+    expect(src).toMatch(/const fromNumber = technicianAllowedFromNumber\(req, requestedFromNumber\);\s+if \(requestedFromNumber && !fromNumber\) \{\s+return res\.status\(400\)/);
   });
 });

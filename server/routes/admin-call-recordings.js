@@ -11,7 +11,7 @@ const {
 const CallRecordingProcessor = require('../services/call-recording-processor');
 const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { redactTechnicianCallWords } = require('../middleware/staff-call-recording-privacy');
-const { canonicalTwilioRecordingUrl } = require('../utils/twilio-recording-url');
+const { fetchTwilioRecording } = require('../utils/twilio-recording-url');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -98,7 +98,6 @@ router.get(
   requireAdmin,
   async (req, res) => {
     try {
-      const config = require('../config');
       const param = req.params.id;
       const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(param);
       const recording = await db('call_log')
@@ -107,20 +106,12 @@ router.get(
 
       if (!recording?.recording_url) return res.status(404).json({ error: 'Recording not found' });
 
-      const url = canonicalTwilioRecordingUrl(recording.recording_url);
-      if (!url) return res.status(502).json({ error: 'Unable to load recording' });
-
-      const authHeader = 'Basic ' + Buffer.from(`${config.twilio.accountSid}:${config.twilio.authToken}`).toString('base64');
-      const audioRes = await fetch(url, {
-        headers: { Authorization: authHeader },
-        redirect: 'manual',
-      });
-      if (!audioRes.ok) return res.status(502).json({ error: 'Unable to load recording' });
+      const audio = await fetchTwilioRecording(recording.recording_url);
+      if (!audio) return res.status(502).json({ error: 'Unable to load recording' });
 
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Cache-Control', 'private, no-store');
-      const buffer = await audioRes.arrayBuffer();
-      return res.send(Buffer.from(buffer));
+      return res.send(audio);
     } catch (err) {
       logger.error('[call-recordings] Audio proxy failed', { error: err.message });
       return res.status(500).json({ error: 'Unable to load recording' });

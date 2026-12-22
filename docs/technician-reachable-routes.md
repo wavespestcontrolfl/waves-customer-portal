@@ -343,6 +343,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/lawn-diagnostic/analyze` | tech-lawn-diagnostic |
 | GET | `/api/tech/line` | tech-line |
 | POST | `/api/tech/line/call` | tech-line |
+| GET | `/api/tech/line/missed-calls` | tech-line |
+| GET | `/api/tech/line/missed-calls/:id/voicemail` | tech-line |
 | GET | `/api/tech/line/replies` | tech-line |
 | POST | `/api/tech/line/set-text` | tech-line |
 | POST | `/api/tech/line/sms` | tech-line |

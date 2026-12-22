@@ -687,12 +687,8 @@ async function sendSmsHandler(req, res, next) {
         error: `Attachments total ${(totalMediaBytes / 1024 / 1024).toFixed(1)}MB, over Twilio's 5MB per-message limit`,
       });
     }
-    if (requestedFromNumber && !TWILIO_NUMBERS.findByNumber(requestedFromNumber)) {
-      return res.status(400).json({ error: 'fromNumber must be a Waves Twilio number' });
-    }
-    // A technician texts from an office line or its own tech line only; any
-    // other line is ignored and the default office line is used.
-    const fromNumber = technicianAllowedFromNumber(req, requestedFromNumber);
+    const { fromNumber, refusal } = pickedSender(req, requestedFromNumber);
+    if (refusal) return res.status(400).json(refusal);
     // A website-only line texts only someone who already called or texted it.
     const websiteLineBlock = await websiteLineRefusal(fromNumber, to);
     if (websiteLineBlock) return res.status(400).json({ error: websiteLineBlock, code: 'WEBSITE_LINE_FIRST_CONTACT' });
@@ -792,7 +788,7 @@ async function sendSmsHandler(req, res, next) {
     // texted us on within 30 days, else their home line, else main
     // (services/home-line.js staffTextSender). Off: the old derivation.
     const resolveStaffSender = async (customerId) => (homeLineLive()
-      ? (await require('../services/home-line').staffTextSender({ phone: to, customerId, ...(isTechnicianRequest(req) ? { includeHubTracking: false } : {}) })).fromNumber
+      ? (await require('../services/home-line').staffTextSender({ phone: to, customerId, ...(await technicianSenderOptions(req)) })).fromNumber
       : TwilioService.deriveOutboundNumber({ customerId }));
     let providerCoordinationFromNumber = null;
     let providerCoordinationCustomerId = trustedCustomerId || null;
@@ -2192,14 +2188,24 @@ router.get('/sender', async (req, res, next) => {
       const ownKey = phoneIdentityKey(owner?.phone);
       if (!ownKey || ownKey !== phoneIdentityKey(phone)) return res.json({ fromNumber: null });
     }
-    const { fromNumber, reason } = await require('../services/home-line').staffTextSender({ phone, customerId, ...(isTechnicianRequest(req) ? { includeHubTracking: false } : {}) });
+    const senderOptions = await technicianSenderOptions(req);
+    const { fromNumber, reason } = await require('../services/home-line').staffTextSender({ phone, customerId, ...senderOptions });
     const line = TWILIO_NUMBERS.findByNumber(fromNumber);
     // replaceableLines: the composer applies fromNumber only while its own
     // line is empty or one of these, so a recruiting / tech / tracking line
     // set after the request (or without currentLine) is never replaced.
-    res.json({ fromNumber, label: line?.label || fromNumber, reason, replaceableLines: customerLines });
+    res.json({ fromNumber, label: senderOptions.ownLine === fromNumber ? 'Your Waves number' : line?.label || fromNumber, reason, replaceableLines: customerLines });
   } catch (err) { next(err); }
 });
+
+// A technician's new texts leave from their own line while it is theirs to answer
+// (gate on, active, assignable); otherwise the office rules stand, so a reply
+// never lands on a line that does not reach them yet.
+async function technicianSenderOptions(req) {
+  if (!isTechnicianRequest(req)) return {};
+  const line = await require('../services/tech-line').lineForTechnician(req.technicianId);
+  return { includeHubTracking: false, ownLine: line?.number || null };
+}
 
 // The lines a technician may text from: the main line, the office location
 // lines and its own tech line (technicians.twilio_number). Another
@@ -2213,6 +2219,16 @@ function technicianAllowedFromNumber(req, fromNumber) {
     req.technician?.twilio_number,
   ].filter(Boolean).map((n) => normalizePhone(n));
   return allowed.includes(normalizePhone(fromNumber)) ? fromNumber : undefined;
+}
+
+// The number the composer picked. A technician texts from an office line or its own tech line only;
+// any other pick is refused: the screen named that number, so another must not be used in silence.
+function pickedSender(req, requested) {
+  if (!requested) return { fromNumber: requested };
+  if (!TWILIO_NUMBERS.findByNumber(requested)) return { refusal: { error: 'fromNumber must be a Waves Twilio number' } };
+  const fromNumber = technicianAllowedFromNumber(req, requested);
+  if (fromNumber) return { fromNumber };
+  return { refusal: { error: 'You cannot text from that number. Pick your Waves number or an office number.', code: 'SENDER_NOT_ALLOWED' } };
 }
 
 async function matchesCustomerOrCallbackTarget(db, customer, normalizedTo, relatedCommitmentId) {

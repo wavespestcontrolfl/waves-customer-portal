@@ -241,7 +241,8 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     const urls = adminFetch.mock.calls.map(([u]) => u);
     expect(urls).toContain('/admin/communications/log?customerId=11111111-1111-4111-8111-111111111111&limit=100');
     expect(urls.some((u) => u.includes('/comms'))).toBe(false);
-    expect(urls.some((u) => u.includes('phone='))).toBe(false);
+    // Only the sending-number check names the phone, and the server answers it for the technician's own customer alone.
+    expect(urls.filter((u) => u.includes('phone=')).every((u) => u.startsWith('/admin/communications/sender?'))).toBe(true);
     expect(urls.some((u) => u === '/admin/communications/messages/read')).toBe(false);
   });
 
