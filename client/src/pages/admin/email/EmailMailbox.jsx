@@ -210,7 +210,7 @@ function ThreadMessage({ message, onDownload, onForward }) {
       && <p key={label} className="m-0 mb-1 break-words text-ui-caption text-ink-secondary last-of-type:mb-3">{label}: {line}</p>)}
     <EmailBody html={message.body_html} text={message.body_text} />
     {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
-      {message.attachments.map((attachment) => <button type="button" key={attachment.id}
+      {message.attachments.map((attachment) => <button type="button" key={attachment.id} disabled={String(message.id).startsWith("sent:")}
         onClick={() => onDownload(message, attachment)}
         className={buttonStyles({ density: "comfortable", className: "max-w-full whitespace-normal break-words text-left" })}>
         <span>{attachment.filename} ({Math.round((attachment.size_bytes || 0) / 1024)} KB)</span>

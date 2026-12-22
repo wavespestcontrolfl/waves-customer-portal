@@ -86,6 +86,28 @@ describe('Admin Complete Service', () => {
     expect(loadEmailDrafts(staff.id).drafts.compose.to).toBe('');
   });
 
+  test.each([
+    ['a file still uploading', () => {}],
+    ['an attached file', async (finish) => finish({ ok: true, json: async () => ({ file: { id: 'f1', name: 'plan.pdf', size: 2048 } }) })],
+  ])('a new email holding only %s keeps its recipient and is never handed to another customer', async (_, settle) => {
+    let finish;
+    fetch.mockImplementation((url) => (String(url).endsWith('/email/files')
+      ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve({ ok: true, json: async () => ({ customers: [] }) })));
+    const { unmount } = mount();
+    const session = loadEmailDrafts(staff.id);
+    fireEvent.click(screen.getByRole('button', { name: 'Email pat@example.com' }));
+    await act(async () => { fireEvent.change(screen.getByLabelText('Files to attach'), { target: { files: [new File(['x'], 'plan.pdf')] } }); });
+    await act(async () => { await settle(finish); });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Close' })[0]);
+    expect(session.drafts.compose.to).toBe('pat@example.com');
+    unmount();
+    mount({ service: { ...service, customerEmail: 'sam@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Email sam@example.com' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(/existing draft/)).toBeTruthy();
+    expect(session.drafts.compose.to).toBe('pat@example.com');
+  });
+
   test('preserves a different recipient’s draft', () => {
     const session = loadEmailDrafts(staff.id);
     const draft = { to: 'someone@example.com', subject: 'Earlier email', body: 'Unsaved text' };

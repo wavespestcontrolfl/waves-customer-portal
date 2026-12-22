@@ -36,7 +36,9 @@ function EmailAction({ email, userId, setNotice }) {
   function setShowCompose(visible) {
     if (!visible && prefilled.current && !pending) {
       // Closing an untouched prefill must not leave a recipient in the next email.
-      editor.setComposeForm(form => form.to === email && !form.subject && !form.body ? { ...form, to: '' } : form);
+      const { to, ...rest } = editor.composeForm;
+      const untouched = to === email && !Object.values(rest).some(Boolean) && !editor.uploadsOf().length;
+      if (untouched) editor.setComposeForm(form => ({ ...form, to: '' }));
     }
     editor.setShowCompose(visible);
   }

@@ -78,6 +78,7 @@ async function main() {
       else if (api === '/admin/email/blocked') body = { blocked: state.blocked };
       // Schedule send: an empty Scheduled list.
       else if (api === '/admin/email/scheduled') body = { emails: [] };
+      else if (api === '/admin/email/files') { await state.fileHold; const name = request.postDataBuffer().toString().match(/filename="([^"]+)"/)[1]; body = { file: { id: `file-${name}`, name, size: 245760 } }; }
       else if (api === '/admin/email/send') { record.payload = request.postDataJSON(); state.sends.push(record.payload); await state.sendHold; body = { success: true, messageId: 'fixture-sent' }; }
       else if (api.startsWith('/admin/email/thread/')) { await state.threadHold; body = { thread: state.history || state.emails.filter((mail) => api.endsWith(mail.gmail_thread_id)) }; }
       else if (api.startsWith('/admin/email/message/')) {
@@ -132,6 +133,11 @@ async function main() {
     return { page, state };
   }
   async function scenario(name, run) { stage = name; console.log(`Checking: ${name}`); await run(); report.scenarios.push({ name, passed: true }); }
+  async function attach(page, files) {
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: 'Attach', exact: true }).click();
+    await (await chooser).setFiles(files);
+  }
   async function shot(page, name) {
     await waitForFonts(page);
     const file = `${name}.png`;
@@ -428,6 +434,26 @@ async function main() {
           assert.deepEqual([to, sentCc, sentBcc], [a.from_address, 'sam@example.invalid, jo@example.invalid', 'records@example.invalid']);
           await page.close();
         });
+        await scenario(`Attached files go with a reply and survive a reload at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          await inbox(page); await openMail(page); await openReply(page);
+          await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Here are both.');
+          const send = page.getByRole('button', { name: 'Send reply', exact: true });
+          let release; state.fileHold = new Promise((resolve) => { release = resolve; });
+          await attach(page, [{ name: 'Service agreement for the Palmetto Street property 2026.pdf', mimeType: 'application/pdf', buffer: Buffer.from('pdf') }, { name: 'patio.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') }]);
+          await page.getByText('Attaching…', { exact: true }).first().waitFor();
+          assert.equal(await send.isDisabled(), true, 'Send waits for the upload');
+          release();
+          await page.getByText('(240 KB)', { exact: true }).nth(1).waitFor();
+          await geometry(page, `Attached files ${width}`);
+          await shot(page, `files-${width}`);
+          await page.reload(); await openReply(page);
+          await page.getByRole('button', { name: 'Remove patio.jpg', exact: true }).click();
+          await send.click();
+          await page.getByText('Reply sent.', { exact: true }).waitFor();
+          assert.deepEqual(state.sends[0].fileIds, ['file-Service agreement for the Palmetto Street property 2026.pdf']);
+          await page.close();
+        });
         await scenario(`Forward carries the original and asks only for a recipient at ${width}`, async () => {
           const { page, state } = await openPage(width);
           await inbox(page); await openMail(page);
@@ -666,6 +692,10 @@ async function main() {
             await (await openReply(page)).fill('Hi Avery, no need to move the furniture.');
             await page.getByTitle('Signature preview').first().waitFor();
             await geometry(page, `reply ${width} ${theme}`);
+            await attach(page, [{ name: 'patio.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') }]);
+            await page.getByText('(240 KB)', { exact: true }).waitFor();
+            await attach(page, [{ name: 'walkthrough.mov', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
+            await page.getByText(/^Not attached: walkthrough\.mov/).waitFor();
             await shot(page, `theme-reply-${width}-${theme}`);
             await page.close();
           });

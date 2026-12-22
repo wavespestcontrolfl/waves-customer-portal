@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+// Files on a reply or a new email: picked, uploaded, kept with the draft, and sent.
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const adminFetch = vi.fn();
+vi.mock("./emailApi", () => ({ adminFetch: (...args) => adminFetch(...args) }));
+
+import { EMPTY_COMPOSE, clearEmailDrafts, loadEmailDrafts } from "../../../lib/emailDrafts";
+import { AttachButton, FileList } from "./EmailFiles";
+import useEmailEditor from "./useEmailEditor";
+
+const email = { id: "e1", gmail_thread_id: "t1", from_address: "pat@example.com", subject: "Quote" };
+const stored = { id: "f1", name: "plan.pdf", size: 2048 };
+const reply = (status, body) => ({ ok: status < 300, status, json: () => Promise.resolve(body) });
+let editor, uploads;
+function Screen({ replyId }) {
+  editor = useEmailEditor("u1");
+  return <><AttachButton editor={editor} replyId={replyId} /><FileList editor={editor} replyId={replyId} /></>;
+}
+const edit = (change) => act(async () => { await change(); });
+const file = (name = "plan.pdf", size = 2048) => Object.defineProperty(new File(["x"], name), "size", { value: size });
+const pick = (...files) => edit(() => fireEvent.change(screen.getByLabelText("Files to attach"), { target: { files } }));
+const finish = (index, answer) => edit(() => uploads[index].resolve(answer));
+const sent = (path) => JSON.parse(adminFetch.mock.calls.find(([url]) => url.endsWith(`/email/${path}`))[1].body);
+
+beforeEach(() => {
+  clearEmailDrafts(); sessionStorage.clear(); uploads = [];
+  adminFetch.mockImplementation((url, options) => (url.endsWith("/files")
+    ? new Promise((resolve) => uploads.push({ resolve, options }))
+    : Promise.resolve(reply(200, { success: true, messageId: "m1" }))));
+});
+afterEach(() => { cleanup(); adminFetch.mockReset(); });
+
+it("a picked file uploads, shows its size, goes with the reply, and shows in the conversation", async () => {
+  render(<Screen replyId="e1" />);
+  await pick(file());
+  expect(screen.getByText("Attaching…")).toBeTruthy();
+  expect(uploads[0].options.body.get("file").name).toBe("plan.pdf");
+  await finish(0, reply(201, { file: stored }));
+  expect(screen.getByText("(2 KB)")).toBeTruthy();
+  let shown;
+  await edit(() => editor.setReplyDraft("e1", "Here it is."));
+  await edit(() => editor.handleReply(email, async (_, row) => { shown = row; }));
+  expect(sent("send")).toMatchObject({ body: "Here it is.", fileIds: ["f1"] });
+  expect(shown.attachments).toEqual([{ id: "f1", filename: "plan.pdf", size_bytes: 2048 }]);
+  expect(screen.queryByRole("list")).toBeNull();
+});
+
+it("several files keep the order picked, and one removed while it waits is never uploaded", async () => {
+  render(<Screen />);
+  await pick(file("a.pdf"), file("b.pdf"), file("c.pdf"));
+  await edit(() => fireEvent.click(screen.getByRole("button", { name: "Remove b.pdf" })));
+  await finish(0, reply(201, { file: { ...stored, id: "a", name: "a.pdf" } }));
+  await finish(1, reply(201, { file: { ...stored, id: "c", name: "c.pdf" } }));
+  expect(uploads).toHaveLength(2);
+  expect(editor.composeForm.files.map(({ id }) => id)).toEqual(["a", "c"]);
+});
+
+it("a refused file says why and holds the send until it is dismissed", async () => {
+  render(<Screen replyId="e1" />);
+  await pick(file("setup.exe"));
+  await finish(0, reply(415, { error: "Gmail does not send this type of file." }));
+  expect(screen.getByRole("alert").textContent).toBe("Not attached: setup.exe. Gmail does not send this type of file.");
+  expect(editor.uploadsOf("e1")).toHaveLength(1);
+  await edit(() => fireEvent.click(screen.getByRole("button", { name: "Remove setup.exe" })));
+  expect(editor.uploadsOf("e1")).toHaveLength(0);
+});
+
+it("files over the limit are refused together, before any upload", async () => {
+  render(<Screen />);
+  await pick(file("a.mov", 10e6), file("b.mov", 10e6));
+  expect(screen.getByRole("alert").textContent).toBe("Not attached: 2 files. Attachments can add up to 18 MB at most.");
+  expect(uploads).toHaveLength(0);
+});
+
+it("a reload keeps the files, and removing Cc and Bcc keeps them too", async () => {
+  render(<Screen replyId="e1" />);
+  await pick(file());
+  await finish(0, reply(201, { file: stored }));
+  await edit(() => editor.setReplyCopies("e1", { cc: "sam@example.com", bcc: "" }));
+  await edit(() => editor.setReplyCopies("e1", null));
+  const saved = sessionStorage.getItem("waves_admin_email_drafts_v1");
+  clearEmailDrafts();
+  sessionStorage.setItem("waves_admin_email_drafts_v1", saved);
+  expect(loadEmailDrafts("u1").drafts.copies.e1).toEqual({ files: [stored] });
+});
+
+it.each([
+  ["reply", "e1", () => editor.setReplyDraft("e1", "", null)],
+  ["new email", undefined, () => editor.setComposeForm(() => EMPTY_COMPOSE)],
+])("a file still uploading does not land on a %s after it is discarded", async (kind, replyId, discard) => {
+  render(<Screen replyId={replyId} />);
+  await pick(file());
+  await edit(discard);
+  expect(uploads[0].options.signal.aborted).toBe(true);
+  await finish(0, reply(201, { file: stored }));
+  expect(editor.filesOf(replyId)).toEqual([]);
+});
+
+it.each([
+  ["a scheduled email taken back", undefined, () => expect(editor.restoreScheduledDraft({ to: "sam@example.com", subject: "Plan", draftText: "Here" })).toBe(false)],
+  ["a scheduled reply taken back", "e1", () => expect(editor.restoreScheduledDraft({ replyEmailId: "e1", draftText: "Here" })).toBe(false)],
+  ["a forward", undefined, () => editor.openForward({ id: "e9", subject: "Plan" })],
+])("a file still uploading never moves to %s", async (_, replyId, open) => {
+  render(<Screen replyId={replyId} />);
+  await pick(file());
+  await edit(open);
+  await finish(0, reply(201, { file: stored }));
+  expect(replyId ? editor.drafts.replies.e1 || "" : editor.composeForm.subject).toBe("");
+  expect(editor.composeForm.forward).toBeUndefined();
+  expect(editor.filesOf(replyId)).toEqual([stored]);
+});
+
+it.each([
+  ["signing out", () => clearEmailDrafts()],
+  ["another person signing in", () => { loadEmailDrafts("u2"); }],
+])("%s stops an upload, and the files behind it never start", async (_, leave) => {
+  render(<Screen />);
+  await pick(file("a.pdf"), file("b.pdf"));
+  await edit(leave);
+  expect(uploads[0].options.signal.aborted).toBe(true);
+  await finish(0, reply(201, { file: stored }));
+  expect(uploads).toHaveLength(1);
+});
+
+it("a file added after an unconfirmed reply stays when that reply is marked as sent", async () => {
+  render(<Screen replyId="e1" />);
+  await edit(() => editor.setReplyDraft("e1", "Yes."));
+  adminFetch.mockImplementationOnce(() => Promise.reject(new Error("offline")));
+  await edit(() => editor.handleReply(email, async () => {}));
+  await pick(file());
+  await finish(0, reply(201, { file: stored }));
+  await edit(() => editor.reconcileSend("reply:e1", "sent"));
+  expect(editor.filesOf("e1")).toEqual([stored]);
+  expect(editor.drafts.replies.e1).toBe("Yes.");
+});
+
+const lost = () => Promise.reject(new Error("offline"));
+const answers = {
+  "sent normally": { path: "/send", go: (id) => (id ? editor.handleReply(email, async () => {}) : editor.handleComposeSend(async () => {})), answer: { success: true, messageId: "m1" } },
+  scheduled: { path: "/schedule", go: (id) => (id ? editor.handleReplySchedule(email, "2027-01-05T09:00") : editor.handleComposeSchedule("2027-01-05T09:00")), answer: { success: true, scheduled: { status: "scheduled" } } },
+  "marked as sent": { path: "/send", go: (id) => (id ? editor.handleReply(email, async () => {}) : editor.handleComposeSend(async () => {})), then: (id) => editor.reconcileSend(id ? "reply:e1" : "compose", "sent") },
+  "found under Scheduled": { path: "/schedule", go: (id) => (id ? editor.handleReplySchedule(email, "2027-01-05T09:00") : editor.handleComposeSchedule("2027-01-05T09:00")), then: (id) => editor.confirmScheduleChecked(id), check: { success: true, scheduled: { status: "sent", to: "sam@example.com", subject: "Plan", draftText: "Here" } } },
+  "found in Sent": { go: (id) => editor.restoreScheduledDraft({ id: "s1", mayHaveSent: true, replyEmailId: id, to: "sam@example.com", subject: "Plan", draftText: "Here" }), then: (id) => editor.resolveSentCheck(id, true), check: { success: true } },
+};
+const cases = Object.keys(answers).flatMap((how) => [[how, "e1"], [how, undefined]]);
+const textOf = (id) => (id ? editor.drafts.replies.e1 || "" : editor.composeForm.body);
+
+// Runs one way an email leaves, with `meanwhile` after it was submitted and before its draft clears.
+async function leave(how, id, meanwhile) {
+  const { path, go, then, answer, check } = answers[how];
+  let settle;
+  adminFetch.mockImplementation((url, options) => {
+    if (url.endsWith("/files")) return new Promise((resolve) => uploads.push({ resolve, options }));
+    if (/reconcile|sent-check/.test(url)) return Promise.resolve(reply(200, check));
+    return then ? lost() : new Promise((resolve) => { settle = () => resolve(reply(200, answer)); });
+  });
+  render(<Screen replyId={id} />);
+  if (path) await edit(() => (id ? editor.setReplyDraft("e1", "Here") : editor.setComposeForm(() => ({ to: "sam@example.com", subject: "Plan", body: "Here" }))));
+  let done;
+  await edit(() => { done = go(id); });
+  await meanwhile();
+  await edit(async () => { if (then) await then(id); else { settle(); await done; } });
+}
+
+it.each(cases)("a file still uploading keeps the draft of an email %s (reply: %s)", async (how, id) => {
+  await leave(how, id, () => pick(file()));
+  expect(textOf(id)).toBe("Here");
+  await finish(0, reply(201, { file: stored }));
+  expect(editor.filesOf(id)).toEqual([stored]);
+});
+
+it.each(cases)("a refused file does not keep the draft of an email %s (reply: %s)", async (how, id) => {
+  await leave(how, id, () => pick(file("tour.mov", 19 * 1024 * 1024)));
+  expect(textOf(id)).toBe("");
+  expect(editor.uploadsOf(id)).toEqual([]);
+});
+
+it("a scheduled email carries its files and brings them back", async () => {
+  render(<Screen />);
+  await edit(() => { editor.restoreScheduledDraft({ to: "sam@example.com", subject: "Plan", draftText: "Here", cc: "", bcc: "", files: [stored] }); });
+  expect(editor.composeForm).toMatchObject({ files: [stored] });
+  await edit(() => editor.handleComposeSchedule("2027-01-05T09:00"));
+  expect(sent("schedule")).toMatchObject({ fileIds: ["f1"], draftText: "Here" });
+});
