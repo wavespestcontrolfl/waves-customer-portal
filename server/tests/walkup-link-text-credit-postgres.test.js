@@ -76,6 +76,7 @@ postgres('credit for a texted quote link', () => {
     expect(await form({ rawPhone: '9415550178' })).toBeNull();
     expect(await form({ rawPhone: '' })).toBeNull();
     expect(await form({ formSource: 'contact' })).toBeNull();
+    expect(await form({ utmMedium: 'qr' })).toBeNull(); // an office login's code was scanned: it credits nobody
   });
 
   it.each(['09415550177', '119415550177', '+449415550177', '5519415550177'])('nobody for %s: it only ends like the number that got the text', async (rawPhone) => {

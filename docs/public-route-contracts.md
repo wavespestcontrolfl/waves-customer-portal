@@ -5599,7 +5599,7 @@ office who gets the sales credit (`ringWalkupScanReview`,
 beside the repeat-form alert and inside the 5-minute window, at most once a day
 per customer and technician, and not when that technician was credited for the
 same customer in the last day. It never changes the response and sends nothing
-to the submitter. A walk-up form (`source` `astro-walkup`) with no `walkup_tech_id` is
+to the submitter. A walk-up form (`source` `astro-walkup`) with no `walkup_tech_id` and not from a scan (`utm_medium` `qr`) is
 treated the same when the newest quote link text to that phone was sent from a
 technician's phone (`technicianOfLinkText`, `server/services/walkup-link-text.js`):
 14 days of credit, after that the office alert. Any other row is unchanged by that rule, and nothing is

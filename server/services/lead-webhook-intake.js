@@ -118,10 +118,11 @@ async function resolveWalkupTech(techId, { database = db } = {}) {
 }
 
 // The technician behind a form: the one whose code was scanned, else, on the walk-up page only, the one whose phone
-// texted this number the link. A scanned code always wins, also an unreadable one or one of someone who left.
-async function resolveFormTech({ walkupCode, walkupTechId, formSource, rawPhone }, { database = db, receivedAt } = {}) {
+// texted this number the link. A scanned code always wins, also an unreadable one, one of someone who left, or an office
+// login's, which names nobody (the form then only says it came from a QR).
+async function resolveFormTech({ walkupCode, walkupTechId, formSource, utmMedium, rawPhone }, { database = db, receivedAt } = {}) {
   if (walkupCode) return resolveWalkupTech(walkupTechId, { database });
-  if (formSource !== 'astro-walkup') return null;
+  if (formSource !== 'astro-walkup' || utmMedium === 'qr') return null;
   return require('./walkup-link-text').technicianOfLinkText(normalizeLeadWebhookPhone(rawPhone)?.phoneFormatted, { database, receivedAt });
 }
 

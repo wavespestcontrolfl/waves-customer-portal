@@ -156,6 +156,11 @@ const walkupBody = (extra = {}) => ({
   ...extra,
 });
 
+// The page opened from the texted link instead of a scan.
+const textedBody = (extra = {}) => walkupBody({
+  attribution: { ...walkupBody().attribution, utm: { source: 'tech_walkup', medium: 'sms', campaign: null, term: null, content: null } }, ...extra,
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockDbState.technician = null;
@@ -244,7 +249,7 @@ describe('POST /api/leads walkup attribution', () => {
     mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
     mockDbState.linkText = { technician_id: TECH_UUID, outcome: 'sent', sent_at: new Date() };
     const lookup = jest.spyOn(require('../services/walkup-link-text'), 'technicianOfLinkText');
-    expect((await post(walkupBody())).statusCode).toBe(200);
+    expect((await post(textedBody())).statusCode).toBe(200);
     const [lead] = mockDbState.inserts.leads;
     expect(lead.assigned_to).toBe(TECH_UUID);
     expect(JSON.parse(lead.extracted_data).walkup_tech).toMatchObject({ id: TECH_UUID, via: 'text' });
@@ -255,19 +260,20 @@ describe('POST /api/leads walkup attribution', () => {
 
   test('a form held for a missing bot check keeps its arrival time too', async () => {
     const lookup = jest.spyOn(require('../services/walkup-link-text'), 'technicianOfLinkText').mockResolvedValue(null);
-    await resolveUnverifiedHoldAttribution(buildLeadWebhookIntake(walkupBody()), new Date(0));
+    await resolveUnverifiedHoldAttribution(buildLeadWebhookIntake(textedBody()), new Date(0));
     expect(lookup.mock.calls[0][1].receivedAt).toEqual(new Date(0));
     lookup.mockRestore();
   });
 
   test.each([
     ['the walk-up page under another form name', { form_name: 'Neighbor quote' }, true],
+    ['the code of an office login, which names nobody', { attribution: walkupBody().attribution }, false],
     ['a code that cannot be read still wins', { walkup_tech_id: 'not-a-code' }, false],
     ['another form that borrows the name', { source: 'astro-contact', form_name: 'astro-walkup' }, false],
   ])('a texted link counts by where the form came from: %s', async (_label, extra, counts) => {
     mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
     mockDbState.linkText = { technician_id: TECH_UUID, outcome: 'sent', sent_at: new Date() };
-    expect((await post(walkupBody(extra))).statusCode).toBe(200);
+    expect((await post(textedBody(extra))).statusCode).toBe(200);
     expect(JSON.parse(mockDbState.inserts.leads[0].extracted_data).walkup_tech?.id).toBe(counts ? TECH_UUID : undefined);
   });
 
