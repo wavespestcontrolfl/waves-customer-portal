@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { Fragment } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
@@ -282,6 +283,14 @@ test("the sheet holds keyboard focus, closes on Escape and gives focus back to i
   fireEvent.keyDown(document.activeElement, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(button);
+});
+
+test("Send stays above the bottom 140px of an upright phone", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByText("Message office"));
+  expect(document.querySelector(".tf-ask-drawer > .tf-drawer-body").contains(screen.getByText("Send"))).toBe(true);
+  expect(readFileSync("src/components/tech/tech-field.css", "utf8")).toContain("(orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }");
 });
 
 test("Escape closes the photo menu first, and the words stay", async () => {

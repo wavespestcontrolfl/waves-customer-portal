@@ -623,6 +623,8 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tf-landing-notices .tf-ask-bar { position: static; width: 100%; padding: 0; background: transparent; }
 .tf-ask-answer { margin-bottom: 12px; border: 2px solid var(--tf-ocean); background: var(--tf-ice); }
 .tf-ask-sent { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--tf-ice-border); border-radius: 10px; background: var(--tf-ice); color: var(--tf-ink); }
+/* Send stays above the bottom 140px of an upright phone, which Safari's toolbar and the tab bar cover (12px are under the drawer). */
+@media (max-width: 767px) and (orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }
 .tf-ask-words { margin: 6px 0; color: var(--tf-ink); font-size: 18px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* One layout for every technician alert (TechNoticeCards.jsx). */
