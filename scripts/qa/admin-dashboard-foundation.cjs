@@ -21,6 +21,7 @@ const coreKpis = {
   quality: { ratedHighPct: null, csatAvg: null, csatResponses: 0 }, leaderboard: [], membershipsSold: 1,
 };
 
+const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
 // The Key numbers feeds: a year of plans, a month of route days, and long channel and reason names.
 const MONTHS = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'].map((m) => `${m}-01`);
 const keyFeeds = {
@@ -41,7 +42,7 @@ const keyFeeds = {
     routeDays: {
       perRouteDay: 428, stopsPerRouteDay: 3.6, revenue: 17120, routeDays: 40, stops: 144,
       days: Array.from({ length: 20 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 24 + Math.floor(i / 5) * 7 + (i % 5) - 1)).toISOString().slice(0, 10), revenue: 500 + ((i * 173) % 900), routeDays: 1 + (i % 2), stops: 3 + (i % 6), perRouteDay: 250 + ((i * 173) % 460) })),
-      today: { date: '2026-12-22', revenue: 936, routeDays: 1, stops: 8, perRouteDay: 936, stopsPerRouteDay: 8 },
+      today: { date: TODAY, revenue: 936, routeDays: 1, stops: 8, perRouteDay: 936, stopsPerRouteDay: 8 },
     },
   },
   '/admin/ads/capital-allocation': {
@@ -56,13 +57,13 @@ const keyFeeds = {
   '/admin/dashboard/buyer-view': {
     months: { count: 11 }, revenue: {}, recurring: {}, planRevenueKept: {}, grossMargin: {}, ownerProfit: {}, officeCost: {},
     series: MONTHS.slice(0, 11).map((month, i) => ({
-      month, revenue: 20000, grossMarginPct: 55, ownerPayCounted: i > 4, ownerProfitPct: [31, 28, 34, 30, 33, 12, -4, 9, 15, 11, 14][i],
+      month, revenue: 20000, grossMarginPct: 55, ownerPayCounted: i > 4 && i < 10, ownerProfitPct: [31, 28, 34, 30, 33, 12, -4, 9, 15, 11, 14][i],
       spend: { fieldPay: 5000, officePay: 2000, jobs: 4000, office: 1600, other: 4600, profit: 2800 },
     })),
   },
   '/admin/dashboard/alerts': { alerts: [{ id: 'leads_awaiting_contact', severity: 'critical', tier: 'urgent', count: 2, label: '2 leads waiting', href: '/admin/leads' }], failures: [] },
   '/admin/command-center/stale-visits': { visits: [], total: 75 },
-  '/admin/dashboard/today-completion': { date: '2026-12-22', completed: 8, total: 10, remaining: 2, cancelled: 0, noShow: 0 },
+  '/admin/dashboard/today-completion': { date: TODAY, completed: 8, total: 10, remaining: 2, cancelled: 0, noShow: 0 },
   '/admin/dashboard/aging': { aging: { current: 300, days_30: 150 }, invoice_count: 12, total_outstanding: 6100, total_overdue: 5255 },
 };
 
@@ -294,6 +295,7 @@ async function main() {
       const list = page.getByRole('list', { name: 'Key numbers', exact: true });
       await list.waitFor();
       await page.getByRole('img', { name: 'Recurring revenue gained and lost by month' }).waitFor();
+      await page.getByText('8 of 10', { exact: true }).waitFor();
       await verify(page, `${label}-growth`);
       for (const [id, name] of [['route', /^Revenue per route day/], ['cost', /^Cost to win/], ['kept', /^Plan revenue kept/], ['profit', /^Profit after/]]) {
         await list.getByRole('button', { name }).click();

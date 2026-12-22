@@ -146,7 +146,7 @@ function NumberRow({ item, open, phone, onSelect }) {
           open && !phone ? "bg-[var(--waves-ice)]" : "bg-transparent enabled:hover:bg-zinc-50")}>
         <span className="min-w-0 flex-1">
           <span className="block text-16 font-medium text-zinc-900">{item.label}</span>
-          <span className="block text-14 text-ink-secondary">{item.state ? item.sub : item.when}</span>
+          <span className="block text-14 text-ink-secondary">{item.state ? item.sub : item.caveat ?? item.when}</span>
         </span>
         {!phone && <Mini mini={item.mini} />}
         <span className={cn("min-w-[68px] text-right text-22", toneClass(item.tone))}>{item.value}</span>
@@ -154,7 +154,7 @@ function NumberRow({ item, open, phone, onSelect }) {
       </button>
       {phone && open && hasDetail && (
         <div className="px-4 pb-4">
-          <p className="m-0 mb-2 text-14 text-ink-secondary">{item.sub}</p>
+          <p className="m-0 mb-2 text-14 text-ink-secondary">{item.caveat ? item.when : item.sub}</p>
           <Explore item={item} height={220} />
         </div>
       )}

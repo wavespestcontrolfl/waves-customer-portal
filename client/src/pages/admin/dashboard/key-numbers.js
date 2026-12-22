@@ -1,10 +1,10 @@
 // admin-ui-standard: v1
 // The dashboard's Key numbers (owner 2026-12-22): five numbers that show whether Waves is growing, and today at a glance,
 // built from feeds the dashboard already loads. Pure: no React, no fetches.
-// A number is { id, label, when, value, sub, tone?, state?, mini, views }. A view is { name, kind, data, head, rows }: `kind`
+// A number is { id, label, when, value, sub, caveat?, tone?, state?, mini, views }; a caveat always shows beside the value. A view is { name, kind, data, head, rows }: `kind`
 // picks the chart (KeyNumberChart.jsx), and `head` with `rows` are the same figures as a table.
 import { fmtMonth } from "../../../components/dashboard/chartPrimitives";
-import { formatETDateOnly } from "../../../lib/timezone";
+import { formatETDateOnly, isETToday } from "../../../lib/timezone";
 import { MISSING_SUB } from "./owner-scorecard";
 
 const DASH = "—";
@@ -73,7 +73,8 @@ function costToWin({ capAlloc }, errors) {
   const { blendedCac, blendedPlanCustomers } = capAlloc.headline;
   const channels = capAlloc.channels || [];
   const spendOf = (c) => c.allInSpend ?? c.adSpend ?? 0;
-  const by = (key) => channels.filter((c) => c[key] > 0).sort((a, b) => b[key] - a[key]);
+  // A measured zero stays: a source that wins nobody is the one to see. Null means there was nothing to measure.
+  const by = (key) => channels.filter((c) => c[key] != null).sort((a, b) => b[key] - a[key]);
   // Money that won nobody has no cost per customer, so it leads the list with no bar.
   const wasted = channels.filter((c) => spendOf(c) > 0 && !(c.planCustomers > 0));
   const cost = by("costPerPlanCustomer");
@@ -132,12 +133,14 @@ function profitAfterPay({ buyerView }, errors) {
   if (!latest) return blank(item, buyerView, errors.buyerView);
   const data = months.map((m) => ({ label: fmtMonth(m.month), full: fullMonth(m.month), value: m.ownerProfitPct, unpaid: !m.ownerPayCounted }));
   const { ownerProfitPct: value, ownerPayCounted } = latest;
+  // A month stored without the owner's own pay overstates the profit, so it never passes as the finished number.
+  const caveat = ownerPayCounted ? undefined : "Your pay is not counted yet";
   return {
     ...item,
     when: fullMonth(latest.month),
     value: percent(value),
-    // A month stored without the owner's own pay overstates the profit, so it never passes as the finished number.
-    sub: ownerPayCounted ? `${money(value)} of every $100` : "Your pay is not counted yet",
+    caveat,
+    sub: caveat ?? `${money(value)} of every $100`,
     tone: value < 0 ? "bad" : undefined,
     mini: { kind: "line", values: data.map((d) => d.value) },
     views: [
@@ -159,15 +162,17 @@ function leadsWaiting(alerts) {
 }
 
 // Today: what each technician has earned so far, how far along the stops are, and what is waiting. A feed or check that
-// could not be read is a dash, never a zero.
+// could not be read is a dash, never a zero. So is a count kept from an earlier day, when a refresh failed past midnight.
+const ifToday = (feed) => (isETToday(feed?.date) ? feed : null);
 export function buildToday({ opsMetrics, today, staleVisits, aging, alerts }) {
-  const route = opsMetrics?.routeDays?.today;
+  const route = ifToday(opsMetrics?.routeDays?.today);
+  const day = ifToday(today);
   const leads = leadsWaiting(alerts);
   const overdue = staleVisits ? staleVisits.total ?? staleVisits.visits.length : null;
   const owed = aging?.total_overdue;
   return {
     perTech: route ? money(route.perRouteDay ?? 0) : DASH,
-    stops: today && { done: today.completed ?? 0, total: today.total },
+    stops: day && { done: day.completed ?? 0, total: day.total },
     needs: [
       { id: "visits", value: overdue ?? DASH, label: overdue === 1 ? "overdue visit" : "overdue visits", href: "/admin/alerts" },
       { id: "invoices", value: owed == null ? DASH : money(owed), label: "overdue invoices", href: "/admin/invoices" },

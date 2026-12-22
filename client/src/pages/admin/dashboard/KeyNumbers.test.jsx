@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { etDateString } from "../../../lib/timezone";
 import KeyNumbers from "./KeyNumbers";
 import { buildKeyNumbers, buildToday } from "./key-numbers";
 
@@ -19,14 +20,14 @@ const values = {
     kept: { pct: 88.4, monthly: 11200, keptMonthly: 9901, byJoinMonth: [{ month: "2026-08-01", joined: 9, kept: 8, pct: 88.9 }], reasonsLeft: [{ label: "Price", customers: 1 }] },
   },
   opsMetrics: { errors: {}, routeDays: {
-    perRouteDay: 428, stopsPerRouteDay: 3.6, days: [{ date: "2026-12-21", revenue: 856, routeDays: 2, stops: 7, perRouteDay: 428 }], today: { perRouteDay: 936 },
+    perRouteDay: 428, stopsPerRouteDay: 3.6, days: [{ date: "2026-12-21", revenue: 856, routeDays: 2, stops: 7, perRouteDay: 428 }], today: { date: etDateString(), perRouteDay: 936 },
   } },
   capAlloc: { headline: { blendedCac: 63, blendedPlanCustomers: 48 }, channels: [
     { source: "Google Ads", planCustomers: 9, costPerPlanCustomer: 112, closeRate: 21, allInSpend: 1008 },
     { source: "Facebook ads", planCustomers: 0, costPerPlanCustomer: null, closeRate: 0, allInSpend: 300 },
   ] },
   buyerView: { series: [{ month: "2026-10-01", ownerProfitPct: 15, ownerPayCounted: true }, { month: "2026-11-01", revenue: 10000, ownerProfitPct: 14, ownerPayCounted: true, spend: profit }] },
-  today: { completed: 8, total: 10 },
+  today: { date: etDateString(), completed: 8, total: 10 },
   staleVisits: { visits: [], total: 75 },
   aging: { total_overdue: 5255 },
   alerts: { alerts: [{ id: "leads_awaiting_contact", count: 2 }], failures: [] },
@@ -48,6 +49,11 @@ describe("buildKeyNumbers", () => {
     expect(byId(values).cost.views[0].rows).toEqual([["Facebook ads", "$300 spent, none won"], ["Google Ads", "$112"]]);
   });
 
+  it("keeps a source that closed nobody in the close rates, and leaves out one with no leads", () => {
+    const channels = [...values.capAlloc.channels, { source: "Yard sign", planCustomers: 0, costPerPlanCustomer: null, closeRate: null }];
+    expect(byId({ ...values, capAlloc: { ...values.capAlloc, channels } }).cost.views[2].rows).toEqual([["Google Ads", "21%"], ["Facebook ads", "0%"]]);
+  });
+
   it("shows where each $100 went, biggest first with profit last", () => {
     expect(byId(values).profit.views[1].rows).toEqual([
       ["Your field pay", "$25"], ["Everything else", "$23"], ["Materials and crew", "$20"], ["Your office pay", "$10"], ["Office costs", "$8"], ["Profit", "$14"],
@@ -57,6 +63,8 @@ describe("buildKeyNumbers", () => {
   it("never passes off a profit that leaves out the owner's pay", () => {
     const unpaid = { ...values, buyerView: { series: [{ month: "2026-11-01", ownerProfitPct: 49, ownerPayCounted: false }] } };
     expect(byId(unpaid).profit.sub).toBe("Your pay is not counted yet");
+    show({ phone: false, values: unpaid });
+    expect(screen.getByRole("button", { name: /Profit after your pay/ })).toHaveTextContent("Your pay is not counted yet");
   });
 
   it("tells loading, failed and empty apart, never a zero", () => {
@@ -80,6 +88,13 @@ describe("buildToday", () => {
 });
 
 describe("KeyNumbers", () => {
+  it("shows no count from an earlier day as today's", () => {
+    const old = "2026-01-05";
+    const stale = { ...values, today: { ...values.today, date: old }, opsMetrics: { ...values.opsMetrics, routeDays: { ...values.opsMetrics.routeDays, today: { date: old, perRouteDay: 936 } } } };
+    expect(buildToday(values)).toMatchObject({ perTech: "$936", stops: { done: 8, total: 10 } });
+    expect(buildToday(stale)).toMatchObject({ perTech: "—", stops: null });
+  });
+
   it("fills the chart with the number picked, and swaps it for a table", async () => {
     show({ phone: false });
     expect(await screen.findByTestId("chart")).toHaveTextContent("Gained and lost: 3");
