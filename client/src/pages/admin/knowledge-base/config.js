@@ -25,6 +25,9 @@ export const ARTICLE_VIEWS = [
 
 const SPECIAL_LABELS = { sops: "SOPs", apis: "APIs", kb: "Articles" };
 // A stored key as plain words: "pest-ecology" reads "Pest ecology", "very_high" reads "Very high".
+// Asked on every way out of a form someone typed in, through the shared confirm: confirm(...LEAVE_UNSAVED).
+export const LEAVE_UNSAVED = ["Leave without saving your changes?", { confirmLabel: "Discard changes", cancelLabel: "Keep editing" }];
+
 export function plainLabel(value) {
   const key = String(value || "");
   const words = key.replace(/[-_]+/g, " ").trim();

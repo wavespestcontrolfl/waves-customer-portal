@@ -122,6 +122,21 @@ describe('WikiLinter deterministic Health & Gaps check', () => {
     ]);
   });
 
+  test('lists the most severe issues first, and keeps the articles in order within one severity', () => {
+    const { collectArticleIssues } = WikiLinter._internals;
+    const fresh = '2026-11-29T12:00:00Z';
+    const articles = [
+      { id: 'thin', title: 'Thin', status: 'active', word_count: 5, last_verified_at: fresh },
+      { id: 'stale', title: 'Stale', status: 'active', word_count: 300, last_verified_at: '2026-05-01T12:00:00Z' },
+      { id: 'flagged-thin', title: 'Flagged and thin', status: 'flagged', word_count: 5, last_verified_at: fresh },
+      { id: 'thin-2', title: 'Thin too', status: 'active', word_count: 5, last_verified_at: fresh },
+    ];
+    const listed = collectArticleIssues(articles, new Date('2026-11-30T12:00:00Z').getTime());
+    expect(listed.map((issue) => `${issue.severity}:${issue.id}`)).toEqual([
+      'high:flagged-thin', 'medium:stale', 'low:thin', 'low:flagged-thin', 'low:thin-2',
+    ]);
+  });
+
   test('an issue on an archived lawn note names the lawn collection, where the screen lists it', () => {
     const { collectArticleIssues } = WikiLinter._internals;
     const note = { id: 'l1', source: 'lawn-archive', status: 'flagged', title: 'Lawn note', word_count: 300, last_verified_at: '2026-11-29T12:00:00Z' };
