@@ -5088,11 +5088,8 @@ router.get('/:serviceId/reschedule-options', async (req, res, next) => {
 // Mirrors the tech route GET /api/tech/services/:id/rain-out-options
 // but WITHOUT the tech-assignment check: any dispatcher may rain-out a
 // stop on a tech's behalf. Shared engine: services/rain-out.js.
-// The handler is a named function so the Intelligence Bar's quick_move card runs this same code in process
-// (quickMoveReply below); the route only adds the error hand-off.
-router.get('/:serviceId/rain-out-options', (req, res, next) => rainOutOptions(req, res).catch(next));
-async function rainOutOptions(req, res) {
-  {
+router.get('/:serviceId/rain-out-options', async (req, res, next) => {
+  try {
     const svc = await db('scheduled_services')
       .where({ id: req.params.serviceId })
       .first('id', 'scheduled_date', 'is_recurring');
@@ -5143,8 +5140,8 @@ async function rainOutOptions(req, res) {
       return res.json({ ...options, days: [], sameDayOnly: true });
     }
     return res.json(options);
-  }
-}
+  } catch (err) { next(err); }
+});
 
 // POST /api/admin/dispatch/:serviceId/rain-out/sms-preview
 // body: { reasonCode, message, target: { date, window } }
@@ -5875,10 +5872,8 @@ router.post('/:serviceId/tree-shrub/assess-preview', async (req, res) => {
 // Dispatch-side moved-first rain-out. Route scope uses the job's OWN
 // assigned technician (not the acting dispatcher) so "rest of route"
 // means that tech's remaining stops. Shared engine: services/rain-out.js.
-// Named for the same reason as rainOutOptions: the Intelligence Bar's quick_move Confirm runs this handler once.
-router.post('/:serviceId/rain-out', (req, res, next) => rainOutCommit(req, res).catch(next));
-async function rainOutCommit(req, res) {
-  {
+router.post('/:serviceId/rain-out', async (req, res, next) => {
+  try {
     const svc = await db('scheduled_services')
       .where({ id: req.params.serviceId })
       .first('id', 'technician_id', 'scheduled_date', 'is_recurring');
@@ -5954,8 +5949,7 @@ async function rainOutCommit(req, res) {
       }
     }
 
-    const RainOut = require('../services/rain-out');
-    const result = await RainOut.commit({
+    const result = await require('../services/rain-out').commit({
       serviceId: req.params.serviceId,
       technicianId: svc.technician_id,
       reasonCode,
@@ -6035,22 +6029,26 @@ async function rainOutCommit(req, res) {
       `scope=${scope === 'route' ? 'route' : 'job'} moved=${result.movedCount} failed=${result.failedCount}`
     );
     return res.json(result);
-  }
-}
+  } catch (err) { next(err); }
+});
 
-// The Quick Move handlers above, run in process for the Intelligence Bar (quick-move-tools.js) as the office:
+// The two Quick Move route handlers above, run in process for the Intelligence Bar (quick-move-tools.js) as the office:
 // { status, json } exactly as the route would answer. `handler` is 'options' or 'commit'. A thrown error
 // propagates to the caller (the route would hand it to the error middleware). `approvedMove` binds a commit to the
 // card the operator confirmed (rain-out.js cardPins).
 async function quickMoveReply(handler, { serviceId, query = {}, body = {}, actorTechnicianId = null, approvedMove = null }) {
-  const run = { options: rainOutOptions, commit: rainOutCommit }[handler];
-  if (!run) throw new Error(`unknown Quick Move handler: ${handler}`);
+  const path = { options: '/:serviceId/rain-out-options', commit: '/:serviceId/rain-out' }[handler];
+  const route = router.stack.find((layer) => layer.route?.path === path)?.route;
+  if (!route) throw new Error(`unknown Quick Move handler: ${handler}`);
+  let failure = null;
   const reply = { status: 200, json: undefined };
   const res = {
     status(code) { reply.status = code; return res; },
     json(payload) { reply.json = payload; return res; },
   };
-  await run({ params: { serviceId }, query, body, techRole: 'admin', technicianId: actorTechnicianId, approvedMove }, res);
+  const req = { params: { serviceId }, query, body, techRole: 'admin', technicianId: actorTechnicianId, approvedMove };
+  await route.stack.at(-1).handle(req, res, (err) => { failure = err; });
+  if (failure) throw failure;
   return reply;
 }
 

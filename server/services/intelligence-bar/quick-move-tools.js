@@ -35,6 +35,7 @@ const logger = require('../logger');
 const { ibQuickMoveLive } = require('../../config/feature-gates');
 const { etDateString, validScheduleDate, sameDayWindowElapsed, deriveWindowEnd, dateOnlyString } = require('../../utils/datetime-et');
 const SeriesMove = require('./series-move');
+const { quickMoveShiftsPlan } = require('../lawn-rounds');
 
 const MAX_OPEN_TIMES = 3;
 const REASONS = {
@@ -151,9 +152,7 @@ function openTimes(c, dateStr) {
 // would move and the card cannot show refuses.
 async function movePlan(visit, target) {
   const from = dateOnlyString(visit.scheduled_date);
-  const moves = process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true' && !!visit.is_recurring
-    && require('../lawn-rounds').datesMoveSeries(visit, from, target.date);
-  if (moves) return SeriesMove.planSeriesMove({ appointmentId: visit.id, newDate: target.date, window: target.window });
+  if (quickMoveShiftsPlan(visit, target.date)) return SeriesMove.planSeriesMove({ appointmentId: visit.id, newDate: target.date, window: target.window });
   const alone = [{ id: String(visit.id), from_date: from, to_date: target.date }];
   const linked = await SeriesMove.linkedVisitRefusal(db, [alone[0].id], alone, '');
   if (linked) return { refusal: { code: linked.code, error: 'This visit has a linked second visit that this card cannot show. Use Quick Move on the Dispatch board.' } };
