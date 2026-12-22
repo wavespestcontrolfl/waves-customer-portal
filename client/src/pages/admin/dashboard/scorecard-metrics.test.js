@@ -5,11 +5,9 @@ import {
   leadFunnelVerdict,
   mrrBridgeVerdict,
   agingVerdict,
-  capitalVerdict,
   captureVerdict,
   confidenceTier,
   ebitdaVerdict,
-  fmtPayback,
   funnelVerdict,
   mrrVerdict,
 } from "./scorecard-metrics";
@@ -26,78 +24,6 @@ describe("confidenceTier", () => {
 
   it("low-tier labels are render-ready (visible badge, not tooltip copy)", () => {
     expect(confidenceTier(3).label).toBe("Low sample · n=3");
-  });
-});
-
-describe("fmtPayback", () => {
-  it("formats months within the 12-mo LTV horizon", () => {
-    expect(fmtPayback(4)).toBe("4 mo payback");
-    expect(fmtPayback(11.96)).toBe("12 mo payback");
-  });
-  it("clamps the extremes to honest ranges", () => {
-    expect(fmtPayback(0.4)).toBe("<1 mo");
-    expect(fmtPayback(24)).toBe(">12 mo");
-  });
-  it("never fabricates a payback", () => {
-    expect(fmtPayback(null)).toBeNull();
-    expect(fmtPayback(undefined)).toBeNull();
-  });
-});
-
-describe("capitalVerdict (LTV:CAC card)", () => {
-  const headline = (over = {}) => ({
-    headline: {
-      blendedLtvCac: 8.2,
-      blendedBand: "healthy",
-      blendedConfidence: "ok",
-      blendedCustomers: 12,
-      blendedCac: 85,
-      blendedPaybackMonths: 1.5,
-      paidSpend: 1020,
-      topOpportunity: null,
-      biggestLeak: null,
-      ...over,
-    },
-  });
-
-  it("states the gross-profit basis and all-in spend in what-happened", () => {
-    const v = capitalVerdict(headline());
-    expect(v.happened).toContain("lifetime gross profit");
-    expect(v.happened).toContain("all-in marketing spend");
-    expect(v.happened).toContain("8.2:1");
-    expect(v.happened).toContain("$85");
-  });
-
-  it("low sample overrides every recommendation — no reallocation advice off n<5", () => {
-    const v = capitalVerdict(headline({
-      blendedConfidence: "low",
-      blendedCustomers: 2,
-      topOpportunity: { source: "Google Ads", ltvCac: 40, band: "pour_in" },
-    }));
-    expect(v.action).toContain("too few to reallocate");
-    expect(v.action).not.toContain("Google Ads");
-    expect(v.tone).toBe("neutral");
-  });
-
-  it("leak beats opportunity — stop the bleeding first", () => {
-    const v = capitalVerdict(headline({
-      biggestLeak: { source: "Facebook", ltvCac: 0.4 },
-      topOpportunity: { source: "Google LSA", ltvCac: 15, band: "scale" },
-    }));
-    expect(v.action).toMatch(/^Cut or fix Facebook/);
-    expect(v.action).toContain("Google LSA");
-    expect(v.tone).toBe("bad");
-  });
-
-  it("names the scalable channel when there is one and no leak", () => {
-    const v = capitalVerdict(headline({ topOpportunity: { source: "Google Ads", ltvCac: 34, band: "pour_in" } }));
-    expect(v.action).toContain("Google Ads");
-    expect(v.tone).toBe("good");
-  });
-
-  it("null when there is no paid blend to judge", () => {
-    expect(capitalVerdict(null)).toBeNull();
-    expect(capitalVerdict({ headline: { blendedLtvCac: null } })).toBeNull();
   });
 });
 

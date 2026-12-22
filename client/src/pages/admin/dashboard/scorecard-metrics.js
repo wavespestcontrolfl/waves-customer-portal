@@ -1,5 +1,5 @@
-// Pure selectors for the dashboard scorecard: sample-size confidence tiers,
-// CAC-payback formatting, and the per-card "What happened? → What should I do?"
+// Pure selectors for the dashboard scorecard: sample-size confidence tiers
+// and the per-card "What happened? → What should I do?"
 // verdict builders. No React, no fetches — every function takes the API payload
 // its card already receives and returns plain data, so each is unit-testable
 // and the formulas live in exactly one place (see also, server side:
@@ -25,67 +25,12 @@ const USD = new Intl.NumberFormat("en-US", {
 });
 const usd = (n) => USD.format(Math.round(Number(n) || 0));
 
-// CAC payback for display. The horizon is the 12-month gross-profit LTV the
-// server ratio is built on, so anything beyond it reads as "not within a year".
-export function fmtPayback(months) {
-  if (months == null || !Number.isFinite(Number(months))) return null;
-  const m = Number(months);
-  if (m > 12) return ">12 mo";
-  if (m < 1) return "<1 mo";
-  return `${Math.round(m * 10) / 10} mo payback`;
-}
-
 // ─── Verdict builders ─────────────────────────────────────────────
 //
 // Each returns { happened, action, tone } (+ optional caveat) or null when the
 // card has nothing to judge (the card then shows its own empty state). tone:
 // 'good' | 'warn' | 'bad' | 'neutral' — the Verdict component maps it to the
 // dashboard's documented traffic-light exception.
-
-// Where to Put Ad Dollars — /admin/ads/capital-allocation payload.
-export function capitalVerdict(capAlloc) {
-  const h = capAlloc?.headline;
-  if (!h || h.blendedLtvCac == null) return null;
-  const lowN = h.blendedConfidence === "low";
-  const parts = [
-    `Paid channels returned ${h.blendedLtvCac}:1 in lifetime gross profit on ${usd(h.paidSpend)} of all-in marketing spend`,
-  ];
-  if (h.blendedCac != null) {
-    const payback = fmtPayback(h.blendedPaybackMonths);
-    parts.push(`a customer costs ${usd(h.blendedCac)}${payback ? ` (${payback})` : ""}`);
-  }
-  const happened = `${parts.join(" — ")}.`;
-
-  if (lowN) {
-    return {
-      happened,
-      action: `Only ${h.blendedCustomers} paid customer${h.blendedCustomers === 1 ? "" : "s"} in this window — too few to reallocate budget on. Hold spend steady and let the sample build.`,
-      tone: "neutral",
-    };
-  }
-  if (h.biggestLeak) {
-    return {
-      happened,
-      action: `Cut or fix ${h.biggestLeak.source} (${h.biggestLeak.ltvCac}:1 — returning less than it costs)${h.topOpportunity ? `; shift that budget toward ${h.topOpportunity.source} (${h.topOpportunity.ltvCac}:1)` : ""}.`,
-      tone: "bad",
-    };
-  }
-  if (h.topOpportunity) {
-    return {
-      happened,
-      action: `Put the next ad dollar into ${h.topOpportunity.source} (${h.topOpportunity.ltvCac}:1) — it's returning well above the 3:1 floor and can absorb more.`,
-      tone: "good",
-    };
-  }
-  if (h.blendedBand === "losing" || h.blendedBand === "below_target") {
-    return {
-      happened,
-      action: "Blend is under the 3:1 floor — improve close rate or targeting before adding spend.",
-      tone: h.blendedBand === "losing" ? "bad" : "warn",
-    };
-  }
-  return { happened, action: "Returns are healthy across the board — hold current allocation.", tone: "good" };
-}
 
 // Adjusted-EBITDA bridge — /admin/dashboard/ebitda-bridge payload.
 export function ebitdaVerdict(bridge) {

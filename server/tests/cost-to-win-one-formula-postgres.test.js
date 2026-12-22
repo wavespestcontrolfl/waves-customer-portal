@@ -6,6 +6,9 @@
 // feed, the Leads page and the Intelligence Bar must read that one figure, and a
 // customer a free source won must never lower it. The "By service line" card does
 // not split it by line.
+//
+// Step 3: the same feed ranks the lead sources by first-year profit after the
+// cost to win, with each source's cost per new plan customer and close rate.
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 jest.mock('../models/db', () => {
@@ -102,5 +105,33 @@ postgres('one cost to win a customer, against migrated PostgreSQL', () => {
     const byLine = await (await fetch(`${base}/dashboard/service-lines?period=mtd`)).json();
     expect(byLine.lines.length).toBeGreaterThan(0);
     expect(byLine.lines.every((line) => !('cac' in line))).toBe(true);
+  });
+
+  test('ranks lead sources by first-year profit after cost, with cost per new plan customer and close rate', async () => {
+    for (const table of ['ad_performance_daily', 'ad_service_attribution', 'channel_fixed_costs']) await trx(table).del();
+    const campaign = randomUUID();
+    await trx('ad_campaigns').insert({ id: campaign, campaign_name: 'Fixture search', platform: 'google_ads' });
+    await trx('ad_performance_daily').insert({ campaign_id: campaign, date: dayFromToday(-10), cost: 300 });
+    // $100 a month, so 90 days carry 100 × 90 / 30.44 = $295.66.
+    await trx('channel_fixed_costs').insert({ channel: 'google_business', monthly_amount: 100 });
+    const [planAds, oneTime, planGbp] = [await customer(), await customer(), await customer()];
+    const lead = { lead_date: dayFromToday(-20) };
+    await trx('ad_service_attribution').insert([
+      { ...lead, lead_source: 'google_ads', funnel_stage: 'completed', customer_id: planAds, is_recurring: true, gross_profit: 200, projected_ltv_12mo: 900 },
+      { ...lead, lead_source: 'google_ads', funnel_stage: 'completed', customer_id: oneTime, is_recurring: false, gross_profit: 100 },
+      { ...lead, lead_source: 'google_ads', funnel_stage: 'lead' },
+      { ...lead, lead_source: 'google_business', funnel_stage: 'completed', customer_id: planGbp, is_recurring: true, gross_profit: 150, projected_ltv_12mo: 1200 },
+      { ...lead, lead_source: 'google_business', funnel_stage: 'lost' },
+      { ...lead, lead_source: 'facebook', funnel_stage: 'lost' }, // no click id: organic Facebook
+    ]);
+
+    const { channels, headline } = await capitalAllocationFor('quarter');
+    expect(channels.map((c) => c.sourceKey)).toEqual(['google_business', 'google_ads', 'facebook_organic']);
+    expect(channels[0]).toMatchObject({ leads: 2, planCustomers: 1, profitAfterCost: 904, costPerPlanCustomer: 296, closeRate: 50, partialCost: true });
+    expect(channels[1]).toMatchObject({ leads: 3, customers: 2, planCustomers: 1, profitAfterCost: 700, costPerPlanCustomer: 300, closeRate: 33.3, partialCost: false });
+    expect(channels[2]).toMatchObject({ leads: 1, customers: 0, profitAfterCost: 0, costPerPlanCustomer: null, closeRate: 0 });
+    expect(headline).toMatchObject({ blendedCustomers: 3, paidSpend: 595.7, blendedCac: 199 });
+    const feed = await (await fetch(`${base}/ads/capital-allocation?period=quarter`)).json();
+    expect(feed.channels.map((c) => c.sourceKey)).toEqual(['google_business', 'google_ads', 'facebook_organic']);
   });
 });
