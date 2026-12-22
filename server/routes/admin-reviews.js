@@ -5,6 +5,7 @@ const { LIFETIME_REVENUE_SQL } = require('../services/customer-lifetime-revenue'
 const gbp = require('../services/google-business');
 const ReviewService = require('../services/review-request');
 const ReviewIncentives = require('../services/review-incentives');
+const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
 const { WAVES_LOCATIONS, resolveReviewLocationId } = require('../config/locations');
@@ -768,6 +769,15 @@ router.post('/:id/ai-reply', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/reviews/catch-up — customers served in 180 days, no review on record, never asked. A list only.
+// Owner account only (the page hides the tab from other office logins; this refuses them).
+router.get('/catch-up', requireAdmin, async (req, res, next) => {
+  try {
+    if (!ibFullAccess(req)) return res.status(403).json({ error: 'This list is limited to the owner account.', code: 'OWNER_ONLY' });
+    res.json(await require('../services/review-catch-up').reviewCatchUpList());
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/reviews/outreach-candidates — customers eligible for review request
 // requireAdmin: this returns full customer PII (name/phone/address/lifetime
 // revenue) and drives outbound SMS. The /incentives/* endpoints are already
@@ -909,6 +919,7 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
       // The worker's effective state rides with the rows it explains, so the
       // page never renders a plan against an unknown gate (codex #4140 r15 P2).
       reviewSequencesEnabled: isEnabled('reviewSequences') && isEnabled('cronJobs'),
+      catchUpList: ibFullAccess(req),
       customers: customers.map(c => {
         // Email review requests are off (owner 2026-12-21): eligibility is SMS-only.
         const contact = smsRecipient(c);

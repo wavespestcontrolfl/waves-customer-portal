@@ -414,16 +414,17 @@ function SpotFlagReviewLink({ response }) {
 
 export function SavedView({ service, summary, notice, response, onCompleted, reviewCode = true, children }) {
   const advisories = completionAdvisoriesOf(response);
+  const [texting, setTexting] = useState(false);
   return (
     <div className="tech-visit-body">
-      <div className="tech-visit-card">
+      <div className="tech-visit-card [&>p:last-child]:!mb-0">
         <p className="tech-visit-muted">{[service?.address, service?.timeLabel].filter(Boolean).join(' · ') || 'This visit'}</p>
         <p>{summary}</p>
         {notice && <p className="tech-visit-muted tech-visit-status--warn" role="status">{notice}</p>}
         {advisories.map((text) => <p key={text} className="tech-visit-muted tech-visit-status--warn" role="status">{text}</p>)}
         {children}
       </div>
-      {reviewCode && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} /></div>}
+      {reviewCode && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} texting={texting} setTexting={setTexting} /></div>}
       <div className="tech-visit-actions">
         <SpotFlagReviewLink response={response} />
         {service?.driveway?.nextLabel && service?.driveway?.onOpenNextAfterSave && (
@@ -431,7 +432,7 @@ export function SavedView({ service, summary, notice, response, onCompleted, rev
             {`Next: ${service.driveway.nextLabel} →`}
           </Button>
         )}
-        <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={() => onCompleted?.()}>Next stop</Button>
+        <Button variant={texting ? 'secondary' : 'primary'} className={cn('tech-visit-action tech-visit-wide', !texting && 'tech-visit-complete')} onClick={() => onCompleted?.()}>Next stop</Button>
       </div>
     </div>
   );
