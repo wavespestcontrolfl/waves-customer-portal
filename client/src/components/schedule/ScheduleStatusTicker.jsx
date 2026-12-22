@@ -15,6 +15,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { cn } from '../ui';
+import { workLabel } from './scheduleTotals';
 import './phoneSchedule.css';
 
 export const SPRAY_STATUS_LABEL = {
@@ -93,16 +94,14 @@ function routeStatusItems(totals) {
   return items;
 }
 
-// The rest of the desktop totals row. Revenue is null for a technician.
-function planStatusItems(plan) {
-  if (!plan?.visitCount) return [];
-  const hours = Math.floor(plan.minutes / 60);
-  const rest = plan.minutes % 60;
+// The rest of the desktop totals row. Revenue shows to the office only.
+function planStatusItems({ range, finishTime, showRevenue } = {}) {
+  if (!range?.totalCount) return [];
   const items = [
-    { id: 'visits', Icon: ClipboardList, label: `${plan.visitCount} ${plan.visitCount === 1 ? 'service' : 'services'}` },
-    { id: 'planned', Icon: Timer, label: `~${hours}h${rest > 0 ? ` ${rest}m` : ''} total` },
-    plan.finishTime && { id: 'eta', Icon: Flag, label: `ETA ${plan.finishTime}` },
-    plan.revenue != null && { id: 'revenue', Icon: DollarSign, label: `$${plan.revenue.toLocaleString()} revenue` },
+    { id: 'visits', Icon: ClipboardList, label: `${range.totalCount} ${range.totalCount === 1 ? 'service' : 'services'}` },
+    { id: 'planned', Icon: Timer, label: workLabel(range.totalMin) },
+    finishTime && { id: 'eta', Icon: Flag, label: `ETA ${finishTime}` },
+    showRevenue && { id: 'revenue', Icon: DollarSign, label: `$${range.revenue.toLocaleString()} revenue` },
   ];
   return items.filter(Boolean).map((item) => ({ ...item, tone: 'default' }));
 }

@@ -78,6 +78,7 @@ import RouteListDay, { DayLayoutToggle, useDayLayout } from "../../components/sc
 import TimeGridDays from "../../components/schedule/TimeGridDays";
 import PhoneScheduleDay, { PhoneViewSwitch, isPhoneView } from "../../components/schedule/PhoneScheduleDay";
 import ScheduleTotals from "../../components/schedule/ScheduleTotals";
+import { plannedMinutes, rangeTotals } from "../../components/schedule/scheduleTotals";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList, { formatWindow, sortByWindow } from "../../components/schedule/MobileDispatchList";
 import RouteFocus, { PendingDayControls, selectRouteLayout } from "../../components/schedule/RouteFocus";
@@ -1606,46 +1607,17 @@ export default function DispatchPageV2({
     gridStats.dayCount === expectedDayCount;
   const statsAvailable = isDayView || useGridStats;
 
-  const totalCount = useGridStats ? gridStats.totalCount : services.length;
-  const completedCount = useGridStats
-    ? gridStats.completedCount
-    : services.filter((s) => s.status === "completed").length;
-  const skippedCount = useGridStats
-    ? gridStats.skippedCount
-    : services.filter((s) => s.status === "skipped").length;
-  const remainingCount = useGridStats
-    ? gridStats.remainingCount
-    : totalCount - completedCount - skippedCount;
-
-  // Totals reflect the actual planned figures on the visible services —
-  // no per-service averages or fallbacks. A service without a price /
-  // duration contributes 0 so 2 priced appts at $617 read as $617, not
-  // $617 plus a placeholder for every unpriced row.
-  const estTotalMin = useGridStats
-    ? gridStats.totalMin || 0
-    : services.reduce(
-        (sum, s) =>
-          sum +
-          (typeof s.estimatedDuration === "number" ? s.estimatedDuration : 0),
-        0,
-      );
-  const estRemainingMin = useGridStats
-    ? gridStats.remainingMin || 0
-    : services.reduce((sum, s) => {
-        if (s.status === "completed" || s.status === "skipped") return sum;
-        return (
-          sum +
-          (typeof s.estimatedDuration === "number" ? s.estimatedDuration : 0)
-        );
-      }, 0);
+  // Totals reflect the actual planned figures on the visible services: one
+  // without a price or duration contributes 0 on Day.
+  const range = useGridStats ? gridStats : rangeTotals({ services, minutesOf: plannedMinutes });
   // ETA is "now + remaining time" — only meaningful when looking at a
   // single day; on multi-day views it's suppressed since the implied
   // finish time spans days. Hide it when no remaining time is known so
   // we don't render "ETA now".
   const estFinishTime =
-    isDayView && estRemainingMin > 0
+    isDayView && range.remainingMin > 0
       ? (() => {
-          const finish = new Date(Date.now() + estRemainingMin * 60000);
+          const finish = new Date(Date.now() + range.remainingMin * 60000);
           return finish.toLocaleTimeString("en-US", {
             hour: "numeric",
             minute: "2-digit",
@@ -1653,14 +1625,6 @@ export default function DispatchPageV2({
           });
         })()
       : null;
-  const estRevenue = useGridStats
-    ? gridStats.revenue
-    : services.reduce(
-        (sum, s) =>
-          sum + (typeof s.estimatedPrice === "number" ? s.estimatedPrice : 0),
-        0,
-      );
-
   const weatherData = safeData.weather || {};
   const rainProbability =
     weatherData.rainProbability ?? weatherData.rain_probability ?? null;
@@ -1698,8 +1662,7 @@ export default function DispatchPageV2({
   // (statsAvailable). Month has its own summary; the phone Day list shows its
   // totals in the status strip (dayPlan).
   const totals = statsAvailable && activeTab === "board" && !(isMobile && isDayView) && (
-    <ScheduleTotals className={isMobile ? "mb-2" : "mb-4"} total={totalCount} done={completedCount} left={remainingCount}
-      minutes={estTotalMin} finishTime={estFinishTime} revenue={estRevenue} showRevenue={isAdminRole} />
+    <ScheduleTotals className={isMobile ? "mb-2" : "mb-4"} range={range} finishTime={estFinishTime} showRevenue={isAdminRole} />
   );
 
   return (
@@ -1989,7 +1952,7 @@ export default function DispatchPageV2({
           <div>
             <MobileDispatchList
               mode="day" date={date} compactDay={compactDay} inlineVisit={routeLayout.inlineVisit} bookingHours={safeData.bookingHours || null}
-              dayPlan={{ visitCount: totalCount, minutes: estTotalMin, finishTime: isToday(date) ? estFinishTime : null, revenue: isAdminRole ? estRevenue : null }}
+              dayPlan={{ range, finishTime: isToday(date) && estFinishTime, showRevenue: isAdminRole }}
               dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
               outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}
               onReschedule={setRescheduleService}
