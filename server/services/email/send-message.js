@@ -39,14 +39,15 @@ function pruneIdempotencyCache(now = Date.now()) {
   }
 }
 
-async function performGmailSend({ to, subject, body, threadId, inReplyTo }) {
+async function performGmailSend({ to, cc, bcc, subject, body, threadId, inReplyTo }) {
   try {
     const gmailClient = require('./gmail-client');
     const signed = await appendSavedGmailSignatureHtml(body, gmailClient, logger, 'send');
     if (!signed.ok) {
       return { status: 502, json: { status: 'failed', error: signed.error } };
     }
-    const result = await gmailClient.sendMessage(to, subject || '(no subject)', signed.html, threadId, inReplyTo);
+    const result = await gmailClient.sendMessage(to, subject || '(no subject)', signed.html, threadId, inReplyTo,
+      ...(cc || bcc ? [{ cc, bcc }] : []));
     // Log only the provider message id — no recipient address, even masked.
     if (!result?.id) return { status: 202, json: { status: 'outcome_unknown', error: 'Check the Sent folder before retrying.' } };
     logger.info(`[email] Sent email: ${result.id}`);
@@ -61,9 +62,9 @@ async function performGmailSend({ to, subject, body, threadId, inReplyTo }) {
   }
 }
 
-async function sendEmailMessage({ to, subject, body, threadId, inReplyTo, idempotencyKey } = {}) {
+async function sendEmailMessage({ idempotencyKey, ...message } = {}) {
   const key = typeof idempotencyKey === 'string' && idempotencyKey.trim() ? idempotencyKey.trim() : null;
-  if (!key) return performGmailSend({ to, subject, body, threadId, inReplyTo });
+  if (!key) return performGmailSend(message);
 
   const now = Date.now();
   pruneIdempotencyCache(now);
@@ -75,7 +76,7 @@ async function sendEmailMessage({ to, subject, body, threadId, inReplyTo, idempo
     sendIdempotencyCache.delete(key);
   }
 
-  const promise = performGmailSend({ to, subject, body, threadId, inReplyTo }).then((outcome) => {
+  const promise = performGmailSend(message).then((outcome) => {
     if (outcome.json?.status === 'failed') {
       // Definite refusal: Gmail never accepted it, so release the key for retry.
       sendIdempotencyCache.delete(key);

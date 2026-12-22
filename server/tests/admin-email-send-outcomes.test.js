@@ -118,3 +118,19 @@ describe('GET /signature', () => {
     expect((await read(null)).status).toBe(401);
   });
 });
+
+test('Cc and Bcc reach Gmail as plain addresses, once each', async () => {
+  gmail.sendMessage.mockResolvedValue({ id: 'fixture-message' });
+  await send('admin', { ...payload, cc: '"Sample, Pat" <Pat@example.invalid>; pat@example.invalid, sam@example.invalid', bcc: 'office@example.invalid' });
+  expect(gmail.sendMessage.mock.calls[0][5]).toEqual({ cc: 'pat@example.invalid, sam@example.invalid', bcc: 'office@example.invalid' });
+});
+
+test.each([
+  ['cc', 'pat@example.invalid, sam', 'Check the Cc address "sam".'],
+  ['bcc', 'no address here', 'Check the Bcc address "no address here".'],
+  ['cc', ['pat@example.invalid'], 'Cc must be text.'],
+  ['cc', Array.from({ length: 51 }, (_, n) => `p${n}@example.invalid`).join(','), 'Cc can hold up to 50 addresses.'],
+])('a bad %s sends nothing to anyone', async (field, line, error) => {
+  expect(await send('admin', { ...payload, [field]: line })).toEqual({ status: 400, body: { status: 'failed', error } });
+  expect(gmail.sendMessage).not.toHaveBeenCalled();
+});
