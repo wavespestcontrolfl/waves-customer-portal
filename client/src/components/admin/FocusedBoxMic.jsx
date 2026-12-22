@@ -114,7 +114,7 @@ function placeFor(el) {
   const size = rect.height >= 96 ? 40 : 32;
   const bottom = Math.min(rect.bottom, viewBottom);
   const top = bottom - size - 6;
-  if (top < rect.top || top < 0 || rect.right < 0 || rect.left > window.innerWidth) return null;
+  if (top < Math.max(rect.top, 0) || rect.right < 0 || rect.left > window.innerWidth) return null;
   return { top, left: rect.right - size - HANDLE_CLEARANCE, size, room: rect.width - size - HANDLE_CLEARANCE - 16, singleLine: false, ...box };
 }
 
