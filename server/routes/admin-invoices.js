@@ -2239,7 +2239,7 @@ router.post('/:id/charge-card-quote', async (req, res) => {
 // What the charge really did: account credit can cover the invoice, and then no card is charged.
 const savedCardBell = (result) => (result.covered_by_credit
   ? { what: 'invoice paid by account credit', did: 'covered it with account credit' }
-  : { what: `${money(result.amount)} saved-card charge`, did: 'charged the saved card' });
+  : { what: `${money(result.amount)} saved-card charge`, did: 'charged the saved card', paymentId: result.paymentIntentId });
 
 // Stripe took the charge but it was not recorded here, or its outcome is unknown: the admins hear about that one too.
 async function bellForUnsettledCharge(req, invoice, err) {
@@ -3190,7 +3190,7 @@ const recordPaymentHandler = async (req, res, next) => {
       ...(checkout ? { checkoutTender: true, requireSelfPay: true } : {}),
       ...(amountCents != null ? { amountCents, owedCentsSeen } : {}),
       ...cardPinsOf(req, tech),
-    }), ({ settledAmount }) => ({ what: `${money(settledAmount)} ${method} payment`, did: 'recorded it' }));
+    }), ({ settledAmount, settledPaymentId }) => ({ what: `${money(settledAmount)} ${method} payment`, did: 'recorded it', paymentId: settledPaymentId }));
     res.json({ ok: true, invoice: invoiceForCaller(req, invoice), receipt, ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
   } catch (err) {
     // 400 / 404 refusals and the 409-shaped conflicts (combined-session

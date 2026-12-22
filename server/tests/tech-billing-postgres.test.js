@@ -178,6 +178,29 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect((await bells()).map((row) => row.title)).toEqual(["Billing — check Synthetic Payer's $480.00 prepay tap"]);
   });
 
+  test('a retried payment notice rings once, a second payment of the same amount rings too, and other actions ring again once closed', async () => {
+    const { alertTechBilling } = require('../services/tech-billing');
+    const req = { techRole: 'technician', technicianId: mockTech.id, technician: mockTech };
+    const invoice = await invoiceFor(mockTech.id);
+    const ring = (fields) => alertTechBilling(req, { invoice, what: '$480.00 prepay tap', did: 'took it by Tap to Pay', ...fields });
+    await ring({ paymentId: 'pi_one' });
+    await ring({ paymentId: 'pi_one' });
+    expect(await bells()).toHaveLength(1);
+    await ring({ paymentId: 'pi_two' });
+    expect(await bells()).toHaveLength(2);
+    await trx('notifications').where('title', 'like', 'Billing — check%').update({ done_at: new Date() });
+    await ring({ paymentId: 'pi_one' });
+    expect(await bells()).toHaveLength(2);
+
+    const unconfirmed = { what: 'unconfirmed card charge', did: 'charged the saved card and the result needs checking in Stripe' };
+    await ring(unconfirmed);
+    await ring(unconfirmed);
+    expect(await bells()).toHaveLength(3);
+    await trx('notifications').where('title', 'like', 'Billing — check%').update({ done_at: new Date() });
+    await ring(unconfirmed);
+    expect(await bells()).toHaveLength(4);
+  });
+
   test('a customer moved to another technician after the route check keeps the payment and the void from landing', async () => {
     const other = await technician(true);
     // The move happens at the write itself, after billingAccess let the request in.

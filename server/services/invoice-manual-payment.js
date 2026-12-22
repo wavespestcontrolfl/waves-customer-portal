@@ -861,7 +861,7 @@ async function recordManualPayment(id, {
     const current = await db('invoices').where({ id }).first();
     throw refusal(409, 'Invoice status changed before payment could be recorded', { currentStatus: current?.status });
   }
-  require('./tech-billing').noteCommitted(billingTech, { ...updatedInvoice, settledAmount });
+  require('./tech-billing').noteCommitted(billingTech, { ...updatedInvoice, settledAmount, settledPaymentId });
 
   if (partCents != null) {
     // A part payment ends here: no receipt, no reminder stop (reminders continue for the remainder), no review ask, closeout, pause clear,
