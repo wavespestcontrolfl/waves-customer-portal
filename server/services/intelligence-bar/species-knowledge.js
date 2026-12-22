@@ -22,9 +22,11 @@ function words(text) {
 
 const within = (few, many) => few.every((word) => many.includes(word));
 
+// A name in parentheses is often only a host, "Magnesium Deficiency (palm)", so it
+// never counts alone. One that is a real second name is also an alias.
 function entryNames(entry) {
-  const [outside, inside] = entry.common_name.split(/[()]/);
-  return [outside, inside, entry.scientific_name, ...(entry.aka || []), ...(entry.aliases || [])]
+  const [shortName] = entry.common_name.split('(');
+  return [entry.common_name, shortName, entry.scientific_name, ...(entry.aka || []), ...(entry.aliases || [])]
     .map(words)
     .filter((name) => name.length);
 }
@@ -45,6 +47,8 @@ function speciesSnippet(entry) {
 function searchApprovedSpecies(query) {
   const asked = words(query);
   const hits = catalog.listEntries().filter(isApproved).flatMap((entry) => {
+    // "Plaster bagworm" is an indoor casebearer, not the outdoor bagworm.
+    if ((entry.not_matches || []).some((phrase) => within(words(phrase), asked))) return [];
     const [matched] = entryNames(entry).filter((name) => within(name, asked)).sort((a, b) => b.length - a.length);
     return matched ? [{ entry, matched, host: HOST_KINDS.has(entry.kind) }] : [];
   });

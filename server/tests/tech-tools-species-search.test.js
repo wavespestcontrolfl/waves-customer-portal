@@ -63,6 +63,13 @@ describe('search_knowledge_base and the approved Pest ID entries', () => {
     expect(titles('antenna and walkingstick').filter((t) => /\bant\b|tick\b/i.test(t.split('(')[0]) && !/walking/i.test(t))).toEqual([]);
     expect(titles('ants, roaches, ticks, fleas, wasps and spiders').length).toBeLessThanOrEqual(2);
     expect(titles('what is my schedule today')).toEqual([]);
+    // A host named in a common name's parentheses is not a name on its own.
+    expect(titles('aphids on palms')[0]).toMatch(/^Aphid/);
+    expect(titles('brown grass in the lawn')).toEqual([]);
+    expect(titles('magnesium deficiency on a palm')).toEqual([expect.stringMatching(/^Magnesium Deficiency \(palm\)/)]);
+    // The catalog's own exclusions hold here too.
+    expect(titles('bagworm')[0]).toMatch(/^Bagworm/);
+    expect(titles('plaster bagworms in the closet')).toEqual([]);
     expect(titles('')).toEqual([]);
   });
 

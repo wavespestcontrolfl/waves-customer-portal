@@ -601,6 +601,10 @@ describe('TechFieldReferencePage', () => {
       expect(screen.getByText('What to check in the field:').parentElement).toHaveTextContent('Look behind the fridge.');
       fireEvent.click(screen.getByRole('button', { name: /Plain Pest/ }));
       expect(screen.queryByText('What to check in the field:')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Pest ID' }));
+      fireEvent.change(await screen.findByRole('searchbox', { name: 'Search Pest ID' }), { target: { value: 'behind the fridge' } });
+      expect(screen.getByRole('button', { name: /German Cockroach/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Plain Pest/ })).not.toBeInTheDocument();
     });
 
     it('keeps the plain row and entry when there is no picture', async () => {
