@@ -6,6 +6,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import RecruitingPage, { inviteDelivered } from './RecruitingPage';
+
+// The page's stage tabs carry the same names, so stage moves are read from the dialog's own row.
+const stageRow = async () => within(await screen.findByRole('group', { name: 'Move to stage' }));
 import { buildPart2ConsentHtml } from '../../components/admin/recruiting/PrehireVettingSection';
 
 function apiResponse(body) {
@@ -95,7 +98,7 @@ function buildFetchMock({ onPatch } = {}) {
 async function openInterviewStageDialog() {
   render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
   fireEvent.click(await screen.findByText('Jordan Lee'));
-  fireEvent.click(await screen.findByRole('button', { name: 'Interview' }));
+  fireEvent.click((await stageRow()).getByRole('button', { name: 'Interview' }));
   await screen.findByRole('heading', { name: 'Move to Interview' });
   // Preview resolves async — wait for the templated controls to appear.
   await screen.findByLabelText(/Text \(941\)/);
@@ -151,7 +154,7 @@ describe('RecruitingPage — stage change dialog', () => {
     expect(screen.queryByText(/Stage change failed for applicant A/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Text sent/)).not.toBeInTheDocument();
     // B's own stage workflow is usable (busy was reset on the switch)
-    fireEvent.click(await screen.findByRole('button', { name: 'Interview' }));
+    fireEvent.click((await stageRow()).getByRole('button', { name: 'Interview' }));
     expect(await screen.findByRole('heading', { name: 'Move to Interview' })).toBeInTheDocument();
   });
 
@@ -362,7 +365,7 @@ describe('RecruitingPage — stage history and notes (audit R2)', () => {
 
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Jordan Lee'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Reviewed' }));
+    fireEvent.click((await stageRow()).getByRole('button', { name: 'Reviewed' }));
     await screen.findByRole('heading', { name: 'Move to Reviewed' });
     fireEvent.change(await screen.findByLabelText('Note'), { target: { value: 'Called back, strong fit' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
@@ -425,7 +428,7 @@ describe('RecruitingPage — queue reads (audit R3)', () => {
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     expect(await screen.findByText('Jordan Lee')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: /Rejected/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Rejected/ }));
 
     expect(await screen.findByText('Failed to load applications')).toBeInTheDocument();
     expect(screen.queryByText('Jordan Lee')).not.toBeInTheDocument();
@@ -687,7 +690,7 @@ describe('RecruitingPage — triage flags and untouched banner', () => {
     expect(await screen.findByText('2 new applications untouched over 3 days')).toBeInTheDocument();
 
     // Switch to Reviewed and apply a search query that matches nothing.
-    fireEvent.click(screen.getByRole('tab', { name: /Reviewed/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Reviewed/ }));
     const searchBox = screen.getByLabelText('Search applicants');
     fireEvent.change(searchBox, { target: { value: 'nobody' } });
     fireEvent.submit(searchBox.closest('form'));
@@ -847,7 +850,7 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
     expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
-    fireEvent.click(screen.getByRole('tab', { name: /Reviewed/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Reviewed/ }));
     fireEvent.change(search, { target: { value: 'Jordan' } });
     fireEvent.submit(search.closest('form'));
     fireEvent.click(toggle);
@@ -864,7 +867,7 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(search).toHaveValue('Jordan');
     expect(screen.getByRole('combobox', { name: 'Filter by role' })).toHaveValue('');
-    expect(screen.getByRole('tab', { name: /Reviewed/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: /^Reviewed/ })).toHaveAttribute('aria-current', 'page');
     await waitFor(() => {
       const last = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes('/admin/careers?')).at(-1);
       expect(last).toContain('status=reviewed');

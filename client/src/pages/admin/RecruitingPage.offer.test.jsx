@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import RecruitingPage from './RecruitingPage';
 
+// The page's stage tabs carry the same names, so stage moves are read from the dialog's own row.
+const stageRow = () => within(screen.getByRole('group', { name: 'Move to stage' }));
+
 // The offer endpoints are built in the server PR; these tests mock the contract shapes.
 
 function res(status, body) {
@@ -152,7 +155,7 @@ describe('RecruitingPage offer flow: gate off', () => {
   it('keeps today status-only Offer move when the offer call answers 404 enabled:false', async () => {
     setupFetch({}, { offer: () => res(404, { enabled: false }) });
     await openDetail();
-    const offerButton = screen.getByRole('button', { name: 'Offer' });
+    const offerButton = stageRow().getByRole('button', { name: 'Offer' });
     await waitFor(() => expect(offerButton).not.toBeDisabled());
     fireEvent.click(offerButton);
     expect(await screen.findByRole('heading', { name: 'Move to Offer' })).toBeInTheDocument();
@@ -162,7 +165,7 @@ describe('RecruitingPage offer flow: gate off', () => {
   it('keeps the status-only move for a non-technician application even when the flow is on', async () => {
     setupFetch({}, { detail: detailFixture({ role: 'sales' }) });
     await openDetail();
-    const offerButton = screen.getByRole('button', { name: 'Offer' });
+    const offerButton = stageRow().getByRole('button', { name: 'Offer' });
     await waitFor(() => expect(offerButton).not.toBeDisabled());
     fireEvent.click(offerButton);
     expect(await screen.findByRole('heading', { name: 'Move to Offer' })).toBeInTheDocument();
@@ -172,7 +175,7 @@ describe('RecruitingPage offer flow: gate off', () => {
 describe('RecruitingPage offer flow: form', () => {
   async function openForm() {
     await openDetail();
-    const offerButton = screen.getByRole('button', { name: 'Offer' });
+    const offerButton = stageRow().getByRole('button', { name: 'Offer' });
     await waitFor(() => expect(offerButton).not.toBeDisabled());
     fireEvent.click(offerButton);
     await screen.findByLabelText('Hourly rate ($)');
@@ -557,12 +560,12 @@ describe('RecruitingPage offer flow: read failures, re-offers and drafts', () =>
     setupFetch({}, { offer: () => (fail ? res(500, { error: 'Server error' }) : res(200, offerPayload())) });
     await openDetail();
     expect(await screen.findByText('Server error')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Offer' })).toBeDisabled();
+    expect(stageRow().getByRole('button', { name: 'Offer' })).toBeDisabled();
     expect(screen.queryByRole('heading', { name: 'Move to Offer' })).toBeNull();
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Offer' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Offer' }));
+    await waitFor(() => expect(stageRow().getByRole('button', { name: 'Offer' })).not.toBeDisabled());
+    fireEvent.click(stageRow().getByRole('button', { name: 'Offer' }));
     await screen.findByLabelText('Hourly rate ($)');
   });
 
@@ -605,10 +608,10 @@ describe('RecruitingPage offer flow: read failures, re-offers and drafts', () =>
     const card = await screen.findByTestId('offer-card');
     await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.path === '/admin/careers/app-1?peek=1')).toHaveLength(1));
     // The re-read is still out: the detail reads Offer, and no new offer is offered next to the signed one.
-    expect(screen.queryByRole('button', { name: 'Offer' })).toBeNull();
+    expect(stageRow().queryByRole('button', { name: 'Offer' })).toBeNull();
     expect(within(card).queryByRole('button', { name: 'Make an offer' })).toBeNull();
     await act(async () => { release(); });
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Hired' })).toBeNull()); // the detail reads Hired
+    await waitFor(() => expect(stageRow().queryByRole('button', { name: 'Hired' })).toBeNull()); // the detail reads Hired
     expect(detailReads).toBe(2);
   });
 
@@ -626,7 +629,7 @@ describe('RecruitingPage offer flow: read failures, re-offers and drafts', () =>
     setupFetch({}, { offer: () => res(404, { error: 'Not found' }) });
     await openDetail();
     expect(await screen.findByText('Not found')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Offer' })).toBeDisabled();
+    expect(stageRow().getByRole('button', { name: 'Offer' })).toBeDisabled();
   });
 
   // accepted and declined: the application was hired or withdrawn, then moved back to Offer.
@@ -735,7 +738,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     expect(await screen.findByText('Read failed')).toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Revise' })).toBeNull();
     expect(within(card).queryByRole('button', { name: 'Withdraw offer' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Interview' })).toBeInTheDocument();
+    expect(stageRow().getByRole('button', { name: 'Interview' })).toBeInTheDocument();
     failRead = false;
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.queryByText('Read failed')).toBeNull());
@@ -758,21 +761,21 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     const dialog = (await screen.findByText(/Withdraw this offer for Jordan/)).closest('[role="dialog"]');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Withdraw' }));
     expect(await screen.findByText('Read failed')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reviewed' })).toBeInTheDocument(); // the detail still reads Offer
+    expect(stageRow().getByRole('button', { name: 'Reviewed' })).toBeInTheDocument(); // the detail still reads Offer
     // Another admin moves the application to Reviewed; then the owner presses the card's Try again.
     failRead = false;
     moved = true;
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.queryByText('Read failed')).toBeNull());
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Reviewed' })).toBeNull()); // the detail reads Reviewed
-    expect(screen.getByRole('button', { name: 'Offer' })).toBeInTheDocument();
+    await waitFor(() => expect(stageRow().queryByRole('button', { name: 'Reviewed' })).toBeNull()); // the detail reads Reviewed
+    expect(stageRow().getByRole('button', { name: 'Offer' })).toBeInTheDocument();
   });
 
   // The stage dialog words what the server's stage preview says the move does to the job offers: the same rule and owner
   // check as the move itself, with the offer gate on or off.
   const stagePreview = (offers) => () => res(200, { status: 'reviewed', templated: false, channels: {}, sending_enabled: false, offers: { stamp: 'd'.repeat(32), ...offers } });
   const openMove = async () => {
-    fireEvent.click(screen.getByRole('button', { name: 'Reviewed' }));
+    fireEvent.click(stageRow().getByRole('button', { name: 'Reviewed' }));
     return (await screen.findByRole('heading', { name: 'Move to Reviewed' })).closest('[role="dialog"]');
   };
 
@@ -891,7 +894,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     );
     await openDetail();
     await screen.findByTestId('offer-card');
-    fireEvent.click(screen.getByRole('button', { name: 'Interview' }));
+    fireEvent.click(stageRow().getByRole('button', { name: 'Interview' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Interview' })).closest('[role="dialog"]');
     expect(await within(stage).findByRole('checkbox', { name: /^Text/ })).toBeChecked();
     fireEvent.click(within(stage).getByRole('button', { name: 'Confirm' }));
@@ -933,7 +936,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     );
     await openDetail();
     await screen.findByTestId('offer-card');
-    fireEvent.click(screen.getByRole('button', { name: 'Interview' }));
+    fireEvent.click(stageRow().getByRole('button', { name: 'Interview' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Interview' })).closest('[role="dialog"]');
     fireEvent.change(await within(stage).findByLabelText('Note'), { target: { value: 'Call before noon.' } });
     fireEvent.change(within(stage).getByLabelText('Text message'), { target: { value: 'Hi Jordan, call me first: [interview link]' } });
@@ -963,7 +966,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     );
     await openDetail();
     await screen.findByTestId('offer-card');
-    fireEvent.click(screen.getByRole('button', { name: 'Interview' }));
+    fireEvent.click(stageRow().getByRole('button', { name: 'Interview' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Interview' })).closest('[role="dialog"]');
     expect(await within(stage).findByText('The preview could not be loaded.')).toBeInTheDocument();
     failPreview = false;
@@ -1049,7 +1052,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     fireEvent.click(within(card).getByRole('button', { name: 'Revise' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByTestId('offer-card')).toBeNull());
-    fireEvent.click(screen.getByRole('tab', { name: /Rejected/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Rejected/ }));
     expect(await screen.findByText('Riley Park')).toBeInTheDocument();
     releaseRevise();
     await waitFor(() => expect(listCalls.filter((s) => s === 'rejected').length).toBeGreaterThanOrEqual(2));
@@ -1088,15 +1091,15 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     const confirm = (await screen.findByText(/Withdraw this offer for Jordan/)).closest('[role="dialog"]');
     fireEvent.click(within(confirm).getByRole('button', { name: 'Withdraw' }));
     await waitFor(() => expect(releaseRead).toBeDefined());
-    fireEvent.click(screen.getByRole('button', { name: 'Reviewed' }));
+    fireEvent.click(stageRow().getByRole('button', { name: 'Reviewed' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Reviewed' })).closest('[role="dialog"]');
     const confirmButton = within(stage).getByRole('button', { name: 'Confirm' });
     await waitFor(() => expect(confirmButton).not.toBeDisabled());
     fireEvent.click(confirmButton);
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Reviewed' })).toBeNull());
+    await waitFor(() => expect(stageRow().queryByRole('button', { name: 'Reviewed' })).toBeNull());
     releaseRead();
     await new Promise((r) => setTimeout(r, 50));
-    expect(screen.queryByRole('button', { name: 'Reviewed' })).toBeNull(); // the detail still reads Reviewed
+    expect(stageRow().queryByRole('button', { name: 'Reviewed' })).toBeNull(); // the detail still reads Reviewed
     expect(screen.queryByText(/could not be reloaded after the offer change/)).toBeNull();
   });
 
@@ -1132,10 +1135,10 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     const confirmButton = within(stage).getByRole('button', { name: 'Confirm' });
     await waitFor(() => expect(confirmButton).not.toBeDisabled());
     fireEvent.click(confirmButton);
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Reviewed' })).toBeNull());
+    await waitFor(() => expect(stageRow().queryByRole('button', { name: 'Reviewed' })).toBeNull());
     releaseRead();
     await new Promise((r) => setTimeout(r, 50));
-    expect(screen.queryByRole('button', { name: 'Reviewed' })).toBeNull(); // the detail still reads Reviewed
+    expect(stageRow().queryByRole('button', { name: 'Reviewed' })).toBeNull(); // the detail still reads Reviewed
   });
 
   // A bell link for the applicant on screen reads the offer first, then the application, and that application read marks
@@ -1196,8 +1199,8 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     expect(reads()).toEqual(['/admin/careers/app-1']);
     fireEvent.click(screen.getByText('bell'));
     await waitFor(() => expect(reads()).toEqual(['/admin/careers/app-1', '/admin/careers/app-1?peek=1']));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Offer' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Offer' }));
+    await waitFor(() => expect(stageRow().getByRole('button', { name: 'Offer' })).not.toBeDisabled());
+    fireEvent.click(stageRow().getByRole('button', { name: 'Offer' }));
     await screen.findByLabelText('Hourly rate ($)');
     fireEvent.click(screen.getByText('bell'));
     await waitFor(() => expect(reads()).toEqual(['/admin/careers/app-1', '/admin/careers/app-1?peek=1', '/admin/careers/app-1?peek=1']));
@@ -1219,8 +1222,8 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     render(<MemoryRouter><Bell /><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText(CONTACT.name));
     await screen.findByRole('heading', { name: /Jordan Rivera — / });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Offer' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Offer' }));
+    await waitFor(() => expect(stageRow().getByRole('button', { name: 'Offer' })).not.toBeDisabled());
+    fireEvent.click(stageRow().getByRole('button', { name: 'Offer' }));
     fireEvent.change(await screen.findByLabelText('Start date'), { target: { value: '2027-01-11' } });
     expect(screen.getByRole('button', { name: 'Save draft' })).not.toBeDisabled();
     fireEvent.click(screen.getByText('bell'));
@@ -1235,7 +1238,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     setupFetch({}, { offer: () => res(500, { error: 'Server error' }), detail: detailFixture({ status: 'rejected' }) });
     await openDetail();
     await screen.findByText('Server error');
-    const move = screen.getByRole('button', { name: 'Offer' });
+    const move = stageRow().getByRole('button', { name: 'Offer' });
     expect(move).not.toBeDisabled();
     fireEvent.click(move);
     expect(await screen.findByRole('heading', { name: 'Move to Offer' })).toBeInTheDocument();
@@ -1290,7 +1293,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     const confirm = (await screen.findByText(/Withdraw this offer for Jordan/)).closest('[role="dialog"]');
     fireEvent.click(within(confirm).getByRole('button', { name: 'Withdraw' }));
     await waitFor(() => expect(failRead).toBeDefined());
-    fireEvent.click(screen.getByRole('button', { name: 'Reviewed' }));
+    fireEvent.click(stageRow().getByRole('button', { name: 'Reviewed' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Reviewed' })).closest('[role="dialog"]');
     const confirmButton = within(stage).getByRole('button', { name: 'Confirm' });
     await waitFor(() => expect(confirmButton).not.toBeDisabled());
@@ -1386,7 +1389,7 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
       { offer: () => res(200, offerPayload({ current })), detail },
     );
     await openDetail();
-    const offerButton = screen.getByRole('button', { name: 'Offer' });
+    const offerButton = stageRow().getByRole('button', { name: 'Offer' });
     await waitFor(() => expect(offerButton).not.toBeDisabled());
     fireEvent.click(offerButton);
     await screen.findByLabelText('Hourly rate ($)');
@@ -1500,7 +1503,7 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText(CONTACT.name));
     await screen.findByRole('heading', { name: /Jordan Rivera — / });
-    const offerButton = screen.getByRole('button', { name: 'Offer' });
+    const offerButton = stageRow().getByRole('button', { name: 'Offer' });
     await waitFor(() => expect(offerButton).not.toBeDisabled());
     fireEvent.click(offerButton);
     await screen.findByLabelText('Hourly rate ($)');
@@ -1516,8 +1519,8 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText(CONTACT.name));
     await screen.findByRole('heading', { name: /Jordan Rivera — / });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Offer' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Offer' }));
+    await waitFor(() => expect(stageRow().getByRole('button', { name: 'Offer' })).not.toBeDisabled());
+    fireEvent.click(stageRow().getByRole('button', { name: 'Offer' }));
     fireEvent.change(await screen.findByLabelText('Start date'), { target: { value: '2027-01-11' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/admin/careers/app-1/offer'))).toBe(true));
@@ -1595,8 +1598,8 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText(CONTACT.name));
     await screen.findByRole('heading', { name: /Jordan Rivera — / });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Offer' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Offer' }));
+    await waitFor(() => expect(stageRow().getByRole('button', { name: 'Offer' })).not.toBeDisabled());
+    fireEvent.click(stageRow().getByRole('button', { name: 'Offer' }));
     fireEvent.change(await screen.findByLabelText('Hours'), { target: { value: 'Mon to Thu, 8 hours' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     expect(await screen.findByText('This draft changed after you opened it, so nothing was done. Review the new version first.')).toBeInTheDocument();
@@ -1679,9 +1682,9 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText(CONTACT.name));
     await screen.findByRole('heading', { name: /Jordan Rivera — / });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Reviewed' })).not.toBeDisabled());
+    await waitFor(() => expect(stageRow().getByRole('button', { name: 'Reviewed' })).not.toBeDisabled());
     expect(calls.filter((c) => c.path === '/admin/careers/app-1/offer')).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Reviewed' }));
+    fireEvent.click(stageRow().getByRole('button', { name: 'Reviewed' }));
     const confirmButton = await screen.findByRole('button', { name: 'Confirm' });
     await waitFor(() => expect(confirmButton).not.toBeDisabled());
     fireEvent.click(confirmButton);
@@ -1716,8 +1719,8 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     render(<MemoryRouter><Nav /><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Jordan Rivera'));
     await screen.findByRole('heading', { name: /Jordan Rivera — / });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Offer' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Offer' }));
+    await waitFor(() => expect(stageRow().getByRole('button', { name: 'Offer' })).not.toBeDisabled());
+    fireEvent.click(stageRow().getByRole('button', { name: 'Offer' }));
     await screen.findByLabelText('Hourly rate ($)');
     fireEvent.click(screen.getByRole('button', { name: 'Send offer' }));
     const confirm = (await screen.findByText(/Send this offer to Jordan/)).closest('[role="dialog"]');
@@ -1792,8 +1795,8 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     render(<MemoryRouter><Nav /><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Jordan Rivera'));
     await screen.findByRole('heading', { name: /Jordan Rivera — / });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Offer' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Offer' }));
+    await waitFor(() => expect(stageRow().getByRole('button', { name: 'Offer' })).not.toBeDisabled());
+    fireEvent.click(stageRow().getByRole('button', { name: 'Offer' }));
     // A save whose re-read fails leaves the form read-only with Try again.
     fireEvent.change(await screen.findByLabelText('Hourly rate ($)'), { target: { value: '24' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
@@ -1805,8 +1808,8 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     // While that read is out, the owner opens another applicant and starts that applicant's offer.
     fireEvent.click(screen.getByText('go-b'));
     await screen.findByRole('heading', { name: /Casey Morgan — / });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Offer' })).not.toBeDisabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Offer' }));
+    await waitFor(() => expect(stageRow().getByRole('button', { name: 'Offer' })).not.toBeDisabled());
+    fireEvent.click(stageRow().getByRole('button', { name: 'Offer' }));
     fireEvent.change(await screen.findByLabelText('Hourly rate ($)'), { target: { value: '26' } });
     // The first applicant's read finishes: its Try again finds that draft gone. The open form stays, edit included.
     await act(async () => {
@@ -2008,7 +2011,7 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     await waitFor(() => expect(screen.queryByTestId('offer-card')).toBeNull());
     expect(screen.queryByText(/Withdraw this offer for Jordan/)).toBeNull();
     expect(screen.queryByText('HTTP 404')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Hired' })).not.toBeDisabled();
+    expect(stageRow().getByRole('button', { name: 'Hired' })).not.toBeDisabled();
   });
 
   it('OFFER_NOT_WITHDRAWABLE (the offer expired meanwhile) closes the confirm, says so and shows the offer as closed', async () => {
@@ -2154,7 +2157,7 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(screen.queryByLabelText('Hours')).toBeNull());
     expect(screen.queryByText('HTTP 404')).toBeNull();
-    const offerButton = screen.getByRole('button', { name: 'Offer' });
+    const offerButton = stageRow().getByRole('button', { name: 'Offer' });
     await waitFor(() => expect(offerButton).not.toBeDisabled());
     fireEvent.click(offerButton);
     expect(await screen.findByRole('heading', { name: 'Move to Offer' })).toBeInTheDocument();
@@ -2169,7 +2172,7 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     fireEvent.change(screen.getByLabelText('Hours'), { target: { value: 'Mon to Thu, 8 hours' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
     await waitFor(() => expect(screen.queryByLabelText('Hours')).toBeNull());
-    const offerButton = screen.getByRole('button', { name: 'Offer' });
+    const offerButton = stageRow().getByRole('button', { name: 'Offer' });
     await waitFor(() => expect(offerButton).not.toBeDisabled());
     fireEvent.click(offerButton);
     expect(await screen.findByRole('heading', { name: 'Move to Offer' })).toBeInTheDocument();
@@ -2195,7 +2198,7 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     );
     fireEvent.change(screen.getByLabelText('Hours'), { target: { value: 'Mon to Thu, 8 hours' } });
     // A stage change elsewhere triggers a background re-read of the offer.
-    fireEvent.click(screen.getByRole('button', { name: 'Reviewed' }));
+    fireEvent.click(stageRow().getByRole('button', { name: 'Reviewed' }));
     const stage = (await screen.findByRole('heading', { name: 'Move to Reviewed' })).closest('[role="dialog"]');
     const confirmButton = within(stage).getByRole('button', { name: 'Confirm' });
     await waitFor(() => expect(confirmButton).not.toBeDisabled());
@@ -2228,7 +2231,7 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText(CONTACT.name));
     await screen.findByRole('heading', { name: /Jordan Rivera — / });
-    const offerButton = screen.getByRole('button', { name: 'Offer' });
+    const offerButton = stageRow().getByRole('button', { name: 'Offer' });
     await waitFor(() => expect(offerButton).not.toBeDisabled());
     fireEvent.click(offerButton);
     expect(await screen.findByRole('heading', { name: 'Move to Offer' })).toBeInTheDocument();

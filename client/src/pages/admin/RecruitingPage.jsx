@@ -39,9 +39,6 @@ import {
   Field,
   Checkbox,
   UiSurface,
-  Tabs,
-  TabList,
-  Tab,
   ActionFeedback,
   buttonStyles,
   cn,
@@ -1639,18 +1636,14 @@ export default function RecruitingPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      <AdminCommandHeader variant="workspace" title="Recruiting" icon={UserPlus} />
-
-      <Tabs value={tab} onValueChange={handleTabChange} variant="section" className="mb-3">
-        <TabList scrollable aria-label="Application status">
-          {STATUS_TABS.map(({ key, label }) => (
-            <Tab key={key} value={key}>
-              {label}
-              {counts[key] ? <span className="ml-1 u-nums">{counts[key]}</span> : null}
-            </Tab>
-          ))}
-        </TabList>
-      </Tabs>
+      <AdminCommandHeader
+        title="Recruiting"
+        icon={UserPlus}
+        sections={STATUS_TABS.map(({ key, label }) => ({ key, label: counts[key] ? `${label} ${counts[key]}` : label }))}
+        activeKey={tab}
+        onSectionChange={handleTabChange}
+        ariaLabel="Application status"
+      />
 
       <RecruitingFilterBar
         searchInput={searchInput} searchQuery={searchQuery}

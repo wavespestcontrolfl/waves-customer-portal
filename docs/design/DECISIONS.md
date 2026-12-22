@@ -3771,3 +3771,8 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** The six exam buttons, which wrapped onto eight rows with their neighbors on a phone, become one swipe row under "Run exam on". Card actions use `ActionSlider` with one-word labels where the confirmation already explains the effect. The four introductory paragraphs are gone. The intent filter is a chip row instead of yellow buttons, because it selects and does not act. "Escalation: always shadow" is a plain tag and pending reviews are amber, so red means a failure or a warning. A search box covers the loaded drafts. The score cards have a heading.
 **Retained** Endpoints, payloads, every existing confirmation, the exam poll, gate warnings and the intent filter's request. Reject and Dismiss still act without a confirmation; adding one is a behavior change and ships separately.
 **Revisit if** the page is still too long on a phone: it holds six sections, and splitting them into tabs must not hide a pending voice review.
+
+## 2026-12-22 — Section rows: the Taxes look on every desktop page
+
+**Decision** The owner picked the Taxes section row for every lane: a white card, blue text and a blue underline in place of the tinted tray and filled box. `admin-waves.css` applies it to `ui-workspace-nav`; a second row closes the same card. Recruiting's stages move from `Tabs` into `AdminCommandHeader` sections, so they match Staff on phones and desktop.
+**Retained** Phone section rows, tab keys, counts, URLs and requests. Record-level `Tabs` and filter chips are unchanged.
