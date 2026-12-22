@@ -9,7 +9,7 @@
  * threshold for an upcoming stop, the tech gets an in-app notification
  * on the same channel as the geofence prompts:
  *
- *   "⛈ 70% storms near your 1:30 PM Venice stop — review rain-out options?"
+ *   "70% chance of storms near your 1:30 PM Venice stop."
  *
  * Tapping it opens the Rain Out sheet pre-loaded for that job. The
  * HUMAN decides — this module never reschedules anything and never
@@ -29,6 +29,7 @@ const weatherForecast = require('./weather-forecast');
 const { getHourlyRainOutlook } = weatherForecast;
 const { etParts, etDateString } = require('../utils/datetime-et');
 const { outdoorStopRows } = require('./scheduling/rain-fit');
+const { pushFieldTechnician } = require('./tech-notify');
 
 // Jobs a nudge makes sense for. on_site is excluded — the tech is
 // standing in the weather already and has the Rain Out button in hand.
@@ -163,13 +164,13 @@ function stormSignal(hours, alerts, now = new Date(), fawn = null) {
 function stormMessage(signal, timeLabel, where) {
   const whenWhere = `${timeLabel ? `${timeLabel} ` : ''}${where}`;
   if (signal.severeAlerts.length > 0) {
-    return `⛈ ${signal.severeAlerts[0].event} near your ${whenWhere} — review rain-out options?`;
+    return `${signal.severeAlerts[0].event} near your ${whenWhere}.`;
   }
   if (signal.hasThunder && (signal.peak == null || signal.peak < RAIN_CHANCE_THRESHOLD)) {
     const pct = signal.peak != null ? ` (${signal.peak}%)` : '';
-    return `⚡ Thunderstorms${pct} near your ${whenWhere} — review rain-out options?`;
+    return `Thunderstorms${pct} near your ${whenWhere}.`;
   }
-  return `⛈ ${signal.peak}% storms near your ${whenWhere} — review rain-out options?`;
+  return `${signal.peak}% chance of storms near your ${whenWhere}.`;
 }
 
 // Remaining nudgeable stops today whose window starts inside the
@@ -277,6 +278,7 @@ async function readFawnSafe(lat, lng, cache, readFawn) {
   return cache.get(key);
 }
 
+const BANNER_TITLE = { storm: 'Storm near your next stop', advisory: 'Weather warning' };
 const eventNames = (list) => (list.length ? list.map((a) => a.event) : undefined);
 
 async function sweep(now = new Date(), { readFawn } = {}) {
@@ -292,8 +294,7 @@ async function sweep(now = new Date(), { readFawn } = {}) {
   const counts = { storm: 0, advisory: 0 };
 
   for (const job of stops) {
-    // No customer coordinates → nothing to probe. Quietly skip; the
-    // tech still has the manual Rain Out button.
+    // No customer coordinates: nothing to probe. The tech still has the manual Rain Out button.
     if ([job.customer_latitude, job.customer_longitude].some((v) => v == null)) continue;
 
     const hours = await getHourlyRainOutlook(job.customer_latitude, job.customer_longitude)
@@ -307,8 +308,7 @@ async function sweep(now = new Date(), { readFawn } = {}) {
       : null;
     const signal = stormSignal(hours, alerts, now, fawn);
     const timeLabel = displayTime(job.window_start);
-    const city = job.customer_city || null;
-    const where = city ? `${city} stop` : 'next stop';
+    const [city, where] = job.customer_city ? [job.customer_city, `${job.customer_city} stop`] : [null, 'next stop'];
     const basePayload = {
       job_id: job.id,
       customer_id: job.customer_id,
@@ -352,7 +352,7 @@ async function sweep(now = new Date(), { readFawn } = {}) {
           row: {
             technician_id: job.technician_id,
             type: ADVISORY_NOTIFICATION_TYPE,
-            message: `⚠️ ${eventsLabel} near your ${whenWhere} — safety advisory only (no schedule move).`,
+            message: `${eventsLabel} near your ${whenWhere}. Your schedule does not change.`,
             payload: JSON.stringify({
               ...basePayload,
               advisory_only: true,
@@ -367,6 +367,7 @@ async function sweep(now = new Date(), { readFawn } = {}) {
       try {
         await db('tech_notifications').insert(item.row);
         counts[item.kind] += 1;
+        await pushFieldTechnician(job.technician_id, { title: BANNER_TITLE[item.kind], body: item.row.message, tag: `${item.row.type}:${job.id}` });
       } catch (err) {
         logger.error(`[storm-watch] ${item.kind} insert failed for job ${job.id}: ${err.message}`);
       }

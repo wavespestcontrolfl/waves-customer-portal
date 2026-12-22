@@ -436,9 +436,10 @@ postgres('estimate second-look migration, partial unique indexes, and marketing_
       });
       expect(retryRes.sent).toBe(1);
       expect(retryRes.results[0].reusedExtension).toBeUndefined();
+      const { endOfETDayAfterDays } = require('../utils/datetime-et');
       const refreshed = await scoped('estimates').where({ id: retryEstId }).first('status', 'expires_at');
       expect(refreshed.status).toBe('viewed');
-      expect(new Date(refreshed.expires_at).getTime()).toBe(now.getTime() + 14 * 86400000);
+      expect(new Date(refreshed.expires_at).getTime()).toBe(endOfETDayAfterDays(now, 14).getTime());
       expect(mockSendTemplate).toHaveBeenCalledTimes(1);
     } finally {
       if (savedGate === undefined) delete process.env.GATE_ESTIMATE_SECOND_LOOK;

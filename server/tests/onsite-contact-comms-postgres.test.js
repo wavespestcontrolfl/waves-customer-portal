@@ -24,6 +24,8 @@ jest.mock('../services/sms-reply-alert-delivery', () => ({
   ringTrackingLineTextBell: jest.fn(async () => ({})),
 }));
 jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => ({})) }));
+// Never waited for by the route, so it could still use the connection after this suite closed it.
+jest.mock('../services/spoken-alerts', () => ({ noteText: jest.fn(async () => {}) }));
 jest.mock('../middleware/spam-block', () => ({ checkInboundBlock: jest.fn(async () => ({ blocked: false })) }));
 
 const db = require('../models/db');

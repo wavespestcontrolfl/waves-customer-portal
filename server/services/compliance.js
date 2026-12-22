@@ -4,6 +4,9 @@ const { savepointRead } = require('../utils/savepoint-read');
 const { etDateString, etParts, etCalendarDayOf, etCalendarDaysUntil } = require('../utils/datetime-et');
 const { MANATEE_ZIPS, SARASOTA_ZIPS, CHARLOTTE_ZIPS } = require('../config/county-zips');
 const applicationLimits = require('./application-limits');
+const { grassTypeLabel } = require('./lawn-grass-context');
+const { detectServiceCategory } = require('../utils/service-normalizer');
+const { TERMINAL_VISIT_STATUSES } = require('./property-role-proposals');
 const { capIdMap, withEntryCaps, V13_AMOUNT } = require('../config/lawn-v13-count-caps');
 
 // service_records.conditions is jsonb (object via pg) but tolerate a raw
@@ -288,6 +291,26 @@ function isNitrogenApplication(app = {}) {
   if (category === 'lawn') return true;
   if (String(app.active_ingredient || '').toLowerCase().includes('nitrogen')) return true;
   return applicationLimits.isNitrogenFertilizer({ category, product_name: app.product_name });
+}
+
+// Nitrogen applications since a day, by customer id, in one read.
+async function nitrogenAppsByCustomer(customerIds, since) {
+  const counts = new Map();
+  if (!customerIds.length) return counts;
+  const rows = await db('property_application_history')
+    .whereIn('property_application_history.customer_id', customerIds)
+    .where('property_application_history.application_date', '>=', since)
+    .whereNull('property_application_history.retracted_at')
+    .where(function nitrogenCandidates() {
+      this.whereRaw("lower(property_application_history.category) in ('fertilizer', 'lawn')")
+        .orWhere('property_application_history.active_ingredient', 'ilike', '%nitrogen%');
+    })
+    .leftJoin('products_catalog', 'property_application_history.product_id', 'products_catalog.id')
+    .select('property_application_history.customer_id', 'property_application_history.category', 'property_application_history.active_ingredient', 'products_catalog.name as product_name');
+  for (const row of rows.filter(isNitrogenApplication)) {
+    counts.set(String(row.customer_id), (counts.get(String(row.customer_id)) || 0) + 1);
+  }
+  return counts;
 }
 
 // The latest application date, by product id, before this year, for the products with a product-level
@@ -773,7 +796,7 @@ const ComplianceService = {
   },
 
   /**
-   * Nitrogen blackout status for all active lawn customers.
+   * Nitrogen blackout status for every customer with an open lawn visit.
    */
   async getNitrogenStatus() {
     const today = etDateString();
@@ -795,44 +818,42 @@ const ComplianceService = {
         : todayMMDD >= startMMDD || todayMMDD <= endMMDD;
     });
 
+    // A lawn customer has an open lawn visit from today on, recurring or one-time. customers.active is
+    // not read: it lags the schedule. The shared classifier decides "lawn", so a turf program counts too.
+    const openVisits = await db('scheduled_services')
+      .where('scheduled_date', '>=', today)
+      .whereNotIn('status', TERMINAL_VISIT_STATUSES)
+      .distinct('customer_id', 'service_type');
+    const lawnIds = new Set(openVisits
+      .filter((visit) => detectServiceCategory(visit.service_type) === 'lawn')
+      .map((visit) => visit.customer_id));
+
+    // One turf profile per customer (idx_ctp_customer_unique).
     const lawnCustomers = await db('customers')
-      .where({ active: true })
-      // Archived (soft-deleted) customers keep active=true — scope on deleted_at like whereLiveCustomer (services/customer-stages.js).
-      .whereNull('deleted_at')
-      .whereNotNull('lawn_type')
-      .select('id', 'first_name', 'last_name', 'city', 'zip', 'lawn_type');
+      .leftJoin('customer_turf_profiles as turf', function activeProfile() {
+        this.on('turf.customer_id', 'customers.id').andOnVal('turf.active', true);
+      })
+      .whereNull('customers.deleted_at')
+      .whereIn('customers.id', [...lawnIds])
+      .orderBy('customers.last_name')
+      .orderBy('customers.first_name')
+      .select('customers.id', 'customers.first_name', 'customers.last_name', 'customers.city', 'customers.zip', 'customers.lawn_type', 'turf.grass_type');
 
-    const yearStart = `${year}-01-01`;
-    const statuses = [];
-
-    for (const c of lawnCustomers) {
-      // Same city fallback as getProductLimits — ZIP is nullable.
-      const county = inferCountyFromZipInternal(c.zip) || applicationLimits.getCounty(c);
-      const isBlackout = activeBlackouts.some(b => b.jurisdiction === county);
-
-      const candidateApps = await db('property_application_history')
-        .where({ customer_id: c.id })
-        .where('application_date', '>=', yearStart)
-        .whereNull('property_application_history.retracted_at')
-        .where(function () {
-          this.whereRaw("lower(property_application_history.category) in ('fertilizer', 'lawn')")
-            .orWhere('property_application_history.active_ingredient', 'ilike', '%nitrogen%');
-        })
-        .leftJoin('products_catalog', 'property_application_history.product_id', 'products_catalog.id')
-        .select('property_application_history.category', 'property_application_history.active_ingredient', 'products_catalog.name as product_name');
-      const nitrogenAppsYTD = candidateApps.filter(isNitrogenApplication).length;
-
-      statuses.push({
+    const nitrogenApps = await nitrogenAppsByCustomer(lawnCustomers.map((c) => c.id), `${year}-01-01`);
+    const statuses = lawnCustomers.map((c) => {
+      // Every place whose ban applies: North Port starts April 1, before its county, and a shared ZIP lists two counties.
+      const jurisdictions = applicationLimits.getJurisdictions(c);
+      return {
         customerId: c.id,
         customerName: `${c.first_name} ${c.last_name}`,
         city: c.city,
         zip: c.zip,
-        county: county || 'unknown',
-        lawnType: c.lawn_type,
-        blackoutActive: isBlackout,
-        nitrogenAppsYTD,
-      });
-    }
+        jurisdictions,
+        lawnType: grassTypeLabel(c.grass_type || c.lawn_type) || 'Not set',
+        blackoutActive: activeBlackouts.some((b) => jurisdictions.includes(b.jurisdiction)),
+        nitrogenAppsYTD: nitrogenApps.get(String(c.id)) || 0,
+      };
+    });
 
     return {
       blackoutPeriods: blackouts.map(b => ({

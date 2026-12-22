@@ -163,7 +163,7 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     expect(delta('overdue_count')).toBe(2);
     expect(delta('over_60_count')).toBe(1);
     expect(delta('over_60_amount')).toBeCloseTo(100, 2);
-    expect(after.aging.days_90_plus - before.aging.days_90_plus).toBeCloseTo(100, 2);
+    expect(after.aging.days_90 - before.aging.days_90).toBeCloseTo(100, 2);
   });
 
   test('every per-visit number leaves the test account out, as revenue by city does', async () => {
@@ -271,6 +271,18 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     expect(await read()).toBe(before);
     await rating(new Date(midnight + 1000));
     expect(await read()).toBe(before + 1);
+  });
+
+  test('the high-rating share counts 8 to 10 over every rating, so a 7 or a 3 only lowers it', async () => {
+    await trx('review_requests').where({ status: 'submitted' }).update({ status: 'expired' });
+    expect((await computeCoreKpis('today')).quality).toMatchObject({ csatResponses: 0, ratedHighPct: null });
+    const customerId = await customer();
+    for (const score of [10, 8, 7, 3]) {
+      await trx('review_requests').insert({
+        token: randomUUID().replace(/-/g, ''), customer_id: customerId, status: 'submitted', score, submitted_at: new Date(),
+      });
+    }
+    expect((await computeCoreKpis('today')).quality).toMatchObject({ csatResponses: 4, ratedHighPct: 50 });
   });
 
   test('a customer lost on the 1st still counts in the month before', async () => {

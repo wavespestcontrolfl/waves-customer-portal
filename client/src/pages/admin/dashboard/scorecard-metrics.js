@@ -168,7 +168,7 @@ export function mrrBridgeVerdict(m) {
   const drags = (m.contraction?.mrr || 0) + (m.churned?.mrr || 0);
   if (adds === 0 && drags === 0) {
     return {
-      happened: `${m.label}: recurring revenue held flat at ${usd(m.endMrr)} — no adds, no losses.`,
+      happened: `${m.label}: monthly dues held flat at ${usd(m.endMrr)} — no adds, no losses.`,
       action: "Flat MRR only compounds if you add to it — check Growth for the channel to feed.",
       tone: "neutral",
     };
@@ -275,11 +275,11 @@ export function agingVerdict(data) {
   if (!a) return null;
   const total = data.total_outstanding ?? Object.values(a).reduce((s, v) => s + (Number(v) || 0), 0);
   if (!total) return null;
-  const severe = (Number(a.days_120) || 0) + (Number(a.days_120_plus) || 0);
+  const severe = Number(a.over_90) || 0;
   const overdue = Number(data.total_overdue) || 0;
-  const happened = `${usd(total)} outstanding${overdue ? `, ${usd(overdue)} of it overdue` : ""}${severe ? ` — ${usd(severe)} is 90+ days old` : ""}.`;
+  const happened = `${usd(total)} outstanding${overdue ? `, ${usd(overdue)} of it overdue` : ""}${severe ? ` — ${usd(severe)} is over 90 days late` : ""}.`;
   if (severe > 0) {
-    return { happened, action: `Chase the ${usd(severe)} in 90+ buckets first — collectability drops fast from here.`, tone: "bad" };
+    return { happened, action: `Chase the ${usd(severe)} over 90 days first — collectability drops fast from here.`, tone: "bad" };
   }
   if (overdue > 0) {
     return { happened, action: "Overdue but young — a reminder run should clear most of it.", tone: "warn" };

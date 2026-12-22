@@ -37,14 +37,13 @@
 //   return many records. Confirm reasonable bounded response size.
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useState, useEffect, useRef } from "react";
+import { SmsTemplateVariants, variantDraftId } from "./SmsTemplateVariants";
 import {
   ActionFeedback,
   Badge,
   Button,
   Card,
   CardBody,
-  Input,
-  Select,
   Switch,
   Textarea,
   Table,
@@ -91,10 +90,6 @@ function variantDraftFrom(variant = {}) {
     status: variant.status || "active",
     isControl: !!variant.is_control,
   };
-}
-
-function variantDraftId(templateKey, variantKey) {
-  return `${templateKey}:${variantKey || "__new__"}`;
 }
 
 function issueMetadata(issue = {}) {
@@ -345,6 +340,15 @@ export function SmsTemplatesTabV2() {
     setVariantSaving(null);
   };
 
+  const variantState = {
+    byKey: variantsByKey, loadErrors: variantLoadErrors, loadingKey: loadingVariants,
+    drafts: variantDrafts, editing: variantEditing, errors: variantErrors, saving: variantSaving,
+  };
+  const variantActions = {
+    load: loadVariants, setField: setVariantDraftField, add: startNewVariant, edit: startEditVariant,
+    cancel: cancelVariantEdit, save: saveVariant, remove: deleteVariant,
+  };
+
   const handleDelete = async (template) => {
     const { id, name } = template;
     if (!(await ask(template, "Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
@@ -589,221 +593,7 @@ export function SmsTemplatesTabV2() {
                   {saveErrors[t.id] ? (
                     <div className="text-14 text-alert-fg">{saveErrors[t.id]}</div>
                   ) : null}
-                  <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50 p-3">
-                    <div className="flex items-center justify-between gap-3 mb-2">
-                      <div className="text-14 font-medium text-ink-primary">
-                        Variants
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {loadingVariants === t.template_key ? (
-                          <div className="text-14 text-ink-tertiary">Loading…</div>
-                        ) : null}
-                        <Button
-                          size="sm"
-                          onClick={() => startNewVariant(t.template_key)}
-                        >
-                          Add Variant
-                        </Button>
-                      </div>
-                    </div>
-                    {variantEditing[variantDraftId(t.template_key)] ? (
-                      <fieldset disabled={Boolean(variantSaving)} className="m-0 mb-2 min-w-0 rounded-xs border-hairline border-zinc-200 bg-white p-2">
-                        <div className="grid gap-2 md:grid-cols-4">
-                          <Input
-                            value={variantDrafts[variantDraftId(t.template_key)]?.variantKey || ""}
-                            onChange={(e) => setVariantDraftField(variantDraftId(t.template_key), "variantKey", e.target.value)}
-                            placeholder="variant_key"
-                          />
-                          <Input
-                            value={variantDrafts[variantDraftId(t.template_key)]?.name || ""}
-                            onChange={(e) => setVariantDraftField(variantDraftId(t.template_key), "name", e.target.value)}
-                            placeholder="Name"
-                          />
-                          <Input
-                            type="number"
-                            min="0"
-                            step="0.1"
-                            value={variantDrafts[variantDraftId(t.template_key)]?.weight}
-                            onChange={(e) => setVariantDraftField(variantDraftId(t.template_key), "weight", e.target.value)}
-                          />
-                          <Select
-                            value={variantDrafts[variantDraftId(t.template_key)]?.status || "active"}
-                            onChange={(e) => setVariantDraftField(variantDraftId(t.template_key), "status", e.target.value)}
-                          >
-                            <option value="active">Active</option>
-                            <option value="draft">Draft</option>
-                            <option value="paused">Paused</option>
-                          </Select>
-                        </div>
-                        <Textarea
-                          className="mt-2"
-                          value={variantDrafts[variantDraftId(t.template_key)]?.body || ""}
-                          onChange={(e) => setVariantDraftField(variantDraftId(t.template_key), "body", e.target.value)}
-                          rows={3}
-                          placeholder="Variant body"
-                        />
-                        <div className="mt-2 flex items-center justify-between gap-3 flex-wrap">
-                          <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
-                            <Switch
-                              checked={!!variantDrafts[variantDraftId(t.template_key)]?.isControl}
-                              onChange={() => setVariantDraftField(
-                                variantDraftId(t.template_key),
-                                "isControl",
-                                !variantDrafts[variantDraftId(t.template_key)]?.isControl,
-                              )}
-                            />
-                            Control
-                          </label>
-                          <div className="flex items-center gap-2">
-                            {variantErrors[variantDraftId(t.template_key)] ? (
-                              <div className="text-14 text-alert-fg">
-                                {variantErrors[variantDraftId(t.template_key)]}
-                              </div>
-                            ) : null}
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => saveVariant(t.template_key)}
-                            >
-                              Save Variant
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => cancelVariantEdit(variantDraftId(t.template_key))}
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        </div>
-                      </fieldset>
-                    ) : null}
-                    {variantLoadErrors[t.template_key] ? (
-                      <ActionFeedback error onRetry={() => loadVariants(t.template_key)}>
-                        Variants could not load: {variantLoadErrors[t.template_key]}
-                      </ActionFeedback>
-                    ) : (variantsByKey[t.template_key] || []).length ? (
-                      <div className="flex flex-col gap-2">
-                        {variantsByKey[t.template_key].map((variant) => (
-                          <div
-                            key={variant.id || variant.variant_key}
-                            className="flex flex-wrap items-start justify-between gap-3 rounded-xs border-hairline border-zinc-200 bg-white p-2"
-                          >
-                            {variantEditing[variantDraftId(t.template_key, variant.variant_key)] ? (
-                              <fieldset disabled={Boolean(variantSaving)} className="m-0 min-w-0 flex-1 border-0 p-0">
-                                <div className="grid gap-2 md:grid-cols-4">
-                                  <Input
-                                    value={variant.variant_key}
-                                    disabled
-                                  />
-                                  <Input
-                                    value={variantDrafts[variantDraftId(t.template_key, variant.variant_key)]?.name || ""}
-                                    onChange={(e) => setVariantDraftField(variantDraftId(t.template_key, variant.variant_key), "name", e.target.value)}
-                                    placeholder="Name"
-                                  />
-                                  <Input
-                                    type="number"
-                                    min="0"
-                                    step="0.1"
-                                    value={variantDrafts[variantDraftId(t.template_key, variant.variant_key)]?.weight}
-                                    onChange={(e) => setVariantDraftField(variantDraftId(t.template_key, variant.variant_key), "weight", e.target.value)}
-                                  />
-                                  <Select
-                                    value={variantDrafts[variantDraftId(t.template_key, variant.variant_key)]?.status || "active"}
-                                    onChange={(e) => setVariantDraftField(variantDraftId(t.template_key, variant.variant_key), "status", e.target.value)}
-                                  >
-                                    <option value="active">Active</option>
-                                    <option value="draft">Draft</option>
-                                    <option value="paused">Paused</option>
-                                  </Select>
-                                </div>
-                                <Textarea
-                                  className="mt-2"
-                                  value={variantDrafts[variantDraftId(t.template_key, variant.variant_key)]?.body || ""}
-                                  onChange={(e) => setVariantDraftField(variantDraftId(t.template_key, variant.variant_key), "body", e.target.value)}
-                                  rows={3}
-                                />
-                                <div className="mt-2 flex items-center justify-between gap-3 flex-wrap">
-                                  <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
-                                    <Switch
-                                      checked={!!variantDrafts[variantDraftId(t.template_key, variant.variant_key)]?.isControl}
-                                      onChange={() => setVariantDraftField(
-                                        variantDraftId(t.template_key, variant.variant_key),
-                                        "isControl",
-                                        !variantDrafts[variantDraftId(t.template_key, variant.variant_key)]?.isControl,
-                                      )}
-                                    />
-                                    Control
-                                  </label>
-                                  <div className="flex items-center gap-2">
-                                    <Button
-                                      variant="primary"
-                                      size="sm"
-                                      onClick={() => saveVariant(t.template_key, variant.variant_key)}
-                                    >
-                                      Save Variant
-                                    </Button>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      onClick={() => cancelVariantEdit(variantDraftId(t.template_key, variant.variant_key))}
-                                    >
-                                      Cancel
-                                    </Button>
-                                  </div>
-                                </div>
-                              </fieldset>
-                            ) : (
-                              <>
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-14 font-medium text-ink-primary">
-                                      {variant.name || variant.variant_key}
-                                    </span>
-                                    <Badge tone={variant.status === "active" ? "strong" : "neutral"}>
-                                      {variant.status || "draft"}
-                                    </Badge>
-                                    {variant.is_control ? <Badge tone="neutral">Control</Badge> : null}
-                                  </div>
-                                  <div className="mt-1 text-14 text-ink-secondary whitespace-pre-wrap">
-                                    {variant.body}
-                                  </div>
-                                </div>
-                                <div className="shrink-0 flex items-center gap-2">
-                                  <div className="text-14 font-mono u-nums text-ink-tertiary">
-                                    w{variant.weight ?? 1}
-                                  </div>
-                                  <Button
-                                    size="sm"
-                                    onClick={() => startEditVariant(t.template_key, variant)}
-                                  >
-                                    Edit
-                                  </Button>
-                                  <Button
-                                    variant="ghost" size="sm"
-                                    aria-label={`Delete ${variant.name || variant.variant_key}`}
-                                    onClick={() => deleteVariant(t.template_key, variant)}
-                                    disabled={Boolean(variantSaving)}
-                                  >
-                                    Delete
-                                  </Button>
-                                </div>
-                              </>
-                            )}
-                            {variantErrors[variantDraftId(t.template_key, variant.variant_key)] ? (
-                              <div role="alert" className="w-full text-14 text-alert-fg">
-                                {variantErrors[variantDraftId(t.template_key, variant.variant_key)]}
-                              </div>
-                            ) : null}
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="text-14 text-ink-tertiary">
-                        No active SMS variants configured for this template.
-                      </div>
-                    )}
-                  </div>
+                  <SmsTemplateVariants templateKey={t.template_key} state={variantState} actions={variantActions} />
                 </div>
               ) : (
                 <div className="text-14 text-ink-secondary leading-relaxed whitespace-pre-wrap">

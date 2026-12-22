@@ -2315,6 +2315,16 @@ async function ringInboundNotifications(ctx) {
   } catch (e) {
     logger.error(`[twilio-webhook] inbound notifications failed: ${e.code || e.name || 'error'}`);
   }
+  noteTextForSpeech(MessageSid);
+}
+
+// What Waves would say in the glasses about this text (services/spoken-alerts.js, dry run: only written down). After
+// the text's own alert was handed off, never waited for, and a failure never reaches the alert. Every alerted text
+// comes through ringInboundNotifications except a loud tapback, which is never spoken.
+function noteTextForSpeech(messageSid) {
+  void Promise.resolve()
+    .then(() => require('../services/spoken-alerts').noteText({ messageSid }))
+    .catch((e) => logger.warn(`[twilio-webhook] spoken alert note failed (${e.code || e.name || 'error'})`));
 }
 
 // The "New SMS" alert for a text no thread bell covered (an unknown sender, a staff text, a bell that did

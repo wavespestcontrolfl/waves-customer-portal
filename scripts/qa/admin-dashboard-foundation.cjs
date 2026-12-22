@@ -18,7 +18,7 @@ const coreKpis = {
   billing: { collectionRate: 90, issuedCount: 10, collectedCount: 9, collected: 900, billed: 1000, autopayPct: 40, autopayCount: 70, customerBase: 173 },
   financial: { grossMarginWeighted: 55, grossMarginAvg: 52, revPerJob: 120, jobsDone: 4, rpmh: 118 },
   retention: { pct: 98, lost: 1 }, ar: { days: 12, open: 2660, overdueCount: 5 },
-  quality: { nps: null, csatAvg: null, csatResponses: 0 }, leaderboard: [], membershipsSold: 1,
+  quality: { ratedHighPct: null, csatAvg: null, csatResponses: 0 }, leaderboard: [], membershipsSold: 1,
 };
 
 function dashboardFixture(api, method = 'GET') {

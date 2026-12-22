@@ -430,9 +430,7 @@ describe('maybePreDraftForBooking — shell path', () => {
     // and the ET-derived branch stopped being exercised at all — the test
     // began failing on 2026-07-26 purely because the calendar moved. Pinning
     // keeps this asserting what it claims to assert, forever.
-    const expiresMs = row.expires_at.getTime();
-    const etNoon = new Date('2026-07-25T16:00:00Z').getTime(); // noon ET (EDT) on the visit date
-    expect(expiresMs).toBe(etNoon + 14 * 86400000);
+    expect(row.expires_at.toISOString()).toBe('2026-08-09T03:59:59.000Z');
   });
 
   test('expiry falls back to now+14d when the visit date is already past', async () => {
@@ -449,7 +447,7 @@ describe('maybePreDraftForBooking — shell path', () => {
       Date.now = realNow;
     }
     const row = mockState.inserts[0].payload;
-    expect(row.expires_at.getTime()).toBe(pinned + 14 * 86400000);
+    expect(row.expires_at.toISOString()).toBe('2026-09-16T03:59:59.000Z');
   });
 
   test('falls back to the customer address when the booking has none', async () => {

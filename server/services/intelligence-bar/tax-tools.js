@@ -13,6 +13,7 @@ const { WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport } 
 const { pnlPayRunWagesLive } = require('../../config/feature-gates');
 const { PAY_RUN_CATEGORY_NAME, payRunTotals, leaveOutPayRunCategory } = require('../pay-run-books');
 const { dateOnlyString, diffDateOnlyDays, validDateOnly } = require('../../utils/date-only');
+const { AGING_KEYS, agingBucketFor } = require('../../utils/aging-buckets');
 const { computeQuarterlyEstimate } = require('../pnl-report');
 const { etDateString, etParts, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, addETDays, parseETDateTime } = require('../../utils/datetime-et');
 
@@ -135,7 +136,7 @@ Use for: "mileage deduction so far?", "how many miles YTD?", "mileage stats"`,
   },
   {
     name: 'get_ar_aging',
-    description: `Get accounts receivable aging: total outstanding, breakdown by 0-30/31-60/61-90/90+ days, top unpaid invoices.
+    description: `Get accounts receivable aging: total outstanding, breakdown by current, 1-30, 31-60, 61-90 and over 90 days past due, top unpaid invoices.
 Use for: "what's outstanding?", "accounts receivable aging", "who owes us money?", "overdue invoices"`,
     input_schema: {
       type: 'object',
@@ -514,7 +515,7 @@ async function getArAging(input) {
     .orderByRaw('GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0) - COALESCE(invoices.amount_paid, 0), 0) desc');
 
   const todayAnchor = parseETDateTime(etDateString() + 'T12:00');
-  const aging = { current: 0, days_1_30: 0, days_31_60: 0, days_61_90: 0, days_90_plus: 0 };
+  const aging = Object.fromEntries(AGING_KEYS.map((key) => [key, 0]));
   let total = 0;
 
   invoices.forEach(i => {
@@ -526,11 +527,7 @@ async function getArAging(input) {
       const dueAnchor = parseETDateTime(dueStr + 'T12:00');
       age = Math.floor((todayAnchor - dueAnchor) / 86400000);
     }
-    if (age <= 0) aging.current += amt;
-    else if (age < 30) aging.days_1_30 += amt;
-    else if (age < 60) aging.days_31_60 += amt;
-    else if (age < 90) aging.days_61_90 += amt;
-    else aging.days_90_plus += amt;
+    aging[agingBucketFor(age)] += amt;
   });
 
   return {
@@ -538,10 +535,10 @@ async function getArAging(input) {
     invoice_count: invoices.length,
     aging: {
       current: Math.round(aging.current),
-      '1_30_days': Math.round(aging.days_1_30),
-      '31_60_days': Math.round(aging.days_31_60),
-      '61_90_days': Math.round(aging.days_61_90),
-      '90_plus_days': Math.round(aging.days_90_plus),
+      '1_30_days': Math.round(aging.days_30),
+      '31_60_days': Math.round(aging.days_60),
+      '61_90_days': Math.round(aging.days_90),
+      over_90_days: Math.round(aging.over_90),
     },
     top_balances: invoices.slice(0, 10).map(i => ({
       customer: `${i.first_name} ${i.last_name}`, tier: i.waveguard_tier,

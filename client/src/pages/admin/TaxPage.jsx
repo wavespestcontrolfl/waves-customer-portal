@@ -1230,17 +1230,91 @@ export function EquipmentTab() {
 // ═══════════════════════════════════════════════════════════════
 // EXPENSES TAB
 // ═══════════════════════════════════════════════════════════════
-function ExpensesTab() {
+const EXPENSE_PAGE = 50;
+function ExpenseListFooter({ shown, total, loading, error, onMore }) {
+  if (!shown) return null;
+  return (
+    <>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-ui-body text-ink-secondary">
+        <span className="u-nums">{shown.toLocaleString()} of {total.toLocaleString()} shown</span>
+        {shown < total && (
+          <Button type="button" onClick={onMore} loading={loading} disabled={loading}>
+            Show {Math.min(EXPENSE_PAGE, total - shown)} more
+          </Button>
+        )}
+      </div>
+      {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
+    </>
+  );
+}
+
+// The Expenses tab's reads: the year's first page with its summary, then more pages of the same year.
+function useExpenseReads(yearFilter) {
+  const readSeq = useRef(0);
+  const pageRef = useRef(1);
+  const [readLoading, setReadLoading] = useState(true);
+  const [readError, setReadError] = useState("");
+  const [expenses, setExpenses] = useState([]);
+  const [expenseTotal, setExpenseTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState("");
+  const [categories, setCategories] = useState([]);
+  const [summary, setSummary] = useState([]);
+  const load = useCallback(async () => {
+    const seq = ++readSeq.current;
+    setReadLoading(true);
+    setReadError("");
+    setMoreError("");
+    setLoadingMore(false);
+    try {
+      const [exp, cats] = await Promise.all([
+        adminFetch(`/admin/tax/expenses?year=${yearFilter}`),
+        adminFetch("/admin/tax/expense-categories"),
+      ]);
+      if (seq !== readSeq.current) return;
+      setExpenses(exp.expenses || []);
+      setExpenseTotal(exp.total ?? (exp.expenses || []).length);
+      pageRef.current = 1;
+      setSummary(exp.summary || []);
+      setCategories(cats.categories || []);
+    } catch (error) {
+      if (seq === readSeq.current) setReadError(error.message);
+    } finally {
+      if (seq === readSeq.current) setReadLoading(false);
+    }
+  }, [yearFilter]);
+  // The next page of the same year. A year change or a reload bumps readSeq, so a late page never lands on it.
+  const loadMore = async () => {
+    const seq = readSeq.current;
+    setLoadingMore(true);
+    setMoreError("");
+    try {
+      const page = pageRef.current + 1;
+      const next = await adminFetch(`/admin/tax/expenses?year=${yearFilter}&page=${page}&limit=${EXPENSE_PAGE}`);
+      if (seq !== readSeq.current) return;
+      pageRef.current = page;
+      setExpenses((shown) => {
+        const seen = new Set(shown.map((e) => e.id));
+        return [...shown, ...(next.expenses || []).filter((e) => !seen.has(e.id))];
+      });
+      setExpenseTotal(next.total ?? expenseTotal);
+    } catch (error) {
+      if (seq === readSeq.current) setMoreError(`Could not load more expenses: ${error.message}`);
+    } finally {
+      if (seq === readSeq.current) setLoadingMore(false);
+    }
+  };
+  useEffect(() => {
+    load();
+  }, [load]);
+  return { readLoading, readError, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError };
+}
+
+export function ExpensesTab() {
   const { ask, dialog, inform } = useAdminDialogs();
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const readSeq = useRef(0);
-  const [readLoading, setReadLoading] = useState(true);
-  const [readError, setReadError] = useState("");
-  const [expenses, setExpenses] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [summary, setSummary] = useState([]);
   const [showAdd, setShowAdd] = useState(false);
   const [form, setForm] = useState({
     categoryId: "",
@@ -1253,6 +1327,9 @@ function ExpensesTab() {
   const [yearFilter, setYearFilter] = useState(
     String(new Date().getFullYear()),
   );
+  const {
+    readLoading, readError, expenses, expenseTotal, categories, summary, load, loadMore, loadingMore, moreError,
+  } = useExpenseReads(yearFilter);
   const [categorizing, setCategorizing] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -1298,28 +1375,6 @@ function ExpensesTab() {
       setPendingAction("");
     }
   };
-  const load = useCallback(async () => {
-    const seq = ++readSeq.current;
-    setReadLoading(true);
-    setReadError("");
-    try {
-      const [exp, cats] = await Promise.all([
-        adminFetch(`/admin/tax/expenses?year=${yearFilter}`),
-        adminFetch("/admin/tax/expense-categories"),
-      ]);
-      if (seq !== readSeq.current) return;
-      setExpenses(exp.expenses || []);
-      setSummary(exp.summary || []);
-      setCategories(cats.categories || []);
-    } catch (error) {
-      if (seq === readSeq.current) setReadError(error.message);
-    } finally {
-      if (seq === readSeq.current) setReadLoading(false);
-    }
-  }, [yearFilter]);
-  useEffect(() => {
-    load();
-  }, [load]);
   const handleAdd = async () => {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -1422,7 +1477,7 @@ function ExpensesTab() {
             loading={categorizing}
             className="min-w-11"
           >
-            {`AI-categorize (${uncategorizedCount} uncategorized shown)`}
+            {`AI-categorize (${uncategorizedCount} uncategorized)`}
           </Button>
         )}{" "}
         <MobileCreateAction
@@ -1452,7 +1507,7 @@ function ExpensesTab() {
         />{" "}
         <StatCard
           label="Records"
-          value={expenses.length}
+          value={expenseTotal.toLocaleString()}
           color={"#18181B"}
         />{" "}
       </div>
@@ -1709,6 +1764,7 @@ function ExpensesTab() {
           </span>{" "}
         </Card>
       ))}
+      <ExpenseListFooter shown={expenses.length} total={expenseTotal} loading={loadingMore} error={moreError} onMore={loadMore} />
       {expenses.length === 0 && (
         <div
           style={{

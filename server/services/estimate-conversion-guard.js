@@ -40,7 +40,11 @@
 const db = require("../models/db");
 const logger = require("./logger");
 const { CUSTOMER_STAGES } = require("./customer-stages");
-const { excludeAssessmentBookings, scopeToUpcomingAssessments } = require("./assessment-booking");
+const {
+  excludeAssessmentBookings,
+  excludeAssessmentServiceRecords,
+  scopeToUpcomingAssessments,
+} = require("./assessment-booking");
 const { etDateString } = require("../utils/datetime-et");
 const { estimateFollowupGuardsActiveFor } = require("./estimate-followup-guards-cutoff");
 const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require("./visit-outcomes");
@@ -144,13 +148,12 @@ function paidInvoiceSignal(query) {
 // permanently ineligible, so their converted estimate would fall through to
 // expiration instead of being archived.
 //
-// A completed Waves Assessment is NOT a conversion (owner ruling 2026-09-08,
-// assessment-booking.js): it is a free consultation, not a sale. Catalog
-// identity wins and legacy rows with no service_id fall back to the
-// service_type snapshot (excludeAssessmentBookings). The sibling
-// whereNoConversionBeforeEstimate stays deliberately broad and still counts an
-// assessment that PREDATES the estimate: that fails toward KEEPING the
-// estimate, never toward archiving it.
+// A free Waves Assessment is NEVER conversion evidence in any branch (owner
+// ruling 2026-09-08, extended 2026-12-21, assessment-booking.js): it is a free
+// consultation, not a sale. Catalog identity wins and legacy rows with no
+// service_id fall back to the service_type snapshot (excludeAssessmentBookings
+// / excludeAssessmentServiceRecords) across completed-visit signals,
+// whereNoConversionBeforeEstimate, and excludePendingFirstBookings.
 //
 // A completed visit whose LATEST closeout (its newest linked service_records row, by
 // created_at then id) performed nothing is not a sale either: status 'incomplete', or a
@@ -300,39 +303,50 @@ function whereNoConversionBeforeEstimate(query, anchorSql = "estimates.created_a
         );
     })
     .whereNotExists(function () {
-      // A booking CREATED before the estimate — still live or since
+      // A paid/real booking CREATED before the estimate — still live or since
       // completed — proves the courtship closed before the quote went out,
-      // even while its completion/payment evidence hasn't landed yet (the
-      // completed-visit guard below can't see it: nothing completes before
-      // it's created). created_at is a real timestamptz, so no date-cast
-      // ambiguity. Dead bookings (NON_LIVE) prove nothing and never
-      // disqualify.
-      this.select(db.raw("1"))
-        .from("scheduled_services")
-        .whereRaw("scheduled_services.customer_id = estimates.customer_id")
-        .whereNotIn(
-          "scheduled_services.status",
-          NON_LIVE_APPOINTMENT_STATUSES,
-        )
-        .whereRaw(`scheduled_services.created_at < ${anchorSql}`);
+      // even while its completion/payment evidence hasn't landed yet. Free
+      // Waves Assessments are consultations, never prior conversion evidence
+      // (owner ruling 2026-09-08 & 2026-12-21). Dead bookings (NON_LIVE) prove
+      // nothing and never disqualify.
+      excludeAssessmentBookings(
+        this.select(db.raw("1"))
+          .from("scheduled_services")
+          .leftJoin("services", "services.id", "scheduled_services.service_id")
+          .whereRaw("scheduled_services.customer_id = estimates.customer_id")
+          .whereNotIn(
+            "scheduled_services.status",
+            NON_LIVE_APPOINTMENT_STATUSES,
+          )
+          .whereRaw(`scheduled_services.created_at < ${anchorSql}`),
+        "scheduled_services",
+        "services",
+      );
     })
     .whereNotExists(function () {
-      this.select(db.raw("1"))
-        .from("scheduled_services")
-        .whereRaw("scheduled_services.customer_id = estimates.customer_id")
-        .where("scheduled_services.status", "completed")
-        .whereRaw(
-          `COALESCE(scheduled_services.completed_at, scheduled_services.scheduled_date::timestamp AT TIME ZONE 'America/New_York') < ${anchorSql}`,
-        );
+      excludeAssessmentBookings(
+        this.select(db.raw("1"))
+          .from("scheduled_services")
+          .leftJoin("services", "services.id", "scheduled_services.service_id")
+          .whereRaw("scheduled_services.customer_id = estimates.customer_id")
+          .where("scheduled_services.status", "completed")
+          .whereRaw(
+            `COALESCE(scheduled_services.completed_at, scheduled_services.scheduled_date::timestamp AT TIME ZONE 'America/New_York') < ${anchorSql}`,
+          ),
+        "scheduled_services",
+        "services",
+      );
     })
     .whereNotExists(function () {
-      this.select(db.raw("1"))
-        .from("service_records")
-        .whereRaw("service_records.customer_id = estimates.customer_id")
-        .where("service_records.status", "completed")
-        .whereRaw(
-          `service_records.service_date::timestamp AT TIME ZONE 'America/New_York' < ${anchorSql}`,
-        );
+      excludeAssessmentServiceRecords(
+        this.select(db.raw("1"))
+          .from("service_records")
+          .whereRaw("service_records.customer_id = estimates.customer_id")
+          .where("service_records.status", "completed")
+          .whereRaw(
+            `service_records.service_date::timestamp AT TIME ZONE 'America/New_York' < ${anchorSql}`,
+          ),
+      );
     })
     .whereNotExists(function () {
       this.select(db.raw("1"))
@@ -583,14 +597,19 @@ async function reclaimExpiredConvertedEstimates() {
 function excludePendingFirstBookings(query) {
   return query.whereNotExists(function () {
     whereNoConversionBeforeEstimate(
-      this.select(db.raw("1"))
-        .from("scheduled_services as pending_visit")
-        .whereRaw("pending_visit.customer_id = estimates.customer_id")
-        .whereNotIn("pending_visit.status", [
-          ...NON_LIVE_APPOINTMENT_STATUSES,
-          "completed",
-        ])
-        .whereRaw("pending_visit.created_at >= estimates.created_at"),
+      excludeAssessmentBookings(
+        this.select(db.raw("1"))
+          .from("scheduled_services as pending_visit")
+          .leftJoin("services as pending_service", "pending_service.id", "pending_visit.service_id")
+          .whereRaw("pending_visit.customer_id = estimates.customer_id")
+          .whereNotIn("pending_visit.status", [
+            ...NON_LIVE_APPOINTMENT_STATUSES,
+            "completed",
+          ])
+          .whereRaw("pending_visit.created_at >= estimates.created_at"),
+        "pending_visit",
+        "pending_service",
+      ),
     );
   });
 }

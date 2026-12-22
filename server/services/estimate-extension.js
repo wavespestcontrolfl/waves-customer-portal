@@ -17,6 +17,7 @@
  */
 
 const db = require('../models/db');
+const { endOfETDayAfterDays } = require('../utils/datetime-et');
 const { estimateGreetingFirstName } = require('../utils/greeting-first-name');
 const logger = require('./logger');
 const { shortenOrPassthrough } = require('./short-url');
@@ -54,10 +55,10 @@ function validationError(message) {
 // back to a full 14 days from now without stacking 14d onto remaining days).
 function computeExtensionExpiry(estimate = {}, days, now = new Date(), { anchorFromNow = false } = {}) {
   const clock = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
-  if (anchorFromNow) return new Date(clock.getTime() + days * 86400000);
+  if (anchorFromNow) return endOfETDayAfterDays(clock, days);
   const currentExpiry = estimate.expires_at ? new Date(estimate.expires_at) : clock;
   const anchor = currentExpiry > clock ? currentExpiry : clock;
-  return new Date(anchor.getTime() + days * 86400000);
+  return endOfETDayAfterDays(anchor, days);
 }
 
 // Estimates whose status itself blocks the customer view need reviving on
