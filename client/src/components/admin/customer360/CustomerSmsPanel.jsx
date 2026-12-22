@@ -826,8 +826,7 @@ export default function CustomerSmsPanel({
         sending={sending}
         sendError={sendError}
         sentNote={sentNote}
-        nameCheck={nameCheck}
-        draftNote={draftNote}
+        nameCheck={nameCheck} draftNote={draftNote}
         onDraftChange={onDraftChange}
         onComposerFocus={composerFocus.onFocus} onComposerBlur={composerFocus.onBlur}
         onSend={send} sendOnEnter={!isMobile}
