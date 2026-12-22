@@ -6370,6 +6370,8 @@
       "baselineFingerprint": "eh9SAbroEZXWFeL9jffcPEh61HC3d1oN38tLwrSyDlM",
       "status": "unmapped"
     },
+    {"id":"e9ad8e6616deddbd5d793a6b","module":"EstimatesPageV2.jsx","ui":{"file":"client/src/pages/admin/EstimatesPageV2.jsx","line":4539,"handler":"useDeleteDraftEstimate"},"operation":{"method":"DELETE","endpoint":"/admin/estimates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"qOaxA9ZaOqK2TOzzr5FPUqcOb_-MbFw8pf7qrgT028g","exception":{"review":"PR #10397 phone quote switches. Request sites traced in-session; client tests EstimatesPageV2.row-fixes.test.jsx.","reason":"Existing staff Delete draft action (DELETE /admin/estimates/:id), moved unchanged out of the desktop and phone quote lists into one shared handler. It still asks for confirmation first; no Intelligence Bar support is claimed."}},
+    {"id":"6cb14fa52b83ff643892dea1","module":"estimateRowActions.jsx","ui":{"file":"client/src/pages/admin/estimateRowActions.jsx","line":79,"handler":"useEstimateToggles"},"operation":{"method":"PATCH","endpoint":"/admin/estimates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"4ExUyMlErb56yF8SD6Pllz2gxPt6lGGPmDhK3gdPKlU","exception":{"review":"PR #10397 phone quote switches. Request sites traced in-session; client tests EstimatesPageV2.row-fixes.test.jsx.","reason":"Existing staff switches (PATCH /admin/estimates/:id with isPriority, showOneTimeOption or billByInvoice), moved from the desktop quote table into one handler the phone list also uses. Turning invoice mode on still asks for confirmation first; no Intelligence Bar support is claimed."}},
     {
       "id": "25ce25000c95d5693d645467",
       "module": "shared admin",
