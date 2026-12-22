@@ -40,6 +40,7 @@ jest.mock('../services/pricing-engine', () => ({ generateEstimate: jest.fn() }))
 // relay-money actually consults it rather than re-deriving one.
 jest.mock('../routes/estimate-public', () => ({
   buildPricingBundle: jest.fn(),
+  estimateRendersMonthlyBilling: jest.fn(),
   isEstimateCustomerViewable: jest.fn((row = {}, now = new Date()) => !row.archived_at
     && !(row.expires_at && new Date(row.expires_at) < now)),
 }));
@@ -53,7 +54,7 @@ jest.mock('../services/call-booking-catalog', () => ({ loadBookableCallServices:
 
 const db = require('../models/db');
 const { generateEstimate } = require('../services/pricing-engine');
-const { buildPricingBundle, isEstimateCustomerViewable } = require('../routes/estimate-public');
+const { buildPricingBundle, estimateRendersMonthlyBilling, isEstimateCustomerViewable } = require('../routes/estimate-public');
 const { openBalanceSummary } = require('../services/open-balance');
 const { loadBookableCallServices } = require('../services/call-booking-catalog');
 
@@ -111,6 +112,7 @@ beforeEach(() => {
   openBalanceSummary.mockResolvedValue({ total: 0, count: 0, moreCount: 0, invoices: [] });
   loadBookableCallServices.mockResolvedValue([]);
   buildPricingBundle.mockResolvedValue(REAL_BUNDLE);
+  estimateRendersMonthlyBilling.mockResolvedValue(true); // a legacy monthly member
 });
 
 // A sent estimate whose snapshot carries the SENT prices, and whose token
@@ -118,7 +120,6 @@ beforeEach(() => {
 const SENT_ESTIMATE = {
   id: 'est-1',
   status: 'sent',
-  service_type: 'Quarterly Pest Control',
   created_at: '2026-07-20T12:00:00Z',
   sent_at: '2026-07-21T12:00:00Z',
   // RELATIVE, never a near-today literal (AGENTS.md): the viewability predicate
@@ -141,6 +142,8 @@ const SENT_ESTIMATE = {
 const REAL_BUNDLE = {
   source: 'send_snapshot',
   snapshotHit: true,
+  firstVisitFees: [{ service: 'waveguard_setup', label: 'WaveGuard setup', amount: 99, waivedWithPrepay: true }],
+  oneTimeBreakdown: { items: [{ service: 'waveguard_setup', label: 'WaveGuard setup', amount: 99 }], total: 99 },
   frequencies: [
     {
       key: 'quarterly',
@@ -193,8 +196,9 @@ describe('get_open_estimates — SENT-price doctrine', () => {
     expect(out).not.toMatch(/estimate total/i);
     expect(out).not.toContain('$498');
     expect(out).not.toMatch(/per year/i);
-    // One-time work is a single real charge and still prints.
-    expect(out).toContain('one-time work totalling $99');
+    // The setup charge is named as what it is, and said once.
+    expect(out).toContain('one-time setup charge with the plan: WaveGuard setup $99 (waived if they prepay the year)');
+    expect(out).not.toMatch(/one-time work/);
     expect(out).toMatch(/prices the estimate was SENT at/);
     expect(out).toMatch(/never re-price/i);
     expect(out).toMatch(/never add them up into a combined monthly or yearly plan total/i);
@@ -295,9 +299,12 @@ describe('get_open_estimates — SENT-price doctrine', () => {
     await executeTool('get_open_estimates', {}, { customerId: CUSTOMER_ID, customerTier: 'full', callerAttested: true });
     const selected = builders.estimates.select.mock.calls.flat();
     for (const col of ['customer_id', 'customer_phone', 'show_one_time_option', 'waveguard_tier',
-      'monthly_total', 'annual_total', 'onetime_total', 'estimate_data']) {
+      'monthly_total', 'annual_total', 'onetime_total', 'estimate_data',
+      'source', 'category', 'updated_at', 'pricing_version']) {
       expect(selected).toContain(col);
     }
+    // estimates has no such column: selecting it failed every lookup.
+    expect(selected).not.toContain('service_type');
     // …and the row the bundle builder is handed is the row that was read.
     expect(buildPricingBundle).toHaveBeenCalledWith(expect.objectContaining({ id: 'est-1' }));
   });
@@ -375,8 +382,60 @@ describe('get_open_estimates — SENT-price doctrine', () => {
     expect(out).not.toMatch(/quoted lines:/i); // no quoted line at all…
     expect(out).not.toMatch(/\$99 per application/);
     expect(out).not.toContain('$240');
-    // …while the one-time charge, which IS on the row, still prints.
-    expect(out).toMatch(/one-time work totalling \$99/);
+    // …and no lone setup or one-time figure either: without the plan price it would sound like the whole quote.
+    expect(out).not.toMatch(/\$\d/);
+  });
+
+  const say = async (estimate, bundle) => {
+    buildPricingBundle.mockResolvedValue({ ...REAL_BUNDLE, ...bundle });
+    primeDb({ estimates: [{ ...SENT_ESTIMATE, ...estimate }] });
+    return executeTool('get_open_estimates', {}, { customerId: CUSTOMER_ID, customerTier: 'full', callerAttested: true });
+  };
+
+  // The combined frequency rarely carries the flag, so an unflagged line said "billed $35 per month" to per-application customers.
+  test('"billed per month" is said only when the customer, or a flat-monthly termite plan, really bills monthly', async () => {
+    const lineFor = (service, services) => say({}, { services, frequencies: [{ monthly: 41.5, annual: 498,
+      perServiceTreatments: [{ service, label: 'Plan', monthly: 41.5, displayPrice: 124.5, visitsPerYear: 4 }] }] });
+    expect(await lineFor('pest_control')).toMatch(/billed \$41\.50 per month/);
+    expect(await lineFor('termite_bait', [{ key: 'termite_bait', frequencies: [{ billedPerApplication: true }] }])).not.toMatch(/per month/);
+    estimateRendersMonthlyBilling.mockResolvedValue(false);
+    expect(await lineFor('pest_control')).not.toMatch(/per month/);
+    expect(await lineFor('termite_bait')).toMatch(/billed \$41\.50 per month/);
+  });
+
+  // The row stores the exact annual; the page's is the cent-rounded monthly times 12.
+  test('a plan whose annual differs only by monthly rounding is still quoted', async () => {
+    const freq = (monthly, annual, displayPrice) => ({ monthly, annual, billedPerApplication: true,
+      perServiceTreatments: [{ service: 'pest_control', label: 'Pest Control', monthly, displayPrice }] });
+    const row = { monthly_total: 39.67, annual_total: 476 };
+    expect(await say(row, { frequencies: [freq(39.67, 476.04, 119)] })).toContain('Pest Control at $119 per application');
+    expect(await say(row, { frequencies: [freq(39.67, 476.2, 119)] })).toMatch(/do NOT state a price/);
+    expect(await say(row, { frequencies: [freq(39.7, 476.04, 119)] })).toMatch(/do NOT state a price/);
+  });
+
+  // $99 setup + $229 one-time ALTERNATIVE were read out as "one-time work totalling $328".
+  test('a one-time service offered instead of the plan is a choice, never added to the setup charge', async () => {
+    const out = await say({ onetime_total: 328, show_one_time_option: true }, {
+      oneTimeBreakdown: { items: [{ service: 'one_time_pest', label: 'One-Time Pest Control', amount: 229 }], total: 229, choiceAligned: true },
+    });
+    expect(out).toContain('one-time setup charge with the plan: WaveGuard setup $99');
+    expect(out).toContain('OR, instead of the plan, one-time work (One-Time Pest Control) totalling $229');
+    expect(out).not.toContain('$328');
+  });
+
+  test('a one-time-only estimate speaks its net total and no plan', async () => {
+    const out = await say({ monthly_total: 0, annual_total: 0, onetime_total: 1465.4 }, {
+      frequencies: [{ key: 'quarterly', monthly: 0, annual: 0, perServiceTreatments: [] }], firstVisitFees: [], setupFee: null,
+      oneTimeBreakdown: { items: [{ service: 'bora', label: 'Wood Treatment', amount: 1724 }, { service: 'manual_discount', label: 'Senior Discount', amount: -258.6 }], total: 1465.4 },
+    });
+    expect(out).toContain('one-time work (Wood Treatment) totalling $1465.40');
+    expect(out).not.toMatch(/instead of the plan|do NOT state a price/);
+  });
+
+  test('one-time work that still needs an office price states no one-time total', async () => {
+    const out = await say({}, { firstVisitFees: [], oneTimeBreakdown: { items: [{ service: 'x', label: 'Extra', amount: 50 }], quoteRequired: true } });
+    expect(out).toMatch(/do NOT state a one-time total/);
+    expect(out).not.toContain('$50');
   });
 
   // ⭐ ABSENT IS NOT ZERO. Number(null) is 0, so a nullable total rendered as a

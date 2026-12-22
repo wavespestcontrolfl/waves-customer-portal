@@ -21,9 +21,10 @@
  * combined plan total ("$X/mo" / "$X/yr") appears on any customer-facing
  * estimate surface — the phone is one of them. The row's persisted
  * monthly_total / annual_total are still read, but only to pick WHICH cadence
- * the estimate was sent at; they are never spoken. onetime_total is: one-time
- * work is a single real charge, the same carve-out EstimateProposalDocument
- * makes.
+ * the estimate was sent at; they are never spoken. Neither is onetime_total: it
+ * adds the setup charge and a one-time ALTERNATIVE to the plan into one number
+ * the customer's page never shows ($99 + $229 read out as $328). Setup and
+ * one-time charges come from the same bundle rows the page renders.
  *
  * TOKENS NEVER LEAVE THEIR CHANNEL (house rule): estimates.token and
  * invoices.token are permanent bearer credentials behind /estimate/:token,
@@ -85,12 +86,28 @@ function parseJson(value) {
  * definition of the sent price that both surfaces agree on.
  *
  * Still true: no engine numbers are invented here, no token is ever selected,
- * and a failure degrades to the row's persisted totals rather than guessing.
+ * and a failure degrades to "do not state a price" rather than guessing.
  */
 async function quotedLines(estimateRow) {
+  const { buildPricingBundle, estimateRendersMonthlyBilling } = require('../../routes/estimate-public');
+  return planLines(estimateRow, await buildPricingBundle(estimateRow), await estimateRendersMonthlyBilling(estimateRow));
+}
+
+// A frequency's annual may be its cent-rounded monthly times 12 while the row stores the exact annual ($39.67 x 12 = $476.04
+// against $476.00). Rounding can move it by half a cent a month, 6 cents a year; the monthly must still match to the cent.
+const ANNUAL_ROUNDING = 0.065;
+
+// Whether a line bills exactly its per-application price. Most bundles flag that on the page's section, not on the combined frequency read
+// here, so an unflagged line is not proof of monthly billing: the customer must be billed monthly, or the line be a flat-monthly termite
+// plan, which carries a visit count too.
+function billsPerApplication(item, bundle, billsMonthly) {
+  const section = (bundle.services || []).find((entry) => entry && entry.key === item.service);
+  if ((section?.frequencies || []).some((frequency) => frequency?.billedPerApplication === true)) return true;
+  return !billsMonthly && item.service !== 'termite_bait' && Number(item.visitsPerYear) > 0;
+}
+
+function planLines(estimateRow, bundle, billsMonthly) {
   const { fmtMoney, promptSafeUntrusted } = require('./relay-context');
-  const { buildPricingBundle } = require('../../routes/estimate-public');
-  const bundle = await buildPricingBundle(estimateRow);
   const frequencies = (bundle && Array.isArray(bundle.frequencies)) ? bundle.frequencies : [];
   if (!frequencies.length) return [];
 
@@ -106,7 +123,7 @@ async function quotedLines(estimateRow) {
   // quoting another cadence's per-application price at the customer.
   const monthlyTotal = Number(estimateRow.monthly_total);
   const annualTotal = Number(estimateRow.annual_total);
-  const moneyMatches = (a, b) => Number.isFinite(Number(a)) && Math.abs(Number(a) - Number(b)) < 0.01;
+  const moneyMatches = (a, b, tolerance = 0.01) => Number.isFinite(Number(a)) && Math.abs(Number(a) - Number(b)) < tolerance;
   const matches = (f) => {
     const freqMonthly = Number(f && f.monthly);
     const explicitAnnual = Number(f && f.annual);
@@ -114,7 +131,8 @@ async function quotedLines(estimateRow) {
       ? explicitAnnual
       : (freqMonthly > 0 ? freqMonthly * 12 : null);
     const monthlyOk = (Number.isFinite(monthlyTotal) && monthlyTotal > 0) ? moneyMatches(freqMonthly, monthlyTotal) : true;
-    const annualOk = (Number.isFinite(annualTotal) && annualTotal > 0) ? moneyMatches(freqAnnual, annualTotal) : true;
+    const annualOk = (Number.isFinite(annualTotal) && annualTotal > 0) 
+      ? moneyMatches(freqAnnual, annualTotal, freqMonthly > 0 && monthlyTotal > 0 ? ANNUAL_ROUNDING : 0.01) : true;
     // Neither total populated ⇒ nothing to match on: fail closed (no lines)
     // rather than let every frequency qualify and pick the first.
     if (!(monthlyTotal > 0) && !(annualTotal > 0)) return false;
@@ -125,8 +143,8 @@ async function quotedLines(estimateRow) {
   // whole ladder, and when it rejects a mismatched snapshot and re-derives, the
   // first entry can easily be terms this estimate was never sent with — a
   // quarterly customer told a monthly price, on the one number they can check
-  // us against. A one-time-only estimate lands here too, and its real charge is
-  // the onetime total the caller prints separately. Failing closed costs a
+  // us against. A one-time-only estimate lands here too; its charge comes from
+  // oneTimeBits. Failing closed costs a
   // "the office can go over it" line; guessing costs a wrong price.
   const chosen = frequencies.find(matches);
   if (!chosen) return [];
@@ -164,7 +182,7 @@ async function quotedLines(estimateRow) {
       const bits = [];
       if (perApp) {
         bits.push(`${perApp} per application`);
-        if (monthly && !billedPerApplication) bits.push(`billed ${monthly} per month`);
+        if (monthly && !billedPerApplication && !billsPerApplication(item, bundle, billsMonthly)) bits.push(`billed ${monthly} per month`);
       } else if (monthly) {
         // No per-application price on the row at all ⇒ a genuinely
         // monthly-billed line; the monthly IS its unit.
@@ -183,6 +201,46 @@ async function quotedLines(estimateRow) {
   return lines;
 }
 
+// The up-front fees and one-time work the customer's page lists, each named with its own price. A one-time service offered INSTEAD of
+// the plan is said as a choice, never added to it.
+function oneTimeBits(bundle, { planQuoted }) {
+  const { fmtMoney, promptSafeUntrusted } = require('./relay-context');
+  const priced = (row) => Number(row?.amount) > 0;
+  const say = (row, fallback) => `${promptSafeUntrusted(row.label || row.name, 60) || fallback} ${fmtMoney(row.amount)}`;
+  const listed = bundle.firstVisitFees?.length ? bundle.firstVisitFees : [bundle.setupFee];
+  const fees = [...listed, bundle.rodentBaitSetupFee, bundle.mistingInstallFee].filter(priced);
+  const feeServices = new Set(fees.map((fee) => fee.service).filter(Boolean));
+  const breakdown = bundle.oneTimeBreakdown || {};
+  const work = (breakdown.items || []).filter((row) => Number(row?.amount) && !feeServices.has(row.service));
+  const bits = fees.map((fee) => `one-time setup charge${planQuoted ? ' with the plan' : ''}: ${say(fee, 'setup')}`
+    + (fee.waivedWithPrepay === true ? ' (waived if they prepay the year)' : ''));
+  if (breakdown.quoteRequired === true) {
+    bits.push('some one-time work still needs a price from the office — do NOT state a one-time total');
+    return bits;
+  }
+  // Discounts are rows with a negative amount, so the sum of the rows is what the page totals.
+  const total = Math.round(work.reduce((sum, row) => sum + Number(row.amount), 0) * 100) / 100;
+  if (!(total > 0)) return bits;
+  const names = work.filter(priced).map((row) => promptSafeUntrusted(row.label || row.name, 60)).filter(Boolean).slice(0, 6).join(', ');
+  const instead = planQuoted && breakdown.choiceAligned === true;
+  bits.push(`${instead ? 'OR, instead of the plan, ' : ''}one-time work${names ? ` (${names})` : ''} totalling ${fmtMoney(total)}`);
+  return bits;
+}
+
+// Everything the phone may say about one estimate's price: all of it, or none. An estimate with a plan whose lines cannot be read back
+// gets no price at all, so a lone setup charge never sounds like the whole quote.
+async function pricedBits(row) {
+  const { buildPricingBundle, estimateRendersMonthlyBilling } = require('../../routes/estimate-public');
+  const bundle = await buildPricingBundle(row) || {};
+  const lines = planLines(row, bundle, await estimateRendersMonthlyBilling(row));
+  const hasPlan = Number(row.monthly_total) > 0 || Number(row.annual_total) > 0;
+  if (hasPlan && !lines.length) return [];
+  return [
+    ...(lines.length ? [`quoted lines: ${lines.join('; ')}`] : []),
+    ...oneTimeBits(bundle, { planQuoted: lines.length > 0 }),
+  ];
+}
+
 /**
  * Open (sent/viewed) estimates for an account.
  *   - full tier (ANI-matched): line items + the sent prices + totals
@@ -191,7 +249,7 @@ async function quotedLines(estimateRow) {
 async function openEstimatesText(customerId, { tier = 'redacted' } = {}) {
   const redacted = tier !== 'full';
   const db = require('../../models/db');
-  const { fmtMoney, speakDate, promptSafe } = require('./relay-context');
+  const { speakDate } = require('./relay-context');
   const rows = await db('estimates')
     .where({ customer_id: customerId })
     .whereIn('status', OPEN_ESTIMATE_STATUSES)
@@ -218,11 +276,13 @@ async function openEstimatesText(customerId, { tier = 'redacted' } = {}) {
     // `waveguard_tier` shape the bundle itself. Selecting them is what keeps
     // the phone and the estimate page quoting the same estimate.
     // `archived_at` rides along for the viewability predicate below.
-    .select('id', 'status', 'service_type', 'created_at', 'sent_at', 'expires_at', 'archived_at',
+    .select('id', 'status', 'created_at', 'sent_at', 'expires_at', 'archived_at',
       'monthly_total', 'annual_total', 'onetime_total', 'estimate_data',
       'customer_id', 'customer_phone', 'show_one_time_option', 'waveguard_tier',
       // The pricing-authority verdict reads these (uncapped codex P1 r28).
-      'pricing_authority', 'price_locked_at', 'estimate_group_id');
+      'pricing_authority', 'price_locked_at', 'estimate_group_id',
+      // Read by the page's pricing code (buildPricingBundle and what it calls).
+      'source', 'category', 'updated_at', 'pricing_version');
   // ⭐ STATUS IS NOT THE SAME QUESTION AS "CAN THE CUSTOMER SEE THIS?".
   // `sent`/`viewed` is a status the expiry sweep has to come along and change;
   // until it does — or if it fails — the row still reads as open while
@@ -275,37 +335,27 @@ async function openEstimatesText(customerId, { tier = 'redacted' } = {}) {
     const when = speakDate(row.sent_at || row.created_at);
     const expires = speakDate(row.expires_at);
     const bits = [];
-    const service = promptSafe(row.service_type, 60);
-    bits.push(`Estimate sent ${when || 'recently'}${service ? ` for ${service}` : ''}`);
+    bits.push(`Estimate sent ${when || 'recently'}`);
     // THE sent-price mechanism. The per-application lines ARE the price — there
     // is no combined-total fallback behind them (see below), so a bundle
     // failure degrades to "don't state a price", never to a guessed or
     // engine-invented number.
-    let lines = [];
+    let priced = [];
     try {
-      lines = await quotedLines(row);
+      priced = await pricedBits(row);
     } catch (err) {
       require('../logger').warn(`[voice-relay-money] pricing bundle unavailable for estimate ${row.id}: ${err.message}`);
     }
-    if (lines.length) {
-      bits.push(`quoted lines: ${lines.join('; ')}`);
+    if (priced.length) {
+      bits.push(...priced);
     } else {
-      bits.push('the per-application lines could not be read back, so do NOT state a price for this one — '
+      bits.push('the price could not be read back, so do NOT state a price for this one — '
         + 'the account holder can see it in their portal, or a team member can go over it');
     }
     // ⭐ NO COMBINED PLAN TOTALS. AGENTS.md ("Per application" price copy,
     // owner rule re-affirmed 2026-07-23): customer-facing price units read
     // "per application" and no combined "$X/mo" / "$X/yr" plan total appears on
-    // ANY customer-facing estimate surface — the phone is one. The estimate
-    // surfaces enforce it themselves (EstimateViewPage.jsx's plan-total card
-    // returns null on a creditless plan; PriceCard.jsx's cadence line is a
-    // COUNT with "no combined annual dollar total"; EstimateProposalDocument
-    // .jsx's `suppressPlanTotals`; public-ranges.js's header rule "no combined
-    // per-month or per-year program totals"), and this used to speak both of
-    // them out loud. One-time work is a single real charge and still prints —
-    // the same carve-out EstimateProposalDocument makes.
-    const oneTime = fmtMoney(row.onetime_total);
-    if (oneTime) bits.push(`one-time work totalling ${oneTime}`);
+    // ANY customer-facing estimate surface — the phone is one.
     if (expires) bits.push(`good through ${expires}`);
     return bits.join('; ');
   }));
