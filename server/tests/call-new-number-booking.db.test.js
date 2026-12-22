@@ -245,6 +245,15 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(await contact()).toBe(NEW_NUMBER);
   });
 
+  test('a closed card changes nothing about the same number linked again later, whatever version is sent', async () => {
+    await file();
+    const shown = await card();
+    await trx('triage_items').where({ id: shown.id }).update({ status: 'resolved' });
+    expect(await crmLink.numberStateOn(trx, customerId, NEW_NUMBER)).toBe('waiting');
+    const res = await fetch(`${base}/admin/triage/${shown.id}/settle-number`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'unlink', expected_updated_at: '1970-01-01T00:00:00.000Z' }) });
+    expect([res.status, await crmLink.numberStateOn(trx, customerId, NEW_NUMBER)]).toEqual([409, 'waiting']);
+  });
+
   test('Confirm and Remove hold the customer row before reading it', async () => {
     await file();
     const shown = await card();
@@ -319,7 +328,7 @@ describe('what a strong link may do before the number is confirmed', () => {
 
   test('reprocessing a call that already has its visit does not ask the office to book again', async () => {
     const asks = async (over = {}) => (await booking.notBooked(trx, { pending: true, reason: 'held', call: { id: callId }, customerId, ...over })).askOffice;
-    expect(await booking.notBooked(trx, { pending: true, reason: 'held', call: { id: callId }, customerId })).toEqual({ reason: booking.ALREADY_BOOKED, askOffice: false });
+    expect(await booking.notBooked(trx, { pending: true, reason: 'held', call: { id: callId }, customerId })).toMatchObject({ reason: booking.ALREADY_BOOKED, askOffice: false });
     // Only a follow-up left: the visit itself still needs booking.
     const followUp = randomUUID();
     await trx('scheduled_services').insert({ id: followUp, customer_id: customerId, scheduled_date: '2027-01-26', service_type: 'Pest Control Service', status: 'pending', source_call_log_id: callId, parent_service_id: visitId });
@@ -327,7 +336,7 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(await asks()).toBe(true);
     expect(await booking.notBooked(trx, { pending: false, reason: 'no_service', call: { id: callId }, customerId })).toEqual({ reason: 'no_service', askOffice: false });
     const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
-    expect(src).toContain('skippedReason: skip.reason };');
+    expect(src).toContain('skippedReason: skip.reason, alreadyBooked: skip.alreadyBooked };');
     expect(src).toContain('fileSkippedBookingCard({ onlyIf: skip.askOffice,');
     // …nor does the later "approved but not booked" fallback.
     expect(src).toContain('const heldReasons = new Set([ALREADY_BOOKED,');
@@ -437,7 +446,40 @@ describe('what a strong link may do before the number is confirmed', () => {
 
   test('its own visit is not reused once staff moved it to an address that is not this account\'s', async () => {
     await file();
-    expect(await heldFor(lane().reuse(trx, await visit({ service_address_line1: '77 Heron Point Dr', service_address_city: 'Sarasota', service_address_zip: '34231' })))).toBe('pending_crm_address_link');
+    await trx('scheduled_services').where({ id: visitId }).update({ service_address_line1: '77 Heron Point Dr', service_address_city: 'Sarasota', service_address_zip: '34231' });
+    expect(await heldFor(lane().reuse(trx, await visit()))).toBe('pending_crm_address_link');
+  });
+
+  test('a visit staff changed after this pass read it is held for the office, not reused from the old copy', async () => {
+    await file();
+    const asRead = await visit();
+    const { service_address_line1: line1, status, source_call_log_id: source } = asRead;
+    const other = randomUUID();
+    await trx('customers').insert({ id: other, first_name: 'Riley', last_name: 'Stone', phone: '+19415550102', active: true });
+    for (const edit of [{ service_address_line1: '77 Heron Point Dr' }, { customer_id: other }, { status: 'cancelled' }, { source_call_log_id: null }]) {
+      await trx('scheduled_services').where({ id: visitId }).update(edit);
+      expect([edit, await heldFor(lane().reuse(trx, asRead))]).toEqual([edit, 'ambiguous_existing_appointment']);
+      await trx('scheduled_services').where({ id: visitId }).update({ service_address_line1: line1, customer_id: customerId, status, source_call_log_id: source });
+    }
+    // Held until this pass is done with it, so no edit lands in between.
+    const seen = [];
+    const watch = (q) => { if (/"scheduled_services"/.test(q.sql)) seen.push(q.sql); };
+    trx.on('query', watch);
+    expect((await lane().reuse(trx, asRead)).id).toBe(visitId);
+    trx.removeListener('query', watch);
+    expect(seen.some((sql) => /for update/.test(sql))).toBe(true);
+  });
+
+  test('processing a booked call again keeps it marked booked', async () => {
+    const again = await booking.notBooked(trx, { pending: true, reason: 'held', call: { id: callId }, customerId });
+    expect(again.alreadyBooked).toEqual({ scheduledServiceId: visitId, pendingOfficeReview: false });
+    const { applyZeroTriageLayers } = require('../services/call-recording-processor')._test;
+    const label = async (appointmentResult) => {
+      await applyZeroTriageLayers({ call: { id: callId, from_phone: NEW_NUMBER, direction: 'inbound', customer_id: customerId }, callSid: 'CAtest', contactPhone: NEW_NUMBER, extracted: {}, v2Result: { status: 'valid', extraction: { call_nature: 'existing_customer_scheduling' } }, appointmentResult, pendingCrmAddressLink: true });
+      return (await trx('call_log').where({ id: callId }).first()).disposition;
+    };
+    expect(await label({ scheduleCreated: false, skippedReason: again.reason })).toBe('existing_customer_routed');
+    expect(await label({ scheduleCreated: false, skippedReason: again.reason, alreadyBooked: again.alreadyBooked })).toBe('booked');
   });
 
   test('one card for the number: the general one is closed by the booking, and not opened again after Remove', async () => {

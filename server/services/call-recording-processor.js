@@ -11757,7 +11757,9 @@ async function maybeAutoFlagVerbatimRobocall({ call, callSid, customerId, spamVe
   }).catch((err) => logger.warn(`[call-proc] verbatim robocall silent_voicemail upsert failed for ${maskSid(callSid)}: ${err?.code || err?.name || 'error'}`));
 }
 
-async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, pendingCrmAddressLink, transcript = null, procGeneration, spoofCallback }) {
+async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult: passResult = null, customerId = null, pendingCrmAddressLink, transcript = null, procGeneration, spoofCallback }) {
+  // A visit an earlier pass of this call booked still counts as its booking.
+  const appointmentResult = { ...passResult, ...passResult?.alreadyBooked };
   try {
     const v2ForDisposition = v2Result?.status === 'valid' ? v2Result.extraction : null;
     let spamVerdictResult = null;
@@ -11791,7 +11793,7 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
       legacy: extracted,
       spamVerdict: spamVerdictResult,
       outcome: {
-        appointmentCreated: !!appointmentResult?.scheduledServiceId,
+        appointmentCreated: !!appointmentResult.scheduledServiceId,
         // A street-level address hold is booked only once the office confirms.
         appointmentPendingReview,
         customerId: customerId || null,
@@ -21206,7 +21208,7 @@ const CallRecordingProcessor = {
     }
     if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && !canCreateAppointmentFromCall) {
       const skip = await notBooked(db, { pending: pendingCrmLink.shouldFileSkippedBookingCard(), reason: bookingGate.skippedReason, call, customerId });
-      appointmentResult = { service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null, dateTime: extracted.preferred_date_time, scheduleCreated: false, smsSent: false, skippedReason: skip.reason };
+      appointmentResult = { service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null, dateTime: extracted.preferred_date_time, scheduleCreated: false, smsSent: false, skippedReason: skip.reason, alreadyBooked: skip.alreadyBooked };
       logger.info(`[call-proc] Skipping appointment auto-create for ${callSid}: ${appointmentResult.skippedReason} (direction=${call.direction || 'unknown'}, service=${appointmentResult.service || 'none'})`);
       await fileSkippedBookingCard({ onlyIf: skip.askOffice, call, procToken, customerId, extraction: v2CanonicalExtraction || undefined, skippedReason: 'pending_crm_address_link', preferredDateTime: extracted.preferred_date_time, serviceType: appointmentResult.service, bridgeNeedsConfirmation, callSid });
     }
@@ -27821,6 +27823,7 @@ function legacyDisputeServiceIntent(extracted) {
 }
 
 CallRecordingProcessor._test = {
+  applyZeroTriageLayers,
   notifyNewCallLead,
   eitherSpellingSuppressed,
   callMakeupStep,
