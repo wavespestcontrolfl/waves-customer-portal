@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UiSurface } from "../../../components/ui";
@@ -218,6 +218,33 @@ describe("Unified Knowledge interactions", () => {
     // Deleted since the check ran: say so, open nothing.
     surface(<BrowseTab showFeedback={showFeedback} isMobile={false} canEdit openId="gone" />);
     await waitFor(() => expect(showFeedback).toHaveBeenCalledWith("That article could not be opened.", true));
+    expect(screen.queryByRole("button", { name: "Close entry details" })).toBeNull();
+  });
+
+  it("opens nothing when a Health issue's article answers after the person moved to another collection or row", async () => {
+    const named = { ...ENTRY, id: "kb-9", title: "Article from a health issue" };
+    let answer;
+    adminFetch.mockImplementation((path) => {
+      if (path === "/admin/kb/kb-9") return new Promise((resolve) => { answer = () => resolve({ entry: named, audits: [] }); });
+      return Promise.resolve({ entries: [ENTRY], total: 1 });
+    });
+    const { unmount } = surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit initialView="lawn-archive" openId="kb-9" />);
+    await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
+
+    // Another collection before the answer: the late article does not open under it.
+    fireEvent.click(screen.getByRole("button", { name: "Ops Rules (Read-Only)" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ops Rules (Read-Only)" })).toHaveAttribute("aria-pressed", "true"));
+    await act(async () => { answer(); });
+    expect(screen.queryByText("Article from a health issue")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Close entry details" })).toBeNull();
+    unmount();
+
+    // A row opened and closed before the answer: the list stays the list.
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit initialView="lawn-archive" openId="kb-9" />);
+    fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Close entry details" }));
+    await act(async () => { answer(); });
+    expect(screen.queryByText("Article from a health issue")).toBeNull();
     expect(screen.queryByRole("button", { name: "Close entry details" })).toBeNull();
   });
 

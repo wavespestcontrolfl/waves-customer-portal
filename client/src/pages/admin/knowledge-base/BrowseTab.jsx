@@ -150,16 +150,24 @@ function useKnowledgeEntries({ canEdit, view, filterStatus, searchQuery, page, s
 // The open article. A Health issue names one by id: it opens whether or not the list's page holds it.
 function useSelectedEntry(openId, showFeedback) {
   const [selected, setSelected] = useState(null);
+  const awaited = useRef(null);
   useEffect(() => {
     if (!openId) return undefined;
-    let active = true;
+    const request = {};
+    awaited.current = request;
+    const stillAwaited = () => awaited.current === request;
     adminFetch(`/admin/kb/${openId}`)
-      // An article the person opened meanwhile stays: the late answer never replaces it.
-      .then((data) => { if (active && data?.entry) setSelected((current) => current || data.entry); })
-      .catch(() => { if (active) showFeedback?.("That article could not be opened.", true); });
-    return () => { active = false; };
+      .then((data) => { if (stillAwaited() && data?.entry) setSelected(data.entry); })
+      .catch(() => { if (stillAwaited()) showFeedback?.("That article could not be opened.", true); });
+    return () => { if (stillAwaited()) awaited.current = null; };
   }, [openId, showFeedback]);
-  return [selected, setSelected];
+  // The person's own move (a row, Back, another collection) ends the wait:
+  // an answer that comes later opens nothing, in any collection.
+  const select = useCallback((entry) => {
+    awaited.current = null;
+    setSelected(entry);
+  }, []);
+  return [selected, setSelected, select];
 }
 
 const entryIdOf = (key) => key.split(":").slice(1).join(":");
@@ -605,7 +613,7 @@ export default function BrowseTab({
   const { entries, total, loading, loadError, load } = useKnowledgeEntries({
     canEdit, view, filterStatus, searchQuery, page, setPage, refreshToken,
   });
-  const [selected, setSelected] = useSelectedEntry(openId, showFeedback);
+  const [selected, setSelected, select] = useSelectedEntry(openId, showFeedback);
   const [pendingDelete, setPendingDelete] = useState(null);
   const { runEntryWrite, busy, writing, actionError, setActionError } = useEntryWrites({ showFeedback, onWritten: load });
   const { editing, setEditingId, editContent, setEditContent, leaveThen, confirmDialog } = useEntryEditor(selected, leaveGuardRef);
@@ -685,7 +693,7 @@ export default function BrowseTab({
   // Every move away from the open article: another row, the list, another collection.
   const openEntry = (entry, nextView) => leaveThen(() => {
     if (nextView) setView(nextView);
-    setSelected(entry);
+    select(entry);
     setEditingId(null);
     setActionError(null);
   });
