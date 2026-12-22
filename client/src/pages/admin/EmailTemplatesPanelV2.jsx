@@ -17,6 +17,7 @@ import {
   SearchInput,
 } from "../../components/ui";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
+import { EmailTemplateTabs, EmailWritePane, RenderedEmail, SampleDataCard, asArray } from "./EmailTemplateEditor";
 import { EmailTemplateList, EmailTemplatePanes, showEmailTemplateRow } from "./EmailTemplateList";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -63,17 +64,6 @@ function draftFromVersion(version) {
     textBody: version.text_body || "",
     status: version.status,
   } : null;
-}
-
-function asArray(value) {
-  if (!value) return [];
-  if (Array.isArray(value)) return value;
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
 }
 
 function asObject(value) {
@@ -973,7 +963,7 @@ function BlockEditor({ blocks, onChange, variables }) {
       {blocks.map((block, index) => (
         <Card key={`${block.type}-${index}`} className="border-zinc-200">
           <CardBody className="p-3">
-            <div className="flex items-center justify-between gap-3 mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 mb-2">
               <div className="flex items-center gap-2">
                 <Badge tone="neutral">{block.type}</Badge>
                 <span className="whitespace-nowrap text-14 text-ink-tertiary">Block {index + 1}</span>
@@ -1105,12 +1095,14 @@ const staysOnEmailTemplates = (url) => new URLSearchParams(url.hash.replace(/^#/
 // saved, otherwise only after staff choose to discard the changes.
 function useUnsavedEmailEdits({ detail, versionId, draft, settings, ask }) {
   const version = detail?.versions?.find((v) => v.id === versionId);
-  const dirty = changed(draft, draftFromVersion(version)) || changed(settings, settingsFromTemplate(detail?.template));
+  const unsaved = { write: changed(draft, draftFromVersion(version)), settings: changed(settings, settingsFromTemplate(detail?.template)) };
+  const dirty = unsaved.write || unsaved.settings;
   useUnsavedLeaveGuard(dirty, undefined, { samePageKeepsWork: staysOnEmailTemplates });
-  return async (run) => {
+  const leaveEdits = async (run) => {
     if (dirty && !(await ask(`Discard unsaved changes to “${detail.template.name}”?`, { confirmLabel: "Discard changes" }))) return;
     run();
   };
+  return { leaveEdits, unsaved };
 }
 
 // A link opens its template once, also while the panel is open. Without one the first
@@ -1144,6 +1136,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const [search, setSearch] = useState("");
   // The first template loads by itself; a phone keeps the list until staff open one.
   const [paneOpen, setPaneOpen] = useState(false);
+  const [editorTab, setEditorTab] = useState("write");
   const [newTemplateOpen, setNewTemplateOpen] = useState(false);
   const [newTemplate, setNewTemplate] = useState(defaultNewTemplate());
   const [detail, setDetail] = useState(null);
@@ -1333,6 +1326,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     setFixtureName("");
     setPayload("{}");
     setPreview(null);
+    setEditorTab("write");
     loadDetail(selectedKey);
   }, [selectedKey, loadDetail]);
 
@@ -1368,7 +1362,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const detailMatchesSelected = Boolean(selectedKey && detail?.template?.template_key === selectedKey);
   const detailWriteDisabled = busy || !detailMatchesSelected;
   const canEdit = Boolean(detailMatchesSelected && draft && selectedVersion?.status === "draft");
-  const leaveEdits = useUnsavedEmailEdits({ detail, versionId: selectedVersionId, draft, settings: templateSettings, ask });
+  const { leaveEdits, unsaved } = useUnsavedEmailEdits({ detail, versionId: selectedVersionId, draft, settings: templateSettings, ask });
   const openTemplate = (key, opened) => {
     const open = () => {
       setSelectedKey(key);
@@ -1378,6 +1372,9 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     return key === selectedKey ? open() : leaveEdits(open);
   };
   useLinkedEmailTemplate({ templates, routeHash, openTemplate, setSelectedKey });
+
+  const checked = preview?.audiencePreview;
+  const audienceResult = checked?.scheduledServiceId === audienceAppointmentId.trim() && checked.templateKey === selectedKey ? checked : null;
 
   const parsedPayload = () => {
     try {
@@ -1472,6 +1469,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
 
   const renderPreview = async () => {
     if (!detailMatchesSelected || !selectedVersionId) return;
+    setEditorTab("preview");
     setBusy(true);
     setToast("");
     try {
@@ -1742,6 +1740,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
 
   const deleteFixture = async () => {
     if (!detailMatchesSelected || !selectedFixtureId || fixtures.length <= 1) return;
+    if (!(await ask(`Delete the sample data “${selectedFixture?.name}”? This can't be undone.`, { confirmLabel: "Delete sample" }))) return;
     setBusy(true);
     setToast("");
     try {
@@ -1861,221 +1860,62 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
               onDelete={deleteTemplate}
             />
           </CardHeader>
-          <CardBody className="space-y-4">
-            <TemplateSettingsPanel
-              settings={templateSettings}
-              groups={groups}
-              busy={detailWriteDisabled}
-              onChange={setTemplateSettings}
-              onSave={saveTemplateSettings}
-            />
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label className="text-14 text-ink-secondary">Version</label>
-                <Select
-                  className="mt-1"
-                  value={selectedVersionId || ""}
-                  onChange={(e) => {
-                    const version = detail?.versions?.find((v) => v.id === e.target.value);
-                    leaveEdits(() => {
-                      setSelectedVersionId(version.id);
-                      setDraft(draftFromVersion(version));
-                      setPreview(null);
-                    });
-                  }}
+          <CardBody>
+            <EmailTemplateTabs
+              tab={editorTab}
+              onTab={setEditorTab}
+              unsaved={unsaved}
+              write={(
+                <EmailWritePane
+                  versions={detail?.versions || []}
+                  versionId={selectedVersionId}
+                  onVersion={(id) => leaveEdits(() => {
+                    setSelectedVersionId(id);
+                    setDraft(draftFromVersion(detail.versions.find((v) => v.id === id)));
+                    setPreview(null);
+                  })}
+                  variables={variables}
+                  draft={draft}
+                  canEdit={canEdit}
+                  onDraft={setDraft}
                 >
-                  {(detail?.versions || []).map((v) => (
-                    <option key={v.id} value={v.id}>
-                      v{v.version_number} - {v.status}
-                    </option>
-                  ))}
-                </Select>
-              </div>
-              <div>
-                <label className="text-14 text-ink-secondary">Allowed variables</label>
-                <div className="mt-1 flex gap-1 flex-wrap">
-                  {variables.map((v) => (
-                    <Badge key={v} tone="neutral">
-                      {`{{${v}}}`}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {draft && (
-              <>
-                <div>
-                  <label className="text-14 text-ink-secondary">Subject</label>
-                  <Input
-                    className="mt-1"
-                    value={draft.subject}
-                    disabled={!canEdit}
-                    onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
+                  <BlockEditor blocks={draft?.blocks || []} variables={variables} onChange={(blocks) => setDraft({ ...draft, blocks })} />
+                </EmailWritePane>
+              )}
+              preview={(
+                <div className="space-y-4">
+                  <RenderedEmail preview={preview} />
+                  <SampleDataCard
+                    samples={fixtures}
+                    sample={selectedFixture}
+                    onSample={selectFixture}
+                    name={fixtureName}
+                    onName={setFixtureName}
+                    payload={payload}
+                    onPayload={setPayload}
+                    disabled={detailWriteDisabled}
+                    actions={{ create: createFixture, save: saveFixture, setDefault: setDefaultFixture, remove: deleteFixture }}
+                    audience={AUDIENCE_PREVIEW_TEMPLATE_KEYS.includes(selectedKey) && {
+                      value: audienceAppointmentId,
+                      onChange: (id) => { setAudienceAppointmentId(id); setPreview(null); },
+                      result: audienceResult,
+                    }}
+                    test={{ email: testEmail, onEmail: setTestEmail, send: sendTest }}
                   />
                 </div>
-                <div>
-                  <label className="text-14 text-ink-secondary">Preview text</label>
-                  <Input
-                    className="mt-1"
-                    value={draft.previewText}
-                    disabled={!canEdit}
-                    onChange={(e) => setDraft({ ...draft, previewText: e.target.value })}
-                  />
-                </div>
-                <div>
-                  <div className="flex items-center justify-between gap-3 mb-2">
-                    <label className="text-14 text-ink-secondary">Structured body blocks</label>
-                    {!canEdit && <span className="text-14 text-ink-tertiary">Create a draft to edit</span>}
-                  </div>
-                  {canEdit ? (
-                    <BlockEditor
-                      blocks={draft.blocks}
-                      variables={variables}
-                      onChange={(blocks) => setDraft({ ...draft, blocks })}
-                    />
-                  ) : (
-                    <div className="space-y-2">
-                      {draft.blocks.map((b, idx) => (
-                        <div key={idx} className="rounded-sm border-hairline border-zinc-200 p-3 text-14 text-ink-secondary">
-                          <Badge tone="neutral">{b.type}</Badge>
-                          <div className="mt-2 whitespace-pre-wrap">
-                            {b.type === "details"
-                              ? asArray(b.rows).map((r) => `${r.label}: ${r.value}`).join("\n")
-                              : b.type === "cta"
-                                ? `${b.label} -> ${b.url_variable}`
-                                : b.type === "list" ? asArray(b.items).join("\n") : b.content}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
+              )}
+              settings={(
+                <TemplateSettingsPanel
+                  settings={templateSettings}
+                  groups={groups}
+                  busy={detailWriteDisabled}
+                  onChange={setTemplateSettings}
+                  onSave={saveTemplateSettings}
+                />
+              )}
+            />
           </CardBody>
         </Card>
-
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <Card>
-            <CardHeader>
-              <CardTitle>Preview data</CardTitle>
-            </CardHeader>
-            <CardBody className="space-y-3">
-              <div className="grid grid-cols-1 lg:grid-cols-[1fr_1fr_auto] gap-2">
-                <Select
-                  value={selectedFixtureId || ""}
-                  onChange={(e) => selectFixture(e.target.value)}
-                >
-                  {fixtures.length ? fixtures.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}{f.is_default ? " (default)" : ""}
-                    </option>
-                  )) : (
-                    <option value="">No preview data</option>
-                  )}
-                </Select>
-                <Input
-                  value={fixtureName}
-                  onChange={(e) => setFixtureName(e.target.value)}
-                  placeholder="Fixture name"
-                />
-                <div className="flex gap-2 flex-wrap">
-                  <Button variant="primary" size="sm" onClick={createFixture} disabled={detailWriteDisabled}>
-                    New
-                  </Button>
-                  <Button variant="primary" size="sm" onClick={saveFixture} disabled={detailWriteDisabled}>
-                    Save
-                  </Button>
-                </div>
-              </div>
-              <div className="u-scroll-strip -m-1 flex items-center gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-                {selectedFixture?.is_default ? (
-                  <Badge tone="strong">Default fixture</Badge>
-                ) : (
-                  <Button variant="primary" size="sm" onClick={setDefaultFixture} disabled={detailWriteDisabled || !selectedFixtureId}>
-                    Set default
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={deleteFixture}
-                  disabled={detailWriteDisabled || !selectedFixtureId || fixtures.length <= 1}
-                >
-                  Delete
-                </Button>
-              </div>
-              {AUDIENCE_PREVIEW_TEMPLATE_KEYS.includes(selectedKey) && (
-                <div className="space-y-2">
-                  <label htmlFor="email-audience-appointment" className="text-14 text-ink-secondary">Appointment ID for an audience check (optional)</label>
-                  <Input
-                    id="email-audience-appointment"
-                    value={audienceAppointmentId}
-                    onChange={(event) => { setAudienceAppointmentId(event.target.value); setPreview(null); }}
-                    placeholder="Paste an appointment UUID, then choose Preview"
-                  />
-                  {preview?.audiencePreview?.scheduledServiceId === audienceAppointmentId.trim() && preview.audiencePreview.templateKey === selectedKey && (
-                    <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-ink-secondary" role="status">
-                      {preview.audiencePreview.applies ? (
-                        <p>Before audience expansion: {preview.audiencePreview.before ? "Yes" : "No"}. After: {preview.audiencePreview.after ? "Yes" : "No"}.</p>
-                      ) : <p>This appointment’s audience is unchanged.</p>}
-                      <p>Email gate: {preview.audiencePreview.gateEnabled ? "Enabled" : "Off"}.</p>
-                      <p className="mt-2">{preview.audiencePreview.note}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-              <Textarea
-                rows={12}
-                value={payload}
-                onChange={(e) => setPayload(e.target.value)}
-                className="text-16 tabular-nums"
-              />
-              <div className="flex gap-2 flex-wrap items-center">
-                <Input
-                  value={testEmail}
-                  onChange={(e) => setTestEmail(e.target.value)}
-                  className="max-w-xs"
-                />
-                <Button variant="primary" onClick={sendTest} disabled={detailWriteDisabled}>
-                  Send test
-                </Button>
-              </div>
-            </CardBody>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex items-center gap-2">
-              <CardTitle>Rendered email</CardTitle>
-            </CardHeader>
-            <CardBody>
-              {preview ? (
-                <div className="space-y-3">
-                  <div>
-                    <div className="text-14 text-ink-secondary">Subject</div>
-                    <div className="text-14 font-medium text-zinc-900">{preview.subject}</div>
-                  </div>
-                  <iframe
-                    title="Email preview"
-                    srcDoc={preview.html}
-                    // sandbox with no allow-scripts / allow-same-origin: the
-                    // preview renders HTML/CSS but can't run scripts or navigate
-                    // in the admin origin, so a javascript: CTA in the template
-                    // can't execute when clicked.
-                    sandbox=""
-                    className="w-full h-[520px] rounded-sm border-hairline border-zinc-200 bg-white"
-                  />
-                </div>
-              ) : (
-                <div className="h-[520px] rounded-sm border-hairline border-dashed border-zinc-300 flex items-center justify-center text-14 text-ink-tertiary">
-                  Render a preview to inspect the final email.
-                </div>
-              )}
-            </CardBody>
-          </Card>
-        </div>
           </EmailTemplatePanes>
         </>
       )}

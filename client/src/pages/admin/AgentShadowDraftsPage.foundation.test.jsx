@@ -81,7 +81,7 @@ it('cancels the live voice approval without a write and restores the original tr
   const nativeConfirm = vi.spyOn(window, 'confirm');
   render(<AgentShadowDraftsPage />);
 
-  const approve = await screen.findByRole('button', { name: 'Approve — make this the live voice' });
+  const approve = await screen.findByRole('button', { name: 'Approve' });
   fireEvent.click(approve);
   const dialog = screen.getByRole('dialog');
   expect(within(dialog).getByText('It becomes the live voice guidance for the phone agent (and any future consumer). The previous approved version is superseded.')).toBeInTheDocument();
@@ -98,12 +98,12 @@ it('preserves every confirmed endpoint and payload behind the shared dialog', as
   render(<AgentShadowDraftsPage />);
 
   await openAndConfirm(
-    'Approve — make this the live voice',
+    'Approve',
     'Approve voice profile v2?',
     'Approve — make this the live voice',
   );
   await openAndConfirm(
-    'Revoke — back to base voice',
+    'Revoke',
     'Revoke voice profile v1?',
     'Revoke — back to base voice',
   );
@@ -118,7 +118,7 @@ it('preserves every confirmed endpoint and payload behind the shared dialog', as
     'Run exam — Claude leg',
   );
   await openAndConfirm(
-    'Accept — worth building (ships as a new prompt version)',
+    'Accept',
     'Accept this patch proposal (scheduling · invented fact)?',
     'Accept — worth building',
   );
@@ -239,7 +239,7 @@ it('guards a pending confirmation from duplicate writes and keeps a failed actio
   });
   render(<AgentShadowDraftsPage />);
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Approve — make this the live voice' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
   const dialog = screen.getByRole('dialog');
   const confirm = within(dialog).getByRole('button', { name: 'Approve — make this the live voice' });
   fireEvent.click(confirm);
@@ -260,11 +260,11 @@ it('guards a pending confirmation from duplicate writes and keeps a failed actio
 });
 
 it.each([
-  ['Approve — make this the live voice', 'Approve — make this the live voice', '/voice-profiles', 'Voice profile updated'],
-  ['Revoke — back to base voice', 'Revoke — back to base voice', '/voice-profiles', 'Voice profile updated'],
+  ['Approve', 'Approve — make this the live voice', '/voice-profiles', 'Voice profile updated'],
+  ['Revoke', 'Revoke — back to base voice', '/voice-profiles', 'Voice profile updated'],
   ['Top up sealed items', 'Top up sealed items', '/sealed-eval', 'Sealed items were updated'],
   ['Run exam — Claude leg', 'Run exam — Claude leg', '/sealed-eval', 'The exam run started'],
-  ['Accept — worth building (ships as a new prompt version)', 'Accept — worth building', '/pathology', 'Patch proposal updated'],
+  ['Accept', 'Accept — worth building', '/pathology', 'Patch proposal updated'],
   ['Enable auto-send', 'Enable auto-send', '/intent-modes', 'Auto-send mode was enabled'],
 ])('retries only the read after %s succeeds but its refresh fails', async (triggerName, confirmName, readPath, message) => {
   let writeCompleted = false;
@@ -451,4 +451,41 @@ it('renders Handed to staff for draft_abstained and shows safe-reply accuracy se
   expect(await screen.findByText('Handed to staff')).toBeInTheDocument();
   expect(screen.getByText(/safe reply \(7\/7\)/)).toBeInTheDocument();
   expect(screen.getByText(/handled \(3 staff\)/)).toBeInTheDocument();
+});
+
+it('searches the loaded drafts without another request and says when none match', async () => {
+  mockShadowData(undefined, async (url) => (url.endsWith('/shadow-drafts')
+    ? { drafts: [draftFor('scheduling', 'Scheduling Caller'), draftFor('general_question', 'General Caller')] }
+    : undefined));
+  render(<AgentShadowDraftsPage />);
+  await screen.findByText('General Caller');
+  await screen.findByRole('heading', { name: 'Sealed exam' });
+  const reads = adminFetch.mock.calls.length;
+
+  const search = screen.getByRole('searchbox', { name: 'Search drafts' });
+  fireEvent.change(search, { target: { value: 'general text' } });
+  expect(screen.getByText('General Caller')).toBeInTheDocument();
+  expect(screen.queryByText('Scheduling Caller')).not.toBeInTheDocument();
+  fireEvent.change(search, { target: { value: 'nobody' } });
+  expect(screen.getByText('No loaded drafts match your search.')).toBeInTheDocument();
+  expect(adminFetch.mock.calls).toHaveLength(reads);
+});
+
+it('shows a locked intent as a plain fact, not an alert, with no action', async () => {
+  mockShadowData(undefined, async (url) => (url.endsWith('/intent-modes')
+    ? { gateEnabled: true, autoSendGateEnabled: true, intents: [{ intent: 'complaint', mode: 'shadow', locked: true, suggest: {} }] }
+    : undefined));
+  render(<AgentShadowDraftsPage />);
+  expect(await screen.findByText('Escalation: always shadow')).not.toHaveClass('text-alert-fg');
+  expect(screen.queryByRole('group', { name: 'complaint actions' })).not.toBeInTheDocument();
+});
+
+it('shows zero counts for accepted, corrected and ignored but hides empty pending and expired', async () => {
+  mockShadowData(undefined, async (url) => (url.endsWith('/intent-modes')
+    ? { gateEnabled: true, autoSendGateEnabled: true, intents: [{ intent: 'gratitude', mode: 'suggest', suggest: { suggested: 3, accepted: 2, pending: 0 } }] }
+    : undefined));
+  render(<AgentShadowDraftsPage />);
+  const counts = (await screen.findByText('suggested')).parentElement;
+  expect(counts).toHaveTextContent('3 suggested2 accepted0 corrected0 ignored');
+  expect(counts).not.toHaveTextContent(/pending|expired/);
 });

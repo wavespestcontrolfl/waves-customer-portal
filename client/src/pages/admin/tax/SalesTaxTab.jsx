@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
@@ -5,6 +6,7 @@ import {
   Button,
   Card,
   CardBody,
+  Field,
   Input,
   Select,
   Table,
@@ -65,6 +67,9 @@ function readableDate(value) {
   return `${MONTHS[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`;
 }
 
+// The server's notes carry their dates as 2026-11-20.
+const withReadableDates = (text) => String(text).replace(/\b\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/g, (day) => readableDate(day));
+
 const KINDS = [["month", "Month"], ["quarter", "Quarter"], ["half", "Half year"], ["year", "Year"]];
 const INDEXES = {
   month: MONTHS.map((label, i) => [i + 1, label]),
@@ -90,7 +95,7 @@ function Row({ label, value, strong, note, testId }) {
     <TR>
       <TD className={strong ? "font-semibold" : ""}>
         {label}
-        {note && <div className="text-sm font-normal text-ink-secondary">{note}</div>}
+        {note && <div className="text-sm font-normal text-ink-secondary">{withReadableDates(note)}</div>}
       </TD>
       <TD className={`text-right whitespace-nowrap align-top ${strong ? "font-semibold" : ""}`} data-testid={testId}>{value}</TD>
     </TR>
@@ -140,7 +145,7 @@ function FilingBox({ sheet, busy, onMarkFiled }) {
       <>
         {DOR_FILING_NOTE}
         <div className="flex flex-col gap-1 text-sm" data-testid="filing-done">
-          <strong>Filed {filing.filed_date}</strong>
+          <strong>Filed {readableDate(filing.filed_date)}</strong>
           <div>Amount paid: {money(filing.amount_paid)}</div>
           {filing.confirmation_number && <div>Confirmation number: {filing.confirmation_number}</div>}
         </div>
@@ -170,10 +175,16 @@ function FilingBox({ sheet, busy, onMarkFiled }) {
       {DOR_FILING_NOTE}
       <form onSubmit={submit} className="flex flex-col gap-2">
         <strong>Mark filed</strong>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input aria-label="Filed date" type="date" className="flex-1 min-w-[160px]" disabled={busy} value={filedDate} onChange={(e) => setFiledDate(e.target.value)} />
-          <Input aria-label="Amount paid" inputMode="decimal" className="flex-1 min-w-[140px]" disabled={busy} value={amount} onChange={(e) => setAmount(e.target.value)} />
-          <Input aria-label="Confirmation number" placeholder="Confirmation number" className="flex-1 min-w-[180px]" disabled={busy} value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
+        <div className="flex flex-wrap items-start gap-2">
+          <Field label="Filed date" className="flex-1 min-w-[160px]">
+            <Input type="date" disabled={busy} value={filedDate} onChange={(e) => setFiledDate(e.target.value)} />
+          </Field>
+          <Field label="Amount paid" className="flex-1 min-w-[140px]">
+            <Input inputMode="decimal" disabled={busy} value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </Field>
+          <Field label="Confirmation number" className="flex-1 min-w-[180px]">
+            <Input disabled={busy} value={confirmation} onChange={(e) => setConfirmation(e.target.value)} />
+          </Field>
         </div>
         {amountError && <ActionFeedback error>{amountError}</ActionFeedback>}
         <div>
@@ -238,17 +249,19 @@ export default function SalesTaxTab() {
         <CardBody className="flex flex-col gap-3 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="flex-1 min-w-[160px]">Florida sales tax return</strong>
-            <Select aria-label="Period type" className="w-36" value={kind} disabled={busy} onChange={onKind}>
-              {KINDS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-            </Select>
-            <Select aria-label="Year" className="w-28" value={String(year)} disabled={busy} onChange={(e) => setYear(Number(e.target.value))}>
-              {years.map((y) => <option key={y} value={y}>{y}</option>)}
-            </Select>
-            {kind !== "year" && (
-              <Select aria-label="Period" className="w-32" value={String(index)} disabled={busy} onChange={(e) => setIndex(Number(e.target.value))}>
-                {INDEXES[kind].map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+              <Select aria-label="Period type" className="sm:w-36" value={kind} disabled={busy} onChange={onKind}>
+                {KINDS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
               </Select>
-            )}
+              <Select aria-label="Year" className="sm:w-28" value={String(year)} disabled={busy} onChange={(e) => setYear(Number(e.target.value))}>
+                {years.map((y) => <option key={y} value={y}>{y}</option>)}
+              </Select>
+              {kind !== "year" && (
+                <Select aria-label="Period" className="col-span-2 sm:w-32" value={String(index)} disabled={busy} onChange={(e) => setIndex(Number(e.target.value))}>
+                  {INDEXES[kind].map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                </Select>
+              )}
+            </div>
           </div>
           {sheetError && <ActionFeedback error>{sheetError}</ActionFeedback>}
           {!sheet && !sheetError && <div className="text-sm text-ink-secondary">Loading the worksheet…</div>}
@@ -260,29 +273,27 @@ export default function SalesTaxTab() {
                   {sheet.warnings.map((w) => <div key={w.code + w.text}>{w.text}</div>)}
                 </div>
               )}
-              <div className="overflow-x-auto max-w-full">
-                <Table>
-                  <THead>
-                    <TR>
-                      <TH>Line</TH>
-                      <TH className="text-right">Amount</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    <Row label="Line A, column 1 — Gross sales" value={money(sheet.lines.gross_sales)} />
-                    <Row label="Line A, column 2 — Exempt sales (residential work)" value={money(sheet.lines.exempt_sales)} />
-                    <Row label="Line A, column 3 — Taxable amount (commercial work)" value={money(sheet.lines.taxable_amount)} />
-                    <Row label="Line A, column 4 — Tax collected" value={money(sheet.lines.tax_collected)} />
-                    <Row label="Line 6 — Less lawful deductions (tax refunded)" value={money(sheet.lines.lawful_deductions)} />
-                    <Row label="Line 7 — Total tax due" value={money(sheet.lines.tax_due)} />
-                    <Row label="Line 15(d) — Surtax collected (part of column 4)" value={money(sheet.lines.surtax_collected)} />
-                    <Row label="Line 11 — Less collection allowance" value={money(sheet.lines.collection_allowance)} note={sheet.allowance_note} />
-                    <Row label="Line 12 — Penalty" value={money(sheet.lines.penalty)} note={sheet.penalty_note} />
-                    <Row label="Line 13 — Interest" value="DOR works it out when the return is late" />
-                    <Row label="Line 14 — Amount due with the return" value={money(sheet.lines.amount_due)} strong testId="amount-due" />
-                  </TBody>
-                </Table>
-              </div>
+              <Table>
+                <THead>
+                  <TR>
+                    <TH>Line</TH>
+                    <TH className="text-right">Amount</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  <Row label="Line A, column 1: Gross sales" value={money(sheet.lines.gross_sales)} />
+                  <Row label="Line A, column 2: Exempt sales (residential work)" value={money(sheet.lines.exempt_sales)} />
+                  <Row label="Line A, column 3: Taxable amount (commercial work)" value={money(sheet.lines.taxable_amount)} />
+                  <Row label="Line A, column 4: Tax collected" value={money(sheet.lines.tax_collected)} />
+                  <Row label="Line 6: Less lawful deductions (tax refunded)" value={money(sheet.lines.lawful_deductions)} />
+                  <Row label="Line 7: Total tax due" value={money(sheet.lines.tax_due)} />
+                  <Row label="Line 15(d): Surtax collected (part of column 4)" value={money(sheet.lines.surtax_collected)} />
+                  <Row label="Line 11: Less collection allowance" value={money(sheet.lines.collection_allowance)} note={sheet.allowance_note} />
+                  <Row label="Line 12: Penalty" value={money(sheet.lines.penalty)} note={sheet.penalty_note} />
+                  <Row label="Line 13: Interest" value="" note="DOR works it out when the return is late" />
+                  <Row label="Line 14: Amount due with the return" value={money(sheet.lines.amount_due)} strong testId="amount-due" />
+                </TBody>
+              </Table>
               <FilingBox key={sheet.filing?.id ?? "none"} sheet={sheet} busy={busy} onMarkFiled={markFiled} />
               {error && <ActionFeedback error>{error}</ActionFeedback>}
             </>
