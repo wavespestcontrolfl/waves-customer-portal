@@ -3,21 +3,18 @@
  * Renames the lead source and the synced campaign row that the ads sync created
  * under their old names. A row someone renamed by hand is left alone.
  */
-const NAMES = [
+const RENAMES = [
   { table: 'lead_sources', column: 'name', scope: { source_type: 'google_lsa' }, from: 'Google Local Services Ads' },
   { table: 'ad_campaigns', column: 'campaign_name', scope: { platform: 'google_lsa' }, from: 'Local Service Ads' },
 ];
-const TO = 'Google LSA';
-
-async function rename(knex, { table, column, scope }, from, to) {
-  if (!(await knex.schema.hasTable(table))) return;
-  await knex(table).where({ ...scope, [column]: from }).update({ [column]: to, updated_at: knex.fn.now() });
-}
 
 exports.up = async function up(knex) {
-  for (const entry of NAMES) await rename(knex, entry, entry.from, TO);
+  for (const { table, column, scope, from } of RENAMES) {
+    if (!(await knex.schema.hasTable(table))) continue;
+    await knex(table).where({ ...scope, [column]: from }).update({ [column]: 'Google LSA', updated_at: knex.fn.now() });
+  }
 };
 
-exports.down = async function down(knex) {
-  for (const entry of NAMES) await rename(knex, entry, TO, entry.from);
-};
+// Documented no-op: a rollback cannot tell the rows this renamed from a row
+// staff named "Google LSA" themselves, and the name is display only.
+exports.down = async function down() {};
