@@ -165,6 +165,26 @@
       "relocationReview": "Unchanged statistics GET moved from the Discounts screen into its own Stats section, read each time that section opens. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
     },
     {
+      "id": "cce615c80d478ba32bff7da8",
+      "module": "QuotePathPanel.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/QuotePathPanel.jsx",
+        "line": 58,
+        "handler": "QuotePathPanel"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/leads/analytics/quote-paths",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "j1tWcLmyHFazYhVVKxGgaYG2Fa6g1nQDDtNVyoqeR9Y",
+      "exception": {
+        "review": "Quote request vs quote wizard panel (Leads -> Analytics): admin-only aggregate read. Reviewed with server/tests/lead-quote-paths-postgres.test.js and client/src/pages/admin/QuotePathPanel.test.jsx.",
+        "reason": "Read-only: loads GET /admin/leads/analytics/quote-paths (adminAuthenticate + requireAdmin) and renders counts of people per path. No names or contacts in the response, no mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
+    },
+    {
       "id": "ee542f4900aa942100ee6ed4",
       "module": "HouseholdLinkStrip.jsx",
       "ui": {
@@ -1216,6 +1236,26 @@
       },
       "baselineFingerprint": "3OlXBmVvw8LArVHFTAEj52ADQ22EGUwdj1Oj4ZFupIE",
       "status": "unmapped"
+    },
+    {
+      "id": "06a6411755985f46c5272fbf",
+      "module": "CredentialsPage.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/CredentialsPage.jsx",
+        "line": 218,
+        "handler": "onRestore"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/credentials/:param/restore",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "QPGHHWogQAv5aXD53fcwS3F7_7Z2WWIfOjM_0lluMj4",
+      "exception": {
+        "review": "Admin audit program, compliance lane (owner 2026-12-19): Restore on an archived credential card. POST /api/admin/credentials/:id/restore (router.use adminAuthenticate + requireAdmin) clears archived_at of an archived row only, logs credential_restored, and answers 404 for a row that is not archived. Tests: server/tests/admin-credentials-route.test.js, client/src/pages/admin/CredentialsPage.test.jsx.",
+        "reason": "Restoring a public credential puts it back on service reports and the public credentials feed, so it stays an owner action on the Credentials tab; no Intelligence Bar tool is granted."
+      }
     },
     {
       "id": "06b2374b44df59ce22af4b84",
@@ -24320,6 +24360,9 @@
         "client/src/pages/admin/InventoryPage.stock-count.test.jsx"
       ]
     },
+    {"id":"0b75c0855ace0cd0c9bc556f","module":"ReviewVelocityEngine.jsx","ui":{"file":"client/src/pages/admin/ReviewVelocityEngine.jsx","line":689,"handler":"searchOutreachCandidates"},"operation":{"method":"GET","endpoint":"/admin/reviews/outreach-candidates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ESPGAttpnkJ-59-skuUG6a_W_1JkYCrt9q5NY1Lsv7w","tools":[],"evidence":["client/src/pages/admin/ReviewVelocityEngine.test.jsx"],"exception":{"review":"Staff search fixes (owner 2026-12-22): exact request reviewed; method, endpoint and auth guard unchanged.","reason":"Read only. The same outreach-candidates list the page already loads, narrowed by the typed search; it sends nothing. No Intelligence Bar capability is claimed."}},
+    {"id":"6ed88aaab674b1de8f28df34","module":"shared admin","ui":{"file":"client/src/components/schedule/MobileItemDiscountPickerSheet.jsx","line":70,"handler":"useSavedDiscounts"},"operation":{"method":"GET","endpoint":"/admin/discounts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TrldXL_EpwHCPWYUAvw-Q7hA8ZCCvZHa9eUMETC1JO0","tools":[],"evidence":["client/src/components/failedSearchNotice.test.jsx"],"exception":{"review":"Staff search fixes (owner 2026-12-22): exact request reviewed; method, endpoint and auth guard unchanged.","reason":"Read only. The same saved discounts request as before, moved into its own hook so a failed load can be shown. No Intelligence Bar capability is claimed."}},
+    {"id":"c33d18373f261130ac1a73ca","module":"AgentShadowDraftsPage.jsx","ui":{"file":"client/src/pages/admin/AgentShadowDraftsPage.jsx","line":148,"handler":"DraftList"},"operation":{"method":"GET","endpoint":"/admin/agents/shadow-drafts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"E1K7LcaTiOSgQnhQOjYX6KO5fNvKhSXlAc84TQZshbc","tools":[],"evidence":["client/src/pages/admin/AgentShadowDraftsPage.foundation.test.jsx"],"exception":{"review":"Staff search fixes (owner 2026-12-22): exact request reviewed; method, endpoint and auth guard unchanged.","reason":"Read only. The same shadow drafts list the page already loads, narrowed by the typed search. No Intelligence Bar capability is claimed."}},
     {
       "id": "9092448f9d7773c4e4a75dbc",
       "module": "shared admin",
@@ -43968,7 +44011,10 @@
     {"id":"2338756e8f7761257f77ebda","module":"calls","ui":{"file":"client/src/pages/admin/calls/VoicemailQueue.jsx","line":25,"handler":"useReturned"},"operation":{"method":"GET","endpoint":"/admin/voicemail/returned","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"F5LcJ7gxWe6NMtORgQtvHcnDBpJdcxak0i5lK-zWedc","evidence":["client/src/pages/admin/CallLogTabV2.voicemail.test.jsx"],"exception":{"review":"2026-12-21 Voicemail tab (PR #10208): focused Vitest plus phone and desktop screenshots","reason":"Read-only check of which listed voicemails were already returned (callback, delivered text, or answered call). No write or Intelligence Bar action."}},
     {"id":"a21b99e50b9015d8fea6ec75","module":"calls","ui":{"file":"client/src/pages/admin/calls/VoicemailQueue.jsx","line":56,"handler":"setDone"},"operation":{"method":"GET","endpoint":"/admin/voicemail/:param/done","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"UL6BMqCStJo_KBCy1-hAvBCLA2TfmyAZnusWPETaG6k","evidence":["client/src/pages/admin/CallLogTabV2.voicemail.test.jsx"],"exception":{"review":"2026-12-21 Voicemail tab (PR #10208): focused Vitest plus phone and desktop screenshots","reason":"Staff Mark done / Reopen on one voicemail in the Voicemail tab: an office-only call_log stamp with no customer contact. Not offered as an Intelligence Bar write."}},
     {"id":"a2686517d9edd2c17e4d5107","module":"CallLogTabV2.jsx","ui":{"file":"client/src/pages/admin/CallLogTabV2.jsx","line":634,"handler":"useVoicemailList"},"operation":{"method":"GET","endpoint":"/admin/calls","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"nEvoZu27xG13Hh-ZLWeqi0GhV-c0UnNVR5GPgIvHhrM","evidence":["client/src/pages/admin/CallLogTabV2.voicemail.test.jsx"],"exception":{"review":"2026-12-21 Voicemail tab (PR #10208): focused Vitest plus phone and desktop screenshots","reason":"Read-only 30-day voicemail list for the Voicemail tab (the existing calls read filtered to voicemail). No write or Intelligence Bar action."}},
-    {"id":"0acc1792e759e618fd850c36","module":"shared admin","ui":{"file":"client/src/components/tech/TechMowingDayCard.jsx","line":71,"handler":"handlePick"},"operation":{"method":"POST","endpoint":"/admin/lawn-assessment/mowing-day","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"2DVLk5BfT9xFZQ5DsRRzi8jMWlxkNUh7Wbk_-uDjBMM","exception":{"review":"On-site technician mowing-day capture inside FastCompleteLawnSheet (owner 2026-12-21, mow line): traced against server/routes/admin-lawn-assessment.js POST /mowing-day with technicianServicesCustomer, assertVisitStillOwned, property-preferences advisory lock, verifyVisitMatchesPrimaryHome, and compare-and-swap against overwriting customer entries; covered by server/tests/tech-mowing-day-capture.test.js and client/src/components/tech/TechMowingDayCard.test.jsx.","reason":"Field-only one-tap capture shown inside the technician Fast Complete lawn sheet only when nothing is saved under Mowing. Office/admin mowing-day edits continue through the existing Customer 360 property-preferences flow; Intelligence Bar parity is not required for this field capture shortcut."}}
+    {"id":"0acc1792e759e618fd850c36","module":"shared admin","ui":{"file":"client/src/components/tech/TechMowingDayCard.jsx","line":71,"handler":"handlePick"},"operation":{"method":"POST","endpoint":"/admin/lawn-assessment/mowing-day","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"2DVLk5BfT9xFZQ5DsRRzi8jMWlxkNUh7Wbk_-uDjBMM","exception":{"review":"On-site technician mowing-day capture inside FastCompleteLawnSheet (owner 2026-12-21, mow line): traced against server/routes/admin-lawn-assessment.js POST /mowing-day with technicianServicesCustomer, assertVisitStillOwned, property-preferences advisory lock, verifyVisitMatchesPrimaryHome, and compare-and-swap against overwriting customer entries; covered by server/tests/tech-mowing-day-capture.test.js and client/src/components/tech/TechMowingDayCard.test.jsx.","reason":"Field-only one-tap capture shown inside the technician Fast Complete lawn sheet only when nothing is saved under Mowing. Office/admin mowing-day edits continue through the existing Customer 360 property-preferences flow; Intelligence Bar parity is not required for this field capture shortcut."}},
+    {"id":"7c71bdef19cba21a9a120b99","module":"shared admin","ui":{"file":"client/src/components/schedule/BeforeYouGoBox.jsx","line":30,"handler":"staffRequest"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"_e2jEX1-60NKE1i-ty1UVlDL9EzG11f4XJTRtgv6_DA","exception":{"review":"Visit notes box (owner 2026-12-22 \"build\"): GET/POST /api/admin/schedule/:id/visit-notes traced against server/routes/admin-visit-notes.js and services/visit-call-notes.js; tests in visit-call-notes-postgres.test.js and BeforeYouGoBox.test.jsx.","reason":"Reads what a caller said about getting in, and records one staff tap (done, wrong, add to visit, not needed, confirmed) on that visit. Sends nothing. The tap is a person judging a call note while looking at the stop, so it stays on the stop; no Intelligence Bar tool is granted."}},
+    {"id":"ad811cc9ab374967256c9d74","module":"shared admin","ui":{"file":"client/src/components/schedule/BeforeYouGoBox.jsx","line":59,"handler":"useVisitNotes"},"operation":{"method":"GET","endpoint":"/admin/schedule/:param/visit-notes","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"eG9yFyWZeoB1_WNNjM3XqxVjTxzgh281ngODg-aVxGE","exception":{"review":"Visit notes box (owner 2026-12-22 \"build\"): GET/POST /api/admin/schedule/:id/visit-notes traced against server/routes/admin-visit-notes.js and services/visit-call-notes.js; tests in visit-call-notes-postgres.test.js and BeforeYouGoBox.test.jsx.","reason":"Reads what a caller said about getting in, and records one staff tap (done, wrong, add to visit, not needed, confirmed) on that visit. Sends nothing. The tap is a person judging a call note while looking at the stop, so it stays on the stop; no Intelligence Bar tool is granted."}},
+    {"id":"bad2bcb58dcc8efd092561bb","module":"shared admin","ui":{"file":"client/src/components/schedule/BeforeYouGoBox.jsx","line":73,"handler":"useVisitNotes"},"operation":{"method":"POST","endpoint":"/admin/schedule/:param/visit-notes","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"6Lr6n-U65B77RwvvK6AYryvBFBpn1dH2_DouOE-iAvE","exception":{"review":"Visit notes box (owner 2026-12-22 \"build\"): GET/POST /api/admin/schedule/:id/visit-notes traced against server/routes/admin-visit-notes.js and services/visit-call-notes.js; tests in visit-call-notes-postgres.test.js and BeforeYouGoBox.test.jsx.","reason":"Reads what a caller said about getting in, and records one staff tap (done, wrong, add to visit, not needed, confirmed) on that visit. Sends nothing. The tap is a person judging a call note while looking at the stop, so it stays on the stop; no Intelligence Bar tool is granted."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

@@ -259,5 +259,3 @@ html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution .schedule
 .phone-day-stop[data-next-visit] .phone-visit-rain { color: white; }
 .phone-day-stop[data-next-visit] .phone-visit-tags > .ui-tag { color: white; }
 .phone-day-stop[data-next-visit] .phone-visit-rain .text-alert-fg { background: var(--surface-primary); padding-inline: 4px; border-radius: 4px; }
-.phone-next-note { display: block; margin-top: 7px; padding: 6px 9px; border-radius: 8px; font-size: 14px; background: #04395e; }
-.phone-next-warning { color: #78350f; background: #fef3c7; font-weight: 600; }

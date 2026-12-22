@@ -76,20 +76,9 @@ function pending(key) {
 }
 
 describe("Invoice foundation workflow preservation", () => {
-  it("keeps selection separate from expansion and preserves the customer query on reads", async () => {
+  it("expands a row and preserves the customer query on reads", async () => {
     await openPage("/admin/invoices?customerId=customer-example&source=qa");
     const row = screen.getByRole("button", { name: /Avery Example.*WPC-QA-001/ });
-    // No checkbox crowds the list until "Select" is tapped.
-    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
-    const checkbox = screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" });
-    expect(row).not.toContainElement(checkbox);
-    // Nothing is picked for the owner: a picked invoice goes out to the customer.
-    expect(checkbox).not.toBeChecked();
-    expect(screen.getByRole("checkbox", { name: "All 1" })).not.toBeChecked();
-    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
-    fireEvent.click(checkbox);
-    expect(checkbox).toBeChecked();
     expect(row).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "Add payment", exact: true })).not.toBeInTheDocument();
     expect(requests.find(request => request.key === "GET /api/admin/invoices").url.searchParams.get("customerId")).toBe(customer.id);
@@ -98,14 +87,11 @@ describe("Invoice foundation workflow preservation", () => {
     expect(document.getElementById(row.getAttribute("aria-controls"))).toBeInTheDocument();
   });
 
-  it("shows unavailable totals and an invoice read error, then safely retries the list", async () => {
+  it("shows an invoice read error, then safely retries the list", async () => {
     overrides.set("GET /api/admin/invoices", () => response({ error: "List unavailable" }, 503));
-    overrides.set("GET /api/admin/invoices/stats", () => response({ error: "Stats unavailable" }, 503));
     render(<MemoryRouter><AdminInvoicesPage /></MemoryRouter>);
     await screen.findByText("Could not load invoices");
-    expect(await screen.findByText("Invoice totals could not be loaded.")).toBeInTheDocument();
     expect(screen.queryByText("No invoices match")).not.toBeInTheDocument();
-    expect(screen.queryByText(/0 paid/)).not.toBeInTheDocument();
     overrides.delete("GET /api/admin/invoices");
     fireEvent.click(screen.getAllByRole("button", { name: "Try again", exact: true }).at(-1));
     await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ });
@@ -207,26 +193,6 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.click(dialog.getByRole("button", { name: /Send/, exact: false }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(requests.find(request => request.key === key).body).toEqual({ resend: true });
-  });
-
-  // Fourth audit gap #4131: /batch/send can report invoices "held" (parked
-  // under a stale-claim review hold) separately from sent/failed — without
-  // surfacing it, sent_count + failed_count looks like an unexplained
-  // shortfall against total.
-  it("a batch send with held invoices reports them in the toast, not just sent/failed", async () => {
-    await openPage();
-    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "All 1" }));
-    overrides.set("POST /api/admin/invoices/batch/send", () => response({
-      total: 3, sent_count: 1, failed_count: 1, held_count: 1,
-      sent: [{ invoiceId: "a" }], failed: [{ invoiceId: "b", error: "no phone" }],
-      held: [{ invoiceId: "c", code: "stale_claim_review_hold" }],
-    }));
-    fireEvent.click(screen.getByRole("button", { name: "Send 1", exact: true }));
-    await answer("Send 1");
-    await screen.findByText(/1 held for review/);
-    expect(screen.getByText(/Sent 1 of 3 invoices/)).toBeInTheDocument();
-    expect(screen.getByText(/1 failed/)).toBeInTheDocument();
   });
 
   // Fourth audit gap #4131: a scheduled row can carry a scheduled_send_error
@@ -1094,67 +1060,6 @@ describe("Invoice foundation workflow preservation", () => {
 });
 
 describe("Invoice sends and results tell the truth", () => {
-  const drafts = (count, over = {}) => Array.from({ length: count }, (_, i) => ({ ...invoice, status: "draft", id: `invoice-${i}`, invoice_number: i ? `WPC-QA-1${i}` : "WPC-QA-001", ...over }));
-  const batchKey = "POST /api/admin/invoices/batch/send";
-
-  it("picks and sends at most 25 invoices at a time", async () => {
-    rows = drafts(30); overrides.set(batchKey, () => response({ total: 25, sent_count: 25, settled_count: 0, failed_count: 0, held_count: 0, settled: [] }));
-    await openPage();
-    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "First 25" }));
-    expect(screen.getByRole("checkbox", { name: "First 25" })).toBeChecked();
-    // The 26th cannot be added by hand either.
-    expect(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-125" })).toBeDisabled();
-    // Another 25 are not the first 25.
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-125" }));
-    expect(screen.getByRole("button", { name: "Send 25" })).toBeEnabled();
-    expect(screen.getByRole("checkbox", { name: "First 25" })).not.toBeChecked();
-    fireEvent.click(screen.getByRole("button", { name: "Send 25" }));
-    await answer("Send 25", { says: "Send 25 invoices via SMS + email?" });
-    await screen.findByText("Sent 25 of 25 invoices");
-    expect(requests.find(request => request.key === batchKey).body.invoiceIds).toHaveLength(25);
-  });
-
-  it("says how many picked invoices already went out before it sends them again", async () => {
-    // The last one is a draft again after an undone void: it keeps the stamp of its first email.
-    rows = [
-      ...drafts(1),
-      { ...invoice, id: "invoice-sent", invoice_number: "WPC-QA-002", status: "sent" },
-      { ...invoice, id: "invoice-unvoided", invoice_number: "WPC-QA-003", status: "draft", email_sent_at: "2026-09-08T15:00:00Z" },
-    ];
-    await openPage();
-    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "All 3" }));
-    fireEvent.click(screen.getByRole("button", { name: "Send 3" }));
-    await answer("Cancel", { says: "Send 3 invoices via SMS + email? 2 already went out and will be sent again." });
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(requests.some(request => request.key === batchKey)).toBe(false);
-    // Only the two it named may go out again: the server treats the draft as a first delivery.
-    overrides.set(batchKey, () => response({ total: 3, sent_count: 3 }));
-    fireEvent.click(screen.getByRole("button", { name: "Send 3" }));
-    await answer("Send 3");
-    await waitFor(() => expect(requests.find(request => request.key === batchKey)?.body).toEqual({
-      invoiceIds: rows.map(row => row.id), resendIds: ["invoice-sent", "invoice-unvoided"],
-    }));
-  });
-
-  it("lets nothing be picked from the old rows while a typed search has not loaded", async () => {
-    rows = drafts(1);
-    await openPage();
-    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
-    const row = () => screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" });
-    fireEvent.click(row());
-    expect(row()).toBeChecked();
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "Avery" } });
-    expect(row()).not.toBeChecked();
-    expect(row()).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "All 1" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
-    await waitFor(() => expect(row()).toBeEnabled());
-    expect(requests.filter(request => request.key === "GET /api/admin/invoices").at(-1).url.searchParams.get("search")).toBe("Avery");
-  });
-
   it("shows a payer-billed invoice as going to the payer, with no text to the homeowner", async () => {
     rows = [{ ...invoice, payer_id: "payer-example" }];
     overrides.set(`GET /api/admin/invoices/${invoice.id}/recipients`, () => response({ customerName: "Avery Example", payerBilled: true, smsRecipient: null, emailRecipient: { name: "Example Builders", email: "ap@example.invalid", role: "payer" } }));

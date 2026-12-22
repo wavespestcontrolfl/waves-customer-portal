@@ -23,6 +23,7 @@ const { nanpPhoneProblem } = require('../utils/phone');
 const { leadServiceDisplay, catalogNameIndex } = require('../utils/lead-service-display');
 const { DIALED_PHONE_SQL, joinFirstContactLine, sourceEvidenceLabelSql, withSourceEvidence } = require('../services/lead-source-evidence');
 const { projectRelatedVisits } = require('../services/related-visit-links');
+const { withQuotePath, quotePathReport } = require('../services/lead-quote-paths');
 const { leadServiceDisplayLive } = require('../config/feature-gates');
 
 const { leadRelatedVisitQuery, RELATED_VISITS_LIMIT } = require('../services/lead-related-visits');
@@ -373,9 +374,9 @@ router.get('/analytics/overview', async (req, res, next) => {
       .reduce((s, r) => s + parseFloat(r.totalRevenue || 0), 0);
     const roi = costTotal > 0 ? Math.round((paidRevenue - costTotal) / costTotal * 1000) / 10 : 0;
 
-    // Cost per customer is the business's one cost to win a customer, as the scorecard
-    // shows it: all paid marketing in the last 90 days over the customers it won (owner
-    // 2026-12-20). It does not follow this page's dates. A failure leaves it null.
+    // Cost per customer is the business's one cost to win a plan customer, as the scorecard
+    // shows it: all paid marketing in the last 90 days over the plan customers it won (owner
+    // 2026-12-22). It does not follow this page's dates. A failure leaves it null.
     let cpa = null;
     try {
       cpa = (await require('./admin-ads').capitalAllocationFor('quarter')).headline.blendedCac;
@@ -441,6 +442,13 @@ router.get('/analytics/by-channel', async (req, res, next) => {
     }));
 
     res.json({ channels });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/leads/analytics/quote-paths — web form vs price tool, by person
+router.get('/analytics/quote-paths', async (_req, res, next) => {
+  try {
+    res.json(await quotePathReport());
   } catch (err) { next(err); }
 });
 
@@ -1057,7 +1065,7 @@ router.get('/', async (req, res, next) => {
 
     leads = withEstimatePreview(leads);
     res.json({
-      leads: withSourceEvidence(await withServiceDisplay(leads)),
+      leads: withSourceEvidence(await withQuotePath(await withServiceDisplay(leads))),
       total: parseInt(count, 10),
       page: pg,
       limit: lim,
@@ -1298,7 +1306,7 @@ router.get('/:id', async (req, res, next) => {
       console.error('[leads] call_log lookup failed (non-blocking):', e.message);
     }
 
-    const response = await require('../services/field-finding-photo').withLeadFieldFinding({ lead: withSourceEvidence(await withServiceDisplay([lead]))[0], activities, calls }, lead, activities);
+    const response = await require('../services/field-finding-photo').withLeadFieldFinding({ lead: withSourceEvidence(await withQuotePath(await withServiceDisplay([lead])))[0], activities, calls }, lead, activities);
     if (includeOutcomes) {
       const outcome = await relatedVisitsPromise;
       if (outcome.ok) {

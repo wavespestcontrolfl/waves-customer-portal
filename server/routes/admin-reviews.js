@@ -772,6 +772,17 @@ router.post('/:id/ai-reply', async (req, res, next) => {
 // requireAdmin: this returns full customer PII (name/phone/address/lifetime
 // revenue) and drives outbound SMS. The /incentives/* endpoints are already
 // admin-only; the PII-and-send surface must be at least as locked down.
+// `search` reaches every eligible customer, not only the 200 the page loads.
+const OUTREACH_CANDIDATE_SEARCH = {
+  nameGroups: [['customers.first_name', 'customers.last_name'], ['customers.service_contact_name']],
+  textExprs: [
+    'customers.first_name',
+    'customers.last_name',
+    'customers.service_contact_name',
+    "CONCAT_WS(', ', customers.address_line1, customers.city, customers.zip)",
+  ],
+  phoneExprs: ['customers.phone', 'customers.service_contact_phone'],
+};
 router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
   try {
     const days = Math.max(1, Math.min(365, parseInt(req.query.days, 10) || 90));
@@ -823,8 +834,8 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
         // has no production writer and reads $0/stale for every real customer.
         db.raw(`${LIFETIME_REVENUE_SQL} as lifetime_revenue`)
       )
-      .orderBy('customers.last_contact_date', 'desc')
-      .limit(200);
+      .modify(applyListSearch, req.query.search, OUTREACH_CANDIDATE_SEARCH)
+      .orderBy('customers.last_contact_date', 'desc').limit(200);
 
     // Get last completed service for each customer
     const customerIds = customers.map(c => c.id);
