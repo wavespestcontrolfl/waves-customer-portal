@@ -10,6 +10,7 @@ import {
 } from "../../../lib/emailDrafts";
 import { composePayload, composeReady, copiesPrint, filledCopies, forwardDraft, restoredCopies, sameCopies, withReply } from "./copies";
 import { adminFetch } from "./emailApi";
+import emailFiles, { dropUploads } from "./emailFiles";
 import { replyAddress } from "./replyAddress";
 import { formatSendAt } from "./scheduleSend";
 
@@ -138,7 +139,7 @@ function queuedMessage(status, sendAt, cleared) {
 }
 
 // The sent reply as the conversation shows it until the mail sync brings Gmail's own copy.
-function sentReplyRow(email, messageId, text, copies) {
+function sentReplyRow(email, messageId, text, copies, files) {
   return {
     id: `sent:${messageId}`,
     gmail_id: messageId,
@@ -147,6 +148,7 @@ function sentReplyRow(email, messageId, text, copies) {
     to_address: replyAddress(email),
     cc_address: copies.cc,
     bcc_address: copies.bcc,
+    attachments: files.map((file) => ({ id: file.id, filename: file.name, size_bytes: file.size })),
     body_text: text,
     received_at: new Date().toISOString(),
   };
@@ -339,17 +341,17 @@ export default function useEmailEditor(userId) {
     // A new or discarded draft in this conversation must not sit under an
     // older "Reply sent." banner that reads as if the new text went out.
     setSendFeedback(feedbackFor(id));
+    if (copies === null) dropUploads(draftSession, slotOf(id));
     // The store's answer: { saved } for this write, or null if it was refused.
-    // An emptied reply keeps its Cc and Bcc; discarding passes none.
+    // An emptied reply keeps its Cc, Bcc and files; discarding passes null.
     return changeDrafts((current) => withReply(current, id, text, copies === undefined ? current.copies[id] : copies));
   };
-  const setReplyCopies = (id, copies) => setReplyDraft(id, draftSession.drafts.replies[id] || "", copies);
+  const setReplyCopies = (id, lines) => setReplyDraft(id, draftSession.drafts.replies[id] || "", { ...lines, files: draftSession.drafts.copies[id]?.files });
   const setComposeForm = (update) => {
     setSendFeedback((current) => ({ ...current, compose: null }));
-    return changeDrafts((current) => ({
-      ...current,
-      compose: update(current.compose),
-    }));
+    const written = changeDrafts((current) => ({ ...current, compose: update(current.compose) }));
+    if (draftSession.drafts.compose === EMPTY_COMPOSE) dropUploads(draftSession, "compose");
+    return written;
   };
   const setComposeCopies = (copies) => setComposeForm(({ cc, bcc, ...rest }) => ({ ...rest, ...copies }));
   // Never over a new email in progress: that one opens instead, and says why.
@@ -360,8 +362,7 @@ export default function useEmailEditor(userId) {
     if (blocked) setSendFeedback(feedbackFor(null, "This email is still in progress. Send or discard it, then tap Forward again.", true));
   };
   const hasComposeDraft = Object.values(composeForm).some(Boolean);
-  const hasDrafts =
-    hasComposeDraft || Object.values(drafts.replies).some(Boolean);
+  const hasDrafts = hasComposeDraft || Object.values(drafts.replies).some(Boolean);
   const storageError = !saved;
   const recoveryNotice = storageError
     ? "Draft recovery is unavailable. Your text stays while navigating here; copy it before reloading or closing this tab."
@@ -440,7 +441,7 @@ export default function useEmailEditor(userId) {
         const submittedCurrent = (draftSession.replyRevisions[email.id] || 0) === revision;
         if (submittedCurrent) changeDrafts((current) => withReply(current, email.id, ""));
         const clearedRevision = draftSession.replyRevisions[email.id] || 0;
-        await onSent(email, sentReplyRow(email, messageId, text, copies));
+        await onSent(email, sentReplyRow(email, messageId, text, copies, drafts.copies[email.id]?.files || []));
         // The thread refresh can be slow; a reply typed during it is newer too.
         return submittedCurrent && (draftSession.replyRevisions[email.id] || 0) === clearedRevision;
       },
@@ -561,7 +562,7 @@ export default function useEmailEditor(userId) {
   // Checked BEFORE the server cancel, so a cancelled email always has a
   // place to land.
   const scheduledDraftBlocked = (draft) => (draft.replyEmailId
-    ? Boolean((draftSession.drafts.replies[draft.replyEmailId] || "").trim())
+    ? Boolean((draftSession.drafts.replies[draft.replyEmailId] || "").trim() || draftSession.drafts.copies[draft.replyEmailId]?.files)
     : Object.values(draftSession.drafts.compose).some(Boolean));
   // Returns false when blocked, { opened: false } when the tab could not
   // save the Sent-check guard (the draft does not open), else
@@ -629,6 +630,7 @@ export default function useEmailEditor(userId) {
     setReplyCopies,
     setComposeCopies,
     openForward,
+    ...emailFiles(draftSession, { setReplyDraft, setComposeForm }),
     showCompose,
     setShowCompose,
     sending: sending.reply,

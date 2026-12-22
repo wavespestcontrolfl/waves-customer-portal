@@ -5,10 +5,14 @@ import { registerReloadHold } from "./reloadHolds";
 const STORAGE_KEY = "waves_admin_email_drafts_v1";
 const savedForward = (value) => (typeof value?.id === "string" ? { forward: value } : null);
 export const EMPTY_COMPOSE = { to: "", subject: "", body: "" };
-// `copies` holds a reply's Cc and Bcc by email id; a new email keeps its own on `compose`.
+// `copies` holds a reply's Cc, Bcc and files by email id; a new email keeps its own on `compose`.
 const emptyDrafts = () => ({ compose: EMPTY_COMPOSE, replies: {}, copies: {} });
-// A draft saved before Cc and Bcc has neither: null.
-const savedCopies = (value) => (typeof value?.cc === "string" && typeof value?.bcc === "string" ? { cc: value.cc, bcc: value.bcc } : null);
+// What a draft carries beside its text; null when nothing.
+const savedCopies = (value) => {
+  const lines = typeof value?.cc === "string" && typeof value?.bcc === "string" ? { cc: value.cc, bcc: value.bcc } : null;
+  const files = Array.isArray(value?.files) ? value.files.filter((file) => typeof file?.id === "string" && typeof file.name === "string") : [];
+  return files.length ? { ...lines, files } : lines;
+};
 let activeSession = null;
 const warnBeforeDraftUnload = (event) => { event.preventDefault(); event.returnValue = ""; };
 // While the warning is on, an automatic reload of an out-of-date tab waits too.
@@ -30,7 +34,9 @@ function syncUnloadWarning(session) {
   // the attempt is reconciled, not just while the request is in flight.
   const unresolvedSend = Object.values(session.sending).some(Boolean)
     || Object.values(session.attempts).some((attempt) => UNRESOLVED_SEND_STATUSES.has(attempt?.status));
-  setUnloadWarning(unsavedText || unresolvedSend);
+  // A file still uploading is lost with the page.
+  const uploading = Object.values(session.uploads).flat().some((entry) => !entry.error);
+  setUnloadWarning(unsavedText || unresolvedSend || uploading);
 }
 
 export function loadEmailDrafts(userId) {
@@ -55,7 +61,7 @@ export function loadEmailDrafts(userId) {
         .map(([key, value]) => [key, { ...value, status: value.status === "running" ? "outcome_unknown" : value.status }]));
     }
   } catch { /* An unavailable/corrupt store must not prevent opening the inbox. */ }
-  activeSession = { userId, drafts, attempts, replyRevisions: {}, saved: true, sending: { compose: false, reply: false }, listeners: new Set() };
+  activeSession = { userId, drafts, attempts, replyRevisions: {}, saved: true, sending: { compose: false, reply: false }, uploads: {}, listeners: new Set() };
   syncUnloadWarning(activeSession);
   return activeSession;
 }
@@ -103,6 +109,14 @@ export function setEmailSending(session, kind, sending) {
   syncUnloadWarning(session);
   for (const notify of session.listeners) notify();
   return true;
+}
+
+// The files a draft is still waiting for: see pages/admin/email/emailFiles.js.
+export function setEmailUploads(session, slot, uploads) {
+  if (session !== activeSession) return;
+  session.uploads = { ...session.uploads, [slot]: uploads };
+  syncUnloadWarning(session);
+  for (const notify of session.listeners) notify();
 }
 
 export function updateEmailSendAttempt(session, key, attempt, expectedId = null) {
