@@ -53,6 +53,7 @@ jest.mock('../services/llm/call', () => ({
 
 const { dispatchWithFallback } = require('../services/llm/call');
 const { readVoiceFacts, validateVoiceFacts } = require('../services/visit-voice-facts');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 const router = require('../routes/admin-dispatch');
 
 const NOTE = 'Ghost ants on the kitchen counter and the back slider, light. Checked under the dishwasher like I promised, nothing there. '
@@ -924,9 +925,7 @@ describe('validateVoiceFacts: the web sweep', () => {
     expect(long.length).toBeGreaterThan(600);
     expect(readSweep(`${long}.`, { done: true, quote: long })).toBeNull();
     const noisy = `${'webs eaves swept brushed removed '.repeat(120)}. Swept the eaves.`;
-    const started = process.hrtime.bigint();
-    expect(readSweep(noisy, { done: true, quote: 'Swept the eaves' })).not.toBeNull();
-    expect(Number(process.hrtime.bigint() - started) / 1e6).toBeLessThan(250);
+    expectCpuUnder(250, () => { expect(readSweep(noisy, { done: true, quote: 'Swept the eaves' })).not.toBeNull(); });
   });
 
   test('webs only seen are not a sweep', () => {

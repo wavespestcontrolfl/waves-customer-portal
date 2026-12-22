@@ -154,7 +154,7 @@ export default function WinLossSlicesCard() {
       )}
 
       {!loading && !error && data && (data.resolved > 0 || hasAuditData) && (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {data.resolved > 0 && (
             <div>
               <div className="text-ui-body text-zinc-500 mb-1">

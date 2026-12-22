@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import { stopDirectionsHref } from '../../lib/directionsHref';
-import { buildScheduleQuickReplies } from '../../lib/scheduleQuickReplies';
 import { etDateString } from '../../lib/timezone';
 import { blockOfflineEnRoute } from '../../pages/admin/dispatchOfflineSupport';
 import useWavesBridgeCall from '../../pages/tech/useWavesBridgeCall';
@@ -90,7 +89,7 @@ export default function useNoticeActions({ techLine, request, onVisitMoved, onCh
     message: (visit) => {
       const target = openMessages && buildScheduleMessageTarget(visit, false);
       return target && { key: 'message', label: 'Message', run: () => openMessages(target.customer, {
-        layout: 'sheet', subtitle: target.subtitle, quickReplies: buildScheduleQuickReplies(target.greetingFirstName),
+        layout: 'sheet', subtitle: target.subtitle,
       }) };
     },
     call: (visit) => {

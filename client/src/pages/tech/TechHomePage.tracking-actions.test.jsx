@@ -146,18 +146,17 @@ afterEach(() => {
 });
 
 describe('TechHomePage — tracking card actions & deep link', () => {
-  it('opens Quick Move pre-set to running_late before first fetch, picks a later-only slot, opens Message with Running behind quick reply, and routes En Route through drivewayBridge', async () => {
+  it('opens Quick Move pre-set to running_late before first fetch, picks a later-only slot, opens Message in place, and routes En Route through drivewayBridge', async () => {
     mount('/admin/today', 'technician');
     const card = await screen.findByTestId('tracking-notice');
     expect(card).toHaveTextContent('Window ending soon');
 
-    // Message client reuses CustomerSmsPanel with the live "Running behind" quick reply.
+    // Message client reuses CustomerSmsPanel.
     // The notice can render before the route resolves its stop and enables actions.
     fireEvent.click(await within(card).findByRole('button', { name: 'Message' }));
     expect(mocks.openMessages).toHaveBeenCalledTimes(1);
-    const [customerArg, optsArg] = mocks.openMessages.mock.calls[0];
+    const [customerArg] = mocks.openMessages.mock.calls[0];
     expect(customerArg).toMatchObject({ id: 'cust-1', phone: '+19415550199' });
-    expect(optsArg.quickReplies.some((q) => q.label === 'Running behind')).toBe(true);
 
     // En Route routes through drivewayBridge (preserving earlier-stop guard).
     await waitFor(() => expect(within(card).getByRole('button', { name: 'En route' })).toBeEnabled());
