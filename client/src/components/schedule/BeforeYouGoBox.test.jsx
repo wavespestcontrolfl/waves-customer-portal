@@ -10,7 +10,8 @@ const line = { callId: 'call-1', key: 'access', label: 'Getting in', text: 'Key 
 const offer = { callId: 'call-1', key: 'contact:ab', label: 'Call to get in', text: '', saidBy: 'Dana', saidOn: '2026-12-12', person: { name: 'Terry Sample', roleLabel: 'Tenant', phone: '(941) 555-0142' } };
 const box = (fields = {}) => ({ lines: [], contact: null, offers: [], ...fields });
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+const signIn = (role) => localStorage.setItem('waves_admin_user', JSON.stringify({ role }));
+afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 describe('BeforeYouGoBox', () => {
   it('shows nothing when no caller told us anything, and nothing on a 404', async () => {
@@ -47,7 +48,27 @@ describe('BeforeYouGoBox', () => {
     expect(screen.getByText('Dana (landlord), Dec 14')).toBeInTheDocument();
   });
 
+  it("tells the technician when part of the contact's note was held back", async () => {
+    const contact = { callId: 'call-1', key: 'contact:ab', name: 'Terry Sample', text: '', withheld: true, heldCode: true, saidBy: 'Dana', saidOn: '2026-12-12', confirmed: false };
+    render(<BeforeYouGoBox visitId="v1" request={vi.fn().mockResolvedValue(box({ contact }))} />);
+    expect(await screen.findByText('This note mentions a code. Ask the office.')).toBeInTheDocument();
+  });
+
+  it('a technician in visit Details gets no office button; the office does', async () => {
+    const contact = { callId: 'call-1', key: 'contact:ab', name: 'Terry Sample', text: '', saidBy: 'Dana', saidOn: '2026-12-12', confirmed: false };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => ({ ok: true, json: async () => box({ contact }) }));
+    signIn('technician');
+    render(<OnSiteContactSection service={{ id: 'v1' }} canMessage={false} />);
+    await screen.findByText('Call to get in');
+    expect(screen.queryByRole('button', { name: 'Mark confirmed' })).not.toBeInTheDocument();
+    cleanup();
+    signIn('admin');
+    render(<OnSiteContactSection service={{ id: 'v1' }} canMessage />);
+    expect(await screen.findByRole('button', { name: 'Mark confirmed' })).toBeInTheDocument();
+  });
+
   it('never draws a suggestion outside the office, even if one is sent', async () => {
+    signIn('technician');
     render(<BeforeYouGoBox visitId="v1" request={vi.fn().mockResolvedValue(box({ lines: [line], offers: [offer] }))} />);
     await screen.findByText('Getting in');
     expect(screen.queryByText(/Terry Sample/)).not.toBeInTheDocument();
@@ -55,7 +76,8 @@ describe('BeforeYouGoBox', () => {
 
   it('keeps the old answer and says why when a tap is refused', async () => {
     const request = vi.fn().mockResolvedValueOnce(box({ offers: [offer] })).mockRejectedValueOnce(new Error('This visit already has an on-site contact.'));
-    render(<BeforeYouGoBox visitId="v1" request={request} office />);
+    signIn('admin');
+    render(<BeforeYouGoBox visitId="v1" request={request} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Add to visit: Terry Sample' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('This visit already has an on-site contact.');
     expect(screen.getByText(/Terry Sample/)).toBeInTheDocument();
@@ -72,6 +94,7 @@ describe('BeforeYouGoBox', () => {
   });
 
   it('shows the office the Call and Text buttons as soon as the contact is added', async () => {
+    signIn('admin');
     const saved = { name: 'Terry Sample', phone: '+19415550142', formattedPhone: '(941) 555-0142', role: 'tenant', roleLabel: 'Tenant' };
     vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce({ ok: true, json: async () => box({ offers: [offer] }) })

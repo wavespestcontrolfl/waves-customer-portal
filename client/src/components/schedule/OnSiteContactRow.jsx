@@ -100,13 +100,13 @@ export function OnSiteContactSection({ service, canMessage, onMessage, onClose, 
     ? <div className={className}><OnSiteContactRow contact={contact} visitId={service.id} onMessage={handleMessage} /></div>
     : null);
   if (!service?.id) return row(resolveOnSiteContact(service));
-  return <BeforeYouGoBox visitId={service.id} office className={className}>{(saved) => row(resolveOnSiteContact(service) || saved)}</BeforeYouGoBox>;
+  return <BeforeYouGoBox visitId={service.id} className={className}>{(saved) => row(resolveOnSiteContact(service) || saved)}</BeforeYouGoBox>;
 }
 
 export function JobOnSiteContactSection({ job }) {
   if (!job?.id) return null;
   return (
-    <BeforeYouGoBox visitId={job.id} office>
+    <BeforeYouGoBox visitId={job.id}>
       {(saved) => <JobOnSiteContact job={job} contact={resolveOnSiteContact(job) || saved} />}
     </BeforeYouGoBox>
   );

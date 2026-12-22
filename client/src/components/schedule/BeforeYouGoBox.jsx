@@ -3,6 +3,8 @@
 // code or suggestion, so nothing is hidden here. Empty renders nothing. Colors resolve inside .tech-field, else the office tokens.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
+import { useIsStaffAdmin } from '../../hooks/useStaffRole';
+import { Button } from '../ui';
 
 const C = {
   card: 'var(--tfx-card, var(--surface-primary, #ffffff))',
@@ -19,11 +21,10 @@ const S = {
   muted: { margin: '2px 0 0', color: C.muted },
   buttons: { display: 'flex', gap: 8, marginTop: 8 },
   head: { display: 'flex', alignItems: 'center', gap: 8 },
-  small: { flex: '0 0 auto', padding: '0 12px' },
-  button: { minHeight: 44, padding: '0 14px', flex: 1, borderRadius: 10, border: `1px solid ${C.border}`, background: 'transparent', color: C.text, fontSize: 14, fontWeight: 500, cursor: 'pointer' },
+  quiet: { borderRadius: 10, borderColor: C.border },
 };
 
-async function officeRequest(path, options) {
+async function staffRequest(path, options) {
   const res = await adminFetch(path, options);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
@@ -65,8 +66,9 @@ function useVisitNotes(visitId, request) {
   return { ...(state.id === visitId ? state : { box: null, failed: false }), busy, error, tap };
 }
 
-const Tap = ({ onClick, disabled, label, small = false, children }) => (
-  <button type="button" style={{ ...S.button, ...(small ? S.small : {}), opacity: disabled ? 0.6 : 1 }} disabled={disabled} onClick={onClick} aria-label={label}>{children}</button>
+// The app's own button, at the field size (48 px) on every screen.
+const Tap = ({ label, wide = false, variant = 'secondary', ...rest }) => (
+  <Button density="touch" variant={variant} className={`!min-h-12 ${wide ? 'flex-1' : 'shrink-0'}`} style={variant === 'secondary' ? S.quiet : undefined} aria-label={label} {...rest} />
 );
 
 // Which part the server left out, so a technician knows what to ask for.
@@ -84,10 +86,10 @@ function NoteLine({ line, showSource, busy, tap }) {
       <div style={S.head}>
         <span style={{ fontWeight: 500, flex: 1 }}>{line.label}{done ? ' · Done' : ''}{wrong ? ' · Marked wrong' : ''}</span>
         {done || wrong
-          ? <Tap small disabled={busy} onClick={() => tap(line, 'reopen')} label={`Undo: ${line.label}`}>Undo</Tap>
+          ? <Tap disabled={busy} onClick={() => tap(line, 'reopen')} label={`Undo: ${line.label}`}>Undo</Tap>
           : <>
-            <Tap small disabled={busy} onClick={() => tap(line, 'done')} label={`Done: ${line.label}`}>Done</Tap>
-            <Tap small disabled={busy} onClick={() => tap(line, 'wrong')} label={`Wrong: ${line.label}`}>Wrong</Tap>
+            <Tap disabled={busy} onClick={() => tap(line, 'done')} label={`Done: ${line.label}`}>Done</Tap>
+            <Tap disabled={busy} onClick={() => tap(line, 'wrong')} label={`Wrong: ${line.label}`}>Wrong</Tap>
           </>}
       </div>
       {line.text && <p style={{ ...S.text, ...(done || wrong ? { textDecoration: 'line-through', color: C.muted } : {}) }}>{line.text}</p>}
@@ -103,8 +105,9 @@ function ContactSource({ contact, office, showSource, busy, tap }) {
       <div style={{ fontWeight: 500 }}>Call to get in</div>
       <p style={S.text}>{contact.name} · {contact.confirmed ? 'Confirmed' : 'Not confirmed yet'}</p>
       {contact.text && <p style={S.text}>{contact.text}</p>}
+      {contact.withheld && <p style={S.muted}>{heldText(contact)}</p>}
       {showSource && <p style={S.muted}>{source(contact)}</p>}
-      {office && !contact.confirmed && <div style={S.buttons}><Tap disabled={busy} onClick={() => tap(contact, 'confirm')}>Mark confirmed</Tap></div>}
+      {office && !contact.confirmed && <div style={S.buttons}><Tap wide variant="primary" disabled={busy} onClick={() => tap(contact, 'confirm')}>Mark confirmed</Tap></div>}
     </div>
   );
 }
@@ -120,8 +123,8 @@ function Offer({ offer, busy, tap }) {
       {offer.otherCustomer && <p style={S.text}>This number is also another customer's number.</p>}
       <p style={S.muted}>{offer.usedOn ? `Used on the ${dayLabel(offer.usedOn)} visit` : source(offer)}</p>
       <div style={S.buttons}>
-        <Tap disabled={busy} onClick={() => tap(offer, 'put_on')} label={`Add to visit: ${person?.name || offer.label}`}>Add to visit</Tap>
-        {offer.callId && <Tap disabled={busy} onClick={() => tap(offer, 'dismiss')} label={`Not needed: ${person?.name || offer.label}`}>Not needed</Tap>}
+        <Tap wide variant="primary" disabled={busy} onClick={() => tap(offer, 'put_on')} label={`Add to visit: ${person?.name || offer.label}`}>Add to visit</Tap>
+        {offer.callId && <Tap wide disabled={busy} onClick={() => tap(offer, 'dismiss')} label={`Not needed: ${person?.name || offer.label}`}>Not needed</Tap>}
       </div>
     </div>
   );
@@ -147,7 +150,9 @@ function BoxCard({ box, office, className, error, ...taps }) {
 }
 
 // children(contact) lets the office rail show the contact a tap just saved, without waiting for the schedule to reload.
-export default function BeforeYouGoBox({ visitId, request = officeRequest, office = false, className = '', children = null }) {
+export default function BeforeYouGoBox({ visitId, request = staffRequest, className = '', children = null }) {
+  // The signed-in role, never the screen: a technician opens the same visit Details as the office.
+  const office = useIsStaffAdmin();
   const { box, failed, ...rest } = useVisitNotes(visitId, request);
   return (
     <>
