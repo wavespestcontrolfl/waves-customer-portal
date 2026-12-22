@@ -23,6 +23,12 @@ const services = [
     technicianId: user.id, address: '200 Example Court, Example City, FL 34201',
     serviceType: 'Quarterly Pest Control', completionProfile: { category: 'pest_control' }, windowStart: '16:00', windowEnd: '18:00', traceEligible: false },
 ];
+// The "Customer info" card on the brief reads this for each visit.
+const customerInfoRoutes = Object.fromEntries(services.map((service) => [`GET /api/admin/visit-customer-info/${service.id}`, () => ({ response: { info: {
+  customerId: service.customerId, editable: true, reason: null, secondHome: false,
+  sprinklers: { irrigationInchesPerWeek: null, irrigationRunMinutes: 20, irrigationZones: 6, irrigationControllerBrand: null, irrigationControllerModel: null, wateringDays: ['Tue'], showInches: false, fromLastHome: false, version: 'example' },
+  pets: { pets: [{ name: 'Example dog', type: 'Dog', breed: '' }], petsSecuredPlan: '', petDetails: '', version: 'example' },
+} } })]));
 
 function writeGallery(report) {
   const titles = { today: 'Today', 'access-plan': 'Access and approved plan', photos: 'Visit photos',
@@ -71,7 +77,7 @@ async function main() {
         }, user);
         page.on('pageerror', (error) => state.errors.push(error.message));
         page.on('console', (message) => { if (message.type() === 'error') state.consoleErrors.push({ text: message.text(), url: message.location().url }); });
-        const routes = new Map(Object.entries({
+        const routes = new Map(Object.entries({ ...customerInfoRoutes,
           '/api/admin/auth/me': user,
           '/api/admin/feature-flags': { flags: {} },
           '/api/tech/staff-documents/availability': { available: false },

@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import CustomerInfoCard from './CustomerInfoCard';
+
+const PATH = '/admin/visit-customer-info/svc-1';
+const facts = () => ({
+  customerId: 'c1', editable: true, reason: null, secondHome: false,
+  sprinklers: { irrigationInchesPerWeek: 0.75, irrigationRunMinutes: 20, irrigationZones: 6, irrigationControllerBrand: 'hunter', irrigationControllerModel: 'x2', wateringDays: ['Tue', 'Sat'], showInches: true, fromLastHome: false, version: 's1' },
+  pets: { pets: [{ name: 'Biscuit', type: 'Dog', breed: 'Beagle' }, { name: 'Mochi', type: 'Cat', breed: '' }], petsSecuredPlan: 'Inside', petDetails: '', version: 'p1' },
+});
+let info;
+let request;
+const show = async (props = {}) => {
+  render(<CustomerInfoCard request={request} serviceId="svc-1" {...props} />);
+  await screen.findByText('Sprinklers');
+};
+const puts = () => request.mock.calls.filter(([, options]) => options?.method === 'PUT').map(([path, options]) => ({ path, body: JSON.parse(options.body) }));
+const click = (name) => fireEvent.click(screen.getByRole('button', { name }));
+const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+describe('CustomerInfoCard', () => {
+  beforeEach(() => {
+    info = facts();
+    request = vi.fn(async () => ({ info }));
+  });
+  afterEach(cleanup);
+
+  it('shows what is on file before anything can be edited', async () => {
+    await show();
+    expect(request).toHaveBeenCalledWith(PATH);
+    for (const text of ['0.75', '20', '6', 'Hunter X2', 'Tue, Sat', '2', 'Biscuit · Dog · Beagle', 'Mochi · Cat', 'Inside']) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByRole('spinbutton')).toBeNull();
+  });
+
+  it('sends only the changed field, with the version that was shown', async () => {
+    await show();
+    click('Edit sprinklers');
+    type('Minutes per zone', '25');
+    click('Save sprinklers');
+    await screen.findByText('Saved.');
+    expect(puts()).toEqual([{ path: PATH, body: { section: 'sprinklers', customerId: 'c1', version: 's1', changes: { irrigationRunMinutes: '25' }, clear: [] } }]);
+  });
+
+  it('saving with nothing changed sends nothing', async () => {
+    await show();
+    click('Edit sprinklers');
+    click('Save sprinklers');
+    await screen.findByRole('button', { name: 'Edit sprinklers' });
+    expect(puts()).toEqual([]);
+  });
+
+  it('an emptied field asks first, and "Go back" sends nothing', async () => {
+    await show();
+    click('Edit sprinklers');
+    type('Minutes per zone', '');
+    click('Save sprinklers');
+    expect(screen.getByText('This removes minutes per zone (20) from the file.')).toBeTruthy();
+    expect(puts()).toEqual([]);
+    click('Go back');
+    click('Save sprinklers');
+    click('Remove and save');
+    await screen.findByText('Saved.');
+    expect(puts()[0].body).toMatchObject({ changes: {}, clear: ['irrigationRunMinutes'] });
+  });
+
+  it('another timer brand drops the model without a second question', async () => {
+    await show();
+    click('Edit sprinklers');
+    type('Timer brand', 'rachio');
+    expect(screen.queryByLabelText('Timer model')).toBeNull();
+    click('Save sprinklers');
+    await screen.findByText('Saved.');
+    expect(puts()[0].body).toMatchObject({ changes: { irrigationControllerBrand: 'rachio' }, clear: ['irrigationControllerModel'] });
+  });
+
+  it('numbers from the last home are sent again so the server can confirm them', async () => {
+    info.sprinklers.fromLastHome = true;
+    await show();
+    expect(screen.getByText(/old home/)).toBeTruthy();
+    click('Edit sprinklers');
+    click('Save sprinklers');
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(puts()[0].body.changes).toMatchObject({ irrigationRunMinutes: '20', irrigationInchesPerWeek: '0.75', wateringDays: ['Tue', 'Sat'] });
+  });
+
+  it('hides weekly inches when the server says it does not apply', async () => {
+    info.sprinklers.showInches = false;
+    await show();
+    expect(screen.queryByText('Inches per week')).toBeNull();
+    click('Edit sprinklers');
+    expect(screen.queryByLabelText('Inches per week')).toBeNull();
+  });
+
+  it('a removed pet leaves the others pointing at their own saved rows', async () => {
+    await show();
+    click('Edit pets');
+    click('Remove pet 1');
+    click('Add a pet');
+    type('Pet 2 name', 'Koi');
+    fireEvent.change(within(screen.getByRole('group', { name: 'Pet 2' })).getByLabelText('Kind'), { target: { value: 'Fish pond' } });
+    click('Save pets');
+    await screen.findByText('Saved.');
+    expect(puts()[0].body).toMatchObject({ section: 'pets', version: 'p1', changes: { pets: [{ from: 1, name: 'Mochi', type: 'Cat' }, { from: null, name: 'Koi', type: 'Fish pond' }] }, clear: [] });
+  });
+
+  it('removing every pet asks first', async () => {
+    await show();
+    click('Edit pets');
+    click('Remove pet 2');
+    click('Remove pet 1');
+    click('Save pets');
+    expect(screen.getByText('This removes all pets from the file.')).toBeTruthy();
+    click('Remove and save');
+    await screen.findByText('Saved.');
+    expect(puts()[0].body).toMatchObject({ changes: {}, clear: ['pets'] });
+  });
+
+  it('a save someone else beat is not repeated: the card shows what is on file now', async () => {
+    const newer = facts();
+    newer.sprinklers.irrigationRunMinutes = 35;
+    request = vi.fn(async (_path, options) => {
+      if (options) throw Object.assign(new Error('changed'), { status: 409, details: { code: 'info_changed', info: newer } });
+      return { info };
+    });
+    await show();
+    click('Edit sprinklers');
+    type('Minutes per zone', '25');
+    click('Save sprinklers');
+    expect(await screen.findByText(/Not saved. Someone else changed the sprinklers first/)).toBeTruthy();
+    expect(screen.getByText('35')).toBeTruthy();
+    expect(puts()).toHaveLength(1);
+  });
+
+  it('a refused save keeps the typing and says why', async () => {
+    request = vi.fn(async (_path, options) => {
+      if (options) throw Object.assign(new Error('Zones must be a whole number.'), { status: 400 });
+      return { info };
+    });
+    await show();
+    click('Edit sprinklers');
+    type('Zones', '7');
+    click('Save sprinklers');
+    expect((await screen.findByRole('alert')).textContent).toBe('Zones must be a whole number.');
+    expect(screen.getByLabelText('Zones').value).toBe('7');
+  });
+
+  it('a visit with no matched home shows the reason, no facts and no editor', async () => {
+    info = { customerId: 'c1', editable: false, reason: "This visit isn't matched to a home." };
+    render(<CustomerInfoCard request={request} serviceId="svc-1" />);
+    expect(await screen.findByText("This visit isn't matched to a home.")).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByText('Sprinklers')).toBeNull();
+  });
+
+  it('is read-only while the form is locked, and shows only the asked sections', async () => {
+    await show({ locked: true, sections: ['sprinklers'] });
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByText('Pets')).toBeNull();
+  });
+
+  it('shows nothing for a visit the server refuses, and offers another try for a failed load', async () => {
+    request = vi.fn(async () => { throw Object.assign(new Error('no'), { status: 403 }); });
+    const { container } = render(<CustomerInfoCard request={request} serviceId="svc-1" />);
+    await waitFor(() => expect(container.innerHTML).toBe(''));
+    cleanup();
+    request = vi.fn(async () => ({ info })).mockRejectedValueOnce(Object.assign(new Error('down'), { status: 500 }));
+    render(<CustomerInfoCard request={request} serviceId="svc-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Load again' }));
+    expect(await screen.findByText('Sprinklers')).toBeTruthy();
+  });
+});

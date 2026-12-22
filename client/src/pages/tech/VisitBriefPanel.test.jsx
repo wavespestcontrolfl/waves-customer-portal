@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
 import TechFieldVisit from './TechFieldVisit';
+// Reads its own facts (CustomerInfoCard.test.jsx); here it would only add to the request counts.
+vi.mock('../../components/visit/CustomerInfoCard', () => ({ default: () => null }));
 
 afterEach(() => {
   cleanup();

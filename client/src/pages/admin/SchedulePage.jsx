@@ -98,6 +98,7 @@ import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import HomeNoteSection from "../tech/HomeNoteSection";
+import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
 import VisitTextsSection from "../tech/VisitTextsSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
@@ -7809,6 +7810,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
       <JobCardStrip strip={card.strip} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
       <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} framed />
+      <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} />
       {card.paragraph?.text && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
       )}
