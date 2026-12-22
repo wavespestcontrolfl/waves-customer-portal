@@ -3243,6 +3243,19 @@ router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next)
   }
 });
 
+// POST /restock-requests/:id/count — how many containers an open request asks for (admin-only). Nothing is ordered.
+router.post('/restock-requests/:id/count', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid restock request id' });
+    const { count, sizeKey, expectedQuantity } = req.body || {};
+    const result = await inventoryOperations.changeRestockCount(req.params.id, { count, sizeKey, expectedQuantity }, { actorId: req.technicianId });
+    res.json({ success: true, request: result.request });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.details || {}) });
+    next(err);
+  }
+});
+
 // POST /restock-requests/:id/vendor-cancellation — the Restock tab's "Record
 // vendor cancellation": after the office has cancelled a dispatched automatic
 // order with the vendor, record it, so the request closes and a replacement can
