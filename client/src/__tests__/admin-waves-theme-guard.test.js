@@ -99,6 +99,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/agents/StatusStrip.jsx',
   'pages/admin/agents/WindowPresets.jsx',
   'pages/admin/AssessmentsHubPage.jsx',
+  'pages/admin/BankingPage.jsx',
   'components/admin/CashForecastTab.jsx',
   'pages/admin/LawnAssessmentPanel.jsx',
   'components/lawn/LawnVisitReview.jsx',
