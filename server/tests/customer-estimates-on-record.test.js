@@ -16,7 +16,8 @@ describe('whereEstimateOnCustomerRecord — query shape', () => {
   test('a customer with a usable phone gets the owned arm and the unowned-phone arm, keyed on the phone identity', () => {
     const { sql, bindings } = sqlFor({ id: ID, phone: '(941) 555-0142' });
     expect(sql).toContain('estimates.customer_id = ?');
-    expect(sql).toMatch(/COALESCE\(estimates\.customer_id,[\s\S]*IS NULL AND[\s\S]*estimates\.customer_phone/);
+    // The cheap phone test decides first; the owner lookup (a scan of leads) runs only behind it.
+    expect(sql).toMatch(/CASE WHEN [\s\S]*estimates\.customer_phone[\s\S]* = \? THEN COALESCE\(estimates\.customer_id,[\s\S]*IS NULL ELSE FALSE END/);
     expect(bindings[bindings.length - 1]).toBe('9415550142');
   });
 
