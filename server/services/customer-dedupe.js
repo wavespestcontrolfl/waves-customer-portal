@@ -2698,6 +2698,8 @@ async function runOptionalTableStep(trx, fn) {
 }
 
 async function prepareCustomerMovesAndCardRequestsBeforeSweep(trx, loserId) {
+  // A second-contact request still waiting on the retired profile is closed (one open row per customer); decided ones move.
+  await require('./customer-contact-requests').supersedeForCustomer(trx, loserId, 'merged into another account');
   try {
     await runOptionalTableStep(trx, async (conn) => {
       const liveMoves = await conn('customer_moves')

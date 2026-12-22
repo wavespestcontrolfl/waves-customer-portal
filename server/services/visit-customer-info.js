@@ -397,4 +397,4 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
   });
 }
 
-module.exports = { readVisitCustomerInfo, saveVisitCustomerInfo };
+module.exports = { readVisitCustomerInfo, saveVisitCustomerInfo, refuse, scopedVisit, visitRefusal };
