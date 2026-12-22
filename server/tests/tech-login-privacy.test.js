@@ -76,6 +76,13 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     expect(pushedIds()).toEqual([['admin-1', 'tech-own']]);
   });
 
+  test.each(['Did my card go through?', 'I mailed a check yesterday'])('a text about money rings the office only, gate on or off: %s', async (message) => {
+    await triggerNotification('sms_reply', { ...ownText, message });
+    process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
+    await triggerNotification('sms_reply', { ...ownText, message });
+    expect(pushedIds()).toEqual([['admin-1'], ['admin-1']]);
+  });
+
   test('gate on: a text about a later visit stays in the technician\'s list and leaves that phone quiet', async () => {
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
     scope.technicianHasVisitSoon.mockResolvedValueOnce(false);

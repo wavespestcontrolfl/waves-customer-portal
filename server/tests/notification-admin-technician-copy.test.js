@@ -42,3 +42,16 @@ test('an admin, and a caller with no role, read every row as stored', async () =
     expect(rows[0].metadata).toBe(VOICEMAIL.metadata);
   }
 });
+
+test('a technician reads that a billing text came, not its words, wherever the row keeps them', async () => {
+  const words = 'I mailed a check yesterday';
+  mockRows = [
+    { ...REPLY, body: words, metadata: { triggerKey: 'sms_reply', payload: { message: words, threadId: 'c-1' } } },
+    { ...REPLY, body: 'Hi there, a long text', detail: `Hi there, a long text\n${words}`, metadata: JSON.stringify({ triggerKey: 'sms_reply' }) },
+  ];
+  const rows = await NotificationService.getAdminNotifications(50, 0, { role: 'technician', technicianId: 'tech-1' });
+  expect(rows.map((r) => r.body)).toEqual(Array(2).fill('A billing message. The office has it.'));
+  expect(JSON.stringify(rows)).not.toContain('mailed a check');
+  const [asStored] = await NotificationService.getAdminNotifications(50, 0, { role: 'admin' });
+  expect(asStored.body).toBe(words);
+});

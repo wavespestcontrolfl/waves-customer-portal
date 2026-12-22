@@ -130,6 +130,16 @@ function hasCardCredentials(body) {
   return CREDENTIAL_WORDS.test(text) || hasSignInCode(text) || scrubSecretText(text).removed > 0 || scrubPansDetailed(text).count > 0 || scrubNoteText(text).removed > 0;
 }
 
+// Payment talk the two checks above miss: a mailed check, past due, a transfer, and Spanish, French or Portuguese words.
+const PAYMENT_PHRASES = /\b(?:auto[- ]?pay|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
+const FOREIGN_MONEY_WORDS = /(?<![\p{L}])(?:pag(?:o|os|ar|ue|u[eé]|ó|amos|aron|ado|ada|amento|amentos|ou|uei)|paiements?|pay[ée]e?s?|factura|facturas|fatura|faturas|facture|factures|saldo|saldos|solde|dinero|dinheiro|argent|cobr(?:o|os|ar|amos|aron|ado|ada|anza|é|ó)|tarjeta|cart[aã]o|deuda|d[ií]vida|dette|reembols\p{L}*|rembours\p{L}*)(?![\p{L}])/iu;
+
+// The one rule for a text a technician never reads (owner 2026-11-29): Messages, the notification card and the lock screen.
+function isBillingBody(body) {
+  const text = String(body || '');
+  return hasMoneyWords(text) || hasCardCredentials(text) || PAYMENT_PHRASES.test(text) || FOREIGN_MONEY_WORDS.test(text);
+}
+
 function parseMetadata(value) {
   if (!value) return {};
   if (typeof value === 'object') return value;
@@ -388,4 +398,4 @@ async function visitTexts(db, svc, { now = new Date(), sign = null, withPhotos =
   return { texts, hidden, since: etDateString(start) };
 }
 
-module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
+module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };

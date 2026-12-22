@@ -200,6 +200,15 @@ function technicianCopy(triggerKey, payload) {
   return { title: built.title, body: built.body, link, payload: techPayload };
 }
 
+// A customer's text about money or a card, as a technician reads it in the bell list: that it came, not its words
+// (owner 2026-11-29; the Messages page hides the same texts).
+function technicianTextRow(row, meta) {
+  const words = [row.body, row.detail, meta.payload?.message].filter(Boolean).join('\n');
+  if (!require('./tech-visit-texts').isBillingBody(words)) return row;
+  const { message: _message, ...payload } = meta.payload || {};
+  return { ...row, body: 'A billing message. The office has it.', detail: null, metadata: { ...meta, payload } };
+}
+
 // The stored bell row as a technician reads it (NotificationService.getAdminNotifications). A row whose trigger
 // names techOmit keys is rebuilt from its stored payload; one with no stored payload keeps its title and loses its
 // body (fail closed). Every other row is returned as stored.
@@ -208,6 +217,7 @@ function technicianRowCopy(row) {
   if (typeof meta === 'string') {
     try { meta = JSON.parse(meta); } catch { meta = null; }
   }
+  if (meta?.triggerKey === 'sms_reply') return technicianTextRow(row, meta);
   if (!TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length) return row;
   if (!meta.payload) return { ...row, body: null };
   const copy = technicianCopy(meta.triggerKey, meta.payload);
@@ -1805,8 +1815,10 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // Whose phone rings, out of everyone the shared list row is for. A customer TEXT rings a technician only for a visit today or
 // tomorrow (owner 2026-12-21); a text about a later visit still shows in the technician's list. techLine: the technician
 // line the text came to; its holder gets a card and a banner from tech-line.js, so this alert leaves that one phone to it.
-async function phonesThatRing(triggerKey, users, customerId, techLine) {
+// A text about money or a card rings no technician: its words are the office's (owner 2026-11-29).
+async function phonesThatRing(triggerKey, users, customerId, techLine, message) {
   if (triggerKey !== 'sms_reply') return users;
+  if (require('./tech-visit-texts').isBillingBody(message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();
   const holder = techLine ? await require('./tech-line').technicianForLine(techLine) : null;
   const { technicianHasVisitSoon } = require('./technician-visit-scope');
@@ -1928,7 +1940,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     const prefsByUser = new Map(prefs.map((p) => [p.admin_user_id, p]));
     // No row = the trigger's default (on, or off for quietByDefault triggers).
     const anyBellEnabled = bellWanted(trigger, activeAdmins, prefs);
-    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine))
+    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine, payload?.message))
       .filter((u) => (prefsByUser.get(u.id) || defaultPreference(trigger)).push_enabled !== false)
       .map((u) => u.id);
     let bellWritten = false;

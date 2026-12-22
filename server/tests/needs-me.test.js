@@ -237,6 +237,14 @@ test('the open-rows query excludes done rows and the cron\'s dashboard_alert ech
   expect(computeDashboardAlerts).not.toHaveBeenCalled();
 });
 
+test('a technician reads that a billing text came, not its words; the office reads them', async () => {
+  mockRows = [row({ category: 'inbound_sms', title: 'SMS from Pat Example', body: 'I mailed a check yesterday', metadata: { triggerKey: 'sms_reply', payload: {} } })];
+  const tech = await listNeedsMe({ role: 'technician', technicianId: 'tech-7' });
+  expect(tech.items).toHaveLength(1);
+  expect(JSON.stringify(tech)).not.toContain('mailed a check');
+  expect(JSON.stringify(await listNeedsMe({ role: 'admin' }))).toContain('mailed a check');
+});
+
 test('a failing source is reported and the other source still answers', async () => {
   mockQueryError = new Error('relation does not exist');
   computeDashboardAlerts.mockResolvedValue({ alerts: [{ id: 'a', severity: 'warn', count: 2, label: 'Two things', href: '/admin/leads' }] });
