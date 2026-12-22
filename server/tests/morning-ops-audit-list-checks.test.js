@@ -24,6 +24,20 @@ describe('AI spend for the day', () => {
     expect((await aiSpend(day, week)).items).toEqual([]);
   });
 
+  const unpriced = (usd, calls) => ({ priced: true, byLane: new Map([['lane-0', { usd, unpricedCalls: calls }]]) });
+
+  test('a spike says how many calls had no price', async () => {
+    expect((await aiSpend(unpriced(20, 30), unpriced(70, 140))).items[0].detail)
+      .toBe('Normal is $10.00 a day (average of the 7 days before). Calls with no price are not counted: 30 that day, about 20 a day before');
+  });
+
+  test('a jump in calls with no price reads "did not report"; the normal number stays quiet', async () => {
+    const jump = await runCheck('ai_spend_total', 'AI spend', () => aiSpend(unpriced(5, 401), unpriced(35, 1400)));
+    expect(jump).toMatchObject({ ok: false, error: 'did not report' });
+    expect((await aiSpend(unpriced(5, 230), unpriced(35, 1400))).items).toEqual([]);
+    expect((await aiSpend(unpriced(5, 99), unpriced(35, 0))).items).toEqual([]);
+  });
+
   test('a day with no ledger rows or no prices reads "did not report", never clean', async () => {
     for (const day of [costs(), { ...costs(20), priced: false }]) {
       const check = await runCheck('ai_spend_total', 'AI spend', () => aiSpend(day, costs(70)));

@@ -21,6 +21,8 @@ const PAID_LEAD_WAIT_HOURS = 24;
 const AI_SPEND_MIN_USD = 15;
 const AI_SPEND_MULTIPLE = 2;
 const AI_SPEND_BASELINE_DAYS = 7;
+// 100 to 230 calls a day have no price (31 days to 2026-12-21), so only a jump past that can hide a costly day.
+const AI_UNPRICED_MIN_CALLS = 100;
 const DEAD_RETRY_COUNT = 3;
 // The Local Services budget, $300.02 a week (owner 2026-12-17).
 const LSA_WEEKLY_BUDGET_USD = 300;
@@ -76,7 +78,7 @@ async function checkDeclinedCards(conn) {
   };
 }
 
-const spendTotal = (costs) => [...costs.byLane.values()].reduce((sum, lane) => sum + num(lane.usd), 0);
+const laneSum = (costs, field) => [...costs.byLane.values()].reduce((sum, lane) => sum + num(lane[field]), 0);
 
 async function checkAiSpend(conn, nowDate, loadCosts = laneCosts) {
   const day = etDateString(addETDays(nowDate, -1));
@@ -86,15 +88,22 @@ async function checkAiSpend(conn, nowDate, loadCosts = laneCosts) {
     loadCosts(etMidnight(etDateString(addETDays(nowDate, -1 - AI_SPEND_BASELINE_DAYS))), dayStart, { conn }),
   ]);
   if (!yesterday.priced || yesterday.byLane.size === 0) throw didNotReport();
-  const total = spendTotal(yesterday);
-  const average = spendTotal(baseline) / AI_SPEND_BASELINE_DAYS;
-  if (total < AI_SPEND_MIN_USD || total < AI_SPEND_MULTIPLE * average) return { items: [] };
+  const total = laneSum(yesterday, 'usd');
+  const average = laneSum(baseline, 'usd') / AI_SPEND_BASELINE_DAYS;
+  const unpriced = laneSum(yesterday, 'unpricedCalls');
+  const unpricedAverage = laneSum(baseline, 'unpricedCalls') / AI_SPEND_BASELINE_DAYS;
+  if (total < AI_SPEND_MIN_USD || total < AI_SPEND_MULTIPLE * average) {
+    if (unpriced >= AI_UNPRICED_MIN_CALLS && unpriced > AI_SPEND_MULTIPLE * unpricedAverage) throw didNotReport();
+    return { items: [] };
+  }
+  const notCounted = unpriced || unpricedAverage
+    ? `. Calls with no price are not counted: ${unpriced} that day, about ${Math.round(unpricedAverage)} a day before` : '';
   return {
     items: [{
       key: `ai-spend:${day}`,
       bucket: 'adam',
       title: `AI spend was ${usdCents(total)} on ${shortDay(day)}`,
-      detail: `Normal is ${usdCents(average)} a day (average of the ${AI_SPEND_BASELINE_DAYS} days before)`,
+      detail: `Normal is ${usdCents(average)} a day (average of the ${AI_SPEND_BASELINE_DAYS} days before)${notCounted}`,
       dollarImpact: 0,
       urgent48h: true,
       link: '/admin/agents',
@@ -108,7 +117,8 @@ async function checkReviewWaits(conn, nowDate) {
     .modify(whereNeedsRealReply)
     .whereNull('missing_since')
     .whereRaw('COALESCE(dismissed, false) = false')
-    .where('created_at', '<', new Date(nowDate.getTime() - REVIEW_WAIT_DAYS * DAY_MS))
+    // The day Google posted it: a review we imported late has already waited.
+    .whereRaw('COALESCE(review_created_at, created_at) < ?', [new Date(nowDate.getTime() - REVIEW_WAIT_DAYS * DAY_MS)])
     .select('id', 'star_rating');
   if (!rows.length) return { items: [] };
   const lowest = Math.min(...rows.map((r) => num(r.star_rating)));

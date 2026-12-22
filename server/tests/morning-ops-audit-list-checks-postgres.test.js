@@ -98,17 +98,19 @@ postgres('morning email checks on real tables', () => {
   test('a review counts after 7 days with no real reply; a saved draft is not a reply', async () => {
     const review = (extra) => trx('google_reviews').insert({
       google_review_id: randomUUID(), location_id: 'synthetic', reviewer_name: 'Synthetic Reviewer', star_rating: 5,
-      review_created_at: daysAgo(20), created_at: daysAgo(8), dismissed: false, ...extra,
+      review_created_at: daysAgo(8), created_at: daysAgo(8), dismissed: false, ...extra,
     });
     await review({ star_rating: 4 });
     await review({ star_rating: 2, review_reply: '[DRAFT] Thank you' });
+    await review({ star_rating: 3, created_at: daysAgo(1) }); // posted 8 days ago, imported late
+    await review({ star_rating: 5, review_created_at: null });
     await review({ star_rating: 1, review_reply: 'Thank you' });
-    await review({ star_rating: 1, created_at: daysAgo(6) });
+    await review({ star_rating: 1, review_created_at: daysAgo(6), created_at: daysAgo(6) });
     await review({ star_rating: 1, dismissed: true });
     await review({ star_rating: 1, missing_since: daysAgo(1) });
     await review({ star_rating: 1, reviewer_name: '_stats' });
     expect((await checkReviewWaits(trx, NOW)).items).toEqual([expect.objectContaining({
-      title: '2 Google reviews with no reply for over 7 days', detail: 'Lowest: 2 stars', alwaysOpen: true,
+      title: '4 Google reviews with no reply for over 7 days', detail: 'Lowest: 2 stars', alwaysOpen: true,
     })]);
   });
 });
