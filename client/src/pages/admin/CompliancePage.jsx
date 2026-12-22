@@ -59,21 +59,6 @@ function DashboardTab({ token }) {
         </div>)}
       </CardBody>
     </Card>
-    <Card>
-      <CardHeader><CardTitle>Recent applications</CardTitle></CardHeader>
-      <CardBody className="p-0"><Table layout="records">
-        <THead><TR><TH scope="col">Date</TH><TH scope="col">Product</TH><TH scope="col">Customer</TH><TH scope="col">Technician</TH></TR></THead>
-        <TBody>
-          {data.recentApplications?.map((application) => <TR key={application.id}>
-            <TD className="font-medium text-zinc-900 u-nums">{fmtDay(application.date)}</TD>
-            <TD data-label="Product">{application.product || "—"}</TD>
-            <TD data-label="Customer">{application.customer || "—"}</TD>
-            <TD data-label="Technician">{application.tech || "—"}</TD>
-          </TR>)}
-          {!data.recentApplications?.length && <TR><TD colSpan={4} className="py-8 text-center text-ink-secondary">No applications recorded yet</TD></TR>}
-        </TBody>
-      </Table></CardBody>
-    </Card>
   </div>;
 }
 

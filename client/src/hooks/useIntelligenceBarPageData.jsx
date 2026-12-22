@@ -9,8 +9,10 @@ export function IntelligenceBarPageDataProvider({ children }) {
   const [askSlot, setAskSlot] = useState(null);
   // Closes that record. Its box is not inside it for React, so the record never sees a link followed there.
   const closeRecordRef = useRef(null);
+  // Hands a photo picked in the Schedule search, and its words, to the Waves AI box. Returns false when the box is busy.
+  const askPhotoRef = useRef(null);
   const value = useMemo(() => ({ pageData: (scopes.filter(scope => scope.overlay).at(-1) || scopes.at(-1))?.data || null,
-    setScopes, askSlot, setAskSlot, closeRecordRef, lastMutation, notifyMutation }), [scopes, askSlot, lastMutation]);
+    setScopes, askSlot, setAskSlot, closeRecordRef, askPhotoRef, lastMutation, notifyMutation }), [scopes, askSlot, lastMutation]);
   return <PageDataContext.Provider value={value}>{children}</PageDataContext.Provider>;
 }
 

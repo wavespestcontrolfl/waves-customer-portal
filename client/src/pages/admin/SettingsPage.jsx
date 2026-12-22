@@ -8,10 +8,8 @@ import {
   KeyRound,
   RotateCcw,
   Save,
-  Server,
   Settings as SettingsIcon,
   ShieldCheck,
-  Target,
   X,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -407,24 +405,6 @@ export default function SettingsPage() {
               Could not load your account, so owner settings are hidden.
             </ActionFeedback>
           )}
-          <Card>
-            <CardHeader><CardTitle>Company info</CardTitle></CardHeader>
-            <CardBody>
-              <dl className="grid gap-3 sm:grid-cols-2">
-                {[
-                  { label: "Company", value: "Waves Pest Control" },
-                  { label: "Main phone", value: "(941) 297-5749" },
-                  { label: "Email", value: "contact@wavespestcontrol.com" },
-                  { label: "Website", value: "wavespestcontrol.com" },
-                ].map((field) => (
-                  <div key={field.label} className="rounded-md bg-[var(--surface-hover)] p-3">
-                    <dt className="text-ui-caption text-ink-secondary">{field.label}</dt>
-                    <dd className="mt-1 font-medium text-ink-primary">{field.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </CardBody>
-          </Card>
           <AccountProfileCard user={user} />
           {isAdminRole && (
             <Card>
@@ -817,16 +797,7 @@ function FeatureGatesTab() {
   );
 }
 
-// The SEO jobs register only inside the master scheduler, so they run only
-// when GATE_CRON_JOBS is on too (server/services/scheduler.js initScheduledJobs).
-const SCHEDULING_GATES = [
-  { env: "GATE_CRON_JOBS", label: "Scheduled jobs" },
-  { env: "GATE_SEO_INTELLIGENCE", label: "SEO jobs (run only while GATE_CRON_JOBS is on)" },
-];
-
 function SystemTab({ health }) {
-  const { gates, error, retry } = useGateList();
-  const byName = new Map((gates || []).map((g) => [g.name, g]));
   return (
     <div className="space-y-5">
       <Card>
@@ -848,21 +819,6 @@ function SystemTab({ health }) {
           <Link to="/admin/tool-health" className={buttonStyles({ variant: "primary", density: "comfortable", className: "mt-4 w-full sm:w-auto" })}>
             Tool Health
           </Link>
-        </CardBody>
-      </Card>
-      <Card>
-        <CardHeader><CardTitle>Scheduled jobs</CardTitle></CardHeader>
-        <CardBody className="divide-y divide-zinc-200">
-          {error && <GateListError error={error} onRetry={retry} />}
-          {SCHEDULING_GATES.map((row) => (
-            <div key={row.env} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
-              <div className="min-w-0">
-                <div className="font-medium text-ink-primary">{row.label}</div>
-                <div className="break-all text-ui-caption text-ink-secondary u-nums">{row.env}</div>
-              </div>
-              {gates ? <GateSettingBadge gate={byName.get(row.env)} /> : <Badge tone="neutral">{error ? "Unknown" : "Loading"}</Badge>}
-            </div>
-          ))}
         </CardBody>
       </Card>
     </div>

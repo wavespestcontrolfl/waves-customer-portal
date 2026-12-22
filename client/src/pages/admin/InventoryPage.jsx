@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
-import { BrandLogo, BrandName } from "../../components/admin/BrandLogo";
+import { BrandLogo, BrandName, MakerName } from "../../components/admin/BrandLogo";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { OrderAddCard } from "./InventoryOrderSection";
@@ -3175,7 +3175,7 @@ function RegistryTab({ showToast }) {
             <Card key={p.id} className="p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-ui-body text-zinc-900 font-medium basis-full md:basis-0 md:flex-1">
-                  {p.name}
+                  <MakerName of={p.manufacturer} product={p.name}>{p.name}</MakerName>
                 </span>
                 <span className="text-ui-body text-ink-secondary">
                   {p.category}

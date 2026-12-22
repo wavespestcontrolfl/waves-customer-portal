@@ -56,3 +56,36 @@ From the company's own website, unaltered. Fetched: 2026-12-22.
 
 From the CC0 icon packages `simple-icons` 16.41.0 (one shape in the brand's listed color) and `@iconify-json/logos` 1.2.21 (`adobe`, `microsoft`, `slack`):
 `adobe`, `american-express`, `att`, `autozone`, `bank-of-america`, `chase`, `cursor`, `dropbox`, `elevenlabs`, `fedex`, `fiverr`, `godaddy`, `mailchimp`, `microsoft`, `namecheap`, `paypal`, `quickbooks`, `sams-club`, `semrush`, `shell`, `slack`, `target`, `thumbtack`, `uber`, `ups`, `upwork`, `usps`, `verizon`, `wells-fargo`, `yelp`, `zoom` (all `.svg`).
+
+# Maker logos (equipment, products, sprinkler timers)
+
+`client/src/lib/makerBrands.js` maps a maker to its file, and `MakerName` shows it. LESCO is SiteOne's own brand and uses `siteone.jpg`.
+
+From the maker's own website, or its own YouTube channel where the site could not be read, unaltered unless noted. Fetched: 2026-12-22. A maker without a file here gets its first letter.
+
+| File | Maker | Source URL |
+| --- | --- | --- |
+| `arborjet.png` | Arborjet | `https://arborjet.com/wp-content/uploads/2024/10/ae_ic2-150x150.png` |
+| `atticus.png` | Atticus | `https://atticusllc.com/wp-content/uploads/2020/06/favicon.png` |
+| `basf.png` | BASF | `https://www.basf.com/assets/favicons.v1/apple-touch-icon-180x180.png` |
+| `brandt.png` | BRANDT | `https://brandt.co/favicon.ico` |
+| `control-solutions.ico` | Control Solutions | `https://www.controlsolutionsinc.com/hubfs/Controlsolutions%20November2017/image/favicon.ico` |
+| `ecolawn.jpg` | Ecolawn Applicator | `https://www.youtube.com/@EcolawnApplicator` (channel picture) |
+| `envu.png` | Envu | `https://www.envu.com/favicon.ico` |
+| `flowzone.jpg` | FlowZone | `https://www.youtube.com/@FlowZoneSprayer` (channel picture) |
+| `fmc.png` | FMC | `https://www.fmc.com/themes/custom/fmc_corp/images/favicons/apple-touch-icon.png` |
+| `mgk.png` | MGK | `https://www.mgk.com/wp-content/uploads/2019/03/cropped-cropped-MGK-2011_Logo_4C-01-180x180.png` |
+| `nufarm.jpg` | Nufarm | `https://www.youtube.com/@NufarmAmericas` (channel picture) |
+| `rachio.png` | Rachio | `https://rachio.com/favicon.png` |
+| `rain-bird.ico` | Rain Bird | `https://www.rainbird.com/favicon.ico` |
+| `syngenta.png` | Syngenta | `https://www.syngenta-us.com/favicons/apple-touch-icon.png` |
+| `bg-equipment.jpg` | B&G Equipment | `https://www.target-specialty.com/media/wysiwyg/bg2.jpg` (from distributor Target Specialty) |
+| `classen.jpg` | Classen | `https://www.youtube.com/@ClassenTurfSolutions` (channel picture, margin cropped) |
+| `hannay.jpg` | Hannay Reels | `https://www.youtube.com/@HannayReels1933` (channel picture) |
+| `hunter.jpg` | Hunter | `https://www.youtube.com/@Hunter_Landscape_Irrigation` (channel picture) |
+| `orbit.jpg` | Orbit | `https://www.youtube.com/@orbitsprinklers` (channel picture) |
+| `quali-pro.png` | Quali-Pro | `https://www.controlsolutionsinc.com/hubfs/Quali-Pro-logo-green.png` |
+| `southern-ag.png` | Southern Ag | `https://southernag.com/wp-content/uploads/2020/02/souther-ag-new-logo-2023.png` (cropped to the symbol) |
+| `udor.jpg` | Udor | `https://www.youtube.com/@udorspa1130` (channel picture, margin cropped) |
+
+From `simple-icons` 16.41.0 (CC0), in the brand's listed color: `ford.svg`, `honda.svg`.

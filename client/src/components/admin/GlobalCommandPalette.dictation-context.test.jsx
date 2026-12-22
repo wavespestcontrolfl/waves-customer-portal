@@ -46,7 +46,7 @@ async function openBar(customerId) {
     </MemoryRouter>,
   );
   act(() => ref.current.open());
-  await screen.findByPlaceholderText(/Ask anything|Tell me|Ask/);
+  await screen.findByPlaceholderText(/Waves AI|Ask a follow-up/);
 }
 
 beforeEach(() => {
@@ -157,7 +157,7 @@ describe('Intelligence Bar dictation flag', () => {
     await openBar(null);
     const mic = micProps.filter((props) => props.title === 'Tap to talk').at(-1);
     for (const chunk of dictate) act(() => mic.onAppend(chunk, { money: { changes: [], ambiguous: [{ heard: '6133' }] } }));
-    const box = await screen.findByPlaceholderText(/Ask anything|Tell me|Ask/);
+    const box = await screen.findByPlaceholderText(/Waves AI|Ask a follow-up/);
     if (typed) fireEvent.change(box, { target: { value: typed } });
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(queryBody()).not.toBeNull());
@@ -208,7 +208,7 @@ describe('Intelligence Bar pasted-text flag', () => {
   async function composer(mobile = false) {
     useIsMobile.mockReturnValue(mobile);
     await openBar(null);
-    return screen.findByPlaceholderText(/Ask anything|Tell me|Ask/);
+    return screen.findByPlaceholderText(/Waves AI|Ask a follow-up/);
   }
 
   it.each([
