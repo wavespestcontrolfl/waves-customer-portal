@@ -69,7 +69,8 @@ jest.mock('../models/db', () => {
     // match any probe (legacy fixtures).
     const eventRows = () => mockEvents.filter((e) => !('scheduled_service_id' in e)
       || whereScheduledId === undefined || e.scheduled_service_id === whereScheduledId);
-    const pickRows = () => (isEventsTable ? (joined ? mockAlternates : eventRows())
+    // No Triage card holds the booking (call-new-number-booking.db.test.js covers one that does).
+    const pickRows = () => (t === 'triage_items' ? [] : isEventsTable ? (joined ? mockAlternates : eventRows())
       : (isBookings ? mockBookings : (isInvoices ? mockInvoices : mockOffers)));
     chain.then = (res, rej) => Promise.resolve(pickRows()).then(res, rej);
     chain.first = jest.fn(async () => pickRows()[0] || null);

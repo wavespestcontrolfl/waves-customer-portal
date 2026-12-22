@@ -227,8 +227,8 @@ async function loadVisitForBillingHoldCheck(conn, visitOrId) {
   return row ? { ...visit, source_call_log_id: row.source_call_log_id ?? null } : visit;
 }
 
-async function queryOpenBillingHoldForVisit(conn, visit) {
-  const q = conn('triage_items').where('reason_code', 'in', BILLING_HOLD_FLAGS).whereIn('status', ['open', 'in_progress']);
+async function queryOpenBillingHoldForVisit(conn, visit, flags = BILLING_HOLD_FLAGS) {
+  const q = conn('triage_items').where('reason_code', 'in', flags).whereIn('status', ['open', 'in_progress']);
   if (typeof q.whereRaw === 'function') {
     return Boolean(await q.where(function filterVisitOrCall() {
       this.whereRaw("payload->>'scheduled_service_id' = ?", [String(visit.id)]);
@@ -251,6 +251,10 @@ async function checkOpenUnresolvedBillingPartyHold(conn, visitOrId, logger, opts
     return 'unresolved_billing_party_lookup_failed';
   }
 }
+
+// Was the visit booked from a number nobody has confirmed yet? Throws on a database error. `visit` carries its
+// source_call_log_id.
+const visitAwaitsNumberConfirmation = (conn, visit) => queryOpenBillingHoldForVisit(conn, visit, ['new_number_booking']);
 
 async function assertSelfPayVisitNotBillingHeld(conn, visitOrId, selfPayAccountScope, logger) {
   if (selfPayAccountScope || !visitOrId) return;
@@ -303,7 +307,7 @@ async function runSuppressedDeliveryCardAutoSecure({ scheduledServiceId, heldFor
 
 module.exports = {
   UNRESOLVED_BILLING_PARTY_FLAG, rethrowIfAbort, resolveCallerEmailsForPayerCheck, findDistinctUnresolvedBillingParty,
-  persistUnresolvedBillingHoldInTrx, holdCardRequestIfBillingPartyUnresolved, checkOpenUnresolvedBillingPartyHold,
+  persistUnresolvedBillingHoldInTrx, holdCardRequestIfBillingPartyUnresolved, checkOpenUnresolvedBillingPartyHold, visitAwaitsNumberConfirmation,
   assertSelfPayVisitNotBillingHeld, assertInvoiceVisitNotBillingHeld, isPacketMemberLiveSelfPay, isVisitLiveSelfPayForCharge,
   stampCallSmsClearanceAndRequestCard, runSuppressedDeliveryCardAutoSecure,
 };

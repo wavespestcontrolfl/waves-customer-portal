@@ -17,16 +17,20 @@ const NEW_NUMBER_BOOKING_FLAG = 'new_number_booking';
 const LIVE = ['open', 'in_progress'];
 const parse = (v) => { try { return typeof v === 'string' ? JSON.parse(v) : v || {}; } catch { return {}; } };
 
+const confirmedStart = (v2) => v2?.scheduling?.status === 'confirmed' && require('./call-recording-processor').v2IsoToEtWallClock(v2.scheduling.confirmed_start_at);
+
 // May this call book? Its own words are matched again, now, exactly as the link itself is (call-crm-address-link.js):
 // the strongest tier, to this one account, with the number still held here, unconfirmed, and by nobody else. An earlier
 // match earns nothing. The name must also be the account's exactly (no nickname). `address`, when given, is judged in
-// place of the addresses the caller stated. The approved extraction must itself say the visit was confirmed (it is null
-// when the call was held, or when V2 is only watching).
+// place of the addresses the caller stated. The approved extraction must itself give the confirmed start (there is
+// none when the call was held, when V2 is only watching, or when only a day was agreed). A call whose number staff
+// removed never books again.
 async function strongLinkMayBook(conn, { customerId, link, crmArgs, address = null }) {
   if (require('../config/feature-gates').callNewNumberBookingLive?.() !== true || !customerId || !crmArgs.callerAni) return false;
-  if (crmArgs.v2ApprovedExtraction?.scheduling?.status !== 'confirmed' || !crmLink.isCallLinkedByCrmAddress(crmArgs.call, customerId, link?.linked)) return false;
+  if (!confirmedStart(crmArgs.v2ApprovedExtraction) || !crmLink.isCallLinkedByCrmAddress(crmArgs.call, customerId, link?.linked)) return false;
   const now = await crmLink.currentCrmLinkDecision(conn, crmArgs, address);
   if (now.action !== 'link' || now.tier !== 'strong_full_name' || !now.alreadyHeldOnTarget || now.customerId !== String(customerId)) return false;
+  if (await conn('triage_items').where({ call_log_id: crmArgs.call.id, reason_code: NEW_NUMBER_BOOKING_FLAG }).whereRaw("payload->>'unlinked' = 'true'").first('id')) return false;
   const account = await conn('customers').where({ id: customerId }).first('first_name', 'last_name');
   return ['first_name', 'last_name'].every((k) => normalizeNamePart(crmArgs.extracted?.[k]) && normalizeNamePart(crmArgs.extracted[k]) === normalizeNamePart(account?.[k]));
 }

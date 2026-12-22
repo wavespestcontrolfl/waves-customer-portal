@@ -115,7 +115,7 @@ describe('what a strong link may do before the number is confirmed', () => {
   const crmArgs = (id = callId, extracted = EXACT, over = {}) => ({
     conn: trx, call: { id, from_phone: NEW_NUMBER, metadata: {} }, procToken: 'tok', extracted: { ...extracted, address_line1: '2401 Cedar Creek Ln' },
     v2CanonicalExtraction: { call_nature: 'existing_customer_service', caller: { relationship_to_property: 'owner' } },
-    v2ApprovedExtraction: { scheduling: { status: 'confirmed' } },
+    v2ApprovedExtraction: { scheduling: { status: 'confirmed', confirmed_start_at: '2027-01-12T10:00:00-05:00' } },
     statedAddress: { street_line_1: '2401 Cedar Creek Ln', city: 'Bradenton', postal_code: '34203' },
     transcription: 'Caller: This is Morgan Brooks.', callerAni: NEW_NUMBER, ...over,
   });
@@ -208,11 +208,15 @@ describe('what a strong link may do before the number is confirmed', () => {
     const later = randomUUID();
     await trx('call_log').insert({ id: later, twilio_call_sid: `CA${randomUUID()}`, direction: 'inbound', from_phone: NEW_NUMBER, to_phone: '+19415550100', processing_token: 'tok' });
     expect(await runLink(later)).toMatchObject({ linked: true });
+    expect(await mayBook({ crmArgs: crmArgs(later) })).toBe(true);
     // Nor does the old card act on the new link.
     const old = await card();
     for (const action of ['confirm', 'unlink']) expect(await booking.settleNumberFromCard(trx, { cardId: old.id, action, expectedUpdatedAt: old.updated_at, actorId: 'admin' })).toMatchObject({ ok: false, status: 409 });
     expect(await crmLink.numberPendingOn(trx, customerId, NEW_NUMBER)).toBe(true);
+    // And the call it was removed from neither books again nor touches its visit, before or after the card is closed.
+    expect(await heldFor(lane().recheck(trx))).toBe('pending_crm_address_link');
     expect((await put('resolve')).status).toBe(200);
+    expect(await heldFor(lane().recheck(trx))).toBe('pending_crm_address_link');
   });
 
   test('the contact change and its card succeed or fail together', async () => {
@@ -274,8 +278,8 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(await mayBook()).toBe(false);
   });
 
-  test('only an approved extraction that says the visit was confirmed books', async () => {
-    for (const v2ApprovedExtraction of [null, { scheduling: { status: 'requested' } }]) {
+  test('only an approved extraction with a confirmed start books, never a time the older reader heard', async () => {
+    for (const v2ApprovedExtraction of [null, { scheduling: { status: 'requested', confirmed_start_at: '2027-01-12T10:00:00-05:00' } }, { scheduling: { status: 'confirmed', confirmed_start_at: null } }]) {
       expect(await mayBook({ crmArgs: crmArgs(callId, EXACT, { v2ApprovedExtraction }) })).toBe(false);
     }
     expect(fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8')).toMatch(/const crmArgs = \{[^}]*\bv2ApprovedExtraction,/);
@@ -329,6 +333,22 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(await card()).toMatchObject({ status: 'resolved', resolution_source: 'human' });
     expect(await held()).toBeNull();
     expect((await trx('customers').where({ id: customerId }).first()).service_contact_phone).toBe(NEW_NUMBER);
+  });
+
+  test('an inspection credit waits for the number to be confirmed, then counts from the original booking', async () => {
+    const { redeemInspectionCreditForBooking } = require('../services/inspection-credit');
+    const [inspection, bookedAt] = [randomUUID(), new Date(Date.now() - 86400000)];
+    await trx('scheduled_services').insert({ id: inspection, customer_id: customerId, scheduled_date: '2026-12-01', service_type: 'Rodent Inspection', status: 'completed' });
+    await trx('inspection_credit_offers').insert({ customer_id: customerId, source_scheduled_service_id: inspection, source_service_key: 'rodent_inspection', amount: 75, status: 'offered', created_at: new Date(bookedAt.getTime() - 86400000), expires_at: new Date(bookedAt.getTime() + 3600000) });
+    await trx('inspection_credit_booking_events').insert({ customer_id: customerId, scheduled_service_id: visitId, source: 'phone_call', created_at: bookedAt });
+    const redeem = () => redeemInspectionCreditForBooking({ customerId, scheduledServiceId: visitId, dbh: trx });
+    const offer = () => trx('inspection_credit_offers').where({ source_scheduled_service_id: inspection }).first('status', 'credit_ledger_id');
+    await file();
+    expect(await redeem()).toMatchObject({ redeemed: 0 });
+    expect(await offer()).toEqual({ status: 'offered', credit_ledger_id: null });
+    expect((await office('confirm')).code).toBe(200);
+    expect(await redeem()).toMatchObject({ redeemed: 1 });
+    expect(await offer()).toMatchObject({ status: 'redeemed' });
   });
 
   test('removing the number keeps the visit and its charge hold until someone resolves the card', async () => {
