@@ -1,5 +1,6 @@
 /** Real Postgres: which calls a technician sees on their own number, and which voicemail they may play. */
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 describeDb('missed calls on a technician\'s own number', () => {
   let trx;
