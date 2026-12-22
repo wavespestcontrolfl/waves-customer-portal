@@ -19,6 +19,12 @@ vi.mock("./api", () => ({
 import { getJson, downloadCsv } from "./api";
 import { fireEvent } from "@testing-library/react";
 
+// The page keeps the basis in the address; here it is plain state.
+function Income({ start }) {
+  const [basis, setBasis] = React.useState(start);
+  return <ReportsTab reportType="pnl" basis={basis} onBasisChange={setBasis} />;
+}
+
 describe("ReportsTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -208,7 +214,7 @@ describe("ReportsTab", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-15T17:00:00Z") });
     try {
       getJson.mockResolvedValueOnce(pnl("2025-12-01", "2025-12-31"));
-      render(<ReportsTab />);
+      render(<Income />);
       expect(await screen.findByText("Schedule C line 24b, 50% deductible", { exact: false })).toBeVisible();
       expect(getJson).toHaveBeenCalledWith("/reports/pnl?from=2025-12-01&to=2025-12-31&basis=accrual");
       expect(screen.getByLabelText("Period")).toHaveDisplayValue("December 2025");
@@ -230,7 +236,7 @@ describe("ReportsTab", () => {
 
   it("does not link cash-basis figures to accrual registers, or draw a split for a loss", async () => {
     getJson.mockResolvedValueOnce(pnl("2026-11-01", "2026-11-30"));
-    render(<ReportsTab />);
+    render(<Income />);
     expect(await screen.findByText("Operating")).toBeVisible();
     getJson.mockResolvedValueOnce(pnl("2026-11-01", "2026-11-30", { net_income_cents: -500 }));
     expect(screen.getByText("11/1/2026 to 11/30/2026, accrual basis")).toBeVisible();
@@ -243,7 +249,7 @@ describe("ReportsTab", () => {
 
   it("waits for both custom dates and retries a failed load", async () => {
     getJson.mockRejectedValueOnce(new Error("Statement unavailable"));
-    render(<ReportsTab />);
+    render(<Income />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Statement unavailable");
     getJson.mockResolvedValueOnce(pnl("2026-11-01", "2026-11-30"));
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -253,5 +259,38 @@ describe("ReportsTab", () => {
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "" } });
     expect(screen.getByText("Choose the dates to see this statement.")).toBeVisible();
     expect(getJson).toHaveBeenCalledTimes(calls);
+  });
+
+  it("shows the tax figures as a third basis, to the cent, with their own periods and why they differ", async () => {
+    const asked = [];
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      asked.push(String(url).replace(/^\/api/, ""));
+      return { ok: true, json: async () => ({
+        startDate: "2026-12-01", endDate: "2026-12-22",
+        revenue: { serviceRevenue: 1000.1, otherRevenue: 0, total: 1000.1, salesTaxCollected: 12.35 },
+        cogs: { labor: 200, materials: 100.05, total: 300.05 }, grossProfit: 700.05,
+        operatingExpenses: { categories: [{ name: "Fuel", amount: 80.29 }], total: 80.29 },
+        deductions: { mileage: 0, depreciation: 1.15, depreciationComplete: false, total: 1.15 }, netIncome: 618.61,
+        payroll: { checks: 1, wages: 180, employerTaxes: 20 },
+        coverage: { note: "Refunds are not in yet." }, depreciationDisclosure: { note: "One asset is left out." },
+        vehicleDeduction: { method: null, standardMileageComputed: 45.5 },
+      }) };
+    }));
+    try {
+      render(<Income start="tax" />);
+      expect(await screen.findAllByText("$618.61")).toHaveLength(2);
+      ["$1,000.10", "$300.05", "$700.05", "$80.29", "$12.35", "$1.15"].forEach((amount) => expect(screen.getAllByText(amount).length).toBeGreaterThan(0));
+      expect(screen.getByText("Depreciation (incomplete)")).toBeVisible();
+      expect(screen.getByText("From 1 pay check: wages $180.00, employer taxes $20.00")).toBeVisible();
+      expect(screen.getByText("Refunds are not in yet.")).toBeVisible();
+      expect(screen.getByText("One asset is left out.")).toBeVisible();
+      expect(screen.getByText(/Standard mileage for the period would be \$45.50/)).toBeVisible();
+      expect(screen.getByText(/totals can differ from Accrual and Cash/)).toBeVisible();
+      expect(getJson).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByLabelText("Period"), { target: { value: "last_year" } });
+      await waitFor(() => expect(asked).toEqual(["/admin/tax/pnl?period=mtd", "/admin/tax/pnl?period=last_year"]));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

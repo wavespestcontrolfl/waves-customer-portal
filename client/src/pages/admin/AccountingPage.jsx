@@ -28,12 +28,13 @@ const SECTIONS = [
   { key: "close", label: "Close" },
 ];
 const STATEMENTS = [
-  { key: "pnl", label: "Profit & loss" },
-  { key: "balance-sheet", label: "Balance sheet" },
-  { key: "cash-flow", label: "Cash flow" },
-  { key: "sales-tax", label: "Sales tax" },
-  { key: "trial-balance", label: "Trial balance" },
+  { key: "pnl", label: "Income" },
+  { key: "balance-sheet", label: "Balance" },
+  { key: "cash-flow", label: "Cash" },
+  { key: "sales-tax", label: "Tax" },
+  { key: "trial-balance", label: "Trial" },
 ];
+const BASES = new Set(["accrual", "cash", "tax"]);
 const SECTION_PANELS = { coa: ChartOfAccountsTab, journal: JournalEntriesTab, reconcile: ReconcileTab, close: VendorsAndPeriodsTab };
 const MONTH_PARAM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -46,6 +47,7 @@ function readLedgerQuery(params) {
   return {
     tab: knownKey(SECTIONS, tab),
     report: knownKey(STATEMENTS, params.get("report")),
+    basis: BASES.has(params.get("basis")) ? params.get("basis") : "accrual",
     month: MONTH_PARAM_RE.test(month) ? month : null,
   };
 }
@@ -72,8 +74,10 @@ function LedgerStatus({ overview }) {
 
 export default function AccountingPage() {
   const [params, setParams] = useSearchParams();
-  const { tab, report, month } = readLedgerQuery(params);
+  const { tab, report, basis, month } = readLedgerQuery(params);
   const openView = (view) => setParams(month ? { ...view, month } : view);
+  // Accrual is the plain address.
+  const openStatement = (key, on) => openView({ tab: "reports", report: key, ...(on === "accrual" ? {} : { basis: on }) });
   const [status, setStatus] = useState(null);
   const [overview, setOverview] = useState(null);
   const [error, setError] = useState("");
@@ -143,10 +147,12 @@ export default function AccountingPage() {
         secondarySections={tab === "reports" ? STATEMENTS : []}
         secondaryAriaLabel="Statements"
         secondaryActiveKey={report}
-        onSecondaryChange={(key) => openView({ tab: "reports", report: key })}
+        onSecondaryChange={(key) => openStatement(key, basis)}
       />
       {error ? <ActionFeedback error onRetry={loadOverview}>{error}</ActionFeedback> : null}
-      {Panel ? <Panel onChanged={loadOverview} linkedMonth={month} /> : <ReportsTab reportType={report} />}
+      {Panel ? <Panel onChanged={loadOverview} linkedMonth={month} /> : (
+        <ReportsTab reportType={report} basis={basis} onBasisChange={(next) => openStatement(report, next)} />
+      )}
     </MobileActionScope></UiSurface>
   );
 }

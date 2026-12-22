@@ -9,6 +9,7 @@ import { downloadCsv } from "./api";
 import { STATEMENT_MODELS } from "./statementModels";
 import { statementPeriods } from "./statementPeriods";
 import useReport from "./useReport";
+import TaxIncome from "../tax/TaxIncome";
 
 const POINT_IN_TIME = new Set(["balance-sheet", "trial-balance"]);
 
@@ -16,6 +17,18 @@ function reportQueryString(reportType, { from, to, basis }) {
   if (POINT_IN_TIME.has(reportType)) return `?asOf=${encodeURIComponent(to)}`;
   const range = `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
   return reportType === "pnl" ? `${range}&basis=${encodeURIComponent(basis)}` : range;
+}
+
+function BasisField({ basis, onChange }) {
+  return (
+    <Field label="Basis">
+      <Select value={basis} onChange={(e) => onChange(e.target.value)}>
+        <option value="accrual">Accrual</option>
+        <option value="cash">Cash</option>
+        <option value="tax">Tax</option>
+      </Select>
+    </Field>
+  );
 }
 
 function CustomDates({ range, pointInTime, onChange }) {
@@ -40,14 +53,7 @@ function PeriodControls({ reportType, period, periods, onPeriodChange, range, on
           <option value="custom">Custom dates</option>
         </Select>
       </Field>
-      {reportType === "pnl" ? (
-        <Field label="Basis">
-          <Select value={basis} onChange={(e) => onBasisChange(e.target.value)}>
-            <option value="accrual">Accrual</option>
-            <option value="cash">Cash</option>
-          </Select>
-        </Field>
-      ) : null}
+      {reportType === "pnl" ? <BasisField basis={basis} onChange={onBasisChange} /> : null}
       {period === "custom" ? <CustomDates range={range} pointInTime={POINT_IN_TIME.has(reportType)} onChange={onRangeChange} /> : null}
     </>
   );
@@ -87,12 +93,24 @@ function hasDates(reportType, { from, to }) {
   return Boolean(to && (from || POINT_IN_TIME.has(reportType)));
 }
 
-export default function ReportsTab({ reportType = "pnl" }) {
+// The income statement has a third basis, built from the tax records instead of the journal.
+export default function ReportsTab({ reportType = "pnl", basis = "accrual", onBasisChange }) {
+  if (reportType === "pnl" && basis === "tax") {
+    return (
+      <TaxIncome
+        note="Tax adds up payments, expenses and the equipment list, not the journal, so its totals can differ from Accrual and Cash."
+        basisField={<BasisField basis={basis} onChange={onBasisChange} />}
+      />
+    );
+  }
+  return <LedgerReport reportType={reportType} basis={basis} onBasisChange={onBasisChange} />;
+}
+
+function LedgerReport({ reportType, basis, onBasisChange }) {
   const today = etDateString(new Date());
   const periods = statementPeriods(today);
   const [period, setPeriod] = useState(periods[0].key);
   const [customRange, setCustomRange] = useState({ from: "", to: "" });
-  const [basis, setBasis] = useState("accrual");
   const [exportError, setExportError] = useState("");
   const [account, setAccount] = useState(null);
 
@@ -119,7 +137,7 @@ export default function ReportsTab({ reportType = "pnl" }) {
           range={range}
           onRangeChange={setCustomRange}
           basis={basis}
-          onBasisChange={setBasis}
+          onBasisChange={onBasisChange}
         />
         <ExportActions reportType={reportType} range={range} basis={basis} disabled={!ready} onError={setExportError} />
       </div>
