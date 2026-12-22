@@ -27,8 +27,16 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({
   info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn(),
 }));
+let mockStaff = { techRole: 'admin' };
+// The route fence itself runs against real Postgres in tech-billing-postgres.test.js; here, where each writer calls it.
+const mockFence = jest.fn(async () => {});
+jest.mock('../services/tech-billing', () => ({
+  ...jest.requireActual('../services/tech-billing'),
+  billingAccess: () => (_req, _res, next) => next(),
+  fenceTechRoute: (...args) => mockFence(...args),
+}));
 jest.mock('../middleware/admin-auth', () => ({
-  adminAuthenticate: (req, _res, next) => { req.techRole = 'admin'; return next(); },
+  adminAuthenticate: (req, _res, next) => { Object.assign(req, mockStaff); return next(); },
   requireAdmin: (_req, _res, next) => next(),
   requireTechOrAdmin: (_req, _res, next) => next(),
 }));
@@ -788,6 +796,18 @@ describe('on-site prepay switch — the atomic switch endpoint', () => {
     expect(String(stamp.patch.notes.bindings[1])).toContain('[prepay-switch-superseded-by:inv-prepay]');
   });
 
+  test("a technician's switch proves their route last, in the transaction, and a customer moved away meanwhile refuses it", async () => {
+    mockStaff = { techRole: 'technician', technicianId: 'tech-1' };
+    mockFence.mockRejectedValueOnce(Object.assign(new Error('This customer is no longer on your route.'), { statusCode: 404, isOperational: true }));
+    try {
+      const { status, body } = await post('/svc-1/prepay-switch');
+      expect(status).toBeGreaterThanOrEqual(400);
+      expect(body.invoice).toBeUndefined();
+      expect(mockFence).toHaveBeenCalledWith(expect.any(Function), { techRole: 'technician', technicianId: 'tech-1' }, 'cust-1');
+      expect(mockFence.mock.invocationCallOrder[0]).toBeGreaterThan(termSpy.mock.invocationCallOrder[0]);
+    } finally { mockStaff = { techRole: 'admin' }; }
+  });
+
   test('a recorded payment on the draft refuses the switch — canonical money guard mirrored (Codex P0 r20)', async () => {
     stubTables({ recordedPayment: { id: 'pay-1' } });
     const { status, body } = await post('/svc-1/prepay-switch');
@@ -1039,6 +1059,18 @@ describe('on-site prepay switch — undo (put the invoice back)', () => {
   };
 
   const DEAD_PREPAY = { 'inv-prepay': { id: 'inv-prepay', status: 'void' } };
+
+  test('a customer moved off the technician\'s route meanwhile restores nothing', async () => {
+    stubTables({ invoices: [VOIDED_ROW], invoicesById: DEAD_PREPAY });
+    mockStaff = { techRole: 'technician', technicianId: 'tech-1' };
+    mockFence.mockRejectedValueOnce(new Error('This customer is no longer on your route.'));
+    try {
+      const { body } = await post('/svc-1/prepay-switch/undo', { voidedInvoiceIds: ['inv-1'] });
+      expect(body).toEqual({ restored: [], failed: [{ id: 'inv-1', invoiceNumber: 'WPC-2026-0345', error: 'This customer is no longer on your route.' }] });
+      expect(mockFence).toHaveBeenCalledWith(expect.any(Function), { techRole: 'technician', technicianId: 'tech-1' }, 'cust-1');
+      expect(mockCreateInvoice).not.toHaveBeenCalled();
+    } finally { mockStaff = { techRole: 'admin' }; }
+  });
 
   test("re-mints from the VOIDED ROW's own amounts, never the request body", async () => {
     stubTables({ invoices: [VOIDED_ROW], invoicesById: DEAD_PREPAY });

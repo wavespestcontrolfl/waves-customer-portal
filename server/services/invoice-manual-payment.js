@@ -515,6 +515,8 @@ async function recordManualPayment(id, {
   recordedByTechnicianId = null,
   // The dispatch checkout's Cash / Check tender (see checkoutTender above): its receipt goes through the automatic receipt queue.
   checkoutTender = false,
+  // A technician's own payment (tech-billing.js billingTech): their route is proved again under lock before this commits.
+  billingTech,
 } = {}) {
   // A receipt nobody tapped for (the Zelle reconciler, or the dispatch checkout) goes through the automatic receipt queue.
   const queueReceipt = sendReceipt && (automated || checkoutTender);
@@ -818,10 +820,9 @@ async function recordManualPayment(id, {
       approvedCloseoutTarget,
       approvedCloseoutVisit,
     });
+    await require('./tech-billing').fenceTechRoute(trx, billingTech, locked.customer_id);
     if (!settled) return null;
-    settledPaymentId = settled.paymentId;
-    settledAmount = settled.settledAmount;
-    receiptQueued = settled.receiptQueued;
+    ({ paymentId: settledPaymentId, settledAmount, receiptQueued } = settled);
     return settled.invoice;
   });
 

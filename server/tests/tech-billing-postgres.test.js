@@ -78,7 +78,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     app.use(express.json());
     app.use('/admin/invoices', require('../routes/admin-invoices'));
     app.use('/admin/schedule', require('../routes/admin-schedule'));
-    app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
+    app.use((err, _req, res, _next) => res.status(err.statusCode || 500).json({ error: err.message }));
     const server = app.listen(0);
     try {
       const res = await fetch(`http://127.0.0.1:${server.address().port}/admin${path}`, {
@@ -109,6 +109,21 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     const invoice = await invoiceFor(other.id);
     expect((await recordCash(invoice.id)).status).toBe(404);
     expect(await statusOf(invoice.id)).toBe('sent');
+  });
+
+  test('a customer moved to another technician after the route check keeps the payment and the void from landing', async () => {
+    const other = await technician(true);
+    // The move happens at the write itself, after billingAccess let the request in.
+    await trx.raw(`CREATE FUNCTION test_move_visit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+      UPDATE scheduled_services SET technician_id = '${other.id}' WHERE customer_id = NEW.customer_id; RETURN NEW; END $$`);
+    await trx.raw('CREATE TRIGGER test_move_visit AFTER UPDATE ON invoices FOR EACH ROW EXECUTE FUNCTION test_move_visit()');
+    for (const send of [recordCash, (id) => request('POST', `/invoices/${id}/void`)]) {
+      const invoice = await invoiceFor(mockTech.id);
+      expect(await send(invoice.id)).toEqual({ status: 404, body: { error: 'This customer is no longer on your route.' } });
+      expect(await statusOf(invoice.id)).toBe('sent');
+      expect(await trx('payments').where({ customer_id: invoice.customer_id })).toEqual([]);
+    }
+    expect(await bells()).toEqual([]);
   });
 
   test('the switch off refuses a route customer too', async () => {

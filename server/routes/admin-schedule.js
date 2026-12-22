@@ -9,7 +9,7 @@ const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { acquireOccupancyLock, acquireOccupancyLocks, findConflictingVisits } = require('../services/scheduling/occupancy');
 const TwilioService = require('../services/twilio');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
-const { techHandlesBilling, billingAccess, alertTechBilling, invoiceForCaller, money, customerOfVisit, customerOfVisitQuery } = require('../services/tech-billing');
+const { billingTech, fenceTechRoute, techHandlesBilling, billingAccess, alertTechBilling, invoiceForCaller, money, customerOfVisit, customerOfVisitQuery } = require('../services/tech-billing');
 const { recordAuditEvent } = require('../services/audit-log');
 const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -27519,7 +27519,7 @@ function prepaySwitchMatchesExpected(live, expected) {
 // payable") and nothing is voided here. Paying the prepay closes it
 // (annual-prepay-renewals closeAcceptInvoiceReplacedByPaidTerm).
 async function runPrepaySwitch({
-  visitId, acknowledgeNoticedAmount, actor, switchLane, expected, auditSource, payPageInvoiceId = null,
+  visitId, acknowledgeNoticedAmount, actor, switchLane, expected, auditSource, payPageInvoiceId = null, tech,
 }) {
   // Server-derived eligibility + pricing — the same computation the sheet
   // previewed, re-run fresh so nothing stale or client-shaped is minted.
@@ -27891,9 +27891,7 @@ async function runPrepaySwitch({
             || ['void', 'cancelled', 'canceled', 'refunded'].includes(String(bound.status || '').toLowerCase());
         }
         if (!rebindable) {
-          const err = new Error('An existing annual prepay term is still bound to another invoice — resolve it from Customer 360');
-          err.switchConflict = true;
-          throw err;
+          throw Object.assign(new Error('An existing annual prepay term is still bound to another invoice — resolve it from Customer 360'), { switchConflict: true });
         }
         await trx('annual_prepay_terms')
           .where({ id: term.id })
@@ -27901,7 +27899,7 @@ async function runPrepaySwitch({
         term.prepay_invoice_id = invoice.id;
       }
       mintedTerm = term;
-
+      await fenceTechRoute(trx, tech, lockCustomerId);
     });
   } catch (err) {
     if (err && err.annualPrepayOverlap) return { httpStatus: 409, httpBody: err.annualPrepayOverlap };
@@ -27950,6 +27948,7 @@ router.post('/:id/prepay-switch', billingAccess(customerOfVisit), async (req, re
       acknowledgeNoticedAmount: req.body?.acknowledgeNoticedAmount === true,
       actor: { id: req.technicianId || null, name: req.technician?.name || null },
       auditSource: 'on-site switch',
+      tech: billingTech(req),
     });
     if (out.httpStatus) return res.status(out.httpStatus).json(out.httpBody);
     await alertTechBilling(req, { invoice: out.invoice, what: `${money(out.invoice.total)} annual prepay`, did: 'switched them to a prepaid year' });
@@ -28115,9 +28114,7 @@ router.post('/:id/prepay-switch/undo', billingAccess(customerOfVisit), async (re
           if (!provenance || !provenance.test(String(row.notes || ''))) return { skipped: true };
           const supersededBy = /\[prepay-switch-superseded-by:([^\]]+)\]/.exec(String(row.notes || ''));
           if (!supersededBy) return { skipped: true };
-          const prepayRow = await trx('invoices')
-            .where({ id: supersededBy[1] })
-            .first('id', 'status');
+          const prepayRow = await trx('invoices').where({ id: supersededBy[1] }).first('id', 'status');
           const prepayDead = !!prepayRow
             && ['void', 'cancelled', 'canceled', 'refunded'].includes(String(prepayRow.status || '').toLowerCase());
           // Surfaced, not silently skipped (Codex P0 r17): the operator must
@@ -28190,6 +28187,7 @@ router.post('/:id/prepay-switch/undo', billingAccess(customerOfVisit), async (re
           if (lines.length === 0) return { failed: { id, invoiceNumber: row.invoice_number || null, error: 'no readable line items' } };
           let recreated;
           try {
+            await fenceTechRoute(trx, billingTech(req), undoCustomerId);
             recreated = await InvoiceService.create({
               database: trx,
               customerId: row.customer_id,
@@ -28203,8 +28201,7 @@ router.post('/:id/prepay-switch/undo', billingAccess(customerOfVisit), async (re
               dueDate: etDateString(),
             });
           } catch (createErr) {
-            // Caught INSIDE the transaction so the failure report keeps the
-            // row's identity; nothing was written, so committing is a no-op.
+            // Caught INSIDE the transaction: the report keeps the row's identity, and nothing was written.
             return { failed: { id, invoiceNumber: row.invoice_number || null, error: createErr.message } };
           }
           return { restored: { replacedInvoiceId: id, invoiceId: recreated?.id || null, invoiceNumber: recreated?.invoice_number || null } };
