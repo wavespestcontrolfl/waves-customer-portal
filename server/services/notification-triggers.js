@@ -164,8 +164,13 @@ function sanitizeNotificationValue(value, key = '') {
 
 function sanitizeNotificationPayload(triggerKey, payload = {}) {
   if (TRIGGER_REGISTRY[triggerKey]?.allowContactDetails) return payload;
-  return sanitizeNotificationValue(payload);
+  const clean = sanitizeNotificationValue(payload);
+  // Decided on the words as they came: the cleaned copy can lose the card or account number that made it a billing text.
+  if (triggerKey === 'sms_reply' && isBillingText(payload?.message)) return { ...clean, billing: true };
+  return clean;
 }
+
+const isBillingText = (words) => require('./tech-visit-texts').isBillingBody(words);
 
 // Emoji strip (owner ruling 2026-07-30, see utils/strip-emoji.js) applies
 // here too: this `built` object also feeds the Web Push payload, which never
@@ -204,7 +209,7 @@ function technicianCopy(triggerKey, payload) {
 // (owner 2026-11-29; the Messages page hides the same texts).
 function technicianTextRow(row, meta) {
   const words = [row.body, row.detail, meta.payload?.message].filter(Boolean).join('\n');
-  if (!require('./tech-visit-texts').isBillingBody(words)) return row;
+  if (!meta.payload?.billing && !isBillingText(words)) return row;
   const { message: _message, ...payload } = meta.payload || {};
   return { ...row, body: 'A billing message. The office has it.', detail: null, metadata: { ...meta, payload } };
 }
@@ -1818,7 +1823,7 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // A text about money or a card rings no technician: its words are the office's (owner 2026-11-29).
 async function phonesThatRing(triggerKey, users, customerId, techLine, payload) {
   if (triggerKey !== 'sms_reply') return users;
-  if (require('./tech-visit-texts').isBillingBody(payload?.message)) return users.filter((u) => u.role !== 'technician');
+  if (isBillingText(payload?.message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();
   const holder = techLine ? await require('./tech-line').technicianForLine(techLine) : null;
   const { technicianHasVisitSoon } = require('./technician-visit-scope');

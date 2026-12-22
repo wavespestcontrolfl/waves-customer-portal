@@ -155,6 +155,15 @@ describe('notifyTechLineText', () => {
     }));
   });
 
+  test.each(['How much do I owe you?', 'My card is 4242 4242 4242 4242', 'I mailed a check yesterday', 'Ya hice el pago de la factura'])('a billing text stays with the office: %s', async (body) => {
+    const inserted = [];
+    db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted }) : chain({ first: HOLDER })));
+    await techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body });
+    expect(JSON.stringify(inserted)).not.toContain(body);
+    expect(JSON.stringify(PushService.sendToAdminUser.mock.calls)).not.toContain(body);
+    expect(JSON.parse(inserted[0].payload).body).toBe('A billing message. The office has it.');
+  });
+
   // The service worker replaces a banner with the same tag without a sound.
   test('two texts from one sender are two banners', async () => {
     db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted: [] }) : chain({ first: HOLDER })));

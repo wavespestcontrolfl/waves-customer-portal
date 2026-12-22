@@ -39,6 +39,8 @@ describe('technician billing-SMS privacy filter (owner 2026-11-29)', () => {
     ['refund word in body', { message_type: 'inbound', body: 'Still waiting on my refund from last week.' }],
     ['card credential in body', { message_type: 'inbound', body: 'CVV 482 exp 09/28' }],
     ['mailed check payment', { message_type: 'inbound', body: 'I mailed a check yesterday.' }],
+    ['check received question', { message_type: 'inbound', body: 'Did you get my check?' }],
+    ['PayPal question', { message_type: 'inbound', body: 'Can I use PayPal?' }],
     ['check in the mail', { message_type: 'inbound', body: 'My check is in the mail.' }],
     ['past due ACH transfer', { message_type: 'inbound', body: 'Account is past due, sending ACH transfer today.' }],
     ['Spanish billing text', { message_type: 'inbound', body: 'Ya hice el pago de la factura.' }],
@@ -49,6 +51,7 @@ describe('technician billing-SMS privacy filter (owner 2026-11-29)', () => {
   test.each([
     ['gate and dog note', { message_type: 'inbound', body: 'Back gate is unlocked and the dogs are inside.' }],
     ['bait station check request', { message_type: 'inbound', body: 'Please check the bait station by the back gate.' }],
+    ['yard check request', { message_type: 'inbound', body: 'Can you check my yard and do my check-up early?' }],
     ['ant photo receipt question', { message_type: 'inbound', body: 'I sent a photo of the ants, did you get it?' }],
     ['schedule confirmation', { message_type: 'appointment_rescheduled', body: 'Thursday morning works great, thanks!' }],
     ['ant sighting', { message_type: 'inbound', body: 'We are seeing ghost ants near the kitchen sink.' }],

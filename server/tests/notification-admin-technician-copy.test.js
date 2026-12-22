@@ -48,10 +48,12 @@ test('a technician reads that a billing text came, not its words, wherever the r
   mockRows = [
     { ...REPLY, body: words, metadata: { triggerKey: 'sms_reply', payload: { message: words, threadId: 'c-1' } } },
     { ...REPLY, body: 'Hi there, a long text', detail: `Hi there, a long text\n${words}`, metadata: JSON.stringify({ triggerKey: 'sms_reply' }) },
+    // The stored words were cleaned, so only the flag says what the text was.
+    { ...REPLY, body: 'Please use ****1234 each month', metadata: { triggerKey: 'sms_reply', payload: { billing: true } } },
   ];
   const rows = await NotificationService.getAdminNotifications(50, 0, { role: 'technician', technicianId: 'tech-1' });
-  expect(rows.map((r) => r.body)).toEqual(Array(2).fill('A billing message. The office has it.'));
-  expect(JSON.stringify(rows)).not.toContain('mailed a check');
+  expect(rows.map((r) => r.body)).toEqual(Array(3).fill('A billing message. The office has it.'));
+  expect(JSON.stringify(rows)).not.toMatch(/mailed a check|1234/);
   const [asStored] = await NotificationService.getAdminNotifications(50, 0, { role: 'admin' });
   expect(asStored.body).toBe(words);
 });
