@@ -99,8 +99,13 @@ describe('same-day hour changes after a day move', () => {
     scheduled_service_id: 'v-moved', customer_id: 'c-moved', first_name: 'Sample', last_name: 'Moved', city: 'Venice', service_type: 'Quarterly Pest',
     old_scheduled_date: '2027-01-21', old_window_start: '13:00:00', new_scheduled_date: '2027-01-20', new_window_start: '12:00:00',
     created_at: '2026-12-22T09:11:32Z', route_metrics_snapshot: { drive_saving_minutes: 20 },
+  };
+  // The later move whose landing re-timed the others; its audit row is written just after their rows.
+  const MOVER = {
+    ...MOVE, scheduled_service_id: 'v-mover', customer_id: 'c-mover', last_name: 'Mover', created_at: '2026-12-22T09:13:03Z',
     constraints_checked: { full_day_repack: { shifted_neighbor_ids: ['v-moved', 'Alpha', 'Beta', 'beta-2', 'Same', 'Twice', 'Back'] } },
   };
+  const moves = [MOVE, MOVER];
   const row = (id, from, to, over = {}) => ({
     reschedule_log_id: `r-${id}`, scheduled_service_id: id, customer_id: `c-${id}`, first_name: 'Sample', last_name: id, city: 'Osprey',
     old_scheduled_date: '2027-01-20', new_scheduled_date: '2027-01-20', original_window: `${from}:00-${from}:59`, new_window: `${to}-${to}`,
@@ -116,7 +121,7 @@ describe('same-day hour changes after a day move', () => {
       row('beta-2', '16:00', '08:00', { customer_id: 'c-Beta', last_name: 'Beta' }),
       row('Same', '14:00', '14:00'),
     ]);
-    const email = compose({ moves: [MOVE], repackMoves });
+    const email = compose({ moves, repackMoves });
     expect(email.text).toContain('Sample Moved (Venice) (Quarterly Pest): 2027-01-21 1 PM → 2027-01-20 10 AM');
     expect(email.text).not.toContain('Sample Moved (Venice): Wed Jan 20');
     expect(email.text).toContain([
@@ -124,11 +129,11 @@ describe('same-day hour changes after a day move', () => {
       '- Sample Alpha (Osprey): Wed Jan 20, 11 AM → 12 PM.',
       '- Sample Beta (Osprey): Wed Jan 20, 4 PM → 8 AM.',
     ].join('\n'));
-    expect(email.text.indexOf('Moves Applied (1):')).toBeLessThan(email.text.indexOf('Other stops re-timed'));
+    expect(email.text.indexOf('Moves Applied (2):')).toBeLessThan(email.text.indexOf('Other stops re-timed'));
     expect(email.html).toContain('<h3>Other stops re-timed to fit those moves (2)</h3>');
     expect(email.html).toContain('<li>Sample Alpha (Osprey): Wed Jan 20, 11 AM → 12 PM.</li>');
-    expect(email.text).toContain('Moved: 1 · Re-timed to fit: 2 · Failed: 0');
-    expect(email.subject).toContain('1 move,');
+    expect(email.text).toContain('Moved: 2 · Re-timed to fit: 2 · Failed: 0');
+    expect(email.subject).toContain('2 moves,');
   });
 
   test('a stop re-timed twice shows its first and last hour, and drops out when it ends where it began', async () => {
@@ -137,16 +142,27 @@ describe('same-day hour changes after a day move', () => {
       row('Twice', '12:00', '13:00', later), row('Twice', '11:00', '12:00'),
       row('Back', '09:00', '10:00'), row('Back', '10:00', '09:00', later),
     ]);
-    const email = compose({ moves: [MOVE], repackMoves });
+    const email = compose({ moves, repackMoves });
     expect(email.text).toContain('Other stops re-timed to fit those moves (1):\n- Sample Twice (Osprey): Wed Jan 20, 11 AM → 1 PM.');
     expect(email.text).not.toContain('Sample Back');
   });
 
   test('a stop re-timed by another run the same day is not listed or counted', async () => {
     const repackMoves = await load([row('Alpha', '11:00', '12:00'), row('Office', '09:00', '10:00')]);
-    const email = compose({ moves: [MOVE], repackMoves });
+    const email = compose({ moves, repackMoves });
     expect(email.text).toContain('Re-timed to fit: 1 ·');
     expect(email.text).not.toContain('Sample Office');
+  });
+
+  test('an office run later the same day does not hide or change what the night did', async () => {
+    const office = { pre_move_at: '2026-12-22T15:00:00Z' };
+    const repackMoves = await load([
+      row('Alpha', '11:00', '12:00'), row('Alpha', '12:00', '11:00', office),
+      row('v-moved', '12:00', '10:00'), row('v-moved', '10:00', '15:00', office),
+    ]);
+    const email = compose({ moves, repackMoves });
+    expect(email.text).toContain('- Sample Alpha (Osprey): Wed Jan 20, 11 AM → 12 PM.');
+    expect(email.text).toContain('1 PM → 2027-01-20 10 AM');
   });
 
   test('a re-time written before the move, or on another day, is not folded into the move line', async () => {
@@ -154,7 +170,7 @@ describe('same-day hour changes after a day move', () => {
       row('v-moved', '09:00', '10:00', { pre_move_at: '2026-12-22T09:10:00Z' }),
       row('v-moved', '14:00', '15:00', { old_scheduled_date: '2027-01-22', new_scheduled_date: '2027-01-22' }),
     ]);
-    expect(compose({ moves: [MOVE], repackMoves }).text).toContain('1 PM → 2027-01-20 12 PM');
+    expect(compose({ moves, repackMoves }).text).toContain('1 PM → 2027-01-20 12 PM');
   });
 });
 
@@ -197,6 +213,13 @@ describe('a stop with no route number', () => {
     const email = compose({ projectedLateDays: days });
     expect(email.issues.map((i) => i.text)).toEqual([expect.stringContaining('the 8 AM stop for Sample Long')]);
     expect(email.text).toMatch(/Projected late days \(1\): Tue Dec 22 \(Adam Sample: 1 stop late, up to \d+m\)\./);
+  });
+
+  test('a stop late in both orders shows its delay in the board\'s order', async () => {
+    const long = (id, start, order, min) => stop(id, start, order, { estimated_duration_minutes: min });
+    const days = await lateDays([long('Eight', '08:00', 1, 200), stop('Nine', '09:00', 2), long('Seven', '07:00', null, 300)]);
+    expect(days[0].lateCount).toBe(2);
+    expect(days[0].maxLateMin).toBeGreaterThan(300);
   });
 
   test('a day where no stop has a number stays as it is', async () => {
