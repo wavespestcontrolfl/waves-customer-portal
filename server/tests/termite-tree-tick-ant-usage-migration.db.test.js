@@ -4,6 +4,7 @@ const SKIP = !process.env.DATABASE_URL;
 
 (SKIP ? describe.skip : describe)('termite, tree, tick and ant usage match the protocols (real PG)', () => {
   const migration = require('../models/migrations/20261222110000_termite_tree_tick_ant_usage');
+  const keepProducts = require('../models/migrations/20261222170000_usage_lists_keep_office_products');
   const STATION_NOTE = 'Loaded station (2 cartridges included) — 1 per 15 linear ft perimeter (Trelona label default; engine spacingFt). Replacement cartridges are costed per station by the pricing engine, not here.';
   const PALM = 'LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer (#511542)';
   const SUMMER_PALM = 'LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer (#510513)';
@@ -20,7 +21,7 @@ const SKIP = !process.env.DATABASE_URL;
     ['Tree & Shrub', 'Headway G', 3, 'lb', 3, false, 'Granular fungicide for ornamental beds'],
   ];
   const PRODUCTS = [...new Set(SEEDED.map((row) => row[1])), 'Snapshot 2.5TG', PALM, SUMMER_PALM, 'LESCO Crosscheck Plus', 'Tekko Pro IGR',
-    'Atticus Antapex WSG', 'Advion Ant Bait Gel'];
+    'Atticus Antapex WSG', 'Advion Ant Bait Gel', 'Taurus SC'];
   const TYPES = [...new Set(SEEDED.map((row) => row[0])), 'Tick Control', 'Ant Service'];
   let db;
   beforeAll(() => { db = require('../models/db'); });
@@ -78,5 +79,31 @@ const SKIP = !process.env.DATABASE_URL;
     await migration.up(trx);
     expect(await list(trx, 'Termite Foam Drill')).toEqual({ 'Termidor Foam': '1 can' });
     expect(await list(trx, 'Termite Wood Treatment')).toEqual({});
+  }));
+
+  test('a list whose product the office swapped comes back as it was; the others keep the protocol products', () => rolledBack(async (trx) => {
+    const taurus = await trx('products_catalog').where({ name: 'Taurus SC', active: true }).first('id');
+    const swapped = ['Liquid Termite Perimeter', 'Termite Foam Drill'];
+    await trx('service_product_usage').whereIn('service_type', swapped).update({ product_id: taurus.id });
+    const rows = () => trx('service_product_usage').whereIn('service_type', swapped).orderBy('service_type');
+    const before = await rows();
+    await migration.up(trx);
+    await keepProducts.up(trx);
+    await keepProducts.up(trx);
+    expect(await rows()).toEqual(before);
+    expect(await list(trx, 'Termite Wood Treatment')).toEqual({});
+    expect(await list(trx, 'Termite Bait')).toEqual({ 'Trelona ATBS Bait Station': '1 station' });
+    expect(await list(trx, 'Pre-Slab Termidor')).toEqual({ 'Termidor SC': '80 fl_oz +80/1000' });
+    expect(await list(trx, 'Tree & Shrub')).toHaveProperty(['Snapshot 2.5TG'], '4.6 lb +2.3/1000');
+    expect(await trx('audit_log').where('action', 'migration:20261222170000:usage').whereRaw('created_at = now()')).toHaveLength(2);
+  }));
+
+  test('a swapped list the office changed again after the update is left alone', () => rolledBack(async (trx) => {
+    const taurus = await trx('products_catalog').where({ name: 'Taurus SC', active: true }).first('id');
+    await trx('service_product_usage').where({ service_type: 'Pre-Slab Termidor' }).update({ product_id: taurus.id });
+    await migration.up(trx);
+    await trx('service_product_usage').where({ service_type: 'Pre-Slab Termidor' }).update({ usage_amount: 90 });
+    await keepProducts.up(trx);
+    expect(await list(trx, 'Pre-Slab Termidor')).toEqual({ 'Termidor SC': '90 fl_oz +80/1000' });
   }));
 });
