@@ -826,7 +826,7 @@ function WinCard({ n, busy, onDismiss }) {
         <p style={{ fontSize: 15, lineHeight: 1.4, margin: '6px 0 0' }}>{n.message}</p>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap', gap: 10 }}>
-        {scoreboard && !busy && <Link to="/admin/timetracking?tab=scoreboard" style={{ background: 'var(--waves-gold, gold)', color: 'var(--waves-gold-ink, var(--brand))',
+        {scoreboard && !busy && <Link to="/admin/dispatch?tab=scoreboard" style={{ background: 'var(--waves-gold, gold)', color: 'var(--waves-gold-ink, var(--brand))',
           padding: '0 12px', borderRadius: 9, display: 'flex', alignItems: 'center', minHeight: 46, fontWeight: 700, fontSize: 15 }}>View scoreboard</Link>}
         <button type="button" onClick={onDismiss} style={{ minHeight: 46, padding: '0 14px', fontSize: 15, fontWeight: 700,
           color: scoreboard ? 'white' : 'var(--waves-gold-ink, var(--brand))', background: scoreboard ? 'transparent' : 'var(--waves-gold, gold)',

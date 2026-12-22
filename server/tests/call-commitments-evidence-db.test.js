@@ -112,6 +112,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     await del('emails', made.emailIds);
     await del('estimates', made.estimateIds);
     await del('leads', made.leadIds);
+    await db('reschedule_log').whereIn('scheduled_service_id', made.visitIds).del();
     await del('scheduled_services', made.visitIds);
     await del('sms_log', made.smsIds);
     await del('call_log', made.callIds); // cascades the commitments
@@ -208,7 +209,12 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     ['other', 'sms', 'a text a person sent to the caller', (w) => staffText(w), 'text_sent_to_caller_within_14_days', 'sms_sent'],
     ['other', 'sms', 'the booking lane\'s link text to the caller', (w) => sms(w, 'call_booking_link_text'), 'text_sent_to_caller_within_14_days', 'sms_sent'],
     ['other', 'call', 'a call a person placed to the caller', (w) => outboundCall(w), 'outbound_call_to_caller_within_14_days', 'outbound_call'],
-    ['schedule_visit', null, 'a visit completed for the customer', (w) => visit(w, { status: 'completed', completed_at: later(), created_at: new Date(Date.now() - 20 * DAY) }), 'visit_completed_for_same_customer_within_14_days', 'visit_completed'],
+    ['schedule_visit', null, 'a visit completed for the customer', async (w) => {
+      // Booked before the call and moved by the office after it; the same visit never moved keeps nothing (below).
+      const v = await visit(w, { status: 'completed', completed_at: later(60), created_at: new Date(Date.now() - 20 * DAY) });
+      await db('reschedule_log').insert({ scheduled_service_id: v.id, customer_id: w.customerId, original_date: '2026-11-20', new_date: '2026-12-01', initiated_by: 'admin', created_at: later() });
+      return v;
+    }, 'visit_completed_for_same_customer_within_14_days', 'visit_completed'],
     ['send_report', null, 'a service report text to the caller', (w) => sms(w, 'service_report'), 'service_report_text_to_caller_within_14_days', 'sms_sent'],
     ['send_report', null, 'a service report email to the customer', (w) => reportEmail(w), 'service_report_email_to_customer_within_14_days', 'email_sent'],
     ['send_paperwork', null, 'a service report text to the caller', (w) => sms(w, 'service_report_ready'), 'service_report_text_to_caller_within_14_days', 'sms_sent'],
@@ -268,7 +274,79 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     // Off the books is no appointment.
     await stayOpen('schedule_visit', (w) => visit(w, { status: 'rescheduled' }));
     await stayOpen('schedule_visit', (w) => visit(w, { status: 'skipped' }));
+    // A visit that was already on the books keeps no promise to schedule one, finished or moved by the machine.
+    const already = { status: 'completed', completed_at: later(), created_at: new Date(Date.now() - 20 * DAY) };
+    await stayOpen('schedule_visit', (w) => visit(w, already));
+    await stayOpen('schedule_visit', async (w) => {
+      const v = await visit(w, already);
+      await db('reschedule_log').insert({ scheduled_service_id: v.id, customer_id: w.customerId, original_date: '2026-11-20', new_date: '2026-12-01', initiated_by: 'auto_dispatch', created_at: later() });
+    });
+    // Moved by the office and put back where it was: nothing new is on the books.
+    await stayOpen('schedule_visit', async (w) => {
+      const v = await visit(w, { ...already, scheduled_date: '2026-11-20' });
+      const move = { scheduled_service_id: v.id, customer_id: w.customerId, initiated_by: 'admin' };
+      await db('reschedule_log').insert([{ ...move, original_date: '2026-11-20', new_date: '2026-12-01', created_at: later(10) }, { ...move, original_date: '2026-12-01', new_date: '2026-11-20', created_at: later(20) }]);
+    });
     await stayOpen('send_estimate', (w) => visit(w, { status: 'completed', completed_at: new Date(Date.now() - 4 * DAY), created_at: new Date(Date.now() - 20 * DAY) }));
+  });
+
+  test('an older visit moved after the call counts when staff or the customer moved it, never when our own planners did', async () => {
+    const { liveVisitSince } = require('../services/schedule-visit-proof');
+    const w = await world({ kind: 'schedule_visit' });
+    const v = await visit(w, { created_at: new Date(Date.now() - 20 * DAY), scheduled_date: '2026-12-01' });
+    await db('reschedule_log').insert({ scheduled_service_id: v.id, customer_id: w.customerId, original_date: '2026-11-20', new_date: '2026-12-01', initiated_by: 'admin', created_at: later() });
+    const counts = async (initiated_by) => {
+      await db('reschedule_log').where({ scheduled_service_id: v.id }).update({ initiated_by });
+      return Boolean(await liveVisitSince(db, { customerIds: [w.customerId], since: new Date(w.call.created_at) }));
+    };
+    for (const by of ['admin', 'admin_ib', 'admin_bulk', 'operator', 'tech', 'customer', 'customer_self_serve', 'customer_portal', 'customer_sms', 'sms_offer_ai', 'ai_call_pipeline']) expect([by, await counts(by)]).toEqual([by, true]);
+    for (const by of ['auto_dispatch', 'day_replan', 'booking_make_room', 'system', null]) expect([by, await counts(by)]).toEqual([by, false]);
+  });
+
+  test('a visit staff booked while the caller was still on the line keeps a promise to schedule one', async () => {
+    const w = await world({ kind: 'schedule_visit' });
+    const v = await visit(w, { created_at: new Date(Date.now() - 3 * DAY + 45 * 1000) }); // 45 s into a 90 s call
+    expect(await cc.refreshFulfillment(db, w.call.id)).toMatchObject({ fulfilled: 1 });
+    expect((await row(w.commitment.id)).fulfillment).toMatchObject({ record_id: v.id });
+  });
+
+  test('agreedTimes: the customer said yes to a time staff texted and no visit was made for it; a visit made, or a no, clears it', async () => {
+    const { agreedTimes } = require('../services/schedule-visit-proof');
+    const at = later(60);
+    const agree = async (w) => {
+      await staffText(w, { message_body: 'Would noon tomorrow work for you?' });
+      await sms(w, null, { direction: 'inbound', from_phone: w.phone, to_phone: OUR_NUMBER, status: 'received', message_body: 'Yes, that works', created_at: at });
+    };
+    const asked = (w) => agreedTimes(db, [{ ...w.commitment, customer_id: w.customerId, call_started_at: w.call.created_at, direction: 'inbound', from_phone: w.phone, to_phone: OUR_NUMBER }]);
+    const linked = await world({ kind: 'schedule_visit' });
+    await agree(linked);
+    expect([...(await asked(linked)).values()]).toEqual([at]);
+    await visit(linked, { status: 'cancelled' });
+    expect((await asked(linked)).size).toBe(1);
+    // An older visit moved to the agreed time counts; moved back, it does not.
+    const older = await visit(linked, { created_at: new Date(Date.now() - 20 * DAY), scheduled_date: '2026-12-01', window_start: '12:00' });
+    const move = { scheduled_service_id: older.id, customer_id: linked.customerId, initiated_by: 'admin' };
+    await db('reschedule_log').insert({ ...move, original_date: '2026-12-01', new_date: '2026-12-01', original_window: '09:00-10:00', new_window: '12:00-13:00', created_at: later(70) });
+    expect((await asked(linked)).size).toBe(0);
+    await db('scheduled_services').where({ id: older.id }).update({ window_start: '09:00' });
+    await db('reschedule_log').insert({ ...move, original_date: '2026-12-01', new_date: '2026-12-01', original_window: '12:00-13:00', new_window: '09:00-10:00', created_at: later(80) });
+    expect((await asked(linked)).size).toBe(1);
+    await visit(linked);
+    expect((await asked(linked)).size).toBe(0);
+
+    // A caller with no customer record is read by the number, and so is the account the number is on by then.
+    const unlinked = await world({ kind: 'schedule_visit', customer: false });
+    await agree(unlinked);
+    expect((await asked(unlinked)).size).toBe(1);
+    const [cust] = await db('customers').insert({ first_name: `Agreed${unlinked.n}`, phone: unlinked.phone }).returning('id');
+    made.customerIds.push(cust.id);
+    await visit({ ...unlinked, customerId: cust.id });
+    expect((await asked(unlinked)).size).toBe(0);
+
+    const declined = await world({ kind: 'schedule_visit' });
+    await agree(declined);
+    await sms(declined, null, { direction: 'inbound', from_phone: declined.phone, to_phone: OUR_NUMBER, status: 'received', message_body: 'Never mind, I found somebody else', created_at: later(90) });
+    expect((await asked(declined)).size).toBe(0);
   });
 
   test('a callback whose card already placed a call never takes the new evidence (the card attempt early-return is kept)', async () => {

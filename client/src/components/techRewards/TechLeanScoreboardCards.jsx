@@ -1,5 +1,4 @@
-import { createPortal } from 'react-dom';
-import { Star, Trophy } from 'lucide-react';
+import { Star } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge } from '../ui/Badge';
 import { Card } from '../ui/Card';
@@ -176,16 +175,6 @@ export function FridayPayCard({ fridayPay, personal = false }) {
   </Card>;
 }
 
-function TodayScoreLink({ score, href }) {
-  const header = document.getElementById('tech-today-score');
-  if (!header) return null;
-  return createPortal(
-    <Link to={href} aria-label="My scoreboard" className="flex h-12 items-center gap-1 rounded-lg px-2 text-14 font-semibold no-underline"
-      style={{ background: 'var(--waves-gold-ink)', color: 'white' }}>
-      <Trophy size={16} aria-hidden />{score ?? '—'}
-    </Link>, header);
-}
-
 function FieldCounts({ board, salesLadder }) {
   const streak = board.streak?.consecutiveGoldPrior;
   const { reviews } = board;
@@ -206,7 +195,6 @@ export function TechFieldWinCard({ leanV3, board = {}, compact, scoreboardHref =
   const paused = compact || dailyRings.pausedAtClockOut || dailyRings.clockStatus !== 'clocked_in';
   const score = board.monthly?.complete ? board.monthly.score : null;
   return <section className="tf-card mt-3" aria-label="Today's win card">
-    <TodayScoreLink score={score} href={scoreboardHref} />
     <Link to={scoreboardHref} aria-label="Full scoreboard" className="tf-card-top tf-card-top--next"
       style={{ justifyContent: 'space-between', textDecoration: 'none', textTransform: 'none', letterSpacing: 0, minHeight: 48 }}>
       <span>My scoreboard · {clockBadgeLabel(dailyRings).label}</span>

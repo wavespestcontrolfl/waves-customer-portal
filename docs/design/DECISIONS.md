@@ -3778,9 +3778,16 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
 **Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.
 
+## 2026-12-22 — Vendor logos in Inventory
+
+**Decision** The Integrations logo tile becomes the shared `BrandLogo` (20, 28 and 40px), and `BrandName` puts it beside a written name. Inventory uses it for vendors, price sync, approvals, products, vendor prices, restock requests and vendor pickers. Price Match uses it beside each competitor. `client/src/lib/brandLogos.js` matches the vendor's own website first, then its exact name; anything else shows its first letter.
+**Why** The owner asked for logos wherever admin lists a brand, as Integrations does. Files ship in `client/public/brands`, so no logo service sees the vendor list.
+**Retained** Data, endpoints and accessible names. Browser menus show words only, so the picked vendor's logo sits beside the menu.
+**Next** Brands we already hold logos for (social, ads, AI engines, saved cards, lead sources), then money screens, then equipment and products.
+
 ## 2026-12-22 — Ask Waves is a box at the top of every admin page
 
 **Decision** The Intelligence Bar is no longer a window behind an icon. One white box sits above every admin page, for admins and technicians, on phone and desktop. At rest it holds only "Ask Waves". Pressing it turns the outline blue and shows two yellow buttons inside it: plus and mic. On a phone the plus offers Take photo or Photo library in a row inside the box; on a computer it opens the file picker. The mic gives way to a yellow send arrow once there is text. The answer, approval cards and History open under the box and push the page down. Escape or the X folds them and keeps the conversation. A conversation resumed from the server stays folded behind "Show last answer". The customer record opens over the page, so the box moves into it. The page now also tells the assistant which invoice or lead is open.
 **Why** The owner: "a lot more efficient" on top of every section than behind a separate icon; no pop-up, no chips, and icons that are yellow and "only show when we click on the bar itself".
-**Superseded** The phone sheet, the desktop window, their quick actions and recent prompts, the Ask buttons in the sidebar, phone top bar and customer record, and Escape returning focus to the button that opened the window.
+**Superseded** The bar under the phone header that opened the window (#10323), the phone sheet, the desktop window, their quick actions and recent prompts, the Ask buttons in the sidebar, phone top bar and customer record, and Escape returning focus to the button that opened the window.
 **Retained** Endpoints, confirmations, threads and saved requests, Send to Claude, the pasted-text and dictation flags, Cmd/Ctrl+K page search, and the separate Protocols and estimate assistants.
