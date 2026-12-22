@@ -45,6 +45,8 @@ describeDb('lists that missed rows (live Postgres)', () => {
     const northPort = await lawnCustomer({ city: 'North Port', zip: '34286', grass: 'st_augustine', active: false });
     const manatee = await lawnCustomer({ city: 'Bradenton', zip: '34205', lawnType: 'Zoysia' });
     const notSet = await lawnCustomer({ city: 'Bradenton', zip: '34205' });
+    const turf = await lawnCustomer({ city: 'Bradenton', zip: '34205', visit: { service_type: 'Commercial Turf Treatment Program' } });
+    const shrubs = await lawnCustomer({ city: 'Bradenton', zip: '34205', visit: { service_type: 'Tree & Shrub Fertilization' } });
     const noVisit = await lawnCustomer({ city: 'Bradenton', zip: '34205', lawnType: 'Zoysia', visit: null });
     const cancelled = await lawnCustomer({ city: 'Bradenton', zip: '34205', visit: { status: 'cancelled' } });
     const pest = await lawnCustomer({ city: 'Bradenton', zip: '34205', lawnType: 'Zoysia', visit: { service_type: 'Pest Control' } });
@@ -62,7 +64,8 @@ describeDb('lists that missed rows (live Postgres)', () => {
     expect(april(northPort)).toEqual([expect.objectContaining({ lawnType: 'St. Augustine', blackoutActive: true, jurisdictions: ['north_port', 'sarasota_county'] })]);
     expect(april(manatee)).toEqual([expect.objectContaining({ lawnType: 'Zoysia', blackoutActive: false, nitrogenAppsYTD: 2 })]);
     expect(april(notSet)).toEqual([expect.objectContaining({ lawnType: 'Not set', nitrogenAppsYTD: 0 })]);
-    for (const id of [noVisit, cancelled, pest]) expect(april(id)).toEqual([]);
+    expect(april(turf)).toHaveLength(1);
+    for (const id of [noVisit, cancelled, pest, shrubs]) expect(april(id)).toEqual([]);
 
     const july = await read('2031-07-01T16:00:00Z');
     expect([northPort, manatee].map((id) => july(id)[0].blackoutActive)).toEqual([true, true]);

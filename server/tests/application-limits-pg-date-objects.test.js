@@ -17,7 +17,7 @@ function chain({ rows = [], first: firstVal } = {}) {
   const q = {};
   for (const m of [
     'where', 'whereIn', 'whereRaw', 'whereNull', 'whereNotNull', 'andWhere',
-    'select', 'orderBy', 'limit', 'leftJoin', 'count',
+    'select', 'orderBy', 'limit', 'leftJoin', 'count', 'whereNotIn', 'distinct',
   ]) {
     q[m] = jest.fn(() => q);
   }
@@ -164,6 +164,7 @@ describe('compliance service with pg date columns as JS Date objects', () => {
     try {
       db
         .mockReturnValueOnce(chain({ rows: [blackoutLimit(pgDate('2026-06-01'), pgDate('2026-09-30'))] }))
+        .mockReturnValueOnce(chain({ rows: [{ customer_id: 'cust-1', service_type: 'Lawn Care' }] }))
         .mockReturnValueOnce(chain({ rows: [{ id: 'cust-1', first_name: 'A', last_name: 'B', city: 'Sarasota', zip: '34231', lawn_type: 'St. Augustine' }] }))
         .mockReturnValueOnce(chain({ rows: [
           { customer_id: 'cust-1', category: 'fertilizer', product_name: 'LESCO 24-0-10 Turfgrass Granular Fertilizer' },
@@ -186,6 +187,7 @@ describe('compliance service with pg date columns as JS Date objects', () => {
     try {
       db
         .mockReturnValueOnce(chain({ rows: [blackoutLimit(pgDate('2026-06-01'), pgDate('2026-09-30'))] }))
+        .mockReturnValueOnce(chain({ rows: [{ customer_id: 'cust-4', service_type: 'Lawn Care' }] }))
         .mockReturnValueOnce(chain({ rows: [{ id: 'cust-4', first_name: 'G', last_name: 'H', city: 'Sarasota', zip: null, lawn_type: 'Zoysia' }] }))
         .mockReturnValueOnce(chain({ rows: [] }));
 
@@ -202,6 +204,7 @@ describe('compliance service with pg date columns as JS Date objects', () => {
     try {
       db
         .mockReturnValueOnce(chain({ rows: [blackoutLimit(null, null)] }))
+        .mockReturnValueOnce(chain({ rows: [{ customer_id: 'cust-5', service_type: 'Lawn Care' }] }))
         .mockReturnValueOnce(chain({ rows: [{ id: 'cust-5', first_name: 'I', last_name: 'J', city: 'Sarasota', zip: '34231', lawn_type: 'Zoysia' }] }))
         .mockReturnValueOnce(chain({ rows: [] }));
       const status = await ComplianceService.getNitrogenStatus();

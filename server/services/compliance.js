@@ -5,6 +5,7 @@ const { etDateString, etParts, etCalendarDayOf, etCalendarDaysUntil } = require(
 const { MANATEE_ZIPS, SARASOTA_ZIPS, CHARLOTTE_ZIPS } = require('../config/county-zips');
 const applicationLimits = require('./application-limits');
 const { grassTypeLabel } = require('./lawn-grass-context');
+const { detectServiceCategory } = require('../utils/service-normalizer');
 const { TERMINAL_VISIT_STATUSES } = require('./property-role-proposals');
 const { capIdMap, withEntryCaps, V13_AMOUNT } = require('../config/lawn-v13-count-caps');
 
@@ -818,18 +819,22 @@ const ComplianceService = {
     });
 
     // A lawn customer has an open lawn visit from today on, recurring or one-time. customers.active is
-    // not read: it lags the schedule. One turf profile per customer (idx_ctp_customer_unique).
+    // not read: it lags the schedule. The shared classifier decides "lawn", so a turf program counts too.
+    const openVisits = await db('scheduled_services')
+      .where('scheduled_date', '>=', today)
+      .whereNotIn('status', TERMINAL_VISIT_STATUSES)
+      .distinct('customer_id', 'service_type');
+    const lawnIds = new Set(openVisits
+      .filter((visit) => detectServiceCategory(visit.service_type) === 'lawn')
+      .map((visit) => visit.customer_id));
+
+    // One turf profile per customer (idx_ctp_customer_unique).
     const lawnCustomers = await db('customers')
       .leftJoin('customer_turf_profiles as turf', function activeProfile() {
         this.on('turf.customer_id', 'customers.id').andOnVal('turf.active', true);
       })
       .whereNull('customers.deleted_at')
-      .whereIn('customers.id', function openLawnVisits() {
-        this.select('customer_id').from('scheduled_services')
-          .where('scheduled_date', '>=', today)
-          .where('service_type', 'ilike', '%lawn%')
-          .whereNotIn('status', TERMINAL_VISIT_STATUSES);
-      })
+      .whereIn('customers.id', [...lawnIds])
       .orderBy('customers.last_name')
       .orderBy('customers.first_name')
       .select('customers.id', 'customers.first_name', 'customers.last_name', 'customers.city', 'customers.zip', 'customers.lawn_type', 'turf.grass_type');
