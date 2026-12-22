@@ -675,7 +675,7 @@ function GateDescription({ gate: { name, description, summary } }) {
   if (!description) return null;
   return (
     <>
-      <div className="mt-1 text-ui-caption text-ink-secondary">{summary || description}</div>
+      <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>
       {summary && summary !== description && (
         <details>
           <summary aria-label={`Details for ${name}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">

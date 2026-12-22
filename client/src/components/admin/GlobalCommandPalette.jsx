@@ -1515,7 +1515,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
                   height: 13,
                   borderRadius: 6,
                   marginBottom: 6,
-                  background: `linear-gradient(90deg, ${D.border}, ${D.border}, ${D.border})`,
+                  background: `linear-gradient(90deg, transparent, ${D.border}, transparent)`,
                   backgroundSize: "200% 100%",
                   animation: "shimmer 1.5s ease infinite",
                   width: `${w}%`,
