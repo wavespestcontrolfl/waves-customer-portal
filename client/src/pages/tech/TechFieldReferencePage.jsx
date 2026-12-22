@@ -81,7 +81,7 @@ function flattenReference(data, displayedPrograms = []) {
     kind: 'species',
     title: item.title,
     subtitle: item.category,
-    searchText: [item.title, item.category, item.whatItMeans, item.techNotes, ...(item.aliases || [])].join(' ').toLowerCase(),
+    searchText: [item.title, item.category, item.whatItMeans, item.techNotes, ...(item.aliases || []), ...(item.fieldChecks || [])].join(' ').toLowerCase(),
     data: item,
   }));
   return { articles, protocols, products, species, all: [...articles, ...protocols, ...products, ...species] };

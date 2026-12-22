@@ -693,6 +693,15 @@ test('a caller with no onDispatchRejected forwards it as undefined, byte-identic
   expect(sendViaTwilio.mock.calls[0][1].onDispatchRejected).toBeUndefined();
 });
 
+test('the quote tool text can use the locked SMS handoff, only as a lead conversation', async () => {
+  const valid = { ...BASE_INPUT, entryPoint: 'public_quote_booking_sms', withSmsHandoff: jest.fn() };
+  expect((await sendCustomerMessage(valid)).sent).toBe(true);
+  expect(sendViaTwilio.mock.calls[0][1].withSmsHandoff).toEqual(expect.any(Function));
+  sendViaTwilio.mockClear();
+  expect(await sendCustomerMessage({ ...valid, audience: 'customer' })).toMatchObject({ sent: false, blocked: true, code: 'UNSUPPORTED_SMS_HANDOFF' });
+  expect(sendViaTwilio).not.toHaveBeenCalled();
+});
+
 test('promised reschedule link can use the locked SMS handoff only with its delivery identity', async () => {
   const valid = { ...BASE_INPUT, audience: 'customer', purpose: 'appointment', entryPoint: 'reschedule-link-promise',
     metadata: { original_message_type: 'reschedule_link_promise', followThroughCommitmentId: 'promise-1' },

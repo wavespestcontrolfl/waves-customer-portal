@@ -242,6 +242,10 @@ describe('GET /api/tech/knowledge/reference', () => {
       }
       const noPicture = body.species.find((s) => s.id === 'american-cockroach');
       expect(noPicture.libraryPhotos).toEqual([]);
+      expect(noPicture.fieldChecks).toEqual([]);
+      expect(body.species.find((s) => s.id === 'large-patch').fieldChecks).toEqual([expect.stringMatching(/rotted leaf bases/)]);
+      // A draft entry stays hidden, field check and all.
+      expect(body.species.find((s) => s.id === 'laurel-wilt')).toBeUndefined();
     });
   });
 
