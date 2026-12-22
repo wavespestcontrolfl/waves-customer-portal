@@ -74,7 +74,8 @@ function formatDryRun({ clips, edits, guard, from, to }) {
     + `${estimates.filter((e) => e === null).length} clips cannot be sent. Spent $0.\n`;
 }
 
-// The live OpenAI words went through the text formatter before a person saw them; Gemini's get the same.
+// Both engines are scored on what they HEARD, through the same number and punctuation formatter. The live
+// answer also fixed the customer's name, which would count as OpenAI being better at names.
 function formatLikeLive(clip, text) {
   return clip.surface === 'visit_note' ? text : formatDictationDeterministic(text, { channel: clip.channel || 'general' }).text;
 }
@@ -115,8 +116,8 @@ function isPlainDraft(edit, dictated) {
 function compareDraft({ edit, clipsById, geminiTexts, c2 }) {
   const clips = edit.clipIds.map((id) => clipsById.get(id));
   if (clips.some((c) => !c)) return null;
-  const openai = clips.map((c) => c.formattedText).join(' ');
-  if (!isPlainDraft(edit, openai)) return null;
+  if (!isPlainDraft(edit, clips.map((c) => c.formattedText).join(' '))) return null;
+  const openai = clips.map((c) => formatLikeLive(c, c.heard)).join(' ');
   const hasGemini = clips.every((c) => geminiTexts.has(c.clipId));
   const gemini = hasGemini ? clips.map((c) => formatLikeLive(c, geminiTexts.get(c.clipId))).join(' ') : null;
   const errorsVs = (text) => computeWordErrorRate(edit.finalText, text).errors;

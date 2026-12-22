@@ -75,6 +75,13 @@ describe('report', () => {
     expect(text).toMatch(/peak=12 Gemini heard: "hello"/);
     expect(summary).not.toMatch(/tall star|Talstar|hello/);
   });
+  test('a name our own code corrected after OpenAI does not count for either engine', () => {
+    const live = clip(1, { surface: 'visit_note', heard: 'Hi Sarah, applied', formattedText: 'Hi Sara, applied' });
+    const sent = edit({ editPairs: [{ before: 'Hi Sara, applied', after: 'Hi Sara, applied today' }], finalText: 'Hi Sara, applied today' });
+    const gemini = { texts: new Map([['clip-1', 'Hi Sarah, applied']]), failed: 0, notSent: 0, capReached: false };
+    const { summary } = formatReport({ ...window, clips: [live], edits: [sent], gemini, c2, guard: createSpendCapGuard(0.5) });
+    expect(summary).toMatch(/Gemini was closer to the final wording: 0 of 1, exact: 0, OpenAI closer: 0/);
+  });
   test.each([
     ['typed text around the clip', { editPairs: [], finalText: 'Hi Sam, treated with tall star' }],
     ['an undone clip', { editPairs: [], finalText: 'typed instead' }],
