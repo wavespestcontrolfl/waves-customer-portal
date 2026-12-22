@@ -20,13 +20,13 @@ beforeEach(() => { jest.clearAllMocks(); });
 
 test('a worded warning rides with its unchanged sentence, and the log line names the cause', async () => {
   mockCheck.mockResolvedValue({ feasible: false, reason: 'arrival_window', target: { id: 't' },
-    warning: 'Route on 2026-11-04: Stop 6 (2–4 PM window) would arrive 4:12 PM, 12 min late.',
+    warning: 'Route on Nov 4, 2026: Stop 6 (2–4 PM) would arrive 4:12 PM, 12 min late.',
     baseWarning: 'The route on 2026-11-04 cannot keep every promised arrival window.',
     diagnostics: { placement: 'saved', travelSource: 'picker_cache', lateStopIds: ['v6'] } });
   const rows = await findConflictingVisits(args({ serviceId: 'svc-1', roads: 'cache' }));
   expect(mockCheck.mock.calls[0][0]).toMatchObject({ detail: true });
   expect(rows).toHaveLength(1);
-  expect(rows[0]).toMatchObject({ conflict_reason: 'arrival_window', warning: expect.stringContaining('Stop 6 (2–4 PM window)'),
+  expect(rows[0]).toMatchObject({ conflict_reason: 'arrival_window', warning: expect.stringContaining('Stop 6 (2–4 PM)'),
     base_warning: 'The route on 2026-11-04 cannot keep every promised arrival window.' });
   expect(mockLogger.info).toHaveBeenCalledWith('[route-warning] service=svc-1 date=2026-11-04 reason=arrival_window placement=saved late=v6 travel=picker_cache');
 });
@@ -58,7 +58,7 @@ describe('a reviewed reschedule compares the unchanged sentence, not the clock t
     jest.doMock('../services/scheduling/occupancy', () => ({
       ...jest.requireActual('../services/scheduling/occupancy'),
       findConflictingVisits: jest.fn(async () => [{ id: 'v1', conflict_reason: 'arrival_window',
-        warning: 'Route on 2026-11-04: Stop 6 (2–4 PM window) would arrive 4:12 PM, 12 min late.',
+        warning: 'Route on Nov 4, 2026: Stop 6 (2–4 PM) would arrive 4:12 PM, 12 min late.',
         base_warning: 'The route on 2026-11-04 cannot keep every promised arrival window.' }]),
     }));
     const rebooker = require('../services/rebooker');

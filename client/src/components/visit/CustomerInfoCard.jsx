@@ -5,27 +5,8 @@
 // with the field tokens and their light fallbacks, because it also sits on screens with their own button sizes.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CONTROLLER_BRANDS, CONTROLLER_MODELS, DAY_KEYS } from '@waves/irrigation-runtime';
-
-const C = {
-  bg: 'var(--tfx-bg, #fafaf9)',
-  card: 'var(--tfx-card, #ffffff)',
-  border: 'var(--tfx-border, #d6d3d1)',
-  accent: 'var(--tfx-accent, #1c1917)',
-  onAccent: 'var(--tfx-on-accent, #ffffff)',
-  amber: 'var(--tfx-amber, #854d0e)',
-  red: 'var(--tfx-red, #a32d2d)',
-  text: 'var(--tfx-text, #1c1917)',
-  muted: 'var(--tfx-muted, #57534e)',
-};
-const frameStyle = { border: `1px solid ${C.border}`, borderRadius: 2, padding: '10px 12px', margin: '0 0 14px', background: C.bg };
-const headingStyle = { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: C.text };
-const mutedStyle = { fontSize: 14, lineHeight: 1.5, color: C.muted, margin: '3px 0 0' };
-const btnStyle = { minHeight: 48, padding: '8px 16px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer' };
-const primaryBtn = { ...btnStyle, border: '1px solid var(--waves-gold-border, #e0bd00)', background: 'var(--waves-gold, #ffd700)', color: 'var(--waves-gold-ink, #04395e)' };
-const outlineBtn = { ...btnStyle, border: `1px solid ${C.border}`, background: C.card, color: C.text };
-const quietBtn = { ...btnStyle, border: 'none', background: 'transparent', color: C.text };
-const inputStyle = { width: '100%', boxSizing: 'border-box', minHeight: 48, padding: '8px 10px', borderRadius: 6, border: `1px solid ${C.border}`, background: C.card, color: C.text, fontSize: 16, fontFamily: 'inherit' };
-const rowStyle = { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 };
+import SecondContactSection from './SecondContactSection';
+import { C, FactRows, Labeled, btnRow as rowStyle, frameStyle, headingStyle, inputStyle, isBlank, mutedStyle, primaryBtn, quietBtn } from './visitCardParts';
 
 const PET_KINDS = [
   ['Dog', 'Dog'], ['Cat', 'Cat'], ['Birds', 'Chickens or other birds'], ['Grass eater', 'Grass eater (rabbit, tortoise)'],
@@ -40,31 +21,8 @@ const SPRINKLER_LABELS = {
   wateringDays: 'Watering days',
 };
 
-const isBlank = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
 const plain = (text) => String(text || '').trim();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-function Labeled({ label, children }) {
-  return (
-    <label style={{ display: 'block', fontSize: 14, color: C.text, minWidth: 0 }}>
-      <span style={{ display: 'block', marginBottom: 4 }}>{label}</span>
-      {children}
-    </label>
-  );
-}
-
-function FactRows({ rows }) {
-  return (
-    <dl style={{ margin: '4px 0 0' }}>
-      {rows.map(([label, value]) => (
-        <div key={label} style={{ display: 'flex', gap: 8, fontSize: 14, lineHeight: 1.6 }}>
-          <dt style={{ color: C.muted, flex: '0 0 128px' }}>{label}</dt>
-          <dd style={{ margin: 0, color: isBlank(value) ? C.muted : C.text, minWidth: 0, overflowWrap: 'anywhere' }}>{isBlank(value) ? 'Not on file' : value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
 
 // ── Sprinklers ─────────────────────────────────────────────
 
@@ -231,7 +189,7 @@ function PetEditor({ draft, setDraft, disabled, facts }) {
           <button type="button" disabled={disabled} aria-label={`Remove pet ${i + 1}`} onClick={() => setDraft({ ...draft, pets: draft.pets.filter((_, n) => n !== i) })} style={{ ...quietBtn, gridColumn: '1 / -1', justifySelf: 'end', padding: '8px 4px', marginTop: -6, color: C.muted }}>Remove</button>
         </div>
       ))}
-      <button type="button" disabled={disabled || draft.pets.length >= 20} onClick={() => setDraft({ ...draft, pets: [...draft.pets, { from: null, added: Date.now(), name: '', type: '' }] })} style={{ ...outlineBtn, marginBottom: 10 }}>Add a pet</button>
+      <button type="button" disabled={disabled || draft.pets.length >= 20} onClick={() => setDraft({ ...draft, pets: [...draft.pets, { from: null, added: Date.now(), name: '', type: '' }] })} style={{ ...primaryBtn, marginBottom: 10 }}>Add a pet</button>
       {/* A note with no pets listed has no row to remove. */}
       {!facts.pets.length && !draft.pets.length && facts.petDetails && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
@@ -311,7 +269,7 @@ function InfoSection({ name, info, locked, save }) {
     <section aria-label={title} style={{ marginTop: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <div style={headingStyle}>{title}</div>
-        {canEdit && <button type="button" aria-label={`Edit ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }} style={outlineBtn}>Edit</button>}
+        {canEdit && <button type="button" aria-label={`Edit ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }} style={primaryBtn}>Edit</button>}
       </div>
       {notice && <p role={notice.warn ? 'alert' : 'status'} style={{ ...mutedStyle, color: notice.warn ? C.amber : C.muted }}>{notice.text}</p>}
       {info[name].fromLastHome && <p style={{ ...mutedStyle, color: C.amber }}>These are from the customer&apos;s old home. Check the timer here and update them.</p>}
@@ -322,9 +280,11 @@ function InfoSection({ name, info, locked, save }) {
   );
 }
 
+const ALL_SECTIONS = ['sprinklers', 'pets', 'contact'];
+
 // Mount it with key={serviceId}: another visit is another card, and a draft never follows to it. `onChanged` runs when
 // the facts on file are newer than what the screen around the card was read with, so its own pet lines can be read again.
-export default function CustomerInfoCard({ request, serviceId, sections = ['sprinklers', 'pets'], locked = false, onChanged, style }) {
+export default function CustomerInfoCard({ request, serviceId, sections = ALL_SECTIONS, locked = false, onChanged, style }) {
   const [info, setInfo] = useState(null);
   const [status, setStatus] = useState('loading');
   const load = useCallback(async () => {
@@ -372,12 +332,17 @@ export default function CustomerInfoCard({ request, serviceId, sections = ['spri
       {status === 'loading' && <p style={mutedStyle}>Loading…</p>}
       {status === 'error' && (
         <p style={{ ...mutedStyle, color: C.amber }}>
-          Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...outlineBtn, marginLeft: 8 }}>Load again</button>
+          Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...primaryBtn, marginLeft: 8 }}>Load again</button>
         </p>
       )}
-      {status === 'ready' && info.reason && <p style={mutedStyle}>{info.reason}</p>}
-      {status === 'ready' && info.secondHome && <p style={mutedStyle}>For this home only, not the customer&apos;s main home.</p>}
-      {status === 'ready' && sections.filter((name) => info[name]).map((name) => <InfoSection key={name} name={name} info={info} locked={locked} save={save} />)}
+      {status === 'ready' && (
+        <>
+          {info.reason && <p style={mutedStyle}>{info.reason}</p>}
+          {info.secondHome && <p style={mutedStyle}>Sprinklers and pets here are for this home only, not the customer&apos;s main home.{sections.includes('contact') && ' The second contact is for the whole account.'}</p>}
+          {sections.filter((name) => info[name]).map((name) => <InfoSection key={name} name={name} info={info} locked={locked} save={save} />)}
+          {sections.includes('contact') && <SecondContactSection key={info.customerId} request={request} serviceId={serviceId} customerId={info.customerId} onMoved={load} />}
+        </>
+      )}
     </div>
   );
 }

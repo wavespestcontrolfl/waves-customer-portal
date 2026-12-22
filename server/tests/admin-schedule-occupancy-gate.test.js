@@ -207,7 +207,7 @@ describe('PUT /:id/update-details — date/window move', () => {
     const { status, body } = await put('svc-1', { windowStart: '13:00' });
 
     expect(status).toBe(200);
-    expect(body.warnings).toEqual([expect.stringContaining('2099-07-01')]);
+    expect(body.warnings).toEqual([expect.stringContaining('Jul 1, 2099')]);
   });
 
   test('a clean window-only move carries no warnings key', async () => {
@@ -655,7 +655,7 @@ describe('POST / — admin create', () => {
     const { status, body } = await post(createBody);
 
     expect(status).toBe(201);
-    expect(body.warnings).toEqual([expect.stringContaining('2099-07-03')]);
+    expect(body.warnings).toEqual([expect.stringContaining('Jul 3, 2099')]);
     expect(acquireOccupancyLock).toHaveBeenCalledWith(trx, '2099-07-03');
     expect(callOrder.indexOf('occupancy:2099-07-03')).toBeLessThan(callOrder.indexOf('comms'));
     expect(findConflictingVisits).toHaveBeenCalledWith(expect.objectContaining({
@@ -791,7 +791,7 @@ describe('POST / — admin create', () => {
     const { status, body } = await post(recurringBody);
 
     expect(status).toBe(201);
-    expect(body.warnings).toEqual([expect.stringContaining('2099-09-04')]);
+    expect(body.warnings).toEqual([expect.stringContaining('Sep 4, 2099')]);
     // Nothing rolled back: the clashing child landed with the rest.
     expect(inserts.map((d) => d.scheduled_date)).toEqual(['2099-07-03', ...generatedDates]);
   });
@@ -886,7 +886,7 @@ describe('PUT /:id/update-details — recurrence paths lock + probe every destin
     const { status, body } = await put('svc-1', cadenceChangeBody);
 
     expect(status).toBe(200);
-    expect(body.warnings).toEqual([expect.stringContaining('2099-07-15')]);
+    expect(body.warnings).toEqual([expect.stringContaining('Jul 15, 2099')]);
     // The destination date was in the up-front lock set, with the parent's own date.
     expect(acquireOccupancyLocks).toHaveBeenCalledTimes(1);
     expect(acquireOccupancyLocks.mock.calls[0][1]).toEqual(expect.arrayContaining(['2099-07-01', '2099-07-15']));

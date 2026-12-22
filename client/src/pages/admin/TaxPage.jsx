@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../components/admin/BrandLogo";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import {
   Button,
@@ -1664,7 +1665,7 @@ export function ExpensesTab() {
           </span>{" "}
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 10px", flex: 1, minWidth: 0 }}>
             <span style={{ fontSize: 14, color: "var(--text-primary)", flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>
-              {e.description}
+              <PayeeName of={e.vendorName || e.description}>{e.description}</PayeeName>
             </span>
             {e.categoryName && <Badge tone="neutral">{e.categoryName}</Badge>}
             {e.vendorName && e.vendorName !== e.description && (
@@ -4880,7 +4881,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
         <div key={item.id} className="mt-4 border-t border-zinc-200 pt-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-14 font-medium">
-              {item.institutionName || "Bank connection"}
+              <PayeeName of={item.institutionName || "Bank connection"} />
             </span>
             <Badge tone="neutral">
               {PLAID_ITEM_STATUS[item.status] || item.status}
