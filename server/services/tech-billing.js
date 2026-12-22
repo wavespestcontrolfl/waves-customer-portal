@@ -21,6 +21,7 @@ const customerIdFrom = (table, idOf) => async (req) => {
   const id = idOf(req);
   return id ? (await db(table).where({ id }).first('customer_id'))?.customer_id : null;
 };
+const customerOfProfile = async (req) => req.params.id;
 const customerOfInvoice = customerIdFrom('invoices', (req) => req.params.id);
 const customerOfVisit = customerIdFrom('scheduled_services', (req) => req.params.id);
 const customerOfVisitQuery = customerIdFrom('scheduled_services', (req) => req.query.scheduledServiceId);
@@ -68,6 +69,16 @@ async function fenceTechRoute(trx, tech, customerId) {
   throw Object.assign(new Error('This customer is no longer on your route.'), { statusCode: 404, isOperational: true });
 }
 
+// The same proof for money that leaves through Stripe: `send` runs while the technician's visit is locked, so the customer
+// cannot be moved until Stripe answers. Refused or busy = `send` never ran (neverSent). Anyone else's `send` just runs.
+async function whileOnRoute(tech, customerId, send) {
+  if (!tech) return send();
+  return db.transaction(async (trx) => {
+    await fenceTechRoute(trx, tech, customerId).catch((err) => { throw Object.assign(err, { neverSent: true }); });
+    return send();
+  });
+}
+
 // Tap to Pay on an annual prepay invoice: the on-site switch mints it with no visit link, so the
 // terminal's own-visit rule cannot match it. True = this technician may take such an invoice for a
 // customer on their route; the terminal proves (and locks) the visit itself (stripe-terminal.js).
@@ -87,26 +98,73 @@ const money = (amount) => `$${(Number(amount) || 0).toFixed(2)}`;
 // already committed, so a failed bell is logged and never fails the request.
 //   what: the thing to check, e.g. "$120.00 cash payment"
 //   did:  what the technician did, e.g. "recorded it"
-//   paymentId: the payment it is about, when there is one: a retry stays quiet, a second payment always rings.
+//   paymentId: the payment or refund it is about, when there is one: a retry stays quiet, a second one always rings.
 //              Without one, the same action on the same invoice rings again only once its bell is closed.
-async function alertTechBilling(req, { invoice, what, did, paymentId }) {
+// About an invoice, or (a refund: the payment may have none) about `customerId`.
+async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did, paymentId }) {
   if (!isTechnicianRequest(req)) return;
+  const about = invoice
+    ? { on: ` on invoice ${invoice.invoice_number || 'with no number'}`, link: `/admin/invoices?invoice=${invoice.id}`, subject: { type: 'invoice', id: String(invoice.id) } }
+    : { on: '', link: `/admin/customers?customerId=${customerId}&tab=billing`, subject: { type: 'customer', id: String(customerId) } };
   try {
     const { fitAction, lookupCustomerName } = require('./admin-alert-names');
-    const customerName = await lookupCustomerName(db, invoice.customer_id);
+    const customerName = await lookupCustomerName(db, customerId);
     await require('./admin-alert-compose').raiseAdminAlert('billing', {
       area: 'Billing',
       action: fitAction('Billing', customerName, [(who) => `check ${who}'s ${what}`]),
-      why: `${req.technician?.name || 'A technician'} ${did} on invoice ${invoice.invoice_number || 'with no number'}.`,
+      why: `${req.technician?.name || 'A technician'} ${did}${about.on}.`,
       severity: 'needs-you',
-      link: `/admin/invoices?invoice=${invoice.id}`,
-      subject: { type: 'invoice', id: String(invoice.id) },
+      link: about.link,
+      subject: about.subject,
       doneWhen: 'admin_reviewed',
       who: 'person',
-    }, { bell: true, dedupeKey: `tech-billing:${invoice.id}:${paymentId || what}`, dedupeOpenOnly: !paymentId, metadata: { technicianId: req.technicianId, customerId: invoice.customer_id } });
+    }, { bell: true, dedupeKey: `tech-billing:${about.subject.id}:${paymentId || what}`, dedupeOpenOnly: !paymentId, metadata: { technicianId: req.technicianId, customerId } });
   } catch (err) {
-    logger.error(`[tech-billing] admin bell failed for invoice ${invoice?.id} (technician ${req.technicianId}): ${err.message}`);
+    logger.error(`[tech-billing] admin bell failed for ${about.subject.type} ${about.subject.id} (technician ${req.technicianId}): ${err.message}`);
   }
+}
+
+// What a technician sees of a payment: enough to pick one and refund it. No Stripe ids, no metadata.
+const TECH_PAYMENT_FIELDS = [
+  'id', 'amount', 'status', 'processor', 'payment_date', 'description', 'payment_method_type',
+  'refund_amount', 'refund_status', 'surcharge_amount_cents', 'refunded_surcharge_cents',
+];
+
+// The customer's own payments for the Billing tab, newest first. A payer's payments stay with the office.
+function techPaymentHistory(customerId) {
+  return db('payments')
+    .where({ 'payments.customer_id': customerId })
+    .whereNull('payments.payer_id')
+    .leftJoin('payment_methods', 'payments.payment_method_id', 'payment_methods.id')
+    .select(
+      ...TECH_PAYMENT_FIELDS.map((field) => `payments.${field}`),
+      db.raw('COALESCE(payments.card_brand, payment_methods.card_brand) as card_brand'),
+      db.raw('COALESCE(payments.card_last_four, payment_methods.last_four) as last_four'),
+    )
+    .orderBy('payments.payment_date', 'desc')
+    .limit(20);
+}
+
+// The payment a refund is for: this customer's own. A payer's payment is not a technician's to refund.
+function refundablePayment(req, paymentId) {
+  const query = db('payments').where({ id: paymentId, customer_id: req.params.id });
+  if (isTechnicianRequest(req)) query.whereNull('payer_id');
+  return query.first();
+}
+
+// The refunded payment as this caller may see it: a technician's copy has no Stripe ids or metadata.
+function refundForCaller(req, { id, status, refund_status, refund_amount, refund_issued_amount, ...rest }) {
+  const shown = { id, status, refund_status, refund_amount, refund_issued_amount };
+  return isTechnicianRequest(req) ? shown : { ...rest, ...shown };
+}
+
+// A refund that threw may still have reached Stripe: its attempt marker (stripe.js) stays on the payment until
+// the outcome is known. The admins hear about that one too.
+async function alertUnsettledTechRefund(req, payment) {
+  if (!payment || !isTechnicianRequest(req)) return;
+  const row = await db('payments').where({ id: payment.id }).first(db.raw("metadata::jsonb ->> 'pending_refund_key' as pending")).catch(() => ({ pending: `unreadable:${payment.id}` }));
+  if (!row?.pending) return;
+  await alertTechBilling(req, { customerId: payment.customer_id, what: 'unfinished refund', did: 'started a refund and Stripe has not confirmed it', paymentId: row.pending });
 }
 
 // Runs a technician's write and rings once for what it committed (the writer calls noteCommitted): not for a repeat or
@@ -137,5 +195,5 @@ async function alertTappedPrepay({ id: paymentId, metadata, amount_received: rec
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, fenceTechRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, invoiceForCaller, money, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };

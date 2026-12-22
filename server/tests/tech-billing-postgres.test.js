@@ -21,6 +21,13 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 // Side effects of a paid invoice that would outlive the rolled-back transaction.
 jest.mock('../services/review-request', () => ({ enrollForPaidInvoice: jest.fn(async () => null) }));
+const mockRefund = jest.fn();
+// The Stripe client itself, for the tests that run the real refund.
+const mockRefundsCreate = jest.fn();
+jest.mock('stripe', () => jest.fn(() => ({ refunds: { create: (...a) => mockRefundsCreate(...a) } })));
+jest.mock('../config/stripe-config', () => ({ ...jest.requireActual('../config/stripe-config'), secretKey: 'sk_test_synthetic' }));
+jest.mock('../services/payment-lifecycle-email', () => ({ ...jest.requireActual('../services/payment-lifecycle-email'), sendRefundIssued: jest.fn(async () => undefined) }));
+jest.mock('../services/stripe', () => ({ ...jest.requireActual('../services/stripe'), refund: (...a) => mockRefund(...a) }));
 jest.mock('../services/invoice-followups', () => ({ stopOnPayment: jest.fn(async () => null) }));
 
 const { randomUUID } = require('node:crypto');
@@ -40,6 +47,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     require('../models/db').connection = database;
     require('../routes/admin-invoices');
     require('../routes/admin-schedule');
+    require('../routes/admin-customers');
   });
   beforeEach(async () => {
     process.env.GATE_TECH_BILLING = 'true';
@@ -78,6 +86,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     app.use(express.json());
     app.use('/admin/invoices', require('../routes/admin-invoices'));
     app.use('/admin/schedule', require('../routes/admin-schedule'));
+    app.use('/admin/customers', require('../routes/admin-customers'));
     app.use((err, _req, res, _next) => res.status(err.statusCode || 500).json({ error: err.message }));
     const server = app.listen(0);
     try {
@@ -244,6 +253,118 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
 
     mockTech = { ...mockTech, can_manage_billing: false };
     for (const call of [...calls(own), ['GET', '/schedule/annual-prepay-availability']]) expect((await request(...call)).status).toBe(403);
+  });
+
+  describe('refunds', () => {
+    beforeEach(() => { mockRefund.mockReset().mockResolvedValue({ id: 'pay', status: 'paid', refund_amount: '40.00', refund_issued_amount: '40.00', metadata: { secret: 1 }, stripe_payment_intent_id: 'pi_x', stripe_refund_id: 're_one' }); });
+    async function paymentFor(customerId, fields = {}) {
+      const [row] = await trx('payments').insert({
+        id: randomUUID(), customer_id: customerId, amount: 120, status: 'paid', processor: 'stripe', payment_date: etDateString(), description: 'Synthetic payment', stripe_payment_intent_id: `pi_${randomUUID()}`, ...fields,
+      }).returning('*');
+      return row;
+    }
+    const customerOn = async (technicianId) => (await invoiceFor(technicianId)).customer_id;
+    const refund = (customerId, paymentId) => request('POST', `/customers/${customerId}/refund`, { paymentId, amount: 40 });
+
+    test('a route customer\'s payment is refunded, and the admins get a bell with the amount', async () => {
+      const customerId = await customerOn(mockTech.id);
+      const payment = await paymentFor(customerId);
+      const res = await refund(customerId, payment.id);
+      expect(res).toEqual({ status: 200, body: { id: 'pay', status: 'paid', refund_amount: '40.00', refund_issued_amount: '40.00' } });
+      expect(mockRefund).toHaveBeenCalledWith(payment.id, expect.objectContaining({ amount: 40 }));
+      const bell = (await bells()).find((row) => row.title === 'Billing — check Synthetic Payer\'s $40.00 refund');
+      expect(bell.link).toBe(`/admin/customers?customerId=${customerId}&tab=billing`);
+    });
+
+    test('a second part-refund of the same amount on the same payment rings too', async () => {
+      const customerId = await customerOn(mockTech.id);
+      const payment = await paymentFor(customerId);
+      await refund(customerId, payment.id);
+      mockRefund.mockResolvedValue({ id: 'pay', status: 'paid', refund_amount: '80.00', refund_issued_amount: '40.00', stripe_refund_id: 're_two' });
+      await refund(customerId, payment.id);
+      expect((await bells()).filter((row) => row.title.endsWith('$40.00 refund'))).toHaveLength(2);
+    });
+
+    test('refused, with nothing sent to Stripe: another route, the switch off, a payer\'s payment, another customer\'s payment', async () => {
+      const own = await customerOn(mockTech.id);
+      const theirs = await customerOn((await technician(true)).id);
+      const theirPayment = await paymentFor(theirs);
+      expect((await refund(theirs, theirPayment.id)).status).toBe(404);
+      expect((await refund(own, theirPayment.id)).status).toBe(404);
+      const [payer] = await trx('payers').insert({ display_name: 'Synthetic Builder' }).returning('id');
+      expect((await refund(own, (await paymentFor(own, { payer_id: payer.id })).id)).status).toBe(404);
+      const ownPayment = await paymentFor(own);
+      mockTech = { ...mockTech, can_manage_billing: false };
+      expect((await refund(own, ownPayment.id)).status).toBe(403);
+      expect(mockRefund).not.toHaveBeenCalled();
+    });
+
+    describe('sent by the real refund writer', () => {
+      const real = (...args) => jest.requireActual('../services/stripe').refund(...args);
+      const markerOf = async (id) => (await trx('payments').where({ id }).first(trx.raw("metadata::jsonb ->> 'pending_refund_key' as key"))).key;
+      const moveVisit = async (customerId) => trx('scheduled_services').where({ customer_id: customerId }).update({ technician_id: (await technician(true)).id });
+      beforeEach(() => { mockRefund.mockImplementation(real); mockRefundsCreate.mockReset().mockResolvedValue({ id: 're_real', status: 'succeeded', amount: 4000 }); });
+
+      test('the technician\'s visit is locked while Stripe is asked', async () => {
+        const customerId = await customerOn(mockTech.id);
+        const payment = await paymentFor(customerId);
+        const locked = () => trx('scheduled_services').where({ customer_id: customerId }).first(trx.raw("xmax::text <> '0' as locked"));
+        expect((await locked()).locked).toBe(false);
+        let duringSend;
+        mockRefundsCreate.mockImplementation(async () => { duringSend = (await locked()).locked; return { id: 're_real', status: 'succeeded', amount: 4000 }; });
+        expect(await refund(customerId, payment.id)).toMatchObject({ status: 200, body: { refund_issued_amount: 40 } });
+        expect(duringSend).toBe(true);
+        expect(await markerOf(payment.id)).toBeNull();
+      });
+
+      test('a customer moved to another technician after the route check: nothing is sent, no marker stays, no bell rings', async () => {
+        const customerId = await customerOn(mockTech.id);
+        const payment = await paymentFor(customerId);
+        mockRefund.mockImplementation(async (...args) => { await moveVisit(customerId); return real(...args); });
+        expect(await refund(customerId, payment.id)).toEqual({ status: 404, body: { error: 'This customer is no longer on your route.' } });
+        expect(mockRefundsCreate).not.toHaveBeenCalled();
+        expect(await markerOf(payment.id)).toBeNull();
+        expect(await bells()).toEqual([]);
+      });
+
+      test('the same refusal keeps the marker of an earlier attempt whose outcome is unknown', async () => {
+        const customerId = await customerOn(mockTech.id);
+        const payment = await paymentFor(customerId);
+        mockRefundsCreate.mockRejectedValue(new Error('connection reset'));
+        expect((await refund(customerId, payment.id)).status).toBe(500);
+        const marker = await markerOf(payment.id);
+        expect(marker).toBeTruthy();
+        mockRefund.mockImplementation(async (...args) => { await moveVisit(customerId); return real(...args); });
+        expect((await refund(customerId, payment.id)).status).toBe(404);
+        expect(mockRefundsCreate).toHaveBeenCalledTimes(1);
+        expect(await markerOf(payment.id)).toBe(marker);
+        expect(await bells()).toHaveLength(1);
+      });
+    });
+
+    test('a refund Stripe has not confirmed rings; a plain refusal does not', async () => {
+      const customerId = await customerOn(mockTech.id);
+      const payment = await paymentFor(customerId);
+      const before = (await bells()).length;
+      mockRefund.mockRejectedValue(new Error('Refund processing failed'));
+      expect((await refund(customerId, payment.id)).status).toBe(500);
+      expect(await bells()).toHaveLength(before);
+      await trx('payments').where({ id: payment.id }).update({ metadata: JSON.stringify({ pending_refund_key: 'refund_pay_x' }) });
+      expect((await refund(customerId, payment.id)).status).toBe(500);
+      expect((await bells()).map((row) => row.title)).toContain('Billing — check Synthetic Payer\'s unfinished refund');
+    });
+
+    test('the profile lists the customer\'s own payments without Stripe ids, only with the switch on', async () => {
+      const customerId = await customerOn(mockTech.id);
+      const payment = await paymentFor(customerId);
+      const { body } = await request('GET', `/customers/${customerId}`);
+      expect(body.payments.map((row) => row.id)).toEqual([payment.id]);
+      expect(body.payments[0]).not.toHaveProperty('stripe_payment_intent_id');
+      expect(body.payments[0]).not.toHaveProperty('metadata');
+      expect(body).not.toHaveProperty('invoices');
+      mockTech = { ...mockTech, can_manage_billing: false };
+      expect((await request('GET', `/customers/${customerId}`)).body).not.toHaveProperty('payments');
+    });
   });
 
   describe('Tap to Pay on the prepay invoice (no visit on it)', () => {
