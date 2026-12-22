@@ -124,17 +124,22 @@ function adminDestination(params) {
   return null;
 }
 
-export default function AdminDispatchPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
-  const isAdmin = verifiedRole === "admin";
-
+// The tabs this login sees and the one that is open.
+function useScheduleTabs(isAdmin, searchParams) {
   const scoreboard = useTechScoreboardAvailability();
   const tabList = TAB_LIST.filter((t) => (isAdmin || !t.adminOnly)
     && (t.key !== TABS.SCOREBOARD || ["ready", "loading"].includes(scoreboard.status)));
 
   // The scoreboard tab stays while its check runs; the fallback is Board for an admin, Schedule for a technician.
   const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
+  return { tabList, tab, checking: tab === TABS.SCOREBOARD && scoreboard.status === "loading" };
+}
+
+export default function AdminDispatchPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
+  const isAdmin = verifiedRole === "admin";
+  const { tabList, tab, checking } = useScheduleTabs(isAdmin, searchParams);
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const [visitMoves, setVisitMoves] = useState(0);
@@ -219,7 +224,7 @@ export default function AdminDispatchPage() {
             key={visitMoves}
             calendarRef={calendarRef}
             tab={tab}
-            checking={tab === TABS.SCOREBOARD && scoreboard.status === "loading"}
+            checking={checking}
             searchParams={searchParams}
             handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}
