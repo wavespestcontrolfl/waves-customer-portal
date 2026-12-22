@@ -1,17 +1,17 @@
 'use strict';
 
 /**
- * Ranked Admin -> Leads -> Follow-Up Workspace & Approve-First 90-Day Win-Back
+ * Ranked Admin -> Leads -> Follow-Up Workspace & automatic 90-Day Win-Back
  * (owner 2026-11-29 /grill-me Decisions 1, 2, 4, 5, 7, 10, 11, 12; $0/mo extra).
  *
  * Four prioritized buckets ranked Pest-first for Tech #2:
  *   1. Hot Clicks        (clicked quote/assessment drip link 2+ hours ago without finishing)
  *   2. Stale Drafts      (open residential leads with unsent draft estimate >24h old)
  *   3. Quiet Callers     (open unquoted 2-14d phone-only callers & priority Pest leads; 1-tap Call/Text)
- *   4. Weekly Win-Back   (quiet unquoted/draft leads 14-90d old, capped 20/wk, Approve-First email)
+ *   4. Weekly Win-Back   (quiet unquoted/draft leads 14-90d old, capped 20/wk). Not shown to staff: the manual
+ *      list and send were removed (owner 2026-12-21). followup-emails-auto.js (Tue/Fri) is the only sender.
  *
- * Read-only preview is safe immediately. Approve-First win-back email sends are
- * hard-blocked (409) until GATE_NEW_LEAD_FOLLOWUP_WINBACK=true.
+ * Win-back email sends are hard-blocked (409) until GATE_NEW_LEAD_FOLLOWUP_WINBACK=true.
  */
 
 const db = require('../models/db');
@@ -615,12 +615,15 @@ async function loadWinbackBucket(conn, now, limit = MAX_WINBACK_BATCH, opts) {
   };
 }
 
-async function getFollowUpQueue({ now = new Date(), winbackLimit = MAX_WINBACK_BATCH, conn = db, crossQueueCooldownDays = 0, requireQuietLead = false } = {}) {
+async function getFollowUpQueue({ now = new Date(), winbackLimit = MAX_WINBACK_BATCH, conn = db, crossQueueCooldownDays = 0, requireQuietLead = false, includeWinback = true } = {}) {
   const [hotClicks, staleDrafts, quietCallers, winback] = await Promise.all([
     loadHotClicksBucket(conn, now),
     loadStaleDraftsBucket(conn, now),
     loadQuietCallersBucket(conn, now),
-    loadWinbackBucket(conn, now, winbackLimit, { crossQueueCooldownDays, requireQuietLead }),
+    // The Leads screens do not show this list, and its checks take about 8 queries per lead.
+    includeWinback
+      ? loadWinbackBucket(conn, now, winbackLimit, { crossQueueCooldownDays, requireQuietLead })
+      : { items: [] },
   ]);
   return {
     winbackGateLive: leadFollowupWinbackLive() === true,
