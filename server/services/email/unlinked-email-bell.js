@@ -212,7 +212,7 @@ function applyEmailBellMatch(q, emailId, gmailId) {
 async function hasPriorBellForEmail({ emailId, gmailId }) {
   if (!emailId && !gmailId) return false;
   const row = await db('notifications').where({ recipient_type: 'admin' })
-    .whereIn('category', ['inbound_email', 'new_lead', 'estimate_email_accepted']).where((q) => applyEmailBellMatch(q, emailId, gmailId)).first('id');
+    .whereIn('category', ['inbound_email', 'new_lead', 'estimate']).where((q) => applyEmailBellMatch(q, emailId, gmailId)).first('id');
   return Boolean(row);
 }
 

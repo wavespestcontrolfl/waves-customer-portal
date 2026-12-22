@@ -37,6 +37,7 @@ const TRIGGER_BELL_ALLOWLIST = new Set([
   'new_lead',                       // a prospect reaching out (form, call, chat, calculator)
   'sms_reply',                      // a customer texted
   'customer_email_received',        // a customer emailed
+  'estimate_email_accepted',        // a customer accepted an open estimate by email (replaces customer_email_received)
   'customer_voicemail_callback',    // a customer left a voicemail
   'customer_missed_call',           // a customer called, nobody answered, no voicemail
   'relay_unbooked_call',            // a caller spoke with Sandy and the call ended with nothing booked or captured

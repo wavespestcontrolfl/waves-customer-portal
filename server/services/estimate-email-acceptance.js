@@ -77,12 +77,24 @@ function subjectNamesDifferentEstimate(subject, est) {
   return !slug || !subjectMentionsSlug(s, slug);
 }
 
-function isReplyEligibleForEstimate(email, est) {
+const PROSE_ESTIMATE_REF_RE = /\b(estimate|quote|proposal|est-[a-z0-9-]+)\b/i;
+
+function replyConcernsEstimate(subject, prose, est) {
+  const s = String(subject || '');
+  const slug = String(est?.estimate_slug || '').trim();
+  if (slug && subjectMentionsSlug(s, slug)) return true;
+  if (ESTIMATE_SUBJECT_RE.test(s)) return true;
+  const p = String(prose || '');
+  if (slug && subjectMentionsSlug(p, slug)) return true;
+  return PROSE_ESTIMATE_REF_RE.test(p);
+}
+
+function isReplyEligibleForEstimate(email, est, prose) {
   if (subjectNamesDifferentEstimate(email.subject, est)) return false;
   const anchor = replyAnchorDate(est);
   const receivedMs = email.received_at ? new Date(email.received_at).getTime() : NaN;
   if (anchor && Number.isFinite(receivedMs) && receivedMs < anchor.getTime()) return false;
-  return Boolean(anchor || ESTIMATE_SUBJECT_RE.test(String(email.subject || '')));
+  return replyConcernsEstimate(email.subject, prose, est);
 }
 
 async function loadOpenEstimatesForSender(conn, fromLower, customerIds) {
@@ -100,8 +112,10 @@ async function loadOpenEstimatesForSender(conn, fromLower, customerIds) {
 }
 
 function classifyInboundEmail(email) {
+  const hasFullBody = Boolean((email.body_text && String(email.body_text).trim())
+    || (email.body_html && String(email.body_html).trim()));
   return classifyEstimateEmailAcceptance({
-    bodyText: email.body_text || email.snippet || '',
+    bodyText: email.body_text || (hasFullBody ? '' : (email.snippet || '')),
     bodyHtml: email.body_html || '',
     subject: email.subject || '',
     autoSubmitted: Boolean(email.auto_submitted),
@@ -117,7 +131,7 @@ async function detectEstimateEmailAcceptance(conn, email, opts = {}) {
   const customerIds = await resolveSenderCustomerIds(conn, fromLower, opts.customerId || email.customer_id);
   const openRows = await loadOpenEstimatesForSender(conn, fromLower, customerIds);
   // Strict single-open-quote rule: 0 or several open quotes -> no "accepted" bell.
-  if (openRows?.length !== 1 || !isReplyEligibleForEstimate(email, openRows[0])) return null;
+  if (openRows?.length !== 1 || !isReplyEligibleForEstimate(email, openRows[0], verdict.snippet)) return null;
 
   return {
     estimate: openRows[0],

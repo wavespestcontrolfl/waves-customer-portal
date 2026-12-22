@@ -1562,9 +1562,11 @@ function estimateEndedReason(row) {
 
 const bellMetaValue = (meta, key) => meta.payload?.[key] ?? meta[key];
 
+const isEstimateEmailAcceptedBell = (row, meta) => row?.category === 'estimate' && (meta?.triggerKey === 'estimate_email_accepted' || meta?.doneWhen === 'estimate_email_accepted_handled');
+
 async function loadEstimateEmailAcceptances(rows, data, conn) {
-  const bells = rows.filter((row) => row.category === 'estimate_email_accepted')
-    .map((row) => ({ row, meta: parseMeta(row.metadata) }));
+  const bells = rows.map((row) => ({ row, meta: parseMeta(row.metadata) }))
+    .filter(({ row, meta }) => isEstimateEmailAcceptedBell(row, meta));
   if (!bells.length) return;
   const pick = (key) => [...new Set(bells.map(({ meta }) => uuidOrNull(bellMetaValue(meta, key))).filter(Boolean))];
   const estimateIds = pick('estimateId');
@@ -1590,7 +1592,7 @@ function unfinishedBookingSettled(s) {
 }
 
 function estimateEmailAcceptedSettled(s) {
-  return s.row?.category === 'estimate_email_accepted' ? s.bookingMovedOn : null;
+  return isEstimateEmailAcceptedBell(s.row, s.meta) ? s.bookingMovedOn : null;
 }
 
 // A text-note bell (sms-operational-actions.js recordMessageOperations, doneWhen 'text_note_checked'; owner
@@ -1856,7 +1858,7 @@ const CLASSES = [
   },
   { // estimate-email-acceptance.js — customer accepted their one open estimate by email.
     // Closes when the estimate is accepted, declined, archived, or a paid job is booked.
-    key: 'estimate_email_accepted', categories: ['estimate_email_accepted'], doneWhen: 'estimate_email_accepted_handled',
+    key: 'estimate_email_accepted', categories: ['estimate'], triggerKey: 'estimate_email_accepted', doneWhen: 'estimate_email_accepted_handled',
     rule: estimateEmailAcceptedSettled, rearm: false,
   },
   { // portal-unfinished-bookings.js — a customer opened the card step of an estimate our office sent and left.

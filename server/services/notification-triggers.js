@@ -861,10 +861,10 @@ const TRIGGER_REGISTRY = {
   // Never auto-accepts, books, bills, or messages the customer.
   estimate_email_accepted: {
     label: 'Estimate accepted by email',
-    category: 'estimate_email_accepted',
+    category: 'estimate',
     priority: 'high',
     group: 'Estimates',
-    rule: { area: 'Estimates', severity: 'needs-you', who: 'person', doneWhen: 'estimate_email_accepted_handled', closedBy: 'server/services/admin-alert-relevance.js' },
+    rule: { area: 'Estimates', severity: 'needs-you', who: 'person', doneWhen: 'estimate_email_accepted_handled', closedBy: 'server/services/admin-alert-relevance.js', contact: true },
     pushTag: (p, dedupeKey) => `waves-customer_email_received-${p.emailId || dedupeKey || crypto.randomUUID()}`,
     build: (p) => ({
       title: `${p.fromName || 'Customer'} accepted estimate${p.estimateSlug ? ` ${p.estimateSlug}` : ''} by email`,

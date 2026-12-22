@@ -101,10 +101,48 @@ describe('detectEstimateEmailAcceptance (single open estimate & strict auth)', (
     expect(await detectEstimateEmailAcceptance(conn, { ...baseEmail, received_at: '2026-12-19T12:00:00Z' })).toBeNull();
   });
 
-  test('hasPriorBellForEmail checks estimate_email_accepted so one reply never rings twice', () => {
+  test('prefers full HTML body over Gmail snippet so quoted acceptance in HTML is rejected', async () => {
+    const conn = makeConn({ customerIds: ['cust-1'], openEstimates: [openEst] });
+    const htmlOnlyEmail = {
+      ...baseEmail,
+      body_text: '',
+      body_html: '<div>Thanks!</div><blockquote>I approve</blockquote>',
+      snippet: 'Thanks! I approve',
+    };
+    expect(await detectEstimateEmailAcceptance(conn, htmlOnlyEmail)).toBeNull();
+  });
+
+  test('rejects unrelated thread like invoice reminder, accepts explicit quote reference in prose', async () => {
+    const conn = makeConn({ customerIds: ['cust-1'], openEstimates: [openEst] });
+    expect(await detectEstimateEmailAcceptance(conn, {
+      ...baseEmail,
+      subject: 'Re: Invoice reminder',
+      body_text: 'I approve the payment plan.',
+    })).toBeNull();
+    const matched = await detectEstimateEmailAcceptance(conn, {
+      ...baseEmail,
+      subject: 'Re: Quick follow up',
+      body_text: 'I approve the quote, let us get started',
+    });
+    expect(matched?.estimate?.id).toBe('est-1');
+  });
+
+  test('estimate_email_accepted is admitted by bell policy, carries contact:true, and plays email sound', async () => {
+    const { TRIGGER_REGISTRY } = require('../services/notification-triggers');
+    const { bellAllowed, _private } = require('../services/notification-bell-policy');
+    const { soundForTrigger } = require('../services/alert-sounds');
+    const def = TRIGGER_REGISTRY.estimate_email_accepted;
+    expect(def.category).toBe('estimate');
+    expect(def.rule.contact).toBe(true);
+    expect(_private.TRIGGER_BELL_ALLOWLIST.has('estimate_email_accepted')).toBe(true);
+    expect(await bellAllowed({ category: def.category, triggerKey: 'estimate_email_accepted', declared: def.rule })).toBe(true);
+    expect(soundForTrigger('estimate_email_accepted')).toBe('waves-email.caf');
+  });
+
+  test('hasPriorBellForEmail checks estimate bells so one reply never rings twice', () => {
     const fs = require('fs');
     const path = require('path');
     const src = fs.readFileSync(path.join(__dirname, '../services/email/unlinked-email-bell.js'), 'utf8');
-    expect(src).toContain("'estimate_email_accepted'");
+    expect(src).toContain("'inbound_email', 'new_lead', 'estimate'");
   });
 });
