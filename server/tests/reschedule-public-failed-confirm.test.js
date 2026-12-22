@@ -52,6 +52,7 @@ beforeAll((done) => {
   const app = express();
   app.set('trust proxy', true); // each request below is its own client, so the page's rate limit never answers
   app.use(express.json());
+  app.use('/api/public/reschedule', require('../routes/reschedule-public').requestBoxPreGuard); // as index.js mounts it
   app.use('/api/public/reschedule', require('../routes/reschedule-public'));
   app.use(errorHandler);
   server = app.listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; done(); });
@@ -200,5 +201,51 @@ describe('GET /:token rings the office when no list of times could be built', ()
     await open();
     await open();
     expect(stuck()).toHaveLength(0);
+  });
+});
+
+describe('POST /:token/request ("None of these work", owner 2026-12-21)', () => {
+  const ask = async (message) => {
+    client += 1;
+    const res = await fetch(`${base}/api/public/reschedule/${TOKEN}/request`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `10.0.1.${client}` }, body: JSON.stringify({ message }),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  afterEach(() => { delete process.env.GATE_RESCHEDULE_REQUEST_BOX; });
+  beforeEach(() => {
+    process.env.GATE_RESCHEDULE_REQUEST_BOX = 'true';
+    const real = mockDb.getMockImplementation();
+    mockDb.mockImplementation((table) => (table === 'notifications'
+      ? { whereRaw: () => ({ count: async () => [{ count: '0' }] }) } : real(table)));
+  });
+
+  test('rings the office with the words and moves nothing', async () => {
+    expect(await ask('  Can we skip January?  ')).toEqual({ status: 200, body: { success: true } });
+    const digest = mockDeliver.mock.calls[0][0];
+    expect(digest).toMatchObject({ audience: 'owner', metadata: { ownerAlert: 'reschedule-request' } });
+    expect(digest.text).toContain('"Can we skip January?"');
+    expect(mockReschedule).not.toHaveBeenCalled();
+  });
+
+  test('gate off: no route', async () => {
+    delete process.env.GATE_RESCHEDULE_REQUEST_BOX;
+    // One client, past every limiter's count: still 404, never 429, and its tries at moving the visit are untouched.
+    const statuses = await Promise.all(Array.from({ length: 70 }, () => fetch(`${base}/api/public/reschedule/${TOKEN}/request`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.0.9.9' }, body: '{"message":"hello"}',
+    }).then((r) => r.status)));
+    expect(new Set(statuses)).toEqual(new Set([404]));
+    expect(mockDeliver).not.toHaveBeenCalled();
+  });
+
+  test('refuses empty or long words, a finished visit, and says so when the alert fails', async () => {
+    expect((await ask('   ')).status).toBe(400);
+    expect((await ask('x'.repeat(501))).status).toBe(400);
+    svc.status = 'completed';
+    expect((await ask('hello')).status).toBe(409);
+    expect(mockDeliver).not.toHaveBeenCalled();
+    svc.status = 'confirmed';
+    mockDeliver.mockResolvedValue({ ok: false, error: 'down' });
+    expect((await ask('hello')).status).toBe(503);
   });
 });

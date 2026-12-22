@@ -41,6 +41,7 @@ import { useGlassSurface } from '../glass/glass-engine';
 import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import SchedulePicker, { sameSlot, rankBestTimes, SchedulePickerStyles } from '../components/booking/SchedulePicker';
 import { etParts } from '../lib/timezone';
+import RescheduleRequestCard from '../components/booking/RescheduleRequestCard';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
 import {
   WAVES_SUPPORT_PHONE_DISPLAY,
@@ -1808,7 +1809,9 @@ const FLOWS = {
     notFound: { title: "We couldn't find that appointment", body: "This link may have expired. Text or call us and we'll get you scheduled." },
     loadErrorTitle: "We couldn't load that appointment",
     // A card when the loaded state cannot proceed to the picker, else null.
-    blocked: (data) => (data?.state !== 'reschedulable' ? <IneligibleCard data={data} /> : null),
+    blocked: (data, { token }) => (data?.state !== 'reschedulable'
+      ? <><IneligibleCard data={data} /><RescheduleRequestCard token={token} data={data} /></>
+      : null),
     Hero: RescheduleHero,
     Success: ({ result, data }) => <RescheduleSuccessCard result={result} service={data?.service} waitingPick={!!data?.customerPick} />,
     canConfirm: () => true,
@@ -2698,9 +2701,9 @@ function ScheduleFlowPage({ flow }) {
         />
       </>)}
       </CustomerPickGate>
-      {flow === 'reservice' && data?.location_review_required
-        ? null
-        : <HelpCard>Don&apos;t see a time that works? Text or call {WAVES_SUPPORT_PHONE_DISPLAY} and our team will fit you in.</HelpCard>}
+      <RescheduleRequestCard token={token} data={data} />
+      {!(flow === 'reservice' && data?.location_review_required)
+        && <HelpCard>Don&apos;t see a time that works? Text or call {WAVES_SUPPORT_PHONE_DISPLAY} and our team will fit you in.</HelpCard>}
     </Page>
   );
 }
