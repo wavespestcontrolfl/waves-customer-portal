@@ -86,13 +86,13 @@ const sprinklerDraft = (s) => Object.fromEntries(Object.keys(SPRINKLER_LABELS)
 const savedText = (field, value) => ({ irrigationControllerBrand: CONTROLLER_BRANDS, irrigationControllerModel: CONTROLLER_MODELS }[field]?.[value] || [].concat(value).join(', '));
 
 // Only what the person changed is sent; an emptied field is a removal, which asks first.
-function sprinklerSave(draft, s) {
+function sprinklerSave({ checkedHere, ...draft }, s) {
   const saved = sprinklerDraft(s);
   const changes = {};
   const clear = [];
   for (const [field, value] of Object.entries(draft)) {
-    // Numbers from the last home are confirmed by saving them again, so they are sent even when they match.
-    if (same(value, saved[field]) && !(s.fromLastHome && !isBlank(value))) continue;
+    // Sending a number again confirms it for this home, so an unchanged one goes only when the person says they checked it.
+    if (same(value, saved[field]) && !(checkedHere && !isBlank(value))) continue;
     if (isBlank(value)) clear.push(field);
     else changes[field] = value;
   }
@@ -123,7 +123,7 @@ function DayPicker({ value, disabled, onChange }) {
   );
 }
 
-function SprinklerEditor({ draft, setDraft, disabled }) {
+function SprinklerEditor({ draft, setDraft, disabled, facts }) {
   const set = (field, value) => setDraft({ ...draft, [field]: value });
   const setBrand = (brand) => setDraft({ ...draft, irrigationControllerBrand: brand, irrigationControllerModel: '' });
   const number = (field, props) => (
@@ -149,6 +149,12 @@ function SprinklerEditor({ draft, setDraft, disabled }) {
       <div style={{ gridColumn: '1 / -1' }}>
         <DayPicker value={draft.wateringDays} disabled={disabled} onChange={(days) => set('wateringDays', days)} />
       </div>
+      {facts.fromLastHome && (
+        <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
+          <input type="checkbox" checked={Boolean(draft.checkedHere)} disabled={disabled} onChange={(e) => set('checkedHere', e.target.checked)} style={{ width: 22, height: 22, flexShrink: 0 }} />
+          I checked the timer here. The numbers I did not change are right.
+        </label>
+      )}
     </div>
   );
 }
@@ -188,7 +194,7 @@ function petSave(draft, p) {
   const changes = {};
   const clear = [];
   const removes = [];
-  if (!draft.pets.length && (saved.pets.length || p.petDetails) && !same(draft.pets, saved.pets)) {
+  if (!draft.pets.length && (saved.pets.length || draft.noPets)) {
     clear.push('pets');
     removes.push('all pets');
     if (p.petDetails) removes.push(`the note “${p.petDetails}”`);
@@ -206,7 +212,7 @@ function petSave(draft, p) {
   return { changes, clear, removes };
 }
 
-function PetEditor({ draft, setDraft, disabled }) {
+function PetEditor({ draft, setDraft, disabled, facts }) {
   const setPet = (i, patch) => setDraft({ ...draft, pets: draft.pets.map((pet, n) => (n === i ? { ...pet, ...patch } : pet)) });
   return (
     <div style={{ marginTop: 8 }}>
@@ -226,6 +232,13 @@ function PetEditor({ draft, setDraft, disabled }) {
         </div>
       ))}
       <button type="button" disabled={disabled || draft.pets.length >= 20} onClick={() => setDraft({ ...draft, pets: [...draft.pets, { from: null, added: Date.now(), name: '', type: '' }] })} style={{ ...outlineBtn, marginBottom: 10 }}>Add a pet</button>
+      {/* A note with no pets listed has no row to remove. */}
+      {!facts.pets.length && !draft.pets.length && facts.petDetails && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
+          <input type="checkbox" checked={Boolean(draft.noPets)} disabled={disabled} onChange={(e) => setDraft({ ...draft, noPets: e.target.checked })} style={{ width: 22, height: 22, flexShrink: 0 }} />
+          No pets here
+        </label>
+      )}
       <Labeled label="Where are the pets on visit day?">
         <textarea rows={2} maxLength={2000} value={draft.petsSecuredPlan} disabled={disabled} placeholder="e.g. Dogs stay inside until we leave" onChange={(e) => setDraft({ ...draft, petsSecuredPlan: e.target.value })} style={{ ...inputStyle, resize: 'vertical' }} />
       </Labeled>
@@ -241,12 +254,12 @@ const SECTIONS = {
 };
 const IDLE = { busy: false, error: '', confirming: null };
 
-function RemoveCheck({ removes, onYes, onNo }) {
+function RemoveCheck({ removes, disabled, onYes, onNo }) {
   return (
     <div role="alert" style={{ marginTop: 10, padding: 10, borderRadius: 4, border: `1px solid ${C.border}`, background: C.card }}>
       <p style={{ ...mutedStyle, margin: 0, color: C.text }}>This removes {removes.join(' and ')} from the file.</p>
       <div style={rowStyle}>
-        <button type="button" onClick={onYes} style={primaryBtn}>Remove and save</button>
+        <button type="button" disabled={disabled} onClick={onYes} style={{ ...primaryBtn, opacity: disabled ? 0.6 : 1 }}>Remove and save</button>
         <button type="button" onClick={onNo} style={quietBtn}>Go back</button>
       </div>
     </div>
@@ -264,6 +277,7 @@ function SectionEditor({ name, info, locked, save, onClose }) {
   const blocked = state.busy || locked;
 
   async function submit(confirmed) {
+    if (blocked) return undefined;
     const { changes, clear, removes } = toSave(draft, facts);
     if (!Object.keys(changes).length && !clear.length) return onClose('');
     if (removes.length && !confirmed) return setState({ ...IDLE, confirming: removes });
@@ -276,8 +290,8 @@ function SectionEditor({ name, info, locked, save, onClose }) {
 
   return (
     <>
-      <Editor draft={draft} setDraft={(next) => { setDraft(next); setState(IDLE); }} disabled={blocked} />
-      {state.confirming ? <RemoveCheck removes={state.confirming} onYes={() => submit(true)} onNo={() => setState(IDLE)} /> : (
+      <Editor draft={draft} setDraft={(next) => { setDraft(next); setState(IDLE); }} disabled={blocked} facts={facts} />
+      {state.confirming ? <RemoveCheck removes={state.confirming} disabled={blocked} onYes={() => submit(true)} onNo={() => setState(IDLE)} /> : (
         <div style={rowStyle}>
           <button type="button" disabled={blocked} onClick={() => submit(false)} style={{ ...primaryBtn, opacity: blocked ? 0.6 : 1 }}>{state.busy ? 'Saving…' : `Save ${title.toLowerCase()}`}</button>
           <button type="button" disabled={state.busy} onClick={() => onClose('')} style={quietBtn}>Cancel</button>

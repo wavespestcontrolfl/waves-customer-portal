@@ -227,6 +227,20 @@ async function loadPastVisits(dbh, svc) {
   }
 }
 
+// Pets belong to a home: at a second home the brief shows the pets in effect there, as the day's alerts already do.
+async function withVisitHomePets(dbh, svc, prefs) {
+  if (!svc.property_id) return prefs;
+  try {
+    const home = await require('./property-preferences-store').readEffectivePreferences(dbh, svc.customer_id, svc.property_id);
+    if (!home?.isSecondary || !home.prefs) return prefs;
+    const { pet_details, pet_count, pets_secured_plan } = home.prefs;
+    return { ...prefs, pet_details, pet_count, pets_secured_plan };
+  } catch (err) {
+    logger.warn(`[previsit-brief] visit-facts home pets unreadable for customer ${svc.customer_id}: ${err.code || err.name || 'error'}`);
+    return prefs;
+  }
+}
+
 // Unlike brief GENERATION (strict-fail so an outage never overwrites a
 // valid cached brief), this is a read-path convenience with no cached
 // artifact to protect — every lookup is FAIL-SOFT and a partial answer
@@ -236,7 +250,7 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
   let prefs = null;
   let prefsUnavailable = false;
   try {
-    prefs = await dbh('property_preferences').where({ customer_id: svc.customer_id }).first();
+    prefs = await withVisitHomePets(dbh, svc, await dbh('property_preferences').where({ customer_id: svc.customer_id }).first());
   } catch (err) {
     prefsUnavailable = true;
     logger.warn(`[previsit-brief] visit-facts property_preferences unreadable for customer ${svc.customer_id}: ${err.message}`);
