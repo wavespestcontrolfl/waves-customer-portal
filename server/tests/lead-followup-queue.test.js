@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * PR 2 — Admin -> Leads -> Follow-Up Workspace & Approve-First 90-Day Win-Back
+ * PR 2 — Admin -> Leads -> Follow-Up Workspace & automatic 90-Day Win-Back
  * (owner 2026-11-29 /grill-me Decisions 1, 2, 4, 5, 7, 10, 11, 12; $0/mo extra).
  * Synthetic fixtures only.
  */
@@ -378,6 +378,15 @@ describe('Win-Back checks side by side', () => {
     ]);
     expect(queue.counts.winbackTotalPool).toBe(4);
     expect(mostAtOnce).toBe(5);
+  });
+
+  test('skips the Win-Back read and its checks for the Leads screens, which do not show that list', async () => {
+    checkStaffDnc.mockClear();
+    const queue = await getFollowUpQueue({ includeWinback: false, conn: winbackConn([lead(1, 'one@example.invalid')]) });
+
+    expect(queue.winback).toEqual([]);
+    expect(queue.counts).toMatchObject({ winback: 0, total: 0 });
+    expect(checkStaffDnc).not.toHaveBeenCalled();
   });
 });
 

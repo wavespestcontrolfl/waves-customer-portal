@@ -16049,30 +16049,6 @@
       "status": "unmapped"
     },
     {
-      "id": "c53cab55818a69bfeb4b1928",
-      "module": "LeadFollowUpPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 163,
-        "handler": "sendWinback"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/leads/followup-queue/winback/approve",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Dwxf369RQeuXuaQBHTBG76Mukf07-3Wz38Ib3caU62g",
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up Approve-First 90-day Win-Back send (owner 2026-11-29 /grill-me Decisions 10-12, 100% dark behind GATE_NEW_LEAD_FOLLOWUP_WINBACK): admin-only POST /api/admin/leads/followup-queue/winback/approve protected by router-level adminAuthenticate + requireAdmin; hard-blocks 409 while dark, requires explicit checkbox selection + inline confirmation. 2026-12-20, Quotes lane: path, method and body are unchanged; the inline confirmation is now the shared confirm popup, which names the number of emails.",
-        "reason": "Owner approve-first bulk win-back customer email send stays explicitly on the Follow-Up review panel; never exposed as an Intelligence Bar action."
-      },
-      "evidence": [
-        "server/tests/lead-followup-queue.test.js",
-        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ]
-    },
-    {
       "id": "5ee7e35132ac461dd0a0a254",
       "module": "AdminInvoicesPage.jsx",
       "ui": {
@@ -43338,7 +43314,7 @@
       "reviewedFingerprint": "DnrBV4wy4qKsb9Mig_IIdm0qgXDE93heWhFHDxwj9eE",
       "exception": {
         "review": "Admin -> Leads -> Follow-Up workspace preview (owner 2026-11-29 /grill-me Decision 11): lazy-loaded admin-only GET /api/admin/leads/followup-queue protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js. 2026-12-20, Quotes lane: the panel loads the list itself; path and method are unchanged.",
-        "reason": "Admin-only daily follow-up workspace view (Hot Clicks, Stale Drafts, Quiet Callers, 90d Win-Back); introduces no Intelligence Bar tool."
+        "reason": "Admin-only daily follow-up workspace view (Hot Clicks, Stale Drafts, Quiet Callers); introduces no Intelligence Bar tool."
       },
       "evidence": [
         "server/tests/lead-followup-queue.test.js",

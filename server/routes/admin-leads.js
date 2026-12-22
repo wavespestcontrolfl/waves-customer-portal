@@ -874,16 +874,14 @@ function withEstimatePreview(rows = []) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// FOLLOW-UP QUEUE & APPROVE-FIRST 90-DAY WIN-BACK (must be before /:id)
+// FOLLOW-UP QUEUE (must be before /:id)
 // ═══════════════════════════════════════════════════════════════════════════
 
 // GET /api/admin/leads/followup-queue — ranked daily Follow-Up workspace
 router.get('/followup-queue', async (req, res, next) => {
   try {
     const { getFollowUpQueue } = require('../services/lead-followup-queue');
-    const winbackLimit = req.query.limit ? Number(req.query.limit) : undefined;
-    const queue = await getFollowUpQueue({ winbackLimit });
-    res.json(queue);
+    res.json(await getFollowUpQueue({ includeWinback: false }));
   } catch (err) { next(err); }
 });
 
@@ -896,22 +894,6 @@ router.post('/followup-queue/dismiss', async (req, res, next) => {
       leadId: req.body?.leadId,
       bucket: req.body?.bucket,
       reason: req.body?.reason,
-      actor,
-    });
-    res.json(result);
-  } catch (err) {
-    if (err?.status) return res.status(err.status).json({ error: err.message, code: err.code });
-    next(err);
-  }
-});
-
-// POST /api/admin/leads/followup-queue/winback/approve — Approve-First 90d Win-Back (dark behind GATE_NEW_LEAD_FOLLOWUP_WINBACK)
-router.post('/followup-queue/winback/approve', async (req, res, next) => {
-  try {
-    const { approveAndSendWinback } = require('../services/lead-followup-queue');
-    const actor = req.technician?.name || req.user?.email || 'admin';
-    const result = await approveAndSendWinback({
-      leadIds: req.body?.leadIds,
       actor,
     });
     res.json(result);
