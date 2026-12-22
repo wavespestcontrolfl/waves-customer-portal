@@ -36,6 +36,14 @@ Search pages or Cmd/Ctrl+K opens [Search Waves](../client/src/components/admin/A
 - Allow up to three pins per verified account on this browser. Show them in the sidebar, Menu and unfiltered page search. Recheck access when reading saved IDs. Unpinning frees a slot.
 - Use the shared navigation preference helpers. Version 2 discards obsolete expansion state and retains valid pins. Handle blocked or corrupt storage without exposing another account's preferences.
 
+## Moving between pages
+
+The frame (menu, phone bars, bell) stays mounted across `/admin` pages. Sign-in, password, two-step and report preview pages stand alone (`isAdminShellPath`). In `App.jsx`, `RoutesErrorBoundary` keeps the frame and `AdminPageBoundary` mounts a new page for each pathname, so a page still starts fresh and a crash stays inside the frame.
+
+- Each move checks the login again behind the open page (`useStaffSession`). A 401 signs out, a 403 closes the page, and a changed role changes the menu. No answer leaves a verified login on its page.
+- Anything the frame opens over a page (the bell panel, the codes drawer) must close itself on a pathname change.
+- The Ask Waves box starts fresh on each page and keeps only unsent text. Photos and a question already sent do not carry over.
+
 ## Changing navigation
 
 Update the registry and its tests together. Preserve existing deep links, usage sources and tab reporting. Check the [UI contract](design/admin-ui-consistency-contract.md) and run the [admin browser checks](development.md#admin-ui-checks) for both roles.

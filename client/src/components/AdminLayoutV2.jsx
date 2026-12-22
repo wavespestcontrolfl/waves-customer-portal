@@ -13,7 +13,7 @@ import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/Schedul
  * clinical zinc). The `admin-shell-v2` className below is kept as a
  * stable selector for the shared admin theme and layout rules.
  */
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
@@ -47,6 +47,7 @@ import FocusedBoxMic from "./admin/FocusedBoxMic";
 import CallScreenPop from "./admin/CallScreenPop";
 import { clearEmailDrafts } from "../lib/emailDrafts";
 import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdminRoute";
+import usePageState from "../hooks/usePageState";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
 import { SolidBell, SolidQrCode, WavesFace } from "./WavesIcons";
 import AdminWorkspaceNavigation from "./admin/AdminWorkspaceNavigation";
@@ -110,49 +111,14 @@ const mainPaddingFor = (isMobile, user) => {
   return { ...padding, top: `calc(${top} + ${FIELD_VIEW_STRIP_HEIGHT}px)` };
 };
 
-// RoutesErrorBoundary replaces the shell on a pathname change. During that
-// render the outgoing phone bar is still mounted. Carry only its arrangement
-// across the handoff, never a profile, a badge, or permission to open a page.
-let visiblePhoneBar;
-
-function usePhoneTransition(isMobile, status) {
-  const [previous, setPrevious] = useState(() => isMobile ? visiblePhoneBar : null);
-  const switching = isMobile && status === "checking" && previous?.sameLogin();
-  useLayoutEffect(() => {
-    if (previous && !switching) setPrevious(null);
-  }, [previous, switching]);
-  return switching ? previous : null;
-}
-
-function useVisiblePhoneBar(role, transition) {
-  useLayoutEffect(() => {
-    const token = getAdminAuthToken();
-    const epoch = getStaffDeviceDataEpoch();
-    const layout = role && token ? {
-      role,
-      sameLogin: () => epoch === getStaffDeviceDataEpoch() && token === getAdminAuthToken(),
-    } : transition;
-    visiblePhoneBar = layout;
-    return () => { if (visiblePhoneBar === layout) visiblePhoneBar = null; };
-  }, [role, transition]);
-}
-
-function MobileTabLinks({ location, navigate, unreadConversations, transition }) {
+function MobileTabLinks({ location, navigate, unreadConversations }) {
   const { role } = useAdminNavigation() || {};
-  useVisiblePhoneBar(role, transition);
-  const display = transition || { role };
-  return getAdminMobileTabs(display.role).map((item) => {
-    const active = isAdminNavItemActive(item, location.pathname, location.search, display);
+  return getAdminMobileTabs(role).map((item) => {
+    const active = isAdminNavItemActive(item, location.pathname, location.search, { role });
     const tabProps = {
       className: "admin-mobile-tab flex-1 flex flex-col items-center justify-center gap-[3px] select-none no-underline",
       "aria-current": active ? "page" : undefined,
     };
-    const face = <MobileTabFace item={item} active={active} unreadConversations={unreadConversations} />;
-    // Keep the four ordinary links usable on a slow connection. Only the
-    // extra slot is a placeholder until this check confirms the role.
-    if (transition && (item.adminOnly || item.technicianTab)) {
-      return <span key={item.id} {...tabProps} aria-disabled="true">{face}</span>;
-    }
     const { path } = item;
     const targetPath = role === "admin" && item.id === "schedule" && !active ? "/admin/dispatch?tab=schedule" : path;
     const warmTab = () => preloadAdminRouteOnIntent(targetPath);
@@ -180,7 +146,7 @@ function MobileTabLinks({ location, navigate, unreadConversations, transition })
           }
         }}
       >
-        {face}
+        <MobileTabFace item={item} active={active} unreadConversations={unreadConversations} />
       </Link>
     );
   });
@@ -218,25 +184,9 @@ function MobileTabFace({ item, active, unreadConversations }) {
   );
 }
 
-function WorkspaceStatus({ status, transition }) {
+function WorkspaceStatus({ status }) {
   if (status === "error") return <div role="alert">Unable to verify staff access. Refresh to try again.</div>;
-  if (!transition) return <div role="status">Verifying staff access…</div>;
-  return (
-    <div role="status" className="phone-tab-progress">
-      <span className="sr-only">Verifying staff access…</span>
-      <div className="phone-tab-rows" aria-hidden="true">
-        {["50%", "60%", "43%"].map((width) => (
-          <div key={width} className="phone-tab-row">
-            <span />
-            <div className="flex-1">
-              <div style={{ width }} />
-              <div />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+  return <div role="status">Verifying staff access…</div>;
 }
 
 // Pages with no menu entry still name themselves in the phone top bar.
@@ -264,7 +214,7 @@ const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
 // The top bar's Quote and Review codes. The bar is its own layer under the bottom tabs, so the drawer is
 // drawn on the shell itself. A wider screen has no top bar, so the button sits in the sidebar there.
 function CodesButton({ user, sidebar = false }) {
-  const [shell, setShell] = useState(null);
+  const [shell, setShell] = usePageState(null, useLocation().pathname);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const open = (event) => { if (!fieldBusy) setShell(event.currentTarget.closest(".admin-shell-v2")); };
   return <>
@@ -393,11 +343,12 @@ export default function AdminLayoutV2() {
   // Staff-session state machine (verify, offline pass, cross-tab sign-in,
   // 401 handling): see useStaffSession.
   const { user, userId, authStatus, sessionReady } = useStaffSession();
-  const transition = usePhoneTransition(isMobile, authStatus);
   // Per verified account, like the field-workspace read below: an account
   // switch in another tab refetches flags (Codex #5573 r8).
   const agentEstimateEnabled = useFeatureFlag("agent_estimate", false, userId);
   const paletteRef = useRef(null);
+  // The unsent Ask Waves question, kept across page moves for this login only.
+  const askDraft = useMemo(() => ({ text: "", dictated: false, pasted: false }), [userId]);
   // Global Messages badge: conversations needing a reply. Polled
   // only once staff access is verified (same cadence as the bell). The icon's
   // destination is the inbox, never a particular customer.
@@ -515,7 +466,7 @@ export default function AdminLayoutV2() {
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
 
   return (
-    <AdminPortalShellContext.Provider value="admin-shell-v2"><IntelligenceBarPageDataProvider>
+    <AdminPortalShellContext.Provider value="admin-shell-v2"><IntelligenceBarPageDataProvider pathname={location.pathname}>
     <AdminNavigationProvider key={user?.id || 'unverified'} user={user} enabled={sessionReady} agentEstimateEnabled={agentEstimateEnabled}>
     <CustomerSmsProvider
       isAdmin={smsSession.isAdmin}
@@ -565,8 +516,8 @@ export default function AdminLayoutV2() {
           <MobilePageTitle title={phoneTitle} />
           <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><WavesFace style={{ color: "var(--waves-navy)" }} /></Button>
           <CodesButton user={user} />
-          {/* Only the verified bell starts polling, once per page. */}
-          {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" /></> : (
+          {/* Only the verified bell starts polling. */}
+          {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" pathname={location.pathname} /></> : (
             <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-[color:var(--waves-navy)]"><SolidBell /></span>
           )}
         </div>
@@ -622,12 +573,12 @@ export default function AdminLayoutV2() {
       >
         {canRenderRoute ? (
           <>
-            <GlobalCommandPalette ref={paletteRef} user={user} hold={fieldHold} />
+            <GlobalCommandPalette key={location.pathname} ref={paletteRef} user={user} hold={fieldHold} askDraft={askDraft} />
             <PendingAlertBanner path={pendingAlert.path} onOpen={pendingAlert.open} onDismiss={pendingAlert.dismiss} />
             <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
           </>
         ) : (
-          <WorkspaceStatus status={authStatus} transition={transition} />
+          <WorkspaceStatus status={authStatus} />
         )}
       </main>
 
@@ -649,7 +600,7 @@ export default function AdminLayoutV2() {
           }}
         >
           <div style={{ display: "flex", alignItems: "stretch", height: 56 }}>
-            <MobileTabLinks transition={transition} location={location} navigate={navigate} unreadConversations={unreadConversations} />
+            <MobileTabLinks location={location} navigate={navigate} unreadConversations={unreadConversations} />
           </div>
         </nav>
       )}

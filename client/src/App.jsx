@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import React, { Component, useEffect, useRef, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { reportError } from './lib/reportError';
 import {
   CHUNK_RELOAD_FLAG, isChunkError, isStaleChunkReloadPending, markStaleChunkReloadPending, missingCodeIsNewVersion,
@@ -112,6 +112,13 @@ export class PageErrorBoundary extends Component {
   // page (MissingPageCode).
   static getDerivedStateFromError(error) {
     return { error, missingStaffCode: isChunkError(error) && staffTab() };
+  }
+  // The admin frame keeps one boundary across pages: a move clears a crash
+  // that was already on screen, as a new key does for the other routes.
+  componentDidUpdate(prevProps, prevState) {
+    if (prevState.error && prevProps.pathname !== this.props.pathname) {
+      this.setState({ error: null, missingStaffCode: false });
+    }
   }
   componentDidCatch(error, info) {
     // A stale-chunk reload is already under way: the swallowed import made
@@ -327,7 +334,7 @@ import BiometricGate from './components/BiometricGate';
 import PublicFunnelTracking from './components/analytics/PublicFunnelTracking';
 import useAdminBookmarkMeta from './hooks/useAdminBookmarkMeta';
 import useAdminViewport from './hooks/useAdminViewport';
-import { isAdminPath, isFieldPath, routerPath } from './lib/adminBookmarkMeta';
+import { isAdminPath, isAdminShellPath, isFieldPath, routerPath } from './lib/adminBookmarkMeta';
 import AdminTabRedirect from './components/admin/AdminTabRedirect';
 import AdminDetailRedirect from './components/admin/AdminDetailRedirect';
 import AdminFieldViewEntry from './components/AdminFieldViewEntry';
@@ -577,10 +584,23 @@ const NewsletterArchivePage = lazyWithRetry(() => import('./pages/NewsletterArch
 // Route-tree error boundary: keyed on pathname so navigating away from a
 // crashed page automatically clears the fallback. Customer routes previously
 // had NO boundary — any render crash blanked the whole app.
-function RoutesErrorBoundary({ children }) {
-  const location = useLocation();
-  const customerGlass = !/^\/(admin|tech)(\/|$)/.test(location.pathname);
-  return <PageErrorBoundary key={location.pathname} customerGlass={customerGlass}>{children}</PageErrorBoundary>;
+// The staff pages inside the admin frame share one key, so the frame (menu, top
+// bar, bell) stays mounted across them. AdminPageBoundary starts each page fresh.
+export function RoutesErrorBoundary({ children }) {
+  const { pathname } = useLocation();
+  const customerGlass = !/^\/(admin|tech)(\/|$)/.test(pathname);
+  return (
+    <PageErrorBoundary key={isAdminShellPath(pathname) ? 'admin-shell' : pathname} pathname={pathname} customerGlass={customerGlass}>
+      {children}
+    </PageErrorBoundary>
+  );
+}
+
+// The page area of the admin frame: a new pathname mounts a new page, and a
+// crashed page shows its error here, with the menu still in reach.
+export function AdminPageBoundary() {
+  const { pathname } = useLocation();
+  return <PageErrorBoundary key={pathname}><Outlet context={useOutletContext()} /></PageErrorBoundary>;
 }
 
 // A profile-only link (every push minted before the composers carry the
@@ -834,7 +854,7 @@ export default function App() {
               /admin/today. Installed PWAs, push notifications and bookmarks still
               open /tech/*, so every such URL redirects there permanently. */}
           <Route path="/tech/*" element={<TechPortalRedirect />} />
-          <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <PageErrorBoundary><Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout /></AdminFieldViewEntry></Suspense></PageErrorBoundary>}>
+          <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout /></AdminFieldViewEntry></Suspense>}><Route element={<AdminPageBoundary />}>
             <Route index element={<AdminIndexRedirect />} />
             <Route path="dashboard" element={<Suspense fallback={<RouteFallback label="Loading dashboard..." />}><AdminDashboardPage /></Suspense>} />
             <Route path="alerts" element={<Suspense fallback={<RouteFallback label="Loading alerts..." />}><AdminAlertsPage /></Suspense>} />
@@ -971,7 +991,7 @@ export default function App() {
               <Route path="social-post" element={<Suspense fallback={<RouteFallback label="Loading social post..." />}><TechSocialPostPage /></Suspense>} />
               <Route path="truck-check" element={<Suspense fallback={<RouteFallback label="Loading truck check…" />}><TechTruckCheckPage /></Suspense>} />
             </Route>
-          </Route>
+          </Route></Route>
           <Route path="/*" element={<ProtectedRoute><Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><PortalPage /></Suspense></ProtectedRoute>} />
         </Routes>
         </RoutesErrorBoundary>
