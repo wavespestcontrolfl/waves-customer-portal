@@ -636,6 +636,100 @@ describe('POST /:type/:id/generate-link', () => {
   });
 });
 
+// Staff edits to the customer report (owner 2026-12-20). The save and the
+// release run against PostgreSQL in assessment-staff-edits.db.test.js; this
+// pins the route's gates and what it hands the review screen.
+describe('POST /:type/:id/edits (staff edits to the customer report)', () => {
+  const CHINCH = 'Chinch bug damage';
+  const WEEDS = 'Broadleaf weeds';
+  const contract = {
+    diagnosis: {
+      primary_finding: CHINCH,
+      confidence: 'high',
+      findings: [
+        { name: CHINCH, confidence: 'high', severity: 'severe' },
+        { name: WEEDS, confidence: 'moderate', severity: 'moderate' },
+      ],
+    },
+    customer_summary: 'The photos show chinch bug damage along the sunny edge.',
+  };
+  const postEdits = (base, path, body) => fetch(`${base}/api/admin/photo-assessments/${path}/edits`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+
+  test('a save writes the working draft and the editor in one update, and releases nothing', async () => {
+    mockRows.pest_identifications = [pestRow()];
+    mockUpdateReturning.pest_identifications = [{ staff_edits: { draft: { species_slug: 'fire-ant' } } }];
+    await withServer(async (base) => {
+      const res = await postEdits(base, `pest/${ROW_ID}`, { species_slug: 'fire-ant' });
+      expect(res.status).toBe(200);
+      expect((await res.json()).edits).toMatchObject({ species_slug: 'fire-ant', unreleased: true });
+      expect(updates.pest_identifications).toHaveLength(1);
+      const [update] = updates.pest_identifications;
+      expect(JSON.parse(update.staff_edits.__bindings[0])).toEqual({ species_slug: 'fire-ant' });
+      expect(Object.keys(JSON.parse(update.staff_edits.__bindings[1]))).toEqual(['edited_by', 'edited_at']);
+      expect(update.staff_edits.__raw).not.toMatch(/released/);
+      expect(update.status).toBeUndefined();
+      expect(update.report_token).toBeUndefined();
+      expect(mockSendEmail).not.toHaveBeenCalled();
+    });
+  });
+
+  test.each([
+    ['a type with no customer report', 'tree_shrub', { status: 'analyzed', source: 'admin' }, { hidden_findings: [] }, 409],
+    ['an archived assessment', 'lawn', { status: 'archived' }, { hidden_findings: [WEEDS] }, 409],
+    ['a report the prospect has not unlocked', 'lawn', { claimed_at: null }, { hidden_findings: [WEEDS] }, 409],
+    ['a finding that is not on the assessment', 'lawn', {}, { hidden_findings: ['Fairy ring'] }, 400],
+    ['hiding every finding', 'lawn', {}, { hidden_findings: [CHINCH, WEEDS] }, 400],
+    ['a summary the customer-copy screen refuses', 'lawn', {}, { summary: 'Our pesticide is pet-safe and EPA-approved.' }, 400],
+    ['a pest outside the library', 'pest', {}, { species_slug: 'dragon' }, 400],
+  ])('%s is refused and nothing is written', async (_label, type, overrides, body, status) => {
+    const row = type === 'pest' ? pestRow(overrides) : lawnRow({ report_contract: contract, ...overrides });
+    mockRows = { lawn_diagnostics: [row], pest_identifications: [row], tree_shrub_identifications: [row] };
+    await withServer(async (base) => {
+      const res = await postEdits(base, `${type}/${ROW_ID}`, body);
+      expect(res.status).toBe(status);
+      expect((await res.json()).error).toBeTruthy();
+      expect(Object.keys(updates)).toHaveLength(0);
+    });
+  });
+
+  test('the review screen previews the working draft and is told the link is behind it', async () => {
+    mockRows.lawn_diagnostics = [lawnRow({
+      report_contract: contract,
+      status: 'sent',
+      staff_edits: { draft: { hidden_findings: [CHINCH], summary: 'Weeds are the main thing we saw.' }, released: null },
+    })];
+    await withServer(async (base) => {
+      const body = await (await fetch(`${base}/api/admin/photo-assessments/lawn/${ROW_ID}`)).json();
+      expect(body.customer_preview.findings.map((finding) => finding.name)).toEqual(['weed pressure']);
+      expect(body.customer_preview.summary).toBe('Weeds are the main thing we saw.');
+      expect(body.edits).toMatchObject({ hidden_findings: [CHINCH], summary: 'Weeds are the main thing we saw.', unreleased: true });
+      expect(body.edits.findings.map((finding) => finding.name)).toEqual([CHINCH, WEEDS]);
+    });
+  });
+
+  test('a type with no customer report has no edits to offer', async () => {
+    mockRows.tree_shrub_identifications = [{ id: ROW_ID, status: 'analyzed', source: 'admin', report_contract: {}, created_at: '2026-07-07T12:00:00.000Z' }];
+    await withServer(async (base) => {
+      const body = await (await fetch(`${base}/api/admin/photo-assessments/tree_shrub/${ROW_ID}`)).json();
+      expect(body.edits).toBeNull();
+    });
+  });
+
+  test('releasing the link releases the working draft in the same update', async () => {
+    mockRows.lawn_diagnostics = [lawnRow({ report_contract: contract })];
+    await withServer(async (base) => {
+      const res = await fetch(`${base}/api/admin/photo-assessments/lawn/${ROW_ID}/generate-link`, { method: 'POST' });
+      expect(res.status).toBe(200);
+      expect(updates.lawn_diagnostics).toHaveLength(1);
+      const [update] = updates.lawn_diagnostics;
+      expect(update.status).toBe('sent');
+      expect(update.staff_edits.__raw).toMatch(/'\{released\}'.*staff_edits->'draft'/);
+    });
+  });
+});
+
 describe('POST /:type (admin create)', () => {
   test('creates a pest assessment with source=admin and NO lead/attribution/email', async () => {
     const actual = jest.requireActual('../services/pest-identification');

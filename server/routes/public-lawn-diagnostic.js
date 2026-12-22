@@ -24,6 +24,7 @@ const {
 } = require('../utils/public-report-egress');
 const { etParts } = require('../utils/datetime-et');
 const { publicFindingEvidence, publicBasis } = require('../services/lawn-diagnostic-evidence');
+const { lawnReportInForce } = require('../services/assessment-staff-edits');
 const featureGates = require('../config/feature-gates');
 
 function evidenceGateLive() {
@@ -112,13 +113,15 @@ function serverSeasonalNote(createdAt) {
 /**
  * Whitelist a stored diagnostic into the customer-facing report payload.
  * Pure + exhaustive allowlist: only the fields named here ever leave the server.
+ * Built from the contract in force: the stored contract with the staff edits
+ * released to the customer's link applied (services/assessment-staff-edits.js).
  */
 function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
   // GATE_LAWN_DIAGNOSTIC_EVIDENCE: the evidence behind each finding, as fixed
   // copy keyed by the allowlisted label and clamped confidence built below.
   // Gate off, no key is added anywhere in the payload.
   const evidenceLive = evidenceGateLive();
-  const contract = parseJson(diagnostic.report_contract, {});
+  const { contract, overallScore } = lawnReportInForce(diagnostic);
   const address = parseJson(diagnostic.address_snapshot, {});
   const contact = parseJson(diagnostic.contact_snapshot, {});
   const diagnosis = contract.diagnosis || {};
@@ -177,7 +180,7 @@ function buildPublicLawnReport(diagnostic = {}, { photoCount = null } = {}) {
     // malformed client could stash a street line, note, or gate code in first_name/city.
     first_name: safePublicFirstName(firstName),
     city: safePublicCity(address.city),
-    overall_status: overallStatusLabel(diagnostic.overall_score),
+    overall_status: overallStatusLabel(overallScore),
     // Confidence-gated (finding-level): a low/unknown report never names a cause here.
     summary: safeCustomerSummary(contract.customer_summary, heroConfidence),
     // Allowlisted, confidence-gated label, never the raw stored primary_finding.

@@ -18,6 +18,10 @@
  *   GET  /:type/:id             detail: photos (signed URLs), tech view, customer preview
  *   GET  /customer/:type/:id    a customer app Photo ID row's v2 + admin-only internal
  *   POST /:type                 admin-created assessment (phone prospect / existing customer)
+ *   POST /:type/:id/edits       staff's working edits to the customer report
+ *                               (hide a finding, reword the summary, correct a
+ *                               pest ID) — on the customer's link from the
+ *                               next Send report / Get link
  *   POST /:type/:id/link        link/unlink a lead or customer
  *   POST /:type/:id/generate-link  mint/refresh the report link, no email —
  *                               for phone-only prospects shared manually
@@ -50,6 +54,7 @@ const {
   configFor,
   createAdminAssessment,
 } = require('../services/photo-assessment-create');
+const staffEdits = require('../services/assessment-staff-edits');
 
 let PhotoService;
 try { PhotoService = require('../services/photos'); } catch { PhotoService = null; }
@@ -274,8 +279,11 @@ router.get('/:type/:id', async (req, res, next) => {
   try {
     const config = typeConfig(req, res);
     if (!config) return undefined;
-    const row = await loadRow(config, req.params.id);
-    if (!row) return res.status(404).json({ error: 'Assessment not found' });
+    const stored = await loadRow(config, req.params.id);
+    if (!stored) return res.status(404).json({ error: 'Assessment not found' });
+    // Staff review their working edits: customer_preview below is the page
+    // the next Send report / Get link would release, not the one already out.
+    const row = staffEdits.asIfReleased(stored);
 
     const analysisMeta = parseJson(row.ai_analysis, {});
     const contract = parseJson(row.report_contract, {});
@@ -316,6 +324,8 @@ router.get('/:type/:id', async (req, res, next) => {
       photos,
       lead: lead || null,
       customer: customer || null,
+      // The working edits and what can be edited (null: no customer report).
+      edits: staffEdits.describeEdits(type, stored),
       // Internal treatment-oriented view (confirmation steps, tech notes,
       // raw observations) — admin/tech eyes only.
       tech_view: config.techView(row, contract),
@@ -402,10 +412,47 @@ function releaseRefusal(config, row, action) {
   return null;
 }
 
+// POST /api/admin/photo-assessments/:type/:id/edits
+//   lawn { hidden_findings?: [finding name], summary?: text }
+//   pest { species_slug?: library slug }
+//
+// Saves staff's working edits to the customer report; an empty body clears
+// them. Nothing reaches a customer here: the link keeps the copy released by
+// the last Send report / Get link until staff send again (mintReportToken).
+// A report is editable exactly when it is releasable, so the same gate refuses.
+router.post('/:type/:id/edits', async (req, res, next) => {
+  try {
+    const config = typeConfig(req, res);
+    if (!config) return undefined;
+    const row = await loadRow(config, req.params.id);
+    if (!row) return res.status(404).json({ error: 'Assessment not found' });
+    const refusal = releaseRefusal(config, row, 'edit the report');
+    if (refusal) return res.status(409).json({ error: refusal });
+    const planned = staffEdits.planDraft({ type: req.params.type, row, body: req.body, buildPreview: config.customerPreview });
+    if (planned.error) return res.status(400).json({ error: planned.error });
+
+    // One statement, so a release racing this save keeps its own `released`.
+    const stamp = { edited_by: req.technicianId || null, edited_at: new Date().toISOString() };
+    const [saved] = await db(config.table).where({ id: row.id }).update({
+      staff_edits: db.raw(
+        "jsonb_set(COALESCE(staff_edits, '{}'::jsonb), '{draft}', ?::jsonb) || ?::jsonb",
+        [JSON.stringify(planned.draft), JSON.stringify(stamp)],
+      ),
+      updated_at: db.fn.now(),
+    }).returning(['staff_edits']);
+    logger.info(`[admin-photo-assessments] ${req.params.type} ${row.id} report edits ${planned.draft ? 'saved' : 'cleared'}`);
+    return res.json({ success: true, edits: staffEdits.describeEdits(req.params.type, { ...row, staff_edits: saved?.staff_edits }) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // Atomic mint: COALESCE keeps the FIRST token under concurrent mints /
 // double-submits (both requests read back the same persisted token, so
 // neither caller carries a link the other invalidated). Every mint refreshes
-// the 30-day expiry; the token itself stays stable.
+// the 30-day expiry; the token itself stays stable. Only lawn and pest reach
+// this (releaseRefusal stops a type with no report page first), and both
+// tables carry staff_edits.
 // status='sent' is the RELEASED state the tokenized readers require — it
 // must flip here so copy-link works even without (or before) an email; the
 // stage/metric driver (last_sent_at) is stamped only after a real delivery.
@@ -416,6 +463,8 @@ async function mintReportToken(config, rowId) {
     report_token: db.raw('COALESCE(report_token, ?)', [candidateToken]),
     report_expires_at: expiresAt,
     status: 'sent',
+    // Staff's working edits go out with the link (NULL stays NULL: no edits).
+    staff_edits: db.raw("jsonb_set(staff_edits, '{released}', COALESCE(staff_edits->'draft', 'null'::jsonb))"),
     updated_at: db.fn.now(),
   }).returning(['report_token']);
   return { reportToken: updated?.report_token || candidateToken, expiresAt };
