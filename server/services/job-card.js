@@ -57,6 +57,7 @@ const { isSmsReaction } = require('./sms-intent');
 const { excludeRecruitingSmsLog } = require('../utils/recruiting-thread-scope');
 const { convertInventoryQuantity, normalizeInventoryUnit } = require('./inventory-units');
 const { buildOrderSize, parsePackIntoUnit } = require('./inventory-order-sizes');
+const { lowReason } = require('./procurement/stock-outlook');
 const { isServingProtocol } = require('./lawn-program');
 const { getAreaRainfall } = require('./lawn-water-area');
 const { latestComparableGroupApplication, evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engine');
@@ -2031,6 +2032,14 @@ function stockForLine(line) {
   return { demandMix, inventory, need, short, shortBy: short && demandMix ? need - onHand : null, tankNeed: short ? line.tankNeed : null };
 }
 
+// Why a line's product is low: the coming week, or what is left (procurement/stock-outlook.js); the typed mark still counts
+// with no outlook. Null when it is not.
+const lowWhy = (line, inventory) => lowReason(line.outlook, inventory?.onHand, inventory?.unit) || (inventory?.status === 'low' ? 'level' : null);
+const stockItem = (line) => {
+  const stock = stockForLine(line);
+  return { name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), ...stock };
+};
+
 // The identity of a card: the product AND, for a chemical area add-on riding a host visit, the add-on. It is the identity the
 // completion rows use (productRowId on the client, productRowKey on the server): Snapshot on a Tree & Shrub visit and the Bed
 // Pre-Emergent add-on's Snapshot are two applications, so two cards. An add-on that IS the visit has no host: its rows and
@@ -2177,7 +2186,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       stockNote,
       onHand,
       onHandUnit: inventory?.unit || null,
-      lowStock: inventory?.status === 'low' || inventory?.status === 'depleted',
+      lowStock: Boolean(lowWhy(line, inventory)) || inventory?.status === 'depleted',
       signalWord: p.signal_word || null,
       precautions: precautionText(p),
       labelUrl: p.label_url || null,
@@ -2282,9 +2291,23 @@ function stockLabel(word, items, detail = null) {
   return `${word}: ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` and ${names.length - 2} more` : ''}`;
 }
 
+const lowDetail = (item) => (item.lowWhy === 'upcoming' ? `${amountLeft(item)}, next 7 days need ${stockAmount(item.weekNeed)}` : amountLeft(item));
+
+// The visit's "if needed" products (owner 2026-12-22: "even though it's optional ... know if we have to purchase some"): a
+// reminder to order, never red. A product the visit already plans is said there; one with no stock count is not guessed.
+function optionalStockIssue(lines) {
+  const planned = new Set(lines.filter((line) => line.selected !== false).map((line) => String(line.product.id)));
+  const items = lines.filter((line) => !planned.has(String(line.product.id))).map(stockItem);
+  const out = items.filter((item) => item.inventory?.status === 'depleted');
+  const low = items.filter((item) => item.lowWhy && !out.includes(item));
+  if (!out.length && !low.length) return null;
+  const word = !low.length ? 'Out' : out.length ? 'Low or out' : 'Low';
+  return { kind: 'stock', status: 'low', label: stockLabel(`${word}, if needed`, [...out, ...low], out.length ? null : lowDetail) };
+}
+
 // Out and short need a look before the visit (red). Low is a reminder to order, said only when nothing is red.
 function stockIssues(lines) {
-  const stock = lines.map((line) => ({ name: line.product.name, ...stockForLine(line) }));
+  const stock = lines.map(stockItem);
   const issue = (status, label) => ({ kind: 'stock', status, label });
   const out = stock.filter((item) => item.inventory?.status === 'depleted');
   const short = stock.filter((item) => item.short && !out.includes(item));
@@ -2293,8 +2316,8 @@ function stockIssues(lines) {
     short.length && issue('hold', stockLabel('Short', short, (item) => `${amountLeft(item)}, needs ${stockAmount(item.need)}`)),
   ].filter(Boolean);
   if (held.length) return held;
-  const low = stock.filter((item) => item.inventory?.status === 'low');
-  if (low.length) return [issue('low', stockLabel('Low stock', low, amountLeft))];
+  const low = stock.filter((item) => item.lowWhy);
+  if (low.length) return [issue('low', stockLabel('Low stock', low, lowDetail))];
   // Only a product with no stock count (owner 2026-11-19: "no stock count, that is a part of that protocol").
   // A missing planned amount, or a planned unit that does not convert to the stock unit, is the protocol's
   // to state: the product card still shows the on-hand figure and the unit note (buildProductCards stockNote).
@@ -2319,9 +2342,10 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
   if (weatherProducts.length) issues.push(weatherIssue(sprayCheck, isToday, new Map(weatherProducts.map((p) => [p.id, p.name]))));
   else if (!planReason) issues.push({ kind: 'protocol', status: 'unknown', label: 'No products resolved' });
 
-  const selected = mergeProductLines(lines).filter(line => line.selected !== false);
+  const merged = mergeProductLines(lines);
+  const selected = merged.filter(line => line.selected !== false);
   const stock = stockIssues(selected);
-  issues.push(...stock);
+  issues.push(...stock, optionalStockIssue(merged));
   // Not a rig requirement: only when neither a rig nor the protocol window
   // supplies a carrier does the card withhold tank amounts, and the strip
   // says so rather than reading clean.
@@ -2393,7 +2417,7 @@ function visitProtocolSummary(primaryKey, { visit, note, addons, procedure }) {
   };
 }
 
-async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), includePricing = false, readinessOnly = false, selectedConditionalProductIds = [] } = {}) {
+async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), includePricing = false, readinessOnly = false, selectedConditionalProductIds = [], stockOutlook } = {}) {
   const facts = await loadJobCardFacts(serviceId, dbh, deps, { displayContext: !readinessOnly });
   if (!facts) return null;
   const protocols = deps.protocols || require('../config/protocols.json');
@@ -2427,7 +2451,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const sprayCheck = buildSprayCheck({ products, hourly, now: serviceInstant, labelSources, rainRules });
   attachMixSprayVerdicts(procedureEntries, sprayCheck.verdicts);
   const cardLines = [...reconcileMixRowLines(lines, procedureEntries), ...requiredMixRateLines(procedureEntries, catalog)]
-    .map((line) => ({ ...line, tankNeed: backpackNeed(line, procedureEntries) }));
+    .map((line) => ({ ...line, tankNeed: backpackNeed(line, procedureEntries), outlook: stockOutlook?.get(String(line.product.id)) || null }));
   if (isToday && products.length) {
     const shadow = sprayCheck;
     const names = new Map(products.map((p) => [p.id, p.name]));
