@@ -439,17 +439,17 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     const start = await screen.findByRole("button", { name: "Start reconciliation" });
     await waitFor(() => expect(start.disabled).toBe(false));
     fireEvent.click(start);
-    expect(await screen.findByText(/Live Plaid Balance \(••3965 \+ ••3098\)/)).toBeTruthy();
+    expect(await screen.findByText(/Live Plaid balance \(••3965 \+ ••3098\)/)).toBeTruthy();
     expect(screen.getByText(/Matched \$0\.00/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Use Plaid Balance" }));
-    expect(screen.getByLabelText("Statement Ending Balance ($)").value).toBe("16974.03");
+    fireEvent.click(screen.getByRole("button", { name: "Use Plaid balance" }));
+    expect(screen.getByLabelText("Statement ending balance ($)").value).toBe("16974.03");
     // The balance carries the feed's own date, not the day the page was opened.
-    expect(screen.getByLabelText("Statement Ending Date").value).toBe("2026-11-30");
+    expect(screen.getByLabelText("Statement ending date").value).toBe("2026-11-30");
 
     // Open an existing in-progress workspace via fetch mock by switching reconciliations
     // Trigger Auto-Clear Plaid Lines directly after opening workspace
-    await waitFor(() => expect(screen.getByRole("button", { name: "Start Reconciling" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start" })).toBeTruthy());
 
     // Simulate POST /reconciliations returning workspace
     global.fetch = vi.fn((url, opts = {}) => {
@@ -494,9 +494,9 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
       return jsonResponse({});
     });
 
-    fireEvent.submit(screen.getByRole("button", { name: "Start Reconciling" }).closest("form"));
-    expect(await screen.findByRole("button", { name: "Auto-Clear Plaid Lines (1)" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Auto-Clear Plaid Lines (1)" }));
+    fireEvent.submit(screen.getByRole("button", { name: "Start" }).closest("form"));
+    expect(await screen.findByRole("button", { name: "Mark Plaid (1)" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Mark Plaid (1)" }));
     await waitFor(() => expect(patchCalls).toEqual([{ lineIds: ["l-plaid"], cleared: true }]));
   });
 });
