@@ -1,0 +1,207 @@
+// The website quote tool's text waits 10 minutes and goes only to a person who
+// left (owner 2026-12-21: "why would they get this ... if they booked an appt? or
+// added a card, etc?"), against real PostgreSQL: the migrated schema, synthetic
+// rows, one rolled-back transaction per test. The provider is a stand-in that runs
+// the real last check. No network, no spend, no customer.
+// CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+let mockConnection;
+jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), {
+  get(_target, key) {
+    const value = mockConnection?.[key];
+    return typeof value === 'function' ? value.bind(mockConnection) : value;
+  },
+}));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/messaging/send-customer-message', () => ({
+  ...jest.requireActual('../services/messaging/send-customer-message'),
+  sendCustomerMessage: jest.fn(),
+}));
+
+const { randomUUID } = require('node:crypto');
+const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
+const { processWizardTexts, waitAgain, wizardPriceShown } = require('../services/wizard-price-text');
+
+const MINUTE = 60000;
+const GATE = 'GATE_WIZARD_PRICE_TEXT_SINCE';
+const SID = `SM${'a'.repeat(32)}`;
+
+postgres('the quote tool text, ten minutes later (live Postgres)', () => {
+  jest.setTimeout(60000);
+  let database;
+  let trx;
+  let digits;
+  let phone;
+  let customerId;
+  let leadId;
+  let quoteId;
+  let sent;
+  let beforeProvider;
+  const gateBefore = process.env[GATE];
+
+  beforeAll(() => {
+    const target = new URL(process.env.DATABASE_URL);
+    // This worktree's OWN QA database, never another checkout's, or CI's database.
+    const worktreeId = String(process.env.WAVES_WORKTREE_ID || '').replaceAll('-', '');
+    const privateQa = process.env.WAVES_LOCAL_DEV === '1' && /^[a-f0-9]{32}$/.test(worktreeId) && target.pathname === `/waves_qa_${worktreeId}`;
+    const ci = process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(target.hostname) && target.pathname === '/waves_test';
+    if (!privateQa && !ci) throw new Error("Use this worktree's private QA database or the isolated CI database");
+    if (target.search) throw new Error('DATABASE_URL must not carry query parameters');
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+  });
+  afterAll(async () => {
+    if (gateBefore === undefined) delete process.env[GATE]; else process.env[GATE] = gateBefore;
+    await database?.destroy();
+  });
+
+  const estimate = async (fields = {}) => {
+    const [row] = await trx('estimates').insert({
+      customer_id: customerId, customer_phone: phone, customer_name: 'Sam Sample', address: '12 Sample St, Parrish, FL 34219',
+      status: 'sent', source: 'quote_wizard', monthly_total: 36, annual_total: 432, created_at: new Date(), ...fields,
+    }).returning('id');
+    return row.id;
+  };
+  const priceShown = (over = {}) => wizardPriceShown({
+    to: phone, firstName: 'Sam', serviceLabel: 'Pest Control', price: { service: 'pest control', amount: 108, setupFee: 99 },
+    link: 'https://portal.wavespestcontrol.com/estimate/token?website=1', published: true, leadId, estimateId: quoteId, ...over,
+  });
+  const run = (minutes = 10.1) => processWizardTexts(new Date(Date.now() + minutes * MINUTE));
+  const row = () => trx('quote_wizard_texts').where({ phone_digits: digits }).first();
+
+  beforeEach(async () => {
+    trx = await database.transaction();
+    mockConnection = trx;
+    process.env[GATE] = '2026-12-01T00:00:00Z';
+    digits = `941556${String(Math.floor(Math.random() * 10000)).padStart(4, '0')}`;
+    phone = `+1${digits}`;
+    leadId = randomUUID();
+    [{ id: customerId }] = await trx('customers').insert({ first_name: 'Sam', last_name: 'Sample', phone }).returning('id');
+    await trx('leads').insert({
+      id: leadId, status: 'new', lead_type: 'quote_wizard', first_name: 'Sam', last_name: 'Sample', phone, customer_id: customerId,
+    });
+    quoteId = await estimate();
+    sent = [];
+    beforeProvider = async () => {};
+    sendCustomerMessage.mockReset().mockImplementation(async (input) => {
+      await beforeProvider();
+      const verdict = input.providerPreSendCheck ? await input.providerPreSendCheck({ dbi: trx }) : { ok: true };
+      if (!verdict.ok) return { sent: false, blocked: true, code: verdict.code, deliveryOutcome: 'not_sent' };
+      sent.push(input);
+      return { sent: true, providerMessageId: SID, deliveryOutcome: 'accepted' };
+    });
+  });
+  afterEach(() => trx.rollback());
+
+  test('nothing goes when the price shows; ten minutes later one text goes, once', async () => {
+    await priceShown();
+    expect(sent).toHaveLength(0);
+    expect(await run(9)).toEqual({});
+    expect(await run()).toEqual({ sent: 1 });
+    expect(await run(12)).toEqual({});
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body).toMatch(/^Hi Sam, your Waves pest control quote is \$108 a visit plus a one-time \$99 setup fee\. See it and pick a time: /);
+    expect(await row()).toMatchObject({ outcome: 'sent', twilio_sid: SID });
+  });
+
+  // Each of these alone is the only thing that differs from the text that goes above.
+  const visit = (fields = {}) => trx('scheduled_services').insert({
+    customer_id: customerId, scheduled_date: '2027-01-04', service_type: 'Pest Control', status: 'pending', ...fields,
+  });
+  const text = (fields) => trx('sms_log').insert({ message_body: 'Hi', from_phone: '+19415550000', to_phone: '+19415550000', ...fields });
+  const STOPS = [
+    ['a visit is booked', 'booked', () => visit()],
+    ['a visit was booked and cancelled', 'booked', () => visit({ status: 'cancelled' })],
+    ['a time is held on the quote page', 'booked', () => visit({ customer_id: null, source_estimate_id: quoteId, reservation_expires_at: new Date(Date.now() + 15 * MINUTE) })],
+    ['the quote is accepted', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ status: 'accepted' })],
+    ['the quote is declined', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ status: 'declined' })],
+    ['the quote is archived', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ archived_at: new Date() })],
+    ['the address is on hold', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ estimate_data: JSON.stringify({ addressUnverified: true }) })],
+    ['the quote now names another phone', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ customer_phone: '+19415550199' })],
+    ['the card step was reached', 'checkout_started', () => trx('estimate_checkout_events').insert({ estimate_id: quoteId, kind: 'recurring_card' })],
+    ['the booking page was started', 'checkout_started', () => trx('booking_intents').insert({ phone: digits, session_id: randomUUID(), last_activity_at: new Date() })],
+    ['a card is saved', 'card_added', () => trx('payment_methods').insert({ customer_id: customerId })],
+    ['a card is held for the visit', 'card_added', () => trx('estimate_card_holds').insert({ estimate_id: quoteId })],
+    ['a payment was made', 'paid', () => trx('payments').insert({ customer_id: customerId, payment_date: '2026-12-22', amount: 108, status: 'paid' })],
+    ['a deposit was paid', 'paid', () => trx('estimate_deposits').insert({ estimate_id: quoteId, amount: 49, stripe_payment_intent_id: `pi_${digits}` })],
+    ['the phone opted out', 'opted_out', () => trx('messaging_suppression').insert({ phone, reason: 'opt_out_keyword', active: true })],
+    ['they texted us', 'they_texted', () => text({ direction: 'inbound', from_phone: phone, status: 'received' })],
+    ['they called us', 'called', () => trx('call_log').insert({ direction: 'inbound', from_phone: phone, to_phone: '+19415550000', twilio_call_sid: `CA${digits}` })],
+    ['staff called them', 'called', () => trx('call_log').insert({ direction: 'outbound', from_phone: '+19415550000', to_phone: phone, twilio_call_sid: `CA${digits}` })],
+    ['staff texted them', 'staff_contact', () => text({ direction: 'outbound', to_phone: phone, status: 'sent', message_type: 'manual' })],
+    ['staff took the lead on', 'staff_contact', () => trx('leads').where({ id: leadId }).update({ status: 'contacted' })],
+    ['staff wrote on the lead', 'staff_contact', () => trx('lead_activities').insert({ lead_id: leadId, activity_type: 'note', performed_by: 'Office' })],
+    ['staff made another quote', 'other_quote', () => estimate({ source: 'manual', status: 'draft', created_at: new Date(Date.now() + 1000) })],
+  ];
+
+  test.each(STOPS)('%s: no text, then or later', async (_label, reason, happens) => {
+    await priceShown();
+    await happens();
+    expect(await run()).toEqual({ [reason]: 1 });
+    // The same quote never gets its text, even when the price shows again.
+    await priceShown();
+    expect(await run(30)).toEqual({});
+    expect(sent).toHaveLength(0);
+  });
+
+  test('booked while the text was on its way out: the last check stops it', async () => {
+    await priceShown();
+    beforeProvider = () => visit();
+    expect(await run()).toEqual({ not_sent: 1 });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('a check that fails means no text', async () => {
+    await priceShown();
+    const query = trx;
+    mockConnection = Object.assign((table) => { if (table === 'payment_methods') throw new Error('down'); return query(table); }, { raw: query.raw.bind(query), fn: query.fn });
+    expect(await run()).toEqual({ check_failed: 1 });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('what our own automation did is not contact: the text still goes', async () => {
+    await priceShown();
+    await trx('leads').where({ id: leadId }).update({ status: 'estimate_viewed' });
+    await trx('lead_activities').insert({ lead_id: leadId, activity_type: 'estimate_viewed', performed_by: 'system' });
+    await text({ direction: 'outbound', to_phone: phone, status: 'sent', message_type: 'auto_reply', twilio_sid: SID });
+    await visit({ customer_id: null, source_estimate_id: quoteId, reservation_expires_at: new Date(Date.now() - MINUTE) });
+    await estimate({ source: 'lead_webhook', status: 'draft', monthly_total: null, annual_total: null, created_at: new Date(Date.now() + 1000) });
+    expect(await run()).toEqual({ sent: 1 });
+  });
+
+  test('found more than two hours late: no text', async () => {
+    await priceShown();
+    expect(await run(10 + 121)).toEqual({ too_late: 1 });
+    expect(sent).toHaveLength(0);
+  });
+
+  test('every new price starts the wait again; one with no link of its own drops the first number', async () => {
+    await priceShown();
+    await waitAgain(phone, trx, new Date(Date.now() + 8 * MINUTE));
+    expect(await run()).toEqual({});
+    expect(await run(18.1)).toEqual({ sent: 1 });
+    expect(sent[0].body).toContain('your Waves quote for Pest Control is ready');
+    expect(sent[0].body).not.toContain('$');
+  });
+
+  test('one text a day for a phone, also when nobody knows whether the first went', async () => {
+    await priceShown();
+    sendCustomerMessage.mockRejectedValueOnce(new Error('timeout'));
+    expect(await run()).toEqual({ sending: 1 });
+    await trx('estimates').where({ id: quoteId }).update({ archived_at: new Date() });
+    quoteId = await estimate();
+    await priceShown();
+    expect(await run(30)).toEqual({});
+
+    await trx('quote_wizard_texts').where({ phone_digits: digits }).update({ decided_at: new Date(Date.now() - 25 * 60 * MINUTE) });
+    await priceShown();
+    expect(await run(30)).toEqual({ sent: 1 });
+  });
+
+  test('switched off while a text waits: the job reads nothing', async () => {
+    await priceShown();
+    delete process.env[GATE];
+    expect(await run()).toEqual({});
+    expect((await row()).outcome).toBeNull();
+  });
+});

@@ -275,6 +275,9 @@ async function noAnswerBells(now) {
   return rung;
 }
 
+// The website quote tool's waiting texts (GATE_WIZARD_PRICE_TEXT_SINCE; off = nothing read).
+const quoteTexts = (now) => require('./wizard-price-text').processWizardTexts(now);
+
 /**
  * One scheduler tick. Each step runs on its own, so one failing step never
  * stops the others. Returns the counts. After every step has run, it throws
@@ -283,7 +286,7 @@ async function noAnswerBells(now) {
 async function runLeadCallbackTick({ now = new Date() } = {}) {
   const out = {};
   const failed = [];
-  for (const [name, step] of [['reminded', sendReminders], ['rang', ringDue], ['stranded', settleStrandedRings], ['noAnswer', noAnswerBells]]) {
+  for (const [name, step] of [['reminded', sendReminders], ['rang', ringDue], ['stranded', settleStrandedRings], ['noAnswer', noAnswerBells], ['quoteTexts', quoteTexts]]) {
     try {
       out[name] = await step(now);
     } catch (err) {

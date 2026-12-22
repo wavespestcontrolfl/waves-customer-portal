@@ -22,7 +22,9 @@ jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
-const { onlyUntouchedWebFormShellsOpen } = require('../services/estimate-automation-duplicates');
+const {
+  newerWizardQuote, onlyUntouchedWebFormShellsOpen, systemWriteFields, writeFormDraft,
+} = require('../services/estimate-automation-duplicates');
 
 const DAY = 86400000;
 // The property the wizard run is for. Every fixture is for it unless a test says otherwise.
@@ -375,5 +377,114 @@ postgres('untouched web-form shell drafts and the quote wizard (live Postgres)',
 
     expect(await shellsOnly()).toBe(false);
     expect(await shellsOnly({ phone: '555' })).toBe(false);
+  });
+
+  // Owner 2026-12-21 "build quote text" (GATE_WIZARD_PRICE_TEXT_SINCE): the form
+  // and the wizard minutes apart.
+  describe('a form draft made minutes ago, after the switch', () => {
+    const GATE = 'GATE_WIZARD_PRICE_TEXT_SINCE';
+    const MINUTES = 60000;
+    let since;
+    let gateBefore;
+
+    beforeEach(() => {
+      gateBefore = process.env[GATE];
+      since = new Date(Date.now() - 60 * MINUTES);
+      process.env[GATE] = since.toISOString();
+    });
+    afterEach(() => {
+      if (gateBefore === undefined) delete process.env[GATE];
+      else process.env[GATE] = gateBefore;
+    });
+
+    const minutesAgo = (n) => new Date(Date.now() - n * MINUTES);
+    const freshDraft = (fields = {}) => {
+      const made = minutesAgo(4);
+      return estimate({ created_at: made, updated_at: made, ...fields });
+    };
+    const ownLead = async (estimateId, fields = {}) => {
+      const id = randomUUID();
+      await trx('leads').insert({
+        id, status: 'new', lead_type: 'form_submission', first_name: 'Sample', last_name: 'Person',
+        phone, customer_id: customerId, estimate_id: estimateId, ...fields,
+      });
+      return id;
+    };
+    const freshOnly = () => shellsOnly({ since });
+    const automationWrites = (id) => trx('estimates').where({ id })
+      .update(systemWriteFields(trx, { automation: { draftEstimateAutomation: { status: 'quote_required' } } }));
+
+    test('the form\'s own lead and its own lookup write do not make it touched', async () => {
+      const id = await freshDraft();
+      await automationWrites(id);
+      const lead = await ownLead(id);
+      await trx('lead_activities').insert({ lead_id: lead, activity_type: 'ai_triage', description: 'done', performed_by: 'system' });
+
+      expect(await freshOnly()).toBe(true);
+      // Without the switch the same draft blocks, as today.
+      expect(await shellsOnly()).toBe(false);
+    });
+
+    test('a draft made before the switch still blocks: no backlog', async () => {
+      const made = minutesAgo(61);
+      await ownLead(await estimate({ created_at: made, updated_at: made }));
+
+      expect(await freshOnly()).toBe(false);
+    });
+
+    test.each([
+      ['was written by someone after the automation', async (id) => {
+        await automationWrites(id);
+        await trx('estimates').where({ id }).update({ updated_at: new Date(Date.now() + 1000) });
+      }],
+      ['was written with no record of who did it', (id) => trx('estimates').where({ id }).update({ updated_at: new Date() })],
+      ['got a price', (id) => trx('estimates').where({ id }).update({ monthly_total: 59 })],
+      ['has a lead staff moved on', (id) => ownLead(id, { status: 'contacted' })],
+      ['has a lead given to a person', async (id) => {
+        const [tech] = await trx('technicians').insert({ name: 'Sample Staff' }).returning('id');
+        await ownLead(id, { assigned_to: tech.id });
+      }],
+      ['has a lead from a phone call', (id) => ownLead(id, { lead_type: 'inbound_call' })],
+      ['has a lead with a staff note', async (id) => {
+        const lead = await ownLead(id);
+        await trx('lead_activities').insert({ lead_id: lead, activity_type: 'note', description: 'called', performed_by: 'Staff' });
+      }],
+      ['has a lead with a note that names nobody', async (id) => {
+        const lead = await ownLead(id);
+        await trx('lead_activities').insert({ lead_id: lead, activity_type: 'note', description: 'called' });
+      }],
+      ['is for another property', (id) => trx('estimates').where({ id }).update({ address: '88 Other Ave, Parrish, FL 34219' })],
+      ['has no clean address', (id) => trx('estimates').where({ id }).update({ address: '12 Sample St' })],
+    ])('a fresh draft that %s still blocks', async (_label, change) => {
+      const id = await freshDraft();
+      await change(id);
+
+      expect(await freshOnly()).toBe(false);
+    });
+
+    test('an office estimate beside the fresh draft still blocks', async () => {
+      await freshDraft();
+      await estimate({ source: 'manual' });
+
+      expect(await freshOnly()).toBe(false);
+    });
+
+    test('after the wizard quote exists, the form\'s pricing and its auto-send stand down', async () => {
+      const id = await freshDraft();
+      const draft = await trx('estimates').where({ id }).first();
+      const write = jest.fn(async () => 'written');
+
+      expect(await newerWizardQuote(trx, draft)).toBe(false);
+      expect(await writeFormDraft(id, write, { database: trx })).toBe('written');
+
+      await estimate({ source: 'quote_wizard', status: 'sent', monthly_total: 38.67, created_at: minutesAgo(1) });
+
+      expect(await newerWizardQuote(trx, draft)).toBe(true);
+      expect(await writeFormDraft(id, write, { database: trx })).toEqual({ outcome: 'wizard_quoted' });
+      expect(write).toHaveBeenCalledTimes(1);
+
+      const { findAutoSendCustomerConflict } = require('../services/lead-estimate-auto-send');
+      expect(await findAutoSendCustomerConflict(trx, draft)).toBe('newer_wizard_quote');
+    });
   });
 });

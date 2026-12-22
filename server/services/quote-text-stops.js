@@ -1,0 +1,76 @@
+/**
+ * Who must not get a text with a quote link (owner 2026-12-21: "why would they
+ * get this ... if they booked an appt? or added a card, etc?"). The text is for
+ * a person who saw a price and left. Asked by the quote tool's text
+ * (wizard-price-text.js) and by an auto-sent form estimate's text.
+ *
+ * The window starts a day before the quote: someone already talking with us
+ * then is with a person, not lost. A query that fails throws, and every caller
+ * reads that as "no text".
+ */
+
+const { ADDRESS_UNVERIFIED_ABSENT_SQL } = require('../utils/estimate-claim-sql');
+const { toE164 } = require('../utils/phone');
+const { deliveredTexts } = require('./messaging/auto-text-holds');
+const { HUMAN_REPLY_TYPES } = require('./sms-suggest-mode');
+const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+
+const WINDOW_MS = 24 * 60 * 60 * 1000;
+// Statuses our own automation gives a web lead; any other is a person's doing.
+const UNWORKED_LEAD_STATUSES = ['new', 'duplicate', 'estimate_sent', 'estimate_viewed'];
+const CONTACT_ACTIVITIES = ['note', 'status_change', 'first_response', 'callback_scheduled', 'sms_sent', 'email_sent'];
+
+const digitsOf = (value) => String(value || '').replace(/\D/g, '').slice(-10);
+const last10Is = (column) => `RIGHT(regexp_replace(COALESCE(${column}, ''), '[^0-9]', '', 'g'), 10) = ?`;
+
+/**
+ * The first reason this quote's text must not go, or null.
+ * @param {string[]} openStatuses the statuses in which this link is still live
+ */
+async function quoteTextStop(conn, { estimateId, phoneDigits, openStatuses }) {
+  const estimate = await conn('estimates').where({ id: estimateId })
+    .first('customer_id', 'customer_phone', 'status', 'archived_at', 'accepted_at', 'declined_at', 'created_at',
+      conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`));
+  if (!estimate || estimate.archived_at || estimate.accepted_at || estimate.declined_at || !estimate.address_ok
+    || !openStatuses.includes(estimate.status) || digitsOf(estimate.customer_phone) !== phoneDigits) return 'quote_closed';
+
+  const since = new Date(new Date(estimate.created_at).getTime() - WINDOW_MS);
+  const byPhone = (query, column) => query.whereRaw(last10Is(column), [phoneDigits]);
+  const recent = (table, column = 'created_at') => conn(table).where(`${table}.${column}`, '>=', since);
+  const customers = await byPhone(conn('customers'), 'phone').select('id');
+  const customerIds = [estimate.customer_id, ...customers.map((c) => c.id)].filter(Boolean);
+  const theirs = (table) => recent(table).whereIn('customer_id', customerIds);
+
+  const checks = [
+    // A cancelled visit counts too: they booked, so they did not leave at the price.
+    ['booked', () => recent('scheduled_services')
+      .where((q) => q.whereIn('customer_id', customerIds).orWhere({ source_estimate_id: estimateId }))
+      .where((q) => q.whereNull('reservation_expires_at').orWhereRaw('reservation_expires_at > now()'))],
+    ['checkout_started', () => conn('estimate_checkout_events').where({ estimate_id: estimateId })],
+    ['checkout_started', () => byPhone(recent('booking_intents', 'last_activity_at'), 'phone')],
+    ['card_added', () => theirs('payment_methods')],
+    ['card_added', () => conn('estimate_card_holds').where({ estimate_id: estimateId })],
+    ['paid', () => theirs('payments').whereIn('status', ['processing', 'paid'])],
+    ['paid', () => conn('estimate_deposits').where({ estimate_id: estimateId })],
+    ['opted_out', () => conn('messaging_suppression').where({ active: true, phone: toE164(phoneDigits) })],
+    ['they_texted', () => byPhone(deliveredTexts(conn).where({ direction: 'inbound' }).where('created_at', '>=', since), 'from_phone')],
+    ['called', () => whereNotSandboxCall(recent('call_log'))
+      .where((q) => q.whereRaw(last10Is('from_phone'), [phoneDigits]).orWhereRaw(last10Is('to_phone'), [phoneDigits]))],
+    // Scheduled and in-flight replies count: a person is on it.
+    ['staff_contact', () => byPhone(recent('sms_log').where({ direction: 'outbound' }).whereIn('message_type', HUMAN_REPLY_TYPES), 'to_phone')],
+    ['staff_contact', () => byPhone(recent('leads'), 'phone')
+      .where((q) => q.whereNotNull('assigned_to').orWhereNotNull('deleted_at').orWhereNotIn('status', UNWORKED_LEAD_STATUSES))],
+    ['staff_contact', () => recent('lead_activities').whereIn('activity_type', CONTACT_ACTIVITIES)
+      .whereRaw("COALESCE(performed_by, '') <> 'system'")
+      .whereIn('lead_id', byPhone(conn('leads'), 'phone').select('id'))],
+    // The form's own unsent draft is not a quote they have.
+    ['other_quote', () => byPhone(conn('estimates'), 'customer_phone').whereNot({ id: estimateId }).whereNull('archived_at')
+      .where('created_at', '>=', estimate.created_at).whereRaw("NOT (source = 'lead_webhook' AND status = 'draft')")],
+  ];
+  for (const [reason, query] of checks) {
+    if (await query().first(conn.raw('1 AS hit'))) return reason;
+  }
+  return null;
+}
+
+module.exports = { quoteTextStop };

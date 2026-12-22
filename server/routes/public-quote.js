@@ -206,8 +206,6 @@ const { sanitizeAnonUnitId } = require('../services/experimentation/growthbook')
 const { etDateString } = require('../utils/datetime-et');
 const { WAVEGUARD_SETUP_FEE, recurringMixHasMembershipFeeService } = require('../services/estimate-converter');
 const { inferServiceLine, inferSpecificService, inferServiceBucket } = require('../utils/service-line-infer');
-const smsTemplatesRouter = require('./admin-sms-templates');
-const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const EmailTemplateLibrary = require('../services/email-template-library');
 const sendgrid = require('../services/sendgrid-mail');
 const { normalizeLeadAddress, splitStreetLineUnit, formatAddress } = require('../utils/address-normalizer');
@@ -984,7 +982,8 @@ async function withoutFormShellBlock(trx, duplicateBlock, { phone, address, cust
   // open estimate: any other newest estimate blocks without a read.
   if (duplicateBlock.existingSource !== 'lead_webhook' || duplicateBlock.existingStatus !== 'draft') return duplicateBlock;
   if (require('../config/feature-gates').wizardSupersedesFormDraftLive?.() !== true) return duplicateBlock;
-  if (!await onlyUntouchedWebFormShellsOpen(trx, { phone, address, customerId, email })) return duplicateBlock;
+  const since = require('../config/feature-gates').wizardPriceTextSinceDate?.() || null;
+  if (!await onlyUntouchedWebFormShellsOpen(trx, { phone, address, customerId, email, since })) return duplicateBlock;
   logger.info(`[public-quote] An untouched web-form draft (${duplicateBlock.existingEstimateId}) did not block the wizard estimate`);
   return null;
 }
@@ -1299,16 +1298,6 @@ function buildCompactPublicQuoteServiceInterest(services = {}) {
     services.bedBug ? 'Bed Bug' : null,
     services.rodentInspection ? 'Rodent Inspection' : null,
   ]);
-}
-
-async function renderTemplate(templateKey, vars, context = {}) {
-  try {
-    if (typeof smsTemplatesRouter.getTemplate === 'function') {
-      const body = await smsTemplatesRouter.getTemplate(templateKey, vars, context);
-      if (body) return body;
-    }
-  } catch { /* fall through */ }
-  return null;
 }
 
 async function sendQuoteRequestEmail({
@@ -4332,6 +4321,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // using the same frozen send snapshot as other customer-visible estimates.
     // The legacy booking handoff is unchanged for deployed fleet consumers.
     let websiteEstimateUrl = null;
+    let textPrice = null;
     if (req.body.websiteFlow === true && require('../config/feature-gates').isEnabled('websiteQuoteBooking')) {
       const selfBookable = !!bookingUrl && !!draftEstimateId;
       bookingUrl = null;
@@ -4345,6 +4335,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
           if (published) {
             websiteEstimateUrl = `${PORTAL_BASE_URL}/estimate/${published.token}?website=1`;
             bookingUrl = websiteEstimateUrl;
+            textPrice = published.textPrice;
           }
         } catch (publishError) {
           logger.warn('[public-quote] Website publication unavailable', { estimateId: draftEstimateId, code: publishError.code || 'publication_failed' });
@@ -4563,50 +4554,12 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         logger.error(`[public-quote] pre-SMS address recheck failed — booking SMS and response link withheld: ${smsRecheckErr.code || smsRecheckErr.name || 'error'}`);
       }
     }
-    if (normalizedPhone && !quoteRequired && bookingUrl && smsLinkDeliverable) {
-      try {
-        const customerBody = await renderTemplate(
-          'quote_wizard_booking_invite',
-          { first_name: contactFirstName, service_label: bookingServiceLabel || serviceInterest, booking_url: bookingUrl },
-          {
-            workflow: 'public_quote',
-            entity_type: 'lead',
-            entity_id: lead.id,
-          },
-        );
-        if (!customerBody) {
-          logger.warn(`[public-quote] quote_wizard_booking_invite template missing/disabled; booking SMS skipped for lead ${lead.id}`);
-        } else {
-          const smsResult = await sendCustomerMessage({
-            to: normalizedPhone,
-            body: customerBody,
-            channel: 'sms',
-            audience: 'lead',
-            purpose: 'conversational',
-            leadId: lead.id,
-            identityTrustLevel: 'phone_provided_unverified',
-            entryPoint: 'public_quote_booking_sms',
-            metadata: {
-              original_message_type: 'auto_reply',
-            },
-          });
-          if (!smsResult.sent) {
-            // No quiet-hours requeue: public_quote_booking_sms is a
-            // customer-action entry point (owner ruling 2026-08-29) — the
-            // invite answers the customer's own quote submission
-            // immediately, at any hour, so QUIET_HOURS_HOLD cannot
-            // surface here.
-            logger.warn(`[public-quote] Customer SMS blocked/failed for lead ${lead.id}: ${smsResult.code || smsResult.reason || 'unknown'}`);
-          } else {
-            logger.info(`[public-quote] Customer SMS sent for lead ${lead.id}`);
-            // The website quote's own link went out: record the delivery (never fails the quote).
-            if (websiteEstimateUrl && bookingUrl === websiteEstimateUrl && draftEstimateId) {
-              await require('../services/website-quote-publication').recordWebsiteLinkTexted(draftEstimateId, { result: smsResult, url: bookingUrl })
-                .catch((e) => logger.warn(`[public-quote] website link delivery not recorded: ${e.message}`));
-            }
-          }
-        }
-      } catch (e) { logger.error(`[public-quote] Customer SMS failed: ${e.message}`); }
+    if (normalizedPhone && !quoteRequired) {
+      await require('../services/wizard-price-text').wizardPriceShown({
+        to: normalizedPhone, firstName: contactFirstName, serviceLabel: bookingServiceLabel || serviceInterest,
+        price: textPrice, link: smsLinkDeliverable ? bookingUrl : null, published: !!bookingUrl && bookingUrl === websiteEstimateUrl,
+        leadId: lead.id, estimateId: draftEstimateId,
+      });
     }
     // The delivery claim is HELD through the HTTP handoff too — the JSON
     // response carries the same link and handoff token — and released
