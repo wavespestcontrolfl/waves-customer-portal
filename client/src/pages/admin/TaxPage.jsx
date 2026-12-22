@@ -3177,7 +3177,7 @@ export function MileageTab() {
               disabled={!!pendingAction || classifying}
               type="button"
               variant="primary"
-              className="min-w-11"
+              className="min-w-11 max-sm:grow max-sm:basis-[calc(50%-5px)]"
             >
               Mark business
             </Button>
@@ -3185,7 +3185,7 @@ export function MileageTab() {
               onClick={() => bulkClassify("personal")}
               disabled={!!pendingAction || classifying}
               type="button"
-              className="min-w-11"
+              className="min-w-11 max-sm:grow max-sm:basis-[calc(50%-5px)]"
             >
               Mark personal
             </Button>
@@ -3224,7 +3224,7 @@ export function MileageTab() {
           }}
         >
           {" "}
-          <div>
+          <div className="max-sm:basis-full">
             <Field label="Date" className="min-w-0">
               <Input
                 type="date"
@@ -3235,14 +3235,12 @@ export function MileageTab() {
                     tripDate: e.target.value,
                   }))
                 }
-                style={{
-                  width: 150,
-                }}
+                className="sm:w-[150px]"
                 disabled={!!pendingAction}
               />
             </Field>
           </div>{" "}
-          <div>
+          <div className="max-sm:basis-full">
             <Field label="From" className="min-w-0">
               <Input
                 value={form.startAddress}
@@ -3253,14 +3251,12 @@ export function MileageTab() {
                   }))
                 }
                 placeholder="Start"
-                style={{
-                  width: 140,
-                }}
+                className="sm:w-[140px]"
                 disabled={!!pendingAction}
               />
             </Field>
           </div>{" "}
-          <div>
+          <div className="max-sm:basis-full">
             <Field label="To" className="min-w-0">
               <Input
                 value={form.endAddress}
@@ -3271,14 +3267,12 @@ export function MileageTab() {
                   }))
                 }
                 placeholder="End"
-                style={{
-                  width: 140,
-                }}
+                className="sm:w-[140px]"
                 disabled={!!pendingAction}
               />
             </Field>
           </div>{" "}
-          <div>
+          <div className="max-sm:flex-1">
             <Field label="Miles" className="min-w-0">
               <Input
                 type="number"
@@ -3291,14 +3285,12 @@ export function MileageTab() {
                 }
                 placeholder="0.0"
                 step="0.1"
-                style={{
-                  width: 70,
-                }}
+                className="sm:w-[70px]"
                 disabled={!!pendingAction}
               />
             </Field>
           </div>{" "}
-          <Field label="Trip purpose" className="min-w-0">
+          <Field label="Trip purpose" className="min-w-0 max-sm:flex-1">
             <Select
               value={form.purpose}
               onChange={(e) =>
@@ -3377,11 +3369,12 @@ export function MileageTab() {
               {entries.map((e, i) => (
                 <TR
                   key={e.id || i}
+                  className="max-[1100px]:!grid-cols-[minmax(0,1fr)_auto]"
                   style={{
                     borderBottom: "1px solid var(--border-subtle)",
                   }}
                 >
-                  <TD data-label="Select" className="max-[1100px]:items-center">
+                  <TD className="max-[1100px]:col-start-2 max-[1100px]:row-start-1">
                     <label className="ui-choice-label flex items-center">
                       <Checkbox
                         type="checkbox"
@@ -3399,14 +3392,14 @@ export function MileageTab() {
                       />
                     </label>
                   </TD>
-                  <TD data-label="Date">{fmtD(e.tripDate || e.trip_date)}</TD>
-                  <TD data-label="From" className="break-words min-[1101px]:max-w-[150px]" style={{ color: "var(--text-secondary)" }}>
+                  <TD data-label="Date" className="max-[1100px]:col-start-1 max-[1100px]:row-start-1 max-[1100px]:self-center">{fmtD(e.tripDate || e.trip_date)}</TD>
+                  <TD data-label="From" className="break-words max-[1100px]:col-span-2 min-[1101px]:max-w-[150px]" style={{ color: "var(--text-secondary)" }}>
                     {e.startAddress || e.start_address || "—"}
                   </TD>
-                  <TD data-label="To" className="break-words min-[1101px]:max-w-[150px]" style={{ color: "var(--text-secondary)" }}>
+                  <TD data-label="To" className="break-words max-[1100px]:col-span-2 min-[1101px]:max-w-[150px]" style={{ color: "var(--text-secondary)" }}>
                     {e.endAddress || e.end_address || "—"}
                   </TD>
-                  <TD data-label="Miles"
+                  <TD data-label="Miles" className="max-[1100px]:col-span-2"
                     style={{
                       color: "var(--text-primary)",
                     }}
@@ -3415,17 +3408,17 @@ export function MileageTab() {
                       e.distanceMiles ?? e.distance_miles ?? 0,
                     ).toFixed(1)}
                   </TD>
-                  <TD data-label="Purpose">
+                  <TD data-label="Purpose" className="max-[1100px]:col-span-2">
                     <Badge tone="neutral">{e.purpose}</Badge>
                   </TD>
-                  <TD data-label="Deduction"
+                  <TD data-label="Deduction" className="max-[1100px]:col-span-2"
                     style={{
                       color: "var(--text-primary)",
                     }}
                   >
                     {fmtM(e.deductionAmount ?? e.deduction_amount)}
                   </TD>
-                  <TD data-label="Source">
+                  <TD data-label="Source" className="max-[1100px]:col-span-2">
                     <Badge tone="neutral">{e.source || "manual"}</Badge>
                   </TD>
                 </TR>
@@ -6131,7 +6124,7 @@ export function BankImportTab() {
                 </TD>
                 <TD
                   data-label="Suggestion"
-                  className="min-[1101px]:max-w-[260px] min-[1101px]:overflow-hidden min-[1101px]:whitespace-nowrap"
+                  className="max-[1100px]:has-[[data-empty]:only-child]:!hidden min-[1101px]:max-w-[260px] min-[1101px]:overflow-hidden min-[1101px]:whitespace-nowrap"
                   style={{ color: "var(--text-secondary)" }}
                 >
                   <div className="min-w-0">
@@ -6435,7 +6428,7 @@ export function BankImportTab() {
                       </Select>
                     </Field>
                   ) : (
-                    r.suggestion?.categoryName || "—"
+                    r.suggestion?.categoryName || <span data-empty className="[&:not(:only-child)]:hidden">—</span>
                   )}
                   </div>
                 </TD>

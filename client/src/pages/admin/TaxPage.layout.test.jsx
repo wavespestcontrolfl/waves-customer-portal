@@ -29,11 +29,12 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const cardLabels = (row) => [...row.querySelectorAll('td[data-label]')].map((cell) => cell.getAttribute('data-label'));
 
-it('each trip is a record card: every value carries its column name', async () => {
+it('each trip is a record card: every value carries its column name, and the tick box has no printed label', async () => {
   render(<MileageTab />);
   const row = (await screen.findByText('12.5')).closest('tr');
   expect(row.closest('.ui-records-table')).not.toBeNull();
-  expect(cardLabels(row)).toEqual(['Select', 'Date', 'From', 'To', 'Miles', 'Purpose', 'Deduction', 'Source']);
+  expect(cardLabels(row)).toEqual(['Date', 'From', 'To', 'Miles', 'Purpose', 'Deduction', 'Source']);
+  expect(within(row).getByLabelText('Select trip').closest('td')).not.toHaveAttribute('data-label');
 });
 
 it('Select all sits above the trips, outside the table, and ticks or clears every listed trip', async () => {
@@ -48,10 +49,14 @@ it('Select all sits above the trips, outside the table, and ticks or clears ever
   expect(screen.queryByText('2 selected')).not.toBeInTheDocument();
 });
 
-it('each imported bank line is a record card, and a line with no suggestion shows a dash', async () => {
+// The table shows the dash; the phone card drops a Suggestion line that holds
+// nothing but that dash. Both hang on the dash being marked and alone.
+it('each imported bank line is a record card, and a line with no suggestion holds only the marked dash', async () => {
   render(<BankImportTab />);
   const row = (await screen.findByText('SAMPLE HARDWARE STORE')).closest('tr');
   expect(row.closest('.ui-records-table')).not.toBeNull();
   expect(cardLabels(row)).toEqual(['Date', 'Account', 'Amount', 'Status', 'Suggestion']);
-  expect(within(row.querySelector('td[data-label="Suggestion"]')).getByText('—')).toBeInTheDocument();
+  const dash = within(row.querySelector('td[data-label="Suggestion"]')).getByText('—');
+  expect(dash).toHaveAttribute('data-empty');
+  expect(dash.parentElement.children).toHaveLength(1);
 });
