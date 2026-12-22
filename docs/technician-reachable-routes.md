@@ -452,7 +452,6 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/dashboard-ops/inbox/:id/reply` | admin-dashboard-ops |
 | POST | `/api/admin/dashboard-ops/photos/:id/approve` | admin-dashboard-ops |
 | POST | `/api/admin/dashboard-ops/photos/:id/flag` | admin-dashboard-ops |
-| GET | `/api/admin/dashboard-ops/recent-photos` | admin-dashboard-ops |
 | GET | `/api/admin/drafts` | admin-drafts (router exemption gate: admin-only unless its named staff exemption applies) |
 | PUT | `/api/admin/drafts/:id/approve` | admin-drafts (router exemption gate: admin-only unless its named staff exemption applies) |
 | PUT | `/api/admin/drafts/:id/reject` | admin-drafts (router exemption gate: admin-only unless its named staff exemption applies) |

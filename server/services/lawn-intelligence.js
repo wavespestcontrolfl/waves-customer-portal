@@ -647,27 +647,6 @@ const LawnIntelligence = {
     }
   },
 
-  // ── 16. Baseline re-capture ─────────────────────────────────
-  async flagBaselineRecapture(customerId, resetId) {
-    try {
-      // Flag next assessment for this customer
-      await db('lawn_baseline_resets').where({ id: resetId }).update({ needs_photo_recapture: true });
-
-      // Also flag the customer's future assessments
-      const nextAssessment = await db('scheduled_services')
-        .where({ customer_id: customerId })
-        .where('scheduled_date', '>=', etDateString())
-        .where('service_type', 'ilike', '%lawn%')
-        .orderBy('scheduled_date', 'asc')
-        .first();
-
-      return { flagged: true, nextServiceDate: nextAssessment?.scheduled_date || null };
-    } catch (err) {
-      logger.error(`[lawn-intel] flagBaselineRecapture failed: ${err.message}`);
-      return null;
-    }
-  },
-
 };
 
 module.exports = LawnIntelligence;
