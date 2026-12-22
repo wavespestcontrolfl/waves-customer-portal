@@ -155,7 +155,7 @@ describe("7-day pilot wording", () => {
     tracker.close("submitted", "Treated the garage. Used Talak.");
 
     expect(sendPilot).toHaveBeenCalledTimes(1);
-    expect(sendPilot).toHaveBeenCalledWith({
+    expect(sendPilot.mock.calls[0][0]).toEqual({
       clipIds: [CLIP_A, CLIP_B],
       surface: "visit_note",
       action: "submitted",
@@ -174,6 +174,19 @@ describe("7-day pilot wording", () => {
     const outcome = send.mock.calls[0][0];
     expect(Object.keys(outcome)).toHaveLength(11);
     expect(JSON.stringify(outcome)).not.toMatch(/lanai|garage|clipIds|editPairs/);
+  });
+
+  it("drops the wording when the draft is closed under a different login", () => {
+    const token = (id) => `h.${btoa(JSON.stringify({ technicianId: id, role: "admin" }))}.s`;
+    const fetchMock = vi.fn(() => Promise.resolve({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem("waves_admin_token", token("staff-1"));
+    const tracker = createDictationOutcomeTracker({ surface: "sms", send: vi.fn() });
+    tracker.onDictationInsert("", "See you at two.", 15, CLIP_A);
+    localStorage.setItem("waves_admin_token", token("staff-2"));
+    tracker.close("discarded", "See you at two.");
+    vi.unstubAllGlobals();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("posts to the admin pilot endpoint and never throws when the request fails", () => {

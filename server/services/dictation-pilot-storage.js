@@ -5,8 +5,8 @@
  *
  * Captures nothing unless GATE_DICTATION_PILOT_CAPTURE holds a date that has not passed AND the
  * caller is an admin login. Everything sits under `dictation-pilot/<ET date>/`, AES256, 7 days.
- * No customer, visit, phone or staff id is stored. Card numbers are scrubbed from every text
- * field, and a clip whose words held a card number is stored without its audio.
+ * No customer, visit or staff id is stored. Card numbers, phone numbers, emails and private links
+ * (pay, reschedule, estimate ...) are taken out of every text field, and a clip whose words held a card number is stored without its audio.
  * No DB tables, no public URLs; words never reach the logs.
  */
 const crypto = require('crypto');
@@ -15,6 +15,8 @@ const config = require('../config');
 const featureGates = require('../config/feature-gates');
 const logger = require('./logger');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
+const { redactContact } = require('../utils/redact-contact');
+const { redactString, newState } = require('../utils/signed-link-redaction');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { DICTATION_AUDIO_TYPES } = require('./dictation-upload');
 const {
@@ -23,6 +25,8 @@ const {
 
 const PILOT_PREFIX = 'dictation-pilot/';
 const RETENTION_DAYS = 7;
+// The purge runs once a night, so it takes what would pass 7 days before the next one.
+const PURGE_AGE_DAYS = RETENTION_DAYS - 1;
 const MAX_TEXT_CHARS = 20000;
 const MAX_EDIT_PAIRS = 20;
 const MAX_CLIPS_PER_EDIT = 50;
@@ -33,7 +37,11 @@ const ALLOWED_EXTS = new Set([...DICTATION_AUDIO_TYPES.values()].map((name) => n
 const EDIT_SURFACES = new Set(['sms', 'visit_note']);
 const EDIT_ACTIONS = new Set(['submitted', 'discarded']);
 
-const scrub = (text) => scrubPansDetailed(String(text || '')).text;
+/** Every word this pilot keeps or compares goes through here: links first, while their digits are still whole. */
+function cleanPilotText(text) {
+  const { text: noCards, count } = scrubPansDetailed(redactString(String(text || ''), newState()));
+  return { text: redactContact(noCards), cards: count };
+}
 const countOrZero = (v) => (Number.isInteger(v) && v >= 0 && v <= MAX_TEXT_CHARS ? v : 0);
 
 function requireEtDate(value) {
@@ -49,7 +57,7 @@ function requireClipId(value) {
 
 function requireText(value) {
   if (typeof value !== 'string' || value.length > MAX_TEXT_CHARS) throw storageError(400, 'Invalid pilot text');
-  return scrub(value);
+  return cleanPilotText(value).text;
 }
 
 function putPrivate({ s3, bucket }, Key, Body, ContentType) {
@@ -80,11 +88,11 @@ async function savePilotClip(input, deps = {}) {
   const ext = String(input.ext).toLowerCase();
   if (!ALLOWED_EXTS.has(ext)) throw storageError(415, 'Unsupported clip extension');
   if (!Buffer.isBuffer(input.buffer) || !input.buffer.length) throw storageError(400, 'Empty clip audio');
-  const heard = scrubPansDetailed(String(input.heard || ''));
-  const formatted = scrubPansDetailed(String(input.formattedText || ''));
+  const heard = cleanPilotText(input.heard);
+  const formatted = cleanPilotText(input.formattedText);
   // The recording would still speak a card number the text no longer shows, so it is not kept. The
   // transcriber masks before we see the words, so its own count (`panCount`) is the main signal.
-  const cardHeard = Number(input.panCount) > 0 || heard.count + formatted.count > 0;
+  const cardHeard = Number(input.panCount) > 0 || heard.cards + formatted.cards > 0;
   const base = `${PILOT_PREFIX}${etDate}/${clipId}`;
   const meta = {
     clipId,
@@ -179,11 +187,11 @@ async function loadPilotAudio(key, deps = {}) {
 const loadPilotJson = async (key, deps = {}) => JSON.parse((await loadPilotAudio(key, deps)).toString('utf8'));
 
 /**
- * Deletes every pilot object older than 7 days by write time or by its path date. Runs nightly whatever the gate
- * says (scheduler.js runNightlyRetentionSweeps). Throws when S3 refuses any delete.
+ * Deletes every pilot object that is past 7 days, or would be before the next nightly run. Runs whatever the gate says
+ * (scheduler.js runNightlyRetentionSweeps). Throws when S3 refuses any delete.
  */
 async function deleteExpiredPilotClips({ now = new Date(), dryRun = false } = {}, deps = {}) {
-  const cutoffMs = now.getTime() - RETENTION_DAYS * 86400000;
+  const cutoffMs = now.getTime() - PURGE_AGE_DAYS * 86400000;
   const oldestDate = etDateString(addETDays(now, -RETENTION_DAYS));
   const items = await listKeysUnder(PILOT_PREFIX, deps);
   const expired = items.filter(({ Key, LastModified }) => {
@@ -195,7 +203,7 @@ async function deleteExpiredPilotClips({ now = new Date(), dryRun = false } = {}
 
 module.exports = {
   PILOT_PREFIX,
-  RETENTION_DAYS,
+  cleanPilotText,
   savePilotClip,
   withPilotClip,
   savePilotEdit,

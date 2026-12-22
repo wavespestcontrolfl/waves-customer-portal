@@ -156,6 +156,7 @@ import PropertyServiceAreas from './PropertyServiceAreas';
 import CallBridgeLink from '../admin/CallBridgeLink';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import { directionsHref } from '../../lib/directionsHref';
+import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { useAdminPortalShellClass } from './fieldPortal';
 import { customerMessagesFromContext } from './CustomerMessages';
 import CompleteServiceContactBlock, { visitCustomerId } from './CompleteServiceContactBlock';
@@ -1622,6 +1623,8 @@ export default function FastCompleteLawnSheet({ service, request, operatorId, ca
     base, request: submitRequest, serviceId: service?.id, operatorId, sheet: 'lawn_visit', invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'lawn', stageLoading: stageWaitingForContext(ctx, service),
   });
   const { submitting, done } = submission;
+  // Lives here, not in the form: the form is gone by the time the visit is saved.
+  const noteOutcome = useDictationOutcome('visit_note', { key: service?.id, submitted: submission.done, staged: submission.staged });
   // A recorded dictation clip is still being taken or transcribed. "+ Other
   // product" and Complete wait for it, so the words are not missed.
   const [dictationPending, setDictationPending] = useState(false);
@@ -1669,7 +1672,7 @@ export default function FastCompleteLawnSheet({ service, request, operatorId, ca
     <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} dialogClassName="tech-lawn-sheet" onDismiss={close} hiddenProps={overlay ? INERT : undefined} overlay={overlay} suspended={sheetSuspended} {...frameProps}>
       <LawnSheetHeader titleId={titleId} title={done ? 'Service complete' : 'Complete service'} showDetails={!done && !!onViewDetails} detailsDisabled={submitting || wrapChecking || dictationPending} onDetails={() => onViewDetails?.()} backDisabled={submitting || wrapChecking} onBack={close} />
       <ChinchNymphsProvider month={ctx.addOnsMonth}>
-        <SheetBody service={service} request={troubleAnchor.request} troubleAnchor={troubleAnchor} catalog={catalog} catalogError={catalogError} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onOverlay={setOverlay} onCompleted={onCompleted} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
+        <SheetBody service={service} request={troubleAnchor.request} troubleAnchor={troubleAnchor} catalog={catalog} catalogError={catalogError} ctx={ctx} propertyAreas={propertyAreas} submission={submission} noteOutcome={noteOutcome} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onOverlay={setOverlay} onCompleted={onCompleted} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
       </ChinchNymphsProvider>
     </FastCompleteFrame>
   );
@@ -1739,7 +1742,7 @@ function waitingView(ctx, catalog, catalogError) {
   return null;
 }
 
-function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
+function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx, propertyAreas, submission, noteOutcome, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
   const savedRef = useClearLawnDraftOnSave(service, submission);
   if (submission.done) {
     return (
@@ -1771,7 +1774,7 @@ function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx
   return (
     <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
       <DrivewayProgressStrip driveway={service?.driveway} />
-      <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} savedRef={savedRef} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
+      <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} noteOutcome={noteOutcome} savedRef={savedRef} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
     </StagedSheetBody>
   );
 }
@@ -2033,12 +2036,12 @@ function DraftStatusNote({ restored, saved }) {
   );
 }
 
-function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft }) {
+function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft, noteOutcome }) {
   const gate = ctx.oneBreathCloseout === true;
   const setNoteValue = useCallback((value) => setField('note', value), [setField]);
   const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), [setForm]);
   const updateFromGap = useCallback((id, patch) => products.updateRow(id, 'totalAmount' in patch ? { ...patch, amountPicked: true } : patch), [products]);
-  const noteClip = useNoteClip({ enabled: gate, request, serviceId, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: dictating.note });
+  const noteClip = useNoteClip({ enabled: gate, request, serviceId, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: dictating.note, outcome: noteOutcome });
   const voiceCtx = useMemo(() => ({ products: catalog, methods: sheetCtx.methods }), [catalog, sheetCtx.methods]);
   const lawnVoice = useLawnVoiceFill({ enabled: gate, request, serviceId, products, ctx: voiceCtx });
   const oneBreath = useOneBreathCloseout({
@@ -2051,7 +2054,7 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
     oneBreath,
     noteBlock: (
       <>
-        <VisitNote note={form.note} onChange={setNoteValue} onDictated={appendNote} onDictationPending={dictating.note} serviceId={serviceId} locked={locked || lawnVoice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
+        <VisitNote note={form.note} onChange={setNoteValue} onDictated={noteClip.onDictated} onDictationPending={dictating.note} serviceId={serviceId} locked={locked || lawnVoice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
         <VisitPhotoReview visit={{ id: serviceId }} locked={locked} />
         <OneBreathCloseoutStrip closeout={oneBreath} locked={locked} />
         <VoiceFillReview voice={lawnVoice} locked={locked} />
@@ -2060,7 +2063,7 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
   };
 }
 
-function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking }) {
+function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, noteOutcome, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking }) {
   const serviceId = service?.id;
   const base = `/admin/dispatch/${serviceId}`;
   const typed = ctx.findingsType === LAWN_FINDINGS_TYPE;
@@ -2246,7 +2249,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const tetrinoRecorded = !sheetCtx.tetrinoScout || tetrinoScoutSaved === tetrinoScoutSignature;
   const tetrinoOnSheet = !sheetCtx.tetrinoScout || rows.some((row) => sameId(row.productId, sheetCtx.tetrinoScout.productId));
   const tetrinoScoutOnly = tetrinoRecorded && tetrinoScout.target === 'none';
-  const { oneBreath, noteBlock } = useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft });
+  const { oneBreath, noteBlock } = useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft, noteOutcome });
   // The May scout record only warns (owner 2026-11-26, "everything should only be warned, never blocked from using, for now"):
   // the prompt stays, the server accepts Tetrino without it, and Complete is not held.
   const tetrinoWarnings = tetrinoWarningsOf({ scout: sheetCtx.tetrinoScout, decision: tetrinoScout, recorded: tetrinoRecorded, onSheet: tetrinoOnSheet, rows, lawnSqft });

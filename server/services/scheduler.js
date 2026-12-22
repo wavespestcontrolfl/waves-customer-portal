@@ -1014,11 +1014,11 @@ async function runNightlyRetentionSweeps() {
   } catch (err) {
     logger.error(`ad_paid_clicks purge failed: ${err.message}`);
   }
-  // Ungated 7-day purge of the dictation pilot's clips and words (runs after the gate expires too).
+  // Ungated purge of the dictation pilot's clips and words, kept 7 days at most (runs after the gate expires too).
   try {
     if (require('../config').s3?.bucket) {
       const { deleted } = await require('./dictation-pilot-storage').deleteExpiredPilotClips();
-      if (deleted > 0) logger.info(`[dictation-pilot-purge] Removed ${deleted} object(s) older than 7 days`);
+      if (deleted > 0) logger.info(`[dictation-pilot-purge] Removed ${deleted} object(s) at the 7-day limit`);
     }
   } catch (err) {
     logger.error(`dictation pilot purge failed: ${err.message}`);

@@ -7,6 +7,7 @@
 // also sends its before/after wording to the admin-only pilot endpoint (sendPilotEdits).
 import { useEffect, useRef } from "react";
 import { readToken } from "../hooks/useServerDictationMode";
+import { isSameStaffSessionRenewal } from "./adminAuth";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 export const EDIT_DISTANCE_CHAR_CAP = 2000;
@@ -62,11 +63,15 @@ const PILOT_MAX_PAIRS = 20;
 const PILOT_MAX_CLIPS = 50;
 const KEEPALIVE_MAX_CHARS = 20000; // browsers refuse a keepalive body over 64 KB
 
-/** Admin-only pilot wording (server answers 404 once the pilot ends); any failure is silent. */
-export function sendPilotEdits(payload) {
+/**
+ * Admin-only pilot wording (server answers 404 once the pilot ends); any failure is silent. Sent only
+ * under the login that dictated it (`clipToken`): a draft closed by a staff switch is dropped.
+ */
+export function sendPilotEdits(payload, clipToken) {
   try {
     const token = readToken();
     if (!token || typeof fetch !== "function") return;
+    if (token !== clipToken && !isSameStaffSessionRenewal(clipToken, token)) return;
     const body = JSON.stringify(payload);
     Promise.resolve(fetch(`${API_BASE}/admin/mic-test/pilot-edits`, {
       method: "POST",
@@ -91,7 +96,9 @@ export function createDictationOutcomeTracker({ surface, send = sendDictationOut
     s.editPairs.push({ before: pilotText(s.baseline), after: pilotText(nextText) });
   };
   const notePilotClip = (pilotClipId) => {
-    if (pilotClipId && session.pilotClipIds.length < PILOT_MAX_CLIPS) session.pilotClipIds.push(pilotClipId);
+    if (!pilotClipId || session.pilotClipIds.length >= PILOT_MAX_CLIPS) return;
+    if (!session.pilotClipIds.length) session.pilotToken = readToken();
+    session.pilotClipIds.push(pilotClipId);
   };
   const foldHumanEdits = (beforeText) => {
     if (session) notePilotEdit(session, beforeText);
@@ -154,7 +161,7 @@ export function createDictationOutcomeTracker({ surface, send = sendDictationOut
       if (snap.pilotClipIds.length) {
         notePilotEdit(snap, finalText);
         const { action: how, clips, tidyCount, undoCount, rawCount, retryCount } = outcome;
-        sendPilot({ clipIds: snap.pilotClipIds, surface, action: how, editPairs: snap.editPairs, finalText: pilotText(finalText), editDistance, tidyCount, undoCount, rawCount, retryCount, clips });
+        sendPilot({ clipIds: snap.pilotClipIds, surface, action: how, editPairs: snap.editPairs, finalText: pilotText(finalText), editDistance, tidyCount, undoCount, rawCount, retryCount, clips }, snap.pilotToken);
       }
       return true;
     },

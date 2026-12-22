@@ -57,6 +57,18 @@ describe('dictation pilot storage', () => {
     expect([...s3.store.values()][0].Body.toString()).not.toMatch(/4111 1111/);
   });
 
+  test('phone numbers, emails and private links are taken out of clips and edits; ordinary numbers stay', async () => {
+    const words = 'Pay https://portal.wavespestcontrol.com/l/Ab12 or call 941-555-0100 or a@example.com, gate code 7731, 6 ounces';
+    await savePilotClip(clip({ heard: words, formattedText: words }), deps);
+    await savePilotEdit(edit({ editPairs: [{ before: words, after: words }], finalText: words }), deps);
+    const saved = [...s3.store].filter(([k]) => k.endsWith('.json')).map(([, v]) => v.Body.toString());
+    expect(saved).toHaveLength(2);
+    for (const body of saved) {
+      expect(body).not.toMatch(/Ab12|555-0100|a@example/);
+      expect(body).toMatch(/gate code 7731, 6 ounces/);
+    }
+  });
+
   test.each([
     ['clip id', { clipId: '../secret' }], ['extension', { ext: 'exe' }], ['audio', { buffer: Buffer.alloc(0) }], ['date', { etDate: '../x' }],
   ])('refuses a clip with a bad %s', async (_name, over) => {
@@ -81,17 +93,17 @@ describe('dictation pilot storage', () => {
     await expect(loadPilotAudio(`${PILOT_PREFIX}2026-12-22/../../x.json`, deps)).rejects.toThrow(/Invalid/);
   });
 
-  test('deletes past 7 days by path date or write time, and fails loudly when S3 refuses', async () => {
+  test('deletes what would pass 7 days before the next nightly run, and fails loudly when S3 refuses', async () => {
     const now = new Date('2026-12-30T14:15:00Z');
     const add = (key, LastModified) => s3.store.set(`${PILOT_PREFIX}${key}`, { LastModified: new Date(LastModified) });
     add('2026-12-22/old-path.json', '2026-12-30T00:00:00Z');
-    add('2026-12-23/old-write.json', '2026-12-23T14:00:00Z');
-    add('2026-12-23/fresh.json', '2026-12-23T15:00:00Z');
+    add('2026-12-24/old-write.json', '2026-12-24T14:00:00Z');
+    add('2026-12-24/fresh.json', '2026-12-24T15:00:00Z');
     s3.store.set('dictation-score-test/other.json', { LastModified: new Date('2026-01-01T00:00:00Z') });
     expect(await deleteExpiredPilotClips({ now, dryRun: true }, deps)).toEqual({ scanned: 3, expired: 2, deleted: 0 });
     expect(s3.store.size).toBe(4);
     expect(await deleteExpiredPilotClips({ now }, deps)).toEqual({ scanned: 3, expired: 2, deleted: 2 });
-    expect([...s3.store.keys()]).toEqual([`${PILOT_PREFIX}2026-12-23/fresh.json`, 'dictation-score-test/other.json']);
+    expect([...s3.store.keys()]).toEqual([`${PILOT_PREFIX}2026-12-24/fresh.json`, 'dictation-score-test/other.json']);
 
     const refusing = { send: async (cmd) => (cmd.constructor.name === 'ListObjectsV2Command'
       ? { Contents: [{ Key: `${PILOT_PREFIX}2026-12-01/a.json`, LastModified: now }] } : { Errors: [{ Code: 'AccessDenied' }] }) };
