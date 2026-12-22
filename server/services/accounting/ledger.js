@@ -978,6 +978,13 @@ function onlyStatementEntries(q, statement) {
   return statement === 'pnl' ? accrual.whereRaw(require('./statements').nonClosingRootSql('e')) : accrual;
 }
 
+// Profit and loss and the balance sheet show a contra account (refunds, accumulated depreciation, owner draws) as a
+// deduction from its section, so a register opened from one of them signs its balances the same way.
+function accountAsSigned(account, statement) {
+  if (statement !== 'pnl' && statement !== 'balance-sheet') return account;
+  return { ...account, normal_balance: NORMAL_BALANCE_BY_TYPE[account.account_type] };
+}
+
 async function queryAccountOpeningBalance(conn, account, safeFrom, statement) {
   // Profit and loss covers its own dates only, so its register starts from zero.
   if (!safeFrom || statement === 'pnl') return 0;
@@ -1003,7 +1010,8 @@ async function getAccountRegister(accountId, { from = null, to = null, statement
   const safeTo = to ? assertValidDate(to, 'to') : null;
   const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 100, 1), 500);
   const safeOffset = Math.max(parseInt(offset, 10) || 0, 0);
-  const openingCents = await queryAccountOpeningBalance(conn, account, safeFrom, statement);
+  const signed = accountAsSigned(account, statement);
+  const openingCents = await queryAccountOpeningBalance(conn, signed, safeFrom, statement);
 
   let q = onlyStatementEntries(conn('gl_journal_lines as l')
     .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
@@ -1023,7 +1031,7 @@ async function getAccountRegister(accountId, { from = null, to = null, statement
     );
   const total = Number(periodSummary?.total || 0);
   const fullClosingCents = openingCents
-    + naturalBalanceCents(account, periodSummary?.debit_cents, periodSummary?.credit_cents);
+    + naturalBalanceCents(signed, periodSummary?.debit_cents, periodSummary?.credit_cents);
 
   const rows = await q
     .clone()
@@ -1052,8 +1060,8 @@ async function getAccountRegister(accountId, { from = null, to = null, statement
       'r.status as reconciliation_status',
     );
 
-  const startRunning = await queryPriorRunningBalance(q, account, openingCents, safeOffset);
-  const { transactions, pageClosingCents } = formatRegisterTransactions(account, rows, startRunning);
+  const startRunning = await queryPriorRunningBalance(q, signed, openingCents, safeOffset);
+  const { transactions, pageClosingCents } = formatRegisterTransactions(signed, rows, startRunning);
 
   return {
     account,

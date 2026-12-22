@@ -91,6 +91,28 @@ postgres('account register opened from a statement (real PostgreSQL)', () => {
     expect(dated.closing_balance_cents - dated.opening_balance_cents).toBe(70000);
   });
 
+  test('a contra account keeps the sign its statement shows', async () => {
+    const { REV_REFUNDS_ALLOWANCES: refunds, OPEX_DEPRECIATION: expense, ACCUM_DEPRECIATION: accumulated } = SYSTEM_CODES;
+    await post('2033-04-01', 'operational', 'both', refunds, '1010', 3000);
+    await post('2033-04-30', 'depreciation', 'both', expense, accumulated, 4000);
+    const opened = async (code, filters) => register((await trx('gl_accounts').where({ code }).first('id')).id, filters);
+
+    const statement = await getProfitAndLoss({ ...PERIOD, conn: trx });
+    const refunded = await opened(refunds, { ...PERIOD, statement: 'pnl' });
+    expect(refunded.closing_balance_cents).toBe(-3000);
+    expect(refunded.closing_balance_cents).toBe(line(statement.sections.revenue, refunds).amount_cents);
+    expect(refunded.transactions.at(-1).running_balance_cents).toBe(-3000);
+
+    const sheet = await getBalanceSheet({ asOf: PERIOD.to, conn: trx });
+    const deducted = await opened(accumulated, { to: PERIOD.to, statement: 'balance-sheet' });
+    expect(deducted.closing_balance_cents).toBeLessThan(0);
+    expect(deducted.closing_balance_cents).toBe(line(sheet.sections.fixed_assets, accumulated).amount_cents);
+
+    // The trial balance names the side (credit), so its register keeps the account's own direction.
+    const own = await opened(accumulated, { to: PERIOD.to, statement: 'trial-balance' });
+    expect(own.closing_balance_cents).toBe(-deducted.closing_balance_cents);
+  });
+
   test('without a statement it holds every posted entry, and an unknown statement is refused', async () => {
     const all = await register(revenue, PERIOD);
     expect(all.total).toBe(4);
