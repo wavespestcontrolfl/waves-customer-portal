@@ -4,10 +4,11 @@
 // payment (record it on the payer statement); a withdrawn invoice refuses all.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminInvoicesPage from "./AdminInvoicesPage";
+import { IntelligenceBarPageDataProvider, useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { __resetDiscountStackingCache } from "../../hooks/useDiscountStacking";
 
 const customer = { id: "customer-example", first_name: "Avery", last_name: "Example", email: "avery@example.invalid", phone: "9415550100", property_type: "residential" };
@@ -59,6 +60,17 @@ async function expandInvoice(extra) {
 const has = (name) => screen.queryByRole("button", { name, exact: true }) !== null;
 const FIVE = ["Charge in person", "Add payment", "Apply credit", "Payment plan", "Charge card on file"];
 const STATEMENT_LINK = "Record payment on the payer statement";
+
+it("tells Ask Waves which invoice is open, and nothing once it closes", async () => {
+  rows = [baseInvoice];
+  const OpenId = () => <output aria-label="Open invoice">{useIntelligenceBarPageData()?.invoice_id || "none"}</output>;
+  render(<MemoryRouter initialEntries={["/admin/invoices"]}><IntelligenceBarPageDataProvider><AdminInvoicesPage /><OpenId /></IntelligenceBarPageDataProvider></MemoryRouter>);
+  const row = await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ });
+  fireEvent.click(row);
+  await waitFor(() => expect(screen.getByLabelText("Open invoice")).toHaveTextContent(baseInvoice.id));
+  fireEvent.click(row);
+  await waitFor(() => expect(screen.getByLabelText("Open invoice")).toHaveTextContent("none"));
+});
 
 describe("invoice row actions for payer invoices", () => {
   it("a self-pay open invoice keeps every collection action", async () => {

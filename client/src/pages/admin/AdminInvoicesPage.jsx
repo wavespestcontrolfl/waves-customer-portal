@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
+import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import {
   ActionFeedback,
   Badge,
@@ -1760,7 +1760,6 @@ function InvoiceList({
   const listReqIdRef = useRef(0);
   const replacementLoadingRef = useRef(false);
   const [expanded, setExpanded] = useState(null);
-  usePublishIntelligenceBarPageData({ invoice_id: expanded });
   // A deep-linked invoice fetched ahead of its page lives OUTSIDE the
   // paginated collection (Codex PR r9 P2): merging it into `invoices`
   // inflated the length and hid Load More before the real pages were
@@ -2782,12 +2781,10 @@ function InvoiceList({
                           )}
                         </div>
                         <div className="px-4">
+                        <OpenRecordForAsk invoice_id={inv.id} />
                         <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />
                         {/* Mounted only for the expanded row so attachment fetches stay lazy. */}
-                        <InvoiceAttachmentsPanel
-                          invoiceId={inv.id}
-                          showToast={showToast}
-                        />
+                        <InvoiceAttachmentsPanel invoiceId={inv.id} showToast={showToast} />
                         {canCollect && inv.status !== "draft" && (
                           <FollowupPanel
                             invoiceId={inv.id}

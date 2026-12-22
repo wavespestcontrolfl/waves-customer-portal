@@ -26,6 +26,13 @@ export function usePublishIntelligenceBarPageData({ customer_id = null, property
   }, [setScopes, customer_id, property_id, estimate_id, appointment_id, product_id, invoice_id, lead_id, viewed_date, overlay]);
 }
 
+// Mounted inside a list row's open details, so the id goes with the question
+// only while those details are on screen (a filter or page change can drop the row).
+export function OpenRecordForAsk(ids) {
+  usePublishIntelligenceBarPageData(ids);
+  return null;
+}
+
 export function useIntelligenceBarPageData() {
   return useContext(PageDataContext)?.pageData;
 }
