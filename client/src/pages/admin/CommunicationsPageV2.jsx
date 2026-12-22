@@ -100,7 +100,6 @@ import {
 } from "../../components/admin/SmsInboxTriageControls";
 import PartnerHeadsUpBar, { usePartnerReferralHeadsUp } from "../../components/admin/PartnerHeadsUpBar";
 const LINK_SHEET_GROUP_CAPTIONS = {
-  customer: "Personal links — each one is looked up for this recipient",
   partners: "Local pros you refer out — inserts name, phone, and optional link",
   howto: HOW_TO_CAPTION,
   website: "Every wavespestcontrol.com page, synced nightly from the sitemap",
@@ -147,7 +146,7 @@ const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
 const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
 // These panels draw the Messages header themselves, with their sections as its second row.
-const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates"]);
+const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates", "owed"]);
 const NotificationEventsTabV2 = lazyPanel(() => import("./NotificationEventsTabV2"));
 const CallRoutingSettingsV2 = lazyPanel(() => import("../../components/admin/CallRoutingSettingsV2"));
 const Customer360ProfileV2 = lazyPanel(
@@ -155,6 +154,7 @@ const Customer360ProfileV2 = lazyPanel(
   { dialog: "Customer profile" },
 );
 import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "../../lib/howToGuides";
+import { PRICE_LINK_KEYS, customerLinkForCode } from "../../lib/quickLinkCodes";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import EmergencyContactsView from "../../components/tech/EmergencyContactsView";
 import {
@@ -439,11 +439,11 @@ const TABS = [
   { key: "email_templates", label: "Email templates" },
   { key: "events", label: "Automations" },
   { key: "call_routing", label: "Routing" },
-  { key: "emergency", label: "Emergency" },
+  // Opened from the top of Quick Links (owner 2026-12-21); a saved link to the tab still opens the same screen.
+  { key: "emergency", label: "Emergency", hiddenFromNav: true },
   { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
 // Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too.
-// The emergency contact book sits beside SMS for technicians (owner 2026-12-19).
 const TECH_TABS = ["sms", "emergency", "messenger", "owed"].map((key) => TABS.find((tab) => tab.key === key));
 const INBOX_TABS = TABS.filter((tab) => tab.summary);
 
@@ -1203,6 +1203,16 @@ export const CUSTOMER_COMPOSER_LINKS = [
   ...STATIC_COMPOSER_LINKS,
 ].map((l) => ({ category: "customer", ...l }));
 
+// The customer rows this login can use now. The office needs a recipient; a technician needs a customer record (the
+// server makes a link only for a customer on their own route), never gets a page that shows prices, and has only the
+// codes until texting is switched on for technicians.
+export function customerLinkRows({ isAdmin, recipient, customerId, techTexts, receiptLinks, consultationLinks }) {
+  const canMake = isAdmin ? Boolean(recipient) : Boolean(recipient && customerId);
+  const hidden = { receipt: !receiptLinks, consultation: !consultationLinks };
+  return CUSTOMER_COMPOSER_LINKS.filter((l) => !l.dynamic || (canMake && !hidden[l.key] && (isAdmin || !PRICE_LINK_KEYS.includes(l.key))))
+    .map((l) => (l.dynamic ? { ...l, noCode: PRICE_LINK_KEYS.includes(l.key), codeOnly: !isAdmin && !techTexts } : l));
+}
+
 
 const ANALYZE_PHOTOS_MAX = 5;
 // Mirrors MESSAGE_PHOTO_ALLOWED_MIME in server/services/photo-assessment-create.js
@@ -1755,7 +1765,7 @@ export function SmsTab({
   // reviews + the whole website + app stores + socials).
   const [showLinkSheet, setShowLinkSheet] = useState(false);
   useEffect(() => { if (linkRequest > 0) setShowLinkSheet(true); }, [linkRequest]);
-  const { links: libraryLinks, referralPartners, partnerNotifySmsEnabled, loading: libraryLoading, error: libraryError, retry: loadLinkLibrary, receiptLinksEnabled, consultationLinksEnabled } = useLinkLibrary(active && showLinkSheet);
+  const { links: libraryLinks, labels: labelLinks, techLinkTextsEnabled, referralPartners, partnerNotifySmsEnabled, loading: libraryLoading, error: libraryError, retry: loadLinkLibrary, receiptLinksEnabled, consultationLinksEnabled } = useLinkLibrary(active && showLinkSheet);
   // Which minted customer link is mid-lookup ('reschedule' | 'reservice' |
   // a /customer-link kind), and the inserted minted links being tracked per
   // kind: { url, recipientKey, customerId, requestId?, contractId? }. Same bearer-link
@@ -3448,21 +3458,17 @@ export function SmsTab({
     }
   }, [msgBody, toNumber, selectedCustomerId, sending]);
 
-  // The sheet's full list: the customer group first, then the library rows.
-  // Every dynamic row dispatches to a requireAdmin endpoint (reschedule-link,
-  // reservice-link, customer-link) — a technician selecting one would only
-  // get a 403, so those rows are admin-only; the static rows stay staff-wide.
+  // The sheet's full list: the customer group first, then the rows that are the same for everyone.
   const insertSheetLinks = useMemo(
     () => [
-      ...CUSTOMER_COMPOSER_LINKS.filter((l) => (!l.dynamic || (smsIsAdminRole && toNumber.trim()))
-        && (l.key !== "receipt" || receiptLinksEnabled)
-        && (l.key !== "consultation" || consultationLinksEnabled)),
+      ...customerLinkRows({ isAdmin: smsIsAdminRole, recipient: toNumber.trim(), customerId: selectedCustomerId, techTexts: techLinkTextsEnabled,
+        receiptLinks: receiptLinksEnabled, consultationLinks: consultationLinksEnabled }),
       ...referralPartners,
       ...STATIC_BOOKING_LINKS,
-      ...HOW_TO_GUIDE_LINKS,
+      ...HOW_TO_GUIDE_LINKS, ...labelLinks,
       ...(libraryLinks || []),
     ],
-    [libraryLinks, referralPartners, smsIsAdminRole, toNumber, receiptLinksEnabled, consultationLinksEnabled],
+    [libraryLinks, labelLinks, referralPartners, smsIsAdminRole, toNumber, selectedCustomerId, techLinkTextsEnabled, receiptLinksEnabled, consultationLinksEnabled],
   );
 
   const handleInsertSheetPick = (link, channel = null) => {
@@ -4555,7 +4561,8 @@ export function SmsTab({
                   : insertingCustomerLink
           }
           onPick={handleInsertSheetPick}
-          groupCaptions={LINK_SHEET_GROUP_CAPTIONS}
+          onCode={({ key }) => customerLinkForCode({ key, phone: toNumber.trim(), customerId: selectedCustomerId })}
+          emergency={{ reporterId: staff.id }} groupCaptions={LINK_SHEET_GROUP_CAPTIONS}
         />
         {sendResult && (
           <div
@@ -4824,7 +4831,7 @@ export default function CommunicationsPageV2() {
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
         <CallsPanelMount isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
-        {SimpleTab && <SimpleTab />}
+        {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
         {activeTab === "templates" && <SmsTemplatesTabV2 />}
