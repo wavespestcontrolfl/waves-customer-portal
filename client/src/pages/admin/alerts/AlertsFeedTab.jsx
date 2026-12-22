@@ -1,8 +1,12 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../components/ui";
 import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
+import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
+import { areaChipLabel, customerNameFor, displayTitle, linkFor, titleWithoutArea } from "../../../lib/adminAlertRow";
 import { adminFetch } from "../../../utils/admin-fetch";
+import { RowLink } from "../dashboard/RowLink";
 
 const PAGE_LIMIT = 30;
 const MAX_REVALIDATE_LIMIT = 100;
@@ -59,21 +63,31 @@ function FeedItemActions({ item, href, canMarkDone, isBusy, onOpen, onDone }) {
   );
 }
 
-function FeedItemCard({ item, busyId, onOpen, onDone }) {
-  const href = typeof item.link === "string" && item.link.startsWith("/") ? item.link : null;
-  const canMarkDone = !String(item.id || "").startsWith("live:");
-  const area = item?.metadata?.area || null;
+function FeedItemMeta({ item, area }) {
+  const customer = customerNameFor(item, "admin");
   return (
-    <Card className={item.read_at ? "" : "border-l-4 border-l-[#065A8C]"}>
+    <div className="flex flex-wrap items-center gap-x-2 text-14 text-ink-secondary">
+      {!item.read_at && <Badge tone="accent">Unread</Badge>}
+      {area && <Badge tone="neutral">{area}</Badge>}
+      {customer && <span className="[overflow-wrap:anywhere]">{customer}</span>}
+      <span>{timeAgo(item.created_at)}</span>
+    </div>
+  );
+}
+
+function FeedItemCard({ item, busyId, onOpen, onDone }) {
+  const link = linkFor(item);
+  const href = typeof link === "string" && link.startsWith("/") ? link : null;
+  const canMarkDone = !String(item.id || "").startsWith("live:");
+  const area = areaChipLabel(item) || item?.metadata?.area || null;
+  return (
+    <Card className={item.read_at ? "" : "border-l-4 !border-l-[var(--waves-ocean)]"}>
       <CardBody className="space-y-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-14 font-bold text-zinc-900">{item.title || "Notification"}</span>
-            {area && <Badge tone="neutral">{area}</Badge>}
-          </div>
-          <div className="text-14 text-ink-secondary">{timeAgo(item.created_at)}</div>
+        <div className="min-w-0">
+          <div className="text-14 font-bold text-zinc-900 [overflow-wrap:anywhere]">{titleWithoutArea(displayTitle(item), area) || "Notification"}</div>
+          <FeedItemMeta item={item} area={area} />
         </div>
-        {item.source_text && <p className="m-0 text-14 text-zinc-900">&ldquo;{item.source_text}&rdquo;</p>}
+        {item.source_text && <p className="m-0 text-14 text-zinc-900 [overflow-wrap:anywhere]">&ldquo;{item.source_text}&rdquo;</p>}
         {item.body && <p className="m-0 text-14 text-ink-secondary [overflow-wrap:anywhere]">{item.body}</p>}
         <FeedItemActions item={item} href={href} canMarkDone={canMarkDone} isBusy={busyId === item.id} onOpen={onOpen} onDone={onDone} />
       </CardBody>
@@ -104,11 +118,19 @@ function useAlertsFeed() {
   const reqIdRef = useRef(0);
   const inFlightRef = useRef(false);
   const itemsCountRef = useRef(0);
+  // id -> the newest read already sent when that row was closed here: such a read still lists the row as open.
+  const closedAtReadRef = useRef(new Map());
   itemsCountRef.current = items.length;
 
-  const applyPage = useCallback((res, append, nextPage = 1) => {
+  const removeRow = useCallback((id) => {
+    closedAtReadRef.current.set(id, reqIdRef.current);
+    setItems((prev) => prev.filter((row) => row.id !== id));
+  }, []);
+
+  const applyPage = useCallback((res, reqId, append, nextPage = 1) => {
+    const rows = res.rows.filter((row) => !(closedAtReadRef.current.get(row.id) >= reqId));
     const mode = append && !res.restart ? "append" : "replace";
-    setItems((prev) => mergeRows(prev, res.rows, mode));
+    setItems((prev) => mergeRows(prev, rows, mode));
     setNextCursor(res.next);
     setPage(mode === "append" ? nextPage : Math.max(1, Math.ceil(res.rows.length / PAGE_LIMIT)));
     setHasMore(res.hasMore);
@@ -126,9 +148,9 @@ function useAlertsFeed() {
     }
     try {
       const res = await fetchFeedPage({ before: opts.before, page: opts.nextPage, limit: opts.limit });
-      if (reqId === reqIdRef.current) applyPage(res, opts.append, opts.nextPage);
+      if (reqId === reqIdRef.current) applyPage(res, reqId, opts.append, opts.nextPage);
     } catch (err) {
-      if (reqId === reqIdRef.current && !opts.silent) setError(err?.message || "Notifications could not be loaded.");
+      if (reqId === reqIdRef.current && !opts.silent) setError(err);
     } finally {
       if (reqId === reqIdRef.current) {
         inFlightRef.current = false;
@@ -147,15 +169,24 @@ function useAlertsFeed() {
   }, [loadFeed]);
   useVisiblePageRefresh(revalidate, { intervalMs: REFRESH_MS });
 
-  return { items, setItems, nextCursor, page, hasMore, loading, loadingMore, error, loadFeed };
+  return { items, setItems, removeRow, nextCursor, page, hasMore, loading, loadingMore, error, loadFeed };
 }
 
-function FeedBody({ loading, visible, normalizedQuery, busyId, onOpen, onDone }) {
+// "30 loaded" while older rows wait behind Load more; no count for a feed that never loaded.
+function feedCount({ error, items, hasMore }, shown) {
+  if (error && items.length === 0) return "unavailable";
+  return hasMore ? `${shown} loaded` : shown;
+}
+
+function FeedBody({ loading, failed, hasMore, visible, normalizedQuery, busyId, onOpen, onDone }) {
   if (loading) return <div className="py-4 text-14 text-ink-secondary">Loading</div>;
   if (visible.length === 0) {
+    // A failed read is not an empty feed: the error above says what happened.
+    if (failed) return null;
+    const noMatch = hasMore ? "No loaded alerts match your search. Load more to search older alerts." : "No alerts match your search.";
     return (
       <div className="py-4 text-14 text-ink-secondary">
-        {normalizedQuery ? "No alerts match your search." : "No open notifications."}
+        {normalizedQuery ? noMatch : "No open notifications."}
       </div>
     );
   }
@@ -177,7 +208,8 @@ export default function AlertsFeedTab({ query = "" }) {
 
   const handleOpen = useCallback((item, href) => {
     if (!item.read_at) {
-      adminFetch(`/admin/notifications/${encodeURIComponent(item.id)}/read`, { method: "PUT" }).catch(() => {});
+      // The bell in the header re-reads its count once the server has the read.
+      adminFetch(`/admin/notifications/${encodeURIComponent(item.id)}/read`, { method: "PUT" }).then(notifyUnreadChanged).catch(() => {});
       feed.setItems((prev) => prev.map((row) => (row.id === item.id ? { ...row, read_at: new Date().toISOString() } : row)));
     }
     navigate(href);
@@ -192,7 +224,8 @@ export default function AlertsFeedTab({ query = "" }) {
         method: "PUT",
         body: JSON.stringify({ version: item.version }),
       });
-      feed.setItems((prev) => prev.filter((row) => row.id !== item.id));
+      feed.removeRow(item.id);
+      notifyUnreadChanged();
     } catch (err) {
       if (err?.status === 409) feed.loadFeed();
       setActionError(err?.status === 409 ? "That alert changed — reloaded the latest version." : (err?.message || "Could not mark alert done."));
@@ -209,6 +242,7 @@ export default function AlertsFeedTab({ query = "" }) {
       await adminFetch("/admin/notifications/read-all", { method: "PUT" });
       const now = new Date().toISOString();
       feed.setItems((prev) => prev.map((row) => (row.read_at ? row : { ...row, read_at: now })));
+      notifyUnreadChanged();
     } catch (err) {
       setActionError(err?.message || "Could not mark all read.");
     } finally {
@@ -223,16 +257,16 @@ export default function AlertsFeedTab({ query = "" }) {
   return (
     <Card>
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2"><CardTitle>Feed</CardTitle><Badge tone="neutral">{visible.length}</Badge></div>
+        <div className="flex items-center gap-2"><CardTitle>Feed</CardTitle><Badge tone="neutral">{feedCount(feed, visible.length)}</Badge></div>
         <div className="flex items-center gap-2">
           {unreadCount > 0 && <Button type="button" variant="ghost" disabled={markingAll} onClick={handleMarkAllRead}>{markingAll ? "Saving…" : "Mark all read"}</Button>}
-          <a href="/admin/settings" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>Settings</a>
+          <RowLink href="/admin/today/more#notifications" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>Settings</RowLink>
         </div>
       </CardHeader>
       <CardBody className="space-y-3">
         {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
-        {feed.error && <ActionFeedback error onRetry={() => feed.loadFeed()}>{feed.error}</ActionFeedback>}
-        <FeedBody loading={feed.loading} visible={visible} normalizedQuery={normalizedQuery} busyId={busyId} onOpen={handleOpen} onDone={handleDone} />
+        {feed.error && <ActionFeedback error onRetry={() => feed.loadFeed()}>{feed.items.length > 0 ? "Some alerts could not be loaded." : "Alerts could not be loaded."}</ActionFeedback>}
+        <FeedBody loading={feed.loading} failed={Boolean(feed.error)} hasMore={feed.hasMore} visible={visible} normalizedQuery={normalizedQuery} busyId={busyId} onOpen={handleOpen} onDone={handleDone} />
         {feed.hasMore && !feed.loading && (
           <div className="pt-2">
             <Button type="button" variant="primary" className="w-full sm:w-auto" disabled={feed.loadingMore} onClick={() => feed.loadFeed({ before: feed.nextCursor, nextPage: feed.page + 1, append: true })}>

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Bell, ChevronRight } from "lucide-react";
@@ -55,18 +56,21 @@ function TodayQuickBar({ today, todayError }) {
           <ChevronRight size={16} aria-hidden />
         </RowLink>
         <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-          <a href="/admin/communications#tab=queue" className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })}>Work queue</a>
-          <a href="/admin/dispatch?tab=board" className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })}>Open map</a>
+          <RowLink href="/admin/communications#tab=queue" className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })}>Work queue</RowLink>
+          <RowLink href="/admin/dispatch?tab=board" className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })}>Open map</RowLink>
         </div>
       </CardBody>
     </Card>
   );
 }
 
-function DispatchAlertsList({ loading, visible, query, resolveAlert, openJob, openCloseout, decideNotClosedOut }) {
+function DispatchAlertsList({ loading, failed, partial, visible, query, resolveAlert, openJob, openCloseout, decideNotClosedOut }) {
   if (loading) return <div className="py-4 text-14 text-ink-secondary">Loading</div>;
   if (visible.length === 0) {
-    return <div className="py-4 text-14 text-ink-secondary">{query ? "No board alerts match your search." : "No active board alerts."}</div>;
+    // A failed read is not an empty board: the error above says what happened.
+    if (failed) return null;
+    const noMatch = partial ? "No loaded board alerts match your search." : "No board alerts match your search.";
+    return <div className="py-4 text-14 text-ink-secondary">{query ? noMatch : "No active board alerts."}</div>;
   }
   return visible.map((alert) => (
     <AlertCard key={alert.id} alert={alert} onResolve={resolveAlert} onOpenJob={openJob} onOpenCloseout={openCloseout} onDecide={decideNotClosedOut} />
@@ -90,6 +94,12 @@ function buildJobUrl(alerts, jobId) {
   return "/admin/dispatch?tab=board";
 }
 
+// "50 of 73" while the server holds back lower-priority cards; no count for a board that never loaded.
+function boardCount(loaded, openTotal, error) {
+  if (error && loaded === 0) return "unavailable";
+  return openTotal > loaded ? `${loaded} of ${openTotal}` : openTotal;
+}
+
 function DispatchAlertsSection({ query }) {
   const navigate = useNavigate();
   const { alerts, total, loading, error, retryAlerts, resolveAlert, clearAlerts, decideNotClosedOut } = useDispatchAlerts();
@@ -100,6 +110,7 @@ function DispatchAlertsSection({ query }) {
 
   const visible = useMemo(() => filterByText(alerts, query, dispatchAlertSearchText), [alerts, query]);
   const openTotal = Math.max(alerts.length, Number.isFinite(total) ? total : alerts.length);
+  const partial = openTotal > alerts.length;
   const protectedCount = alerts.filter((a) => PROTECTED_DISPATCH_TYPES.has(a.type)).length;
 
   const openCloseout = useCallback((alert) => {
@@ -140,10 +151,10 @@ function DispatchAlertsSection({ query }) {
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <CardTitle>Board alerts</CardTitle>
-          <Badge tone="neutral">{query ? visible.length : openTotal}</Badge>
+          <Badge tone="neutral">{query ? visible.length : boardCount(alerts.length, openTotal, error)}</Badge>
         </div>
         <div className="flex items-center gap-2">
-          <a href="/admin/dispatch?tab=board" className={buttonStyles({ variant: "primary", density: "comfortable" })}>Open map</a>
+          <RowLink href="/admin/dispatch?tab=board" className={buttonStyles({ variant: "primary", density: "comfortable" })}>Open map</RowLink>
           <Button type="button" variant="ghost" disabled={loading || clearing || alerts.length === 0} onClick={handleClear}>
             {clearing ? "Clearing…" : "Clear"}
           </Button>
@@ -152,8 +163,13 @@ function DispatchAlertsSection({ query }) {
       <CardBody className="space-y-2">
         {clearError && <ActionFeedback error>{clearError}</ActionFeedback>}
         {clearNotice && <ActionFeedback>{clearNotice}</ActionFeedback>}
-        {error && <ActionFeedback error onRetry={retryAlerts}>{error}</ActionFeedback>}
-        <DispatchAlertsList loading={loading} visible={visible} query={query} resolveAlert={resolveAlert} openJob={openJob} openCloseout={openCloseout} decideNotClosedOut={decideNotClosedOut} />
+        {error && <ActionFeedback error onRetry={retryAlerts}>{alerts.length > 0 ? "Board alerts could not be refreshed. Showing last loaded." : "Board alerts could not be loaded."}</ActionFeedback>}
+        {partial && (
+          <ActionFeedback>
+            {query ? `Search covers the top ${alerts.length} of ${openTotal} open alerts.` : `Showing the top ${alerts.length} of ${openTotal} open alerts. Resolve or decide cards to see more.`}
+          </ActionFeedback>
+        )}
+        <DispatchAlertsList loading={loading} failed={Boolean(error)} partial={partial} visible={visible} query={query} resolveAlert={resolveAlert} openJob={openJob} openCloseout={openCloseout} decideNotClosedOut={decideNotClosedOut} />
       </CardBody>
     </Card>
   );

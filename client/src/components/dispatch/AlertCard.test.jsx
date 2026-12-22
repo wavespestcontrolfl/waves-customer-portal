@@ -214,14 +214,30 @@ describe('Open job action', () => {
 });
 
 describe('unknown alert type', () => {
-  it('falls back to GenericBody with the default uppercase label', () => {
+  it('shows its code in plain words and its plain facts', () => {
     render(<AlertCard alert={{
       id: 'alert', type: 'some_future_type', severity: 'info', created_at: new Date().toISOString(),
       tech_name: 'Tech One', payload: { foo: 'bar' },
     }} />);
-    expect(screen.getByText('some_future_type')).toBeTruthy();
+    expect(screen.getByText('Some future type')).toBeTruthy();
     expect(screen.getByText('Tech One')).toBeTruthy();
     expect(screen.getByText('bar')).toBeTruthy();
+  });
+
+  it('reads the payload as sentences and links the records it names instead of printing ids and JSON', () => {
+    const { container } = render(<AlertCard alert={{
+      id: 'alert', type: 'visit_closeout_review', severity: 'warn', created_at: new Date().toISOString(),
+      payload: {
+        reason: 'review_enrollment_unrecorded', source: 'record_payment', customerId: 'cust-1',
+        invoiceIds: ['7f0c2f0e-aaaa-4bbb-8ccc-1234567890ab'], detail: 'This invoice owes a review ask.',
+      },
+    }} />);
+    expect(screen.getByText('Closeout needs review')).toBeTruthy();
+    expect(screen.getByText('This invoice owes a review ask.')).toBeTruthy();
+    expect(screen.getByText('Review enrollment unrecorded')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open invoice' }).getAttribute('href')).toBe('/admin/invoices?invoice=7f0c2f0e-aaaa-4bbb-8ccc-1234567890ab');
+    expect(screen.getByRole('link', { name: 'Open customer' }).getAttribute('href')).toBe('/admin/customers?customerId=cust-1');
+    expect(container.textContent).not.toMatch(/7f0c2f0e|record_payment|\[/);
   });
 });
 

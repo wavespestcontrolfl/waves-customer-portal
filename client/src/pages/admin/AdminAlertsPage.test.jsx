@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminAlertsPage from "./AdminAlertsPage";
 import TodaySection from "./dashboard/sections/TodaySection";
@@ -46,6 +46,11 @@ const DEFAULT_DISPATCH = {
   clearAlerts: vi.fn().mockResolvedValue({ resolved: 0 }),
   decideNotClosedOut: vi.fn().mockResolvedValue({}),
 };
+
+function LocationProbe() {
+  const { pathname, search } = useLocation();
+  return <div data-testid="location">{`${pathname}${search}`}</div>;
+}
 
 function renderAlerts(initialEntry = "/admin/alerts", role = "admin") {
   localStorage.setItem("waves_admin_user", JSON.stringify({ id: "u1", role }));
@@ -313,6 +318,108 @@ describe("AdminAlertsPage", () => {
     feedRefreshCall[0]();
     expect(await screen.findByText("No open notifications.")).toBeInTheDocument();
     expect(screen.queryByText("Closed elsewhere")).not.toBeInTheDocument();
+  });
+
+  const feedRow = (over = {}) => ({
+    id: "n-1", version: "0123456789abcdef0123456789abcdef", title: "Comms \u2014 reply to Casey Sample",
+    created_at: new Date().toISOString(), read_at: null, link: "/admin/dispatch", metadata: {}, ...over,
+  });
+  const serveFeed = (page) => adminFetch.mockImplementation((url) => (
+    String(url).startsWith("/admin/notifications?") ? Promise.resolve({ hasMore: false, next: null, ...page }) : Promise.resolve({ success: true })
+  ));
+
+  it("does not call a failed Feed or Board load empty", async () => {
+    adminFetch.mockRejectedValue(new Error("HTTP 503"));
+    renderAlerts("/admin/alerts?tab=feed");
+    expect(await screen.findByText("Alerts could not be loaded.")).toBeInTheDocument();
+    expect(screen.getByText("unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("No open notifications.")).not.toBeInTheDocument();
+
+    cleanup();
+    mockUseDispatchAlerts.mockReturnValue({ ...DEFAULT_DISPATCH, alerts: [], total: 0, error: "HTTP 503" });
+    renderAlerts("/admin/alerts?tab=dispatch");
+    expect(screen.getByText("Board alerts could not be loaded.")).toBeInTheDocument();
+    expect(screen.queryByText("No active board alerts.")).not.toBeInTheDocument();
+  });
+
+  it("says when a search covers only the loaded alerts", async () => {
+    serveFeed({ notifications: [feedRow()], hasMore: true, next: "0~x~y" });
+    renderAlerts("/admin/alerts?tab=feed");
+    expect(await screen.findByText("1 loaded")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "zzzz" } });
+    expect(screen.getByText(/No loaded alerts match your search/)).toBeInTheDocument();
+
+    cleanup();
+    mockUseDispatchAlerts.mockReturnValue({ ...DEFAULT_DISPATCH, total: 73 });
+    renderAlerts("/admin/alerts?tab=dispatch");
+    expect(screen.getByText("1 of 73")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "zzzz" } });
+    expect(screen.getByText("No loaded board alerts match your search.")).toBeInTheDocument();
+  });
+
+  it("tells the header bell to re-read its count after Done, Open and Mark all read", async () => {
+    const onChanged = vi.fn();
+    window.addEventListener("waves:sms-unread-changed", onChanged);
+    try {
+      serveFeed({ notifications: [feedRow(), feedRow({ id: "n-2", title: "Second alert" })] });
+      renderAlerts("/admin/alerts?tab=feed");
+      fireEvent.click((await screen.findAllByRole("button", { name: "Done" }))[0]);
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+      expect(screen.queryByText("Unread")).not.toBeInTheDocument();
+
+      cleanup();
+      renderAlerts("/admin/alerts?tab=feed");
+      fireEvent.click((await screen.findAllByRole("button", { name: "Open" }))[0]);
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(3));
+      expect(screen.getByTestId("dispatch-route")).toBeInTheDocument();
+    } finally {
+      window.removeEventListener("waves:sms-unread-changed", onChanged);
+    }
+  });
+
+  it("keeps a closed alert closed when a refresh sent before Done answers after it", async () => {
+    let answerRefresh;
+    let reads = 0;
+    adminFetch.mockImplementation((url) => {
+      if (!String(url).startsWith("/admin/notifications?")) return Promise.resolve({ success: true });
+      reads += 1;
+      const page = { notifications: [feedRow(), feedRow({ id: "n-2", title: "Second alert" })], hasMore: false, next: null };
+      return reads === 2 ? new Promise((resolve) => { answerRefresh = () => resolve(page); }) : Promise.resolve(page);
+    });
+    renderAlerts("/admin/alerts?tab=feed");
+    const done = await screen.findAllByRole("button", { name: "Done" });
+    mockUseVisiblePageRefresh.mock.calls.at(-1)[0]();
+    fireEvent.click(done[0]);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(1));
+    await act(async () => { answerRefresh(); });
+    expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(1);
+
+    // A later read that still lists it (reopened from the bell) shows it again.
+    await act(async () => { await mockUseVisiblePageRefresh.mock.calls.at(-1)[0](); });
+    expect(await screen.findAllByRole("button", { name: "Done" })).toHaveLength(2);
+  });
+
+  it("reads and opens Feed rows the way the bell does, and links to notification settings", async () => {
+    serveFeed({ notifications: [
+      feedRow({ areaChip: "Comms", customer: { id: "c1", name: "Riley Test" } }),
+      feedRow({ id: "n-2", title: "Billing daily", category: "billing", link: "/admin/dispatch?tab=board", metadata: { subject: { id: "forgotten-money-daily" } } }),
+    ] });
+    localStorage.setItem("waves_admin_user", JSON.stringify({ id: "u1", role: "admin" }));
+    render(
+      <MemoryRouter initialEntries={["/admin/alerts?tab=feed"]}>
+        <Routes>
+          <Route path="/admin/alerts" element={<AdminAlertsPage />} />
+          <Route path="/admin/dispatch" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Reply to Casey Sample")).toBeInTheDocument();
+    expect(screen.getByText("Riley Test")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/admin/today/more#notifications");
+    fireEvent.click(screen.getAllByRole("button", { name: "Open" })[1]);
+    expect(screen.getByTestId("location")).toHaveTextContent("/admin/dispatch?tab=schedule&view=follow-ups");
   });
 
   it("keeps filtering Stale visits after Oldest first paging without refetching on search", async () => {
