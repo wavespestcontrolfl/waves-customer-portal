@@ -12,6 +12,7 @@
  * Nothing here texts, emails or calls anyone. An approved EMAIL does start getting visit emails with no consent step, so
  * it is saved only when the admin ticks it. Approval never grants app sign-in: the account holder confirms that in the app.
  */
+const { validate: isUuid } = require('uuid');
 const { createHash } = require('crypto');
 const Scope = require('./technician-visit-scope');
 const Contact = require('./customer-contact');
@@ -142,6 +143,7 @@ async function askForContact(db, req, visitId, body) {
 
 /** The person who asked takes it back, from any visit of theirs with that customer. */
 async function withdrawRequest(db, req, visitId, body) {
+  if (!isUuid(body?.requestId)) throw refuse(400, 'Which request? Reload this visit.');
   const visit = await scopedVisit(db, req, visitId);
   if (!visit) throw visitRefusal(req);
   await db.transaction(async (trx) => {

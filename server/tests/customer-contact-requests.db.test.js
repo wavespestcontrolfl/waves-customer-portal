@@ -127,6 +127,19 @@ jest.setTimeout(30000);
     expect((await customer()).service_contact2_name || null).toBeNull();
   });
 
+  test('the check says a seller or an agent gets no appointment emails', async () => {
+    await ask({ relationship: 'home_seller' });
+    const shown = (await Requests.previewApproval(trx, (await requestRow()).id, { includeEmail: true })).effects.join(' ');
+    expect(shown).toMatch(/robin@example\.com gets no appointment emails/);
+    expect(shown).not.toMatch(/can get this account's appointment emails/);
+  });
+
+  test('taking back something that is not a request is refused plainly', async () => {
+    for (const requestId of [undefined, 'nope', { id: 1 }]) {
+      expect(await refused(Requests.withdrawRequest(trx, tech(), visitId, { requestId }))).toMatchObject({ status: 400 });
+    }
+  });
+
   test('approving with the email ticked saves it', async () => {
     await ask();
     await approve((await requestRow()).id, { includeEmail: true });
