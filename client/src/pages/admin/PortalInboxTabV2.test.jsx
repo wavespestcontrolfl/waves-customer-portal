@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adminFetch } from "../../utils/admin-fetch";
 import PortalInboxTabV2 from "./PortalInboxTabV2";
 
+vi.mock("../../hooks/useStaffCallAccess", () => ({ useCanAccessCalls: () => true }));
 vi.mock("../../utils/admin-fetch", () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -96,6 +97,35 @@ describe("Portal inbox tab", () => {
     expect(within(requestRow).getByText("Move my visit")).toBeInTheDocument();
     expect(within(requestRow).getByText(/scheduling/)).toBeInTheDocument();
     await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(2));
+  });
+
+  const callRequest = {
+    ...request, id: "req-call", category: "contact_request", requestedService: "estimate_callback_request", source: "public_estimate",
+    subject: "Call requested by Kim Sample (EST-2026-1419)",
+    description: "Kim Sample requested a phone call about estimate EST-2026-1419. Call the contact linked to this estimate; no booking or price change was requested.",
+  };
+  it.each([
+    ["the estimate number", callRequest.subject, "Wants a phone call about estimate EST-2026-1419"],
+    ["no raw id when the estimate has no number", "Call requested on estimate #3dce1070-a19f-4fca-8fa4-000000000000", "Wants a phone call about their estimate"],
+  ])("says a call request is a call request, with %s, and quotes nothing", async (_name, subject, line) => {
+    adminFetch.mockImplementation(async () => listing({ items: [{ ...callRequest, subject }], olderItems: [], total: 1, replies: true }));
+    mount();
+    const row = (await screen.findByText("Kim Sample")).closest("[data-testid]");
+    expect(within(row).getByText("Call requested")).toBeInTheDocument();
+    expect(within(row).getByText(line)).toBeInTheDocument();
+    expect(within(row).getByText("They asked from their online estimate and did not write a message.")).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Call Kim Sample" })).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "Reply in portal" })).toBeNull();
+    expect(row).not.toHaveTextContent(/_|\u201c|3dce1070/);
+  });
+
+  it("quotes the customer's own words only, and says where a request came from without codes", async () => {
+    const change = { ...request, id: "req-chg", customer: { ...request.customer, firstName: "Ana" }, category: "change_request", requestedService: "estimate_change_request", source: "public_estimate", description: "Ana asked for a change." };
+    adminFetch.mockImplementation(async () => listing({ items: [request, change], olderItems: [], total: 2 }));
+    mount();
+    expect((await screen.findByText(/Please move my visit/)).tagName).toBe("BLOCKQUOTE");
+    expect(screen.getByText("Ana asked for a change.").tagName).toBe("DIV");
+    expect(screen.getByText("From their online estimate \u00b7 change request")).toBeInTheDocument();
   });
 
   it("opens the SMS thread or the customer from the row buttons", async () => {

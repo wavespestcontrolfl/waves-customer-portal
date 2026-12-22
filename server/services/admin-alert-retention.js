@@ -155,6 +155,10 @@ const isKeptActiveOverlap = (row, meta) => row.category === 'schedule_conflict'
 // Regulatory emails, security alerts, accepted recurring plan schedule reviews, unanswered
 // missed calls, low-rating reviews, re-service requests, stuck bookings, and new commercial
 // bid invites stay open past 72 quiet hours up to the 30-day age30 ceiling (owner 2026-12-19, 2026-12-20).
+// So does a customer's call request on an estimate (owner 2026-12-22): its bell is where the office works it.
+// It shares its category with the change requests, which still fall off; the Call button tells them apart.
+const CALL_REQUEST_BELL_SQL = "(COALESCE(category, '') = 'estimate_change_request' AND COALESCE(metadata->'buttons'->>'kind', '') = 'call_back')";
+const isCallRequestBell = (row, meta) => row.category === 'estimate_change_request' && meta?.buttons?.kind === 'call_back';
 const KEEP_OPEN_CRITICAL_OPS_SQL = "COALESCE(COALESCE(category, '') IN ('missed_call', 'review_low_rating', 'estimate_stuck')"
   + " OR (COALESCE(category, '') = 'email_alert' AND (COALESCE(metadata->>'triggerKey', '') = 'regulatory_email_alert' OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'email-regulatory:')))"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'api-alert-email-')"
@@ -162,7 +166,8 @@ const KEEP_OPEN_CRITICAL_OPS_SQL = "COALESCE(COALESCE(category, '') IN ('missed_
   + " OR COALESCE(metadata->>'doneWhen', '') = 'security_alert_reviewed'"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'accepted-schedule:')"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'reservice-booked:')"
-  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'bid-desk:new:'), FALSE)";
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'bid-desk:new:')"
+  + ` OR ${CALL_REQUEST_BELL_SQL}, FALSE)`;
 const CRITICAL_OPS_CATEGORIES = new Set(['missed_call', 'review_low_rating', 'estimate_stuck']);
 const CRITICAL_OPS_PREFIXES = [
   'api-alert-email-',
@@ -173,6 +178,7 @@ const CRITICAL_OPS_PREFIXES = [
 ];
 const isKeptCriticalOps = (row, meta) => {
   const dedupeKey = String(meta?.dedupeKey || '');
+  if (isCallRequestBell(row, meta)) return true;
   if (CRITICAL_OPS_CATEGORIES.has(row.category) || meta?.doneWhen === 'security_alert_reviewed') return true;
   if (row.category === 'email_alert' && (meta?.triggerKey === 'regulatory_email_alert' || dedupeKey.startsWith('email-regulatory:'))) return true;
   return CRITICAL_OPS_PREFIXES.some((prefix) => dedupeKey.startsWith(prefix));
@@ -883,6 +889,8 @@ module.exports = {
   isKeptAcceptedUnbooked,
   isKeptActiveOverlap,
   isKeptCriticalOps,
+  CALL_REQUEST_BELL_SQL,
+  isCallRequestBell,
   QUIET_HOURS,
   QUIET_RESOLUTION,
   QUIET_BY,

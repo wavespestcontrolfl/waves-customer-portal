@@ -1098,7 +1098,7 @@ router.post('/sms', async (req, res) => {
         let landed = false;
         if (customer && TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To)) {
           try {
-            const stats = await ringSmsReplyBell({ customer, From, MessageSid, message: Body, isReaction: true });
+            const stats = await ringSmsReplyBell({ customer, From, MessageSid, message: Body, isReaction: true, techLine: techLineOf(numberConfig, To) });
             landed = Boolean(stats && !stats.error && (stats.suppressed || stats.bellWritten || Number(stats.push?.sent || 0) > 0));
           } catch (e) {
             if (e.alreadyRead) landed = true;
@@ -1112,7 +1112,7 @@ router.post('/sms', async (req, res) => {
         // text — codex #4053 r2 P2); quiet ones stay silent everywhere.
         if (numberConfig.type === 'tech_line') {
           await require('../services/tech-line').notifyTechLineText({
-            lineNumber: To, from: From, body: Body, customer, mediaCount: inboundMedia.length, standaloneReply,
+            lineNumber: To, from: From, body: Body, customer, mediaCount: inboundMedia.length, standaloneReply, messageSid: MessageSid,
           }).catch((e) => logger.warn(`[tech-line] reaction notify failed: ${e.message}`));
         }
       }
@@ -1230,7 +1230,7 @@ router.post('/sms', async (req, res) => {
     if (numberConfig.type !== 'tech_line' && !isAiNumber && (customer || knownCallerRecord) && (Body || inboundMedia.length)
       && !smsReaction && !courtesyOnly && !staffSender && !complianceCommand
       && require('../config/feature-gates').customerTextToVisitTechLive?.()) {
-      const relayInput = { from: From, body: Body, mediaCount: inboundMedia.length };
+      const relayInput = { from: From, body: Body, mediaCount: inboundMedia.length, messageSid: MessageSid };
       res.once('finish', () => {
         const relay = require('../services/visit-tech-relay');
         void relay.relayCustomerTextToVisitTech(relayInput)
@@ -2252,11 +2252,14 @@ function shouldSendFallbackInboundAlert({
     && !(From === process.env.ADAM_PHONE && To === process.env.ADAM_PHONE);
 }
 
-async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCount, leadPreference }) {
+// The technician line a text came to, or null for an office line.
+const techLineOf = (numberConfig, To) => (numberConfig?.type === 'tech_line' ? To : null);
+
+async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCount, leadPreference, techLine }) {
   try {
     const message = Body || `${mediaCount} photo${mediaCount === 1 ? '' : 's'}`;
     const stats = await ringSmsReplyBell({
-      customer, From, MessageSid, message,
+      customer, From, MessageSid, message, techLine,
       ...(leadPreference !== undefined ? { leadPreference } : {}),
     });
     return bellLanded(stats);
@@ -2297,11 +2300,12 @@ async function ringInboundNotifications(ctx) {
     if (customer && ringable && TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To)) {
       knownInboundNotified = await ringKnownCustomerBell({
         customer, From, MessageSid, Body, mediaCount, leadPreference,
+        techLine: techLineOf(numberConfig, To), // its holder gets a card and a banner from tech-line.js below
       });
     }
     if (lineType === 'tech_line' && ringable) {
       await require('../services/tech-line').notifyTechLineText({
-        lineNumber: To, from: From, body: Body, customer, mediaCount, standaloneReply,
+        lineNumber: To, from: From, body: Body, customer, mediaCount, standaloneReply, messageSid: MessageSid,
       }).catch((e) => logger.warn(`[tech-line] text notify failed: ${e.code || e.name || 'error'}`));
     }
     const repeatUnknownSender = await isRepeatUnknownSender({ customer, hasContent, smsLogEntry, From, MessageSid });

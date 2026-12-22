@@ -427,7 +427,10 @@ customer's message by this rule.
    customer texts and emails (`KEEP_OPEN_CONTACT_CATEGORIES`: `inbound_sms`, `inbound_email`; owner ruling
    2026-12-04 `"fast path"`) are also excluded from `quiet-72h` so they stay open until answered, closed by a
    person, or hit the 30-day `age30` safety ceiling; any left unanswered >72 hours also appear in the Monday review
-   bell (`monday-review-fell-off.js` `loadStaleOpenContacts`, linking to `/admin/communications?needsResponse=true`). Also kept:
+   bell (`monday-review-fell-off.js` `loadStaleOpenContacts`, linking to `/admin/communications?needsResponse=true`). A customer's call
+   request on an estimate (category `estimate_change_request` with a `call_back` button; owner 2026-12-22) stays the
+   same way: it closes when a person calls, texts or emails the customer, on Done, or at 30 days. Done or an answer
+   also closes its request row (`portal-inbox.js` `closeCallRequestsOfDoneAlerts`). Also kept:
    Activity-only rows, non-ops Claude-queue rows (`claudeQueue` other than `'ops-job'`, plus `sentToClaude`; owner 2026-12-15 `"OPS 72"`: main-bell `ops-job` dev/ops reminders expire after 72 quiet hours), and the rows of an emitter that raises a fresh row by itself while its
    condition holds (the row's first `RERING` match is `periodic`: held, never closed). Recently done offers Reopen for a
    `quiet-72h` row; the Reopen stamps `metadata.quietHoldFrom`, so the row gets 72 more hours (a relevance re-arm

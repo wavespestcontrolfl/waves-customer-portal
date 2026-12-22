@@ -476,12 +476,13 @@ async function createDraft(to, subject, body, threadId = null, inReplyTo = null)
 const SIGNATURE_CACHE_MS = 60 * 60 * 1000;
 let signatureCache = { value: '', at: 0 };
 
-async function getSendAsSignature() {
-  if (signatureCache.value && Date.now() - signatureCache.at < SIGNATURE_CACHE_MS) return signatureCache.value;
+// `fresh` skips the cache: the Email page's Refresh, after the owner edits the signature in Gmail.
+async function getSendAsSignature({ fresh = false } = {}) {
+  if (!fresh && signatureCache.value && Date.now() - signatureCache.at < SIGNATURE_CACHE_MS) return signatureCache.value;
   const gmail = await getGmail();
   const res = await gmail.users.settings.sendAs.get({ userId: 'me', sendAsEmail: ownAddress() });
   const signature = String(res?.data?.signature || '');
-  if (signature) signatureCache = { value: signature, at: Date.now() };
+  signatureCache = { value: signature, at: Date.now() };
   return signature;
 }
 

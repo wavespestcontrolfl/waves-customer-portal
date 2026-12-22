@@ -291,7 +291,7 @@ describe("Referrals queue: thank-you notes to write", () => {
     owed = [];
     await openQueue();
 
-    await screen.findByText("Submit Referral");
+    await screen.findByText("Submit referral");
     await waitFor(() => expect(listReads()).toHaveLength(1));
     expect(screen.queryByText(/Thank-you notes to write/)).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
