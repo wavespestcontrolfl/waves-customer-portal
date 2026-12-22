@@ -7,7 +7,7 @@ const { resolveEstimateLines, containerPricesAnything } = require('./estimate-re
 const SERVICE_MAP = {
   pest_control: {
     label: 'Pest Control',
-    serviceTypes: ['Quarterly Pest Control', 'Pest Control', 'General Pest Perimeter'],
+    serviceTypes: ['Quarterly Pest Control', 'Pest Control'],
     areaField: 'homeSqFt',
   },
   lawn_care: {
