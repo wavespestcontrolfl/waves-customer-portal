@@ -51,6 +51,8 @@ afterEach(() => {
 const Address = () => <output data-testid="address">{useLocation().search}</output>;
 const address = () => screen.getByTestId("address").textContent;
 const row = (name) => screen.findByRole("button", { name: new RegExp(name) });
+// The list focuses the row in an effect, so the row can be on screen a moment before it has focus.
+const rowFocused = (name) => waitFor(() => expect(screen.getByRole("button", { name: new RegExp(name) })).toHaveFocus());
 const nameBox = () => screen.getByRole("textbox", { name: "Name" });
 const search = () => screen.getByRole("searchbox", { name: "Search" });
 // The list's sections: [heading with its count, the rows]. The open Filters panel is no section.
@@ -110,7 +112,7 @@ describe("service catalog", () => {
     expect(screen.getByRole("button", { name: "Back" })).toHaveFocus();
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(await row("Roach Cleanout")).toHaveFocus();
+    await rowFocused("Roach Cleanout");
     expect(search()).toHaveValue("pest");
     expect(address()).toBe("?source=settings");
 
@@ -177,7 +179,7 @@ describe("service catalog", () => {
 
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(await row("Ant Trail")).toHaveFocus();
+    await rowFocused("Ant Trail");
     expect(confirm).toHaveBeenCalledTimes(2);
   });
 
@@ -261,7 +263,7 @@ describe("service catalog", () => {
 
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Catalog" }));
-    expect(await row("Ant Trail")).toHaveFocus();
+    await rowFocused("Ant Trail");
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(window.history.state.idx).toBe(list);
   });
@@ -308,7 +310,7 @@ describe("service catalog", () => {
     }
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(await row("Flea Visit")).toHaveFocus();
+    await rowFocused("Flea Visit");
     expect(address()).toBe("");
   });
 

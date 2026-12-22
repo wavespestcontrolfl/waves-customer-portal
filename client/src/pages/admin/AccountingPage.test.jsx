@@ -168,18 +168,19 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Chart of Accounts" }));
     expect(await screen.findByText("Capital One Operating Checking")).toBeTruthy();
 
-    const filter = screen.getByRole("searchbox", { name: "Filter accounts" });
+    const filter = screen.getByRole("searchbox", { name: "Search accounts" });
     fireEvent.change(filter, { target: { value: "no match" } });
     expect(screen.getByText("No accounts found.")).toBeTruthy();
     fireEvent.change(filter, { target: { value: "" } });
     expect(screen.queryByText("No accounts found.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "View Register" }));
+    fireEvent.click(screen.getByRole("button", { name: /Capital One Operating Checking/ }));
     await waitFor(() => expect(screen.getByText("Stripe payout settled")).toBeTruthy());
-    expect(screen.getByText(/Showing 1–1 of 150/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Next" }).disabled).toBe(false);
+    expect(screen.getByText("1–100 of 150 entries")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Next page" }).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
     // New Account dialog switches Account Subtype options to match selected Account Type using canonical statement subtypes
-    fireEvent.click(screen.getByRole("button", { name: "New Account" }));
+    fireEvent.click(screen.getByRole("button", { name: "New account" }));
     const typeSelect = screen.getByLabelText("Account Type");
     const subSelect = screen.getByLabelText("Account Subtype");
     fireEvent.change(typeSelect, { target: { value: "asset" } });
@@ -387,6 +388,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
               matched: true,
               partial_feed: false,
               masks: ["3965", "3098"],
+              balance_as_of: "2026-11-30",
               as_of: "2026-12-01",
             },
           ],
@@ -434,11 +436,16 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     });
 
     render(<AccountingPage />);
+    const start = await screen.findByRole("button", { name: "Start reconciliation" });
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
     expect(await screen.findByText(/Live Plaid Balance \(••3965 \+ ••3098\)/)).toBeTruthy();
     expect(screen.getByText(/Matched \$0\.00/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Use Plaid Balance" }));
     expect(screen.getByLabelText("Statement Ending Balance ($)").value).toBe("16974.03");
+    // The balance carries the feed's own date, not the day the page was opened.
+    expect(screen.getByLabelText("Statement Ending Date").value).toBe("2026-11-30");
 
     // Open an existing in-progress workspace via fetch mock by switching reconciliations
     // Trigger Auto-Clear Plaid Lines directly after opening workspace

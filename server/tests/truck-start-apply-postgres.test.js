@@ -385,6 +385,20 @@ postgres('truck sets the shift start on PostgreSQL (GATE_TRUCK_CLOCK_IN=start)',
       expect(bells).toHaveLength(0);
     });
 
+    test('the app says the truck tracks a technician only with a linked truck and a signed agreement', async () => {
+      const tracks = async (id) => (await timeTracking.getStatus(id)).truckTracksMe;
+      const link = (id, imei) => database('technicians').where({ id }).update({ bouncie_imei: imei });
+      const id = await makeTech();
+      expect(await tracks(id)).toBe(false);
+      await link(id, '  ');
+      expect(await tracks(id)).toBe(false);
+      await link(id, `qa-${id.slice(0, 8)}`);
+      expect(await tracks(id)).toBe(true);
+      const unsigned = await makeTech({ signedAt: null });
+      await link(unsigned, `qa-${unsigned.slice(0, 8)}`);
+      expect(await tracks(unsigned)).toBe(false);
+    });
+
     test('the real agreement query honors completedBy (rolled back, nothing kept)', async () => {
       const tech = await makeTech({ signedAt: null });
       const key = `qa-truck-start-${randomUUID().slice(0, 8)}`;

@@ -11,7 +11,7 @@ vi.mock('../../hooks/useFeatureFlag', () => ({ useFeatureFlag: () => false, useF
 vi.mock('../../components/tech/TechIntelligenceBar', () => ({ default: () => <div>Field assistant</div> }));
 vi.mock('../../components/tech/TechNoticeFeed', () => ({ default: () => null }));
 vi.mock('../../components/tech/CreateProjectModal', () => ({ default: () => null, wdoFeeSeedFromVisit: () => null }));
-vi.mock('../../components/tech/TechTimeTrackingCard', () => ({ default: () => <div>Shift time</div> }));
+vi.mock('../../components/tech/TechTimeTrackingCard', () => ({ default: ({ visitDone }) => <div data-testid="shift-time">{visitDone ? 'A visit is done' : 'No visit done'}</div> }));
 vi.mock('../../components/tech/TechServicePhotosModal', () => ({ default: ({ serviceId }) => <div>Photos for {serviceId}</div> }));
 vi.mock('../../components/tech/TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('../../components/tech/FieldLeadModal', () => ({ default: () => null }));
@@ -70,6 +70,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
+
+// GPS closes a shift only after a completed visit, so the clock card needs this fact.
+it.each([
+  ['a completed visit of their own', [row('one', { status: 'completed' })], 'A visit is done'],
+  ['a skipped visit', [row('one', { status: 'skipped' })], 'No visit done'],
+  ["another technician's completed visit", [row('one'), row('other', { technicianId: 'other-tech', status: 'completed' })], 'No visit done'],
+])('tells the clock card about %s', async (_, services, expected) => {
+  rows = services;
+  mount();
+  await screen.findByText(/\d of 1 stops complete/);
+  expect(screen.getByTestId('shift-time')).toHaveTextContent(expected);
+});
 
 // The Visit Brief lives in the open visit; every open refetches its details.
 const openBrief = async () => fireEvent.click(await screen.findByRole('button', { name: /Fixture two/ }));

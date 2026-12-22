@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UiSurface } from "../../ui";
+import { INTEGRATION_CATEGORIES, buildHubItems, filterHubItems, normalizeCategoryKey } from "./integrationsHubCatalog";
 import IntegrationsHubTab from "./IntegrationsHubTab";
 
 vi.mock("../../../hooks/useIsMobile", () => ({ default: () => false }));
@@ -128,6 +129,31 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe("integration tabs", () => {
+  it("keeps six tabs, and links saved with an old category open the tab that holds it", () => {
+    expect(INTEGRATION_CATEGORIES.map((c) => c.label)).toEqual(["All", "Needs attention", "Messaging", "Marketing", "Operations", "Systems"]);
+    for (const [old, tab] of [["ads", "marketing"], ["social", "marketing"], ["mobile", "messaging"], ["payments", "operations"], ["fleet", "operations"], ["ai", "systems"], ["data", "systems"], ["infra", "systems"], ["nope", "all"]]) {
+      expect(normalizeCategoryKey(old)).toBe(tab);
+    }
+  });
+
+  it("puts every integration in exactly one of the four group tabs", () => {
+    const items = ["Messaging", "Mobile & Push", "Advertising", "Social & Listings", "Payments & Billing", "Fleet", "AI Providers", "Data & Research", "Infrastructure"]
+      .map((category, i) => ({ id: `synthetic-${i}`, name: `Synthetic ${i}`, category, health: { status: "connected" }, gates: [], env: [] }));
+    const all = buildHubItems({ integrations: items });
+    const grouped = ["messaging", "marketing", "operations", "systems"].flatMap((tab) => filterHubItems(all, tab, ""));
+    expect(grouped.map((i) => i.id).sort()).toEqual(all.map((i) => i.id).sort());
+  });
+
+  it("claims on or off only for a real gate", async () => {
+    mountHub();
+    fireEvent.click(await screen.findByText("LinkedIn"));
+    const dialog = screen.getByRole("dialog", { name: "LinkedIn details" });
+    expect(within(dialog).getByText("Used for")).toBeInTheDocument();
+    expect(within(dialog).queryByText("What is on")).not.toBeInTheDocument();
+  });
 });
 
 describe("IntegrationsHubTab", () => {
@@ -553,11 +579,11 @@ describe("IntegrationsHubTab", () => {
     expect(await screen.findByText("Railway")).toBeInTheDocument();
     expect(screen.getByText("Apple Wallet Pass")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Infra" }));
+    fireEvent.click(screen.getByRole("button", { name: "Systems" }));
     expect(screen.getByText("Railway")).toBeInTheDocument();
     expect(screen.queryByText("Apple Wallet Pass")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Mobile" }));
+    fireEvent.click(screen.getByRole("button", { name: "Messaging" }));
     expect(screen.getByText("Apple Wallet Pass")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Apple Wallet Pass"));
     const walletDialog = screen.getByRole("dialog", { name: "Apple Wallet Pass details" });

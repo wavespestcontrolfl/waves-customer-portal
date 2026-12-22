@@ -6934,6 +6934,11 @@ const NON_TRUE_MODE_GATES = Object.freeze({
   GATE_CALL_CRM_ADDRESS_LINK: { values: new Set(['off', 'false', 'shadow', 'true']) },
   GATE_SHARED_ADDRESS_RESOLVER: { values: new Set(['off', 'shadow', 'live']) },
   GATE_EMAIL_DECISION_ROUTER: { values: new Set(['off', 'shadow', 'live']) },
+  GATE_CANCEL_AUTOFILL_SMS: { values: new Set(['off', 'false', 'shadow', 'live', 'true']) },
+  // 'true' is not a mode here: the reader takes only shadow | live, so it reads as off.
+  GATE_CARD_ASK_RETURNING_ONETIME: { values: new Set(['off', 'false', 'shadow', 'live']) },
+  GATE_FIELD_FINDING_ESTIMATE_PHOTOS: { values: new Set(['off', 'false', 'pilot', 'true']) },
+  GATE_ONE_BREATH_CLOSEOUT: { values: new Set(['off', 'false', 'pilot', 'true']) },
 });
 
 function knownGateCatalog() {

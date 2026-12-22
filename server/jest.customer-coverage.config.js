@@ -8,7 +8,11 @@
  * HTTP contract tests can cover them honestly; imposing their present ~20%
  * result would create a low-value gate rather than useful protection.
  */
+const { transform, transformIgnorePatterns } = require('./jest.config');
+
 module.exports = {
+  transform,
+  transformIgnorePatterns,
   testEnvironment: 'node',
   testMatch: [
     '<rootDir>/tests/auth-token.test.js',

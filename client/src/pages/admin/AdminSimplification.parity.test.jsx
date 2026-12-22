@@ -48,12 +48,12 @@ describe("preserved Settings and diagnostic capabilities", () => {
     expect(await screen.findByText("Fixture operator")).toBeInTheDocument();
     expect(screen.getByText(/operator@example.invalid/)).toBeInTheDocument();
     expect(screen.getByText(new RegExp(userRole))).toBeInTheDocument();
-    expect(screen.getByText("Logged In As")).toBeInTheDocument();
+    expect(screen.getByText("Signed in as")).toBeInTheDocument();
     expect(screen.queryByText("Team Members")).not.toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/auth/me"))).toHaveLength(1);
     cleanup();
     mount(<SettingsPage />);
-    expect(await screen.findByText("Logged In As")).toBeInTheDocument();
+    expect(await screen.findByText("Signed in as")).toBeInTheDocument();
     expect(screen.getByText("Fixture operator")).toBeInTheDocument();
   });
 
@@ -142,7 +142,7 @@ describe("preserved Settings and diagnostic capabilities", () => {
   it("does not load credential configuration for a technician deep link", async () => {
     role = "technician";
     mount(<SettingsPage />, "/admin/settings?tab=integrations");
-    expect(await screen.findByText("Logged In As")).toBeInTheDocument();
+    expect(await screen.findByText("Signed in as")).toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => url.includes("/integrations/health"))).toBe(false);
   });
 });

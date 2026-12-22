@@ -109,7 +109,9 @@ function readGateIndex() {
   try {
     for (const line of fs.readFileSync(GATE_INDEX, 'utf8').split('\n')) {
       const m = line.match(/^- `(GATE_[A-Z0-9_]+)` — (?:`[^`]+`(?:, )?)+(?: — (.*))?$/);
-      if (m) names.set(m[1], m[2] || null);
+      // The index leads each description with a [permanent] / [rollout]
+      // lifecycle tag. It is a note for cleanup sweeps, not a description.
+      if (m) names.set(m[1], (m[2] || '').replace(/^\[(?:permanent|rollout)\]\s*/, '') || null);
     }
   } catch {
     // unreadable index → catalogue fallback below
@@ -155,7 +157,7 @@ function classifyGateReader(name, files, source) {
     const src = source(file);
     if (src.includes(`process.env.${name} === 'true'`)) strict = true;
     if (src.includes(`gateEnvValue('${name}')`)) loose = true;
-    if (src.includes(`process.env.${name} !== 'false'`)) defaultOn = true;
+    if (src.includes(`process.env.${name} !== 'false'`) || src.includes(`process.env.${name} === 'false'`)) defaultOn = true;
   }
   if (strict && loose) return 'mixed';
   if (loose) return 'loose';
@@ -167,7 +169,7 @@ function classifyGateReader(name, files, source) {
 // files docs/gate-index.md lists), not only feature-gates.js (codex #7732):
 // 'strict' = every reader compares to exactly 'true'; 'loose' = every reader
 // uses gateEnvValue (1 / true / on, any case); 'mixed' = both; 'default_on' =
-// every reader compares `!== 'false'` (unset reads as on). Built once per
+// every reader compares to 'false' only (unset reads as on). Built once per
 // process from the source files; a file that cannot be read adds nothing.
 let readerKindCache = null;
 function readerKinds() {

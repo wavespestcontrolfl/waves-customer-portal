@@ -761,9 +761,16 @@ describe("Settings audit fixes", () => {
     });
     mount("link-library");
     await screen.findByText("Second link");
+    // Remove asks first: the way out sends nothing.
     fireEvent.click(screen.getByRole("button", { name: "Remove First link" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(fetch.mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Remove First link" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove link" }));
     await waitFor(() => expect(held).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Remove Second link" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove link" }));
     await waitFor(() => expect(screen.queryByText("Second link")).not.toBeInTheDocument());
     held.resolve();
     await settle();
@@ -794,6 +801,16 @@ describe("Feature gates flip switch", () => {
       return response(fixtureFor(url, options));
     });
   }
+
+  it("says when an unset gate is on by default", async () => {
+    override({ "/admin/settings/gates": () => response({ flipAvailable: false, gates: [
+      { ...gates[0], name: "GATE_SYNTH_DEFAULT_ON", readsOn: true },
+      gates[0],
+    ] }) });
+    mount("gates");
+    expect(await screen.findByText("Not set, on by default")).toBeInTheDocument();
+    expect(screen.getByText("Not set", { exact: true })).toBeInTheDocument();
+  });
 
   it("shows no switches unless the server allows flipping", async () => {
     stubGates(false);
