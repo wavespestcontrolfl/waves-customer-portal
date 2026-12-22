@@ -3754,6 +3754,12 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints, permissions, tier pricing, every settings URL, and Railway as the place to set a mode.
 **Revisit if** the owner wants to pick a gate's mode from Settings.
 
+## 2026-12-22 — Agents Auto-Dispatch: phone-first look
+
+**Decision** The direct-link Auto-Dispatch tab moves from its own inline styles to the shared admin components. Recent runs opens with five runs plus the linked one, because a phone stacks up to 50 runs above the decisions. The policy text folds under "Current policy". A search box covers the loaded decisions and hides rows without unmounting them, so a failed save stays with its visit.
+**Retained** Endpoints, payloads, refresh timing, the run link in the address, the lock and exclusion controls, and the dry-run disclosure about audit records and geocoding.
+**Revisit if** Auto-Dispatch returns to the visible tab row.
+
 ## 2026-12-22 — Agents Drafts: phone-first look
 
 **Decision** The Drafts tab moves from inline `D` styles to the shared admin components: search first, draft types in one swipe row, dot tags, 14px floor and 44px targets. Approve & send, Revise and Reject sit on one row at their natural widths, so all three fit a phone; the links to the thread and the assessment sit under them. Search covers the loaded drafts only and says so when nothing matches. It never hides a draft whose revision is open, because that would drop the typed text.
@@ -3772,3 +3778,9 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner found the notes too wordy: the tech should look for two seconds and know what to do. The owner picked labels over numbered steps and one large heads-up.
 **Retained** Every stored word: an older full-sentence note shows whole under a label for its kind. Stored notes, code redaction and the access-code line are unchanged.
 **Revisit if** the owner wants older notes shortened too; that needs a paid AI pass.
+
+## 2026-12-22 — Agents Shadow: every write asks first
+
+**Decision** Reject, Dismiss, Resume and the shadow/suggest switch now use the tab's existing confirmation, as Approve, Accept and Enable auto-send already did (owner OK 2026-12-22). Each dialog states the effect: a rejected profile or dismissed proposal cannot be brought back, and Resume makes paid AI calls.
+**Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
+**Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.

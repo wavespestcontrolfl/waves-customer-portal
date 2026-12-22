@@ -38,10 +38,14 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/communications/agent-draft` | admin-communications |
 | POST | `/api/admin/communications/ai-draft` | admin-communications |
 | GET | `/api/admin/communications/blocked-numbers` | admin-communications |
+| POST | `/api/admin/communications/customer-link` | admin-communications |
 | GET | `/api/admin/communications/link-library` | admin-communications |
 | GET | `/api/admin/communications/log` | admin-communications |
 | POST | `/api/admin/communications/messages/read` | admin-communications |
+| POST | `/api/admin/communications/moving-link` | admin-communications |
 | POST | `/api/admin/communications/name-check` | admin-communications |
+| POST | `/api/admin/communications/reschedule-link` | admin-communications |
+| POST | `/api/admin/communications/reservice-link` | admin-communications |
 | POST | `/api/admin/communications/rewrite-sms` | admin-communications |
 | POST | `/api/admin/communications/send-howto` | admin-communications |
 | POST | `/api/admin/communications/send-prep` | admin-communications |
@@ -331,6 +335,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/knowledge/lookup` | tech-knowledge |
 | POST | `/api/tech/knowledge/query` | tech-knowledge |
 | GET | `/api/tech/knowledge/reference` | tech-knowledge |
+| GET | `/api/tech/knowledge/species-photos/:id` | tech-knowledge |
 | POST | `/api/tech/lawn-diagnostic` | tech-lawn-diagnostic |
 | POST | `/api/tech/lawn-diagnostic/:id/lead` | tech-lawn-diagnostic |
 | POST | `/api/tech/lawn-diagnostic/:id/send` | tech-lawn-diagnostic |

@@ -86,6 +86,7 @@ import { pruneRecapClipDrafts } from '../../lib/completion-resume-store';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import useSavedFastCompletions, { projectReportTool, savedAtLabel, withSavedCompletions } from '../../hooks/useSavedFastCompletions';
 import TechServicePhotosModal from '../../components/tech/TechServicePhotosModal';
+import { useGlassesActiveStop } from '../../hooks/useGlassesStopPhotos';
 import TechTreatmentZoneModal from '../../components/tech/TechTreatmentZoneModal';
 import { detectServiceCategory } from '../../lib/service-colors';
 import TechTimeTrackingCard from '../../components/tech/TechTimeTrackingCard';
@@ -982,7 +983,7 @@ export default function TechHomePage({ section = 'today' }) {
   const selectedVisit = findSelectedStop(stops, selectedVisitKey);
   const selectedTargetService = resolveSelectedService(selectedVisit, selectedVisitKey);
   // The stop the tech is at: of the stops on site, the one arrived at last.
-  const fieldNextStop = currentStopOf(stops);
+  const fieldNextStop = useGlassesActiveStop(currentStopOf(stops), { loading, error: scheduleError });
   // Reconcile FORWARD to the most advanced live member (codex r4): a sibling
   // that an admin/GPS signal already put on site pulls the whole stop to
   // on_site; the server's on-site path accepts an en_route primary.

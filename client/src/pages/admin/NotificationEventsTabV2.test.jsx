@@ -1,0 +1,62 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import NotificationEventsTabV2 from "./NotificationEventsTabV2";
+
+const text = (id, name, body, is_active = true) => ({ id, template_key: `${id}_key`, name, body, is_active });
+const EVENTS = { events: [
+  { event_key: "visit.reminder", name: "Visit reminder", fires_when: "The day before", channels_expected: ["sms"], sms_templates: [text("r1", "Reminder text", "See you tomorrow"), text("r2", "Second reminder", "Nearly there", false)] },
+  { event_key: "invoice.sent", name: "Invoice sent", description: "An invoice was issued.", channels_expected: ["email", "sms"], sms_templates: [] },
+  { event_key: "report.ready", name: "Report ready", channels_expected: ["email"] },
+  { event_key: "__sms_only__", name: "Channel-only - SMS", sms_templates: [text("u1", "Loose text", "Hello"), text("u2", "Other loose text", "Hi")] },
+] };
+const headings = () => screen.queryAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+
+beforeEach(() => {
+  window.location.hash = "#tab=events";
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => EVENTS })));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.location.hash = ""; });
+
+it("lists every automation with its texts and their On or Off, and nothing on it can change a text", async () => {
+  render(<NotificationEventsTabV2 />);
+  await screen.findByText("Visit reminder");
+  expect(headings()).toEqual(["Visit reminder", "Invoice sent", "Report ready"]);
+  expect(screen.getByRole("button", { name: "Open Reminder text in Text templates" })).toHaveTextContent("On");
+  expect(screen.getByRole("button", { name: "Open Second reminder in Text templates" })).toHaveTextContent("Off");
+  // Only a trigger that should send a text is missing one.
+  expect(screen.getAllByText("No text is linked to this trigger.")).toHaveLength(1);
+  expect(screen.getByText(/2 more texts are not linked/)).toBeInTheDocument();
+  expect(screen.queryByRole("switch")).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("opens the one text editor on the chosen text, and the full list for unlinked ones", async () => {
+  render(<NotificationEventsTabV2 />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Reminder text in Text templates" }));
+  expect(window.location.hash).toBe("#tab=templates&key=r1_key");
+  fireEvent.click(screen.getByRole("button", { name: "Open Text templates" }));
+  expect(window.location.hash).toBe("#tab=templates");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("searches the automation and the wording it sends", async () => {
+  render(<NotificationEventsTabV2 />);
+  const box = await screen.findByRole("searchbox", { name: "Search automations" });
+  fireEvent.change(box, { target: { value: "tomorrow visit" } });
+  expect(headings()).toEqual(["Visit reminder"]);
+  expect(screen.getByText("1 of 3 automations")).toBeInTheDocument();
+  fireEvent.change(box, { target: { value: "loose" } });
+  expect(headings()).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(headings()).toHaveLength(3);
+});
+
+it("shows a failed load as an error with a retry, not as an empty list", async () => {
+  fetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ error: "Example outage" }) });
+  render(<NotificationEventsTabV2 />);
+  expect(await screen.findByText(/Automations could not load: Example outage/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("Visit reminder")).toBeInTheDocument();
+});

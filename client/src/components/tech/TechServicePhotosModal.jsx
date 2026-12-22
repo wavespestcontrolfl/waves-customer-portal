@@ -26,16 +26,20 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useServicePhotoRecovery, { createServicePhotoDeviceIdentity } from '../../hooks/useServicePhotoRecovery';
 import useGlassesServicePhoto from '../../hooks/useGlassesServicePhoto';
+import { useStopPhotosOnPhone } from '../../hooks/useGlassesStopPhotos';
+import { MAX_VISIT_PHOTOS, isDraftOfStopPhoto, onStopPhotosChanged, removeStopPhoto } from '../../lib/glasses-stop-photos';
+import { getServicePhotoDraft } from '../../lib/completion-resume-store';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { ensureCurrentDeviceIdentity, getServicePhotos } from '../../lib/service-photo-recovery';
 import { DVH } from '../../lib/viewportUnits';
 import TechPhotoMarksModal from './TechPhotoMarksModal';
+import { useVisitPhotoDelete } from './VisitPhotoReview';
 import { UiSurface, Button, Field, Input, ActionFeedback, cn } from '../ui';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
 
 const API = import.meta.env.VITE_API_URL || '';
-const MAX_SERVICE_PHOTOS = 10;
+const MAX_SERVICE_PHOTOS = MAX_VISIT_PHOTOS;
 const PHOTO_TYPES = ['before', 'after', 'progress', 'issue'];
 // Mirrors MARKABLE_PHOTO_TYPES in tech-track.js. 'before' is definitionally
 // pre-treatment, so it can never carry treated-point marks.
@@ -149,7 +153,43 @@ function GlassesPhotoButton({ glasses, disabled }) {
   </>;
 }
 
-function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, onMark }) {
+// Glasses photos that could not join the visit by themselves: it was already
+// completed, it is full, or the upload failed. Nothing is added without his tap.
+// `onAdd(file)` starts the window's own upload; it answers false when it did not start.
+function PhotosOnPhone({ serviceId, staffId, completed, locked, addBlocked, onAdd }) {
+  const { photos, reload } = useStopPhotosOnPhone(serviceId);
+  const [confirmAndRun, dialog] = useLockedConfirm();
+  if (!photos.length) return null;
+  const add = async ({ item, file }) => {
+    const pending = onAdd(file);
+    if (!pending) return;
+    // After a failed upload this window's own saved draft may hold the photo. Any other draft is another photo.
+    if ((await pending) || isDraftOfStopPhoto(await getServicePhotoDraft(String(serviceId), staffId), item)) await removeStopPhoto(item);
+    reload();
+  };
+  const remove = ({ item }) => confirmAndRun('Delete this glasses photo from the phone?', { title: 'Delete photo?', confirmLabel: 'Delete', cancelLabel: 'Keep' }, async () => {
+    await removeStopPhoto(item);
+    reload();
+  });
+  return <>
+    <h3 className="tech-visit-section-title !mt-6">Still on this phone ({photos.length})</h3>
+    <p className="tech-visit-muted">{completed
+      ? 'This visit is completed. A photo that you add goes on the customer’s report.'
+      : 'These glasses photos are not on the visit yet.'}</p>
+    <div className="tech-visit-photo-grid">
+      {photos.map((entry, index) => <article key={entry.item.id} className="tech-visit-photo">
+        <img src={entry.url} alt={`Glasses photo ${index + 1}`} className="tech-visit-photo-image" />
+        <Button className="tech-visit-action" disabled={locked || addBlocked} aria-label={`Add glasses photo ${index + 1}`} onClick={() => add(entry)}>Add</Button>
+        <Button variant="ghost" className="tech-visit-action" disabled={locked} aria-label={`Delete glasses photo ${index + 1}`} onClick={() => remove(entry)}>Delete</Button>
+      </article>)}
+    </div>
+    {dialog}
+  </>;
+}
+
+function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, onMark, serviceId, locked, onError }) {
+  const [remove, dialog] = useVisitPhotoDelete(serviceId, { onDone: onReload, onError });
+  useEffect(() => onStopPhotosChanged(serviceId, onReload), [serviceId, onReload]);
   const title = count => <h3 className="tech-visit-section-title">Attached{count}</h3>;
   if (loading) return <>{title('')}<ActionFeedback className="tech-visit-feedback">Loading…</ActionFeedback></>;
   if (loadError) return <>
@@ -169,9 +209,11 @@ function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, 
           </a>
           {/* Existing marking gate and eligible photo types stay authoritative. */}
           {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="secondary" className="tech-visit-action" onClick={(event) => { event.currentTarget.focus(); onMark(photo); }}>Mark spots</Button>}
+          {photo.staged && <Button variant="ghost" className="tech-visit-action" disabled={locked} aria-label={`Delete ${photo.photo_type} photo`} onClick={() => { onError(''); remove(photo); }}>Delete</Button>}
         </article>)}
       </div>
     )}
+    {dialog}
   </>;
 }
 
@@ -199,6 +241,11 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   const [markTarget, setMarkTarget] = useState(null);
   const fileInputRef = useRef(null);
 
+  const applyFreshPhotos = useCallback((data) => {
+    setPhotos(data.photos || []);
+    setVisitSnapshot(data.visit || null);
+    setVisitReadReady(true);
+  }, []);
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     setLoading(true);
@@ -206,11 +253,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
     try {
       ensureCurrentDeviceIdentity(deviceIdentity.staffId);
       const data = await getServicePhotos(serviceId, deviceIdentity.token);
-      if (sequence === loadSequence.current) {
-        setPhotos(data.photos || []);
-        setVisitSnapshot(data.visit || null);
-        setVisitReadReady(true);
-      }
+      if (sequence === loadSequence.current) applyFreshPhotos(data);
     } catch (err) {
       if (sequence === loadSequence.current) {
         setVisitReadReady(false);
@@ -218,7 +261,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
       }
     }
     if (sequence === loadSequence.current) setLoading(false);
-  }, [deviceIdentity.staffId, deviceIdentity.token, serviceId]);
+  }, [applyFreshPhotos, deviceIdentity.staffId, deviceIdentity.token, serviceId]);
 
   useEffect(() => {
     setVisitReadReady(false);
@@ -226,11 +269,6 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   }, [serviceId]);
   useEffect(() => { void load(); return () => { loadSequence.current += 1; }; }, [load]);
 
-  const applyFreshPhotos = useCallback((data) => {
-    setPhotos(data.photos || []);
-    setVisitSnapshot(data.visit || null);
-    setVisitReadReady(true);
-  }, []);
   const uploadSucceeded = useCallback((data) => {
     setStatusMsg(data.photo?.staged
       ? 'Photo saved — it will attach when the visit is completed'
@@ -382,7 +420,8 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
           />
           {errorMsg && <ActionFeedback error className="tech-visit-feedback">{errorMsg}</ActionFeedback>}
           {statusMsg && <p role="status" className="tech-visit-muted">{statusMsg}</p>}
-          <AttachedPhotos photos={photos} loading={photoListLoading} loadError={loadError} onReload={load} marksSupported={marksSupported} onMark={setMarkTarget} />
+          <AttachedPhotos photos={photos} loading={photoListLoading} loadError={loadError} onReload={load} marksSupported={marksSupported} onMark={setMarkTarget} serviceId={serviceId} locked={locked} onError={setErrorMsg} />
+          <PhotosOnPhone serviceId={serviceId} staffId={deviceIdentity.staffId} completed={completedVisit} locked={locked} addBlocked={glassesBlocked} onAdd={(file) => uploadSelectedPhoto(file, { photoType, caption })} />
         </div>
       </section>
       {markTarget && <TechPhotoMarksModal serviceId={serviceId} photo={markTarget} darkSurface={darkSurface} onClose={() => setMarkTarget(null)} />}

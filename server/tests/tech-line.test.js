@@ -3,11 +3,17 @@
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/technician-eligibility', () => {
+  const actual = jest.requireActual('../services/technician-eligibility');
+  return { ...actual, absentTechDays: jest.fn(async () => new Set()) };
+});
 jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn(async () => ({ sent: 1 })) }));
 
 const db = require('../models/db');
 const PushService = require('../services/push-notifications');
+const eligibility = require('../services/technician-eligibility');
 const techLine = require('../services/tech-line');
+const { etDateString } = require('../utils/datetime-et');
 
 const LINE = '+19413529161';
 const HOLDER = { id: 'tech-1', name: 'Tech One', phone: '941-555-0101', employment_status: 'active', field_dispatchable: true };
@@ -23,6 +29,7 @@ function chain({ first = undefined, inserted = [] } = {}) {
 beforeEach(() => {
   jest.clearAllMocks();
   delete process.env.GATE_TECH_LINES;
+  eligibility.absentTechDays.mockImplementation(async () => new Set());
 });
 
 describe('technicianForLine / ringTargetForLine', () => {
@@ -57,6 +64,48 @@ describe('technicianForLine / ringTargetForLine', () => {
   test('a DB failure fails soft to null', async () => {
     db.mockImplementation(() => ({ where: () => ({ first: async () => { throw new Error('pg down'); } }) }));
     await expect(techLine.ringTargetForLine(LINE)).resolves.toBeNull();
+  });
+});
+
+describe('a day the holder does not work', () => {
+  const offToday = async () => new Set([`tech-1:${etDateString()}`]);
+
+  test('off today: their cell does not ring, so the office list answers', async () => {
+    eligibility.absentTechDays.mockImplementation(offToday);
+    db.mockImplementation(() => chain({ first: HOLDER }));
+    await expect(techLine.ringTargetForLine(LINE)).resolves.toBeNull();
+    const today = etDateString();
+    expect(eligibility.absentTechDays).toHaveBeenCalledWith(db, { dateFrom: today, dateTo: today, technicianIds: ['tech-1'] });
+  });
+
+  test('another technician off today does not silence this line', async () => {
+    eligibility.absentTechDays.mockImplementation(async () => new Set([`tech-2:${etDateString()}`]));
+    db.mockImplementation(() => chain({ first: HOLDER }));
+    await expect(techLine.ringTargetForLine(LINE)).resolves.toBe('+19415550101');
+  });
+
+  test('a failed work-day read rings the office list', async () => {
+    eligibility.absentTechDays.mockRejectedValue(new Error('pg down'));
+    db.mockImplementation(() => chain({ first: HOLDER }));
+    await expect(techLine.ringTargetForLine(LINE)).resolves.toBeNull();
+  });
+
+  test('a text on an off day keeps the card and sends no push', async () => {
+    eligibility.absentTechDays.mockImplementation(offToday);
+    const inserted = [];
+    db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted }) : chain({ first: HOLDER })));
+    await expect(techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body: 'Hello' })).resolves.toBe(true);
+    expect(inserted).toHaveLength(1);
+    expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
+  });
+
+  test('a failed work-day read never loses the push for a text', async () => {
+    eligibility.absentTechDays.mockRejectedValue(new Error('pg down'));
+    const inserted = [];
+    db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted }) : chain({ first: HOLDER })));
+    await techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body: 'Hello' });
+    expect(inserted).toHaveLength(1);
+    expect(PushService.sendToAdminUser).toHaveBeenCalledTimes(1);
   });
 });
 
