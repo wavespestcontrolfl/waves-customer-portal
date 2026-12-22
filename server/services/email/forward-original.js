@@ -1,8 +1,7 @@
 const db = require('../../models/db');
 const { encodeEmailBody } = require('./send-message');
+const { MAX_BYTES, totalSize } = require('./email-files');
 
-// Gmail takes 25 MB with attachments encoded, which grows them by about a third.
-const MAX_BYTES = 18 * 1024 * 1024;
 const refuse = (operatorMessage) => Object.assign(new Error(operatorMessage), { operatorMessage });
 
 // The original goes inside our own message, so the tags of its page go; its styles stay.
@@ -20,7 +19,8 @@ function quotedOriginal(email) {
 
 // What a forward adds to a send: the original message under ours, and every file it carried.
 // Undefined when the send forwards nothing. It throws rather than forward an incomplete original.
-async function loadForward(emailId, gmail, conn = db) {
+// `added` is what staff attached beside it: both share one size limit.
+async function loadForward(emailId, gmail, { conn = db, added } = {}) {
   if (!emailId) return undefined;
   const email = await conn('emails').where({ id: emailId }).first();
   if (!email) throw refuse('The email you are forwarding is no longer here. Nothing was sent.');
@@ -30,7 +30,7 @@ async function loadForward(emailId, gmail, conn = db) {
   } catch (err) {
     throw refuse('Gmail could not open the email you are forwarding. Nothing was sent. Try again.');
   }
-  if (files.reduce((sum, file) => sum + file.size, 0) > MAX_BYTES) throw refuse('The attachments are too large to forward (18 MB at most). Nothing was sent.');
+  if (totalSize(files) + totalSize(added) > MAX_BYTES) throw refuse('The attachments are too large to forward (18 MB at most). Nothing was sent.');
   const attachments = [];
   try {
     for (const { load, size, ...file } of files) attachments.push({ ...file, content: await load() });

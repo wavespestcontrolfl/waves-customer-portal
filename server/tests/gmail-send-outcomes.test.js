@@ -59,6 +59,15 @@ test('a forward uploads the original with its files, and Bcc still reaches Gmail
     Buffer.from('pdf bytes').toString('base64'), 'filename=attachment-2.pdf', Buffer.from('unnamed bytes').toString('base64'), '<logo@fixture>', Buffer.from('png bytes').toString('base64')]) expect(sent).toContain(piece);
 });
 
+test('a reply with files stays in its conversation', async () => {
+  acceptedData = { id: 'synthetic-message' };
+  await gmail.sendMessage('fixture@example.test', 'Re: Synthetic', '<p>Here it is</p>', 'thread-1', '<source@fixture>', { attachments: [{ filename: 'plan.pdf', contentType: 'application/pdf', content: Buffer.from('pdf bytes') }] });
+  const chunks = [];
+  for await (const chunk of requests[0].data) chunks.push(Buffer.from(chunk));
+  const sent = Buffer.concat(chunks).toString();
+  for (const piece of ['{"threadId":"thread-1"}', 'In-Reply-To: <source@fixture>', 'References: <source@fixture>', '<p>Here it is</p>', 'filename=plan.pdf', Buffer.from('pdf bytes').toString('base64')]) expect(sent).toContain(piece);
+});
+
 test('an unanswered forward stays uncertain, like any other send', async () => {
   providerFailure = { code: 'ETIMEDOUT' };
   await expect(gmail.sendMessage('fixture@example.test', 'Fwd', 'Fixture', null, null, { forward: { html: '', attachments: [] } }))
