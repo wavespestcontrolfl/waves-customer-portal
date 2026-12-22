@@ -17,6 +17,7 @@ const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
   'pages/admin/EmailTemplateList.jsx',
+  'pages/admin/EmailTemplateEditor.jsx',
   'pages/admin/SmsTemplateEditor.jsx',
   'pages/admin/SmsTemplateList.jsx',
   'pages/admin/SmsTemplateVariants.jsx',
