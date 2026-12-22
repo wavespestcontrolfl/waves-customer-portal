@@ -1792,9 +1792,7 @@ function MobileSheet({
             padding: "8px 16px 12px",
           }}
         >
-          {" "}
           <div>
-            {" "}
             <div
               style={{
                 fontSize: 18,
