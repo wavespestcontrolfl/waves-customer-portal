@@ -174,6 +174,7 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(await card()).toMatchObject({ status: 'open' });
     // Rebooked after that visit was cancelled: the same card, on the new visit.
     const again = randomUUID();
+    await trx('scheduled_services').insert({ id: again, customer_id: customerId, scheduled_date: '2027-01-12', service_type: 'Pest Control Service', status: 'pending', source_call_log_id: callId });
     await lane().booked(trx, await visit({ id: again }));
     expect((await card()).payload.scheduled_service_id).toBe(again);
   });
@@ -317,15 +318,19 @@ describe('what a strong link may do before the number is confirmed', () => {
   });
 
   test('reprocessing a call that already has its visit does not ask the office to book again', async () => {
-    const asks = (over = {}) => booking.officeStillBooks(trx, { pending: true, call: { id: callId }, customerId, ...over });
-    expect(await asks()).toBe(false);
+    const asks = async (over = {}) => (await booking.notBooked(trx, { pending: true, reason: 'held', call: { id: callId }, customerId, ...over })).askOffice;
+    expect(await booking.notBooked(trx, { pending: true, reason: 'held', call: { id: callId }, customerId })).toEqual({ reason: booking.ALREADY_BOOKED, askOffice: false });
     // Only a follow-up left: the visit itself still needs booking.
     const followUp = randomUUID();
     await trx('scheduled_services').insert({ id: followUp, customer_id: customerId, scheduled_date: '2027-01-26', service_type: 'Pest Control Service', status: 'pending', source_call_log_id: callId, parent_service_id: visitId });
     await trx('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
     expect(await asks()).toBe(true);
-    expect(await asks({ pending: false })).toBe(false);
-    expect(fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8')).toContain('onlyIf: await officeStillBooks(db, { pending: pendingCrmLink.shouldFileSkippedBookingCard(), call, customerId })');
+    expect(await booking.notBooked(trx, { pending: false, reason: 'no_service', call: { id: callId }, customerId })).toEqual({ reason: 'no_service', askOffice: false });
+    const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
+    expect(src).toContain('skippedReason: skip.reason };');
+    expect(src).toContain('fileSkippedBookingCard({ onlyIf: skip.askOffice,');
+    // …nor does the later "approved but not booked" fallback.
+    expect(src).toContain('const heldReasons = new Set([ALREADY_BOOKED,');
   });
 
   test('a nickname links but does not book, and neither does any weaker kind of match', async () => {
@@ -388,6 +393,29 @@ describe('what a strong link may do before the number is confirmed', () => {
     const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
     expect(src).toContain("!['on_file_house_number_conflict', 'pending_crm_address_link'].includes(svc.__held.reason)) await db('triage_items')");
     expect(src.match(/const heldReasons = new Set\(\[[^\]]*\]/)[0]).not.toContain('pending_crm_address_link');
+  });
+
+  test('the visit never turns into inspection credit, not even one promised in the same minute', async () => {
+    const credit = require('../services/inspection-credit');
+    await file();
+    // The booking path records the booking next, as for any visit; then a closeout before it lands late.
+    await credit.markBookingForInspectionCredit(trx, { customerId, scheduledServiceId: visitId, source: 'phone_call' });
+    const inspection = randomUUID();
+    await trx('scheduled_services').insert({ id: inspection, customer_id: customerId, scheduled_date: '2026-12-01', service_type: 'Rodent Inspection', status: 'completed' });
+    await trx('inspection_credit_offers').insert({ customer_id: customerId, source_scheduled_service_id: inspection, source_service_key: 'rodent_inspection', amount: 75, status: 'offered', created_at: new Date(Date.now() - 3600000), expires_at: new Date(Date.now() + 86400000) });
+    expect(await credit.redeemInspectionCreditForBooking({ customerId, scheduledServiceId: visitId, dbh: trx })).toMatchObject({ redeemed: 0 });
+    await credit.sweepInspectionCreditRedemptions();
+    expect(await trx('inspection_credit_offers').where({ customer_id: customerId }).first('status', 'credit_ledger_id')).toEqual({ status: 'offered', credit_ledger_id: null });
+  });
+
+  test('a card closed during the pass does not reopen the call at the end', async () => {
+    const { settledCardReasons } = require('../services/call-recording-processor')._test;
+    const reasons = ['text_number_differs', 'caller_phone_not_on_file'];
+    await trx('triage_items').insert({ call_log_id: callId, reason_code: 'caller_phone_not_on_file', status: 'open', category: 'customer_field_conflict', severity: 'advisory', payload: '{}' });
+    const settled = () => settledCardReasons(trx, callId, ['caller_phone_not_on_file', 'other'], reasons);
+    expect(await settled()).toEqual([]);
+    await file();
+    expect(await settled()).toEqual(['caller_phone_not_on_file']);
   });
 
   test('a number the account lost, as a merge can do, still waits for Remove', async () => {

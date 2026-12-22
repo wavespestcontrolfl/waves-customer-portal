@@ -12,8 +12,10 @@ const { lockSmsPhone } = require('../utils/customer-comms-lock');
 const { owedCustomerOpenTargets } = require('../utils/missing-first-name-card');
 const crmLink = require('./call-crm-address-link');
 const { buildTriageItem } = require('./call-routing-gates');
+const { CREDIT_FREE_CARD_EVENT_SOURCE } = require('./inspection-credit');
 
 const NEW_NUMBER_BOOKING_FLAG = 'new_number_booking';
+const ALREADY_BOOKED = 'call_already_has_its_visit';
 const LIVE = ['open', 'in_progress'];
 const parse = (v) => { try { return typeof v === 'string' ? JSON.parse(v) : v || {}; } catch { return {}; } };
 
@@ -59,11 +61,12 @@ const visitAddress = (visit) => (visit.service_address_line1 ? {
   street_line_1: visit.service_address_line1, street_line_2: visit.service_address_line2, city: visit.service_address_city, postal_code: visit.service_address_zip,
 } : null);
 
-// Does the office still have to book this unconfirmed caller by hand? Not once the call has a live visit, whoever made it
-// (reprocessing a call whose number was settled must not ask for a second one).
-async function officeStillBooks(conn, { pending, call, customerId }) {
-  return Boolean(pending) && !await conn('scheduled_services').where({ customer_id: customerId, source_call_log_id: call.id })
+// Why this pass books nothing, and whether the office is asked to book by hand. An unconfirmed caller's call that already has
+// a live visit, whoever made it, asks for no second one when it is processed again.
+async function notBooked(conn, { pending, reason, call, customerId }) {
+  const visit = pending && await conn('scheduled_services').where({ customer_id: customerId, source_call_log_id: call.id })
     .whereNull('parent_service_id').whereNotIn('status', ['cancelled', 'rescheduled']).first('id');
+  return visit ? { reason: ALREADY_BOOKED, askOffice: false } : { reason, askOffice: Boolean(pending) };
 }
 
 // What an unconfirmed caller's booking does inside the booking transaction; nothing for anyone else. A refusal throws,
@@ -108,6 +111,9 @@ function newNumberBooking({ pending, customerId, link, crmArgs }) {
     booked: async (trx, visit) => {
       await recheck(trx, visitAddress(visit));
       await lockCall(trx);
+      // This visit never turns into inspection credit, whatever is promised, recovered or cancelled meanwhile: the first
+      // booking record of a visit is the one that counts, and this source is the one every credit path leaves out.
+      await trx('inspection_credit_booking_events').insert({ customer_id: customerId, scheduled_service_id: visit.id, source: CREDIT_FREE_CARD_EVENT_SOURCE });
       await trx('triage_items').insert(buildTriageItem({
         callLogId: call.id,
         flag: NEW_NUMBER_BOOKING_FLAG,
@@ -190,4 +196,4 @@ async function cardNumberStillPending(conn, rawPayload) {
   return payload.unlinked !== true && await crmLink.numberStateOn(conn, await cardCustomerId(conn, { payload }), payload.caller_phone) !== 'confirmed';
 }
 
-module.exports = { NEW_NUMBER_BOOKING_FLAG, strongLinkMayBook, officeStillBooks, newNumberBooking, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending, removedNumberCard };
+module.exports = { NEW_NUMBER_BOOKING_FLAG, ALREADY_BOOKED, strongLinkMayBook, notBooked, newNumberBooking, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending, removedNumberCard };
