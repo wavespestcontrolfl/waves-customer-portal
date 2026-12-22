@@ -58,6 +58,7 @@ const { buildPublicLawnReport } = require('../routes/public-lawn-diagnostic');
 const { overallStatusLabel } = require('../utils/public-report-egress');
 const { storeFunnelPhotos } = require('../utils/funnel-photos');
 const { etParts } = require('../utils/datetime-et');
+const { parseJson } = require('./estimate-walkthrough-snapshot');
 const { gateEnvValue } = require('../config/feature-gates');
 
 let PhotoService;
@@ -243,7 +244,7 @@ async function loadAssessmentVisit(visitId) {
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
     .where('ss.id', visitId)
     .first(
-      'ss.id', 'ss.customer_id', 'ss.service_type', 'ss.service_id',
+      'ss.id', 'ss.customer_id', 'ss.service_type', 'ss.service_id', 'ss.status', 'ss.arrived_at',
       db.raw('COALESCE(ss.service_address_line1, c.address_line1) as line1'),
       db.raw('COALESCE(ss.service_address_city, c.city) as city'),
       db.raw('COALESCE(ss.service_address_state, c.state) as state'),
@@ -251,6 +252,23 @@ async function loadAssessmentVisit(visitId) {
     );
   if (!visit || !(await isAssessmentBooking(visit))) return { error: 'Visit not found', status: 404 };
   return { visit, photos: await visitPhotoRows(visit.id) };
+}
+
+// The assessments already built from this visit, newest first: the sheet offers their review before another paid
+// build. An assessment row names no visit, so they are read as source 'visit' rows of the visit's customer and
+// home, made since the technician arrived.
+async function builtFromVisit(visit) {
+  if (!visit.customer_id || !visit.arrived_at) return [];
+  const lists = await Promise.all(['lawn', 'pest'].map(async (type) => {
+    const rows = await TYPES[type].scope(db(TYPES[type].table).where({ source: 'visit', customer_id: visit.customer_id }))
+      .where('created_at', '>=', visit.arrived_at)
+      .whereNot({ status: 'archived' })
+      .select('id', 'created_at', 'address_snapshot');
+    return rows
+      .filter((row) => (parseJson(row.address_snapshot, null)?.line1 || null) === cleanString(visit.line1))
+      .map((row) => ({ type, id: row.id, created_at: row.created_at }));
+  }));
+  return lists.flat().sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).map(({ type, id }) => ({ type, id }));
 }
 
 // Resolves a visit_photos request ({ scheduled_service_id, photo_ids }) into
@@ -356,6 +374,30 @@ const TYPE_KEYS = ['lawn', 'pest', 'tree_shrub'];
 function configFor(type) {
   if (!TYPE_KEYS.includes(String(type || ''))) return null;
   return TYPES[type];
+}
+
+// The public /claim transaction is the ONLY writer of lead capture,
+// attribution, and the pricing snapshot — and it 409s once status='sent'.
+// Minting a token for a still-unclaimed public_funnel row would skip all of
+// that AND permanently lock the prospect's own unlock out, so admin minting
+// (Get link / Send report) requires the row to be claimed first. Admin-created
+// rows never claim and are always releasable.
+function isReleasable(row) {
+  return row.source !== 'public_funnel' || !!row.claimed_at;
+}
+const UNCLAIMED_ERROR = 'This prospect has not unlocked the report yet — sending now would skip lead capture and permanently block their claim. Link or create the lead via their unlock instead.';
+
+// The one release gate generate-link and send-report share: a type with no
+// customer report page, a non-releasable status, or an unclaimed public
+// funnel row all refuse (409) before anything is minted or sent. Returns
+// the refusal message, or null when the row may be released.
+function releaseRefusal(config, row, action) {
+  if (!config.reportPath) {
+    return `There is no customer report for ${config.label.toLowerCase()} yet — review it here and follow up directly.`;
+  }
+  if (!['analyzed', 'sent'].includes(row.status)) return `Cannot ${action} for a ${row.status} assessment`;
+  if (!isReleasable(row)) return UNCLAIMED_ERROR;
+  return null;
 }
 
 // The admin lane = prospect-mode rows. Internal tech diagnostics (mode
@@ -869,6 +911,8 @@ module.exports = {
   cleanString,
   createAdminAssessment,
   loadAssessmentVisit,
+  builtFromVisit,
+  releaseRefusal,
   _test: {
     normalizePhotos,
     runPestAnalysis,
