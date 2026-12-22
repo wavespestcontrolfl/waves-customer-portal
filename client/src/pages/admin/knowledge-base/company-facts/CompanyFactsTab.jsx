@@ -1,20 +1,23 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle } from "../../../../components/ui";
+import { ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle, useConfirmDialog } from "../../../../components/ui";
+import { useUnsavedLeaveGuard } from "../../../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../../../utils/admin-fetch";
+import { LEAVE_UNSAVED } from "../config";
 import FactCard from "./FactCard";
 import { FACT_STATES } from "./factCopy";
 import FactForm from "./FactForm";
 import HowItWillRead from "./HowItWillRead";
 import useFactList from "./useFactList";
 
-function AddDraft({ onSaved, onCancel }) {
+function AddDraft({ onSaved, onCancel, onTyped }) {
   return (
     <Card className="mb-4">
       <CardHeader><CardTitle className="text-18">Add a draft</CardTitle></CardHeader>
       <CardBody>
         <FactForm
           mode="new"
+          onTyped={onTyped}
           onCancel={onCancel}
           onSubmit={async (values) => {
             const body = { topic: values.topic, factText: values.factText };
@@ -44,14 +47,36 @@ function FactList({ list, status, onDone, onStale, onEditing, focusId }) {
   );
 }
 
+// The forms someone has typed in: a card's id, or "new" for Add a draft. Leaving the page asks through the leave guard.
+// A move inside the page asks through askThen, which is told whether that move would drop any of the typing.
+function useTypedForms() {
+  const [typed, setTyped] = useState(() => new Set());
+  const [confirm, confirmDialog] = useConfirmDialog();
+  useUnsavedLeaveGuard(typed.size > 0);
+  const markTyped = useCallback((id, on) => setTyped((prev) => {
+    if (prev.has(id) === on) return prev;
+    const next = new Set(prev);
+    if (on) next.add(id); else next.delete(id);
+    return next;
+  }), []);
+  const askThen = async (loses, move) => {
+    if (!loses || (await confirm(...LEAVE_UNSAVED))) move();
+  };
+  return { typed, markTyped, askThen, confirmDialog };
+}
+
 // The page header shows this tab's state row and its "Add draft" action: the page holds the state on screen
-// (`status`, `onStatus`) and reaches the two moves through `headerRef`.
-export default function CompanyFactsTab({ showFeedback, status: statusKey, onStatus, headerRef }) {
+// (`status`, `onStatus`) and reaches the two moves through `headerRef`. Before the page shows another section it
+// asks through `leaveGuardRef`.
+export default function CompanyFactsTab({ showFeedback, status: statusKey, onStatus, headerRef, leaveGuardRef }) {
   const [adding, setAdding] = useState(false);
   // The draft a change just made (outlined and scrolled to), and the notice offered when an open editor stopped the switch to Drafts.
   const [focusId, setFocusId] = useState(null);
   const [notice, setNotice] = useState(null);
   const editing = useRef(new Set());
+  const { typed, markTyped, askThen, confirmDialog } = useTypedForms();
+  // Another state replaces the cards, so it drops what was typed into one. Add a draft stays open across states.
+  const cardTyped = [...typed].some((id) => id !== "new");
   const list = useFactList(statusKey, (id) => editing.current.has(id));
   const status = FACT_STATES.find((item) => item.key === statusKey);
 
@@ -59,7 +84,10 @@ export default function CompanyFactsTab({ showFeedback, status: statusKey, onSta
   // that status's reload, and the cards with an edit form open.
   const nowRef = useRef({});
   nowRef.current = { statusKey, reload: list.reload };
-  const onEditing = useCallback((id, open) => { if (open) editing.current.add(id); else editing.current.delete(id); }, []);
+  const onEditing = useCallback((id, open, wrote = false) => {
+    if (open) editing.current.add(id); else editing.current.delete(id);
+    markTyped(id, open && wrote);
+  }, [markTyped]);
 
   // A finished action: say so, then refresh the list on screen. It switches to the status the fact moved to only when the admin is still
   // looking at the status the action started in and has no edit form open; otherwise it never moves the admin. A new draft it made
@@ -77,27 +105,30 @@ export default function CompanyFactsTab({ showFeedback, status: statusKey, onSta
       if (newId && switchTo && sameView) setNotice({ id: newId, status: switchTo });
     }
   };
-  const showNew = () => {
+  const showNew = () => askThen(cardTyped, () => {
     onStatus(notice.status);
     setFocusId(notice.id);
     setNotice(null);
-  };
-  const chooseStatus = (key) => {
+  });
+  const chooseStatus = (key) => askThen(cardTyped && key !== statusKey, () => {
     onStatus(key);
     setFocusId(null);
     setNotice(null);
-  };
+  });
   useEffect(() => {
     headerRef.current = { add: () => { setAdding(true); chooseStatus("draft"); }, choose: chooseStatus };
-    return () => { headerRef.current = null; };
+    leaveGuardRef.current = (move) => askThen(typed.size > 0, move);
+    return () => { headerRef.current = null; leaveGuardRef.current = null; };
   });
 
   return (
     <div className="max-w-[900px]">
+      {confirmDialog}
       {adding && (
         <AddDraft
-          onCancel={() => setAdding(false)}
-          onSaved={() => { setAdding(false); showFeedback("Draft saved."); list.reload(true); }}
+          onTyped={() => markTyped("new", true)}
+          onCancel={() => { setAdding(false); markTyped("new", false); }}
+          onSaved={() => { setAdding(false); markTyped("new", false); showFeedback("Draft saved."); list.reload(true); }}
         />
       )}
 

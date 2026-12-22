@@ -10,6 +10,8 @@ const STALE_DAYS = 120;
 const THIN_WORD_LIMIT = 50;
 const GAPS_WINDOW_DAYS = 30;
 const MAX_GAPS = 15;
+// The order the screen lists issues in: the most severe first.
+const SEVERITY_RANK = { high: 0, medium: 1, low: 2 };
 
 function wordCountOf(article) {
   if (typeof article.word_count === 'number' && article.word_count > 0) return article.word_count;
@@ -59,7 +61,8 @@ function collectArticleIssues(written, nowMs) {
     }
   }
 
-  return issues;
+  // The sort is stable: within one severity the articles keep their order.
+  return issues.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
 }
 
 function groupKnowledgeGaps(rows) {
