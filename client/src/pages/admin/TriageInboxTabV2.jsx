@@ -15,6 +15,7 @@ import {
   DialogFooter,
   Textarea,
   cn,
+  useConfirmDialog,
 } from "../../components/ui";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
@@ -600,6 +601,7 @@ export function NameSpellingEvidence({ payload, openCustomerIds = null }) {
 export function NewNumberEvidence({ payload, tapFor, openCustomerIds = null, isOpenView, isAdmin, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const p = parsePayload(payload);
   if (!p?.card_text) return null;
   const id = [...(openCustomerIds || p.customer_ids || [])].map(String).find((v) => UUID_PATTERN.test(v));
@@ -611,6 +613,9 @@ export function NewNumberEvidence({ payload, tapFor, openCustomerIds = null, isO
       .catch((err) => setError(err?.message || "That did not save. Try again."))
       .finally(() => setBusy(false));
   };
+  const remove = async () => {
+    if (await confirm(`Remove ${formatPhone(p.caller_phone)} from this account?\n\nThe visit stays booked. This call cannot book from that number again.`, { confirmLabel: "Remove number" })) settle("unlink");
+  };
   return (
     <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
       <div className="text-14 text-zinc-900 mb-1">{p.card_text}</div>
@@ -621,9 +626,10 @@ export function NewNumberEvidence({ payload, tapFor, openCustomerIds = null, isO
       {isOpenView && isAdmin && !p.unlinked && (
         <div className="mt-2 flex flex-wrap gap-2">
           {id && <Button size="sm" variant="primary" disabled={busy} onClick={() => settle("confirm")}>Confirm number</Button>}
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => settle("unlink")}>Remove number</Button>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={remove}>Remove number</Button>
         </div>
       )}
+      {confirmDialog}
       {error && <div className="mt-1 text-14 text-alert-fg">{error}</div>}
     </div>
   );

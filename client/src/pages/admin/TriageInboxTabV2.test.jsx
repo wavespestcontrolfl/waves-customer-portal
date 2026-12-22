@@ -539,6 +539,7 @@ describe('NewNumberEvidence', () => {
     expect(screen.getByText('(941) 555-0188')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open customer' })).toHaveAttribute('href', `/admin/customers?customerId=${customer}`);
     fireEvent.click(screen.getByRole('button', { name }));
+    if (action === 'unlink') fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(adminFetch).toHaveBeenCalledWith(`/admin/triage/${item.id}/settle-number`, { method: 'POST', body: JSON.stringify({ action, expected_updated_at: item.updated_at }) });
   });
@@ -547,6 +548,16 @@ describe('NewNumberEvidence', () => {
     render(<NewNumberEvidence payload={payload} tapFor={item} isOpenView isAdmin onChanged={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Confirm number' }));
     expect(await screen.findByText(/slots are full/)).toBeInTheDocument();
+  });
+  it('Remove asks first: Cancel changes nothing', async () => {
+    render(<NewNumberEvidence payload={payload} tapFor={item} isOpenView isAdmin onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove number' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Remove (941) 555-0188 from this account?');
+    expect(dialog).toHaveTextContent('The visit stays booked.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(adminFetch).not.toHaveBeenCalled();
   });
   it('offers only Remove when no live customer is left to confirm it on', () => {
     render(<NewNumberEvidence payload={{ ...payload, customer_ids: [] }} tapFor={item} openCustomerIds={[]} isOpenView isAdmin />);
