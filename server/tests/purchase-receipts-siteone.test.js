@@ -107,6 +107,25 @@ describe('readSiteOneInvoice', () => {
     expect((await readSiteOneInvoice(storeEmail, now, conn(extracted()))).purchaseOrder).toBeNull();
   });
 
+  test.each([
+    ['the day of the email', '2026-09-27', '2026-09-27'],
+    ['a week before the email', '2026-09-20', '2026-09-20'],
+    ['more than a week before it: a misread', '2026-02-07', null],
+    ['after the email', '2026-09-28', null],
+    ['a day that does not exist', '2026-09-31', null],
+    ['not in year-month-day form', '9/27/2026', null],
+    ['no day printed', undefined, null],
+  ])('the day printed on the invoice: %s', async (_label, printed, expected) => {
+    expect((await readSiteOneInvoice(storeEmail, now, conn({ ...extracted(), invoice_date: printed }))).purchasedOn).toBe(expected);
+  });
+
+  test('the billing copy that lands after midnight in UTC, but not yet in Florida, is dated by the Florida day', async () => {
+    // 11:39 PM on September 27 in Florida is already September 28 in UTC.
+    const lateCopy = { ...billingEmail, received_at: new Date('2026-09-28T03:39:00Z') };
+    const day = async (printed) => (await readSiteOneInvoice(lateCopy, now, conn({ ...extracted(), invoice_date: printed }))).purchasedOn;
+    expect([await day('2026-09-27'), await day('2026-09-28')]).toEqual(['2026-09-27', null]);
+  });
+
   test('each line\'s unit of measure: the extracted field, else a "UOM:EA" in its description, else null', async () => {
     const data = extracted();
     data.line_items[1].uom = 'cs';

@@ -446,6 +446,7 @@ describe('POST /restock-requests create, duplicate guard, and single admin bell'
       unit: 'fl_oz',
       requested_quantity: 78,
       metadata: {},
+      created_at: '2026-12-21T14:00:00Z',
       row_version: '2026-12-21T15:00:00Z',
     };
     db.state.answer = (sql) => {

@@ -73,12 +73,16 @@ async function main() {
       else if (api === '/admin/tool-health') body = runtime;
       else if (api === '/admin/integrations/health') { body = failCatalog ? { error: 'Synthetic unavailable' } : catalog; status = failCatalog ? 503 : 200; }
       else if (api === '/admin/token-health/check' && request.method() === 'POST') body = { ok: true };
+      else if (api === '/admin/kb/tokens/check' && request.method() === 'POST') body = { ok: true };
+      else if (api === '/admin/kb/tokens/status') body = { tokens: [] };
       else if (api === '/admin/gbp/locations') body = { locations: [] };
       else if (api === '/admin/settings/linkedin/status') body = { connected: false };
       else if (api === '/admin/agents/control/hub') body = { features: {}, areas: [] };
-      else if (api === '/admin/data-hygiene/proposals') body = { proposals: [] };
-      else if (api === '/admin/data-hygiene/metrics') body = {};
+      else if (api === '/admin/agents/activity') body = { available: true, items: [], summary: { total: 0 } };
       else if (api === '/admin/ads/campaigns') body = { campaigns: [] };
+      else if (api === '/admin/ads/results') body = { rows: [], totals: {} };
+      else if (api === '/admin/ads/negatives') body = { words: [], pending: [], log: [] };
+      else if (api === '/tech/dictation/availability') body = { available: false };
       else if (api === '/admin/ads/funnel' || api === '/admin/ads/revenue-attribution') body = {};
       else if (api === '/admin/ads/call-bridge') body = { summary: {}, matches: [] };
       else if (api === '/admin/ads/service-lines') body = { totalLeads: 0 };
@@ -96,7 +100,14 @@ async function main() {
       else if (api === '/admin/customers') body = { customers: [], total: 0, totalPages: 1 };
       else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
       else if (api === '/admin/call-recordings/commitments/open') body = { commitments: [], enabled: true, has_more: false };
-      else if (api === '/admin/notification-events') body = { events: [], catalog: [] };
+      else if (api === '/admin/call-recordings/commitments/auto-closed') body = { commitments: [], has_more: false };
+      else if (api === '/admin/call-recordings/proposals') body = { proposals: [], has_more: false };
+      else if (api === '/admin/call-recordings/live') body = { enabled: true, calls: [] };
+      else if (api === '/admin/voicemail/summary' || api === '/admin/portal-inbox/summary') body = { count: 0 };
+      else if (api === '/admin/messenger/summary') body = { unanswered: 0 };
+      else if (api === '/admin/communications/blocked-numbers') body = { numbers: [] };
+      else if (api === '/tech/rewards-scoreboard/availability') body = { available: false };
+      else if (api === '/admin/notification-events') body = { events: [{ event_key: 'fixture_automation', name: 'Synthetic automation', channels_expected: [], sms_templates: [] }], catalog: [] };
       else { status = 404; body = { error: 'Unmatched synthetic fixture' }; report.unmatched.push({ stage, method: request.method(), path: api, search: url.search }); }
       await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     });
@@ -142,8 +153,8 @@ async function main() {
       assert.ok(page.url().endsWith('/admin/settings?tab=integrations'));
       await shot(page, 'integrations-desktop-1440');
       const before = report.requests.filter((r) => r.path === '/admin/token-health/check').length;
-      await page.getByRole('button', { name: 'Refresh checks' }).click();
-      await page.getByRole('button', { name: 'Refresh checks' }).waitFor();
+      await page.getByRole('button', { name: 'Check all', exact: true }).click();
+      await page.getByRole('button', { name: 'Check all', exact: true }).waitFor();
       assert.equal(report.requests.filter((r) => r.path === '/admin/token-health/check').length, before + 1);
       await page.goBack();
       await page.getByText('Synthetic runtime failure', { exact: true }).waitFor();
@@ -153,20 +164,20 @@ async function main() {
     await scenario('catalog failure stays visible', async () => {
       failCatalog = true;
       await page.reload();
-      await page.getByText('Failed to load integrations: HTTP 503', { exact: true }).waitFor();
+      await page.getByText('Failed to load integrations: Synthetic unavailable', { exact: true }).waitFor();
       failCatalog = false;
     });
-    await scenario('digest alias consumes the retained status on direct load and refresh', async () => {
+    // The Hygiene review tab was retired (#9070): the old digest link now opens Agents > Runs.
+    await scenario('digest alias lands on Agents Runs with its status and fragment on direct load and refresh', async () => {
       await page.goto(`${server.baseUrl}/admin/data-hygiene?status=auto_applied&source=notification#evidence`);
       await page.waitForURL('**/admin/agents?**');
-      await page.getByRole('button', { name: /auto applied/i, exact: true }).waitFor();
+      await page.getByText('No activity matches these filters.', { exact: true }).waitFor();
       const url = new URL(page.url());
-      assert.equal(url.searchParams.get('tab'), 'hygiene');
+      assert.equal(url.searchParams.get('tab'), 'activity');
       assert.equal(url.searchParams.get('status'), 'auto_applied');
       assert.equal(url.hash, '#evidence');
-      assert.ok(report.requests.some((r) => r.stage === stage && r.path === '/admin/data-hygiene/proposals' && r.search.includes('status=auto_applied')));
       await page.reload();
-      await page.getByRole('button', { name: /auto applied/i, exact: true }).waitFor();
+      await page.getByText('No activity matches these filters.', { exact: true }).waitFor();
     });
     await scenario('all four live PPC tabs, call matching sub-view, and live SEO chunk mount', async () => {
       await page.goto(`${server.baseUrl}/admin/ppc`);
@@ -189,24 +200,26 @@ async function main() {
       await page.getByRole('button', { name: 'Promises', exact: true }).waitFor();
       await shot(page, 'communications-desktop-1440');
       await page.getByRole('button', { name: 'Automations', exact: true }).click();
-      await page.getByText('Catalog entries: 0', { exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Synthetic automation', exact: true }).waitFor();
       await page.goto(`${server.baseUrl}/admin/communications#tab=events`);
-      await page.getByText('Catalog entries: 0', { exact: true }).waitFor();
+      await page.getByRole('heading', { name: 'Synthetic automation', exact: true }).waitFor();
       await page.goto(`${server.baseUrl}/admin/communications#tab=owed`);
       await page.getByRole('button', { name: 'Promises', exact: true }).waitFor();
       await page.getByText('Nothing owed.', { exact: false }).waitFor();
     });
     const mobile = await openPage('admin', 390);
-    await scenario('mobile Settings has one Integrations link and retains Account and People', async () => {
+    await scenario('mobile Menu reaches Integrations through Settings and retains Account and People', async () => {
       await mobile.goto(`${server.baseUrl}/admin/more`);
-      const integrations = mobile.getByRole('link', { name: 'Integrations', exact: true });
-      await integrations.waitFor();
-      assert.equal(await integrations.count(), 1);
+      const settings = mobile.getByRole('link', { name: 'Settings', exact: true });
+      await settings.waitFor();
+      assert.equal(await mobile.getByRole('link', { name: 'Integrations', exact: true }).count(), 0);
       assert.equal(await mobile.getByRole('link', { name: 'Tap to Pay', exact: true }).count(), 0);
-      await mobile.getByRole('link', { name: 'Staff', exact: true }).last().waitFor();
-      await mobile.getByRole('link', { name: 'Recruiting', exact: true }).last().waitFor();
+      await mobile.getByRole('button', { name: 'Team', exact: true }).click();
+      await mobile.getByRole('link', { name: 'Staff', exact: true }).waitFor();
+      await mobile.getByRole('link', { name: 'Recruiting', exact: true }).waitFor();
       await shot(mobile, 'settings-index-mobile-390');
-      await integrations.click();
+      await settings.click();
+      await mobile.getByRole('button', { name: 'Integrations', exact: true }).click();
       await mobile.getByText('Synthetic provider', { exact: true }).waitFor();
       await shot(mobile, 'integrations-mobile-390');
       await mobile.goto(`${server.baseUrl}/admin/settings?tab=team&source=bookmark#profile`);
@@ -223,13 +236,15 @@ async function main() {
       await mobile.getByText('Nothing owed.', { exact: false }).waitFor();
       await shot(mobile, 'communications-mobile-390');
       await mobile.getByRole('button', { name: 'Automations', exact: true }).click();
-      await mobile.getByText('Catalog entries: 0', { exact: true }).waitFor();
+      await mobile.getByRole('heading', { name: 'Synthetic automation', exact: true }).waitFor();
       await shot(mobile, 'communications-automations-mobile-390');
     });
     const tech = await openPage('technician', 390);
     await scenario('technician Settings retain identity and hide owner workflows', async () => {
       await tech.goto(`${server.baseUrl}/admin/more`);
-      await tech.getByRole('link', { name: 'Account', exact: true }).waitFor();
+      await tech.getByRole('link', { name: 'Settings', exact: true }).waitFor();
+      await tech.getByRole('button', { name: 'Team', exact: true }).click();
+      await tech.getByRole('button', { name: 'Team', exact: true, expanded: true }).waitFor();
       assert.equal(await tech.getByRole('link', { name: 'Recruiting', exact: true }).count(), 0);
       assert.equal(await tech.getByRole('link', { name: 'Integrations', exact: true }).count(), 0);
       await tech.goto(`${server.baseUrl}/admin/settings?tab=integrations`);
@@ -247,9 +262,9 @@ async function main() {
       await guest.locator('input[type="password"]').fill('synthetic-test-password');
       await guest.getByRole('button', { name: /sign in/i }).click();
       await guest.waitForURL('**/admin/agents?**');
-      await guest.getByRole('button', { name: /auto applied/i, exact: true }).waitFor();
+      await guest.getByText('No activity matches these filters.', { exact: true }).waitFor();
       const url = new URL(guest.url());
-      assert.equal(url.searchParams.get('tab'), 'hygiene');
+      assert.equal(url.searchParams.get('tab'), 'activity');
       assert.equal(url.searchParams.get('status'), 'auto_applied');
       assert.equal(url.hash, '#evidence');
       assert.equal(report.requests.filter((r) => r.stage === stage && r.path === '/admin/auth/login').length, 1);
@@ -258,7 +273,7 @@ async function main() {
     assert.equal(report.unmatched.length, 0, JSON.stringify(report.unmatched));
     assert.equal(report.pageErrors.length, 0, JSON.stringify(report.pageErrors));
     assert.deepEqual(report.requests.filter((r) => r.method !== 'GET' && ![
-      '/admin/usage/track', '/admin/token-health/check', '/admin/auth/login',
+      '/admin/usage/track', '/admin/token-health/check', '/admin/kb/tokens/check', '/admin/auth/login',
     ].includes(r.path)), [], 'No unrequested mutation may execute, even against fixtures.');
     report.passed = true;
   } catch (error) {

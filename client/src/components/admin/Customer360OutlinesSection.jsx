@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatETDateOnly } from '../../lib/timezone';
 import { lazyPanel } from '../LazyPanel';
@@ -131,7 +132,8 @@ export default function Customer360OutlinesSection({ customerId, SectionTitle })
           <OutlinesPanelBody loading={loading} err={err} data={data} onRetry={loadOutlines} onOpenTracer={setActiveItem} />
         </div>
       )}
-      {target && data && (
+      {/* On body: on Customers the record is the page, and iOS paints a fixed overlay there under the phone's bars. */}
+      {target && data && createPortal(
         <Suspense fallback={null}>
           <TechTreatmentZoneModal
             serviceId={target.id}
@@ -146,7 +148,8 @@ export default function Customer360OutlinesSection({ customerId, SectionTitle })
             onClose={() => setActiveItem(null)}
             onSaved={() => { setActiveItem(null); loadOutlines(); }}
           />
-        </Suspense>
+        </Suspense>,
+        document.body,
       )}
     </div>
   );

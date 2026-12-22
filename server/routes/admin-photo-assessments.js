@@ -17,7 +17,17 @@
  *   GET  /funnel                per-type funnel counts (analyzed → claimed → viewed → booked)
  *   GET  /:type/:id             detail: photos (signed URLs), tech view, customer preview
  *   GET  /customer/:type/:id    a customer app Photo ID row's v2 + admin-only internal
+ *   GET  /visit/:scheduledServiceId/photos  a Waves Assessment visit's photos
+ *                               (signed URLs), for Send assessment on the
+ *                               Complete assessment sheet; POST /:type takes
+ *                               that visit's picks as visit_photos. Both only
+ *                               while GATE_ASSESSMENT_ESTIMATE_PAGE is on
+ *                               (off: the read answers { enabled: false }).
  *   POST /:type                 admin-created assessment (phone prospect / existing customer)
+ *   POST /:type/:id/edits       staff's working edits to the customer report
+ *                               (hide a finding, reword the summary, correct a
+ *                               pest ID) — on the customer's link from the
+ *                               next Send report / Get link
  *   POST /:type/:id/link        link/unlink a lead or customer
  *   POST /:type/:id/generate-link  mint/refresh the report link, no email —
  *                               for phone-only prospects shared manually
@@ -40,19 +50,24 @@ const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const featureGates = require('../config/feature-gates');
 const { sendAssessmentReportEmail } = require('../services/assessment-report-email');
 const { portalUrl } = require('../utils/portal-url');
 const {
   TYPES,
   TYPE_KEYS,
   UUID_RE,
+  MAX_PHOTOS,
   cleanString,
   configFor,
   createAdminAssessment,
+  loadAssessmentVisit,
 } = require('../services/photo-assessment-create');
+const staffEdits = require('../services/assessment-staff-edits');
 
 let PhotoService;
 try { PhotoService = require('../services/photos'); } catch { PhotoService = null; }
+const estimatePhotoAssessment = require('../services/estimate-photo-assessment');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -219,21 +234,24 @@ async function loadRow(config, id) {
   return qb.first();
 }
 
+// A 15-minute view URL for a stored photo, or null when it cannot be signed.
+async function signedViewUrl(key) {
+  if (!key || !PhotoService) return null;
+  try {
+    return await PhotoService.getViewUrl(key, 900);
+  } catch (err) {
+    logger.warn(`[admin-photo-assessments] signed URL failed for ${key}: ${err.message}`);
+    return null;
+  }
+}
+
 async function loadPhotos(config, rowId) {
   const rows = await db(config.photoTable)
     .where({ [config.photoFk]: rowId })
     .orderBy('photo_index', 'asc');
-  return Promise.all(rows.map(async (photo) => {
-    let url = null;
-    if (photo.s3_key && PhotoService) {
-      try {
-        url = await PhotoService.getViewUrl(photo.s3_key, 900);
-      } catch (err) {
-        logger.warn(`[admin-photo-assessments] signed URL failed for ${photo.s3_key}: ${err.message}`);
-      }
-    }
-    return { id: photo.id, photo_index: photo.photo_index, mime_type: photo.mime_type, url };
-  }));
+  return Promise.all(rows.map(async (photo) => (
+    { id: photo.id, photo_index: photo.photo_index, mime_type: photo.mime_type, url: await signedViewUrl(photo.s3_key) }
+  )));
 }
 
 // GET /api/admin/photo-assessments/:type/:id
@@ -274,8 +292,11 @@ router.get('/:type/:id', async (req, res, next) => {
   try {
     const config = typeConfig(req, res);
     if (!config) return undefined;
-    const row = await loadRow(config, req.params.id);
-    if (!row) return res.status(404).json({ error: 'Assessment not found' });
+    const stored = await loadRow(config, req.params.id);
+    if (!stored) return res.status(404).json({ error: 'Assessment not found' });
+    // Staff review their working edits: customer_preview below is the page
+    // the next Send report / Get link would release, not the one already out.
+    const row = staffEdits.asIfReleased(stored);
 
     const analysisMeta = parseJson(row.ai_analysis, {});
     const contract = parseJson(row.report_contract, {});
@@ -316,6 +337,8 @@ router.get('/:type/:id', async (req, res, next) => {
       photos,
       lead: lead || null,
       customer: customer || null,
+      // The working edits and what can be edited (null: no customer report).
+      edits: staffEdits.describeEdits(type, stored),
       // Internal treatment-oriented view (confirmation steps, tech notes,
       // raw observations) — admin/tech eyes only.
       tech_view: config.techView(row, contract),
@@ -378,6 +401,50 @@ router.post('/:type/:id/link', async (req, res, next) => {
   }
 });
 
+// POST   /api/admin/photo-assessments/:type/:id/estimate  { estimate_id }
+// DELETE /api/admin/photo-assessments/:type/:id/estimate/:estimateId
+//
+// Put this assessment on its customer's estimate, or take it off
+// (GATE_ASSESSMENT_ESTIMATE_PAGE; services/estimate-photo-assessment.js holds
+// the same-customer, same-home rule). Attaching sends and publishes nothing:
+// the estimate page shows the assessment only from the copy the estimate's
+// next send freezes. Taking it off is immediate, and works with the switch off.
+router.post('/:type/:id/estimate', async (req, res, next) => {
+  try {
+    const config = typeConfig(req, res);
+    if (!config) return undefined;
+    if (!estimatePhotoAssessment.enabled()) {
+      return res.status(403).json({ error: 'Assessments on estimates are not turned on yet.', code: 'GATE_DARK' });
+    }
+    const row = await loadRow(config, req.params.id);
+    if (!row) return res.status(404).json({ error: 'Assessment not found' });
+    const refusal = releaseRefusal(config, row, 'put this assessment on an estimate');
+    if (refusal) return res.status(409).json({ error: refusal });
+    const attached = await estimatePhotoAssessment.attachToEstimate({
+      type: req.params.type, assessment: row, estimateId: (req.body || {}).estimate_id, actorId: req.technicianId || null,
+    });
+    if (attached.error) return res.status(attached.status).json({ error: attached.error });
+    logger.info(`[admin-photo-assessments] ${req.params.type} ${row.id} attached to estimate ${attached.estimateId}`);
+    return res.json({ success: true, estimate_id: attached.estimateId });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/:type/:id/estimate/:estimateId', async (req, res, next) => {
+  try {
+    const config = typeConfig(req, res);
+    if (!config) return undefined;
+    const row = await loadRow(config, req.params.id);
+    if (!row) return res.status(404).json({ error: 'Assessment not found' });
+    const removed = await estimatePhotoAssessment.detachFromEstimate({ assessmentId: row.id, estimateId: req.params.estimateId });
+    if (removed) logger.info(`[admin-photo-assessments] ${req.params.type} ${row.id} taken off estimate ${req.params.estimateId}`);
+    return res.json({ success: true, removed });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // The public /claim transaction is the ONLY writer of lead capture,
 // attribution, and the pricing snapshot — and it 409s once status='sent'.
 // Minting a token for a still-unclaimed public_funnel row would skip all of
@@ -402,10 +469,47 @@ function releaseRefusal(config, row, action) {
   return null;
 }
 
+// POST /api/admin/photo-assessments/:type/:id/edits
+//   lawn { hidden_findings?: [finding name], summary?: text }
+//   pest { species_slug?: library slug }
+//
+// Saves staff's working edits to the customer report; an empty body clears
+// them. Nothing reaches a customer here: the link keeps the copy released by
+// the last Send report / Get link until staff send again (mintReportToken).
+// A report is editable exactly when it is releasable, so the same gate refuses.
+router.post('/:type/:id/edits', async (req, res, next) => {
+  try {
+    const config = typeConfig(req, res);
+    if (!config) return undefined;
+    const row = await loadRow(config, req.params.id);
+    if (!row) return res.status(404).json({ error: 'Assessment not found' });
+    const refusal = releaseRefusal(config, row, 'edit the report');
+    if (refusal) return res.status(409).json({ error: refusal });
+    const planned = staffEdits.planDraft({ type: req.params.type, row, body: req.body, buildPreview: config.customerPreview });
+    if (planned.error) return res.status(400).json({ error: planned.error });
+
+    // One statement, so a release racing this save keeps its own `released`.
+    const stamp = { edited_by: req.technicianId || null, edited_at: new Date().toISOString() };
+    const [saved] = await db(config.table).where({ id: row.id }).update({
+      staff_edits: db.raw(
+        "jsonb_set(COALESCE(staff_edits, '{}'::jsonb), '{draft}', ?::jsonb) || ?::jsonb",
+        [JSON.stringify(planned.draft), JSON.stringify(stamp)],
+      ),
+      updated_at: db.fn.now(),
+    }).returning(['staff_edits']);
+    logger.info(`[admin-photo-assessments] ${req.params.type} ${row.id} report edits ${planned.draft ? 'saved' : 'cleared'}`);
+    return res.json({ success: true, edits: staffEdits.describeEdits(req.params.type, { ...row, staff_edits: saved?.staff_edits }) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // Atomic mint: COALESCE keeps the FIRST token under concurrent mints /
 // double-submits (both requests read back the same persisted token, so
 // neither caller carries a link the other invalidated). Every mint refreshes
-// the 30-day expiry; the token itself stays stable.
+// the 30-day expiry; the token itself stays stable. Only lawn and pest reach
+// this (releaseRefusal stops a type with no report page first), and both
+// tables carry staff_edits.
 // status='sent' is the RELEASED state the tokenized readers require — it
 // must flip here so copy-link works even without (or before) an email; the
 // stage/metric driver (last_sent_at) is stamped only after a real delivery.
@@ -416,6 +520,8 @@ async function mintReportToken(config, rowId) {
     report_token: db.raw('COALESCE(report_token, ?)', [candidateToken]),
     report_expires_at: expiresAt,
     status: 'sent',
+    // Staff's working edits go out with the link (NULL stays NULL: no edits).
+    staff_edits: db.raw("jsonb_set(staff_edits, '{released}', COALESCE(staff_edits->'draft', 'null'::jsonb))"),
     updated_at: db.fn.now(),
   }).returning(['report_token']);
   return { reportToken: updated?.report_token || candidateToken, expiresAt };
@@ -554,15 +660,44 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
   }
 });
 
+// GET /api/admin/photo-assessments/visit/:scheduledServiceId/photos
+// The photos on a Waves Assessment visit, for Send assessment on the Complete
+// assessment sheet (GATE_ASSESSMENT_ESTIMATE_PAGE). The sheet asks after every
+// assessment it completes, so the switch being off is an ordinary answer,
+// { enabled: false }, and the sheet shows no section. Any other visit answers
+// 404, as does an unknown one. Read-only: nothing is analyzed until POST /:type.
+router.get('/visit/:scheduledServiceId/photos', async (req, res, next) => {
+  try {
+    if (!featureGates.assessmentEstimatePageLive()) return res.json({ enabled: false });
+    const loaded = await loadAssessmentVisit(req.params.scheduledServiceId);
+    if (loaded.error) return res.status(loaded.status).json({ error: loaded.error });
+    const photos = await Promise.all(loaded.photos.map(async (photo) => (
+      { id: photo.id, caption: photo.caption || null, url: await signedViewUrl(photo.s3_key) }
+    )));
+    return res.json({ enabled: true, photos, max_photos: MAX_PHOTOS });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 // POST /api/admin/photo-assessments/:type
 // Admin-created assessment (prospect on the phone, or an existing customer)
 // — no public funnel involved: no lead is created, no attribution row, no
 // email. Paid vision behind admin auth, so no gate/Turnstile applies. The
 // create path itself lives in services/photo-assessment-create.js (shared
 // with the inbound photo-text triage).
+//
+// With visit_photos ({ scheduled_service_id, photo_ids }) the assessment is
+// built from that Waves Assessment visit's own stored photos and recorded as
+// source 'visit' with the visit's customer and address — only while
+// GATE_ASSESSMENT_ESTIMATE_PAGE is on (off = 403 GATE_DARK, nothing analyzed).
 router.post('/:type', async (req, res, next) => {
   try {
-    const created = await createAdminAssessment({ ...(req.body || {}), type: req.params.type, source: 'admin' });
+    const fromVisit = req.body?.visit_photos != null;
+    if (fromVisit && !featureGates.assessmentEstimatePageLive()) {
+      return res.status(403).json({ error: 'Sending an assessment from a visit is not turned on yet.', code: 'GATE_DARK' });
+    }
+    const created = await createAdminAssessment({ ...(req.body || {}), type: req.params.type, source: fromVisit ? 'visit' : 'admin' });
     if (created.error) return res.status(created.status || 400).json({ error: created.error });
     return res.status(201).json({ success: true, id: created.id, type: created.type });
   } catch (err) {

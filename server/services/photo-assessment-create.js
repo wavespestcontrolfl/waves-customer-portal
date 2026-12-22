@@ -8,22 +8,26 @@
  * route (POST /api/admin/photo-assessments/:type, source 'admin'), which
  * also reads TYPES/configFor for its list/detail/report routes, and the
  * inbound photo-text triage (services/photo-text-triage.js, source
- * 'auto_triage'; lawn, pest, and tree_shrub).
+ * 'auto_triage'; lawn, pest, and tree_shrub). The route also stamps source
+ * 'visit' for an assessment built from a Waves Assessment visit's own photos
+ * (GATE_ASSESSMENT_ESTIMATE_PAGE, the Complete assessment sheet).
  *
- * createAdminAssessment({ type, source, photos, message_photos, lead_id,
- * customer_id, contact, address, note }) resolves the photos (base64 uploads
- * and/or stored inbound MMS media), resolves the lead/customer associations,
- * runs the SAME analysis ladder the public funnel runs, inserts the
- * prospect-mode row, and stores its photos. It returns
- * { id, type, analysis } on success or { error, status } on a refusal —
- * never a partial row.
+ * createAdminAssessment({ type, source, photos, message_photos, visit_photos,
+ * lead_id, customer_id, contact, address, note }) resolves the photos (base64
+ * uploads and/or stored inbound MMS media, or one visit's stored photos),
+ * resolves the lead/customer associations, runs the SAME analysis ladder the
+ * public funnel runs, inserts the prospect-mode row, and stores its photos.
+ * It returns { id, type, analysis } on success or { error, status } on a
+ * refusal — never a partial row.
  */
 
+const crypto = require('crypto');
 const sharp = require('sharp');
 
 const db = require('../models/db');
 const logger = require('./logger');
 const { parseStoredMedia, isSignableStoredMediaKey } = require('./sms-media');
+const { isAssessmentBooking } = require('./assessment-booking');
 const lawnAssessment = require('./lawn-assessment');
 const {
   buildDiagnosticReportContract,
@@ -85,6 +89,33 @@ function cleanString(value, max = 200) {
   return trimmed ? trimmed.slice(0, max) : null;
 }
 
+// One stored photo, fetched and re-encoded as the JPEG described above: a
+// normalizePhotos-shaped { photo: { data, mimeType } }, or an { error, status }.
+async function storedPhotoAsJpeg(key) {
+  if (!PhotoService) {
+    logger.error(`[admin-photo-assessments] photo storage service unavailable for ${key}`);
+    return { error: 'Could not fetch the photo from storage — try again in a moment.', status: 502 };
+  }
+  let raw;
+  try {
+    ({ buffer: raw } = await PhotoService.getPhotoBuffer(key));
+  } catch (err) {
+    logger.error(`[admin-photo-assessments] S3 fetch failed for ${key}: ${err.message}`);
+    return { error: 'Could not fetch the photo from storage — try again in a moment.', status: 502 };
+  }
+  try {
+    const jpegBuffer = await sharp(raw)
+      .rotate()
+      .resize(MESSAGE_PHOTO_MAX_PX, MESSAGE_PHOTO_MAX_PX, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: MESSAGE_PHOTO_JPEG_QUALITY })
+      .toBuffer();
+    return { photo: { data: jpegBuffer.toString('base64'), mimeType: 'image/jpeg' } };
+  } catch (err) {
+    logger.error(`[admin-photo-assessments] photo resize failed for ${key}: ${err.message}`);
+    return { error: 'Could not process the photo — try again in a moment.', status: 502 };
+  }
+}
+
 // Resolves one { message_id, key } request-photo entry into a
 // normalizePhotos-shaped { data, mimeType } photo, or an { error, status }
 // describing why it was refused. The key must belong to THIS message's own
@@ -115,29 +146,8 @@ async function loadMessagePhoto(entry) {
     return { error: `Unsupported photo type on message ${messageId}`, status: 400 };
   }
 
-  if (!PhotoService) {
-    logger.error(`[admin-photo-assessments] photo storage service unavailable for ${key}`);
-    return { error: 'Could not fetch the photo from storage — try again in a moment.', status: 502 };
-  }
-  let raw;
-  try {
-    ({ buffer: raw } = await PhotoService.getPhotoBuffer(key));
-  } catch (err) {
-    logger.error(`[admin-photo-assessments] S3 fetch failed for ${key}: ${err.message}`);
-    return { error: 'Could not fetch the photo from storage — try again in a moment.', status: 502 };
-  }
-
-  let jpegBuffer;
-  try {
-    jpegBuffer = await sharp(raw)
-      .rotate()
-      .resize(MESSAGE_PHOTO_MAX_PX, MESSAGE_PHOTO_MAX_PX, { fit: 'inside', withoutEnlargement: true })
-      .jpeg({ quality: MESSAGE_PHOTO_JPEG_QUALITY })
-      .toBuffer();
-  } catch (err) {
-    logger.error(`[admin-photo-assessments] photo resize failed for ${key}: ${err.message}`);
-    return { error: 'Could not process the photo — try again in a moment.', status: 502 };
-  }
+  const stored = await storedPhotoAsJpeg(key);
+  if (stored.error) return stored;
 
   let conversationCustomerId = null;
   if (message.conversation_id) {
@@ -145,10 +155,7 @@ async function loadMessagePhoto(entry) {
     conversationCustomerId = conversation?.customer_id || null;
   }
 
-  return {
-    photo: { data: jpegBuffer.toString('base64'), mimeType: 'image/jpeg' },
-    customerId: conversationCustomerId,
-  };
+  return { photo: stored.photo, customerId: conversationCustomerId };
 }
 
 // Resolves every message_photos entry in order, short-circuiting on the
@@ -179,6 +186,105 @@ async function resolveMessagePhotos(entries) {
     return { error: 'Selected photos belong to different customers — pick photos from one customer.', status: 400 };
   }
   return { photos, customerId: customerIds[0] || null };
+}
+
+// The id a visit photo is offered and picked under. A staged photo is promoted
+// to the visit's record as a NEW row (promoteStagedServicePhotos inserts into
+// service_photos and deletes the staged row), so a row id does not outlive the
+// promotion. The stored object does: the promotion copies s3_key as it is. The
+// id is derived from it, so a photo picked while staged still resolves after
+// the promotion.
+const visitPhotoId = (s3Key) => crypto.createHash('sha256').update(String(s3Key)).digest('hex').slice(0, 32);
+
+// A visit's photos in the order its own photo list shows them (GET
+// /api/tech/services/:id/photos): on its latest service record once the visit
+// is complete, staged on the visit while it is open. Both are read, because a
+// photo added as the visit completes can still be staged.
+//
+// Staged rows are read FIRST, then the record and its photos. A promotion
+// that lands between the reads is then seen in both and kept once (by
+// s3_key); read the other way round, it would be in neither.
+async function visitPhotoRows(visitId) {
+  const staged = await db('scheduled_service_photo_staging')
+    .where({ scheduled_service_id: visitId })
+    .orderBy('captured_at', 'asc')
+    .orderBy('sort_order', 'asc')
+    .select('s3_key', 'caption');
+  const record = await db('service_records')
+    .where({ scheduled_service_id: visitId })
+    .orderBy('created_at', 'desc')
+    .first('id');
+  const recorded = record
+    ? await db('service_photos')
+      .where({ service_record_id: record.id })
+      .orderBy('sort_order', 'asc')
+      .orderBy('created_at', 'asc')
+      .select('s3_key', 'caption')
+    : [];
+  const byKey = new Map();
+  for (const photo of [...recorded, ...staged]) {
+    if (photo.s3_key && !byKey.has(photo.s3_key)) {
+      byKey.set(photo.s3_key, { id: visitPhotoId(photo.s3_key), s3_key: photo.s3_key, caption: photo.caption });
+    }
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * The Waves Assessment visit an assessment can be built from, with its
+ * photos: { visit, photos }, or an { error, status }. Only an assessment
+ * visit (the Complete assessment sheet is the one place that starts one);
+ * any other visit answers as if it were not there. The address is the
+ * visit's own, in the schedule's stamped-address-wins form.
+ */
+async function loadAssessmentVisit(visitId) {
+  if (!UUID_RE.test(String(visitId || ''))) return { error: 'Visit not found', status: 404 };
+  const visit = await db('scheduled_services as ss')
+    .leftJoin('customers as c', 'c.id', 'ss.customer_id')
+    .where('ss.id', visitId)
+    .first(
+      'ss.id', 'ss.customer_id', 'ss.service_type', 'ss.service_id',
+      db.raw('COALESCE(ss.service_address_line1, c.address_line1) as line1'),
+      db.raw('COALESCE(ss.service_address_city, c.city) as city'),
+      db.raw('COALESCE(ss.service_address_state, c.state) as state'),
+      db.raw('COALESCE(ss.service_address_zip, c.zip) as zip'),
+    );
+  if (!visit || !(await isAssessmentBooking(visit))) return { error: 'Visit not found', status: 404 };
+  return { visit, photos: await visitPhotoRows(visit.id) };
+}
+
+// Resolves a visit_photos request ({ scheduled_service_id, photo_ids }) into
+// the photos to analyze plus the visit's own customer and address, or an
+// { error, status }. Every id must be one of THAT visit's photos, so a staff
+// session cannot read another visit's photo by id, and nothing else rides
+// along: an assessment from a visit is built from that visit's photos only.
+async function resolveVisitPhotos(body) {
+  const request = body.visit_photos && typeof body.visit_photos === 'object' ? body.visit_photos : {};
+  const ids = [...new Set((Array.isArray(request.photo_ids) ? request.photo_ids : []).map(String))];
+  if ([body.photos, body.message_photos].some((list) => Array.isArray(list) && list.length)) {
+    return { error: 'An assessment from a visit uses only that visit’s photos.', status: 400 };
+  }
+  if (!ids.length) return { error: 'At least one photo is required', status: 400 };
+  if (ids.length > MAX_PHOTOS) return { error: `At most ${MAX_PHOTOS} photos per assessment`, status: 400 };
+
+  const loaded = await loadAssessmentVisit(request.scheduled_service_id);
+  if (loaded.error) return loaded;
+  const keyById = new Map(loaded.photos.map((photo) => [String(photo.id), photo.s3_key]));
+  if (!ids.every((id) => keyById.get(id))) {
+    return { error: 'One of the photos is not on this visit — reopen the visit and try again.', status: 400 };
+  }
+  const photos = [];
+  for (const id of ids) {
+    const stored = await storedPhotoAsJpeg(keyById.get(id));
+    if (stored.error) return stored;
+    photos.push(stored.photo);
+  }
+  const { visit } = loaded;
+  return {
+    photos: normalizePhotos(photos),
+    messageCustomerId: visit.customer_id,
+    address: { line1: visit.line1, city: visit.city, state: visit.state, zip: visit.zip },
+  };
 }
 
 const TYPES = {
@@ -686,14 +792,14 @@ function buildSnapshots(body, customerContact = null) {
 
 // Admin-lane assessment create: resolve photos + associations, run the
 // shared analysis, insert the prospect-mode row, store its photos. `source`
-// is stamped server-side by each caller ('admin' for the route,
+// is stamped server-side by each caller ('admin' or 'visit' for the route,
 // 'auto_triage' for inbound photo-text triage) — never read from a request
 // body. No lead, attribution row, or email is ever created here.
 async function createAdminAssessment({ type, source, ...body }) {
   const config = configFor(type);
   if (!config) return { error: 'Unknown assessment type', status: 404 };
 
-  const requestPhotos = await resolveRequestPhotos(body);
+  const requestPhotos = source === 'visit' ? await resolveVisitPhotos(body) : await resolveRequestPhotos(body);
   if (requestPhotos.error) return requestPhotos;
   const { photos, messageCustomerId } = requestPhotos;
 
@@ -701,7 +807,10 @@ async function createAdminAssessment({ type, source, ...body }) {
   if (associations.error) return associations;
   const { leadId, customerId, customerContact } = associations;
 
-  const { contactSnapshot, addressSnapshot, prospectNote } = buildSnapshots(body, customerContact);
+  // A visit's assessment records the visit's own address, never one from the request.
+  const { contactSnapshot, addressSnapshot, prospectNote } = buildSnapshots(
+    source === 'visit' ? { ...body, address: requestPhotos.address } : body, customerContact,
+  );
 
   // Everything above is free (validation, S3 fetch, lookups); from here on
   // the paid vision analysis has started. Callers that budget vision runs
@@ -759,6 +868,7 @@ module.exports = {
   MESSAGE_PHOTO_ALLOWED_MIME,
   cleanString,
   createAdminAssessment,
+  loadAssessmentVisit,
   _test: {
     normalizePhotos,
     runPestAnalysis,

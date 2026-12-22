@@ -48,7 +48,7 @@ describe('Customer360OutlinesSection', () => {
       ],
     });
 
-    render(<Customer360OutlinesSection customerId="cust-1" />);
+    const { container } = render(<Customer360OutlinesSection customerId="cust-1" />);
     expect(mockAdminFetch).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Outline property' }));
@@ -60,7 +60,10 @@ describe('Customer360OutlinesSection', () => {
     expect(screen.getByText('No visit yet')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Outline lawn' }));
-    expect(await screen.findByTestId('mock-zone-modal')).toBeTruthy();
+    const tool = await screen.findByTestId('mock-zone-modal');
+    // Outside the page's scroll area, so iOS never paints it under the phone's top and tab bars.
+    expect(tool.parentElement).toBe(document.body);
+    expect(container.contains(tool)).toBe(false);
     expect(screen.getByText('svc:s-lawn|lawn:true|yard:false|openOnly:false')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Save mock outline' }));

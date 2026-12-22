@@ -362,7 +362,7 @@ describe('create_restock_request', () => {
 describe('update_restock_request', () => {
   const OPEN_REQUEST = {
     id: 'req-1', product_id: 'prod-1', status: 'open', priority: 'normal',
-    requested_quantity: 128, unit: 'fl_oz',
+    requested_quantity: 128, unit: 'fl_oz', created_at: new Date('2026-09-20T14:00:00Z'),
   };
 
   test('refuses to act on an already-received request (double-receive would double-add stock)', async () => {

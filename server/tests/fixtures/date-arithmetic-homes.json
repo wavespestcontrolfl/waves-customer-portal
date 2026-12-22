@@ -99,7 +99,6 @@
     "services/workflows/renewal-reminder.js": 1
   },
   "day-ms-math": {
-    "routes/admin-agents.js": 1,
     "routes/admin-cost-cards.js": 1,
     "routes/admin-dashboard.js": 1,
     "scripts/import-tax-ledger-csv.js": 1,

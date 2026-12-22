@@ -788,7 +788,7 @@ async function checkMattLaunchWatch(conn, nowDate) {
       key: `tech-missing-store:${storeRes.rows[0].cnt}`,
       bucket: 'adam',
       title: 'Active technician missing supply store assignment',
-      detail: 'Set SiteOne branch before Friday auto-inventory sweep',
+      detail: 'Set their SiteOne store: the Monday buy list uses it',
       dollarImpact: 0,
       urgent48h: false,
       link: '/admin/inventory',
@@ -820,32 +820,7 @@ async function loadChemAndStockLines(conn, today) {
 }
 
 async function checkFridaySupplies(conn, nowDate) {
-  const today = etDateString(nowDate);
-  const items = [];
-  const shadowRows = await conn('auto_inventory_shadow_runs')
-    .where({ run_date: today })
-    .select('product_id', 'recommended_containers', 'clamp_tripped', 'reasons');
-  const ordered = shadowRows.filter((r) => num(r.recommended_containers) > 0 && !r.clamp_tripped);
-  const skipped = shadowRows.filter((r) => Array.isArray(r.reasons) && r.reasons.some((x) => String(x).startsWith('skip:')));
-  const lines = [`Friday sweep (${today}): ${shadowRows.length} SKU checks, ${ordered.length} order rec(s), ${skipped.length} skipped.`];
-  const siteoneJob = await conn('job_health')
-    .where({ job_name: 'siteone-mac-order' })
-    .first('last_success_at', 'last_status');
-  const siteoneToday = siteoneJob?.last_success_at && etDateString(new Date(siteoneJob.last_success_at)) === today;
-  lines.push(siteoneToday ? `SiteOne run: OK (${siteoneJob.last_status || 'success'}).` : 'SiteOne run: no result.');
-  if (!siteoneToday && ordered.length > 0) {
-    items.push({
-      key: `siteone-no-result:${today}`,
-      bucket: 'adam',
-      title: 'SiteOne Friday Mac run: no result',
-      detail: `${ordered.length} order rec(s) waiting; check Mac runner`,
-      dollarImpact: 0,
-      urgent48h: true,
-      link: '/admin/inventory',
-    });
-  }
-  lines.push(...await loadChemAndStockLines(conn, today));
-  return { items, meta: { lines } };
+  return { items: [], meta: { lines: await loadChemAndStockLines(conn, etDateString(nowDate)) } };
 }
 
 async function checkFridayBellAdsHygiene(conn) {
@@ -924,7 +899,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('matt_launch_watch', 'Matt launch watch (Jan 4–31)', () => checkMattLaunchWatch(conn, nowDate)),
   ];
   if (isFriday) {
-    checks.push(await runCheck('friday_supplies_audit', 'Friday supplies auto-order audit', () => checkFridaySupplies(conn, nowDate)));
+    checks.push(await runCheck('friday_supplies_audit', 'Friday supplies', () => checkFridaySupplies(conn, nowDate)));
     checks.push(await runCheck('friday_bell_ads_hygiene', 'Weekly bell & ads hygiene', () => checkFridayBellAdsHygiene(conn)));
   }
   return { checks, isFriday };

@@ -9,6 +9,7 @@ const {
   AD_FILLER_RECAP_START,
   AD_FILLER_RECAP_END,
   _private: {
+    checkFridaySupplies,
     checkMattLaunchWatch,
     checkParkedZelleNotices,
     checkUnreadCriticalBells,
@@ -129,11 +130,11 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(out.text).toContain('Checks run: 1 of 2');
   });
 
-  test('Friday email renders Friday Supplies Audit and Weekly Bell & Ads Hygiene', () => {
+  test('Friday email renders Friday supplies and Weekly Bell & Ads Hygiene', () => {
     const out = composeMorningOpsAuditEmail({
       checks: [
         makeCheck('friday_supplies_audit', 'Friday supplies', [], {
-          lines: ['Friday sweep (2026-12-25): 4 SKU checks, 1 order rec(s), 0 skipped.', 'SiteOne run: no result.'],
+          lines: ['Negative stock: 3 active product(s) below 0.'],
         }),
         makeCheck('friday_bell_ads_hygiene', 'Weekly hygiene', [], {
           lines: ['Top quiet-72h expired bells (7d): ops_digest (12).'],
@@ -145,9 +146,18 @@ describe('Morning Ops & Money Audit Email', () => {
       nowDate: new Date('2026-12-25T10:30:00Z'),
     });
     expect(out.isQuiet).toBe(false);
-    expect(out.text).toContain('FRIDAY SUPPLIES AUTO-ORDER AUDIT:');
-    expect(out.text).toContain('SiteOne run: no result.');
+    expect(out.text).toContain('FRIDAY SUPPLIES:');
+    expect(out.text).toContain('Negative stock: 3 active product(s) below 0.');
     expect(out.text).toContain('WEEKLY BELL & ADS HYGIENE:');
+  });
+
+  test('Friday supplies report stock and logging only, never a run of the stopped buying robot', async () => {
+    const conn = jest.fn((table) => { throw new Error(`read ${table}`); });
+    conn.raw = jest.fn(async (sql) => ({ rows: [/inventory_on_hand/.test(sql) ? { cnt: 3 } : { total: 20, logged: 18 }] }));
+    expect(await checkFridaySupplies(conn, new Date('2026-12-25T10:30:00Z'))).toEqual({
+      items: [],
+      meta: { lines: ['Negative stock: 3 active product(s) below 0.', 'Chemical logging (7d): 18/20 completed stops (90%).'] },
+    });
   });
 
   test('runMorningOpsAuditEmail refuses non-internal recipients fail-closed', async () => {
