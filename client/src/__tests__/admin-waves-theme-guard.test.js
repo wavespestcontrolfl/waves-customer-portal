@@ -21,6 +21,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/SmsTemplateEditor.jsx',
   'pages/admin/SmsTemplateList.jsx',
   'pages/admin/SmsTemplateVariants.jsx',
+  'pages/admin/SmsTemplatesScreen.jsx',
   'pages/admin/EquipmentCalibrationPanel.jsx',
   'pages/admin/EquipmentListFilters.jsx',
   'pages/admin/EquipmentMaintenancePage.jsx',
