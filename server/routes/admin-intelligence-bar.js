@@ -88,6 +88,7 @@ const { outsideWritePins } = require('../services/intelligence-bar/outside-write
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const OwnerDirect = require('../services/intelligence-bar/owner-direct');
 const PendingActions = require('../services/intelligence-bar/pending-actions');
+const VoiceWaiting = require('../services/intelligence-bar/voice-waiting');
 const { isToolFailure, recordToolOutcome, executionOutcome, TRANSIENT_FROZEN_REASONS } = require('../services/intelligence-bar/outcomes');
 const ActionRegistry = require('../services/intelligence-bar/action-registry');
 const IbTasks = require('../services/intelligence-bar/tasks');
@@ -1812,14 +1813,14 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
       // (_booking_price etc.) are unchanged. No catalog price: no guard.
       const priceConfirmedClaim = params.price_confirmed === true;
       delete params.price_confirmed;
+      delete params._booking_read_back;
       if (booking.source === 'stated' && booking.catalogPrice != null) {
-        const readBackKey = {
-          actorId: getAdminActorId(req), customerId: String(params.customer_id), statedPrice: booking.price,
-        };
-        if (priceConfirmedClaim && PriceReadBack.isConfirmed({ ...readBackKey, catalogPrice: booking.catalogPrice, requestStartedAt })) {
-          PriceReadBack.clear(readBackKey);
+        const asked = { actorId: getAdminActorId(req), customerId: String(params.customer_id), statedPrice: booking.price, catalogPrice: booking.catalogPrice, requestStartedAt };
+        if (PriceReadBack.isAnswered({ ...asked, claimed: priceConfirmedClaim, reproposal })) {
+          PriceReadBack.clear(asked);
+          params._booking_read_back = { statedPrice: asked.statedPrice, catalogPrice: asked.catalogPrice };
         } else {
-          PriceReadBack.recordReadBack({ ...readBackKey, catalogPrice: booking.catalogPrice, requestStartedAt });
+          PriceReadBack.recordReadBack(asked);
           const money = (n) => `$${Number(n).toFixed(2)}`;
           const comparedTo = booking.catalogPriceBasis
             ? `the table price for this home (${booking.catalogPriceBasis}) is` : 'the catalog price is';
@@ -2576,6 +2577,14 @@ function publicCardInput(params) {
   return Object.fromEntries(Object.entries(params || {}).filter(([key]) => !key.startsWith('_')));
 }
 
+// A spoken card can be of any tool, and some proposals also store a plain field of their own (a plan cancellation's
+// preview fingerprint): only what the tool takes goes back in, and the fresh proposal works out the rest again.
+function shownAgainInput(row, spoken) {
+  const input = publicCardInput(row.params);
+  const takes = spoken && ActionRegistry.actions.get(row.tool_name)?.definition.input_schema?.properties;
+  return takes ? Object.fromEntries(Object.entries(input).filter(([key]) => Object.hasOwn(takes, key))) : input;
+}
+
 const claimErrorStatus = (error) => (error === 'not_found' ? 404 : error === 'actor_mismatch' ? 403 : 409);
 const claimErrorMessage = (error) => (error === 'contract_mismatch'
   ? 'The card no longer matches the proposed action. Ask again to get a fresh card.'
@@ -2716,8 +2725,20 @@ async function replayProductChoice(id, actor, productId) {
 }
 
 // Why /show-again refuses before retiring the card, or null.
-function showAgainRefusal(req, row) {
+function showAgainRefusal(req, row, spoken = null) {
   if (!row) return { status: 404, body: { error: 'Pending action not found' } };
+  if (!spoken) {
+    const refusal = typedShowAgainRefusal(row);
+    if (refusal) return refusal;
+  } else if (VoiceWaiting.isRunning(spoken)) {
+    return { status: 409, body: { error: 'This request is still running. Try again in a moment.', code: 'already_running' } };
+  }
+  const role = cardRoleRefusal(req, row.tool_name);
+  return role ? { status: role.status, body: { error: role.error } } : null;
+}
+
+// A card that is not from a spoken request still waiting (voice-waiting.js).
+function typedShowAgainRefusal(row) {
   // Only stock cards (an adjust_stock card or its product picker) are shown
   // again: their input is rebuilt exactly from the stored row. Every other
   // card keeps the earlier rule: ask again.
@@ -2725,8 +2746,7 @@ function showAgainRefusal(req, row) {
   // A task owns its cards and its outcome: a standalone copy would run outside
   // it and leave the task reporting the step as cancelled.
   if (row.task_id) return { status: 409, body: { error: 'This card belongs to a task — continue it from the task.', code: 'task_owned' } };
-  const role = cardRoleRefusal(req, row.tool_name);
-  return role ? { status: role.status, body: { error: role.error } } : null;
+  return null;
 }
 
 // Under GATE_IB_PLATFORM a proposal's input must pass the action registry for
@@ -2740,16 +2760,16 @@ function platformInputRefusal(req, row, input) {
 // a refusal or an error on the way rolls the retirement back, so the card
 // stays expired and a retry can succeed. The proposal is prepared from `row`
 // (the card as just read) before the transaction opens. Returns { status, body }.
-async function showCardAgain(req, row) {
+async function showCardAgain(req, row, spoken = null) {
   const actor = getAdminActorId(req);
   const rollback = new Error('show again rolled back');
   // A decided card cannot be retired below: nothing to prepare.
-  const proposed = row.status === 'pending' ? await prepareShownAgain(req, row, publicCardInput(row.params)) : {};
+  const proposed = row.status === 'pending' ? await prepareShownAgain(req, row, shownAgainInput(row, spoken), spoken) : {};
   let answer = null;
   let retired = null;
   try {
     await db.transaction(async (trx) => {
-      retired = await PendingActions.retireExpiredAction(row.id, actor, { trx });
+      retired = await PendingActions.retireExpiredAction(row.id, actor, { trx, ...(spoken ? { replacesStep: true } : {}) });
       if (!retired) throw rollback;
       const stored = proposed.prepared && sameCard(retired, row) ? await storeProposalCard({ ...proposed.prepared, trx }) : proposed;
       if (stored.failed || !stored.clientPayload) {
@@ -2778,19 +2798,26 @@ async function showAgainReplay(id, actor) {
 
 // Before showCardAgain's transaction: the fresh proposal for an expired stock
 // card, prepared and not stored. A picker card re-lists its own products with
-// fresh numbers; an adjust_stock card keeps the product its row stored.
-async function prepareShownAgain(req, row, input) {
+// fresh numbers; an adjust_stock card keeps the product its row stored. A
+// spoken request's card stays a step of its task, in the customer scope the
+// first card was approved in.
+async function prepareShownAgain(req, row, input, spoken = null) {
   const stored = row.params || {};
-  const base = { req, context: row.context || null, requestStartedAt: new Date() };
+  const task = spoken ? { id: spoken.id, runner_token: null, inherited: true } : null;
+  const base = { req, context: row.context || null, requestStartedAt: new Date(), task };
   const sourcePin = { _ib_shown_from: String(row.id) };
   if (Array.isArray(stored._ib_product_choices)) {
     const card = await require('../services/intelligence-bar/procurement-tools').productChoiceCard({ params: input, seedIds: stored._ib_product_choices });
     if (!card) return { failed: true, modelResult: { error: 'None of the products on the earlier card can take this amount now. Nothing was written and no confirmation card was created.', code: 'target_clarification_required' } };
     if (card.failed) return card;
-    return prepareProposalCard({ ...base, toolName: row.tool_name, params: card.params, preview: card.preview, task: null, cardText: card, sourcePin });
+    return prepareProposalCard({ ...base, toolName: row.tool_name, params: card.params, preview: card.preview, cardText: card, sourcePin });
   }
-  return proposePendingWrite({ ...base, toolUse: { name: row.tool_name, input },
-    reproposal: { groundedTarget: { productId: stored.product_id || null }, sourcePin } });
+  // The request's own saved target (a phone number it named, a record it opened), with the customers and the login the
+  // first card was approved for.
+  const taskContext = spoken ? { ...spoken.target, ownerDirect: false, ...taskScopeFromProof(stored._ib_task_context) } : null;
+  const productId = row.tool_name === 'update_restock_request' ? await VoiceWaiting.restockProduct(input.request_id) : stored.product_id;
+  return proposePendingWrite({ ...base, toolUse: { name: row.tool_name, input }, taskContext,
+    reproposal: { groundedTarget: { productId: productId || null }, answeredPrice: stored._booking_read_back || null, sourcePin } });
 }
 
 function getAdminActorId(req) {
@@ -5561,7 +5588,8 @@ router.post('/choose-product', async (req, res, next) => {
   }
 });
 
-// Show again (owner 2026-10-07), stock cards only. An adjust_stock card or
+// Show again (owner 2026-10-07): stock cards, and since 2026-12-21 the card of
+// any spoken request until 9 PM Eastern that day (voice-waiting.js). An adjust_stock card or
 // its product picker that expired before the operator confirmed or cancelled
 // it is proposed again: the same input, through the full proposal (fresh
 // preview, fresh pins, fresh contract hash). It never commits: the result is a new card, or
@@ -5573,16 +5601,29 @@ router.post('/show-again', async (req, res, next) => {
     if (!UUID_RE.test(id)) return res.status(400).json({ error: 'pending_action_id is required' });
     if (ibWritesDisabled()) return res.status(409).json({ error: IB_WRITES_DISABLED_MESSAGE });
     const row = await PendingActions.getPendingRow(id, getAdminActorId(req));
-    const refusal = showAgainRefusal(req, row);
+    const spoken = req.techRole === 'admin' ? await VoiceWaiting.requestFor(row, getAdminActorId(req)) : null;
+    const refusal = showAgainRefusal(req, row, spoken);
     if (refusal) return res.status(refusal.status).json(refusal.body);
-    const invalid = platformInputRefusal(req, row, publicCardInput(row.params));
+    const invalid = platformInputRefusal(req, row, shownAgainInput(row, spoken));
     if (invalid) return res.status(409).json({ error: invalid.error || 'This action cannot be shown again.', code: invalid.code });
-    const shown = await showCardAgain(req, row);
+    const shown = await showCardAgain(req, row, spoken);
     return res.status(shown.status).json(shown.body);
   } catch (err) {
     logger.error(`[intelligence-bar] show-again failed (code=${err.code || 'unknown'})`);
     return next(err);
   }
+});
+
+// "Waiting for you": today's spoken requests with no decision yet. A live card
+// comes along; an ended one is asked for again through /show-again.
+router.get('/waiting', async (req, res, next) => {
+  if (!VoiceWaiting.live()) return res.status(404).json({ error: 'Not found' });
+  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const waiting = await VoiceWaiting.list(getAdminActorId(req));
+    return res.json({ waiting: waiting.map(({ row, ...item }) => ({ ...item, card: item.expiresInMs > 0 ? cardPayload(row) : null })) });
+  } catch (err) { return next(err); }
 });
 
 router.get('/tasks', async (req, res, next) => {

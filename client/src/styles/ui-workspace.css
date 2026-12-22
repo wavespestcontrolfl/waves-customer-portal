@@ -343,6 +343,7 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 /* 38px circles with a 44px press area. */
 .ask-bar button.ui-mic::after { content: ""; position: absolute; inset: -4px; }
 .ask-bar__note { padding: 0 16px 10px; font-size: 14px; }
+.ask-bar__waiting { padding: 0 16px; }
 .ask-bar__panel { padding: 10px 16px 14px; border-top: 1px solid var(--border-default, #d7e4ef); overflow-wrap: anywhere; }
 .ask-bar__title { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-size: 14px; }
 .ask-bar__title > span { padding-top: 6px; color: var(--text-secondary, #52637a); }

@@ -32,12 +32,23 @@ import useDictationPending from "../../hooks/dictationPending";
 import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
 const IntelligenceTaskCardLazy = lazyPanel(() => import("./IntelligenceTaskCard"));
+const VoiceWaitingLazy = lazyPanel(() => import("./VoiceWaiting"));
 
 function PendingActionsCard(props) {
   if (!props.actions?.length) return null;
   return (
     <Suspense fallback={null}>
       <PendingActionsCardLazy {...props} />
+    </Suspense>
+  );
+}
+
+// Not shown while any of `off` is true (a folded box, a technician, a running request, the history list).
+function VoiceWaiting({ off, ...props }) {
+  if (off.some(Boolean)) return null;
+  return (
+    <Suspense fallback={null}>
+      <div className="ask-bar__waiting"><VoiceWaitingLazy request={adminFetch} {...props} /></div>
     </Suspense>
   );
 }
@@ -1123,6 +1134,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
           <SendToClaudeNote claude={claudeIdea} showHelp={Boolean(prompt.trim())} />
         </div>
       )}
+      <VoiceWaiting off={[!open, isTechnician, loading, showThreads]} currentTask={activeTask} onResolved={onActionResolved} />
       {panelShown && (
         <AskBarPanel title={showThreads ? "Previous conversations" : question} loading={loading} onFold={fold}>
           {showThreads ? <>

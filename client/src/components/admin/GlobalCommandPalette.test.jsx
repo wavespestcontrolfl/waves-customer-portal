@@ -217,6 +217,21 @@ it.each(['navigation', 'clear'])('a late confirmation cannot restore its old tas
   expect(fetchMock.mock.calls.some(([url]) => url.includes('/tasks/old-task'))).toBe(false);
 });
 
+it.each(['admin', 'technician'])('lists spoken requests that wait inside the opened box, for an admin login only (%s)', async (role) => {
+  fetchMock.mockImplementation(async (url) => ok(url.endsWith('/waiting')
+    ? { waiting: [{ id: 'w1', taskId: 't1', said: 'Move the sample visit', saidAt: '2026-12-22T19:05:00Z', card: null }] }
+    : { actions: [], tasks: [], threads: [], thread: null }));
+  render(<MemoryRouter initialEntries={['/admin/customers']}><GlobalCommandPalette user={{ id: 'one', role }} /></MemoryRouter>);
+  const asked = () => fetchMock.mock.calls.some(([url]) => url.endsWith('/waiting'));
+  const input = screen.getByLabelText('Ask Waves AI');
+  expect(asked()).toBe(false);
+  await act(async () => input.focus());
+  if (role === 'technician') { expect(asked()).toBe(false); return; }
+  expect(await screen.findByRole('region', { name: 'Waiting for you' })).toHaveTextContent('Move the sample visit');
+  leave();
+  expect(screen.queryByRole('region', { name: 'Waiting for you' })).not.toBeInTheDocument();
+});
+
 it('cancellation remains canceled after close and reopen', async () => {
   const ref = await mount();
   submit('Update this customer');
