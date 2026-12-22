@@ -6255,7 +6255,13 @@ async function adminPdfBillingOptions(billing, estimate, resolvedBilling) {
   const recurringMode = typeof billing.proposalRecurringMode === 'function'
     ? await billing.proposalRecurringMode(estimate, resolvedBilling)
     : undefined;
-  return recurringMode ? { ...resolvedBilling, recurringMode } : resolvedBilling;
+  const withMode = recurringMode ? { ...resolvedBilling, recurringMode } : resolvedBilling;
+  try {
+    const { resolveDocumentSetupFeeForPdf } = require('../services/estimate-document-setup-fee');
+    const setupFeeDisplay = await resolveDocumentSetupFeeForPdf(estimate, withMode);
+    if (setupFeeDisplay) return { ...withMode, setupFeeDisplay };
+  } catch (_) { /* fail closed: render without setup fee line */ }
+  return withMode;
 }
 
 router.get('/:id/proposal.pdf', async (req, res, next) => {

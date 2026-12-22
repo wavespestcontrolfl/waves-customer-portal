@@ -81,7 +81,37 @@ function DocButton({ href, primary = false, children, testId }) {
 
 export { ACCEPT_MODE_LABELS, acceptanceModeOf };
 
-export function DocActions({ cta, authoredProposal, estimateUrl, estimateNumber, acceptanceMode = 'standard_slot_pick' }) {
+export function SetupFeeBlock({ proposal }) {
+  const setupFeeDisplay = proposal ? proposal.setupFeeDisplay : null;
+  if (!setupFeeDisplay || !(Number(setupFeeDisplay.amount) > 0)) return null;
+  const firstVisitTotal = Number(setupFeeDisplay.firstVisitTotal);
+  return (
+    <div
+      data-setup-fee-display=""
+      style={{
+        padding: '5px 0 6px',
+        borderBottom: `1px solid ${LINE}`,
+        fontSize: 11.5,
+        lineHeight: 1.5,
+        fontVariantNumeric: 'tabular-nums',
+      }}
+    >
+      <div data-setup-fee-line="" style={{ color: INK }}>
+        One-time setup: <strong style={{ color: NAVY }}>{fmtMoney(setupFeeDisplay.amount)}</strong>
+        {setupFeeDisplay.waivedWithPrepay === true ? (
+          <span style={{ color: MUTED }}> (waived if you prepay the year)</span>
+        ) : null}
+      </div>
+      {Number.isFinite(firstVisitTotal) && firstVisitTotal > 0 ? (
+        <div data-first-visit-total-line="" style={{ color: NAVY, fontWeight: 700, marginTop: 2 }}>
+          First visit total: {fmtMoney(firstVisitTotal)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function DocActions({ cta, authoredProposal, estimateUrl, estimateNumber, acceptanceMode = 'standard_slot_pick' }) {
   const { primaryLabel } = resolveDocNextSteps({ cta, authoredProposal, acceptanceMode });
   return (
     <div className="doc-keep" data-testid="doc-actions" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
@@ -843,6 +873,7 @@ export default function EstimateProposalDocument({ data, token }) {
               </div>
             )}
             <div style={{ marginTop: 8 }}>
+              <SetupFeeBlock proposal={proposal} />
               {monthlyAverage ? (
                 <div data-monthly-average="" style={{ padding: '3px 0 6px', fontSize: 11.5, lineHeight: 1.5 }}>
                   {monthlyAverage.model.credit ? (
