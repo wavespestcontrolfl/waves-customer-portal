@@ -84,7 +84,7 @@ describe("JournalEntriesTab", () => {
 
     post(popup);
     expect(await within(popup).findByRole("alert")).toHaveTextContent("on or before a finished reconciliation");
-    fireEvent.change(within(popup).getByLabelText("Entry Date (ET)"), { target: { value: "2026-12-01" } });
+    fireEvent.change(within(popup).getByLabelText("Entry date (ET)"), { target: { value: "2026-12-01" } });
 
     expect(within(popup).queryByLabelText("Reason for posting into a closed period")).not.toBeInTheDocument();
     expect(within(popup).queryByRole("alert")).not.toBeInTheDocument();
@@ -97,8 +97,8 @@ describe("JournalEntriesTab", () => {
     const popup = await screen.findByRole("dialog");
     await within(popup).findAllByRole("option", { name: /1010/ });
     fireEvent.change(within(popup).getByLabelText("Amount ($)"), { target: { value: "25" } });
-    fireEvent.change(within(popup).getByLabelText("From Account (Credit)"), { target: { value: "acct-checking" } });
-    fireEvent.change(within(popup).getByLabelText("To Account / Card Paid (Debit)"), { target: { value: "acct-card" } });
+    fireEvent.change(within(popup).getByLabelText("From account (credit)"), { target: { value: "acct-checking" } });
+    fireEvent.change(within(popup).getByLabelText("To account or card (debit)"), { target: { value: "acct-card" } });
 
     post(popup, "Post transfer");
     expect(await within(popup).findByRole("alert")).toHaveTextContent("Change the date, or post it as a journal entry with a reason.");

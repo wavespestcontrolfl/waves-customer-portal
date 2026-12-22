@@ -51,6 +51,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/integrations/IntegrationsHubTab.jsx',
   'components/admin/integrations/integrationsHubCatalog.js',
   'pages/admin/accounting/ReconcileTab.jsx',
+  'pages/admin/AccountingPage.jsx',
   'pages/admin/accounting/ReportsTab.jsx',
   'pages/admin/accounting/VendorsAndPeriodsTab.jsx',
   'pages/admin/accounting/AccountRegisterSheet.jsx',
