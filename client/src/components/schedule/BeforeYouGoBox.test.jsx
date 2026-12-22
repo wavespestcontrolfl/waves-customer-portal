@@ -38,11 +38,14 @@ describe('BeforeYouGoBox', () => {
 
   it('reads again on a refresh, keeps the old notes if that fails, and never lets a slow refresh undo a tap', async () => {
     let answerSlow;
+    let answerDuring;
+    let answerSave;
     const request = vi.fn()
       .mockResolvedValueOnce(box({ lines: [line] }))
       .mockRejectedValueOnce(new Error('offline'))
       .mockImplementationOnce(() => new Promise((resolve) => { answerSlow = resolve; }))
-      .mockResolvedValueOnce(box({ lines: [{ ...line, state: 'done' }] }));
+      .mockImplementationOnce(() => new Promise((resolve) => { answerSave = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { answerDuring = resolve; }));
     const { rerender } = render(<BeforeYouGoBox visitId="v1" request={request} refreshKey="a" />);
     await screen.findByText('Getting in:');
     rerender(<BeforeYouGoBox visitId="v1" request={request} refreshKey="b" />);
@@ -51,7 +54,10 @@ describe('BeforeYouGoBox', () => {
     rerender(<BeforeYouGoBox visitId="v1" request={request} refreshKey="c" />);
     fireEvent.click(screen.getByRole('button', { name: 'Mark a note done or wrong' }));
     fireEvent.click(screen.getByRole('button', { name: 'Done: Getting in' }));
+    rerender(<BeforeYouGoBox visitId="v1" request={request} refreshKey="d" />);
+    await act(async () => { answerSave(box({ lines: [{ ...line, state: 'done' }] })); });
     await screen.findByText('Getting in (done):');
+    await act(async () => { answerDuring(box({ lines: [line] })); });
     await act(async () => { answerSlow(box({ lines: [line] })); });
     expect(screen.getByText('Getting in (done):')).toBeInTheDocument();
   });

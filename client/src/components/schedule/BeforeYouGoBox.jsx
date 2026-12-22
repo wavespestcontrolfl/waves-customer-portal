@@ -48,13 +48,13 @@ function useVisitNotes(visitId, request, refreshKey) {
   const current = useRef(visitId);
   current.current = visitId;
   const [tries, setTries] = useState(0);
-  const taps = useRef(0);
+  const saves = useRef(0);
   useEffect(() => {
     if (!visitId) return undefined;
     let live = true;
-    const before = taps.current;
-    // A read that began before a tap would put the old answer back.
-    const usable = () => live && before === taps.current;
+    const before = saves.current;
+    // A read that began before a save finished may hold the old answer: the save's own answer stands.
+    const usable = () => live && before === saves.current;
     setError('');
     Promise.resolve(request(`/admin/schedule/${visitId}/visit-notes`))
       .then((box) => { if (usable()) setState({ id: visitId, box, failed: false }); })
@@ -67,11 +67,11 @@ function useVisitNotes(visitId, request, refreshKey) {
     return () => { live = false; };
   }, [visitId, request, refreshKey, tries]);
   const tap = useCallback(async (item, action) => {
-    taps.current += 1;
     setBusy(true);
     setError('');
     try {
       const box = await request(`/admin/schedule/${visitId}/visit-notes`, { method: 'POST', body: JSON.stringify({ callId: item.callId || null, key: item.key, action }) });
+      saves.current += 1;
       if (current.current === visitId) setState({ id: visitId, box, failed: false });
     } catch (err) {
       if (current.current === visitId) setError(err.message || 'That did not save. Try again.');

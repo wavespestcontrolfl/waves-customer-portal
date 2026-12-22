@@ -24,11 +24,13 @@ export function buildOnSiteMessageTarget(isAdminRole, svc, contact) {
  * Shared admin-facing On-Site Contact block for JobDrawer, MobileAppointmentDetailSheet,
  * and ScheduleCustomerSidebar. Reserve alert text for the opt-out notice.
  */
-export default function OnSiteContactRow({ contact, visitId, onMessage, className = '' }) {
+export default function OnSiteContactRow({ contact, visitId, onMessage, nameButtons = false, className = '' }) {
   if (!contact || !contact.name) return null;
   const phone = contact.phone || '';
   const displayPhone = contact.formattedPhone || phone;
   const optedOut = contact.smsOptedOut === true;
+  // Today draws the customer's own Call and Text right below: the name says whose these are.
+  const whom = nameButtons ? ` ${contact.name.trim().split(/\s+/)[0]}` : '';
 
   return (
     <div
@@ -70,7 +72,7 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, classNam
             styledButton
             className={buttonStyles({ density: 'touch', className: 'flex-1 !min-h-12' })}
           >
-            Call
+            {`Call${whom}`}
           </CallBridgeLink>
           {typeof onMessage === 'function' && (
             <Button
@@ -79,7 +81,7 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, classNam
               onClick={() => onMessage(contact)}
               className="flex-1 !min-h-12"
             >
-              Text
+              {`Text${whom}`}
             </Button>
           )}
         </div>
@@ -112,14 +114,14 @@ export function JobOnSiteContactSection({ job }) {
   );
 }
 
-function JobOnSiteContact({ job, contact }) {
+export function JobOnSiteContact({ job, contact, nameButtons = false }) {
   const [smsOpen, setSmsOpen] = useState(false);
   useEffect(() => { setSmsOpen(false); }, [job?.id]);
   if (!contact?.name) return null;
   return (
     <>
       <div className="mb-3">
-        <OnSiteContactRow contact={contact} visitId={job.id} onMessage={() => setSmsOpen(true)} />
+        <OnSiteContactRow contact={contact} visitId={job.id} nameButtons={nameButtons} onMessage={() => setSmsOpen(true)} />
       </div>
       {contact.phone && smsOpen && (
         <CustomerSmsPanel

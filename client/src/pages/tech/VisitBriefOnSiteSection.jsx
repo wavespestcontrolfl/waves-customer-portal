@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageSquare, Phone } from 'lucide-react';
 import BeforeYouGoBox from '../../components/schedule/BeforeYouGoBox';
-import { resolveOnSiteContact } from '../../components/schedule/OnSiteContactRow';
+import { JobOnSiteContact, resolveOnSiteContact } from '../../components/schedule/OnSiteContactRow';
+import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { useConfirmDialog } from '../../components/ui';
 import { formatETTime } from '../../lib/timezone';
 import { TERMINAL_STATUSES } from './routeStops';
@@ -40,6 +41,8 @@ const CARD = {
   red: 'var(--tfx-red, #A32D2D)',
   amber: 'var(--tfx-amber, #854D0E)',
 };
+// The same card the office screens draw (owner 2026-12-22: the office rendering "for both").
+const ONSITE_CARD = { marginBottom: 12, padding: '12px 14px', borderRadius: 14, border: `1px solid ${CARD.border}`, background: CARD.surface };
 const CALL_LOCK_MS = 45000;
 const LINE_TEXT_MAX = 600;
 const noteStyle = { fontSize: 13, color: CARD.muted, margin: '6px 0 0' };
@@ -207,23 +210,25 @@ function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, req
   }
 
   return (
-    <div style={{ marginTop: 4 }}>
-      <div style={{ fontSize: 15, fontWeight: 600, color: CARD.text, wordBreak: 'break-word' }}>
-        {contact.name}
-        {contact.roleLabel ? <span style={{ fontWeight: 400, color: CARD.muted }}> · {contact.roleLabel}</span> : null}
+    <div style={ONSITE_CARD}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <span style={{ fontSize: 14, fontWeight: 500, color: CARD.muted }}>On-site contact</span>
+        {contact.roleLabel ? <span className="rounded-md bg-[var(--waves-ice)] text-[color:var(--waves-ocean)]" style={{ fontSize: 14, padding: '2px 8px', wordBreak: 'break-word' }}>{contact.roleLabel}</span> : null}
       </div>
+      <div style={{ fontSize: 16, fontWeight: 500, color: CARD.text, wordBreak: 'break-word' }}>{contact.name}</div>
       {showServiceLabel && serviceLabels.length > 0 && (
         <div style={{ fontSize: 12, color: CARD.muted }}>{serviceLabels.join(', ')}</div>
       )}
+      {!lineUnknown && !line && <p style={noteStyle}>Contact through the office — no tech line assigned.</p>}
       {!lineUnknown && line && (
         <>
           <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
             {line.canCall && (
-              <button type="button" className="tf-button" disabled={callState.busy} onClick={callOnSite} style={{ flex: 1 }}>
+              <button type="button" className="tf-button tf-primary" disabled={callState.busy} onClick={callOnSite} style={{ flex: 1 }}>
                 <Phone aria-hidden="true" /> {callState.busy ? 'Calling…' : 'Call on-site'}
               </button>
             )}
-            <button type="button" className="tf-button" disabled={textBusy} onClick={() => setComposeOpen((o) => !o)} style={{ flex: 1 }}>
+            <button type="button" className="tf-button tf-primary" disabled={textBusy} onClick={() => setComposeOpen((o) => !o)} style={{ flex: 1 }}>
               <MessageSquare aria-hidden="true" /> Text on-site
             </button>
           </div>
@@ -265,13 +270,7 @@ function OnSiteContactCard({ service, services, line, lineUnknown, request, onBu
   if (!entries.length) return null;
 
   return (
-    <div
-      data-testid="visit-brief-onsite-contact"
-      style={{ marginBottom: 10, padding: '10px 12px', borderRadius: 6, border: `1px solid ${CARD.border}`, background: CARD.bg }}
-    >
-      <div style={{ fontSize: 12, fontWeight: 500, color: CARD.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-        {entries.length > 1 ? 'On-site contacts' : 'On-site contact'}
-      </div>
+    <div data-testid="visit-brief-onsite-contact">
       {entries.map((entry) => (
         <OnSiteContactCardItem
           key={entry.key}
@@ -284,17 +283,20 @@ function OnSiteContactCard({ service, services, line, lineUnknown, request, onBu
           confirm={confirm}
         />
       ))}
-      {!lineUnknown && !line && (
-        <p style={noteStyle}>Contact through the office — no tech line assigned.</p>
-      )}
       {confirmDialog}
     </div>
   );
 }
 
-/** Who is on site, then what callers said about getting in, for each visit still open at the stop. */
+// An admin without a Waves line gets the office's own contact card here too: the number, Call and Text.
+function OfficeContacts({ service, services }) {
+  return collectOnSiteEntries(services, service).entries.map((entry) => <JobOnSiteContact key={entry.key} job={entry.service} contact={entry.contact} nameButtons />);
+}
+
+/** What callers said about getting in, for each visit still open at the stop, then who is on site. */
 export default function VisitBriefOnSiteSection(props) {
-  const { request, service } = props;
+  const { request, service, line, lineUnknown } = props;
+  const officeCard = useIsStaffAdmin() && !line && !lineUnknown;
   // A contact the office just added from the box shows at once; the next route refresh brings it on the row itself.
   const [saved, setSaved] = useState({});
   const onContact = useCallback((id, contact) => setSaved((was) => (was[id] === contact || (!was[id] && !contact) ? was : { ...was, [id]: contact })), []);
@@ -303,10 +305,12 @@ export default function VisitBriefOnSiteSection(props) {
   const shown = services.map(withSaved);
   return (
     <>
-      <OnSiteContactCard {...props} service={withSaved(service)} services={shown} />
       {request && services.filter((m) => m?.id && isActiveMember(m)).map((m) => (
         <BeforeYouGoBox key={m.id} visitId={m.id} request={request} refreshKey={m} onContact={onContact} nameShown={Boolean(resolveOnSiteContact(withSaved(m))?.name)} />
       ))}
+      {officeCard
+        ? <OfficeContacts service={withSaved(service)} services={shown} />
+        : <OnSiteContactCard {...props} service={withSaved(service)} services={shown} />}
     </>
   );
 }

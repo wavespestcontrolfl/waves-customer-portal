@@ -35,7 +35,7 @@ describe('VisitBriefPanel — On-site contact display', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     const visit = { id: 'svc-open', status: 'confirmed', serviceType: 'Pest Control' };
     const offer = { callId: 'c1', key: 'contact:ab', label: 'Call to get in', text: '', saidBy: 'Dana', saidOn: '2026-12-12', person: { name: 'Terry Sample', roleLabel: 'Tenant', phone: '(941) 555-0142' } };
-    const added = { lines: [], offers: [], contact: null, onSiteContact: { name: 'Terry Sample', role: 'tenant', roleLabel: 'Tenant', phone: '+19415550142' } };
+    const added = { lines: [], offers: [], contact: null, onSiteContact: { name: 'Terry Sample', role: 'tenant', roleLabel: 'Tenant', phone: '+19415550142', formattedPhone: '(941) 555-0142' } };
     let tapped = false;
     const request = vi.fn(async (path, options) => {
       if (!path.endsWith('/visit-notes')) return {};
@@ -45,14 +45,26 @@ describe('VisitBriefPanel — On-site contact display', () => {
     const panel = (service) => <VisitBriefPanel stop={stopOf(service)} detail={{ status: 'ready', byService: {} }} request={request} />;
     const { rerender } = render(panel(visit));
     fireEvent.click(await screen.findByRole('button', { name: 'Add to visit: Terry Sample' }));
-    expect(await screen.findByTestId('visit-brief-onsite-contact')).toHaveTextContent('Terry Sample');
-    expect(screen.getByTestId('visit-brief-onsite-contact').textContent).not.toContain('0142');
+    expect(await screen.findByTestId('onsite-contact-row')).toHaveTextContent('Terry Sample(941) 555-0142');
+    expect(screen.getByRole('button', { name: 'Text Terry' })).toBeInTheDocument();
     const reads = () => request.mock.calls.filter(([path, options]) => path.endsWith('/visit-notes') && !options).length;
     expect(reads()).toBe(1);
     rerender(panel(visit));
     expect(reads()).toBe(1);
     rerender(panel({ ...visit }));
     await waitFor(() => expect(reads()).toBe(2));
+  });
+
+  it('only an admin gets the office contact card with the number; a technician never does', async () => {
+    const visit = { id: 'svc-open', status: 'confirmed', serviceType: 'Pest Control', onSiteContact: { name: 'Terry Sample', role: 'tenant', roleLabel: 'Tenant', phone: '+19415550142', formattedPhone: '(941) 555-0142' } };
+    for (const role of ['technician', 'admin']) {
+      localStorage.setItem('waves_admin_user', JSON.stringify({ role }));
+      const { container } = render(<VisitBriefPanel stop={stopOf(visit)} detail={{ status: 'ready', byService: {} }} request={vi.fn(async () => ({}))} />);
+      expect(container).toHaveTextContent('Terry Sample');
+      expect(container.textContent.includes('0142')).toBe(role === 'admin');
+      expect(screen.queryAllByTestId('onsite-contact-row')).toHaveLength(role === 'admin' ? 1 : 0);
+      cleanup();
+    }
   });
 
   it('shows on-site contact name and role FIRST and NEVER renders raw phone digits even if present on payload', () => {
