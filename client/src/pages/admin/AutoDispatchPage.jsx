@@ -1,41 +1,28 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Route, Play, ChevronRight } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { ChevronRight } from "lucide-react";
+import { ActionFeedback, Badge, Button, Card, Checkbox, SearchInput, UiSurface, cn } from "../../components/ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import { wordsMatcher } from "./agents/laneSearch";
 
-// This embedded page keeps its Tier-2 inline style system.
-const D = {
-  bg: "var(--surface-page)", subtle: "var(--surface-hover)", card: "var(--surface-primary)", border: "var(--border-default)",
-  heading: "var(--waves-navy, var(--text-primary))", text: "var(--text-primary)", muted: "var(--text-secondary)",
-  ocean: "var(--waves-ocean, #065a8c)", ice: "var(--waves-ice, #e3f5fd)",
-  gold: "var(--waves-gold, #ffd700)", goldBorder: "var(--waves-gold-border, #e0bd00)", goldInk: "var(--waves-gold-ink, #04395e)",
-  red: "var(--waves-ring-alert, #c8312f)", redBg: "var(--waves-tint-alert-bg, #fef2f2)", redBorder: "var(--waves-tint-alert-border, #fecaca)",
-};
-const panelStyle = { background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", minWidth: 0, overflow: "hidden" };
-const sectionStyle = { padding: "12px 14px", borderBottom: `1px solid ${D.border}` };
-const linkStyle = { color: D.ocean, textDecoration: "underline", overflowWrap: "anywhere" };
+const LINK = "inline-flex min-h-11 items-center text-[var(--waves-ocean)] underline [overflow-wrap:anywhere] u-focus-ring";
+const SUMMARY = "cursor-pointer py-3 font-medium text-[var(--waves-ocean)] u-focus-ring";
+const SECTION = "border-b border-hairline border-zinc-200 px-4 py-3 last:border-b-0";
+// A phone stacks the decisions under the runs, so the list opens short.
+const RUNS_SHOWN = 5;
 const ATTENTION = new Set(["failed", "completed_with_errors"]);
 const LABELS = { dry_run: "Dry-run", apply: "Apply", completed_with_errors: "Completed with errors", no_change: "No change" };
 const label = (value) => LABELS[value] || String(value || "Unknown").replace(/_/g, " ");
-const shortId = (id) => String(id || "Unavailable").slice(0, 8);
+const shortId = (id) => id ? String(id).slice(0, 8) : "unavailable";
 const fmt = (value) => value ? formatETDateTime(value, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
+const customerName = (log) => [log.customer_first_name, log.customer_last_name].filter(Boolean).join(" ") || `Customer ${shortId(log.customer_id)}`;
 const dateOnly = (value) => String(value || "").slice(0, 10);
 
-function Chip({ children, alert = false }) {
-  return <span style={{ display: "inline-flex", padding: "2px 8px", borderRadius: 6, background: alert ? D.redBg : D.subtle, border: alert ? `1px solid ${D.redBorder}` : "none", color: alert ? D.red : D.text, fontSize: 14, fontWeight: 500 }}>{children}</span>;
-}
-
-function HeaderButton({ onClick, disabled = false, primary = false, icon: Icon, children }) {
-  return <button type="button" onClick={onClick} disabled={disabled} style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 44, padding: "0 14px", borderRadius: 10, fontSize: 14, fontWeight: primary ? 600 : 500, fontFamily: "inherit", cursor: disabled ? "default" : "pointer", background: primary ? D.gold : "transparent", color: primary ? D.goldInk : D.ocean, border: `1px solid ${primary ? D.goldBorder : "transparent"}`, opacity: disabled ? 0.6 : 1 }}>
-    {Icon && <Icon size={16} aria-hidden="true" />}{children}
-  </button>;
-}
-
-function ErrorNotice({ children }) {
-  return <div role="alert" style={{ background: D.redBg, border: `1px solid ${D.redBorder}`, color: D.red, padding: 12, borderRadius: 10, margin: "12px 0" }}>{children}</div>;
+function StatusTag({ value, alert }) {
+  return <Badge tone={alert ? "alert" : "neutral"} active={value === "running"}>{label(value)}</Badge>;
 }
 
 // The flex rule as the run recorded it (config.js flexPolicyFacts): the night freeze in hours, the widest band, and
@@ -69,18 +56,18 @@ function policyText(config) {
 }
 
 function Policy({ config }) {
-  if (!config) return <p>Operating policy unavailable.</p>;
-  return <div style={{ display: "grid", gap: 6 }}>
-    <span>{policyText(config)}</span>
-    <span>Looks ahead {config.lookaheadDays} days · Up to {config.maxChangesPerRun} appointment changes per run.</span>
-    <span>Apply permission: {config.applyAllowed ? "enabled" : "disabled"}{config.applyBlocked ? " — requested apply mode was reduced to dry-run" : ""}.</span>
+  if (!config) return <p className="m-0">Operating policy unavailable.</p>;
+  return <div className="space-y-2">
+    <p className="m-0">{policyText(config)}</p>
+    <p className="m-0">Looks ahead {config.lookaheadDays} days · Up to {config.maxChangesPerRun} appointment changes per run.</p>
+    <p className="m-0">Apply permission: {config.applyAllowed ? "enabled" : "disabled"}{config.applyBlocked ? ". Requested apply mode was reduced to dry-run" : ""}.</p>
   </div>;
 }
 
 function Placement({ title, date, start, end, technician, status }) {
-  return <div style={{ background: D.subtle, borderRadius: 10, padding: 10 }}>
-    <div style={{ fontWeight: 500 }}>{title}</div>
-    <div>{formatETDateOnly(date) || "No placement recorded"} {start && `${String(start).slice(0, 5)}–${String(end || "—").slice(0, 5)} ET`}</div>
+  return <div className="rounded-md bg-surface-hover p-3">
+    <div className="font-medium text-zinc-900">{title}</div>
+    <div className="u-nums">{formatETDateOnly(date) || "No placement recorded"} {start && `${String(start).slice(0, 5)}–${String(end || "—").slice(0, 5)} ET`}</div>
     <div>Technician: {shortId(technician)} · {label(status)}</div>
   </div>;
 }
@@ -102,7 +89,6 @@ function searchEvidence(search) {
 function Decision({ log, onRefresh, onSavingChange }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
-  const customerName = [log.customer_first_name, log.customer_last_name].filter(Boolean).join(" ") || `Customer ${shortId(log.customer_id)}`;
   const metrics = log.route_metrics_snapshot || {};
   const constraints = log.constraints_checked || {};
   const prefs = log.portal_preferences_snapshot || {};
@@ -128,61 +114,125 @@ function Decision({ log, onRefresh, onSavingChange }) {
     } catch (err) { setError(err.message || "Unable to update visit protection"); }
     finally { setSaving(false); onSavingChange(false); }
   };
-  return <article style={{ ...sectionStyle, overflowWrap: "anywhere" }}>
-    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-      <Chip alert={log.action === "failed"}>{label(log.action)}</Chip>
-      <span>{log.service_type || "Appointment"} · {shortId(log.scheduled_service_id)}</span>
+  return <article className="px-4 py-3 [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center gap-x-3">
+      {log.customer_id
+        ? <Link className={cn(LINK, "text-16 font-semibold")} to={`/admin/customers?customerId=${encodeURIComponent(log.customer_id)}`}>{customerName(log)}</Link>
+        : <span className="text-16 font-semibold text-zinc-900">{customerName(log)}</span>}
+      <StatusTag value={log.action} alert={log.action === "failed"} />
     </div>
-    <div style={{ marginTop: 8 }}>
-      {log.customer_id ? <Link style={linkStyle} to={`/admin/customers?customerId=${encodeURIComponent(log.customer_id)}`}>{customerName}</Link> : customerName}
-    </div>
-    <p style={{ margin: "8px 0" }}>{log.reason_description || label(log.reason_code)}</p>
-    {log.score_improvement != null && <p style={{ margin: "8px 0" }}>Score improvement: {Number(log.score_improvement).toFixed(1)}</p>}
+    <div className="text-ink-secondary">{log.service_type || "Appointment"} · {shortId(log.scheduled_service_id)}</div>
+    <p className="my-2">{log.reason_description || label(log.reason_code)}</p>
+    {log.score_improvement != null && <p className="my-2">Score improvement: {Number(log.score_improvement).toFixed(1)}</p>}
     <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
       <Placement title="Before" date={log.old_scheduled_date} start={log.old_window_start} end={log.old_window_end} technician={log.old_technician_id} status={log.old_status} />
       {log.new_scheduled_date && <Placement title={log.action === "changed" ? "Applied placement" : "Candidate placement"} date={log.new_scheduled_date} start={log.new_window_start} end={log.new_window_end} technician={log.new_technician_id} status={log.new_status} />}
     </div>
-    {log.current_scheduled_date && <p><Link style={linkStyle} to={`/admin/dispatch?tab=schedule&date=${dateOnly(log.current_scheduled_date)}&appointment=${encodeURIComponent(log.current_visit_id)}`}>Open appointment · {formatETDateOnly(log.current_scheduled_date)}</Link></p>}
-    <details style={{ marginTop: 12 }}>
-      <summary style={{ cursor: "pointer", minHeight: 32 }}>Decision details and visit controls</summary>
-      <p>Decision: {label(log.reason_code)}</p>
-      <dl style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8 }}>
-        {evidence.map(([name, value]) => <div key={name}><dt style={{ color: D.muted }}>{name}</dt><dd style={{ margin: 0 }}>{String(value)}</dd></div>)}
+    {log.current_scheduled_date && <Link className={cn(LINK, "mt-1")} to={`/admin/dispatch?tab=schedule&date=${dateOnly(log.current_scheduled_date)}&appointment=${encodeURIComponent(log.current_visit_id)}`}>Open appointment · {formatETDateOnly(log.current_scheduled_date)}</Link>}
+    <details>
+      <summary className={SUMMARY}>Decision details and visit controls</summary>
+      <p className="mb-3 mt-0">Decision: {label(log.reason_code)}</p>
+      <dl className="m-0 grid grid-cols-2 gap-3">
+        {evidence.map(([name, value]) => <div key={name}><dt className="text-ink-secondary">{name}</dt><dd className="m-0 u-nums">{String(value)}</dd></div>)}
       </dl>
-      {log.error_message && <ErrorNotice>{log.error_message}</ErrorNotice>}
-      {log.current_visit_id && <fieldset disabled={saving} style={{ border: `1px solid ${D.border}`, borderRadius: 8, margin: "12px 0", padding: 12 }}>
-        <legend>Current visit protection</legend>
-        <p style={{ marginTop: 0 }}>Applies to this occurrence. These controls also protect it from route reordering.</p>
-        <div style={{ display: "grid", gap: 12 }}>
-          <label style={{ display: "flex", gap: 8 }}><input type="checkbox" checked={log.auto_dispatch_locked === true} onChange={(e) => changeProtection("lock", "locked", e.target.checked)} />Lock this visit from automation</label>
-          <label style={{ display: "flex", gap: 8 }}><input type="checkbox" checked={log.auto_dispatch_excluded === true} onChange={(e) => changeProtection("exclusion", "excluded", e.target.checked)} />Exclude this visit until re-included</label>
+      {log.error_message && <ActionFeedback error>{log.error_message}</ActionFeedback>}
+      {log.current_visit_id && <fieldset disabled={saving} className="mx-0 my-3 min-w-0 rounded-md border-hairline border-zinc-200 px-3 pb-2 pt-1">
+        <legend className="px-1 font-medium text-zinc-900">Current visit protection</legend>
+        <p className="my-1">Applies to this occurrence. These controls also protect it from route reordering.</p>
+        <div className="flex flex-col items-start">
+          <Checkbox label="Lock this visit from automation" checked={log.auto_dispatch_locked === true} onChange={(e) => changeProtection("lock", "locked", e.target.checked)} />
+          <Checkbox label="Exclude this visit until re-included" checked={log.auto_dispatch_excluded === true} onChange={(e) => changeProtection("exclusion", "excluded", e.target.checked)} />
         </div>
       </fieldset>}
-      {error && <ErrorNotice>{error}</ErrorNotice>}
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
     </details>
   </article>;
 }
 
-function RunDetails({ selected, state, onRefresh, onSavingChange }) {
-  if (!selected) return <p style={sectionStyle}>Select a run to see its decisions.</p>;
-  if (state.loading && !state.data) return <p style={sectionStyle}>Loading decisions…</p>;
-  if (state.error && !state.data) return <div style={sectionStyle}><ErrorNotice>{state.error}</ErrorNotice><HeaderButton primary onClick={onRefresh}>Retry decisions</HeaderButton></div>;
-  if (!state.data) return null;
-  const { run, logs } = state.data;
+function RetryNotice({ error, action, onRetry, busy = false }) {
+  return <div className="space-y-2 px-4 py-3">
+    <ActionFeedback error>{error}</ActionFeedback>
+    <Button onClick={() => onRetry()} disabled={busy} loading={busy}>{action}</Button>
+  </div>;
+}
+
+function DecisionList({ logs, onRefresh, onSavingChange }) {
+  const [query, setQuery] = useState("");
+  if (!logs.length) return <ActionFeedback className="px-4 py-3">No decision rows were recorded for this run.</ActionFeedback>;
+  const matches = wordsMatcher(query);
+  // Rows are hidden, not unmounted: an open row keeps its error and its save.
+  const shown = new Set(logs.filter((log) => matches([customerName(log), log.service_type, label(log.action), log.reason_description, label(log.reason_code)])).map((log) => log.id));
   return <>
-    {state.error && <div style={sectionStyle}><ErrorNotice>{state.error}</ErrorNotice><HeaderButton primary onClick={onRefresh}>Retry decisions</HeaderButton></div>}
-    <div style={sectionStyle}>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}><Chip alert={ATTENTION.has(run.status)}>{label(run.status)}</Chip><Chip>{label(run.mode)}</Chip></div>
-      <p>{fmt(run.started_at)} ET · {run.triggered_by === "catch_up" ? "catch-up" : (run.triggered_by || "Unknown trigger")} · Run {shortId(run.id)}</p>
-      {run.status === "running" && <p>This run is in progress. Its decisions update automatically.</p>}
-      {ATTENTION.has(run.status) && <ErrorNotice>{run.error_message || "This run needs attention. Review the failed decisions below."}</ErrorNotice>}
-      <details><summary style={{ cursor: "pointer" }}>Policy recorded for this run</summary><div style={{ marginTop: 10 }}><Policy config={run.config_snapshot} /></div></details>
-    </div>
-    {logs.length === 0 ? <p style={sectionStyle}>No decision rows were recorded for this run.</p> : logs.map((log) => <Decision key={log.id} log={log} onRefresh={onRefresh} onSavingChange={onSavingChange} />)}
+    <div className="px-4 py-3"><SearchInput aria-label="Search decisions" value={query} onChange={(e) => setQuery(e.target.value)} /></div>
+    {!shown.size && <ActionFeedback className="px-4 py-3">No decisions match your search.</ActionFeedback>}
+    {logs.map((log) => <div key={log.id} hidden={!shown.has(log.id)} className="border-t border-hairline border-zinc-200"><Decision log={log} onRefresh={onRefresh} onSavingChange={onSavingChange} /></div>)}
   </>;
 }
 
-export default function AutoDispatchPage({ embedded = false }) {
+function RunDetails({ selected, state, onRefresh, onSavingChange }) {
+  if (!selected) return <ActionFeedback className="px-4 py-3">Select a run to see its decisions.</ActionFeedback>;
+  const retry = state.error && <RetryNotice error={state.error} action="Retry decisions" onRetry={onRefresh} />;
+  if (!state.data) return retry || (state.loading ? <ActionFeedback className="px-4 py-3">Loading decisions…</ActionFeedback> : null);
+  const { run, logs } = state.data;
+  const attention = ATTENTION.has(run.status);
+  return <>
+    {retry}
+    <div className={SECTION}>
+      <div className="flex flex-wrap gap-x-3"><StatusTag value={run.status} alert={attention} /><StatusTag value={run.mode} /></div>
+      <p className="my-1 u-nums">{fmt(run.started_at)} ET · {run.triggered_by === "catch_up" ? "catch-up" : (run.triggered_by || "Unknown trigger")} · Run {shortId(run.id)}</p>
+      {run.status === "running" && <p className="my-1">This run is in progress. Its decisions update automatically.</p>}
+      {attention && <ActionFeedback error>{run.error_message || "This run needs attention. Review the failed decisions below."}</ActionFeedback>}
+      <details><summary className={SUMMARY}>Policy recorded for this run</summary><Policy config={run.config_snapshot} /></details>
+    </div>
+    <DecisionList key={run.id} logs={logs} onRefresh={onRefresh} onSavingChange={onSavingChange} />
+  </>;
+}
+
+function CurrentOperation({ automation, loading }) {
+  return <Card className="space-y-1 p-4">
+    <h3 className="m-0 text-14 font-medium text-zinc-900">Current operation</h3>
+    {automation ? <>
+      <p className="m-0">Scheduled run: {automation.scheduledEnabled ? "enabled · daily at 4:10 a.m. Eastern" : "disabled"} · Configured mode: {label(automation.config.mode)}</p>
+      <details><summary className={SUMMARY}>Current policy</summary><Policy config={automation.config} /></details>
+    </> : <p className="m-0">{loading ? "Loading operating status…" : "Current operating status unavailable."}</p>}
+    <p className="m-0 text-ink-secondary">A dry-run moves no appointments. It saves audit records and may use Google geocoding to save missing customer coordinates.</p>
+  </Card>;
+}
+
+function RunRow({ run, active, onSelect }) {
+  return <button
+    type="button"
+    onClick={() => onSelect(run.id)}
+    aria-pressed={active}
+    className={cn(
+      "flex w-full cursor-pointer items-center gap-3 border-0 border-b border-solid border-hairline border-zinc-200 px-4 py-3 text-left text-14 text-zinc-800 u-focus-ring",
+      active ? "bg-[var(--waves-ice)]" : "bg-surface-card hover:bg-surface-hover",
+    )}
+  >
+    <span className="min-w-0 flex-1">
+      <span className="flex flex-wrap gap-x-3"><StatusTag value={run.status} alert={ATTENTION.has(run.status)} /> <StatusTag value={run.mode} /></span>
+      <span className="block font-medium text-zinc-900 u-nums">{fmt(run.started_at)} ET</span>
+      <span className="block text-ink-secondary u-nums">{run.total_evaluated} evaluated · {run.total_recommended} recommended · {run.total_changed} changed · {run.total_skipped} skipped · {run.total_failed} failed decisions</span>
+    </span>
+    <ChevronRight size={16} aria-hidden="true" />
+  </button>;
+}
+
+function RecentRuns({ list, selected, onSelect, onRetry }) {
+  const [all, setAll] = useState(false);
+  const { runs, loading, error } = list;
+  const shown = all ? runs : runs.filter((run, index) => index < RUNS_SHOWN || run.id === selected);
+  return <Card className="min-w-0 self-start overflow-hidden" role="region" aria-label="Recent runs">
+    <h3 className={cn(SECTION, "m-0 text-14 font-medium text-zinc-900")}>Recent runs</h3>
+    {error && <RetryNotice error={error} action="Retry runs" onRetry={onRetry} busy={loading} />}
+    {loading && <ActionFeedback className="px-4 py-3">Loading runs…</ActionFeedback>}
+    {!loading && !error && runs.length === 0 && <ActionFeedback className="px-4 py-3">No runs yet. Run a dry-run to start.</ActionFeedback>}
+    {shown.map((run) => <RunRow key={run.id} run={run} active={selected === run.id} onSelect={onSelect} />)}
+    {runs.length > RUNS_SHOWN && <Button variant="ghost" className="w-full" aria-expanded={all} onClick={() => setAll((value) => !value)}>{all ? "Show fewer runs" : `Show all ${runs.length} runs`}</Button>}
+  </Card>;
+}
+
+export default function AutoDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selected = searchParams.get("run");
   const selectedRef = useRef(selected);
@@ -285,44 +335,21 @@ export default function AutoDispatchPage({ embedded = false }) {
     finally { if (mounted.current) setRunning(false); }
   };
 
-  return <div style={{ background: D.bg, minHeight: "100%", padding: 16, color: D.text, fontSize: 14 }}>
-    {embedded ? <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-      <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500, color: D.heading }}>Auto-Dispatch</h2>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <HeaderButton onClick={triggerDryRun} disabled={running} icon={Play} primary>{running ? "Running…" : "Run dry-run"}</HeaderButton>
-      </div>
-    </div> : <AdminCommandHeader title="Auto-Dispatch" icon={Route} actions={[
-      { key: "dryrun", label: running ? "Running…" : "Run dry-run", onClick: triggerDryRun, disabled: running, icon: Play },
-    ]} />}
-    <Link to="/admin/dispatch" className="inline-flex min-h-11 items-center" style={linkStyle}>Open dispatch board</Link>
-    <div style={{ ...panelStyle, padding: 14, marginBottom: 16 }}>
-      <h3 style={{ margin: "0 0 8px", fontSize: 14, fontWeight: 500 }}>Current operation</h3>
-      {list.automation ? <>
-        <p style={{ margin: "0 0 8px" }}>Scheduled run: {list.automation.scheduledEnabled ? "enabled · daily at 4:10 a.m. Eastern" : "disabled"} · Configured mode: {label(list.automation.config.mode)}</p>
-        <Policy config={list.automation.config} />
-      </> : <p>{list.loading ? "Loading operating status…" : "Current operating status unavailable."}</p>}
-      <p style={{ marginBottom: 0 }}>A dry-run records recommendations without moving appointments. It also saves audit records and may use Google geocoding to save missing customer coordinates.</p>
+  return <UiSurface className="min-h-full space-y-4 pb-6 text-14 text-zinc-800">
+    <div className="flex flex-wrap items-center justify-between gap-x-3">
+      <h2 className="m-0 text-18 font-medium text-zinc-900">Auto-Dispatch</h2>
+      <Button onClick={triggerDryRun} disabled={running} loading={running}>{running ? "Running…" : "Run dry-run"}</Button>
+      <Link to="/admin/dispatch" className={cn(LINK, "w-full")}>Open dispatch board</Link>
     </div>
-    {runError && <ErrorNotice>{runError}</ErrorNotice>}
-    {runMessage && <p role="status">{runMessage}</p>}
-    {list.error && <div><ErrorNotice>{list.error}</ErrorNotice><HeaderButton primary onClick={loadRuns} disabled={list.loading}>{list.loading ? "Retrying…" : "Retry runs"}</HeaderButton></div>}
+    {runError && <ActionFeedback error>{runError}</ActionFeedback>}
+    {runMessage && <ActionFeedback>{runMessage}</ActionFeedback>}
+    <CurrentOperation automation={list.automation} loading={list.loading} />
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(320px,1fr)_minmax(360px,1.4fr)]">
-      <section style={panelStyle} aria-label="Recent runs">
-        <h3 style={{ ...sectionStyle, margin: 0, fontSize: 14, fontWeight: 500 }}>Recent runs</h3>
-        {list.loading && <p style={sectionStyle}>Loading runs…</p>}
-        {!list.loading && !list.error && list.runs.length === 0 && <p style={sectionStyle}>No runs yet. Run a dry-run to start.</p>}
-        {list.runs.map((run) => <button type="button" key={run.id} onClick={() => selectRun(run.id)} aria-pressed={selected === run.id} style={{ width: "100%", textAlign: "left", display: "flex", alignItems: "center", gap: 10, padding: "12px 14px", background: selected === run.id ? D.ice : D.card, color: D.text, cursor: "pointer", border: "none", borderBottom: `1px solid ${D.border}`, borderLeft: selected === run.id ? `3px solid ${D.ocean}` : "3px solid transparent", fontSize: 14 }}>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 6 }}><Chip alert={ATTENTION.has(run.status)}>{label(run.status)}</Chip><Chip>{label(run.mode)}</Chip></div>
-            <div>{fmt(run.started_at)} ET</div>
-            <div>{run.total_evaluated} evaluated · {run.total_recommended} recommended · {run.total_changed} changed · {run.total_skipped} skipped · {run.total_failed} failed decisions</div>
-          </div><ChevronRight size={16} aria-hidden="true" />
-        </button>)}
-      </section>
-      <section style={panelStyle} aria-label="Run decisions">
-        <h3 style={{ ...sectionStyle, margin: 0, fontSize: 14, fontWeight: 500 }}>Decisions</h3>
+      <RecentRuns list={list} selected={selected} onSelect={selectRun} onRetry={loadRuns} />
+      <Card className="min-w-0 self-start overflow-hidden" role="region" aria-label="Run decisions">
+        <h3 className={cn(SECTION, "m-0 text-14 font-medium text-zinc-900")}>Decisions</h3>
         <RunDetails selected={selected} state={detail} onRefresh={refresh} onSavingChange={handleSavingChange} />
-      </section>
+      </Card>
     </div>
-  </div>;
+  </UiSurface>;
 }

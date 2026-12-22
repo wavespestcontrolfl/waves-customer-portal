@@ -29,18 +29,23 @@ function sanitizeFieldLine(text, max = 180) {
   return redactAccessCodes(clean).replace(PHONE_RE, '[redacted]').slice(0, max).trim();
 }
 
-async function evaluateArrivalPromises(conn, stop) {
-  if (!stop || !stop.customer_id) return ['No active stop selected for promise check.'];
-  let promises = [];
-  try {
-    promises = await openVisitPromises(conn, { customerId: stop.customer_id });
-  } catch {
-    return ['Customer promises could not be read right now. Check the visit brief before starting.'];
-  }
-  const cleanLines = (Array.isArray(promises) ? promises : [])
+// The open promises for this stop, newest first, codes and phone numbers removed. Throws when they cannot be read.
+async function openArrivalPromises(conn, stop) {
+  const promises = await openVisitPromises(conn, { customerId: stop.customer_id });
+  return (Array.isArray(promises) ? promises : [])
     .map((p) => sanitizeFieldLine(p && p.description, 160))
     .filter(Boolean)
     .slice(0, 5);
+}
+
+async function evaluateArrivalPromises(conn, stop) {
+  if (!stop || !stop.customer_id) return ['No active stop selected for promise check.'];
+  let cleanLines = [];
+  try {
+    cleanLines = await openArrivalPromises(conn, stop);
+  } catch {
+    return ['Customer promises could not be read right now. Check the visit brief before starting.'];
+  }
   if (!cleanLines.length) {
     return ['No open office promises on file for this stop.'];
   }
@@ -192,6 +197,7 @@ async function evaluatePreRollGate(conn, { technicianId, stop, now = new Date() 
 }
 
 module.exports = {
+  openArrivalPromises,
   evaluateArrivalPromises,
   evaluateCompanionServices,
   evaluatePreRollGate,

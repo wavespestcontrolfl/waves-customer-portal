@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * Offer form for one application (Recruiting, GATE_JOB_OFFERS on).
  * Prefilled from the draft (`current`) or the server `defaults`; Save draft
@@ -18,6 +19,7 @@ import {
   Field,
   Input,
 } from "../../ui";
+import ActionSlider from "../ActionSlider";
 import SafeMarkdown from "../../SafeMarkdown";
 import { saveOfferDraft, sendOffer } from "./offerApi";
 import { useRenderAtExpiry } from "./useOfferFlow";
@@ -365,7 +367,7 @@ function ReadOnlyNotice({ refused, changed, locked, message, hasNewer, outChange
           {message || (hasNewer ? "This draft changed. Review the new version." : "This draft is no longer open. Close this form to see the offer.")}
         </ActionFeedback>
         {hasNewer && (
-          <Button size="sm" variant="ghost" onClick={onAdopt}>
+          <Button size="sm" onClick={onAdopt}>
             Show the new version
           </Button>
         )}
@@ -382,7 +384,7 @@ function ReadOnlyNotice({ refused, changed, locked, message, hasNewer, outChange
 
 function LetterBox({ letter }) {
   return (
-    <div className="border-hairline border border-zinc-200 rounded p-3 max-h-80 overflow-y-auto">
+    <div className="rounded-[14px] border border-solid border-zinc-200 p-3 max-h-80 overflow-y-auto">
       {letter ? <SafeMarkdown markdown={letter} /> : <p className="text-14 text-zinc-500">Save the draft to see the letter.</p>}
     </div>
   );
@@ -630,7 +632,7 @@ function OfferFormBody({ applicationId, contact, data, draft, seenOut, stale, cl
         </DialogBody>
         <DialogFooter>
           {/* Off until the read after the send lands, so the card behind never shows the sent draft as open. */}
-          <Button size="sm" onClick={onClose} disabled={busy}>
+          <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>
             Close
           </Button>
         </DialogFooter>
@@ -670,18 +672,18 @@ function OfferFormBody({ applicationId, contact, data, draft, seenOut, stale, cl
           {error && !confirming && !notice && <ActionFeedback error>{error}</ActionFeedback>}
         </div>
       </DialogBody>
-      <DialogFooter>
-        <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>
-          Close
-        </Button>
-        <Button size="sm" onClick={save} disabled={busy || locked || !fieldsOk || !dirty}>
-          {busy && !confirming ? "Saving…" : "Save draft"}
-        </Button>
-        {ownerActions && !locked && (
-          <Button size="sm" onClick={() => setConfirming(true)} disabled={!canSend}>
-            Send offer
-          </Button>
-        )}
+      <DialogFooter className="items-center">
+        <ActionSlider
+          label="Offer actions" className="flex-1 md:justify-end"
+          actions={[
+            { key: "save", label: busy && !confirming ? "Saving…" : "Save draft", onClick: save, disabled: busy || locked || !fieldsOk || !dirty },
+            ownerActions && !locked && { key: "send", label: "Send offer", onClick: () => setConfirming(true), disabled: !canSend },
+          ]}
+        />
+        {/* Wrapped: a phone gives each button directly in a dialog footer half the row. */}
+        <div className="shrink-0">
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Close</Button>
+        </div>
       </DialogFooter>
       <ConfirmSend
         open={confirming}

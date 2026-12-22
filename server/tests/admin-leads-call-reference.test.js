@@ -43,7 +43,7 @@ async function withServer(fn) {
 function makeBuilder({ firstResult, rows = [], calls = [] } = {}) {
   const builder = {};
   for (const method of [
-    'leftJoin', 'select', 'where', 'whereIn', 'whereNot', 'whereNull',
+    'leftJoin', 'joinRaw', 'select', 'where', 'whereIn', 'whereNot', 'whereNull',
     'whereNotNull', 'whereRaw', 'orWhere', 'orWhereRaw', 'orWhereNotNull',
     'orderBy', 'limit',
   ]) {
@@ -52,6 +52,7 @@ function makeBuilder({ firstResult, rows = [], calls = [] } = {}) {
       return builder;
     });
   }
+  builder.modify = (apply, ...args) => { apply(builder, ...args); return builder; };
   builder.first = jest.fn(async () => firstResult);
   builder.then = (resolve, reject) => Promise.resolve(rows).then(resolve, reject);
   return builder;

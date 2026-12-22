@@ -1,6 +1,6 @@
 import {
-  HelpCircle, Globe2, Link2, Mail, MapPin, Megaphone,
-  MousePointer2, Search, Sparkles, Users,
+  Ban, HelpCircle, Globe2, Link2, Mail, MapPin, Megaphone, MessageCircle,
+  MousePointer2, PhoneOff, Search, Sparkles, UserCheck, UserPlus, Users,
 } from "lucide-react";
 import googleAds from "../../assets/lead-sources/google-ads.png";
 import googleBusiness from "../../assets/lead-sources/google-business-profile.png";
@@ -11,7 +11,11 @@ const marks = { google_ads: googleAds, google_business: googleBusiness, chatgpt,
 const icons = {
   meta_ads: Megaphone, organic_search: Search, organic_social: Users,
   direct: MousePointer2, website: Globe2, offline: MapPin, referral: Link2,
-  email: Mail, other_ai: Sparkles, ai_referral: Sparkles,
+  email: Mail, other_ai: Sparkles, ai_referral: Sparkles, self_reported: MessageCircle,
+};
+// A call with no proven source says who called (call-caller-type.js).
+const callerIcons = {
+  existing_customer: UserCheck, new_lead: UserPlus, spam_vendor: Ban, short_call: PhoneOff,
 };
 const unavailable = { kind: "unknown", label: "Source unknown", detail: "No verified source on file" };
 
@@ -20,7 +24,7 @@ export default function LeadSourceCell({ evidence, legacySource, compact = false
     ? { kind: "unknown", label: legacySource, detail: "Recorded CRM source" }
     : unavailable);
   const mark = marks[source.kind];
-  const Icon = icons[source.kind] || HelpCircle;
+  const Icon = callerIcons[source.caller_type] || icons[source.kind] || HelpCircle;
   if (compact) {
     return (
       <span className="flex min-w-0 items-center gap-1">

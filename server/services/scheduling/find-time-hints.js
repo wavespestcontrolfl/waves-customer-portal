@@ -22,6 +22,9 @@ const {
 } = require('./block-rank');
 const { ADMIN_DAY_END_MINUTES } = require('./window-rules');
 const { FAMILY_TIE_BREAK_MAX_MIN } = require('../auto-dispatch/service-category');
+const mowingDays = require('../auto-dispatch/mowing-days');
+const { weekdayOf } = require('../auto-dispatch/scoring');
+const { normalizePreferences } = require('../auto-dispatch/preferences');
 const { etParts } = require('../../utils/datetime-et');
 
 const FAMILY_TIE_SCORE = Symbol('familyTieScore');
@@ -834,16 +837,58 @@ function openTimeHour(h, date, tierOf) {
   };
 }
 
-async function buildOpenTimes(days, { today, lat, lng, serviceTypes = [], rainSpan = null, deps = {} }) {
+function serviceNameOf(entry) {
+  return typeof entry === 'string' ? entry : entry?.name;
+}
+
+/**
+ * Loads the customer's mowing-day rule once for an open-times lawn-care search,
+ * reusing auto-dispatch/mowing-days.js ruleFor + normalizePreferences. Any read
+ * error fails open (returns null) so the open-times list still renders.
+ */
+async function readMowingPrefsRow(conn, customerId, propertyId) {
+  const reader = conn || require('../../models/db');
+  if (propertyId) {
+    const effective = await require('../property-preferences-store').readEffectivePreferences(reader, customerId, propertyId);
+    return effective && !effective.error ? effective.prefs : null;
+  }
+  return reader('property_preferences').where({ customer_id: customerId }).first('preferred_day', 'mowing_days');
+}
+
+async function loadOpenTimesMowRule(conn, { customerId, propertyId, target, serviceTypes = [], mowRule } = {}) {
+  if (mowRule !== undefined) return mowRule;
+  const resolvedCustomerId = customerId || target?.customerId;
+  if (!resolvedCustomerId || !serviceTypes.some((s) => mowingDays.isLawnCareService(serviceNameOf(s)))) return null;
+  try {
+    const row = await readMowingPrefsRow(conn, resolvedCustomerId, propertyId || target?.propertyId);
+    const rule = row ? mowingDays.ruleFor(row, normalizePreferences(row, '').preferred_day_indexes) : null;
+    return rule && rule.blocked_weekdays.length ? rule : null;
+  } catch (err) {
+    logger.warn(`[find-time] open times mowing-days lookup failed (marking nothing): ${err.message}`);
+    return null;
+  }
+}
+
+function mowKindForDate(dateStr, mowRule) {
+  if (!mowingDays.blocksDay(dateStr, mowRule)) return null;
+  const wd = weekdayOf(dateStr);
+  return mowRule.days.some((d) => mowingDays.DAY_INDEX[d] === wd) ? 'day' : 'before';
+}
+
+async function buildOpenTimes(days, { today, lat, lng, serviceTypes = [], rainSpan = null, mowRule = null, deps = {} }) {
   const fit = rainFitFor(serviceTypes);
   const { afterHours } = rainBookingWindowFor(serviceTypes);
   const hourly = rankingNeedsForecast(fit, days, today, null)
     ? await (deps.hourlyRain || boundedHourlyRain)(lat, lng, true).catch(() => null) : null;
   const tierOf = rainTierOf(fit, hourly, today, rainSpan, afterHours);
-  return days.map((day) => ({
-    ...day,
-    hours: day.hours.map((h) => openTimeHour(h, day.date, tierOf)),
-  }));
+  return days.map((day) => {
+    const mow = mowKindForDate(day.date, mowRule);
+    return {
+      ...day,
+      ...(mow ? { mow } : {}),
+      hours: day.hours.map((h) => openTimeHour(h, day.date, tierOf)),
+    };
+  });
 }
 
 // A four-week list does more work than the strip's eleven days.
@@ -853,12 +898,13 @@ const OPEN_TIMES_SLOW_MS = 3000;
 // and the picked verdict with its drive numbers re-priced like the chips.
 async function buildHintSummary(plan, everyStart, {
   rejectionsByDate, startedAt, closedDates, offDates, lastResortDates, today, target, picked, spanMin, pickedDate, pickedEnd, bestRows = false,
-  serviceTypes = [], rainSpan = null, paidRoads = false, roadSpender = null,
+  serviceTypes = [], rainSpan = null, paidRoads = false, roadSpender = null, mowRule, conn,
 }) {
   if (!plan.summary) return { summary: undefined, picked };
   const days = summarizeHintDays(everyStart || [], { from: plan.from, to: plan.to, rejectionsByDate, closedDates, offDates, lastResortDates });
   if (plan.openTimes) {
-    const listed = await buildOpenTimes(days, { today, lat: target?.lat, lng: target?.lng, serviceTypes, rainSpan });
+    const resolvedMowRule = await loadOpenTimesMowRule(conn, { target, serviceTypes, mowRule });
+    const listed = await buildOpenTimes(days, { today, lat: target?.lat, lng: target?.lng, serviceTypes, rainSpan, mowRule: resolvedMowRule });
     const elapsedMs = Date.now() - startedAt;
     if (elapsedMs > OPEN_TIMES_SLOW_MS) logger.warn(`[find-time] open times search slow: ${elapsedMs}ms for ${plan.from}..${plan.to}`);
     return { summary: { days: listed, open_times: { from: plan.from, to: plan.to }, elapsed_ms: elapsedMs }, picked: undefined };
@@ -880,5 +926,5 @@ async function buildHintSummary(plan, everyStart, {
 module.exports = {
   validateHintParams, markUnknownDetours, guardHintStarts, scorePickedHour, scorePickedHourByTech,
   hintSearchPlan, buildHintSummary, summarizeHintDays, summaryRangeEnd, SUMMARY_MAX_DAYS, OPEN_TIMES_MAX_DAYS, loadSummaryDayFacts, openTimesBoxLive,
-  pickBestRows, buildBestRows, buildOpenTimes, rainForWindow, FAMILY_TIE_SCORE,
+  pickBestRows, buildBestRows, buildOpenTimes, loadOpenTimesMowRule, mowKindForDate, rainForWindow, FAMILY_TIE_SCORE,
 };

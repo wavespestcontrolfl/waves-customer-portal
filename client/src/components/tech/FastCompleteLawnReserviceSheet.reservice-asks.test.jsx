@@ -5,6 +5,11 @@
 // `reserviceAnswers`. A failed read never holds Complete. Synthetic data only.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+// The visit has no saved photos yet.
+vi.mock('../../lib/service-photo-recovery', async (original) => ({
+  ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
+}));
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
 

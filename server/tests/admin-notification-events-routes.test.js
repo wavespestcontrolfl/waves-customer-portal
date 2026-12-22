@@ -29,6 +29,7 @@ function chain(result = []) {
     'select',
     'whereNotNull',
     'whereNull',
+    'whereIn',
     'orderBy',
   ].forEach((method) => {
     q[method] = jest.fn(() => q);
@@ -123,5 +124,24 @@ describe('admin notification event routes', () => {
       expect(smsOnly.sms_templates).toHaveLength(1);
       expect(body.catalog.length).toBeGreaterThan(0);
     });
+  });
+
+  test('gives an admin the emails an automation sends, in catalog order, and a technician none', async () => {
+    db.schema.hasTable.mockImplementation(async (table) => ['sms_templates', 'email_templates'].includes(table));
+    const emails = [
+      { id: 'e-2', template_key: 'estimate.updated_delivery', name: 'Updated estimate', status: 'draft' },
+      { id: 'e-1', template_key: 'estimate.delivery', name: 'Estimate', status: 'active' },
+    ];
+    const read = async (token) => withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/notification-events`, { headers: { Authorization: `Bearer ${token}` } });
+      return Object.fromEntries((await res.json()).events.map((event) => [event.event_key, event.email_templates]));
+    });
+    setDbQueues({ sms_templates: [chain(), chain()], email_templates: [chain(emails)] });
+    const admin = await read('admin');
+    expect(admin['estimate.sent']).toEqual([emails[1], emails[0]]);
+    expect(admin['invoice.sent']).toEqual([]);
+    // No email_templates queue: a technician's read must not touch the table.
+    setDbQueues({ sms_templates: [chain(), chain()] });
+    expect((await read('tech'))['estimate.sent']).toEqual([]);
   });
 });

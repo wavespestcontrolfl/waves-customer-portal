@@ -263,7 +263,11 @@ const CAT = [
   ...CATALOG,
 ];
 const addOn = (productId, name, extra = {}) => ({ productId, name, applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', line: null, substituteFor: null, gateNotes: [], ...extra });
-const ADD_ONS = [addOn(P_LEAD, 'Lead WG'), addOn(P_CERT, 'Cert Herbicide'), addOn(P_SURF, 'Tank Surfactant'), addOn(P_BLIND, 'Blind Herbicide'), addOn(P_FUNG, 'Spot Fungicide', { ratePer1000: 1, rateUnit: 'fl_oz' })];
+const ADD_ONS = [
+  addOn(P_LEAD, 'Lead WG', { ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2 }), addOn(P_CERT, 'Cert Herbicide', { ratePer1000: 0.028, rateUnit: 'fl_oz', carrierGalPer1000: 2 }),
+  addOn(P_SURF, 'Tank Surfactant', { concentrationPct: 0.25, carrierGalPer1000: 2 }), addOn(P_BLIND, 'Blind Herbicide', { ratePer1000: 0.149, rateUnit: 'fl_oz', carrierGalPer1000: 1 }),
+  addOn(P_FUNG, 'Spot Fungicide', { ratePer1000: 1, rateUnit: 'fl_oz' }),
+];
 const LEAD_SET = { mode: 'lead', productIds: [P_LEAD, P_CERT, P_SURF], note: null, surfactant: { productId: P_SURF, included: true, note: null }, tempF: 82 };
 const BLIND_SET = { mode: 'replacement', productIds: [P_BLIND], note: 'Lead yearly limit reached; Blind is used in its place.', surfactant: null, tempF: null };
 const NONE_SET = { mode: 'none', productIds: [], note: 'The yearly weed-spray limit is reached for this lawn.', surfactant: null, tempF: null };
@@ -288,6 +292,9 @@ const chipOf = (group, label) => within(group).getByRole('button', { name: label
 const pressed = (group) => within(group).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent);
 const addFungicide = () => fireEvent.click(within(addons()).getByRole('button', { name: 'Add Spot Fungicide' }));
 const AREA_LABEL = 'Area sprayed (sq ft), if you know it';
+const weedCards = () => screen.getAllByRole('group', { name: 'Weed spots' });
+const mixOf = (weed) => within(weed).getByText(/^Mix: /).textContent;
+const spray = (label, weed = weedCards()[0]) => fireEvent.click(within(weed).getByRole('button', { name: label }));
 const typeArea = (group, size) => fireEvent.change(within(group).getByLabelText(AREA_LABEL), { target: { value: String(size).replace(/,/g, '') } });
 
 describe('a place on every spot row', () => {
@@ -518,11 +525,10 @@ describe('Weed spots: the entry is one tap per place', () => {
     const group = within(addons()).getByRole('group', { name: 'Add weed spots place' });
     expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Front', 'Back', 'Left side', 'Right side']);
     addWeedAt('Back');
-    for (const name of ['Lead WG', 'Cert Herbicide', 'Tank Surfactant']) expect(within(editorFor(name)).getByText(/from the protocol/)).toBeTruthy();
-    // The one shared control for the rows says where.
+    expect(weedCards().map(mixOf)).toEqual(['Mix: Lead, Cert, surfactant']);
     expect(pressed(screen.getByRole('group', { name: 'Weed spots place' }))).toEqual(['Back']);
     expect(within(addons()).getByRole('button', { name: 'Weed spots are on the sheet' }).disabled).toBe(true);
-    fireEvent.change(within(screen.getByRole('group', { name: 'Weed spots' })).getByLabelText(AREA_LABEL), { target: { value: '500' } });
+    spray('1');
     await analyzeAndComplete();
     for (const id of [P_LEAD, P_CERT, P_SURF]) expect(sent(id)).toMatchObject({ areaPlaces: ['back'], troubleType: 'weeds', troubleSource: 'tech_tap' });
   });
@@ -531,9 +537,24 @@ describe('Weed spots: the entry is one tap per place', () => {
     await open(CHOICES({ ...ALL(LEAD_SET), front: BLIND_SET }));
     expect(within(addons()).getByText(/Front: Lead yearly limit reached; Blind is used in its place\./)).toBeTruthy();
     addWeedAt('Front');
-    expect(screen.getByRole('group', { name: 'Blind Herbicide' })).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'Lead WG' })).toBeNull();
+    expect(weedCards().map(mixOf)).toEqual(['Mix: Blind']);
     expect(pressed(screen.getByRole('group', { name: 'Weed spots place' }))).toEqual(['Front']);
+  });
+
+  test('two mixes on one lawn: two cards, each with its own gallons and its own sides', async () => {
+    await open(CHOICES({ ...ALL(LEAD_SET), front: BLIND_SET }));
+    addWeedAt('Front');
+    addWeedAt('Back');
+    expect(weedCards().map(mixOf)).toEqual(['Mix: Blind', 'Mix: Lead, Cert, surfactant']);
+    spray('1', weedCards()[0]);
+    spray('3', weedCards()[1]);
+    // The replacement goes out at 1 gallon per 1,000 sq ft, the lead mix at 2.
+    expect(within(weedCards()[0]).getByText('1 gal = 0.15 fl oz Blind.')).toBeTruthy();
+    expect(within(weedCards()[1]).getByText('3 gal = 3.6 g Lead, 0.04 fl oz Cert, 0.96 fl oz surfactant.')).toBeTruthy();
+    fireEvent.click(chipOf(within(weedCards()[1]).getByRole('group', { name: 'Weed spots place' }), 'Right side'));
+    await analyzeAndComplete();
+    expect(sent(P_BLIND)).toMatchObject({ sprayedGallons: 1, totalAmount: 0.149, areaPlaces: ['front'] });
+    for (const id of [P_LEAD, P_CERT, P_SURF]) expect(sent(id)).toMatchObject({ sprayedGallons: 3, areaPlaces: ['back', 'right_side'] });
   });
 
   test('the place chips of the rows follow the server: a place that does not take the rows on the sheet warns (the limit decides, never blocks)', async () => {
@@ -575,20 +596,19 @@ describe('Weed spots: the entry is one tap per place', () => {
     const where = screen.getByRole('group', { name: 'Weed spots place' });
     expect(pressed(where)).toEqual([]);
     fireEvent.click(chipOf(where, 'Front'));
-    fireEvent.change(within(screen.getByRole('group', { name: 'Weed spots' })).getByLabelText(AREA_LABEL), { target: { value: '500' } });
+    spray('1');
     await analyzeAndComplete();
     expect(sent(P_LEAD).areaPlaces).toEqual(['front']);
   });
 
-  test('the place chips sit inside the Weed spots card, under the area sizes, and inside every other spot row card', async () => {
+  test('the place chips sit inside the Weed spots card, under the gallons, and inside every other spot row card', async () => {
     await open(placeContext({ weedMix: { ...LEAD_SET, groupProductIds: [P_LEAD, P_CERT, P_SURF, P_BLIND], replacementProductId: P_BLIND, noAreaProductIds: [P_SURF] } }));
     fireEvent.click(within(addons()).getByRole('button', { name: 'Add weed spots' }));
     const card = screen.getByRole('group', { name: 'Weed spots' });
     const where = screen.getByRole('group', { name: 'Weed spots place' });
     expect(card.contains(where)).toBe(true);
     expect(card.className).toContain('tech-product-editor');
-    // Under the area box: the box comes before the place chips in the card.
-    const size = within(card).getByLabelText(AREA_LABEL);
+    const size = within(card).getByRole('button', { name: 'Other' });
     expect(size.compareDocumentPosition(where) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // A normal spot row keeps its place control inside its own card.
     addFungicide();
@@ -599,6 +619,7 @@ describe('Weed spots: the entry is one tap per place', () => {
   test('the surfactant rides the weed place: no place of its own to pick', async () => {
     await open(CHOICES(ALL(LEAD_SET)));
     addWeedAt('Back');
+    spray('Different mix');
     expect(within(editorFor('Tank Surfactant')).queryByText('Where on the lawn')).toBeNull();
     expect(screen.getAllByText('Where on the lawn')).toHaveLength(1);
   });
@@ -734,7 +755,8 @@ describe('reachability: the front is capped, the back is open', () => {
     await reach();
     // The back treatment is on the sheet, in the counted taps, on the back.
     expect(taps).toBe(expectedTaps);
-    for (const name of rowNames) expect(screen.getByRole('group', { name })).toBeTruthy();
+    if (rowNames.includes('Lead WG')) expect(weedCards().map(mixOf)).toEqual(['Mix: Lead, Cert, surfactant']);
+    else for (const name of rowNames) expect(screen.getByRole('group', { name })).toBeTruthy();
     const chinch = _label.includes('chinch');
     const where = chinch ? within(group('Arena 50 WDG')).getByRole('group', { name: 'Place for Arena 50 WDG' }) : group(chipRow ? `Place for ${chipRow}` : 'Weed spots place');
     expect(pressed(where)).toEqual(['Back']);
@@ -796,7 +818,8 @@ describe('reachability: the front is capped, the back is open', () => {
 
   function typeAreaFor(rowNames) {
     const weed = rowNames.includes('Lead WG') || rowNames.includes('Blind Herbicide');
-    typeArea(weed ? group('Weed spots') : placeGroup(rowNames[0]), weed ? '500' : '100');
+    if (weed) spray('1');
+    else typeArea(placeGroup(rowNames[0]), '100');
   }
 });
 
@@ -1455,7 +1478,7 @@ describe('a target on a spot fungicide or insecticide row', () => {
       { id: 'ta-weed-1', place: 'front', placeLabel: 'Front', type: 'weeds', typeLabel: 'Weeds', lastTreatedOn: '2026-10-26' },
       { id: 'ta-weed-2', place: 'back', placeLabel: 'Back', type: 'weeds', typeLabel: 'Weeds', lastTreatedOn: '2026-10-26' },
     ];
-    const LEAD_ITEM = { productId: P_LEAD, name: 'Lead WG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null, gateNotes: [] };
+    const LEAD_ITEM = { productId: P_LEAD, name: 'Lead WG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2, approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null, gateNotes: [] };
     const weedMix = {
       productIds: [P_LEAD],
       groupProductIds: [P_LEAD],
@@ -1491,7 +1514,7 @@ describe('a target on a spot fungicide or insecticide row', () => {
       const weedGroup = screen.getByRole('group', { name: 'Weed spots' });
       expect(within(weedGroup).getByRole('button', { name: /^Front/ }).getAttribute('aria-pressed')).toBe('true');
       expect(within(weedGroup).getByRole('button', { name: /^Back/ }).getAttribute('aria-pressed')).toBe('true');
-      typeArea(weedGroup, '100');
+      spray('1', weedGroup);
 
       fireEvent.click(screen.getByRole('button', { name: 'Clear Front, fungus' }));
       await vi.advanceTimersByTimeAsync(3100);
@@ -1508,10 +1531,10 @@ describe('a target on a spot fungicide or insecticide row', () => {
     }
   });
 
-  test('Treat merges a second chinch place, refuses incompatible weed mixes or capped places, and failed clear halts Complete', async () => {
+  test('Treat merges a second chinch place, gives a second weed mix its own card, refuses capped places, and failed clear halts Complete', async () => {
     const BIF_ITEM = { productId: P_BIF, name: 'Atticus Talak 7.9 F', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, ratePer1000: 0.5, rateUnit: 'fl_oz', gateNotes: [] };
-    const LEAD_ITEM = { productId: P_LEAD, name: 'Lead WG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null, gateNotes: [] };
-    const BLIND_ITEM = { productId: P_BLIND, name: 'Blind Herbicide', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.149, rateUnit: 'oz', approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null, gateNotes: [] };
+    const LEAD_ITEM = { productId: P_LEAD, name: 'Lead WG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2, approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null, gateNotes: [] };
+    const BLIND_ITEM = { productId: P_BLIND, name: 'Blind Herbicide', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.149, rateUnit: 'fl_oz', carrierGalPer1000: 1, approvedForReport: true, wateringRule: null, wateringSummary: 'No rule', mowHoldDays: null, gateNotes: [] };
     const known = [
       { id: 'ta-ch-1', place: 'front', placeLabel: 'Front', type: 'chinch', typeLabel: 'Chinch bugs', lastTreatedOn: '2026-10-26' },
       { id: 'ta-ch-2', place: 'back', placeLabel: 'Back', type: 'chinch', typeLabel: 'Chinch bugs', lastTreatedOn: '2026-10-26' },
@@ -1557,7 +1580,6 @@ describe('a target on a spot fungicide or insecticide row', () => {
         catalog: [
           ...CAT,
           { id: P_LEAD, name: 'Lead WG', category: 'herbicide', formulation: 'WG' },
-          { id: P_BLIND, name: 'Blind Herbicide', category: 'herbicide', formulation: 'WG' },
         ],
       },
     });
@@ -1573,12 +1595,11 @@ describe('a target on a spot fungicide or insecticide row', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Treat Front, weeds' }));
     fireEvent.click(screen.getByRole('button', { name: 'Treat Back, weeds' }));
-    const weedGroup = screen.getByRole('group', { name: 'Weed spots' });
-    expect(within(weedGroup).getByRole('button', { name: /^Front/ }).getAttribute('aria-pressed')).toBe('true');
-    expect(within(weedGroup).getByRole('button', { name: /^Back/ }).getAttribute('aria-pressed')).toBe('false');
+    // The front takes the replacement and the back the lead: two mixes, each on its own card at its own place.
+    expect(weedCards().map((weed) => [mixOf(weed), pressed(within(weed).getByRole('group', { name: 'Weed spots place' }))])).toEqual([['Mix: Blind', ['Front · known']], ['Mix: Lead', ['Back · known']]]);
 
     typeArea(chinchRow, '100');
-    typeArea(weedGroup, '100');
+    for (const weed of weedCards()) spray('1', weed);
     fireEvent.click(screen.getByRole('button', { name: 'Clear Front, chinch bugs' }));
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     fireEvent.click(completeButton());
