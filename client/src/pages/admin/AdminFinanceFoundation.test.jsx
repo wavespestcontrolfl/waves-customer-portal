@@ -134,6 +134,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  // the Taxes page keeps its open tab in the address: each test starts on the plain one
+  window.history.replaceState(null, "", "/");
 });
 function open(Component) {
   render(
