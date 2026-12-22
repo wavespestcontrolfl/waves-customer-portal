@@ -85,6 +85,13 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     const augustine = await loadVisitSop(await visit('lawn_care_6week', { grass: 'st_augustine' }));
     expect(bermuda).toMatchObject({ available: true, service: { isLawn: true, month: 'Jun' } });
     expect(bermuda.revision).not.toBe(augustine.revision);
+    const second = await visit('lawn_care_6week', { grass: 'bermuda' });
+    const { customer_id: customerId } = await mockPg('scheduled_services').where({ id: second }).first('customer_id');
+    const [{ id: propertyId }] = await mockPg('customer_properties').insert({
+      customer_id: customerId, address_line1: '2 Fixture Way', city: 'Bradenton', zip: '34205', address_key: `fixture-${second}`, active: true, is_primary: false,
+    }).returning('id');
+    await mockPg('scheduled_services').where({ id: second }).update({ property_id: propertyId });
+    expect(await loadVisitSop(second)).toEqual({ available: false, unavailableReason: 'The grass on file is for the main home, not this address.' });
     const id = await visit('lawn_care_6week');
     await saveVisitSop(id);
     expect(await savedFor(id)).toMatchObject({ revision: null, reason: 'No grass type with a lawn program is on file.' });
@@ -110,6 +117,12 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     const booked = async (key, serviceType, fields = {}) => loadVisitSop(await visit(key, { service_type: serviceType, ...fields }));
     expect(await booked('flea_tick', 'Flea Control Service')).toMatchObject({ available: true, service: { programKey: 'flea', visitNumber: 1 } });
     expect(await booked('flea_tick', 'Flea Treatment 2')).toMatchObject({ available: true, service: { programKey: 'flea', visitNumber: 2 } });
+    // A linked follow-up booked under a general name is still the follow-up of its own service.
+    const firstVisit = await visit('cockroach_control');
+    const { visitNumber: firstStage } = (await loadVisitSop(firstVisit)).service;
+    const followup = await booked('cockroach_control', 'Pest Control Service', { followup_source_service_id: firstVisit });
+    expect(followup).toMatchObject({ available: true, service: { programKey: 'cockroach' } });
+    expect(followup.service.visitNumber).not.toBe(firstStage);
     expect(await booked('bed_bug_treatment', 'Bed Bug Heat Treatment')).toEqual({ available: false, unavailableReason: 'There is no separate SOP for this stage of the service. Use the job card.' });
   });
 

@@ -32,7 +32,8 @@ async function catalogService(conn, visit, facts) {
 // technician when to halve or hold one (reclaimed water, North Port), so an amount already cut here would be cut twice. The job card
 // has this property's amounts. Another program, or a grass the planner holds weed killers for, gets no SOP.
 async function lawnSelection(conn, visit, facts, ownMonth) {
-  if (facts.facts?.alternateAddress) return { reason: OTHER_ADDRESS };
+  const home = visit.property_id && await conn('customer_properties').where({ id: visit.property_id }).first('is_primary');
+  if (facts.facts?.alternateAddress || home?.is_primary === false) return { reason: OTHER_ADDRESS };
   const profile = await conn('customer_turf_profiles').where({ customer_id: visit.customer_id, active: true }).first();
   const customer = await conn('customers').where({ id: visit.customer_id }).first('lawn_type');
   // requireKnownGrass: a lawn with no grass on file gets no SOP, never a guessed St. Augustine one.
@@ -53,8 +54,9 @@ function otherSelection(service, facts, ownMonth) {
   const month = String(ownMonth);
   const match = (name) => matcher().matchServiceProtocol(protocols, name, { serviceKey: service.service_key, month });
   const first = match(service.name);
-  const booked = matcher().followupVisitMatch(match(facts.serviceType || service.name), facts.isFollowup);
-  const visit = booked.programKey === first.programKey ? booked.matchedVisit?.visit : null;
+  const booked = match(facts.serviceType || service.name);
+  // A general booked name ("Pest Control Service") can read as another program. The catalog service decides the program.
+  const visit = matcher().followupVisitMatch(booked.programKey === first.programKey ? booked : first, facts.isFollowup).matchedVisit?.visit;
   return visit && visit !== first.matchedVisit?.visit ? { month, visit: String(visit) } : { month };
 }
 
