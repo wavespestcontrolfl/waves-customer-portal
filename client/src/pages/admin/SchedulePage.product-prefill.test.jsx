@@ -264,10 +264,9 @@ describe("PRODUCT_DESCRIPTIONS — SpeedZone", () => {
     expect(reassuring).toEqual([]);
   });
 
-  it("names the prohibited cultivars and the temperature window", () => {
+  it("bans it on every St. Augustine and gives the temperature window", () => {
     speedzone.forEach((d) => {
-      expect(d).toMatch(/Floratam/i);
-      expect(d).toMatch(/Bitterblue/i);
+      expect(d).toMatch(/NOT for any St\. Augustine/i);
       expect(d.replace(/\\u00b0/g, "°")).toMatch(/50-85\s*°?F/);
     });
   });
@@ -280,9 +279,12 @@ describe("TRACK_SAFETY_RULES — SpeedZone heat limit", () => {
   // they were left at 90°F when the gates moved — a band the label forbids but
   // the copy still appeared to allow.
   const rules = Object.entries(TRACK_SAFETY_RULES);
+  const isStAugustine = (track) => /st_aug/i.test(track);
+  // The other grasses keep the temperature window; St. Augustine has the ban instead.
+  const windowRules = rules.filter(([track]) => !isStAugustine(track));
 
   it("never shows a SpeedZone limit other than 85°F", () => {
-    const wrong = rules.flatMap(([track, list]) =>
+    const wrong = windowRules.flatMap(([track, list]) =>
       list
         .filter((r) => /speedzone/i.test(r))
         .filter((r) => !/85\s*°?F/.test(r.replace(/\\u00b0/g, "°")))
@@ -295,28 +297,24 @@ describe("TRACK_SAFETY_RULES — SpeedZone heat limit", () => {
     // "Do not broadcast apply this product when ambient temperatures are
     // below 50°F or above 85°F". Recording only the ceiling left the field
     // sources authorizing cold-weather applications the label forbids.
-    const missingFloor = rules
+    const missingFloor = windowRules
       .flatMap(([track, list]) => list.filter((r) => /speedzone/i.test(r)).map((r) => [track, r]))
       .filter(([, r]) => !/50/.test(r))
       .map(([track, r]) => `${track}: ${r}`);
     expect(missingFloor).toEqual([]);
   });
 
-  it("carries the St. Augustine seasonal prohibition on St. Augustine tracks", () => {
-    // Spring green-up and the fall transition are St. Augustine-specific on
-    // the label, so they belong on those tracks and not on bermuda/zoysia.
-    const saTracks = rules.filter(([t]) => /st_aug|st_augustine/i.test(t));
-    expect(saTracks.length).toBeGreaterThan(0);
-    const missing = saTracks
-      .filter(([, list]) => !list.some((r) => /green-up/i.test(r)))
-      .map(([t]) => t);
-    expect(missing).toEqual([]);
+  it("bans SpeedZone outright on St. Augustine tracks (owner 2026-12-22)", () => {
+    const saTracks = rules.filter(([track]) => isStAugustine(track));
+    expect(saTracks).toHaveLength(3);
+    for (const [, list] of saTracks) {
+      expect(list.filter((r) => /speedzone/i.test(r))).toEqual(["No SpeedZone on any St. Augustine lawn (Waves rule)"]);
+    }
   });
 
   it("warns on every turf track, not just St. Augustine", () => {
     // The 85°F broadcast ceiling is product-wide, not a St. Augustine-only
-    // rule, so bermuda and zoysia need it too. The cultivar check stays
-    // St. Augustine-specific because that is what the label restricts.
+    // rule, so bermuda and zoysia need it too.
     const missing = rules
       .filter(([, list]) => !list.some((r) => /speedzone/i.test(r)))
       .map(([track]) => track);

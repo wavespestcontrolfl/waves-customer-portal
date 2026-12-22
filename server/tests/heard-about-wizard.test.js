@@ -78,9 +78,9 @@ describe('shared heard-about module', () => {
     const fakeDb = { raw: jest.fn((sql, bindings) => ({ sql, bindings })) };
     const out = heardAboutFillIfEmpty(fakeDb, { heardAbout: 'chatgpt', heardAboutPrompt: 'ants' });
     expect(Object.keys(out).sort()).toEqual(['heard_about', 'heard_about_prompt']);
-    expect(out.heard_about.sql).toMatch(/WHEN COALESCE\(heard_about, ''\) = '' THEN \?::text ELSE heard_about END/);
+    expect(out.heard_about.sql).toMatch(/WHEN heard_about IS NULL THEN \?::text ELSE heard_about END/);
     expect(out.heard_about.bindings).toEqual(['chatgpt']);
-    expect(out.heard_about_prompt.sql).toMatch(/WHEN COALESCE\(heard_about, ''\) = '' THEN \?::text ELSE heard_about_prompt END/);
+    expect(out.heard_about_prompt.sql).toMatch(/WHEN heard_about IS NULL THEN \?::text ELSE heard_about_prompt END/);
     expect(out.heard_about_prompt.bindings).toEqual(['ants']);
     expect(heardAboutFillIfEmpty(fakeDb, { heardAbout: 'yelp', heardAboutPrompt: null }).heard_about_prompt.bindings).toEqual([null]);
   });
@@ -103,6 +103,11 @@ describe('wizard routes wire the answer into the lead writes (source pins)', () 
   });
 });
 
+test('a website form attaching to a call lead fills the answer only when the lead has none', () => {
+  const webhook = fs.readFileSync(path.join(__dirname, '../routes/lead-webhook.js'), 'utf8');
+  expect(webhook).toMatch(/const buildPrefillAttachFields = [\s\S]{0,1500}\.\.\.heardAboutFillIfEmpty\(db, \{ heardAbout, heardAboutPrompt \}\),/);
+});
+
 const SKIP = !process.env.DATABASE_URL;
 const knex = require('knex');
 const { randomUUID } = require('crypto');
@@ -115,6 +120,7 @@ const { randomUUID } = require('crypto');
     database = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 2 } });
     await database.raw('CREATE SCHEMA ??', [schema]);
     await database.raw('CREATE TABLE ??.leads (id serial PRIMARY KEY, first_name text, heard_about varchar(40), heard_about_prompt varchar(500))', [schema]);
+    await database.raw('CREATE TABLE ??.lead_activities (lead_id integer, metadata jsonb)', [schema]);
   });
   afterAll(async () => {
     if (!database) return;
@@ -132,10 +138,10 @@ const { randomUUID } = require('crypto');
     expect(out).toMatchObject({ first_name: 'Pat Two', heard_about: 'chatgpt', heard_about_prompt: 'best pest control' });
   });
 
-  test('an empty-string answer counts as empty', async () => {
+  test('an answer staff cleared never comes back', async () => {
     const row = await seed({ heard_about: '' });
-    const [out] = await apply(row.id, { heardAbout: 'yelp', heardAboutPrompt: null });
-    expect(out).toMatchObject({ heard_about: 'yelp', heard_about_prompt: null });
+    const [out] = await apply(row.id, { heardAbout: 'chatgpt', heardAboutPrompt: 'ants' });
+    expect(out).toMatchObject({ first_name: 'Pat Two', heard_about: '', heard_about_prompt: null });
   });
 
   test('a recorded answer and its prompt are never overwritten', async () => {
@@ -145,6 +151,16 @@ const { randomUUID } = require('crypto');
     const kept = await seed({ heard_about: 'other_ai', heard_about_prompt: 'first prompt' });
     const [out2] = await apply(kept.id, { heardAbout: 'chatgpt', heardAboutPrompt: 'second prompt' });
     expect(out2).toMatchObject({ heard_about: 'other_ai', heard_about_prompt: 'first prompt' });
+  });
+
+  test('undoing a call puts the old answer back, unless staff picked the same answer themselves', async () => {
+    const { stampedLeadRestoreSql, dropFilledLeadColumns } = require('../services/call-recording-processor')._test;
+    expect(dropFilledLeadColumns({ heard_about: 'yelp', city: 'Venice' }, { heard_about: '', city: '' })).toEqual({ city: 'Venice' });
+    const [byCall, byStaff] = [await seed({ heard_about: 'yelp' }), await seed({ heard_about: 'yelp' })];
+    await database('lead_activities').insert({ lead_id: byStaff.id, metadata: JSON.stringify({ heard_about: 'yelp' }) });
+    await database.raw(`UPDATE leads SET ${stampedLeadRestoreSql('heard_about')}`, ['yelp', null]);
+    const answers = Object.fromEntries((await database('leads').select('id', 'heard_about')).map((r) => [r.id, r.heard_about]));
+    expect(answers).toEqual({ [byCall.id]: null, [byStaff.id]: 'yelp' });
   });
 
   test('no answer leaves both columns alone', async () => {

@@ -65,6 +65,7 @@ const {
   mergeNeighborhood, undoMerge, mergesInto, suggestMerges, dismissSuggestion,
 } = require('../services/neighborhood-merge');
 const { unplacedHomes } = require('../services/neighborhood-naming');
+const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { saveHomeGateCode, ringUnplacedHome, closeUnplacedHomeBell } = require('../services/visit-home-gate-code');
 
 const router = express.Router();
@@ -133,6 +134,11 @@ function positiveInt(value, fallback, max) {
   const n = Number.parseInt(value, 10);
   if (!Number.isFinite(n) || n < 0) return fallback;
   return Math.min(n, max);
+}
+
+// The search as typed or dictated, without a sentence's closing punctuation ("Miramar.").
+function directoryQuery(raw) {
+  return cleanSearchInput(raw).replace(/[\s.,!?;:\u2026]+$/u, '').slice(0, MAX_QUERY);
 }
 
 function likePattern(q) {
@@ -523,7 +529,7 @@ function buildDirectoryWhere({ q, filter, picker, onlyId, cutoff }) {
 
 router.get('/', async (req, res) => {
   try {
-    const q = String(req.query.q || '').trim().slice(0, MAX_QUERY);
+    const q = directoryQuery(req.query.q);
     const includeRetired = ['1', 'true'].includes(String(req.query.include_retired || ''));
     const limit = Math.max(1, positiveInt(req.query.limit, DEFAULT_LIMIT, MAX_LIMIT));
     const offset = positiveInt(req.query.offset, 0, 1_000_000);

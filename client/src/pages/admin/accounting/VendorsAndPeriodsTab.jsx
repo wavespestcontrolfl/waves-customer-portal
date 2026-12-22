@@ -1,11 +1,9 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   ActionFeedback,
-  Badge,
   Button,
   Card,
-  CardHeader,
-  CardTitle,
   CardBody,
   Checkbox,
   Dialog,
@@ -15,28 +13,32 @@ import {
   DialogFooter,
   Input,
   Select,
-  Table,
-  THead,
-  TBody,
-  TR,
-  TH,
-  TD,
   useConfirmDialog,
 } from "../../../components/ui";
-import { addETDays, etDateString } from "../../../lib/timezone";
+import { addETDays, etDateString, formatETDateOnly } from "../../../lib/timezone";
 import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
+import ActionSlider from "../../../components/admin/ActionSlider";
 import { getJson, postJson, patchJson, downloadCsv, formatCents } from "./api";
+import { DisclosureRow, RecordRow } from "./LedgerRows";
 
 const ENTITY_OPTIONS = [
   ["unknown", "Unknown"],
-  ["individual", "Individual / Contractor"],
-  ["sole_prop", "Sole Proprietorship"],
-  ["single_member_llc", "Single-Member LLC"],
+  ["individual", "Individual or contractor"],
+  ["sole_prop", "Sole proprietorship"],
+  ["single_member_llc", "Single-member LLC"],
   ["partnership", "Partnership"],
-  ["s_corp", "S-Corporation"],
-  ["c_corp", "C-Corporation"],
-  ["government", "Government Agency"],
+  ["s_corp", "S corporation"],
+  ["c_corp", "C corporation"],
+  ["government", "Government agency"],
 ];
+const ENTITY_LABEL = Object.fromEntries(ENTITY_OPTIONS);
+const PERIOD_STATUS = { open: "Open", soft_closed: "Soft closed", locked: "Locked" };
+// A month reads as the header's status line writes it ("October 2026"). Text that is not a month shows as typed.
+const monthName = (month, options = { month: "long", year: "numeric" }) =>
+  (/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? formatETDateOnly(`${month}-01`, options) : month);
+
+const HEADING = "m-0 mb-1.5 text-14 font-medium text-[var(--text-secondary)]";
+const FIELD_LABEL = "block text-14 font-medium text-[var(--text-secondary)] mb-1";
 
 const EMPTY_VENDOR = {
   displayName: "",
@@ -88,16 +90,16 @@ function SyncResults({ result }) {
   return (
     <div className="rounded-[12px] border border-[var(--border-default)] bg-[var(--surface-hover)] p-3 text-14 text-[var(--text-primary)] space-y-1">
       <div className="font-medium text-[var(--waves-navy)]">
-        {result.dry_run ? "Dry Run Preview" : "Sync Results"} ({result.from} to {result.to})
+        {result.dry_run ? "Preview" : "Sync results"}, {formatETDateOnly(result.from)} to {formatETDateOnly(result.to)}
       </div>
       {buckets.map(([key, bucket]) => (
         <div key={key}>
-          <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[var(--text-secondary)]">
-            <span className="sm:w-36 shrink-0 font-sans font-medium text-[var(--text-primary)]">{key.replace(/_/g, " ")}:</span>
-            <span>
-              {counts.filter(([field, , always]) => always || bucket[field]).map(([field, label]) => `${label} ${bucket[field]}`).join(" · ")}
-              {` · errors ${bucket.errors.length}`}
-              {bucket.needs_review?.length ? ` · needs review ${bucket.needs_review.length}` : ""}
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[var(--text-secondary)]">
+            <span className="sm:w-36 shrink-0 font-medium text-[var(--text-primary)]">{key.replace(/_/g, " ")}:</span>
+            <span className="u-nums">
+              {counts.filter(([field, , always]) => always || bucket[field]).map(([field, label]) => `${label} ${bucket[field]}`).join(", ")}
+              {`, errors ${bucket.errors.length}`}
+              {bucket.needs_review?.length ? `, needs review ${bucket.needs_review.length}` : ""}
             </span>
           </div>
           {bucket.errors.slice(0, SYNC_ERRORS_SHOWN).map((e, i) => <div key={i} className="text-alert-fg">{e.message || String(e)}</div>)}
@@ -111,7 +113,7 @@ function SyncResults({ result }) {
       ) : null}
       {unmatched.length ? (
         <div className="mt-2 rounded-[10px] border border-warn-fg/25 bg-warn-bg px-3 py-2 text-14 text-warn-fg">
-          Unlinked contractor vendors ({unmatched.length}): {unmatched.map((u) => `${u.vendor_name} (${formatCents(u.total_cents)})`).join(", ")}. Add them in Vendor Master so 1099-NEC totals are complete.
+          Contractors with no vendor record ({unmatched.length}): {unmatched.map((u) => `${u.vendor_name} (${formatCents(u.total_cents)})`).join(", ")}. Add them under Vendors so 1099-NEC totals are complete.
         </div>
       ) : null}
     </div>
@@ -132,18 +134,19 @@ function UnlinkedEntries({ summary }) {
   const entries = summary?.unlinked_contractor_entries || [];
   if (!entries.length) return null;
   return (
-    <div className="border-t border-[var(--border-default)] px-4 py-3 text-14 space-y-1">
-      <div className="font-medium text-[var(--text-primary)]">
-        Contract labor entries with no vendor ({entries.length}, {formatCents(summary.unlinked_contractor_cents)})
-      </div>
-      {entries.map((u) => (
-        <div key={u.entry_id} className="flex flex-wrap gap-x-3 text-[var(--text-secondary)]">
-          <span className="font-mono">#{u.entry_number}</span>
-          <span>{u.entry_date}</span>
-          <span className="min-w-0">{u.memo}</span>
-          <span className="font-mono u-nums">{formatCents(u.amount_cents)}</span>
-        </div>
-      ))}
+    <div className="mb-3">
+      <h3 className={HEADING}>Contract labor entries with no vendor ({entries.length}, {formatCents(summary.unlinked_contractor_cents)})</h3>
+      <Card className="overflow-hidden">
+        {entries.map((u) => (
+          <div key={u.entry_id} className="flex items-start justify-between gap-3 border-0 border-t border-solid border-[var(--border-subtle)] px-4 py-2 text-14 first:border-t-0">
+            <span className="min-w-0">
+              <span className="block text-[var(--text-primary)]">{u.memo}</span>
+              <span className="block text-[var(--text-secondary)]">{formatETDateOnly(u.entry_date)}, Entry #{u.entry_number}</span>
+            </span>
+            <span className="shrink-0 u-nums text-[var(--text-primary)]">{formatCents(u.amount_cents)}</span>
+          </div>
+        ))}
+      </Card>
     </div>
   );
 }
@@ -152,32 +155,33 @@ function VendorFields({ form, tinOnFile, set }) {
   return (
     <>
       <div>
-        <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-name">Display Name</label>
+        <label className={FIELD_LABEL} htmlFor="v-name">Display name</label>
         <Input id="v-name" required value={form.displayName} onChange={(e) => set("displayName", e.target.value)} />
       </div>
       <div>
-        <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-legal">Legal Name (per W-9)</label>
+        <label className={FIELD_LABEL} htmlFor="v-legal">Legal name (per W-9)</label>
         <Input id="v-legal" value={form.legalName} onChange={(e) => set("legalName", e.target.value)} />
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-entity">Entity Type</label>
+          <label className={FIELD_LABEL} htmlFor="v-entity">Entity type</label>
           <Select id="v-entity" value={form.entityType} onChange={(e) => set("entityType", e.target.value)}>
             {ENTITY_OPTIONS.map(([val, lbl]) => <option key={val} value={val}>{lbl}</option>)}
           </Select>
         </div>
         <div>
-          <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-w9">W-9 Received Date</label>
+          <label className={FIELD_LABEL} htmlFor="v-w9">W-9 received date</label>
           <Input id="v-w9" type="date" value={form.w9ReceivedAt} onChange={(e) => set("w9ReceivedAt", e.target.value)} />
         </div>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
-          <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-tin">TIN / EIN (Encrypted, optional)</label>
-          <Input id="v-tin" placeholder={tinOnFile ? `On file: ***-${tinOnFile}` : "9 digits"} value={form.tin} onChange={(e) => set("tin", e.target.value)} />
+          <label className={FIELD_LABEL} htmlFor="v-tin">TIN / EIN (encrypted, optional)</label>
+          <Input id="v-tin" placeholder="9 digits" aria-describedby={tinOnFile ? "v-tin-on-file" : undefined} value={form.tin} onChange={(e) => set("tin", e.target.value)} />
+          {tinOnFile ? <p id="v-tin-on-file" className="m-0 mt-1 text-14 text-[var(--text-secondary)]">On file, ending {tinOnFile}. Leave blank to keep it.</p> : null}
         </div>
         <div>
-          <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="v-email">Email</label>
+          <label className={FIELD_LABEL} htmlFor="v-email">Email</label>
           <Input id="v-email" type="email" value={form.email} onChange={(e) => set("email", e.target.value)} />
         </div>
       </div>
@@ -222,7 +226,7 @@ function VendorDialog({ vendor, onClose, onSaved }) {
     <Dialog open onClose={() => { if (!saving) onClose(); }} size="md" className="admin-shell-v2">
       <form onSubmit={save}>
         <DialogHeader>
-          <DialogTitle>{vendor.id ? "Edit" : "Add"} Vendor (1099 &amp; W-9 Profile)</DialogTitle>
+          <DialogTitle>{vendor.id ? "Edit vendor" : "Add vendor"}</DialogTitle>
         </DialogHeader>
         <DialogBody className="space-y-3">
           {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
@@ -230,10 +234,90 @@ function VendorDialog({ vendor, onClose, onSaved }) {
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" loading={saving}>Save Vendor</Button>
+          <Button variant="primary" type="submit" loading={saving}>Save vendor</Button>
         </DialogFooter>
       </form>
     </Dialog>
+  );
+}
+
+// One row per month. It opens to the month's note and the steps the month can take.
+function MonthRows({ periods, busy, onStep }) {
+  const [open, setOpen] = useState(null);
+  if (!periods.length) {
+    return <p className="m-0 border-0 border-t border-solid border-[var(--border-subtle)] px-4 py-6 text-center text-14 text-[var(--text-secondary)]">No accounting periods recorded yet.</p>;
+  }
+  return (
+    <div className="border-0 border-t border-solid border-[var(--border-subtle)]">
+      {periods.map((p) => (
+        <DisclosureRow
+          key={p.period_month}
+          open={open === p.period_month}
+          onToggle={() => setOpen(open === p.period_month ? null : p.period_month)}
+          title={monthName(p.period_month)}
+          meta={`${PERIOD_STATUS[p.status] || p.status}, ${p.entry_count} posted ${Number(p.entry_count) === 1 ? "entry" : "entries"}`}
+        >
+          <div className="space-y-2 bg-[var(--surface-hover)] px-4 py-3 text-14">
+            <p className="m-0 text-[var(--text-secondary)]">{p.notes || "No note."}</p>
+            <ActionSlider
+              label={`Steps for ${monthName(p.period_month)}`}
+              actions={[
+                // Each step names its month: the month box above can hold a different one.
+                p.status !== "locked" && { key: "lock", label: `Lock ${monthName(p.period_month, { month: "long" })}`, disabled: busy, onClick: () => onStep(p.period_month, "lock") },
+                // Reopening asks for a reason first.
+                p.status !== "open" && { key: "reopen", label: `Reopen ${monthName(p.period_month, { month: "long" })}`, quiet: true, disabled: busy, onClick: () => onStep(p.period_month, "reopen") },
+              ]}
+            />
+          </div>
+        </DisclosureRow>
+      ))}
+    </div>
+  );
+}
+
+// A missing W-9 blocks a filing only for a vendor who is due a 1099, so only there is it an alert.
+// The W-9 comes first: it is the fact that gets acted on.
+function vendorMeta(v, due) {
+  const facts = [
+    v.is_1099_eligible ? "1099-NEC" : "not tracked for 1099",
+    ENTITY_LABEL[v.entity_type] || v.entity_type,
+    v.tin_last4 && `TIN ending ${v.tin_last4}`,
+    v.legal_name && v.legal_name !== v.display_name && `legal name ${v.legal_name}`,
+  ].filter(Boolean).join(", ");
+  if (v.w9_received_at) return `W-9 ${formatETDateOnly(v.w9_received_at)}, ${facts}`;
+  return <><span className={due ? "text-alert-fg" : undefined}>Missing W-9</span>, {facts}</>;
+}
+
+// Vendors due a 1099 for the year come first: they are the filing list. A row opens the vendor,
+// and its amount is what the year's 1099 summary counts for that vendor.
+function VendorList({ vendors, reportable, taxYear, onOpen }) {
+  if (!vendors.length) return <ActionFeedback>No vendors added yet.</ActionFeedback>;
+  const due = (v) => Boolean(reportable.get(v.id)?.filing_required);
+  const groups = [
+    [`File a 1099 for ${taxYear}`, vendors.filter(due)],
+    [`No 1099 due for ${taxYear}`, vendors.filter((v) => !due(v))],
+  ];
+  return groups.filter(([, list]) => list.length).map(([heading, list]) => (
+    <div key={heading} className="mt-3 first:mt-0">
+      <h3 className={HEADING}>{heading}</h3>
+      <Card className="overflow-hidden">
+        {list.map((v) => (
+          <RecordRow key={v.id} popup title={v.display_name} meta={vendorMeta(v, due(v))} amount={formatCents(reportable.get(v.id)?.total_paid_cents || 0)} onOpen={() => onOpen(v)} />
+        ))}
+      </Card>
+    </div>
+  ));
+}
+
+// What stands between the books and a clean 1099 filing, in one line. Only what is open reads as an alert.
+function Summary1099({ summary }) {
+  if (!summary) return null;
+  return (
+    <p className="m-0 mb-2 text-14 text-[var(--text-secondary)]">
+      1099-NEC threshold {formatCents(summary.threshold_cents)}
+      {summary.missing_w9_count > 0 ? <span className="text-alert-fg">, due a 1099 with no W-9: {summary.missing_w9_count}</span> : null}
+      {summary.unlinked_contractor_count > 0 ? <span className="text-alert-fg">, contract labor entries with no vendor: {summary.unlinked_contractor_count}</span> : null}
+    </p>
   );
 }
 
@@ -307,11 +391,11 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
         await loadAll();
         onChanged?.();
         const failed = Object.values(res).reduce((n, bucket) => n + (bucket?.errors?.length || 0), 0);
-        if (failed) setError(`Subledger sync finished with errors (${failed}). The results below name each one.`);
-        else setNotice("Subledger sync completed.");
+        if (failed) setError(`Sync finished with errors (${failed}). The results below name each one.`);
+        else setNotice("Sync completed.");
       }
     } catch (err) {
-      setError(err.message || "Subledger sync failed.");
+      setError(err.message || "Sync failed.");
     } finally {
       setSyncRunning(null);
     }
@@ -320,18 +404,18 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
   // A blank note keeps the month's existing note; a reopen sends the reason typed in the question.
   const handlePeriodAction = async (month, action, notes = "") => {
     const step = PERIOD_STEPS[action];
-    const answer = await confirm(step.warning, { title: `${step.title} ${month}?`, confirmLabel: step.confirmLabel, input: step.input });
+    const answer = await confirm(step.warning, { title: `${step.title} ${monthName(month)}?`, confirmLabel: step.confirmLabel, input: step.input });
     if (!answer) return;
     setPeriodBusy(true);
     setPeriodOutcome(null);
     try {
       await postJson(`/periods/${encodeURIComponent(month)}/${action}`, { notes: step.input ? answer : notes });
-      setPeriodOutcome({ text: `${month} is ${step.done}.` });
+      setPeriodOutcome({ text: `${monthName(month)} is ${step.done}.` });
       if (notes) setLockNotes("");
       await loadAll();
       onChanged?.();
     } catch (err) {
-      setPeriodOutcome({ error: true, text: err.message || `Could not ${action} period ${month}.` });
+      setPeriodOutcome({ error: true, text: err.message || `Could not ${action} ${monthName(month)}.` });
     } finally {
       setPeriodBusy(false);
     }
@@ -363,158 +447,76 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
       {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
       {notice ? <ActionFeedback>{notice}</ActionFeedback> : null}
 
-      {/* 1. Subledger -> GL Sync */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Subledger Sync to Ledger (Idempotent)</CardTitle>
-        </CardHeader>
-        <CardBody className="space-y-3">
-          <p className="text-14 text-[var(--text-secondary)]">
-            Posts balanced journal entries from Waves invoices, payments, Stripe payouts, expenses, and finalized pay runs into the Ledger. Re-running skips already-posted items safely.
-          </p>
-          <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-end gap-3">
-            <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="sync-from">From</label>
-              <Input id="sync-from" type="date" value={syncFrom} onChange={(e) => setSyncFrom(e.target.value)} />
+      <section>
+        <h2 className={HEADING}>Sync billing, expenses and payroll</h2>
+        <Card>
+          <CardBody className="space-y-3">
+            <div className="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-end">
+              <div className="min-w-0">
+                <label className={FIELD_LABEL} htmlFor="sync-from">From</label>
+                <Input id="sync-from" type="date" value={syncFrom} onChange={(e) => setSyncFrom(e.target.value)} />
+              </div>
+              <div className="min-w-0">
+                <label className={FIELD_LABEL} htmlFor="sync-to">To</label>
+                <Input id="sync-to" type="date" value={syncTo} onChange={(e) => setSyncTo(e.target.value)} />
+              </div>
+              <ActionSlider
+                label="Sync actions"
+                className="col-span-2"
+                actions={[
+                  { key: "preview", label: "Preview", loading: syncRunning === "preview", disabled: Boolean(syncRunning), onClick: () => handleSync(true) },
+                  { key: "sync", label: "Sync to ledger", loading: syncRunning === "sync", disabled: Boolean(syncRunning), onClick: () => handleSync(false) },
+                ]}
+              />
             </div>
-            <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="sync-to">To</label>
-              <Input id="sync-to" type="date" value={syncTo} onChange={(e) => setSyncTo(e.target.value)} />
-            </div>
-            <Button loading={syncRunning === "preview"} disabled={Boolean(syncRunning)} onClick={() => handleSync(true)}>Preview Dry Run</Button>
-            <Button variant="primary" loading={syncRunning === "sync"} disabled={Boolean(syncRunning)} onClick={() => handleSync(false)}>Sync to GL</Button>
-          </div>
-          {syncResult ? <SyncResults result={syncResult} /> : null}
-        </CardBody>
-      </Card>
+            {syncResult ? <SyncResults result={syncResult} /> : null}
+          </CardBody>
+        </Card>
+      </section>
 
-      {/* 2. Close & Lock Books */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Close &amp; Lock Accounting Periods</CardTitle>
-        </CardHeader>
-        <CardBody className="space-y-4">
-          <PeriodOutcome outcome={periodOutcome} />
-          <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-end gap-3">
-            <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="lock-month">Month</label>
-              <Input id="lock-month" type="month" placeholder="YYYY-MM" value={lockMonth} onChange={(e) => setLockMonth(e.target.value)} className="w-full sm:w-44" />
+      <section>
+        <h2 className={HEADING}>Close and lock months</h2>
+        <Card className="overflow-hidden">
+          <CardBody className="space-y-3">
+            <PeriodOutcome outcome={periodOutcome} />
+            <div className="grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-end">
+              <div>
+                <label className={FIELD_LABEL} htmlFor="lock-month">Month</label>
+                <Input id="lock-month" type="month" placeholder="YYYY-MM" value={lockMonth} onChange={(e) => setLockMonth(e.target.value)} className="w-full sm:w-44" />
+              </div>
+              <div className="min-w-0 sm:flex-1 sm:min-w-[200px]">
+                <label className={FIELD_LABEL} htmlFor="lock-notes">Close or lock note</label>
+                <Input id="lock-notes" placeholder="e.g. Statements reconciled" value={lockNotes} onChange={(e) => setLockNotes(e.target.value)} />
+              </div>
+              <ActionSlider
+                label="Steps for the month in the box"
+                actions={[
+                  { key: "close", label: "Soft close", disabled: periodBusy || !lockMonth, onClick: () => handlePeriodAction(lockMonth, "close", lockNotes) },
+                  { key: "lock", label: "Lock month", disabled: periodBusy || !lockMonth, onClick: () => handlePeriodAction(lockMonth, "lock", lockNotes) },
+                ]}
+              />
             </div>
-            <div className="min-w-0 sm:flex-1 sm:min-w-[200px]">
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="lock-notes">Close / Lock Note</label>
-              <Input id="lock-notes" placeholder="e.g. Oct 2026 bank & card statements reconciled" value={lockNotes} onChange={(e) => setLockNotes(e.target.value)} />
-            </div>
-            <Button disabled={periodBusy || !lockMonth} onClick={() => handlePeriodAction(lockMonth, "close", lockNotes)}>
-              Soft Close
-            </Button>
-            <Button disabled={periodBusy || !lockMonth} onClick={() => handlePeriodAction(lockMonth, "lock", lockNotes)}>
-              Lock Period
-            </Button>
-          </div>
+          </CardBody>
+          <MonthRows periods={periods} busy={periodBusy} onStep={handlePeriodAction} />
+        </Card>
+      </section>
 
-          <Table layout="records">
-            <THead>
-              <TR>
-                <TH>Period</TH>
-                <TH>Status</TH>
-                <TH align="right">Posted JEs</TH>
-                <TH>Notes</TH>
-                <TH align="right">Actions</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {periods.length === 0 ? (
-                <TR><TD colSpan={5} className="text-center text-[var(--text-tertiary)] py-6">No accounting periods recorded yet.</TD></TR>
-              ) : periods.map((p) => (
-                <TR key={p.period_month}>
-                  <TD data-label="Month" className="font-mono font-medium whitespace-nowrap text-[var(--waves-navy)]">{p.period_month}</TD>
-                  <TD data-label="Status">
-                    <Badge tone={p.status === "locked" ? "strong" : p.status === "soft_closed" ? "warn" : "neutral"}>
-                      {p.status}
-                    </Badge>
-                  </TD>
-                  <TD data-label="Entries" align="right" nums className="font-mono whitespace-nowrap">{p.entry_count}</TD>
-                  <TD data-label="Notes" className="text-[var(--text-secondary)]">{p.notes || "—"}</TD>
-                  <TD align="right" className="space-x-2 whitespace-nowrap">
-                    {p.status !== "locked" ? (
-                      <Button size="sm" disabled={periodBusy} onClick={() => handlePeriodAction(p.period_month, "lock")}>
-                        Lock
-                      </Button>
-                    ) : null}
-                    {p.status !== "open" ? (
-                      <Button size="sm" variant="ghost" disabled={periodBusy} onClick={() => handlePeriodAction(p.period_month, "reopen")}>
-                        Reopen
-                      </Button>
-                    ) : null}
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </CardBody>
-      </Card>
-
-      {/* 3. Vendor Master & 1099-NEC Readiness */}
-      <Card>
-        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle>Vendor Master &amp; {taxYear} 1099-NEC Readiness</CardTitle>
-          <div className="flex flex-wrap items-center gap-2">
-            {summary1099 ? (
-              <Badge tone={summary1099.missing_w9_count > 0 || summary1099.unlinked_contractor_count > 0 ? "alert" : "neutral"}>
-                Threshold: {formatCents(summary1099.threshold_cents)} · Missing W-9s: {summary1099.missing_w9_count}
-                {summary1099.unlinked_contractor_count > 0 ? ` · Unlinked contractor JEs: ${summary1099.unlinked_contractor_count}` : ""}
-              </Badge>
-            ) : null}
-            <Select aria-label="Tax year" value={taxYear} onChange={(e) => setTaxYear(e.target.value)} className="w-auto">
+      <section>
+        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="m-0 text-14 font-medium text-[var(--text-secondary)]">Vendors</h2>
+          <div className="flex items-center gap-2">
+            {/* The select's own class is full width, and it comes later in the stylesheet than w-auto. */}
+            <Select aria-label="Tax year" value={taxYear} onChange={(e) => setTaxYear(e.target.value)} className="!w-auto">
               {[0, 1, 2].map((back) => <option key={back}>{Number(currentYear) - back}</option>)}
             </Select>
-            <Button size="sm" loading={exporting} onClick={handleExport1099}>Export CSV</Button>
-            <MobileCreateAction size="sm" onClick={() => setVendorOpen({})}>Add Vendor</MobileCreateAction>
+            <Button className="shrink-0 whitespace-nowrap" loading={exporting} onClick={handleExport1099}>Export CSV</Button>
+            <MobileCreateAction onClick={() => setVendorOpen({})}>Add vendor</MobileCreateAction>
           </div>
-        </CardHeader>
-        <CardBody className="p-0">
-          {loading ? (
-            <div className="p-6 text-14 text-[var(--text-tertiary)]">Loading vendors...</div>
-          ) : (
-            <Table layout="records">
-              <THead>
-                <TR>
-                  <TH>Vendor</TH>
-                  <TH>Entity Type</TH>
-                  <TH>1099 Eligible</TH>
-                  <TH>W-9 / TIN</TH>
-                  <TH align="right">Reportable {taxYear}</TH>
-                  <TH align="right">Actions</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {vendors.length === 0 ? (
-                  <TR><TD colSpan={6} className="text-center text-[var(--text-tertiary)] py-6">No vendors added yet.</TD></TR>
-                ) : vendors.map((v) => (
-                  <TR key={v.id}>
-                    <TD>
-                      <div className="font-medium text-[var(--text-primary)]">{v.display_name}</div>
-                      {v.legal_name ? <div className="text-14 text-[var(--text-tertiary)]">{v.legal_name}</div> : null}
-                    </TD>
-                    <TD data-label="Entity" className="text-[var(--text-secondary)]">{v.entity_type}</TD>
-                    <TD data-label="1099">{v.is_1099_eligible ? <Badge tone="warn">1099-NEC</Badge> : <Badge tone="neutral">No</Badge>}</TD>
-                    <TD className="text-[var(--text-secondary)]">
-                      {v.w9_received_at ? `W-9 ${v.w9_received_at}` : "Missing W-9"}
-                      {v.tin_last4 ? ` · ***-${v.tin_last4}` : ""}
-                    </TD>
-                    <TD data-label={`Reportable ${taxYear}`} align="right" nums className="font-mono whitespace-nowrap">
-                      {formatCents(reportable.get(v.id)?.total_paid_cents || 0)}
-                      {reportable.get(v.id)?.filing_required ? <Badge tone="warn" className="ml-2 font-sans">File 1099</Badge> : null}
-                    </TD>
-                    <TD align="right"><Button size="sm" onClick={() => setVendorOpen(v)}>Edit</Button></TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          )}
-          <UnlinkedEntries summary={summary1099} />
-        </CardBody>
-      </Card>
+        </div>
+        <Summary1099 summary={summary1099} />
+        <UnlinkedEntries summary={summary1099} />
+        {loading ? <ActionFeedback>Loading vendors...</ActionFeedback> : <VendorList vendors={vendors} reportable={reportable} taxYear={taxYear} onOpen={setVendorOpen} />}
+      </section>
 
       {confirmDialog}
       {vendorOpen && <VendorDialog vendor={vendorOpen} onClose={() => setVendorOpen(null)} onSaved={handleVendorSaved} />}

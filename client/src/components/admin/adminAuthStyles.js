@@ -1,23 +1,24 @@
 // admin-ui-standard: v1
 // Shared look for the staff auth pages (sign in, two-step, forgot, reset and
 // change password). They render outside AdminLayoutV2, so they keep inline
-// styles, but the values mirror the admin tokens in tailwind.config.js
-// (surface / ink / zinc / alert) so the first screen staff see matches the
-// admin they land in. Focus rings live in index.css (.admin-auth-page).
+// styles. The light values here are the Waves Admin palette (admin-waves.css);
+// nobody is signed in yet, so no saved dark-mode choice is known and the dark
+// values follow the device setting. Those and the focus rings live in
+// index.css (.admin-auth-page).
 
 // A direct sign-in visit never mounts AdminLayoutV2, which normally loads the gold tokens.
 import '../../styles/admin-waves.css';
 
 export const AUTH = {
-  page: '#FAFAFA', // surface.page
-  card: '#FFFFFF', // surface.card
-  sunken: '#F4F4F5', // surface.sunken
-  border: '#E4E4E7', // zinc-200
-  control: '#D4D4D8', // zinc-300
-  text: '#18181B', // ink.primary
-  muted: '#52525B', // ink.secondary
-  alertBg: '#FCEBEB', // alert.bg
-  alertText: '#A32D2D', // alert.hover
+  page: 'var(--auth-page, #f3f7fa)',
+  card: 'var(--auth-card, #ffffff)',
+  sunken: 'var(--auth-sunken, #edf5fb)',
+  border: 'var(--auth-border, #d7e4ef)',
+  control: 'var(--auth-control, #bfd2e2)',
+  text: 'var(--auth-text, #1b2c5b)',
+  muted: 'var(--auth-muted, #475569)',
+  alertBg: 'var(--auth-alert-bg, #fef2f2)',
+  alertText: 'var(--auth-alert-text, #b91c1c)',
 };
 
 export const ADMIN_FONT = "'Roboto', Arial, sans-serif";

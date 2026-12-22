@@ -275,7 +275,7 @@ export default function TechFieldHome({ section, truckCheck, toolGaps, stops, in
       {error && <div role="alert" className="tf-alert tf-error">{error}<div><button type="button" className="tf-button" onClick={onRetry}>Retry route</button></div></div>}
       {savedNotice}
       {reminders}
-      <UnfinishedPriorVisitsStrip visits={unfinishedPriorVisits} />
+      <UnfinishedPriorVisitsStrip visits={unfinishedPriorVisits} busy={busy} />
       {backgroundHolds}
       {heldVisits}
       {!loading && !error && stops.length > 0 && <div className="tf-progress" aria-hidden="true">{stops.map((stop) => <span key={stop.key} className={stop.services.every((s) => s.status === 'completed') ? 'done' : stop.key === nextStop?.key ? 'current' : stop.services.some((s) => s.status === 'on_site') ? 'open' : ''} />)}</div>}

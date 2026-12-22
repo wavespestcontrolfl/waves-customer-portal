@@ -473,8 +473,8 @@ describe("Finance workflow preservation", () => {
         screen.getByRole("navigation", { name: "Banking section" }),
       ).getByRole("button", { name: "Reconciliation" }),
     );
-    await screen.findByLabelText("Actual Amount");
-    edit("Actual Amount", "119.50");
+    await screen.findByLabelText("Actual amount");
+    edit("Actual amount", "119.50");
     edit("Notes", "Keep this note");
     const key = "POST /api/admin/banking/reconciliation/payout-example";
     overrides.set(key, () => response({ error: "Write unavailable" }, 503));
@@ -495,11 +495,11 @@ describe("Finance workflow preservation", () => {
         screen.getByRole("navigation", { name: "Banking section" }),
       ).getByRole("button", { name: "Reconciliation" }),
     );
-    await screen.findByLabelText("Actual Amount");
-    edit("Actual Amount", typed);
+    await screen.findByLabelText("Actual amount");
+    edit("Actual amount", typed);
     expect(screen.getByRole("button", { name: "Reconcile", exact: true })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("Dollars and cents above $0");
-    edit("Actual Amount", "119.5");
+    edit("Actual amount", "119.5");
     expect(screen.getByRole("button", { name: "Reconcile", exact: true })).toBeEnabled();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -513,11 +513,11 @@ describe("Finance workflow preservation", () => {
         screen.getByRole("navigation", { name: "Banking section" }),
       ).getByRole("button", { name: "Reconciliation" }),
     );
-    await screen.findByLabelText("Actual Amount");
-    edit("Actual Amount", "45");
+    await screen.findByLabelText("Actual amount");
+    edit("Actual amount", "45");
     expect(screen.getByRole("button", { name: "Reconcile", exact: true })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("This payout took money out: type it with a minus sign");
-    edit("Actual Amount", "-45");
+    edit("Actual amount", "-45");
     const key = "POST /api/admin/banking/reconciliation/payout-example";
     overrides.set(key, () => response({ ok: true }));
     fireEvent.click(screen.getByRole("button", { name: "Reconcile", exact: true }));
@@ -530,8 +530,8 @@ describe("Finance workflow preservation", () => {
         screen.getByRole("navigation", { name: "Banking section" }),
       ).getByRole("button", { name: "Reconciliation" }),
     );
-    await screen.findByLabelText("Actual Amount");
-    expect(screen.getByText("7/21/2026")).toBeInTheDocument();
+    await screen.findByLabelText("Actual amount");
+    expect(screen.getByText("Arrival 7/21/2026")).toBeInTheDocument();
   });
   it("shows a failed cash-flow read as unavailable, and a real empty period as $0.00", async () => {
     const key = "GET /api/admin/banking/cash-flow";
@@ -545,10 +545,10 @@ describe("Finance workflow preservation", () => {
       ).getByRole("button", { name: "Cashflow" }),
     );
     await screen.findByText(/Couldn't load cash flow \(the cash-flow read failed\)/);
-    expect(screen.queryByText("Revenue In")).toBeNull();
+    expect(screen.queryByText("Revenue in")).toBeNull();
     overrides.delete(key);
-    fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
-    const label = await screen.findByText("Revenue In");
+    fireEvent.click(screen.getByRole("button", { name: "Try again", exact: true }));
+    const label = await screen.findByText("Revenue in");
     expect(label.parentElement).toHaveTextContent("$0.00");
   });
   it("keeps taxability confirmation and restores the enabled control after failure", async () => {
@@ -1038,7 +1038,7 @@ describe("Banking: Cash today card", () => {
     const summary = await screen.findByText("Cash today");
     expect(summary).toBeVisible();
     fireEvent.click(nav.getByRole("button", { name: "Cashflow" }));
-    expect(await screen.findByText("Revenue In")).toBeVisible();
+    expect(await screen.findByText("Revenue in")).toBeVisible();
     expect(summary).not.toBeVisible();
     expect(screen.queryAllByRole("button", { name: /^(Standard|Instant) payout$/ })).toHaveLength(0);
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
@@ -1186,7 +1186,7 @@ describe("Banking: sections, amounts and the export preview", () => {
 
   it("opens the section its link names, and keeps the rest of the address when the section changes", async () => {
     openAt("/admin/banking?tab=cashflow&from=bell");
-    expect(await screen.findByText("Revenue In")).toBeVisible();
+    expect(await screen.findByText("Revenue in")).toBeVisible();
     fireEvent.click(nav().getByRole("button", { name: "Exports" }));
     expect(screen.getByTestId("where").textContent).toBe("?tab=exports&from=bell");
     fireEvent.click(nav().getByRole("button", { name: "Payouts" }));
@@ -1267,10 +1267,10 @@ describe("Banking: sections, amounts and the export preview", () => {
     const previews = () => requests.filter((r) => r.key === listKey);
     expect(previews()[0].query).toContain("status=paid");
     const before = previews().length;
-    edit("Start Date", "");
+    edit("Start date", "");
     expect(screen.getByText("Pick a start date and an end date, start first.")).toBeInTheDocument();
     expect(screen.queryByText(/paid payouts? in the file/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Generate & Download" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate & download" })).toBeDisabled();
     expect(previews()).toHaveLength(before);
   });
 
@@ -1280,20 +1280,23 @@ describe("Banking: sections, amounts and the export preview", () => {
     vi.setSystemTime(new Date("2027-01-01T02:00:00Z"));
     try {
       openAt("/admin/banking?tab=exports");
-      expect(await screen.findByLabelText("Start Date")).toHaveValue("2026-12-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
-      fireEvent.click(screen.getByRole("button", { name: "Last Month" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-11-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-11-30");
-      fireEvent.click(screen.getByRole("button", { name: "This Quarter" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-10-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
-      fireEvent.click(screen.getByRole("button", { name: "YTD" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-01-01");
+      expect(await screen.findByLabelText("Start date")).toHaveValue("2026-12-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-12-31");
+      expect(screen.getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByRole("button", { name: "Last month" }));
+      expect(screen.getByRole("button", { name: "Last month" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-11-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-11-30");
+      fireEvent.click(screen.getByRole("button", { name: "This quarter" }));
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-10-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-12-31");
+      fireEvent.click(screen.getByRole("button", { name: "Year to date" }));
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-01-01");
       vi.setSystemTime(new Date("2027-01-15T15:00:00Z"));
-      fireEvent.click(screen.getByRole("button", { name: "Last Month" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-12-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
+      fireEvent.click(screen.getByRole("button", { name: "Last month" }));
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-12-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-12-31");
     } finally {
       vi.useRealTimers();
     }
@@ -1306,6 +1309,26 @@ describe("Banking: sections, amounts and the export preview", () => {
 });
 
 describe("Banking: phone-first layout", () => {
+  const reconciled = (n, more) => ({
+    id: `done-${n}`,
+    amount: 100 + n,
+    actual_amount: 100 + n,
+    reconciled: true,
+    arrival_date: `2026-07-${String(n).padStart(2, "0")}T00:00:00.000Z`,
+    reconciled_at: "2026-07-20T15:00:00.000Z",
+    reconciled_by: "bank-import:synthetic-row",
+    reconciliation_notes: "row 17",
+    ...more,
+  });
+  const openReconciliation = (payouts) => {
+    overrides.set("GET /api/admin/banking/reconciliation", () => response({ payouts }));
+    render(
+      <MemoryRouter initialEntries={["/admin/banking?tab=reconciliation"]}>
+        <BankingPage />
+      </MemoryRouter>,
+    );
+  };
+
   it("puts the payout buttons above the section tabs, in the page header", async () => {
     open(BankingPage);
     const actions = await screen.findByRole("group", { name: "Payout actions" });
@@ -1315,6 +1338,64 @@ describe("Banking: phone-first layout", () => {
     ]);
     const tabs = screen.getByRole("navigation", { name: "Banking section" });
     expect(actions.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("lists what still needs reconciling first, then what is matched and how", async () => {
+    openReconciliation([
+      reconciled(1),
+      { ...defaults["/api/admin/banking/reconciliation"].payouts[0] },
+      reconciled(2, { amount: 50, actual_amount: 49.5, reconciled_by: "staff-example", reconciliation_notes: "Bank kept 50 cents" }),
+    ]);
+    const work = within((await screen.findByRole("heading", { name: "To reconcile" })).closest("section"));
+    expect(work.getByText("1 payout")).toBeInTheDocument();
+    expect(work.getByLabelText("Actual amount")).toBeInTheDocument();
+    const done = within(screen.getByRole("heading", { name: "Reconciled" }).closest("section"));
+    expect(done.getByText("Bank import on 7/20/2026")).toBeInTheDocument();
+    // The bank import writes row ids into its notes: they are not words for the screen.
+    expect(done.queryByText(/row 17/)).toBeNull();
+    expect(done.getByText("Entered here on 7/20/2026 · Bank kept 50 cents")).toBeInTheDocument();
+    expect(done.getByText("Expected $50.00")).toHaveClass("text-alert-fg");
+    expect(done.getByText("$49.50")).toBeInTheDocument();
+    expect(done.queryByLabelText("Actual amount")).toBeNull();
+  });
+
+  it("keeps several waiting payouts to one line each until one is opened", async () => {
+    const first = defaults["/api/admin/banking/reconciliation"].payouts[0];
+    openReconciliation([first, { ...first, id: "payout-second", amount: 80, arrival_date: "2026-07-25T00:00:00.000Z" }]);
+    const work = within((await screen.findByRole("heading", { name: "To reconcile" })).closest("section"));
+    expect(work.getByText("2 payouts")).toBeInTheDocument();
+    // Two forms open at once is what made the phone screen long: none shows until a line is opened.
+    expect(work.queryByLabelText("Actual amount")).toBeNull();
+    const second = work.getByRole("button", { name: "Arrival 7/25/2026 Expected: $80.00" });
+    expect(second).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(second);
+    expect(second).toHaveAttribute("aria-expanded", "true");
+    expect(work.getAllByLabelText("Actual amount")).toHaveLength(1);
+    // Opening another line closes this one; a typed amount stays with its payout.
+    edit("Actual amount", "79.5");
+    fireEvent.click(work.getByRole("button", { name: "Arrival 7/21/2026 Expected: $120.00" }));
+    expect(second).toHaveAttribute("aria-expanded", "false");
+    expect(work.getByLabelText("Actual amount")).toHaveValue(null);
+    fireEvent.click(second);
+    expect(work.getByLabelText("Actual amount")).toHaveValue(79.5);
+  });
+
+  it("shows a reconciled payout with no bank amount on record at its expected amount, without a warning", async () => {
+    openReconciliation([reconciled(3, { actual_amount: null })]);
+    const done = within((await screen.findByRole("heading", { name: "Reconciled" })).closest("section"));
+    expect(done.getByText("$103.00")).toBeInTheDocument();
+    expect(done.queryByText(/^Expected /)).toBeNull();
+  });
+
+  it("shows the latest 10 reconciled payouts until all are asked for", async () => {
+    openReconciliation(Array.from({ length: 12 }, (_, i) => reconciled(12 - i)));
+    const done = within((await screen.findByRole("heading", { name: "Reconciled" })).closest("section"));
+    expect(done.getAllByText(/^Bank import on /)).toHaveLength(10);
+    expect(done.queryByText("Arrival 7/1/2026")).toBeNull();
+    fireEvent.click(done.getByRole("button", { name: "Show all 12" }));
+    expect(done.getAllByText(/^Bank import on /)).toHaveLength(12);
+    expect(done.getByText("Arrival 7/1/2026")).toBeInTheDocument();
+    expect(done.getByRole("button", { name: "Show the latest 10" })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("says why Instant cannot be chosen when there is nothing to send instantly", async () => {
