@@ -125,6 +125,20 @@ describe('Referrals dialogs and payout feedback', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
+  it('Enroll: a failed customer search says so and new text drops the old rows', async () => {
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: /^Promoters/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enroll Customer' }));
+    const dialog = await screen.findByRole('dialog');
+    const box = within(dialog).getByLabelText('Search customers to enroll');
+    fireEvent.change(box, { target: { value: 'ada' } });
+    await within(dialog).findByRole('button', { name: /Ada Lovelace/ });
+    routes['GET /admin/customers'] = () => json(500, { error: 'down' });
+    fireEvent.change(box, { target: { value: 'adam' } });
+    expect(within(dialog).queryByRole('button', { name: /Ada Lovelace/ })).toBeNull();
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Customers could not be searched');
+  });
+
   it('Payout approval: shows the server message and blocks a second click while pending', async () => {
     let release;
     routes['POST /admin/referrals/payouts/p1/approve'] = () =>

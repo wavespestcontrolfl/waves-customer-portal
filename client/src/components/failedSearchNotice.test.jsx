@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import RecordCheckDepositModal from "./admin/RecordCheckDepositModal";
 import TechProductMixTab from "./tech/TechProductMixTab";
+import ServiceSearchResults from "./schedule/ServiceSearchResults";
 import MobileItemDiscountPickerSheet from "./schedule/MobileItemDiscountPickerSheet";
 
 vi.mock("../hooks/useStaffRole", () => ({ useStaffRole: () => "admin" }));
@@ -41,4 +42,12 @@ it("add discount: a failed load of saved discounts says so", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
   render(<MobileItemDiscountPickerSheet desktopVisible onClose={() => {}} />);
   expect(await screen.findByText(/Saved discounts could not be loaded/)).toBeInTheDocument();
+});
+
+it("service search: a failed search (null) differs from no matches", () => {
+  const { rerender } = render(<ServiceSearchResults query="ant" results={null} loading={false} onSelect={() => {}} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("Services could not be loaded");
+  rerender(<ServiceSearchResults query="ant" results={[]} loading={false} onSelect={() => {}} />);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByText(/No services match/)).toBeInTheDocument();
 });

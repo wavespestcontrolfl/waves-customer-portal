@@ -2247,7 +2247,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           retiredForSale: s.retired_for_sale === true,
         })));
       } catch {
-        if (!superseded) setServiceResults([]);
+        if (!superseded) setServiceResults(null); // null = the search failed
       } finally {
         if (!superseded) setServiceLoading(false);
       }
