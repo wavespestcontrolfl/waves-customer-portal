@@ -484,7 +484,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   const dictationContext = ibPageData?.customer_id ? { customerId: String(ibPageData.customer_id) } : undefined;
   // The mic itself drops words spoken for another customer; an open invoice or lead it does not know, so it remounts.
   const micKey = [micEpoch, ibPageData?.invoice_id, ibPageData?.lead_id].join(":");
-  const { notifyMutation, askSlot } = useIntelligenceBarActions();
+  const { notifyMutation, askSlot, closeRecordRef } = useIntelligenceBarActions();
   const context = detectContext(location.pathname, location.search, location.hash, user);
 
   const openPageSearch = () => { if (canFindPages) setNavigationOpen(true); };
@@ -808,10 +808,10 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
     // A reloaded task (Refresh status) keeps the question and the send note of the exchange it already shows.
     const held = reload && taskId && answerClaudeRef.current?.taskId === taskId ? answerClaudeRef.current : null;
     setAnswerClaude(stuckAnswerFrom(data, { ask, held, taskId, exchange: held ? held.exchange : ++answerSeqRef.current }));
-    setPendingActions(previous => [...previous, ...(data.pendingActions || [])
-      .filter(action => !previous.some(old => old.id === action.id))
-      .map(action => ({ ...action, taskId, receivedAt: Date.now() }))]);
-    setActiveTask(data.taskId ? data : null);
+    // Each card's time left counts from here, however often the box folds and shows it again.
+    const cards = (data.pendingActions || []).map(action => ({ ...action, taskId, receivedAt: Date.now() }));
+    setPendingActions(previous => [...previous, ...cards.filter(action => !previous.some(old => old.id === action.id))]);
+    setActiveTask(data.taskId ? { ...data, pendingActions: cards } : null);
     setToolActivity(Array.isArray(data.toolActivity) ? data.toolActivity : []);
     knowledgeGaps.load(data.knowledgeMisses, taskId);
     setConversationHistory(data.conversationHistory || []);
@@ -1105,6 +1105,8 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   }, []);
 
   const fold = () => { setPanelOpen(false); setShowThreads(false); };
+  // A followed answer link also closes the customer record open over the page: it would cover the page the link opened.
+  const followLink = () => { fold(); closeRecordRef?.current?.(); };
   // Escape folds the answer and leaves the box. An open customer record under
   // it stays open (data-modal-escape-owned, see useModalFocus).
   const onBarKeyDown = (e) => {
@@ -1172,7 +1174,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
               onRetry={loadThreads} onOpen={openThread} />
           </> : <>
             {taskCard}
-            <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} onNavigate={fold} />
+            <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} onNavigate={followLink} />
             <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} />
             {!activeTask && <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />}
             <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="light" />

@@ -19,12 +19,13 @@ vi.mock("../hooks/useFeatureFlag", () => ({
 }));
 vi.mock("../utils/admin-fetch", async (importOriginal) => ({ ...(await importOriginal()), adminFetch: vi.fn() }));
 vi.mock("./NotificationBell", () => ({ default: () => null }));
+const askEnter = vi.hoisted(() => vi.fn());
 vi.mock("./admin/GlobalCommandPalette", async () => {
   const ReactModule = await import("react");
   return {
-    default: ReactModule.forwardRef(function PaletteMock(_props, ref) {
+    default: ReactModule.forwardRef(function PaletteMock({ hold }, ref) {
       ReactModule.useImperativeHandle(ref, () => ({ open: vi.fn() }));
-      return <section aria-label="Ask Waves" />;
+      return <section aria-label="Ask Waves" {...hold}><textarea aria-label="Ask box" onKeyDown={(event) => askEnter(event.key)} /></section>;
     }),
   };
 });
@@ -471,7 +472,14 @@ describe("AdminLayoutV2", () => {
       </TechNavigationLock>,
     );
     await screen.findByRole("button", { name: "Start contact" });
+    const askBox = screen.getByLabelText("Ask box");
+    askEnter.mockClear();
+    fireEvent.keyDown(askBox, { key: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: "Start contact" }));
+    // Typing goes on, but Enter no longer reaches the box: it would send the question.
+    fireEvent.keyDown(askBox, { key: "a" });
+    fireEvent.keyDown(askBox, { key: "Enter" });
+    expect(askEnter.mock.calls).toEqual([["Enter"], ["a"]]);
     const sidebar = document.getElementById("admin-sidebar");
     expect(sidebar).toHaveAttribute("aria-busy", "true");
     const customersLink = within(sidebar).getAllByRole("link", { name: /Customers/ })[0];
