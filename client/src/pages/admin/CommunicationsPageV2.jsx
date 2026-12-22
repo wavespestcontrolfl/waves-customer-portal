@@ -125,6 +125,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
+import OwnLineMissedCalls from "./OwnLineMissedCalls";
+import useTechnicianSenders from "../../hooks/useTechnicianSenders";
+import { formatPhone } from "../../lib/formatPhone";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
@@ -828,6 +831,48 @@ function ThreadLockNotice({ threadLock, onOverride }) {
       </Button>
     </div>
   );
+}
+
+// The number a text leaves from: every Waves number for the office, only their own and the offices for a technician.
+function SenderField({ threadLock, onOverride, fromNumber, onPick, groups, disabled }) {
+  return <>
+    <ThreadLockNotice threadLock={threadLock} onOverride={onOverride} />
+    <Field label={<>From{threadLock && " (locked to thread)"}</>} className="mb-3">
+    <Select
+      aria-label="Send from"
+      value={fromNumber}
+      onChange={(e) => onPick(e.target.value)}
+      disabled={disabled}
+      className={cn(
+        "w-full bg-white border-hairline rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
+        "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
+        threadLock
+          ? "border-zinc-900 opacity-60 cursor-not-allowed"
+          : "border-zinc-300",
+      )}
+    >
+      <option value="" disabled>Choose a sending number</option>
+      {groups.map((group) => (
+        <optgroup key={group.group} label={group.group}>
+          {group.numbers.map((n) => (
+            <option key={n.number} value={n.number}>
+              {n.formatted} — {n.label}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+      {/* The From may not be in the client list: a thread-locked line
+          resolved from server config (e.g. a GBP tracking line), or a
+          reply-only line (REPLY_LINE_NUMBERS) still set after Override.
+          Render it, so the select always shows the line Send uses and
+          never a blank or another line. */}
+      {fromNumber
+        && !groups.some((g) => g.numbers.some((n) => n.number === fromNumber)) && (
+        <option value={fromNumber}>{threadLock?.label || NUMBER_LABEL_MAP[fromNumber] || fromNumber}</option>
+      )}
+    </Select>
+    </Field>
+  </>;
 }
 
 // A phone thread can cover several accounts. Never seed a booking from
@@ -1694,6 +1739,7 @@ export function SmsTab({
   useEffect(() => {
     if (smsIsTechnicianRole && sendTiming !== "now") setSendTiming("now");
   }, [smsIsTechnicianRole, sendTiming, setSendTiming]);
+  const technicianSenders = useTechnicianSenders(smsIsTechnicianRole, { fromNumber, setFromNumber, setThreadLock });
   const nameCheck = useGreetingNameCheck({ customerId: selectedCustomerId, text: msgBody, setText: setMsgBody });
   const [sending, setSending] = useState(false);
   // Mirrors `sending` for async code that must not act mid-send: canceling
@@ -1880,7 +1926,7 @@ export function SmsTab({
   const customerSender = customer && customerMessages.find((message) => message.channel === "sms"
     && message.ourEndpointId?.trim()
     && smsThreadKey(message.contactPhone) === smsThreadKey(customer.phone));
-  const customerSenderNumber = customerSender?.ourEndpointId;
+  const customerSenderNumber = technicianSenders.usable(customerSender?.ourEndpointId);
   const customerSenderLabel = customerSender?.ourEndpointLabel || customerSenderNumber;
   useEffect(() => {
     if (!customer) return;
@@ -1933,7 +1979,7 @@ export function SmsTab({
       .catch(() => {});
     return () => { cancelled = true; };
     // Recipient changes only: a later staff pick of a line must stand.
-  }, [toNumber, selectedCustomerId, loadedMessageDraft]);
+  }, [toNumber, selectedCustomerId, loadedMessageDraft, technicianSenders.ask]);
 
   const loadData = useCallback((search = "", options = {}) => {
     if (customer) return Promise.resolve();
@@ -3946,42 +3992,10 @@ export function SmsTab({
         <fieldset disabled={sending} className="m-0 min-w-0 border-0 p-0">
         {" "}
         {customer && <h3 className="mb-4 text-18 font-medium">Text message</h3>}
-        <ThreadLockNotice threadLock={threadLock} onOverride={() => setThreadLock(null)} />
-        <Field label={<>From{threadLock && " (locked to thread)"}</>} className="mb-3">
-        <Select
-          aria-label="Send from"
-          value={fromNumber}
-          onChange={(e) => setFromNumber(e.target.value)}
-          disabled={!!threadLock || sending || uploading || hearing}
-          className={cn(
-            "w-full bg-white border-hairline rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
-            "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
-            threadLock
-              ? "border-zinc-900 opacity-60 cursor-not-allowed"
-              : "border-zinc-300",
-          )}
-        >
-          <option value="" disabled>Choose a sending number</option>
-          {ALL_NUMBERS.map((group) => (
-            <optgroup key={group.group} label={group.group}>
-              {group.numbers.map((n) => (
-                <option key={n.number} value={n.number}>
-                  {n.formatted} — {n.label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-          {/* The From may not be in the client list: a thread-locked line
-              resolved from server config (e.g. a GBP tracking line), or a
-              reply-only line (REPLY_LINE_NUMBERS) still set after Override.
-              Render it, so the select always shows the line Send uses and
-              never a blank or another line. */}
-          {fromNumber
-            && !ALL_NUMBERS.some((g) => g.numbers.some((n) => n.number === fromNumber)) && (
-            <option value={fromNumber}>{threadLock?.label || NUMBER_LABEL_MAP[fromNumber] || fromNumber}</option>
-          )}
-        </Select>
-        </Field>
+        <SenderField
+          threadLock={threadLock} onOverride={() => setThreadLock(null)} fromNumber={fromNumber} onPick={setFromNumber}
+          groups={technicianSenders.groups} disabled={!!threadLock || sending || uploading || hearing}
+        />
         {!customer && <>
         <Field label="To">
         <Input
@@ -4479,6 +4493,7 @@ export function SmsTab({
             )}
           />
         )}
+        {smsIsTechnicianRole && fromNumber && <p className="mb-2 text-14 text-ink-secondary">Sends from {formatPhone(fromNumber)}</p>}
         <div className="grid grid-cols-2 gap-2">
           <Button
             variant="primary"
@@ -4592,6 +4607,7 @@ export function SmsTab({
         </div>
       )}
       {/* Thread list / log */}
+      {smsIsTechnicianRole && !customer && !chatOpen && <OwnLineMissedCalls />}
       {chatOpen ? null : smsView === "threads" ? (
         <Card className="phone-inbox-list">
           <ConversationReadError error={listReadError} />

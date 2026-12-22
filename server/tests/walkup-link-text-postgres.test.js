@@ -121,7 +121,7 @@ postgres('text me the quote link', () => {
   ])('%s is never sent twice', async (_label, answer) => {
     const tech = await staff();
     sendCustomerMessage.mockImplementationOnce(answer);
-    await expect(sendLink(tech, { phone: PHONE })).rejects.toMatchObject({ message: NEUTRAL });
+    await expect(sendLink(tech, { phone: PHONE })).rejects.toMatchObject({ status: 502 }); // the screen says it may have gone
     await expect(sendLink(tech, { phone: PHONE })).rejects.toMatchObject({ message: NEUTRAL });
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
     expect((await rows())[0]).toMatchObject({ outcome: 'claimed', sent_at: null });

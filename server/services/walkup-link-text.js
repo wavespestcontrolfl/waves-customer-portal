@@ -89,8 +89,11 @@ async function sendLink(staff, { phone: typed }) {
   }
   // Proved unsent (texting switched off answers sent with no outcome): the number may try again. No clear answer: the
   // claim stays and nothing is sent twice.
-  if (result.deliveryOutcome === 'not_sent' || (result.sent && !result.deliveryOutcome)) await settle(id, { outcome: 'failed' });
-  throw cannotText();
+  if (result.deliveryOutcome === 'not_sent' || (result.sent && !result.deliveryOutcome)) {
+    await settle(id, { outcome: 'failed' });
+    throw cannotText();
+  }
+  throw new LinkTextRefusal(502, 'We are not sure it went. Check your phone, or scan the code.');
 }
 
 /** True while the form's automatic first text must stay quiet: this number just got, or may have got, a link text. */

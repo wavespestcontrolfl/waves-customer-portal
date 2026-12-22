@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SmsTab } from "./CommunicationsPageV2";
 import { reloadHoldNames } from "../../lib/reloadHolds";
@@ -441,4 +441,26 @@ it("shows sensitive-hold notice, clears prior unedited AI draft, and keeps hold 
   expect(await screen.findByText(/Held for personal reply: Legal or regulatory concern detected/)).toBeInTheDocument();
   await waitFor(() => expect(field).toHaveValue(""));
   expect(screen.getByRole("link", { name: "Review EST-2026-9001" })).toBeInTheDocument();
+});
+
+// The profile fills in the line this customer last texted. A technician may not text from every line.
+it("does not put back a line the technician may not text from", async () => {
+  responses["/tech/line"] = { line: { number: "+15555550100", formatted: "(555) 555-0100" }, canCall: true };
+  render(
+    <MemoryRouter>
+      <Routes>
+        <Route element={<Outlet context={{ user: { id: "tech-1", role: "technician" } }} />}>
+          <Route path="*" element={<SmsTab active customer={customer} customerMessages={customerMessages} onSent={vi.fn()} />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+  const sender = await screen.findByRole("combobox", { name: "Send from" });
+  await waitFor(() => expect(sender.querySelector('optgroup[label="Your number"]')).not.toBeNull());
+  await waitFor(() => expect(sender).toHaveValue(""));
+  const asked = () => fetch.mock.calls.filter(([url]) => String(url).includes("/communications/sender")).length;
+  const settled = asked();
+  await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+  expect(asked()).toBe(settled);
+  expect(sender).toHaveValue("");
 });

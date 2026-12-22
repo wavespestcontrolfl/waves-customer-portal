@@ -378,6 +378,7 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
 }
 
 module.exports = {
+  displayPhone,
   GATE,
   TEXT_CARD_TYPE,
   technicianForLine,
