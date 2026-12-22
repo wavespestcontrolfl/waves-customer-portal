@@ -277,6 +277,41 @@ jest.setTimeout(30000);
     expect((await prefs()).pets_structured[0].temperament).toBe('Bites');
   });
 
+  test('spaces are a blank, not a removal', async () => {
+    await save('sprinklers', { irrigationControllerBrand: 'hunter', irrigationControllerModel: 'x2', irrigationRunMinutes: '20' });
+    await save('sprinklers', { irrigationControllerBrand: '  ', irrigationControllerModel: ' ', irrigationRunMinutes: ' ', irrigationZones: '5' });
+    expect(await prefs()).toMatchObject({ irrigation_controller_brand: 'hunter', irrigation_controller_model: 'x2', irrigation_run_minutes: 20, irrigation_zones: 5 });
+  });
+
+  test('a pet name with a hidden part cannot be edited around it', async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, property_gate_code: '4821', pet_count: 1, pets_structured: JSON.stringify([{ name: 'Biscuit 4821', type: 'Dog' }]) });
+    const [{ name }] = (await read()).pets.pets;
+    expect(name).toBe('Biscuit [redacted]');
+    expect(await refused(save('pets', { pets: [{ from: 0, name: 'Biscotti [redacted]' }] }))).toMatchObject({ status: 400 });
+    await save('pets', { pets: [{ from: 0, name, type: 'Cat' }] });
+    expect((await prefs()).pets_structured[0]).toMatchObject({ name: 'Biscuit 4821', type: 'Cat' });
+  });
+
+  test('the old-home warning is only about numbers the card shows', async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, irrigation_inches_per_week: 1, irrigation_home_changed_at: new Date() });
+    expect((await read()).sprinklers.fromLastHome).toBe(true);
+    await trx('customers').where({ id: customerId }).update({ waveguard_tier: null, lawn_type: null });
+    await trx('scheduled_services').where({ id: visitId }).update({ service_type: 'Quarterly Pest Control' });
+    expect((await read()).sprinklers).toMatchObject({ showInches: false, fromLastHome: false });
+  });
+
+  test('the lawn check never runs while a save holds its locks', async () => {
+    const Schema = require('../services/property-preferences-schema');
+    const info = await read();
+    const order = [];
+    const note = ({ sql }) => { if (/pg_advisory_xact_lock/.test(sql)) order.push('lock'); };
+    const lawnCheck = jest.spyOn(Schema, 'customerQualifiesForLawnInches').mockImplementation(async () => { order.push('lawn check'); return true; });
+    database.on('query', note);
+    try { await save('sprinklers', { irrigationZones: '4' }, { info }); } finally { database.removeListener('query', note); lawnCheck.mockRestore(); }
+    expect(order.indexOf('lock')).toBeGreaterThan(-1);
+    expect(order.lastIndexOf('lawn check')).toBeLessThan(order.indexOf('lock'));
+  });
+
   test('a hidden code that changed while the card was open still counts as a change', async () => {
     const plan = (code) => trx('property_preferences').insert({ customer_id: customerId, property_gate_code: code, pets_secured_plan: `Dog inside, gate code ${code}` }).onConflict('customer_id').merge();
     await plan('4821');

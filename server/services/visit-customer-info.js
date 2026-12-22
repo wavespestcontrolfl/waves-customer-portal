@@ -42,12 +42,13 @@ const MAX_PETS = 20;
 // The line the dog flag's "Right, save to file" tap writes (visit-access-flags.js): a real list replaces it.
 const TAP_PET_LINE = /^Animal on property \(tech confirmed \d{1,2}\/\d{1,2}\)$/;
 const NO_HOME = "This visit isn't matched to one of the customer's homes, so there is nothing to show or change here. Ask the office to fix the visit's address.";
+const HIDDEN_MARK = /\[(?:redacted|code)\]/i;
 const CODE_IN_TEXT = 'Leave gate and door codes out of this. If a code is already in it, ask the office to change it.';
 
 const refuse = (status, error, extra = {}) => Object.assign(new Error(error), { refusal: { status, body: { error, ...extra } } });
 const numberOrNull = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
 const textOf = (v) => (typeof v === 'string' ? v.trim() : '');
-const isBlank = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
+const isBlank = (v) => v === null || v === undefined || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length);
 // Keyed: a version covers saved text a technician may not read, and a plain digest of known words around a short code
 // would let the code be worked out.
 const digest = (...parts) => createHmac('sha256', `visit-customer-info:${config.jwt.secret}`).update(JSON.stringify(parts)).digest('hex').slice(0, 32);
@@ -114,6 +115,7 @@ function shapeInfo({ req, visit, home, prefs, showInches, redact }) {
   if (!home) return { ...base, reason: NO_HOME };
   const finished = Scope.isTechnicianRequest(req) && visit.status === 'completed';
   const sprinklers = sprinklerView(prefs);
+  const shown = { ...sprinklers, irrigationInchesPerWeek: showInches ? sprinklers.irrigationInchesPerWeek : null };
   const movedAt = prefs?.irrigation_home_changed_at ? new Date(prefs.irrigation_home_changed_at).toISOString() : null;
   const key = [visit.customer_id, home.place, movedAt];
   const confirmed = Confirm.parseConfirmedFields(prefs?.irrigation_confirmed_fields);
@@ -124,12 +126,11 @@ function shapeInfo({ req, visit, home, prefs, showInches, redact }) {
     reason: finished ? 'This visit is finished. Ask the office to change these.' : null,
     secondHome: home.isSecondary,
     sprinklers: {
-      ...sprinklers,
-      irrigationInchesPerWeek: showInches ? sprinklers.irrigationInchesPerWeek : null,
+      ...shown,
       showInches,
-      // Numbers saved at the customer's last address, not yet checked at this one.
+      // Numbers shown here that were saved at the customer's last address and not yet checked at this one.
       fromLastHome: Boolean(movedAt) && Confirm.IRRIGATION_SIZING_FIELDS
-        .some((f) => f !== 'irrigation_system_type' && !isBlank(sprinklers[Schema.snakeToCamel(f)]) && !confirmed.includes(f)),
+        .some((f) => f !== 'irrigation_system_type' && !isBlank(shown[Schema.snakeToCamel(f)]) && !confirmed.includes(f)),
       // The timer's phone-app answer is not shown here, but it is part of the one timer record a save writes.
       version: digest('sprinklers', key, sprinklers, Timer.controllerTimerKey(prefs)),
     },
@@ -225,7 +226,7 @@ function mergedPet(row, rows, redact) {
   const next = !Object.keys(before).length ? { name: '', type: '', breed: '', indoor: '', temperament: '' } : { ...before };
   if (name.changed) {
     if (name.next.length > 60) throw refuse(400, 'A pet name can be at most 60 characters.');
-    if (redact(name.next) !== name.next) throw refuse(400, CODE_IN_TEXT);
+    if (redact(name.next) !== name.next || HIDDEN_MARK.test(name.next)) throw refuse(400, CODE_IN_TEXT);
     next.name = name.next;
   }
   if (type.changed) {
@@ -255,7 +256,7 @@ function petColumns({ changes, clear, stored, redact }) {
   const plan = textOf(changes.petsSecuredPlan);
   if (plan && plan !== redact(textOf(stored?.pets_secured_plan))) {
     if (plan.length > 2000) throw refuse(400, 'The plan can be at most 2,000 characters.');
-    if (redact(plan) !== plan || /\[(?:redacted|code)\]/i.test(plan)) throw refuse(400, CODE_IN_TEXT);
+    if (redact(plan) !== plan || HIDDEN_MARK.test(plan)) throw refuse(400, CODE_IN_TEXT);
     columns.pets_secured_plan = plan;
   }
   if (clear.includes('petsSecuredPlan')) columns.pets_secured_plan = null;
@@ -291,7 +292,7 @@ async function lockForSave(trx, req, visitId, input) {
   if (!sameCustomer) throw refuse(409, 'This visit now belongs to another customer. Reload it.', { code: 'customer_changed' });
   const home = await resolveVisitHome(trx, visit, customer);
   if (!home) throw refuse(409, NO_HOME, { code: 'home_unknown' });
-  return { visit, customer, home };
+  return { visit, home };
 }
 
 async function writePrimary(trx, req, customerId, stored, columns) {
@@ -325,14 +326,22 @@ async function auditSave(trx, req, { visit, home, section, columns }) {
   });
 }
 
+// true / false, or null when it could not be checked. Asked before the save's transaction: it reads on its own
+// connection, and a save holding locks must never wait for a second one.
+async function inchesAllowed(db, req, visitId, customerId) {
+  const visit = await scopedVisit(db, req, visitId);
+  const customer = visit && String(visit.customer_id) === String(customerId) && await liveCustomer(db, visit.customer_id);
+  return customer ? Schema.customerQualifiesForLawnInches(customer).catch(() => null) : null;
+}
+
 /** Saves one section. Returns the card's facts as they are now; throws a `refusal` ({ status, body }) and writes nothing. */
 async function saveVisitCustomerInfo(db, req, visitId, body) {
   const input = parseSave(body);
+  const showInches = await inchesAllowed(db, req, visitId, input.customerId);
   return db.transaction(async (trx) => {
-    const { visit, customer, home } = await lockForSave(trx, req, visitId, input);
+    const { visit, home } = await lockForSave(trx, req, visitId, input);
     if (!home.isSecondary) await trx('property_preferences').where({ customer_id: visit.customer_id }).forUpdate().first('id');
     const stored = await loadHomePrefs(trx, visit.customer_id, home);
-    const showInches = await Schema.customerQualifiesForLawnInches(customer).catch(() => null);
     const redact = await redactorFor(trx, req, visit.customer_id);
     const current = shapeInfo({ req, visit, home, prefs: stored, showInches: showInches === true, redact });
     if (current[input.section].version !== input.version) {
