@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { applyFieldView } from "../lib/fieldViewRole";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   clearStaffDeviceData,
@@ -100,7 +101,7 @@ export default function useStaffSession() {
       const stored = offlineAllowed && isOfflineCorePath(locationRef.current.pathname) && err?.status === undefined
         ? loadStaffOfflinePass(token)
         : null;
-      patch(stored ? { user: stored, offline: true, status: "ready" } : { status: "error" });
+      patch(stored ? { user: applyFieldView(stored), offline: true, status: "ready" } : { status: "error" });
     };
 
     if (isTokenExpiredJwt(token)) {
@@ -150,7 +151,7 @@ export default function useStaffSession() {
             return;
           }
           verifiedTokenRef.current = token;
-          patch({ user: profile, offline: false, status: "ready" });
+          patch({ user: applyFieldView(profile), offline: false, status: "ready" });
           // A failed cache write must not leave a stale copy behind.
           try {
             localStorage.setItem("waves_admin_user", JSON.stringify(profile));

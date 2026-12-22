@@ -998,7 +998,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   display: flex;
   align-items: center;
   max-width: 100%;
-  gap: 8px;
+  gap: 6px; /* Call, Text, Email and Details fit a 390px phone without a swipe. */
   margin-top: 5px;
   scroll-padding-inline: 0;
 }

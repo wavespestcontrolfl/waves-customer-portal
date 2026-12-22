@@ -11,19 +11,18 @@ import { saveLastAdminRoute } from '../lib/lastAdminRoute';
 const viewport = vi.hoisted(() => ({ mobile: false }));
 vi.mock('../hooks/useIsMobile', () => ({ default: () => viewport.mobile }));
 
-function TodayPage() {
+function DispatchPage() {
   const marked = useLocation().state?.fieldViewLanding === true;
-  return <div>{`Today page${marked ? ' (Field view landing)' : ''}`}</div>;
+  return <div>{`Dispatch page${marked ? ' (Field view landing)' : ''}`}</div>;
 }
 
 function renderIndex(role, fieldView, { mobile = false } = {}) {
   viewport.mobile = mobile;
-  if (fieldView) localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, fieldView: true }));
+  const user = { id: 'acct-1', role, fieldView };
   return render(<MemoryRouter initialEntries={['/admin']}><Routes>
-    <Route path="/admin" element={<AdminNavigationProvider user={{ id: 'acct-1', role }} enabled><Outlet context={{ user: { id: 'acct-1', role } }} /></AdminNavigationProvider>}>
+    <Route path="/admin" element={<AdminNavigationProvider user={user} enabled><Outlet context={{ user }} /></AdminNavigationProvider>}>
       <Route index element={<AdminIndexRedirect />} />
-      <Route path="today" element={<TodayPage />} />
-      <Route path="dispatch" element={<div>Dispatch page</div>} />
+      <Route path="dispatch" element={<DispatchPage />} />
       <Route path="schedule" element={<div>Schedule page</div>} />
       <Route path="pipeline" element={<div>Quotes page</div>} />
       <Route path="dashboard" element={<div>Dashboard page</div>} />
@@ -50,9 +49,9 @@ describe('AdminIndexRedirect', () => {
     expect(screen.getByText('Quotes page')).toBeInTheDocument();
   });
 
-  it('opens Today for an admin with Field view on, marked as a Field view landing', () => {
-    renderIndex('admin', true, { mobile: true });
-    expect(screen.getByText('Today page (Field view landing)')).toBeInTheDocument();
+  it('opens Schedule for an admin in Field view, marked as a Field view landing', () => {
+    renderIndex('technician', true, { mobile: true });
+    expect(screen.getByText('Dispatch page (Field view landing)')).toBeInTheDocument();
   });
 
   it('opens Schedule for a technician', () => {

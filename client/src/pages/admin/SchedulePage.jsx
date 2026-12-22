@@ -1,3 +1,4 @@
+import { isAdminLogin } from "../../lib/adminAuth";
 import { useVisitDialogs } from "../../hooks/useVisitDialogs";
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
 import {
@@ -2605,10 +2606,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   const [payers, setPayers] = useState([]);
   // Inline "New payer" quick-add (admin-only — POST /admin/payers is
   // requireAdmin, and payer routing changes are admin-gated server-side).
-  const isAdminUser = (() => {
-    try { return JSON.parse(localStorage.getItem("waves_admin_user") || "{}")?.role === "admin"; }
-    catch { return false; }
-  })();
+  const isAdminUser = isAdminLogin();
   const [showNewPayer, setShowNewPayer] = useState(false);
   const [newPayer, setNewPayer] = useState({ displayName: "", companyName: "", apEmail: "", apPhone: "" });
   const [newPayerSaving, setNewPayerSaving] = useState(false);
@@ -12653,10 +12651,7 @@ export function CompletionPanel({
   // rails), and this panel is shared with technician users — so a tech must
   // never see it defaulted on, or every stale closeout 403s until they find
   // the checkbox. Same reasoning as the prepay CTA below.
-  const panelIsAdmin = (() => {
-    try { return JSON.parse(localStorage.getItem("waves_admin_user") || "{}")?.role === "admin"; }
-    catch { return false; }
-  })();
+  const panelIsAdmin = isAdminLogin();
   const composerOwnsReviewTiming = composerReplacesReviewTiming(panelIsAdmin ? visitComposerMeta : null);
   useEffect(() => {
     if (composerOwnsReviewTiming && (reviewTiming !== REVIEW_TIMING_DEFAULT || reviewCustomAt)) {
@@ -13696,14 +13691,7 @@ export function CompletionPanel({
   const inventoryAdvisoryTier = ["Bronze", "Silver", "Gold", "Platinum"].includes(
     service?.waveguardTier,
   );
-  const currentAdminUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem("waves_admin_user") || "null");
-    } catch {
-      return null;
-    }
-  })();
-  const canApproveOfficeExceptions = currentAdminUser?.role === "admin";
+  const canApproveOfficeExceptions = isAdminLogin();
   const serviceCategory = visitServiceCategory(service, service.serviceType);
   // Bed bug closeouts get interior-specific treated-area chips, skip the
   // satellite spray-trace (a perimeter trace has no meaning for an interior

@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminLayoutV2 from "./AdminLayoutV2";
 import { adminFetch } from "../utils/admin-fetch";
+import { forgetFieldView } from "../lib/fieldViewRole";
 
 vi.mock("../hooks/useIsMobile", () => ({ default: () => true }));
 vi.mock("../hooks/useFeatureFlag", () => ({
@@ -32,7 +33,6 @@ function Pages() {
 const admin = { id: "one", role: "admin" };
 const tech = { id: "two", role: "technician" };
 const office = ["Schedule", "Messages", "Quotes", "Customers", "Menu"];
-const field = ["Today", "Schedule", "Messages", "Customers", "Menu"];
 const technician = ["Schedule", "Messages", "Customers", "Inventory", "Menu"];
 const bar = () => screen.getByRole("navigation", { name: "Primary" });
 const labels = () => Array.from(bar().querySelectorAll(".admin-mobile-tab"), (tab) => tab.lastElementChild.firstChild.textContent);
@@ -70,6 +70,7 @@ describe("Phone navigation during staff checks", () => {
   });
 
   afterEach(() => {
+    forgetFieldView();
     cleanup();
     vi.clearAllMocks();
     vi.unstubAllGlobals();
@@ -77,7 +78,7 @@ describe("Phone navigation during staff checks", () => {
 
   it.each([
     ["office", admin, false, office],
-    ["field", admin, true, field],
+    ["Field view", admin, true, technician],
     ["technician", tech, false, technician],
   ])("keeps %s positions and the new highlight without enabling unverified destinations or showing counts", async (_, profile, fieldView, expected) => {
     localStorage.setItem("waves_admin_navigation:one", JSON.stringify({ version: 2, fieldView }));

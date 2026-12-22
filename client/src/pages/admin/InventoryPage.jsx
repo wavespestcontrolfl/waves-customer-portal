@@ -1515,7 +1515,7 @@ function ReorderLimitRow({ row, saving, onUse }) {
       <TD>
         <strong>{row.name}</strong>
         <div className="text-ink-secondary text-ui-body">
-          {row.vendor || "No vendor"}
+          {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
           {row.autoReorder ? " · reorder when low on" : ""}
         </div>
       </TD>
