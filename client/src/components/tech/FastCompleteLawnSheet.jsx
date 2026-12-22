@@ -116,6 +116,7 @@ import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
 import { LawnWrapUpFooter, TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
+import VisitPhotoReview from './VisitPhotoReview';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { VoiceFillReview, useLawnVoiceFill, useNoteClip } from './FastCompleteVoiceFill';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
@@ -2050,6 +2051,7 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
     noteBlock: (
       <>
         <VisitNote note={form.note} onChange={setNoteValue} onDictated={appendNote} onDictationPending={dictating.note} serviceId={serviceId} locked={locked || lawnVoice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
+        <VisitPhotoReview visit={{ id: serviceId }} locked={locked} />
         <OneBreathCloseoutStrip closeout={oneBreath} locked={locked} />
         <VoiceFillReview voice={lawnVoice} locked={locked} />
       </>

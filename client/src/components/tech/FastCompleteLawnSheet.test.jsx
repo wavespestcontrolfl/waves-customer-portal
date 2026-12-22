@@ -8,6 +8,11 @@
 // no real provider is ever called (every request is a stub).
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+// The visit has no saved photos yet.
+vi.mock('../../lib/service-photo-recovery', async (original) => ({
+  ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
+}));
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FastCompleteLawnSheet, { LAWN_CONDITION_OPTIONS, plainRefusalMessage } from './FastCompleteLawnSheet';
 import { readFileSync } from 'node:fs';
