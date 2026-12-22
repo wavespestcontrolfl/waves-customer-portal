@@ -105,9 +105,9 @@ describe('the box', () => {
   it('3 suggestions, the open days in date order with their best minutes, and the shown day\'s hours', () => {
     render(box());
     expect(texts('open-time-row')).toEqual([
-      'Tue Jan 2, 8 AMabout +3 minFixture Tech',
-      'Fri Jan 5, 10 AMabout +3 minFixture Tech',
-      'Mon Jan 1, 2 PMabout +7 minFixture Tech',
+      'Tue Jan 2, 8 AMabout +3 min',
+      'Fri Jan 5, 10 AMabout +3 min',
+      'Mon Jan 1, 2 PMabout +7 min',
     ]);
     expect(texts('open-day')).toEqual(['1+7', '2+3', '4+41', '5+3']);
     expect(screen.getByRole('img', { name: 'Wed Jan 3, no open times' })).toBeTruthy();
@@ -197,10 +197,13 @@ describe('the box', () => {
     const { rerender } = render(box(props));
     expect(screen.queryByRole('combobox', { name: 'Tech' })).toBeNull();
     rerender(box({ ...props, availability: answer(two) }));
-    // The same hour on two routes names its technician.
-    expect(texts('open-hour')).toEqual(['9 AMabout +4 minFixture Tech', '9 AMabout +30 minSecond Fixture']);
+    // The same hour on two routes is one row, the better one; the one in the fields when it is there.
+    expect(texts('open-hour')).toEqual(['9 AMabout +4 min']);
+    rerender(box({ ...props, availability: answer(two), currentTechnicianId: 't2' }));
+    expect(texts('open-hour')).toEqual(['9 AMabout +30 min']);
+    expect(screen.getByTestId('open-hour').disabled).toBe(true);
     fireEvent.change(screen.getByRole('combobox', { name: 'Tech' }), { target: { value: 't2' } });
-    expect(texts('open-time-row')).toEqual(['Mon Jan 1, 9 AMabout +30 minSecond Fixture']);
+    expect(texts('open-time-row')).toEqual(['Mon Jan 1, 9 AMabout +30 min']);
     expect(texts('open-day')).toEqual(['1+30']);
     expect(texts('open-hour')).toEqual(['9 AMabout +30 min']);
     const third = { technicianId: 't3', technicianName: 'Third Fixture' };
@@ -208,11 +211,11 @@ describe('the box', () => {
     expect(screen.getByRole('combobox', { name: 'Tech' }).value).toBe('');
     expect(texts('open-hour')).toHaveLength(2);
   });
-  it('says when the van would really arrive late in the window', () => {
+  it('no technician name and no arrival time on any row', () => {
     const late = [day('2035-01-01', [hour('2035-01-01', '12:00', 4, { estimatedArrival: '13:55' }), hour('2035-01-01', '09:00', 6, { estimatedArrival: '10:30' })])];
     render(box({ availability: answer(late), currentDate: '2035-01-01' }));
-    expect(texts('open-time-row')).toEqual(['Mon Jan 1, 12 PMabout +4 minFixture Tech · arrives about 1:55 PM']);
-    expect(texts('open-hour')).toEqual(['12 PMabout +4 minarrives about 1:55 PM', '9 AMabout +6 min']);
+    expect(texts('open-time-row')).toEqual(['Mon Jan 1, 12 PMabout +4 min']);
+    expect(texts('open-hour')).toEqual(['12 PMabout +4 min', '9 AMabout +6 min']);
   });
   it('one Far stop note, only when every open time is far', () => {
     render(box());

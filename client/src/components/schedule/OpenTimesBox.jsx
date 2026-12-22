@@ -98,7 +98,7 @@ function calendarDates({ from, to }) {
 // The day's booked stops already arrive after their windows: plain note on the row.
 export const ALREADY_LATE_TAG = 'already late';
 // The van reaches this stop more than END_OF_WINDOW_MINUTES after the hour:
-// the box says when.
+// the hour loses a tie. No arrival time on screen (owner 2026-12-22).
 export const END_OF_WINDOW_MINUTES = 90;
 // Lawn Care Service mowing-day labels (owner 2026-12-21; warn-only, staff can still pick).
 export const MOW_DAY_TAG = 'mow day';
@@ -145,8 +145,6 @@ function tapStyle(selected, enabled) {
   };
 }
 
-const lateArrival = (hour) => (arrivesAtWindowEnd(hour) ? `arrives about ${fmtHour(hour.estimatedArrival)}` : null);
-
 function DayTags({ late, mow }) {
   const mowTag = mowTagFor(mow);
   return (
@@ -157,8 +155,9 @@ function DayTags({ late, mow }) {
   );
 }
 
-// One time as a full-width row: the time, what it adds, and a muted line under them.
-function TimeRow({ testId, label, hour, detail, current, onTake }) {
+// One time as a full-width row: the time and what it adds. No technician name
+// (owner 2026-12-22): the Tech select and the form say who.
+function TimeRow({ testId, label, hour, current, onTake }) {
   return (
     <div role="listitem">
       <button
@@ -169,13 +168,14 @@ function TimeRow({ testId, label, hour, detail, current, onTake }) {
           <strong style={{ fontWeight: 700 }}>{label}</strong>
           <span style={{ whiteSpace: 'nowrap' }}>{addedDrive(hour)}</span>
         </span>
-        {detail ? <span style={{ ...muted, display: 'block', overflowWrap: 'anywhere' }}>{detail}</span> : null}
       </button>
     </div>
   );
 }
 
-const detailText = (...parts) => parts.filter(Boolean).join(' · ');
+// The same hour open on two routes is one row: the one in the fields, else the better one.
+const onePerStart = (hours, isCurrent) => hours.filter((hour, i) => isCurrent(hour)
+  || !hours.some((other, j) => sameStart(other.start, hour.start) && (j < i || isCurrent(other))));
 
 function Suggestions({ hours, isCurrent, onTake }) {
   return (
@@ -184,9 +184,9 @@ function Suggestions({ hours, isCurrent, onTake }) {
       <div role="list" aria-label="Best for the route" style={gridOf(1, 8)}>
         {hours.map((hour) => (
           <TimeRow
-            key={`${hour.date}-${hour.technicianId || ''}`} testId="open-time-row" label={`${fmtDay(hour.date)}, ${fmtHour(hour.start)}`}
+            key={`${hour.date}-${hour.technicianId || ''}`} testId="open-time-row"
+            label={<>{`${fmtDay(hour.date)}, ${fmtHour(hour.start)}`}<DayTags late={hour.dayAlreadyLate} mow={hour.mow} /></>}
             hour={hour} current={isCurrent(hour)} onTake={onTake}
-            detail={<>{detailText(hour.technicianName, lateArrival(hour))}<DayTags late={hour.dayAlreadyLate} mow={hour.mow} /></>}
           />
         ))}
       </div>
@@ -229,10 +229,11 @@ function Calendar({ range, days, techId, shownDate, onShow }) {
   );
 }
 
-function DayTimes({ date, day, hours, empty, showTech, isCurrent, onTake }) {
+function DayTimes({ date, day, hours, empty, isCurrent, onTake }) {
   const [showAll, setShowAll] = useState(false);
   // The time in the fields stays in view even when it is not one of the best.
-  const shown = showAll ? hours : hours.filter((hour, i) => i < DAY_TIMES || isCurrent(hour));
+  const times = onePerStart(hours, isCurrent);
+  const shown = showAll ? times : times.filter((hour, i) => i < DAY_TIMES || isCurrent(hour));
   return (
     <>
       <h3 style={heading}>{fmtDay(date)}<DayTags late={day?.alreadyLate} mow={day?.mow} /></h3>
@@ -242,12 +243,11 @@ function DayTimes({ date, day, hours, empty, showTech, isCurrent, onTake }) {
             <TimeRow
               key={`${hour.start}-${hour.technicianId || ''}`} testId="open-hour" label={fmtHour(hour.start)}
               hour={hour} current={isCurrent(hour)} onTake={onTake}
-              detail={detailText(showTech && hour.technicianName, lateArrival(hour))}
             />
           ))}
         </div>
       ) : <div style={panel}>{empty}</div>}
-      {shown.length < hours.length ? (
+      {shown.length < times.length ? (
         <button
           type="button" onClick={() => setShowAll(true)}
           style={{ minHeight: 44, border: 0, background: 'transparent', color: OCEAN, fontFamily: 'inherit', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
@@ -348,7 +348,7 @@ export default function OpenTimesBox({
         <DayTimes
           key={`${view.shownDate}-${view.activeTech}`}
           date={view.shownDate} day={view.day} hours={view.hours} empty={view.empty}
-          showTech={view.techs.length > 1 && !view.activeTech} isCurrent={isCurrent} onTake={take}
+          isCurrent={isCurrent} onTake={take}
         />
       )}
       {view.limitNote ? <div data-testid="road-limit-note" style={muted}>{view.limitNote}</div> : null}
