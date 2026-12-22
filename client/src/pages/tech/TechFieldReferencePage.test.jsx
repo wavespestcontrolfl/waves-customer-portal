@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechFieldReferencePage from './TechFieldReferencePage';
@@ -152,17 +152,11 @@ describe('TechFieldReferencePage', () => {
     expect(screen.getByText('Demand CS')).toBeInTheDocument();
     expect(screen.getByText(/German Cockroach/)).toBeInTheDocument();
 
-    // Section filter chips live in a single-row horizontal slider using Field Ops V2 tokens
-    const sectionGroup = screen.getByRole('group', { name: 'Reference sections' });
-    expect(sectionGroup).toHaveClass('tf-mix-tabs', 'u-scroll-strip');
-    const allChip = screen.getByRole('button', { name: 'All (5)' });
-    expect(allChip).toHaveClass('tf-chip', 'tf-mix-tab', 'tf-chip-active');
-    expect(allChip).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Guides (1)' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^SOPs / })).not.toBeInTheDocument();
-    const productsChip = screen.getByRole('button', { name: 'Products (2)' });
-    expect(productsChip).toHaveClass('tf-chip', 'tf-mix-tab');
-    expect(productsChip).not.toHaveClass('tf-chip-active');
+    // Sections are one swipe row of words, the same as every admin page.
+    const sections = screen.getByRole('navigation', { name: 'Reference sections' });
+    expect(within(sections).getAllByRole('button').map((b) => b.textContent)).toEqual(['All', 'Guides', 'Protocols', 'Products', 'Pest ID', 'Mix safety']);
+    expect(within(sections).getByRole('button', { name: 'All' })).toHaveAttribute('aria-current', 'page');
+    expect(within(sections).getByRole('button', { name: 'Products' })).not.toHaveAttribute('aria-current');
 
     // Expanding a protocol shows visitType, productHints, and labelFacts
     fireEvent.click(screen.getByRole('button', { name: /Area Add-On Treatments/ }));
@@ -177,7 +171,7 @@ describe('TechFieldReferencePage', () => {
     expect(within(moreResults).queryByText(/\bmL\b/i)).not.toBeInTheDocument();
 
     // Filter to Products and check verified vs withheld label rate
-    fireEvent.click(screen.getByRole('button', { name: 'Products (2)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Products' }));
     expect(screen.queryByText('Rodent Callback SOP')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Demand CS/ }));
     expect(screen.getByText(/0\.2-0\.8 fl_oz\/gal/)).toBeInTheDocument();
@@ -187,7 +181,7 @@ describe('TechFieldReferencePage', () => {
     expect(screen.getByText(/Restricted Use Pesticide/i)).toBeInTheDocument();
 
     // Search filters live
-    fireEvent.click(screen.getByRole('button', { name: 'All (5)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search protocols' }), {
       target: { value: 'german' },
     });
@@ -287,7 +281,7 @@ describe('TechFieldReferencePage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Area Add-On Treatments/ }));
     expect(screen.getByText(/Spreader: LESCO #8, start number/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Products (3)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Products' }));
     fireEvent.click(screen.getByRole('button', { name: /LESCO 10-0-22/ }));
     expect(screen.getByText(/Spreader Dial Settings \(LESCO rotary\)/)).toBeInTheDocument();
     expect(screen.getByText('#12')).toBeInTheDocument();
@@ -493,5 +487,114 @@ describe('TechFieldReferencePage', () => {
     expect(container.querySelector('li > ul > li')).toHaveTextContent('Check utility lines');
     expect(container.querySelector('table tbody td:nth-child(2) br')).toBeInTheDocument();
     expect(container).not.toHaveTextContent('## Inspection Steps');
+  });
+
+  describe('Pest ID section', () => {
+    const entry = (id, title, category, extra = {}) => ({ id, title, category, verdict: 'watch', whatItMeans: 'Synthetic entry', traits: [], aliases: [], ...extra });
+    const names = () => screen.getAllByRole('button', { expanded: false }).map((b) => b.textContent).filter((text) => text.endsWith('Show'));
+
+    beforeEach(async () => {
+      fetch.mockImplementation(referenceFetchImpl({ ...SAMPLE_PAYLOAD, species: [
+        entry('a', 'Plant Scale (Testus scalus)', 'Plant pests'),
+        entry('b', 'Ghost Ant (Testus formica)', 'Ants'),
+        entry('c', 'Brown Roach', 'Roaches', { aliases: ['palmetto bug'] }),
+      ] }));
+      renderPage();
+      await screen.findByText('Rodent Callback SOP');
+      fireEvent.click(screen.getByRole('button', { name: 'Pest ID' }));
+    });
+
+    it('shows the name only: no call or watch word and no category', () => {
+      expect(names()).toEqual(['Plant ScaleTestus scalusShow', 'Ghost AntTestus formicaShow', 'Brown RoachShow']);
+      expect(screen.queryByText('watch')).not.toBeInTheDocument();
+      expect(screen.queryByText('Roaches', { ignore: 'option' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('searchbox', { name: 'Search protocols' })).not.toBeInTheDocument();
+    });
+
+    it('searches names and other names, with names that start with the words first', () => {
+      const search = screen.getByRole('searchbox', { name: 'Search Pest ID' });
+      fireEvent.change(search, { target: { value: 'ant' } });
+      expect(names()).toEqual(['Ghost AntTestus formicaShow', 'Plant ScaleTestus scalusShow']);
+      fireEvent.change(search, { target: { value: 'palmetto' } });
+      expect(names()).toEqual(['Brown RoachShow']);
+      fireEvent.change(search, { target: { value: 'watch' } });
+      expect(screen.getByText('No matches. Try another word or category.')).toBeInTheDocument();
+      fireEvent.change(search, { target: { value: '(' } });
+      expect(names()).toHaveLength(2);
+    });
+
+    it('picks one category and keeps the typed search when it goes back to all', () => {
+      const picker = screen.getByRole('combobox', { name: 'Category' });
+      expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['All categories', 'Ants', 'Plant pests', 'Roaches']);
+      fireEvent.change(picker, { target: { value: 'Ants' } });
+      expect(names()).toEqual(['Ghost AntTestus formicaShow']);
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search Pest ID' }), { target: { value: 'testus' } });
+      fireEvent.change(picker, { target: { value: '' } });
+      expect(names()).toHaveLength(2);
+    });
+  });
+
+  describe('Pest ID pictures', () => {
+    const PHOTO = {
+      id: 'german-cockroach-1', caption: 'Two dark stripes', closeRelative: null, author: 'Pat Sample, Bugwood.org',
+      license: 'CC BY 3.0 US', licenseUrl: 'https://creativecommons.org/licenses/by/3.0/us/', source: 'https://example.org/photo/1',
+    };
+    const withPhotos = (photos) => ({ ...SAMPLE_PAYLOAD, species: [{ ...SAMPLE_PAYLOAD.species[0], libraryPhotos: photos }] });
+    const servePhotos = (photos, photoResponse) => fetch.mockImplementation(async (url, options) => (
+      String(url).includes('/species-photos/') ? photoResponse(url, options) : referenceFetchImpl(withPhotos(photos))(url, options)));
+    const okPhoto = async () => ({ ok: true, blob: async () => new Blob(['x']) });
+
+    beforeEach(() => {
+      vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: vi.fn(() => 'blob:photo'), revokeObjectURL: vi.fn() }));
+      window.scrollTo = vi.fn();
+      // Every row counts as near the screen, so its list picture loads.
+      vi.stubGlobal('IntersectionObserver', class {
+        constructor(callback) { this.callback = callback; }
+        observe() { this.callback([{ isIntersecting: true }]); }
+        disconnect() {}
+      });
+    });
+
+    it('shows a list picture, then the credited photo, and enlarges it on tap', async () => {
+      servePhotos([PHOTO], okPhoto);
+      renderPage();
+      const row = await screen.findByRole('button', { name: /German Cockroach/ });
+      await waitFor(() => expect(within(row).getByTestId('pest-photo-thumb').querySelector('img')).toHaveAttribute('src', 'blob:photo'));
+      expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/species-photos/german-cockroach-1?size=small'),
+        expect.objectContaining({ headers: { Authorization: 'Bearer tech-token' } }));
+
+      fireEvent.click(row);
+      expect(screen.getByText('Photo: Pat Sample, Bugwood.org. Resized.')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'CC BY 3.0 US' })).toHaveAttribute('href', PHOTO.licenseUrl);
+      expect(screen.getByRole('link', { name: 'Source' })).toHaveAttribute('href', PHOTO.source);
+      expect(screen.queryByText(/Close relative/)).not.toBeInTheDocument();
+
+      const enlarge = screen.getByRole('button', { name: /Enlarge photo/ });
+      await waitFor(() => expect(enlarge).toBeEnabled());
+      fireEvent.click(enlarge);
+      const viewer = screen.getByRole('dialog', { name: /Two dark stripes/ });
+      fireEvent.click(within(viewer).getByRole('button', { name: 'Close' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('labels a close relative and offers another try when a photo fails', async () => {
+      let fail = true;
+      servePhotos([{ ...PHOTO, closeRelative: 'Western drywood termite' }], async () => (fail ? { ok: false, status: 503 } : okPhoto()));
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: /German Cockroach/ }));
+      expect(screen.getByText('Close relative shown: Western drywood termite')).toBeInTheDocument();
+      const retry = await screen.findByRole('button', { name: /did not load/ });
+      fail = false;
+      fireEvent.click(retry);
+      expect(await screen.findByRole('button', { name: /Enlarge photo/ })).toBeInTheDocument();
+    });
+
+    it('keeps the plain row and entry when there is no picture', async () => {
+      servePhotos([], okPhoto);
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: /German Cockroach/ }));
+      expect(screen.queryByTestId('pest-photo-thumb')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Photo:/)).not.toBeInTheDocument();
+    });
   });
 });

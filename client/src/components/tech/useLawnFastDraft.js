@@ -15,6 +15,7 @@ const SAVE_DEBOUNCE_MS = 250;
 const ROW_PATCH_FIELDS = [
   'method', 'totalAmount', 'amountUnit', 'fromPlan', 'rateChanged',
   'amountEntered', 'amountPicked', 'unitPicked', 'pickedPlaces', 'spotSqft', 'target',
+  'sprayedGallons', 'gallonsOther', 'mixOpen',
 ];
 
 function draftKey(serviceId) {
@@ -86,7 +87,7 @@ export function serializeLawnProductEdits(rows = [], baselinePlannedIds = [], to
     if (row.added) {
       added.push({
         productId: row.productId,
-        weedGroup: Boolean(row.weedGroup),
+        weedGroup: row.weedGroup || false,
         guided: row.guided || null,
         troubleSource: row.troubleSource || null,
         ...pickRowPatch(row),
@@ -150,12 +151,10 @@ export function useClearLawnDraftOnSave(service, submission) {
   return savedRef;
 }
 
-function isLawnDraftDirty({ form, defaults, gaugeHeightIn, weedArea, weedPlaces, visitArea, productEdits }) {
+function isLawnDraftDirty({ form, defaults, gaugeHeightIn, visitArea, productEdits }) {
   return Boolean(
     hasFormChanges(form, defaults)
     || gaugeHeightIn != null
-    || String(weedArea || '').trim()
-    || (Array.isArray(weedPlaces) ? weedPlaces.length > 0 : Boolean(weedPlaces))
     || visitArea != null
     || productEdits,
   );
@@ -170,7 +169,7 @@ function resolveDraftControl({ service, serviceId, skip, submission, saved }) {
 }
 
 export default function useLawnFastDraft(opts) {
-  const { defaults, form, gaugeHeightIn, weedArea, weedPlaces, visitArea, productEdits, savedRef, initialDraft, setVisitArea } = opts;
+  const { defaults, form, gaugeHeightIn, visitArea, productEdits, savedRef, initialDraft, setVisitArea } = opts;
   const { serviceId, skip, saved } = resolveDraftControl(opts);
   useEffect(() => {
     if (initialDraft?.visitArea != null && typeof setVisitArea === 'function') setVisitArea(initialDraft.visitArea);
@@ -179,11 +178,11 @@ export default function useLawnFastDraft(opts) {
   const timerRef = useRef(null);
   const hadDraftRef = useRef(Boolean(initialDraft));
 
-  const dirty = !skip && !saved && isLawnDraftDirty({ form, defaults, gaugeHeightIn, weedArea, weedPlaces, visitArea, productEdits });
+  const dirty = !skip && !saved && isLawnDraftDirty({ form, defaults, gaugeHeightIn, visitArea, productEdits });
   if (dirty) hadDraftRef.current = true;
 
   payloadRef.current = dirty
-    ? { form, gaugeHeightIn, weedArea, weedPlaces, visitArea, productEdits }
+    ? { form, gaugeHeightIn, visitArea, productEdits }
     : null;
 
   const flush = useCallback(() => {
@@ -229,7 +228,7 @@ export default function useLawnFastDraft(opts) {
     return () => {
       if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
     };
-  }, [serviceId, skip, saved, dirty, form, gaugeHeightIn, weedArea, weedPlaces, visitArea, productEdits]);
+  }, [serviceId, skip, saved, dirty, form, gaugeHeightIn, visitArea, productEdits]);
 
   useEffect(() => {
     const onHide = () => {

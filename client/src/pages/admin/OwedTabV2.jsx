@@ -3,15 +3,16 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 // client/src/pages/admin/OwedTabV2.jsx
 // Communications → Owed: every open promise across calls, overdue first.
 // Endpoints:
-//   GET   /admin/call-recordings/commitments/open?party=…
+//   GET   /admin/call-recordings/commitments/open?party=…&q=…
 //   GET   /admin/call-recordings/commitments/auto-closed?days=7[&before_at=…&before_id=…]
 //   PATCH /admin/call-recordings/commitments/:id   (fulfill | dismiss | reopen)
 // Reads and writes go through the shared admin fetch (429/401 handling).
 // V2 zinc system + components/ui; alert-fg is used for OVERDUE only.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatPhone } from "../../lib/formatPhone";
-import { ActionFeedback, Badge, Button, Tab, TabList, Tabs, UiSurface, useConfirmDialog } from "../../components/ui";
+import { ActionFeedback, Badge, Button, SearchInput, UiSurface, useConfirmDialog } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
+import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdminFollowThroughCards from "../../components/admin/AdminFollowThroughCards";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 
@@ -59,7 +60,7 @@ function fmtWhen(value, withTime = true) {
 
 // Card summary when the cards are not on screen.
 const NO_CARDS = { open: 0, overdue: 0, hasMore: false };
-const PARTIES = [["waves", "Waves promised"], ["customer", "Customer agreed"], ["all", "All"]];
+const PARTIES = [{ key: "waves", label: "Waves promised" }, { key: "customer", label: "Customer agreed" }, { key: "all", label: "All" }];
 const SOURCE_LABEL = (row) => (row.source === "human" ? "office" : row.extractor_version === "relay-v1" ? "AI assistant" : "AI");
 const MORE_MARK = { true: "+", false: "" };
 const PAGE_SIZE = 200;
@@ -73,23 +74,24 @@ function autoClosedPage(next) {
   return adminFetch(`/admin/call-recordings/commitments/auto-closed?${params.toString()}`);
 }
 
-// True while any of the flags is set (a Load more in flight on either list).
-const anyPending = (...flags) => flags.some(Boolean);
+// True while any of the flags is set.
+const anySet = (...flags) => flags.some(Boolean);
 
 function humanize(value) {
   return value ? String(value).replace(/_/g, " ") : "";
 }
 
-function commitmentParams(party, offset = null) {
+function commitmentParams(party, query, offset = null) {
   const params = new URLSearchParams();
+  if (query) params.set("q", query);
   if (party !== "all") params.set("party", party);
   params.set("limit", String(PAGE_SIZE));
   if (offset != null) params.set("offset", String(offset));
   return params;
 }
 
-async function readCommitmentWalk({ party, pageCount, isCurrent }) {
-  const params = commitmentParams(party);
+async function readCommitmentWalk({ party, query, pageCount, isCurrent }) {
+  const params = commitmentParams(party, query);
   let body = await adminFetch(`/admin/call-recordings/commitments/open?${params.toString()}`);
   if (!isCurrent()) return null;
   const commitments = [...(body.commitments || [])];
@@ -188,8 +190,8 @@ export function dueLabel(row, now = Date.now()) {
 // customer left, or expired after 30 days): who, what was promised, the
 // proof it stored, and a one-click Reopen; pages of 100 with Load more.
 // Waves promises only, so the customer-party view has none.
-function AutoClosedList({ party, rows, canReopen, busyId, onReopen, hasMore, loadingMore, onLoadMore }) {
-  if (party === "customer" || !rows.length) return null;
+function AutoClosedList({ hidden, rows, canReopen, busyId, onReopen, hasMore, loadingMore, onLoadMore }) {
+  if (hidden || !rows.length) return null;
   return (
     <section className="space-y-2" aria-label="Closed automatically">
       <h3 className="text-14 font-semibold text-ink-primary">Closed automatically (last {AUTO_CLOSED_DAYS} days)</h3>
@@ -256,17 +258,45 @@ function useAutoClosedCommitments() {
   return { rows: list.rows, next: list.next, pages: list.pages, loadingMore, load, loadMore };
 }
 
-export default function OwedTabV2() {
+// What staff typed, and the words the list was asked for once typing pauses.
+function usePromiseSearch() {
+  const [text, setText] = useState("");
+  const [query, setQuery] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(text.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [text]);
+  return { text, setText, query };
+}
+
+function NothingOwed({ ready, count, query, onClear }) {
+  if (!ready || count) return null;
+  if (!query) return <p className="m-0 py-6 text-center text-ink-secondary">Nothing owed.</p>;
+  return (
+    <div className="flex flex-col items-start gap-2 text-ink-secondary">
+      No open promise matches this search.
+      <Button variant="ghost" size="sm" onClick={onClear}>Clear search</Button>
+    </div>
+  );
+}
+
+function OpenSummary({ ready, open, overdue }) {
+  if (!ready) return null;
+  return <p className="m-0 text-ink-secondary">{`${open} open${overdue ? ` · ${overdue} overdue` : ""}`}</p>;
+}
+
+export default function OwedTabV2({ navigation }) {
   // Promises are staff-wide; the call behind one is admin-only.
   const canOpenCall = useCanAccessCalls();
   const [party, setParty] = useState("waves");
+  const { text, setText, query } = usePromiseSearch();
   const [confirm, confirmDialog] = useConfirmDialog();
   // The shared callback cards above the list: shown only while the selected
   // party includes Waves, counted with the list so the summary reflects
   // everything on screen.
   const [cardSummary, setCardSummary] = useState({ enabled: false, open: 0, overdue: 0, hasMore: false });
   const [proposalCount, setProposalCount] = useState(0);
-  const [reopens, setReopens] = useState(0);
+  const [cardRefresh, setCardRefresh] = useState(0);
   const [state, setState] = useState({ status: "loading", rows: [], error: null, enabled: true, hasMore: false, nextOffset: null, loadedPages: 1 });
   const [loadingMore, setLoadingMore] = useState(false);
   // A minute tick so a deadline that passes while the tab is open re-renders
@@ -285,11 +315,7 @@ export default function OwedTabV2() {
     const seq = ++requestSeq.current;
     if (!background) setState((s) => ({ ...s, status: "loading", error: null }));
     try {
-      const walkOptions = {
-        party,
-        pageCount,
-        isCurrent: () => seq === requestSeq.current,
-      };
+      const walkOptions = { party, query, pageCount, isCurrent: () => seq === requestSeq.current };
       let candidate = await readCommitmentWalk(walkOptions);
       if (!candidate) return;
       if (pageCount > 1) {
@@ -325,11 +351,11 @@ export default function OwedTabV2() {
         error: isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : (err.message || "Could not load the owed queue."),
       }));
     }
-  }, [party]);
+  }, [party, query]);
 
   useEffect(() => { load(); return () => { requestSeq.current += 1; }; }, [load]);
   useVisiblePageRefresh(() => { closed.load(closed.pages); return load({ background: true, pageCount: state.loadedPages }); }, {
-    intervalMs: 60000, enabled: state.status !== "loading" && !busyId && !anyPending(loadingMore, closed.loadingMore),
+    intervalMs: 60000, enabled: state.status !== "loading" && !busyId && !anySet(loadingMore, closed.loadingMore),
   });
 
   // The server pages at 200: walk the queue with the offset it returned and
@@ -340,7 +366,7 @@ export default function OwedTabV2() {
     const seq = ++requestSeq.current;
     setLoadingMore(true);
     try {
-      const params = commitmentParams(party, state.nextOffset);
+      const params = commitmentParams(party, query, state.nextOffset);
       const body = await adminFetch(`/admin/call-recordings/commitments/open?${params.toString()}`);
       if (seq !== requestSeq.current) return;
       setState((s) => ({ ...s, rows: [...s.rows, ...(body.commitments || [])], hasMore: body.has_more === true, nextOffset: body.next_offset ?? null, loadedPages: s.loadedPages + 1 }));
@@ -367,7 +393,8 @@ export default function OwedTabV2() {
     setBusyId(row.id);
     try {
       await adminFetch(`/admin/call-recordings/commitments/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ action, expected_at: row.updated_at }) });
-      if (action === "reopen") setReopens((n) => n + 1);
+      // A search lists callbacks as rows, so acting on one there changes the hidden cards too.
+      if (action === "reopen" || row.kind === "callback") setCardRefresh((n) => n + 1);
       await loadRef.current();
       await closed.load();
     } catch (err) {
@@ -396,7 +423,8 @@ export default function OwedTabV2() {
   // ledger list keeps every other promise. The cards' own successful load
   // decides that (not this feed's flag): if the card request fails, the
   // ledger rows stay visible rather than vanishing behind a card error.
-  const cardsShown = party !== "customer" && cardSummary.enabled;
+  // The cards are not searched: while staff search, the list shows every match itself.
+  const cardsShown = party !== "customer" && cardSummary.enabled && !query;
   const cards = cardsShown ? cardSummary : NO_CARDS;
   const rows = state.rows.filter((r) => !cardsShown || r.kind !== "callback" || r.party !== "waves");
   const openCount = rows.length + cards.open;
@@ -404,14 +432,12 @@ export default function OwedTabV2() {
   const moreMark = MORE_MARK[state.hasMore || cards.hasMore];
 
   return (
+    <>
+    <AdminCommandHeader {...navigation} secondarySections={PARTIES} secondaryActiveKey={party} onSecondaryChange={setParty} secondaryAriaLabel="Whose promises" />
     <UiSurface className="space-y-3 text-14">
-      <Tabs variant="section" value={party} onValueChange={setParty}>
-        <TabList scrollable aria-label="Whose promises">
-          {PARTIES.map(([key, label]) => <Tab key={key} value={key} className="min-w-11">{label}</Tab>)}
-        </TabList>
-      </Tabs>
-      {state.status === "ready" && <p className="m-0 text-ink-secondary">{`${openCount}${moreMark} open${overdueCount ? ` · ${overdueCount} overdue` : ""}`}</p>}
-      {party !== "customer" && <AdminFollowThroughCards onSummary={setCardSummary} onProposalCount={setProposalCount} refreshKey={reopens} />}
+      <SearchInput aria-label="Search promises" maxLength={100} value={text} onChange={(e) => setText(e.target.value)} />
+      <OpenSummary ready={state.status === "ready"} open={`${openCount}${moreMark}`} overdue={overdueCount} />
+      {party !== "customer" && <div hidden={Boolean(query)}><AdminFollowThroughCards onSummary={setCardSummary} onProposalCount={setProposalCount} refreshKey={cardRefresh} /></div>}
 
       {state.status === "loading" && rows.length === 0 && (
         <div className="text-ink-secondary" role="status" aria-live="polite">Loading promises…</div>
@@ -421,9 +447,7 @@ export default function OwedTabV2() {
       {state.status === "ready" && state.enabled === false && (
         <p className="m-0 text-ink-secondary">Promise tracking is off. Rows already on record stay here.</p>
       )}
-      {state.status === "ready" && rows.length === 0 && !(cards.open + proposalCount) && (
-        <p className="m-0 py-6 text-center text-ink-secondary">Nothing owed.</p>
-      )}
+      <NothingOwed ready={state.status === "ready"} count={query ? rows.length : openCount + proposalCount} query={query} onClear={() => setText("")} />
 
       <ul className="m-0 list-none space-y-2 p-0">
         {rows.map((row) => {
@@ -465,9 +489,10 @@ export default function OwedTabV2() {
       {state.status === "ready" && state.hasMore && (
         <Button className="w-full md:w-auto" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more"}</Button>
       )}
-      <AutoClosedList party={party} rows={closed.rows} canReopen={state.enabled} busyId={busyId} onReopen={(row) => act(row, "reopen")}
+      <AutoClosedList hidden={anySet(party === "customer", query)} rows={closed.rows} canReopen={state.enabled} busyId={busyId} onReopen={(row) => act(row, "reopen")}
         hasMore={Boolean(closed.next)} loadingMore={closed.loadingMore} onLoadMore={closed.loadMore} />
       {confirmDialog}
     </UiSurface>
+    </>
   );
 }
