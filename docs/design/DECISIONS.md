@@ -3727,6 +3727,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** One source: the sheet makes the PDF's request without `pdf=1`, and the section titles and notice come from the server's PDF labels. Lawn services still need a grass type, and General Appointment stays unavailable.
 **Revisit if** staff want the tank mix-safety check in this sheet, as the program card's Full SOP has.
 
+## 2026-12-22 — Next-visit notes: labeled rows
+
+**Decision** On the blue next-visit card and the route summary, each note is one row: a short label on the left, what to do on the right (`VisitNotes`). Sensitivity, do-not-spray and service opt-outs lead in amber. The call-date tag and exact repeats are not shown. The call extraction prompt (v39) now writes access and pet notes as "Label: short action".
+**Why** The owner found the notes too wordy: the tech should look for two seconds and know what to do. The owner picked labels over numbered steps and one large heads-up.
+**Retained** Every stored word: an older full-sentence note shows whole under a label for its kind. Stored notes, code redaction and the access-code line are unchanged.
+**Revisit if** the owner wants older notes shortened too; that needs a paid AI pass.
+
 ## 2026-12-22 — Agents Overview, Runs and Models: last phone-first gaps
 
 **Decision** An audit of every Agents tab at 390px and 1440px in light and dark found these gaps in the three menu tabs. The hub drops its own grey page background, and the tabs drop the 12px phone inset they added inside the shell's 16px. The attention stripe on a lane card is red again; the shared card border colour had been painting over it. The model picker uses `SearchInput` with no visible label, and its lists and the Move a model lists have 14px corners. These files join the admin standard and dark-mode guards. The contract's Agents entry names the current tabs.
