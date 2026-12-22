@@ -340,7 +340,7 @@ export default function CustomerInfoCard({ request, serviceId, sections = ALL_SE
           {info.reason && <p style={mutedStyle}>{info.reason}</p>}
           {info.secondHome && <p style={mutedStyle}>Sprinklers and pets here are for this home only, not the customer&apos;s main home.{sections.includes('contact') && ' The second contact is for the whole account.'}</p>}
           {sections.filter((name) => info[name]).map((name) => <InfoSection key={name} name={name} info={info} locked={locked} save={save} />)}
-          {sections.includes('contact') && <SecondContactSection request={request} serviceId={serviceId} />}
+          {sections.includes('contact') && <SecondContactSection key={info.customerId} request={request} serviceId={serviceId} customerId={info.customerId} />}
         </>
       )}
     </div>

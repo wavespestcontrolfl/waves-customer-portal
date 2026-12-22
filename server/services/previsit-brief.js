@@ -237,8 +237,11 @@ async function withVisitHomePets(dbh, svc, prefs) {
     const redact = await require('./customer-code-redactor').customerCodeRedactor(dbh, svc.customer_id);
     const { pet_details, pet_count, pets_secured_plan, pets_structured } = home.prefs;
     const pets = Array.isArray(pets_structured) ? pets_structured.filter((pet) => pet && typeof pet === 'object') : [];
+    const place = await dbh('customer_properties').where({ id: svc.property_id, customer_id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
     return {
       ...prefs,
+      // Saved for this home, and the visit is stamped with its address: the label warnings can speak for these pets.
+      petsAtVisitHome: Array.isArray(home.explicitOverrides?.pets_structured) && require('./technician-visit-scope').visitStampMatchesHome(svc, place),
       pet_details: redact(pet_details),
       pet_count,
       pets_secured_plan: redact(pets_secured_plan),

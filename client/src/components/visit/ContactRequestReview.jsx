@@ -68,7 +68,8 @@ export default function ContactRequestReview({ request, ask = null, customerId =
     setState({ ...IDLE, plan, includeEmail });
   });
   const decide = (path, body, words) => run(async () => {
-    await request(`/admin/contact-requests/${open.id}/${path}`, { method: 'POST', body: JSON.stringify(body) });
+    const out = await request(`/admin/contact-requests/${open.id}/${path}`, { method: 'POST', body: JSON.stringify(body) });
+    if (!out?.approved && !out?.rejected) throw new Error("Couldn't tell if that went through. Try again: it is never done twice.");
     finish(words);
   });
   async function reject() {

@@ -103,8 +103,9 @@ async function labelAnimalWarningsForVisit(svc, prefs, dbh) {
     if (!isLawnTreatmentServiceType(svc.service_type)) return [];
     const warnings = labelAnimalWarnings(prefs.pets_structured);
     if (!warnings.length) return [];
-    // Pets are the customer's own home's: a visit stamped at another address says nothing about them.
-    if (svc.service_address_line1) {
+    // Pets are the customer's own home's: a visit stamped at another address says nothing about them, unless they were
+    // saved for that home (previsit-brief.js withVisitHomePets).
+    if (svc.service_address_line1 && !prefs.petsAtVisitHome) {
       const { visitAtCustomerHome } = require('./stamped-address');
       const home = await dbh('customers').where({ id: svc.customer_id }).first('address_line1', 'address_line2', 'city', 'zip');
       if (!home || !visitAtCustomerHome({ ...svc, ...home })) return [];

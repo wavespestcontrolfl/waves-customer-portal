@@ -59,6 +59,12 @@ describe('second contact on a visit', () => {
     expect(screen.queryByLabelText('Name')).toBeNull();
   });
 
+  it("another customer's contacts are not shown when the visit moved meanwhile", async () => {
+    render(<SecondContactSection request={vi.fn(async () => ({ contact: base }))} serviceId="svc-1" customerId="c2" />);
+    expect(await screen.findByRole('button', { name: 'Load again' })).toBeTruthy();
+    expect(screen.queryByText('Lee Sample')).toBeNull();
+  });
+
   it("another technician's ask cannot be taken back here, and a refused ask keeps the typing", async () => {
     let contact = { ...base, canAsk: false, request: { id: 'r1', name: 'Robin Sample', relationship: 'tenant', mine: false } };
     const request = vi.fn(async (_path, options) => {
@@ -103,6 +109,14 @@ describe('an admin decides', () => {
     expect(await screen.findByText('Robin Sample is now a contact.')).toBeTruthy();
     expect(posts(request)).toEqual([['/admin/contact-requests/r1/approve', { version: 'with-email', includeEmail: true }]]);
     expect(onDecided).toHaveBeenCalledTimes(1);
+  });
+
+  it('an approval whose answer cannot be read is not called done', async () => {
+    render(<ContactRequestReview request={server({ decide: () => ({}) })} ask={ASK} />);
+    await click('Check and approve');
+    await click('Approve');
+    expect(await screen.findByText(/Couldn't tell if that went through/)).toBeTruthy();
+    expect(screen.queryByText(/is now a contact/)).toBeNull();
   });
 
   it('a refused approval goes back to the first tap and says why', async () => {

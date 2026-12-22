@@ -52,7 +52,8 @@ function PendingAsk({ ask, busy, onWithdraw }) {
   );
 }
 
-export default function SecondContactSection({ request, serviceId }) {
+// `customerId` is the customer the card around it shows: contacts of any other (the visit moved meanwhile) are not shown.
+export default function SecondContactSection({ request, serviceId, customerId }) {
   const path = `/admin/visit-customer-info/${serviceId}/contact`;
   const [data, setData] = useState(null);
   const [asking, setAsking] = useState(false);
@@ -61,8 +62,9 @@ export default function SecondContactSection({ request, serviceId }) {
 
   const load = useCallback(async () => {
     const out = await request(path).catch(() => null);
-    setData(out?.contact || { failed: true });
-  }, [request, path]);
+    const known = out?.contact && (!customerId || !out.contact.customerId || out.contact.customerId === customerId);
+    setData(known ? out.contact : { failed: true });
+  }, [request, path, customerId]);
   useEffect(() => { load(); }, [load]);
 
   async function send(suffix, body, notice) {
