@@ -253,15 +253,16 @@ function MobilePageTitle({ title }) {
 const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
 
 // The top bar's lead-form code. The bar is its own layer under the bottom tabs, so the drawer is
-// drawn on the shell itself.
-function QuoteButton({ user }) {
+// drawn on the shell itself. A wider screen has no top bar, so the button sits in the sidebar there.
+function QuoteButton({ user, sidebar = false }) {
   const [shell, setShell] = useState(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
+  const open = (event) => { if (!fieldBusy) setShell(event.currentTarget.closest(".admin-shell-v2")); };
   return <>
-    <button type="button" aria-label="Quote" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
-      onClick={(event) => { if (!fieldBusy) setShell(event.currentTarget.closest(".admin-shell-v2")); }}>
+    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 w-full !justify-start"><QrCode size={18} aria-hidden />Quote</Button> : <button type="button" aria-label="Quote" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
+      onClick={open}>
       <QrCode size={20} strokeWidth={1.75} aria-hidden />
-    </button>
+    </button>}
     {shell && createPortal(<Suspense fallback={null}><div className="tech-field">
       <TechWalkupQrDrawer open onClose={() => setShell(null)} staffProfile={user} />
     </div></Suspense>, shell)}
@@ -596,7 +597,7 @@ export default function AdminLayoutV2() {
             overflowY: "hidden",
           }}
         >
-          <AdminWorkspaceNavigation user={user} sessionReady={sessionReady} onAsk={openPalette} onSearch={openPageFinder} onLogout={handleLogout} unreadCount={unreadConversations} />
+          <AdminWorkspaceNavigation user={user} sessionReady={sessionReady} onAsk={openPalette} quoteAction={<QuoteButton user={user} sidebar />} onSearch={openPageFinder} onLogout={handleLogout} unreadCount={unreadConversations} />
         </aside>
       )}
 

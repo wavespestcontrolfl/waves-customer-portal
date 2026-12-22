@@ -223,6 +223,16 @@ describe("AdminLayoutV2", () => {
     }
   });
 
+  it.each(["technician", "admin"])("keeps the Quote code in the sidebar on a wider screen for a %s login", async (role) => {
+    adminFetch.mockResolvedValue({ id: 2, name: "Fixture staff", role });
+    render(<MemoryRouter initialEntries={["/admin/customers"]}><Routes><Route element={<AdminLayoutV2 />}>
+      <Route path="/admin/customers" element={<div>Customers content</div>} />
+    </Route></Routes></MemoryRouter>);
+    await screen.findByText("Customers content");
+    fireEvent.click(within(document.getElementById("admin-sidebar")).getByRole("button", { name: "Quote" }));
+    expect(await screen.findByRole("dialog", { name: "Quote" }, { timeout: 4000 })).toBeInTheDocument();
+  });
+
   it("gives an admin login the consolidated 5-group sidebar menu", async () => {
     render(<MemoryRouter initialEntries={["/admin/customers"]}><Routes><Route element={<AdminLayoutV2 />}>
       <Route path="/admin/customers" element={<div>Customers content</div>} />
