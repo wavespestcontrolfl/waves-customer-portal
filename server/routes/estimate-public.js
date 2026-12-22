@@ -19764,7 +19764,7 @@ const estimateCodeEntryOn = () => featureGates.isEnabled('estimatePromoCode') ||
 // accepted, and the one code (of either kind) already on it. With the
 // referral gate off it is the promo block unchanged. A read failure hides
 // the block and never fails the page.
-async function estimatePromoCodeViewFor(estimate) {
+async function estimatePromoCodeViewFor(estimate, { strict = false } = {}) {
   try {
     const open = isEstimateAcceptActive(estimate) && !estimate.price_locked_at;
     const promo = await require('../services/estimate-promo-code').promoCodeViewForEstimate(estimate, { open });
@@ -19774,6 +19774,7 @@ async function estimatePromoCodeViewFor(estimate) {
     return { canEnter: true, applied: null, acceptsReferral: true, ...(promo ? {} : { acceptsPromo: false }) };
   } catch (err) {
     logger.warn(`[estimate-public] promo code block suppressed for estimate ${estimate.id}: ${err.code || err.message}`);
+    if (strict) throw err;
     return null;
   }
 }
@@ -33102,7 +33103,7 @@ async function resolveProposalSetupFeeProjection({
   pricingBundle, closePrepayForMultiHour, whatYouPayLookups, promoCode, ctaTerminalState,
 }) {
   const { estimateIsPriceLocked, estimateSoldAsAnnualPrepay } = require('../services/estimate-proposal-billing');
-  const { documentSetupFeeFor, withoutDuplicateWaveGuardSetupRow } = require('../services/estimate-document-setup-fee');
+  const { documentSetupFeeFor, withoutDuplicateWaveGuardSetupRow, totalsProposalForDocument } = require('../services/estimate-document-setup-fee');
   const effectiveBundle = bundleForSetupFeeProjection(
     estimateData, proposalBilling, pricingBundle, estimateIsPriceLocked(estimate), closePrepayForMultiHour,
   );
@@ -33120,7 +33121,8 @@ async function resolveProposalSetupFeeProjection({
   const displayProposal = withoutDuplicateWaveGuardSetupRow(proposalForView, {
     estimate, estimateData, bundle: effectiveBundle, setupFeeDisplay,
   });
-  return { setupFeeDisplay, displayProposal };
+  const totalsProposal = totalsProposalForDocument(proposalForView, displayProposal);
+  return { setupFeeDisplay, displayProposal, totalsProposal };
 }
 
 async function composeEstimateDataPayload(estimate, {
@@ -33566,7 +33568,8 @@ async function composeEstimateDataPayload(estimate, {
     // Promo code (GATE_ESTIMATE_PROMO_CODE): the field while the estimate can
     // still be accepted, and the code already on it. Read before proposalPublicView
     // so the document's setup-fee first-visit total sees the same applied code as the page.
-    const promoCode = await estimatePromoCodeViewFor(estimate);
+    const promoCodeForSetup = await estimatePromoCodeViewFor(estimate, { strict: true }).catch(() => ({ lookupFailed: true }));
+    const promoCode = promoCodeForSetup && promoCodeForSetup.lookupFailed ? null : promoCodeForSetup;
     const acceptanceRecord = await acceptanceRecordForEstimate(estimate, { strict: isPdfRenderPass });
     let proposalPublicView = null;
     if ((isPdfRenderPass && featureGates.isEnabled('estimateDocPdf'))
@@ -33599,7 +33602,7 @@ async function composeEstimateDataPayload(estimate, {
             terminalState: ctaTerminalState,
           })
           : null;
-        const { setupFeeDisplay, displayProposal } = await resolveProposalSetupFeeProjection({
+        const { setupFeeDisplay, displayProposal, totalsProposal } = await resolveProposalSetupFeeProjection({
           estimate,
           estimateData: estimateDataForIntelligence,
           proposalForView,
@@ -33608,7 +33611,7 @@ async function composeEstimateDataPayload(estimate, {
           pricingBundle,
           closePrepayForMultiHour,
           whatYouPayLookups,
-          promoCode,
+          promoCode: promoCodeForSetup,
           ctaTerminalState,
         });
         proposalPublicView = {
@@ -33656,7 +33659,7 @@ async function composeEstimateDataPayload(estimate, {
               termsScope: proposalRowTermsScope(proposalForView, item, proposalNoGuaranteeClaims),
             })),
           })),
-          totals: computeProposalTotals(displayProposal),
+          totals: computeProposalTotals(totalsProposal),
           ...(monthlyAverage ? { monthlyAverage: monthlyAverage.inputs } : {}),
           ...(setupFeeDisplay ? { setupFeeDisplay } : {}),
           // Structured agreement sections (slice 1A-i) — projected

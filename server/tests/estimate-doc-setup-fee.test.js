@@ -540,6 +540,33 @@ describe('estimate-document-setup-fee service + both renderers parity', () => {
       const d = runWith({ row: { bill_by_invoice: true } });
       expect(d).toEqual({ amount: 99, waivedWithPrepay: true, firstVisitTotal: null });
     });
+
+    test('failed promo lookup propagates to withhold First visit total while keeping setup fee line', async () => {
+      const { resolveDocumentSetupFeeForPdf } = require('../services/estimate-document-setup-fee');
+      const promoSvc = require('../services/estimate-promo-code');
+      const spy = jest.spyOn(promoSvc, 'promoCodeViewForEstimate').mockRejectedValueOnce(new Error('promo DB down'));
+      try {
+        const { estimate, bundle } = makeV1EnginePestEstimate();
+        const livePricing = { bundle, defaultCandidate: bundle.frequencies[0], snapshotHit: true };
+        const display = await resolveDocumentSetupFeeForPdf(estimate, { billsPerApplication: true, livePricing });
+        expect(display).toEqual({ amount: 99, waivedWithPrepay: true, firstVisitTotal: null });
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    test('legacy lane preserves the setup fee in displayed FIRST-YEAR TOTAL ($540 + $99 = $639)', async () => {
+      const { estimate, bundle } = makeV1EnginePestEstimate();
+      const pdfBuffer = await buildEstimateProposalPDFBuffer(estimate, {
+        billsPerApplication: false,
+        recurringMode: 'legacy',
+        livePricing: { bundle, defaultCandidate: bundle.frequencies[0], snapshotHit: true },
+      });
+      const pdfText = extractPdfText(pdfBuffer);
+      expect(pdfText).toContain('One-time setup: $99.00 (waived if you prepay the year)');
+      expect(pdfText).toContain('FIRST-YEAR TOTAL');
+      expect(pdfText).toContain('$639.00');
+    });
   });
 
   describe('accepted estimates print what was agreed, never a fee added later', () => {

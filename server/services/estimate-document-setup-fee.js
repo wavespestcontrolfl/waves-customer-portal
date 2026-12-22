@@ -293,9 +293,22 @@ function withoutDuplicateWaveGuardSetupRow(proposal, { estimate, estimateData, b
   return removed ? { ...proposal, buildings } : proposal;
 }
 
+function proposalQuotesPerApplication(proposal) {
+  return arr(proposal && proposal.buildings).some((b) => arr(b.lineItems).some((l) => l && l.frequency === 'per_application'));
+}
+
+/**
+ * Picks which proposal feeds computeProposalTotals so per-application documents
+ * omit the duplicate setup-fee "One-time services" row while legacy documents
+ * that still print FIRST-YEAR TOTAL preserve the setup fee in that total.
+ */
+function totalsProposalForDocument(proposal, displayProposal) {
+  return proposalQuotesPerApplication(proposal) ? displayProposal : proposal;
+}
+
 async function safePromoCodeForSetupFee(estimate, ep) {
   try {
-    return await ep.estimatePromoCodeViewFor(estimate);
+    return await ep.estimatePromoCodeViewFor(estimate, { strict: true });
   } catch (err) {
     logger.warn(`[estimate-doc-setup-fee] promo lookup failed for estimate ${estimate.id}: ${err.message}`);
     return { lookupFailed: true };
@@ -342,5 +355,6 @@ async function resolveDocumentSetupFeeForPdf(estimate, billing = {}) {
 module.exports = {
   documentSetupFeeFor,
   withoutDuplicateWaveGuardSetupRow,
+  totalsProposalForDocument,
   resolveDocumentSetupFeeForPdf,
 };

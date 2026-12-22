@@ -370,13 +370,14 @@ function correctiveWorkBlock(ctx, correctiveWork, y) {
 function displayProposalForPdf(proposal, estimate, billing) {
   const setupFeeDisplay = billing ? billing.setupFeeDisplay : null;
   const bundle = billing && billing.livePricing ? billing.livePricing.bundle : null;
-  const { withoutDuplicateWaveGuardSetupRow } = require('../estimate-document-setup-fee');
-  return withoutDuplicateWaveGuardSetupRow(proposal, {
+  const { withoutDuplicateWaveGuardSetupRow, totalsProposalForDocument } = require('../estimate-document-setup-fee');
+  const displayProposal = withoutDuplicateWaveGuardSetupRow(proposal, {
     estimate,
     estimateData: estimate ? estimate.estimate_data : null,
     bundle,
     setupFeeDisplay,
   });
+  return { displayProposal, totalsProposal: totalsProposalForDocument(proposal, displayProposal) };
 }
 
 function setupFeeBlock(ctx, billing, y) {
@@ -622,8 +623,8 @@ function generateEstimateProposalPDF(estimate, res, billing = {}) {
   // (monthly member, annual prepay, unknown) keeps the legacy rendering.
   const recurringMode = recurringModeForPdfBilling(billing);
   const proposal = normalizeProposal(estimate, { recurringMode, livePricing: billing?.livePricing || null });
-  const displayProposal = displayProposalForPdf(proposal, estimate, billing);
-  const totals = computeProposalTotals(displayProposal);
+  const { displayProposal, totalsProposal } = displayProposalForPdf(proposal, estimate, billing);
+  const totals = computeProposalTotals(totalsProposal);
 
   const doc = new PDFDocument({ size: 'LETTER', margin: 40 });
   const fileName = `proposal-${safeFilename(proposal.preparedFor || estimate.id)}.pdf`;
