@@ -90,7 +90,7 @@ export default function ContactRequestReview({ request, ask = null, customerId =
       {plan && open.email && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
           <input type="checkbox" checked={includeEmail} disabled={busy} onChange={(e) => check(e.target.checked)} style={{ width: 22, height: 22, flex: '0 0 auto' }} />
-          <span>Also save {open.email}. Check the spelling: the list above says which emails it will get.</span>
+          <span>Also save {open.email}. Check the spelling. When this is ticked, the list above says which emails it starts getting.</span>
         </label>
       )}
       <div style={btnRow}>
