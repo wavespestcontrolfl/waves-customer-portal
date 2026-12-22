@@ -174,7 +174,7 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
       expect.objectContaining({
         area: 'Billing',
         action: 'review Nov 2026 close packet',
-        link: '/admin/accounting?tab=reports&report=monthly-packet&month=2026-11',
+        link: '/admin/accounting?tab=close&month=2026-11',
       }),
       expect.objectContaining({
         dedupeKey: 'monthly-close-packet:2026-11',

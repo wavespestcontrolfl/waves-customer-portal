@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React, { useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import { Card, cn } from "../../../components/ui";
+import { ActionFeedback, Card, cn } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { formatCents } from "./api";
 import { AccountRow, DisclosureRow, FigureRow } from "./LedgerRows";
@@ -62,6 +62,12 @@ function GroupRow({ row, share, onOpenAccount }) {
   };
   if (row.id && onOpenAccount) return <AccountRow {...figures} onOpen={() => onOpenAccount(row)} />;
   return <FigureRow {...figures} indent />;
+}
+
+export function StatementFeedback({ ready, data, error, onRetry }) {
+  if (!ready) return <ActionFeedback>Choose the dates to see this statement.</ActionFeedback>;
+  if (error) return <ActionFeedback error onRetry={onRetry}>{error}</ActionFeedback>;
+  return data ? null : <ActionFeedback>Loading statement...</ActionFeedback>;
 }
 
 // Mount with a key per statement, so its open sections start fresh.

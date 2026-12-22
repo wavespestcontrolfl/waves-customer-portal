@@ -33,7 +33,6 @@ const STATEMENTS = [
   { key: "cash-flow", label: "Cash flow" },
   { key: "sales-tax", label: "Sales tax" },
   { key: "trial-balance", label: "Trial balance" },
-  { key: "monthly-packet", label: "Close packet" },
 ];
 const SECTION_PANELS = { coa: ChartOfAccountsTab, journal: JournalEntriesTab, reconcile: ReconcileTab, close: VendorsAndPeriodsTab };
 const MONTH_PARAM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -42,8 +41,10 @@ const knownKey = (items, key) => (items.some((item) => item.key === key) ? key :
 
 function readLedgerQuery(params) {
   const month = params.get("month") || "";
+  // The close packet used to be a statement, and alerts already sent link to it there.
+  const tab = params.get("report") === "monthly-packet" ? "close" : params.get("tab");
   return {
-    tab: knownKey(SECTIONS, params.get("tab")),
+    tab: knownKey(SECTIONS, tab),
     report: knownKey(STATEMENTS, params.get("report")),
     month: MONTH_PARAM_RE.test(month) ? month : null,
   };
@@ -145,7 +146,7 @@ export default function AccountingPage() {
         onSecondaryChange={(key) => openView({ tab: "reports", report: key })}
       />
       {error ? <ActionFeedback error onRetry={loadOverview}>{error}</ActionFeedback> : null}
-      {Panel ? <Panel onChanged={loadOverview} /> : <ReportsTab reportType={report} linkedMonth={month} />}
+      {Panel ? <Panel onChanged={loadOverview} linkedMonth={month} /> : <ReportsTab reportType={report} />}
     </MobileActionScope></UiSurface>
   );
 }

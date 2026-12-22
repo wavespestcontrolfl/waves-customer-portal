@@ -254,12 +254,4 @@ describe("ReportsTab", () => {
     expect(screen.getByText("Choose the dates to see this statement.")).toBeVisible();
     expect(getJson).toHaveBeenCalledTimes(calls);
   });
-
-  it("lists what blocks the close in the packet", async () => {
-    getJson.mockResolvedValueOnce({ exceptions: ["Stripe clearing is not zero"], pnlAccrual: { totals: { net_income_cents: 100 } }, unreviewedBankCount: 3 });
-    render(<ReportsTab reportType="monthly-packet" linkedMonth="2026-11" />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Stripe clearing is not zero");
-    expect(getJson).toHaveBeenCalledWith("/reports/monthly-packet?month=2026-11");
-    expect(screen.queryByText("Ready to close")).toBeNull();
-  });
 });
