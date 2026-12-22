@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const PhotoService = require('./photos');
+const { validCalendarDate } = require('../utils/datetime-et');
 const { isFullAccessEmail } = require('./intelligence-bar/ib-access');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -45,13 +46,28 @@ async function threadMessages(technicianId) {
   return Promise.all(rows.reverse().map(shape));
 }
 
-// stopKey is Today's key for the open stop: "row:<scheduled service id>", or "visit:<visit id>" when it holds several.
+// The stops Today groups by driveway (routeStops.js): customer, property, day, and the earliest start in minutes.
+function drivewayStop([customerId, propertyId, day, minute]) {
+  const start = Number(minute);
+  if (!UUID_RE.test(customerId) || !UUID_RE.test(propertyId) || !validCalendarDate(day)) return null;
+  if (!minute || !Number.isInteger(start) || start < 0 || start >= 24 * 60) return null;
+  const clock = [Math.floor(start / 60), start % 60].map((n) => String(n).padStart(2, '0')).join(':');
+  return { customer_id: customerId, property_id: propertyId, scheduled_date: day, window_start: clock };
+}
+
+function stopWhere(stopKey) {
+  const [kind, ...parts] = String(stopKey || '').split(':');
+  if (kind === 'driveway') return drivewayStop(parts);
+  const column = { row: 'id', visit: 'visit_id' }[kind];
+  return column && UUID_RE.test(parts[0] || '') ? { [column]: parts[0] } : null;
+}
+
+// stopKey is Today's key for the open stop: "row:<scheduled service id>", "visit:<visit id>" or "driveway:…".
 // A stop that is not on this technician's own schedule is left off: the question still goes.
 async function ownVisitId(technicianId, stopKey) {
-  const [kind, id] = String(stopKey || '').split(':');
-  const column = { row: 'id', visit: 'visit_id' }[kind];
-  if (!column || !UUID_RE.test(id || '')) return null;
-  const visit = await db('scheduled_services').where({ [column]: id, technician_id: technicianId }).first('id');
+  const where = stopWhere(stopKey);
+  if (!where) return null;
+  const visit = await db('scheduled_services').where({ ...where, technician_id: technicianId }).first('id');
   return visit?.id || null;
 }
 
@@ -65,12 +81,24 @@ function checkInput({ clientId, body, files }) {
   return text;
 }
 
+async function discardPhotos(photos) {
+  const results = await Promise.allSettled(photos.map((photo) => PhotoService.deletePhoto(photo.key)));
+  const left = results.filter((result) => result.status === 'rejected').length;
+  if (left) logger.warn(`[staff-chat] ${left} unused photo(s) not deleted`);
+}
+
+// All of the photos or none: when one upload fails, the others are taken back out.
 async function storePhotos(technicianId, files) {
-  return Promise.all(files.map(async (file) => {
-    const key = `${PHOTO_PREFIX}${technicianId}/${crypto.randomUUID()}.${PHOTO_TYPES[file.mimetype]}`;
-    await PhotoService.putPhotoBuffer(key, file.buffer, file.mimetype);
-    return { key, mimeType: file.mimetype };
+  const photos = files.map((file) => ({
+    key: `${PHOTO_PREFIX}${technicianId}/${crypto.randomUUID()}.${PHOTO_TYPES[file.mimetype]}`, mimeType: file.mimetype,
   }));
+  const results = await Promise.allSettled(photos.map((photo, i) => PhotoService.putPhotoBuffer(photo.key, files[i].buffer, photo.mimeType)));
+  const failed = results.find((result) => result.status === 'rejected');
+  if (failed) {
+    await discardPhotos(photos);
+    throw failed.reason;
+  }
+  return photos;
 }
 
 async function findSent(clientId, { technicianId, senderId }) {
@@ -91,7 +119,11 @@ async function writeMessage({ technicianId, sender, senderId, clientId, body, fi
     technician_id: technicianId, sender, sender_id: senderId, client_id: clientId, body: text,
     photos: JSON.stringify(photos), scheduled_service_id: visitId,
   }).onConflict('client_id').ignore().returning('id');
-  return { row: await findSent(clientId, who), isNew: inserted.length > 0 };
+  const isNew = inserted.length > 0;
+  // Another copy of this send was saved first, with its own photos. (An insert that throws may still have been saved, so
+  // its photos stay.)
+  if (!isNew) await discardPhotos(photos);
+  return { row: await findSent(clientId, who), isNew };
 }
 
 const pushBody = (row) => (row.body || 'Sent a photo').slice(0, PUSH_BODY_MAX);

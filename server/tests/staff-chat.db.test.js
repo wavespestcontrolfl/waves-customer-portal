@@ -4,7 +4,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({})) }));
 jest.mock('../services/photos', () => ({
-  putPhotoBuffer: jest.fn(async () => {}), getViewUrl: jest.fn(async (key) => `https://photos.test/${key}`),
+  putPhotoBuffer: jest.fn(async () => {}), deletePhoto: jest.fn(async () => {}), getViewUrl: jest.fn(async (key) => `https://photos.test/${key}`),
 }));
 jest.mock('../middleware/admin-auth', () => {
   const pass = (req, res, next) => next();
@@ -45,6 +45,7 @@ describeDb('Message office', () => {
   let db;
   let customerId;
   let visitId;
+  let propertyId;
 
   let server;
   const call = async (who, method, path, body) => {
@@ -77,8 +78,10 @@ describeDb('Message office', () => {
     }
     process.env.IB_FULL_ACCESS_EMAILS = staff.owner.email;
     [{ id: customerId }] = await db('customers').insert({ first_name: 'Dana', last_name: 'Sample', phone: `+1941555${String(Date.now()).slice(-4)}` }).returning('id');
+    [{ id: propertyId }] = await db('customer_properties').insert({ customer_id: customerId }).returning('id');
     [{ id: visitId }] = await db('scheduled_services').insert({
       customer_id: customerId, technician_id: staff.tech.id, scheduled_date: '2030-01-07', service_type: 'Test visit', status: 'pending',
+      property_id: propertyId, window_start: '09:30',
     }).returning('id');
   });
   beforeEach(() => { process.env.GATE_OFFICE_CHAT = 'true'; jest.clearAllMocks(); });
@@ -131,6 +134,37 @@ describeDb('Message office', () => {
     expect(photos.putPhotoBuffer).toHaveBeenCalledTimes(1);
     expect(push.sendToAdminUsers).toHaveBeenCalledTimes(1);
     expect((await ask('other', { clientId })).status).toBe(409);
+  });
+
+  test('two copies of one send at the same time keep one set of photos', async () => {
+    const clientId = crypto.randomUUID();
+    // Both uploads must be under way before either message is saved.
+    let started = 0;
+    let release;
+    const both = new Promise((resolve) => { release = resolve; });
+    photos.putPhotoBuffer.mockImplementation(async () => { started += 1; if (started === 2) release(); await both; });
+    const [first, second] = await Promise.all([1, 2].map(() => ask('tech', { clientId }, ['image/png'])));
+    photos.putPhotoBuffer.mockImplementation(async () => {});
+    expect(second.body.message.id).toBe(first.body.message.id);
+    const stored = photos.putPhotoBuffer.mock.calls.map(([key]) => key);
+    const deleted = photos.deletePhoto.mock.calls.map(([key]) => key);
+    const kept = (await db('staff_chat_messages').where({ client_id: clientId }).first()).photos.map((photo) => photo.key);
+    expect([...deleted, ...kept].sort()).toEqual(stored.sort());
+    expect(kept).toHaveLength(1);
+  });
+
+  test('when one photo fails to upload, the others are deleted and nothing is saved', async () => {
+    photos.putPhotoBuffer.mockRejectedValueOnce(new Error('storage down'));
+    expect((await ask('tech', {}, ['image/png', 'image/png'])).status).toBe(500);
+    expect(photos.deletePhoto).toHaveBeenCalledTimes(2);
+    expect((await get('tech', '/api/tech/office-chat')).body.messages).toEqual([]);
+  });
+
+  test('a driveway stop carries its customer, for its own technician only', async () => {
+    const stopKey = `driveway:${customerId}:${propertyId}:2030-01-07:570`;
+    expect((await ask('tech', { stopKey })).body.message.visitLabel).toBe('Dana Sample');
+    expect((await ask('other', { stopKey })).body.message.visitLabel).toBeNull();
+    expect((await ask('tech', { stopKey: `driveway:${customerId}:${propertyId}:2030-01-07:x` })).body.message.visitLabel).toBeNull();
   });
 
   test('an answer alerts the technician, Got it shows to the owner, and only his own tap counts', async () => {
