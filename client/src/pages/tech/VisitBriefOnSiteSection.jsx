@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageSquare, Phone } from 'lucide-react';
+import BeforeYouGoBox from '../../components/schedule/BeforeYouGoBox';
 import { resolveOnSiteContact } from '../../components/schedule/OnSiteContactRow';
 import { useConfirmDialog } from '../../components/ui';
 import { formatETTime } from '../../lib/timezone';
@@ -249,7 +250,7 @@ function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, req
  * or personal tel:/sms: links; Call, Text, and Set Texts route strictly through
  * /api/tech/line/* with target='onsite' when the tech holds a Waves line.
  */
-export default function VisitBriefOnSiteSection({ service, services, line, lineUnknown, request, onBusyChange }) {
+function OnSiteContactCard({ service, services, line, lineUnknown, request, onBusyChange }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const { entries, showServiceLabel } = collectOnSiteEntries(services, service);
   const busyMapRef = useRef(new Map());
@@ -288,5 +289,16 @@ export default function VisitBriefOnSiteSection({ service, services, line, lineU
       )}
       {confirmDialog}
     </div>
+  );
+}
+
+/** Who is on site, then what callers said about getting in, for each visit still open at the stop. */
+export default function VisitBriefOnSiteSection(props) {
+  const { services, request } = props;
+  return (
+    <>
+      <OnSiteContactCard {...props} />
+      {request && services.filter((m) => m.id && isActiveMember(m)).map((m) => <BeforeYouGoBox key={m.id} visitId={m.id} request={request} />)}
+    </>
   );
 }

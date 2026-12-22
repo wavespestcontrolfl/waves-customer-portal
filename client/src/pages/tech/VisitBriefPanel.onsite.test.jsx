@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
 
@@ -19,6 +19,17 @@ const stopOf = (service) => ({
 });
 
 describe('VisitBriefPanel — On-site contact display', () => {
+  it('asks for the call notes of each visit still open at the stop, and shows them', async () => {
+    const open = { id: 'svc-open', status: 'confirmed', serviceType: 'Pest Control' };
+    const done = { id: 'svc-done', status: 'completed', serviceType: 'Lawn Care' };
+    const request = vi.fn(async (path) => (path.endsWith('/visit-notes')
+      ? { lines: [{ callId: 'c1', key: 'access', label: 'Getting in', text: 'Key is under the blue pot.', saidBy: 'Dana', saidOn: '2026-12-12', state: 'on_visit' }], contact: null, offers: [] }
+      : {}));
+    render(<VisitBriefPanel stop={{ ...stopOf(open), services: [open, done], liveCount: 2 }} detail={{ status: 'ready', byService: {} }} request={request} />);
+    expect(await screen.findByText('Key is under the blue pot.')).toBeInTheDocument();
+    await waitFor(() => expect(request.mock.calls.map(([path]) => path).filter((path) => path.endsWith('/visit-notes'))).toEqual(['/admin/schedule/svc-open/visit-notes']));
+  });
+
   it('shows on-site contact name and role FIRST and NEVER renders raw phone digits even if present on payload', () => {
     const service = {
       id: 'svc-onsite-1',

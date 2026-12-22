@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, buttonStyles } from '../ui/Button';
 import CallBridgeLink from '../admin/CallBridgeLink';
 import CustomerSmsPanel from '../admin/customer360/CustomerSmsPanel';
+import BeforeYouGoBox from './BeforeYouGoBox';
 
 const TECH_CARD = { bg: '#FAFAFA', border: '#E4E4E7', text: '#18181B', muted: '#71717A' };
 
@@ -88,8 +89,6 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, classNam
 }
 
 export function OnSiteContactSection({ service, canMessage, onMessage, onClose, wrapMessage, className = '' }) {
-  const contact = resolveOnSiteContact(service);
-  if (!contact?.name) return null;
   const handleMessage = canMessage && typeof onMessage === 'function'
     ? (c) => {
       const open = () => { onClose?.(); onMessage(service, c); };
@@ -97,16 +96,24 @@ export function OnSiteContactSection({ service, canMessage, onMessage, onClose, 
       else open();
     }
     : undefined;
-  return (
-    <div className={className}>
-      <OnSiteContactRow contact={contact} visitId={service.id} onMessage={handleMessage} />
-    </div>
-  );
+  const row = (contact) => (contact?.name
+    ? <div className={className}><OnSiteContactRow contact={contact} visitId={service.id} onMessage={handleMessage} /></div>
+    : null);
+  if (!service?.id) return row(resolveOnSiteContact(service));
+  return <BeforeYouGoBox visitId={service.id} office className={className}>{(saved) => row(resolveOnSiteContact(service) || saved)}</BeforeYouGoBox>;
 }
 
 export function JobOnSiteContactSection({ job }) {
+  if (!job?.id) return null;
+  return (
+    <BeforeYouGoBox visitId={job.id} office>
+      {(saved) => <JobOnSiteContact job={job} contact={resolveOnSiteContact(job) || saved} />}
+    </BeforeYouGoBox>
+  );
+}
+
+function JobOnSiteContact({ job, contact }) {
   const [smsOpen, setSmsOpen] = useState(false);
-  const contact = resolveOnSiteContact(job);
   useEffect(() => { setSmsOpen(false); }, [job?.id]);
   if (!contact?.name) return null;
   return (

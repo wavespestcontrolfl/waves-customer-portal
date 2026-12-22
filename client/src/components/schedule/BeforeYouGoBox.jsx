@@ -1,0 +1,159 @@
+// "Before you go" on one stop: what a caller told us about getting in (owner 2026-12-22, "build").
+// GET/POST /admin/schedule/:id/visit-notes. The server decides what each role may read: a technician gets no phone number, price,
+// code or suggestion, so nothing is hidden here. Empty renders nothing. Colors resolve inside .tech-field, else the office tokens.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { adminFetch } from '../../lib/adminFetch';
+
+const C = {
+  card: 'var(--tfx-card, var(--surface-primary, #ffffff))',
+  border: 'var(--tfx-border, var(--border-default, #d6d3d1))',
+  text: 'var(--tfx-text, var(--text-primary, #1c1917))',
+  muted: 'var(--tfx-muted, var(--text-secondary, #57534e))',
+};
+const S = {
+  box: { border: `1px solid ${C.border}`, borderRadius: 14, background: C.card, color: C.text, padding: '12px 14px', marginBottom: 12, fontSize: 14, lineHeight: 1.45 },
+  title: { fontSize: 16, fontWeight: 600, margin: 0 },
+  sub: { fontSize: 14, fontWeight: 600, margin: '14px 0 0' },
+  row: { borderTop: `1px solid ${C.border}`, marginTop: 10, paddingTop: 10 },
+  text: { margin: '2px 0 0', overflowWrap: 'anywhere' },
+  muted: { margin: '2px 0 0', color: C.muted },
+  buttons: { display: 'flex', gap: 8, marginTop: 8 },
+  head: { display: 'flex', alignItems: 'center', gap: 8 },
+  small: { flex: '0 0 auto', padding: '0 12px' },
+  button: { minHeight: 44, padding: '0 14px', flex: 1, borderRadius: 10, border: `1px solid ${C.border}`, background: 'transparent', color: C.text, fontSize: 14, fontWeight: 500, cursor: 'pointer' },
+};
+
+async function officeRequest(path, options) {
+  const res = await adminFetch(path, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
+  return data;
+}
+
+// A plain calendar day ("2026-12-12"), never read as an instant.
+function dayLabel(day) {
+  const [y, m, d] = String(day || '').split('-').map(Number);
+  return y && m && d ? new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' }) : '';
+}
+const source = (item) => [item.saidBy, dayLabel(item.saidOn)].filter(Boolean).join(', ');
+
+function useVisitNotes(visitId, request) {
+  const [state, setState] = useState({ id: null, box: null, failed: false });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const current = useRef(visitId);
+  current.current = visitId;
+  useEffect(() => {
+    if (!visitId) return undefined;
+    let live = true;
+    setError('');
+    Promise.resolve(request(`/admin/schedule/${visitId}/visit-notes`))
+      .then((box) => { if (live) setState({ id: visitId, box, failed: false }); })
+      .catch((err) => { if (live) setState({ id: visitId, box: null, failed: err?.status !== 404 }); });
+    return () => { live = false; };
+  }, [visitId, request]);
+  const tap = useCallback(async (item, action) => {
+    setBusy(true);
+    setError('');
+    try {
+      const box = await request(`/admin/schedule/${visitId}/visit-notes`, { method: 'POST', body: JSON.stringify({ callId: item.callId || null, key: item.key, action }) });
+      if (current.current === visitId) setState({ id: visitId, box, failed: false });
+    } catch (err) {
+      if (current.current === visitId) setError(err.message || 'That did not save. Try again.');
+    } finally { setBusy(false); }
+  }, [visitId, request]);
+  return { ...(state.id === visitId ? state : { box: null, failed: false }), busy, error, tap };
+}
+
+const Tap = ({ onClick, disabled, label, small = false, children }) => (
+  <button type="button" style={{ ...S.button, ...(small ? S.small : {}), opacity: disabled ? 0.6 : 1 }} disabled={disabled} onClick={onClick} aria-label={label}>{children}</button>
+);
+
+// Which part the server left out, so a technician knows what to ask for.
+const heldText = (item) => {
+  if (!item.withheld) return '';
+  if (item.heldCode) return 'This note mentions a code. Ask the office.';
+  return item.text ? 'Ask the office for the rest of this note.' : 'Ask the office about this note.';
+};
+
+function NoteLine({ line, showSource, busy, tap }) {
+  const wrong = line.state === 'wrong';
+  const done = line.state === 'done';
+  return (
+    <div style={S.row}>
+      <div style={S.head}>
+        <span style={{ fontWeight: 500, flex: 1 }}>{line.label}{done ? ' · Done' : ''}{wrong ? ' · Marked wrong' : ''}</span>
+        {done || wrong
+          ? <Tap small disabled={busy} onClick={() => tap(line, 'reopen')} label={`Undo: ${line.label}`}>Undo</Tap>
+          : <>
+            <Tap small disabled={busy} onClick={() => tap(line, 'done')} label={`Done: ${line.label}`}>Done</Tap>
+            <Tap small disabled={busy} onClick={() => tap(line, 'wrong')} label={`Wrong: ${line.label}`}>Wrong</Tap>
+          </>}
+      </div>
+      {line.text && <p style={{ ...S.text, ...(done || wrong ? { textDecoration: 'line-through', color: C.muted } : {}) }}>{line.text}</p>}
+      {line.withheld && <p style={S.muted}>{heldText(line)}</p>}
+      {showSource && <p style={S.muted}>{source(line)}</p>}
+    </div>
+  );
+}
+
+function ContactSource({ contact, office, showSource, busy, tap }) {
+  return (
+    <div style={S.row}>
+      <div style={{ fontWeight: 500 }}>Call to get in</div>
+      <p style={S.text}>{contact.name} · {contact.confirmed ? 'Confirmed' : 'Not confirmed yet'}</p>
+      {contact.text && <p style={S.text}>{contact.text}</p>}
+      {showSource && <p style={S.muted}>{source(contact)}</p>}
+      {office && !contact.confirmed && <div style={S.buttons}><Tap disabled={busy} onClick={() => tap(contact, 'confirm')}>Mark confirmed</Tap></div>}
+    </div>
+  );
+}
+
+function Offer({ offer, busy, tap }) {
+  const { person } = offer;
+  return (
+    <div style={S.row}>
+      <div style={{ fontWeight: 500 }}>{offer.label}</div>
+      {person && <p style={S.text}>{[person.name, person.roleLabel].filter(Boolean).join(' · ')}{person.phone && <> · <span style={{ whiteSpace: 'nowrap' }}>{person.phone}</span></>}</p>}
+      {offer.text && <p style={S.text}>{offer.text}</p>}
+      {offer.address && <p style={S.text}>House on the call: {offer.address}</p>}
+      {offer.otherCustomer && <p style={S.text}>This number is also another customer's number.</p>}
+      <p style={S.muted}>{offer.usedOn ? `Used on the ${dayLabel(offer.usedOn)} visit` : source(offer)}</p>
+      <div style={S.buttons}>
+        <Tap disabled={busy} onClick={() => tap(offer, 'put_on')} label={`Add to visit: ${person?.name || offer.label}`}>Add to visit</Tap>
+        {offer.callId && <Tap disabled={busy} onClick={() => tap(offer, 'dismiss')} label={`Not needed: ${person?.name || offer.label}`}>Not needed</Tap>}
+      </div>
+    </div>
+  );
+}
+
+function BoxCard({ box, office, className, error, ...taps }) {
+  const offers = office ? box.offers || [] : [];
+  if (!box.lines?.length && !offers.length && !box.contact) return null;
+  // One call behind every line: who said it is written once.
+  const sources = [...new Set([box.contact, ...(box.lines || [])].filter(Boolean).map(source))];
+  const showSource = sources.length > 1;
+  return (
+    <section data-testid="before-you-go" aria-label="Before you go" className={className} style={S.box}>
+      <h3 style={S.title}>Before you go</h3>
+      {sources.length === 1 && <p style={S.muted}>From a call: {sources[0]}</p>}
+      {box.contact && <ContactSource contact={box.contact} office={office} showSource={showSource} {...taps} />}
+      {(box.lines || []).map((line) => <NoteLine key={`${line.callId}:${line.key}`} line={line} showSource={showSource} {...taps} />)}
+      {offers.length > 0 && <h4 style={S.sub}>Not on this visit yet. Techs can't see these.</h4>}
+      {offers.map((offer) => <Offer key={`${offer.callId || 'last'}:${offer.key}`} offer={offer} {...taps} />)}
+      {error && <p role="alert" style={S.text}>{error}</p>}
+    </section>
+  );
+}
+
+// children(contact) lets the office rail show the contact a tap just saved, without waiting for the schedule to reload.
+export default function BeforeYouGoBox({ visitId, request = officeRequest, office = false, className = '', children = null }) {
+  const { box, failed, ...rest } = useVisitNotes(visitId, request);
+  return (
+    <>
+      {failed && <p style={{ ...S.muted, fontSize: 14, marginBottom: 10 }}>Couldn't load notes from calls.</p>}
+      {box && <BoxCard box={box} office={office} className={className} busy={rest.busy} tap={rest.tap} error={rest.error} />}
+      {typeof children === 'function' ? children(box?.onSiteContact || null) : null}
+    </>
+  );
+}
