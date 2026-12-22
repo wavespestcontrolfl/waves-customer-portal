@@ -13,6 +13,8 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const WINDOW_DAYS = 30;
 const SOCIAL_PLATFORMS = ['facebook', 'instagram', 'linkedin', 'youtube'];
@@ -122,8 +124,12 @@ function singleActivity(res, singular, pluralWord, window = '30d') {
 
 function readMessagingAndPayments(sinceIso, sinceDate) {
   return Promise.all([
-    readSafe('sms_log', async () => countRow(await db('sms_log').where('created_at', '>=', sinceIso).count('* as count').first())),
-    readSafe('call_log', async () => countRow(await db('call_log').where('created_at', '>=', sinceIso).count('* as count').first())),
+    readSafe('sms_log', async () => countRow(
+      await excludeUnresolvedSendReservations(db('sms_log').where('created_at', '>=', sinceIso)).count('* as count').first(),
+    )),
+    readSafe('call_log', async () => countRow(
+      await whereNotSandboxCall(db('call_log').where('created_at', '>=', sinceIso)).count('* as count').first(),
+    )),
     readSafe('sendgrid', async () => countRow(await db('email_messages').where('provider', 'sendgrid').whereNotNull('sent_at').where('sent_at', '>=', sinceIso).count('* as count').first())),
     readSafe('gmail', async () => countRow(await db('emails').where('received_at', '>=', sinceIso).count('* as count').first())),
     readSafe('stripe', async () => countRow(
