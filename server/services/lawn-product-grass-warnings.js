@@ -82,7 +82,8 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   Object.freeze({
     key: 'speedzone_southern',
     shortName: 'SpeedZone Southern',
-    pattern: 'speed[\\s-]*zone[\\s-]*southern',
+    // The bare name counts as Southern, the same as the inventory alias.
+    pattern: 'speed[^a-z0-9]*zone[^a-z0-9]*(?:southern|$)',
     // Owner 2026-12-22: no SpeedZone on any St. Augustine. The label bans only some varieties; the Waves rule is stricter.
     restrictOn: Object.freeze(['st_augustine', 'carpetgrass']),
     cautionOn: Object.freeze(['bermuda', 'zoysia', 'bahia']),
@@ -102,12 +103,12 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   Object.freeze({
     key: 'speedzone_other',
     shortName: 'SpeedZone',
-    pattern: 'speed[\\s-]*zone(?![\\s-]*southern)',
+    pattern: 'speed[^a-z0-9]*zone(?![^a-z0-9]*(?:southern|$))',
     restrictOn: Object.freeze(['st_augustine']),
     cautionOn: Object.freeze([]),
     restrictedMessage: 'SpeedZone: do NOT spray on any St. Augustine lawn, whatever the variety (Waves rule).',
     cautionMessage: '',
-    unknownGrassMessage: 'Check grass first: no SpeedZone of any kind on St. Augustine (Waves rule).',
+    unknownGrassMessage: 'Check grass first: SpeedZone is NOT for any St. Augustine (Waves rule).',
   }),
   Object.freeze({
     key: 'recognition',
