@@ -515,8 +515,7 @@ async function recordManualPayment(id, {
   recordedByTechnicianId = null,
   // The dispatch checkout's Cash / Check tender (see checkoutTender above): its receipt goes through the automatic receipt queue.
   checkoutTender = false,
-  // A technician's own payment (tech-billing.js billingTech): their route is proved again under lock before this commits.
-  billingTech,
+  billingTech, // a technician's own payment (tech-billing.js): their route is proved again under lock before this commits
 } = {}) {
   // A receipt nobody tapped for (the Zelle reconciler, or the dispatch checkout) goes through the automatic receipt queue.
   const queueReceipt = sendReceipt && (automated || checkoutTender);
@@ -863,6 +862,7 @@ async function recordManualPayment(id, {
     const current = await db('invoices').where({ id }).first();
     throw refusal(409, 'Invoice status changed before payment could be recorded', { currentStatus: current?.status });
   }
+  require('./tech-billing').noteCommitted(billingTech, { ...updatedInvoice, settledAmount });
 
   if (partCents != null) {
     // A part payment ends here: no receipt, no reminder stop (reminders continue for the remainder), no review ask, closeout, pause clear,

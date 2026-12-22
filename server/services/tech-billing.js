@@ -107,6 +107,17 @@ async function alertTechBilling(req, { invoice, what, did }) {
   }
 }
 
+// Runs a technician's write and rings once for what it committed (the writer calls noteCommitted): not for a repeat or
+// somebody else's write, and still when a step after the commit failed. Anyone else's write just runs.
+async function bellForCommitted(req, write, bellOf) {
+  const tech = billingTech(req);
+  try {
+    return await write(tech);
+  } finally {
+    if (tech?.committed) await alertTechBilling(req, { invoice: tech.committed, ...bellOf(tech.committed) });
+  }
+}
+
 // An annual prepay a technician collected at the visit without a billing route: Tap to Pay, or account credit that
 // covered it when the tap was started. Any other visit invoice keeps the ordinary payment notice.
 async function alertTechPrepay(req, invoice, { what, did }) {
@@ -124,5 +135,5 @@ async function alertTappedPrepay({ metadata, amount_received: received, amount }
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, fenceTechRoute, techPrepayInvoice, alertTechBilling, alertTechPrepay, alertTappedPrepay, invoiceForCaller, money, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, fenceTechRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, invoiceForCaller, money, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };

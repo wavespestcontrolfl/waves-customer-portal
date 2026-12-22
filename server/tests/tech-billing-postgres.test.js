@@ -122,6 +122,26 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect((await record({ method: 'check', totalSeen: 120 })).status).toBe(200);
   });
 
+  test('a payment rings once: still when a step after it fails, and not when repeated', async () => {
+    const invoice = await invoiceFor(mockTech.id);
+    const paid = () => trx('payments').where({ customer_id: invoice.customer_id }).then((rows) => rows.length);
+    // The receipt after the commit: nothing is sent, and giving the claim back fails.
+    const queue = require('../services/receipt-delivery-queue');
+    const hooks = [
+      jest.spyOn(queue, 'claimReceiptJobForOperatorSend').mockResolvedValue({}),
+      jest.spyOn(queue, 'releaseOperatorReceiptClaim').mockRejectedValue(new Error('synthetic failure')),
+      jest.spyOn(require('../services/invoice-email'), 'sendReceiptEmail').mockResolvedValue({ ok: false }),
+    ];
+    let first;
+    try {
+      first = await request('POST', `/invoices/${invoice.id}/record-payment`, { method: 'cash', via: 'email', totalSeen: 120 });
+    } finally { hooks.forEach((hook) => hook.mockRestore()); }
+    expect([first.status, await statusOf(invoice.id), await paid()]).toEqual([500, 'paid', 1]);
+    expect((await bells()).map((row) => row.title)).toEqual(["Billing — check Synthetic Payer's $120.00 cash payment"]);
+    expect((await recordCash(invoice.id)).status).toBe(400);
+    expect(await bells()).toHaveLength(1);
+  });
+
   test('a void rings once: not when repeated, and still when a step after it fails', async () => {
     const renewals = require('../services/annual-prepay-renewals');
     const invoice = await invoiceFor(mockTech.id);

@@ -327,6 +327,14 @@ describe('admin-invoices: a technician\'s card on file at the visit', () => {
     expect(await charge()).toBe(200);
     expect(mockNotify.mock.calls[1][1]).toContain('paid by account credit');
     expect(mockNotify.mock.calls[1][1]).not.toContain('card charge');
+
+    // Money may have moved without a record: that rings. A plain decline does not.
+    mockNotify.mockClear();
+    for (const [code, status] of [['STRIPE_CHARGED_DB_FAILED', 409], ['STRIPE_AMBIGUOUS_OUTCOME', 409], [undefined, 400]]) {
+      StripeService.chargeInvoiceWithSavedCard.mockRejectedValueOnce(Object.assign(new Error('synthetic failure'), { code }));
+      expect(await charge()).toBe(status);
+    }
+    expect(mockNotify.mock.calls.map((call) => call[1])).toEqual(Array(2).fill(expect.stringContaining('unconfirmed card charge')));
   });
 
   test('gate on: an admin charge is unchanged (operator override, no visit pin)', async () => {
