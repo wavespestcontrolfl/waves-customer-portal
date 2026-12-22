@@ -113,6 +113,9 @@ function nativeSet(el, value) {
   else el.value = value;
 }
 
+// Bubbles from a box once dictated words are in it, for a search that answers without a tap.
+export const DICTATED_EVENT = "waves:dictated";
+
 /**
  * Puts dictated `text` into `el` at the saved selection (`readSelection` at the tap). One space goes before
  * the words when the character before the caret is not whitespace and the caret

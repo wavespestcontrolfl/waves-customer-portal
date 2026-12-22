@@ -34,6 +34,20 @@ const HEADING = [
 
 const PERMANENT_GATE_RE = /(?:kill switch|paid api|spend|stripe|twilio|autodial|auto.?send|auto.?order|cron|webhook|ads_budget|ads_capacity|ads_negatives|ads_route_fill|llm_|circuit_breaker|mfa|voice_ai|voice_gpt|voice_late|voice_relay|voice_spanish|voice_sandbox|voice_tech|tech_voice_line|self_booking|data_hygiene|seo_intel|payroll|billing|dunning|prepay|charge|refund|invoice|autopay|ach_|_ach\b|account_credit|partial_payments|manual_payment|payment_failed|payment_step|pay_now|pay_at_visit|pay_include_balance|payer_statements|collections_policy|accounting_gl|plaid_sync|zelle_bank|use_tax|_no_tax|site_tax|email|sms|text|implied_consent|double_optin|recruiting_comms|review_ask_|review_sequences|review_thankyou|review_late_close|referral_nudge|referral_friend|newsletter_|call_reschedule|call_prepay|call_flex_time|call_conference|call_hold|call_warm_transfer|call_live_copilot|autonomous_content|backlink|link_authority|link_investigator|link_outreach|outreach_drafter|signup_runner|local_opportunity|named_competitor|dataforseo_|geo_grid|proactive_linetype|dictation_|voice_fill|vision_delta|photo_id|shadow|enforce|public|token|access_flags|access_codes|staff_default_deny|staff_google|tech_login_privacy|tech_staff_guards|contact_login|mcp_|delete|purge|auto_merge|auto_dismiss|auto_reorder|purchase_receipt_restock|recurring_series_topup|tech_out_auto_move|tech_out_redistribute|triage_auto_resolve|price|discount|tax_|setup_fee|paf_|referral_step2|onetime_plan_offer|alert_catalog|review_auto_reply|youtube_auto_post|scheduling_capacity|truck_clock_in|siteone|ib_writes_disabled|ib_fast_mode)/i;
 
+// A disclaimer names the thing a gate does NOT do ("sends no emails", "zero
+// customer comms", "$0 spend"), so its keyword says nothing about the gate.
+// Only the negator and the list of things right after it are dropped; the rest
+// of the sentence still counts. "no longer" and "not only" are not disclaimers.
+const DISCLAIMED = '(?:sms|texts?|texting|e-?mails?|calls?|comms|communications?|messages?|notifications?|push(?:es)?|spend|charges?|refunds?|invoices?|bills?|billing|payments?|prices?|pricing|discounts?|tokens?)';
+const QUALIFIER = '(?:a|an|any|the|new|extra|added|additional|customer|customer-facing|client|staff|vendor|api|ai|llm|paid|google|twilio|confirmation|live|automated)';
+const ITEM = `(?:${QUALIFIER}[ /-])*${DISCLAIMED}(?:[ -](?:changes?|edits?|sends?|comms|spend|calls?))?`;
+const LIST = `${ITEM}(?:(?:,? (?:or|and|nor) |, |/)(?:(?:no|zero) )?${ITEM})*`;
+const VERB = '(?:sends?|sending|changes?|changing|touch(?:es)?|makes?|writes?|creates?|spends?)';
+const DISCLAIMER_RE = new RegExp(
+  `(?<![\\w$.-])(?:\\$0(?:/(?:mo|month|day))?(?: in)?|0|no|zero|without|(?:never|not|nothing|cannot)(?: ${VERB})?) ${LIST}\\b`,
+  'gi',
+);
+
 // Forward-only epoch / timestamp cutoff switches (e.g., GATE_*_SINCE) must
 // never be treated as temporary rollout flags.
 const PERMANENT_NAME_RE = /_SINCE$/i;
@@ -55,9 +69,11 @@ const PERMANENT_GATES = new Set([
   'GATE_COMMERCIAL_PROPOSAL_SIGN',
   'GATE_COMPLETION_BALANCE_SWEEP',
   'GATE_COMPLETION_SERVICE_PRICING',
+  'GATE_DYNAMIC_SALES_LADDER',
   'GATE_ESTIMATE_OFFER_TIERS',
   'GATE_ESTIMATE_REFERRAL_CODE',
   'GATE_INSPECTION_CREDIT',
+  'GATE_MEMBER_FREE_TIER1_WASP',
   'GATE_ONE_TIME_PEST_MEMBER_PERK_UNCLAMP',
   'GATE_PEST_LARGE_HOME_BRACKETS',
   'GATE_PLAN_RATE_LEDGER',
@@ -69,6 +85,7 @@ const PERMANENT_GATES = new Set([
   'GATE_SEND_REQUIRES_SERVER_PRICING',
   'GATE_TERMITE_BOND_OPTION',
   'GATE_TERMITE_STATION_RENTAL',
+  'GATE_TERMITE_TREATMENT_RENEWAL_249',
   'GATE_UNIT_BAND_PRICING',
   'GATE_VISIT_CLOSEOUT',
   'GATE_WAVEGUARD_EXTEND_EXISTING',
@@ -93,6 +110,7 @@ const PERMANENT_GATES = new Set([
   'GATE_IRRIGATION_APP_PLAN',
   'GATE_IRRIGATION_WEEK_PLAN',
   'GATE_LEAD_INSPECTION_LINK',
+  'GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_RECONCILE',
   'GATE_NEW_CALLER_BOOKING',
   'GATE_PARKED_RUN_DIGEST',
   'GATE_PORTAL_TERMITE_BOND',
@@ -115,6 +133,8 @@ const PERMANENT_GATES = new Set([
   'GATE_ANSWER_GAP_MINING',
   'GATE_ASK_WAVES',
   'GATE_ASK_WAVES_EMERGENCY_CHECK',
+  'GATE_AUTO_DISPATCH_CO_VISIT_PAIRING',
+  'GATE_AUTO_DISPATCH_NEARBY_MULTI_PROPERTY',
   'GATE_AUTO_DISPATCH_ROAD_CHECK',
   'GATE_BEST_TIMES_ROAD_TIMES',
   'GATE_BOOK_AI_SEARCH',
@@ -184,7 +204,8 @@ function gateLifecycleTag(name, description = '') {
   if (PERMANENT_GATES.has(gateName) || PERMANENT_NAME_RE.test(gateName)) {
     return 'permanent';
   }
-  return PERMANENT_GATE_RE.test(`${gateName} ${description || ''}`) ? 'permanent' : 'rollout';
+  const claims = String(description || '').replace(DISCLAIMER_RE, ' ');
+  return PERMANENT_GATE_RE.test(`${gateName} ${claims}`) ? 'permanent' : 'rollout';
 }
 
 function indexLine(name, files, description) {

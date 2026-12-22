@@ -113,7 +113,7 @@ describe("AdminLayoutV2", () => {
     render(<MemoryRouter initialEntries={[`/admin/${path}?id=fixture#context`]}>
       <Routes><Route element={<AdminLayoutV2 />}>
         <Route path={`/admin/${path}`} element={<ForbiddenChild />} />
-        <Route path="/admin/today" element={<div>Authorized schedule</div>} />
+        <Route path="/admin/dispatch" element={<div>Authorized schedule</div>} />
       </Route></Routes>
     </MemoryRouter>);
     expect(await screen.findByText("Authorized schedule")).toBeInTheDocument();
@@ -129,18 +129,18 @@ describe("AdminLayoutV2", () => {
       render(<MemoryRouter initialEntries={[`/admin/${path}?source=fixture`]}>
         <Routes><Route element={<AdminLayoutV2 />}>
           <Route path={`/admin/${path}`} element={<ForbiddenChild />} />
-          <Route path="/admin/today" element={<div>Authorized schedule</div>} />
+          <Route path="/admin/dispatch" element={<div>Authorized schedule</div>} />
         </Route></Routes></MemoryRouter>);
       expect(await screen.findByText("Authorized schedule")).toBeInTheDocument();
       expect(ForbiddenChild).not.toHaveBeenCalled();
     },
   );
 
-  it("lands a technician deep link to an owner-only page on /admin/today", async () => {
+  it("lands a technician deep link to an owner-only page on Schedule (owner 2026-12-21)", async () => {
     adminFetch.mockResolvedValue({ id: 2, name: "Fixture technician", role: "technician" });
     render(<MemoryRouter initialEntries={["/admin/dashboard"]}><Routes><Route element={<AdminLayoutV2 />}>
       <Route path="/admin/dashboard" element={<div>Owner dashboard</div>} />
-      <Route path="/admin/today" element={<div>Field workspace</div>} />
+      <Route path="/admin/dispatch" element={<div>Field workspace</div>} />
     </Route></Routes></MemoryRouter>);
     expect(await screen.findByText("Field workspace")).toBeInTheDocument();
     expect(screen.queryByText("Owner dashboard")).not.toBeInTheDocument();
@@ -159,12 +159,20 @@ describe("AdminLayoutV2", () => {
     </Route></Routes></MemoryRouter>);
     await screen.findByText(path.startsWith("/admin/schedule") ? "Schedule content" : "Today content");
     // No menu button and no side menu on a phone: the Settings tab is the one
-    // full menu (owner 2026-10-29). The top bar keeps search, Ask and the bell.
+    // full menu (owner 2026-10-29). The top bar keeps search, Quote and the bell.
     expect(screen.queryByRole("button", { name: "Open menu" })).not.toBeInTheDocument();
     expect(document.getElementById("admin-sidebar")).toBeNull();
     expect(screen.getByRole("button", { name: "Search pages" })).toBeInTheDocument();
     const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").map((link) => link.textContent);
-    expect(tabs).toEqual(["Today", "Schedule", "Messages", "Customers", "Menu"]);
+    expect(tabs).toEqual(["Schedule", "Messages", "Customers", "Inventory", "Menu"]);
+    // Ask is a bar under the header, Quote took its icon, and the trophy is gone (owner 2026-12-21).
+    const main = document.getElementById("admin-main");
+    expect(within(main).getByRole("button", { name: "Ask Waves" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Ask Waves" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Quote" })).toBeInTheDocument();
+    expect(document.getElementById("tech-today-score")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Quote" }));
+    expect(await screen.findByRole("dialog", { name: "Quote" }, { timeout: 4000 })).toBeInTheDocument();
     const padding = document.getElementById("admin-main").style;
     expect(padding.paddingTop).toMatch(/68px/);
     expect(padding.paddingBottom).toMatch(/72px/);
@@ -213,6 +221,16 @@ describe("AdminLayoutV2", () => {
     for (const name of ["Dashboard", "Quotes", "Money", "Growth"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(false);
     }
+  });
+
+  it.each(["technician", "admin"])("keeps the Quote code in the sidebar on a wider screen for a %s login", async (role) => {
+    adminFetch.mockResolvedValue({ id: 2, name: "Fixture staff", role });
+    render(<MemoryRouter initialEntries={["/admin/customers"]}><Routes><Route element={<AdminLayoutV2 />}>
+      <Route path="/admin/customers" element={<div>Customers content</div>} />
+    </Route></Routes></MemoryRouter>);
+    await screen.findByText("Customers content");
+    fireEvent.click(within(document.getElementById("admin-sidebar")).getByRole("button", { name: "Quote" }));
+    expect(await screen.findByRole("dialog", { name: "Quote" }, { timeout: 4000 })).toBeInTheDocument();
   });
 
   it("gives an admin login the consolidated 5-group sidebar menu", async () => {

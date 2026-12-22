@@ -191,6 +191,8 @@ describe("FocusedBoxMic", () => {
     const onChange = vi.fn();
     await mount(<Controlled onChange={onChange} />);
     const box = screen.getByLabelText("notes");
+    const onDictated = vi.fn((event) => event.target.value);
+    box.parentElement.addEventListener("waves:dictated", onDictated);
     await focusBox();
     box.setSelectionRange(5, 5);
     const mic = await screen.findByRole("button", { name: MIC });
@@ -211,6 +213,8 @@ describe("FocusedBoxMic", () => {
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "world" }) }); });
     await waitFor(() => expect(box).toHaveValue("Hello world"));
     expect(onChange).toHaveBeenCalledWith("Hello world");
+    expect(onDictated).toHaveBeenCalledOnce();
+    expect(onDictated).toHaveReturnedWith("Hello world");
     await waitFor(() => expect(screen.getByText("Send")).toBeEnabled());
     expect(screen.queryByRole("button", { name: /Finish dictation/ })).toBeNull();
     expect(screen.queryByTestId("dictation-uploading-status")).toBeNull();

@@ -165,6 +165,7 @@ const context = () => ({
   service: VISIT,
   visitDate: '2026-10-05',
   turfHeightCapture: false,
+  mowDayCapture: true,
   plannedProducts: { source: 'plan', items: plannedItems() },
   plannedProductsUnavailable: null,
   methods: [
@@ -185,9 +186,26 @@ const context = () => ({
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+const STATIC_RESPONSES = {
+  '/tech-tips': () => TIPS,
+  '/admin/customers/cust-preview': () => ({ customer: { email: 'jordan.sample@example.com' } }),
+  '/admin/dispatch/products/catalog': () => ({ products: CATALOG }),
+};
+
+async function handleStaticOrMowRequest(path, body) {
+  if (path.endsWith('/lawn-assessment/mowing-day')) {
+    await wait(120);
+    return { ok: true, mowingDays: [body?.mowingDay || 'Wed'] };
+  }
+  const hit = Object.entries(STATIC_RESPONSES).find(([suffix]) => path === suffix || path.endsWith(suffix));
+  return hit ? hit[1]() : undefined;
+}
+
 // The fake admin API: no network, ever.
 async function request(path, options = {}) {
   const body = options.body ? JSON.parse(options.body) : null;
+  const quick = await handleStaticOrMowRequest(path, body);
+  if (quick !== undefined) return quick;
   if (path.split('?')[0].endsWith('/lawn-fast/context')) return context();
   if (path.split('?')[0].endsWith('/lawn-fast/sod-rooted')) { sodTicked = true; return { enabled: true, sodRootedOn: '2026-10-06', changed: true }; }
   if (path.includes('/lawn-assessment/service/')) {
@@ -205,12 +223,9 @@ async function request(path, options = {}) {
     const typed = Object.fromEntries(Object.entries(body?.adjustedScores || {}).filter(([, value]) => value != null));
     return { success: true, confirmed: true, assessment: { ...ASSESSMENT, ...typed, confirmed_by_tech: true }, visitAssessment: REVIEW };
   }
-  if (path.endsWith('/tech-tips')) return TIPS;
   if (path.includes('/blog-posts')) return path.includes('?q=') ? { available: true, posts: POSTS } : { available: true, posts: [] };
-  if (path === '/admin/customers/cust-preview') return { customer: { email: 'jordan.sample@example.com' } };
   // The visit's own property areas (the sheet reads nothing customer-wide).
   if (path.endsWith('/property-areas')) return { enabled: true, propertyId: 'prop-preview', customerId: 'cust-preview', addressKey: 'preview', version: 'c'.repeat(64), areas: { beds: null, mosquito: null, lawn: { sqft: LAWN_SQFT, source: 'recorded', reviewedAt: null } } };
-  if (path === '/admin/dispatch/products/catalog') return { products: CATALOG };
   if (path.endsWith('/complete')) {
     await wait(700);
     return { success: true, invoiceId: null };

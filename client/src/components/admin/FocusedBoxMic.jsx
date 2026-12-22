@@ -10,7 +10,7 @@ import { dictationButtonLabel, MicGlyph } from "../tech/DictationButton";
 import DictationTalkBar, { talkBarPhase } from "../tech/DictationTalkBar";
 import { DictationRetryBar, PendingInsertBar } from "./SmsDictationAssist";
 import { useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
-import { boxFits, canAcceptDictatedText, detectDictationChannel, insertDictatedText, isBoxOpen, isEligibleBox, isSearchBar, isSingleLineInput, readSelection, restoreBoxValue } from "../../lib/dictationInsert";
+import { DICTATED_EVENT, boxFits, canAcceptDictatedText, detectDictationChannel, insertDictatedText, isBoxOpen, isEligibleBox, isSearchBar, isSingleLineInput, readSelection, restoreBoxValue } from "../../lib/dictationInsert";
 
 // One Waves mic for every staff multi-line text box that has none of its own
 // (GATE_SERVER_DICTATION). AdminLayoutV2 mounts it once. While an eligible
@@ -565,7 +565,10 @@ function useBoxUndo(pageData, setNotice) {
     const prevValue = el?.value ?? "";
     const result = insertDictatedText(el, text, selection);
     if (!result.ok) setNotice(NOTICES[result.reason]);
-    else if (text) setUndoEntry({ el, prevValue, afterValue: el?.value ?? "", rawValue: null, snippet: text, selection, context, tidied: false });
+    else if (text) {
+      setUndoEntry({ el, prevValue, afterValue: el?.value ?? "", rawValue: null, snippet: text, selection, context, tidied: false });
+      el.dispatchEvent(new Event(DICTATED_EVENT, { bubbles: true }));
+    }
     return result.ok;
   }, [setNotice]);
   const applyPendingInsert = useCallback(() => {
