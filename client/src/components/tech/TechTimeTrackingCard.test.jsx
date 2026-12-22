@@ -46,15 +46,27 @@ describe('TechTimeTrackingCard', () => {
   const clockButton = () => screen.queryByRole('button', { name: /^Clock (in|out)$/ })?.textContent;
 
   it.each([
-    ['no truck, not on shift: Clock in', { truckTracksMe: false }, 'Not on shift yet', /Truck GPS is not tracking your shift/, 'Clock in'],
-    ['no truck, on shift: Clock out', { truckTracksMe: false, clockedIn: true }, 'On shift', /Truck GPS is not tracking your shift/, 'Clock out'],
+    ['no truck, not on shift: Clock in', { truckTracksMe: false }, 'Not on shift yet', /No truck GPS yet. Clock in when you start work/, 'Clock in'],
+    ['no truck, on shift: Clock out', { truckTracksMe: false, clockedIn: true }, 'On shift', /Clock out after your last stop/, 'Clock out'],
     ['truck, not on shift: GPS does it', {}, 'Not on shift yet', /starts your shift at your first stop/, undefined],
-    ['truck, at a stop with no shift: Clock in', {}, 'Not on shift yet', /has not started your shift/, 'Clock in', 'on_site'],
-    ['truck, a stop left after clock-out: Clock in', { todaySummary: { shiftMinutes: 300, jobCount: 4 } }, 'Shift ended', /Clock in again before your next stop/, 'Clock in'],
+    ['truck, at a stop with no shift: Clock in', {}, 'Not on shift yet', /You are at your stop. Tap Clock in/, 'Clock in', 'on_site'],
+    ['truck, a stop left after clock-out: Clock in', { todaySummary: { shiftMinutes: 300, jobCount: 4 } }, 'Clocked out', /Clock in again before your next stop/, 'Clock in'],
     ['truck, on shift: GPS ends it', { clockedIn: true }, 'On shift', /ends it after your last stop/, undefined, 'on_site'],
-    ['truck, on shift, automatic clock-out off: Clock out', { clockedIn: true, truckClockOutActive: false }, 'On shift', /Truck GPS started it/, 'Clock out'],
+    ['truck, on shift, automatic clock-out off: Clock out', { clockedIn: true, truckClockOutActive: false }, 'On shift', /Clock out after your last stop/, 'Clock out'],
   ])('%s', async (_, over, line, note, button, stopStatus) => {
     show([status(over)], stopStatus);
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(clockButton()).toBe(button);
+  });
+
+  // A ride-along day has no stop of its own.
+  it.each([
+    ['on shift', { clockedIn: true }, 'On shift', 'Clock out when your work day is done.', 'Clock out'],
+    ['after clock-out', { todaySummary: { shiftMinutes: 240, jobCount: 0 } }, 'Shift ended', 'Clock in again if you go back to work.', 'Clock in'],
+  ])('no truck and no stop, %s', async (_, over, line, note, button) => {
+    vi.stubGlobal('fetch', vi.fn(async () => response(200, status({ truckTracksMe: false, ...over }))));
+    render(<TechTimeTrackingCard nextStop={null} />);
     expect(await screen.findByText(line)).toBeInTheDocument();
     expect(screen.getByText(note)).toBeInTheDocument();
     expect(clockButton()).toBe(button);

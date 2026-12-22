@@ -51,27 +51,27 @@ function hoursLabel(minutes) {
   return total >= 60 ? `${Math.floor(total / 60)} h ${total % 60} m` : `${total} m`;
 }
 
-function shiftLine({ clockedIn, onBreak, shiftStart, todaySummary }) {
+function shiftLine({ clockedIn, onBreak, shiftStart, todaySummary }, nextStop) {
   if (onBreak) return 'On break';
   if (clockedIn) return shiftStart ? `On shift since ${formatETTime(new Date(shiftStart))}` : 'On shift';
-  return Number(todaySummary?.shiftMinutes) > 0 ? 'Shift ended' : 'Not on shift yet';
+  if (!(Number(todaySummary?.shiftMinutes) > 0)) return 'Not on shift yet';
+  return nextStop ? 'Clocked out' : 'Shift ended';
 }
 
 // The truck's GPS sets the shift for a technician whose own truck is linked. `action`
 // is a step GPS cannot do for this person. `byHand` is the backup inside My hours, for
 // work GPS cannot see: a shop or supplier stop, or a tracker fault.
 function clockSteps({ clockedIn, truckTracksMe, truckClockOutActive, todaySummary }, nextStop) {
-  const next = clockedIn ? 'out' : 'in';
-  if (!truckTracksMe) return { note: 'Truck GPS is not tracking your shift. Clock in and out here.', action: next, byHand: null };
-  if (clockedIn && !truckClockOutActive) return { note: 'Truck GPS started it.', action: next, byHand: null };
-  if (clockedIn) return { note: 'Truck GPS ends it after your last stop.', action: null, byHand: next };
+  if (clockedIn && truckTracksMe && truckClockOutActive) return { note: 'Truck GPS ends it after your last stop.', action: null, byHand: 'out' };
+  if (clockedIn) return { note: nextStop ? 'Clock out after your last stop.' : 'Clock out when your work day is done.', action: 'out', byHand: null };
   const ended = Number(todaySummary?.shiftMinutes) > 0;
   // GPS starts one shift a day, so a stop left after clock-out takes a tap.
-  if (ended && nextStop) return { note: 'Clock in again before your next stop.', action: next, byHand: null };
+  if (ended && nextStop) return { note: 'Clock in again before your next stop.', action: 'in', byHand: null };
+  if (!truckTracksMe) return { note: ended ? 'Clock in again if you go back to work.' : 'No truck GPS yet. Clock in when you start work.', action: 'in', byHand: null };
   // At the first stop with no shift: a tracker fault. A tap that comes before the GPS start is
   // saved is safe: truck-start-apply moves it back to the arrival.
-  if (nextStop?.status === 'on_site') return { note: 'Truck GPS has not started your shift.', action: next, byHand: null };
-  return { note: ended ? null : 'Truck GPS starts your shift at your first stop.', action: null, byHand: next };
+  if (nextStop?.status === 'on_site') return { note: 'You are at your stop. Tap Clock in.', action: 'in', byHand: null };
+  return { note: ended ? null : 'Truck GPS starts your shift at your first stop. Shop or supplier first? Clock in under My hours.', action: null, byHand: 'in' };
 }
 
 const CLOCK_ACTIONS = {
@@ -124,7 +124,7 @@ function ClockCardBody({ status, nextStop, busy, feedback, act }) {
     <section className="tf-card tf-card-main" aria-label="Your shift" data-first={action === 'in' && (nextStop || !(minutes > 0)) ? 'true' : undefined}>
       <div className="flex items-center justify-between gap-2">
         <div>
-          <strong className="tf-shift-line">{shiftLine(status)}</strong>
+          <strong className="tf-shift-line">{shiftLine(status, nextStop)}</strong>
           {note && <p className="tf-muted">{note}</p>}
         </div>
         {minutes > 0 && <span className="tf-tag shrink-0">{hoursLabel(minutes)}</span>}
