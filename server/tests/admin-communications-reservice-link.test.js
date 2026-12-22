@@ -64,6 +64,7 @@ jest.mock('../services/sms-auto-send', () => ({
   hasActiveAutoSendClaim: jest.fn(async () => false),
 }));
 jest.mock('../config/feature-gates', () => ({
+  techQuickLinkTextsLive: () => false,
   isEnabled: () => true,
   gates: {},
   logGateStatus: jest.fn(),
@@ -337,7 +338,7 @@ describe('POST /admin/communications/reservice-link', () => {
     });
   });
 
-  test('401 without a token, 403 for a technician (admin-only mint)', async () => {
+  test('401 without a token, 403 for a technician text link while the switch is off', async () => {
     wireDb(soloCustomer());
     await withServer(async (baseUrl) => {
       const anon = await post(baseUrl, { phone: '9415551234' }, null);

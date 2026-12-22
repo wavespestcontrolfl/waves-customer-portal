@@ -59,18 +59,12 @@ function isAdminUser() {
 
 // --- COMPONENTS ---
 
-function MetricCard({ value, label, sublabel, color = "#18181B" }) {
+function MetricCard({ value, label, sublabel, color = "var(--text-primary)" }) {
   return (
     <UiCard
-      className="relative overflow-hidden rounded-md border-hairline border-zinc-200 bg-white px-4 py-[18px] text-center"
+      className="rounded-md border-hairline border-zinc-200 bg-white px-4 py-[18px] text-center"
     >
       {" "}
-      <div
-        style={{
-          background: color,
-        }}
-        className="absolute [top:0px] [left:50%] [transform:translateX(-50%)] [width:80px] [height:3px] rounded-xs"
-      />{" "}
       <div
         style={{ color }}
         className="text-24 font-medium leading-tight"
@@ -151,10 +145,10 @@ function Sparkline({ data, width = 90, height = 28 }) {
     .join(" ");
   const trending = data[data.length - 1] < data[0]; // lower position = better for rankings
   const lineColor = trending
-    ? "#15803D"
+    ? "var(--waves-ring-quality)"
     : data[data.length - 1] > data[0]
-      ? "#991B1B"
-      : "#A1A1AA";
+      ? "var(--waves-ring-alert)"
+      : "var(--text-tertiary)";
   return (
     <svg width={width} height={height} className="block">
       {" "}
@@ -177,9 +171,9 @@ function Sparkline({ data, width = 90, height = 28 }) {
 }
 function StatusDot({ status }) {
   const colors = {
-    cited: "#15803D",
-    competitor: "#991B1B",
-    no_aio: "#A1A1AA",
+    cited: "var(--waves-ring-quality)",
+    competitor: "var(--waves-ring-alert)",
+    no_aio: "var(--text-tertiary)",
   };
   const labels = {
     cited: "Waves Cited",
@@ -212,7 +206,7 @@ function DeltaArrow({ current, previous }) {
     return (
       <span className="text-ink-secondary text-ui-body font-medium">--</span>
     );
-  const color = diff > 0 ? "#15803D" : "#991B1B";
+  const color = diff > 0 ? "var(--waves-ring-quality)" : "var(--waves-ring-alert)";
   return (
     <span
       style={{
@@ -228,20 +222,20 @@ function DeltaArrow({ current, previous }) {
 function PositionBadge({ pos }) {
   if (pos == null)
     return <span className="text-ink-secondary text-ui-body">--</span>;
-  let bg = "#F4F4F5";
-  let color = "#52525B";
+  let bg = "var(--surface-hover)";
+  let color = "var(--text-secondary)";
   if (pos <= 3) {
-    bg = "#DCFCE7";
-    color = "#15803D";
+    bg = "var(--waves-tint-success-bg)";
+    color = "var(--waves-ring-quality)";
   } else if (pos <= 10) {
-    bg = "#F4F4F5";
-    color = "#18181B";
+    bg = "var(--surface-hover)";
+    color = "var(--text-primary)";
   } else if (pos <= 20) {
-    bg = "#FEF3C7";
-    color = "#A16207";
+    bg = "var(--waves-tint-warn-bg)";
+    color = "var(--waves-ring-gold)";
   } else {
-    bg = "#FEE2E2";
-    color = "#991B1B";
+    bg = "var(--waves-tint-alert-bg)";
+    color = "var(--waves-ring-alert)";
   }
   return (
     <span
@@ -413,17 +407,17 @@ export default function WavesSEODashboard() {
         {
           name: "Google AIO presence",
           pct: total > 0 ? ((withAIO / total) * 100).toFixed(1) : 0,
-          color: "#15803D",
+          color: "var(--waves-ring-quality)",
         },
         {
           name: "LLM linked citations",
           pct: llmStats.citationRate ?? null,
-          color: "#18181B",
+          color: "var(--waves-ocean)",
         },
         {
           name: "LLM brand mentions",
           pct: llmStats.mentionRate ?? null,
-          color: "#15803D",
+          color: "var(--waves-ring-quality)",
         },
       ],
       competitorMentions,
@@ -570,31 +564,31 @@ export default function WavesSEODashboard() {
               value={`${aiOverview.sourceCoverage}%`}
               label="Source Coverage"
               sublabel="across tracked keywords"
-              color={"#18181B"}
+              color={"var(--text-primary)"}
             />{" "}
             <MetricCard
               value={`${aiOverview.recommendRate}%`}
               label="Legacy GEO Score"
               sublabel="SERP source signal"
-              color={"#15803D"}
+              color={"var(--waves-ring-quality)"}
             />{" "}
             <MetricCard
               value={`${aiOverview.sourceRate}%`}
               label="AIO Source Rate"
               sublabel="of AIO results"
-              color={"#18181B"}
+              color={"var(--text-primary)"}
             />{" "}
             <MetricCard
               value={aiOverview.citations}
               label="Source Appearances"
               sublabel="legacy SERP source flags"
-              color={"#18181B"}
+              color={"var(--text-primary)"}
             />{" "}
             <MetricCard
               value={aiOverview.gaps}
               label="Gaps"
               sublabel="missing opportunities"
-              color={"#991B1B"}
+              color={"var(--waves-ring-alert)"}
             />{" "}
           </div>
           {/* Provider Visibility + Competitor Mentions */}
@@ -748,16 +742,16 @@ export default function WavesSEODashboard() {
                       style={{
                         background:
                           qw.effort === "Low"
-                            ? "#DCFCE7"
+                            ? "var(--waves-tint-success-bg)"
                             : qw.effort === "Medium"
-                              ? "#FEF3C7"
-                              : "#FEE2E2",
+                              ? "var(--waves-tint-warn-bg)"
+                              : "var(--waves-tint-alert-bg)",
                         color:
                           qw.effort === "Low"
-                            ? "#15803D"
+                            ? "var(--waves-ring-quality)"
                             : qw.effort === "Medium"
-                              ? "#A16207"
-                              : "#991B1B",
+                              ? "var(--waves-ring-gold)"
+                              : "var(--waves-ring-alert)",
                       }}
                       className="[padding:3px_10px] rounded-md text-ui-body font-medium"
                     >
@@ -799,31 +793,31 @@ export default function WavesSEODashboard() {
             <MetricCard
               value={rankSummary.avgPosition}
               label="Avg Position"
-              color={"#18181B"}
+              color={"var(--text-primary)"}
             />{" "}
             <MetricCard
               value={rankSummary.top3Count}
               label="Top 3"
               sublabel="keywords in top 3"
-              color={"#18181B"}
+              color={"var(--text-primary)"}
             />{" "}
             <MetricCard
               value={rankSummary.top10Count}
               label="Top 10"
               sublabel="page 1 rankings"
-              color={"#15803D"}
+              color={"var(--waves-ring-quality)"}
             />{" "}
             <MetricCard
               value={rankSummary.mapPackCount}
               label="Map Pack"
               sublabel="in local 3-pack"
-              color={"#18181B"}
+              color={"var(--text-primary)"}
             />{" "}
             <MetricCard
               value={`${rankSummary.improvingCount}/${rankSummary.total}`}
               label="Improving"
               sublabel={`${rankSummary.decliningCount} declining`}
-              color={"#18181B"}
+              color={"var(--text-primary)"}
             />{" "}
           </div>
           {/* Movement Summary + Filters */}

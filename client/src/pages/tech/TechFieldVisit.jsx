@@ -1,5 +1,6 @@
 import { ArrowLeft, MapPin, Navigation } from 'lucide-react';
-import { stopPropertyAlerts, stopStatusLabel, TERMINAL_STATUSES, visitActionService } from './routeStops';
+import EmailBouncedNote from '../../components/schedule/EmailBouncedNote';
+import { stopEmailBounced, stopPropertyAlerts, stopStatusLabel, TERMINAL_STATUSES, visitActionService } from './routeStops';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import GateNavigationPanel from '../../components/tech/GateNavigationPanel';
 import VisitSopButtons from '../../components/protocols/VisitSop';
@@ -104,6 +105,7 @@ export default function TechFieldVisit({ stop, targetService = null, loading, er
     <section className="tf-card tf-card-main">
       <VisitHeading stop={stop} service={service} />
       <VisitAlerts stop={stop} />
+      <EmailBouncedNote bounced={stopEmailBounced(stop)} className="tf-alert" />
       <VisitActionButtons
         stop={stop} service={service} requested={requested} status={status}
         outOfSync={outOfSync} liveCount={live.length} pending={pending} busy={busy}
