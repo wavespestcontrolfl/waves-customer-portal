@@ -16,14 +16,17 @@ jest.mock('../middleware/admin-auth', () => ({
 }));
 
 const express = require('express');
-const request = require('supertest');
 
 test('a failed invoices read answers an error and does not fall back to payments', async () => {
   const app = express();
   app.use('/tax', require('../routes/admin-tax'));
   app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
-  const res = await request(app).get('/tax/accounts-receivable');
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/tax/accounts-receivable`);
+  const body = await res.json();
+  await new Promise((resolve) => server.close(resolve));
   expect(res.status).toBe(500);
-  expect(res.body).toEqual({ error: 'read failed' });
+  expect(body).toEqual({ error: 'read failed' });
   expect(mockDb.mock.calls.map(([table]) => table)).toEqual(['invoices']);
 });

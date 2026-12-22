@@ -11,8 +11,8 @@ const describeDb = SKIP ? describe.skip : describe;
 
 describeDb('lists that missed rows (live Postgres)', () => {
   const express = require('express');
-  const request = require('supertest');
   let db;
+  let server;
   const made = [];
   const insert = async (table, row) => {
     const [r] = await db(table).insert(row).returning('*');
@@ -22,6 +22,7 @@ describeDb('lists that missed rows (live Postgres)', () => {
   beforeAll(() => { db = require('../models/db'); });
   afterEach(() => jest.useRealTimers());
   afterAll(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
     for (const [table, id] of made) await db(table).where({ id }).del();
     await db.destroy();
   });
@@ -79,7 +80,9 @@ describeDb('lists that missed rows (live Postgres)', () => {
     const app = express();
     app.use('/tax', require('../routes/admin-tax'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
-    const page = async (query) => (await request(app).get(`/tax/expenses?year=2031&quarter=Q1&${query}`)).body;
+    server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    const page = async (query) => (await fetch(`http://127.0.0.1:${server.address().port}/tax/expenses?year=2031&quarter=Q1&${query}`)).json();
 
     const pages = [await page('limit=2&page=1'), await page('limit=2&page=2'), await page('limit=2&page=3')];
     expect(pages.map((p) => p.total)).toEqual([5, 5, 5]);
