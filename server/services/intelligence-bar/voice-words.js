@@ -79,7 +79,6 @@ function fold(words) {
 
 // A year in digits or as it is said: "2028", "twenty twenty eight".
 const YEAR = '(20\\d\\d|20 [23]\\d)';
-const plusDays = (now, days) => etDateString(addETDays(now, days));
 
 // Every reading of a weekday. "Thursday" said on a Thursday, and "next Thursday" while one is still ahead this week,
 // have two; the first is always the owner's rule (2026-11-06: "next" is the first one after today).
@@ -88,10 +87,10 @@ function weekdayReadings(now, name, word) {
   const ahead = (WEEKDAYS.indexOf(name) - today + 7) % 7;
   if (word === 'next') {
     const stillThisWeek = ahead > 0 && today !== 0 && (today + ahead <= 7);
-    return stillThisWeek ? [plusDays(now, ahead), plusDays(now, ahead + 7)] : [plusDays(now, ahead || 7)];
+    return stillThisWeek ? [etDateString(addETDays(now, ahead)), etDateString(addETDays(now, ahead + 7))] : [etDateString(addETDays(now, ahead || 7))];
   }
-  if (ahead === 0) return word ? [plusDays(now, 0)] : [plusDays(now, 0), plusDays(now, 7)];
-  return [plusDays(now, ahead)];
+  if (ahead === 0) return word ? [etDateString(addETDays(now, 0))] : [etDateString(addETDays(now, 0)), etDateString(addETDays(now, 7))];
+  return [etDateString(addETDays(now, ahead))];
 }
 
 // Month 1-12 and a day, no year said = the next time that day comes. Null when there is no such day.
@@ -125,9 +124,9 @@ const DAY_FORMS = [
   [new RegExp(`\\b(?:${WEEKDAY} )?(\\d{1,2})/(\\d{1,2})(?:/(20\\d\\d))?\\b`, 'g'), (m, now) => checked(monthDay(now, Number(m[2]), Number(m[3]), m[4]), m[1])],
   [new RegExp(`\\b(?:(?:this|next) )?${WEEKDAY} the (\\d{1,2})(?:st|nd|rd|th)\\b`, 'g'), (m, now) => checked(dayOfMonth(now, Number(m[2])), m[1])],
   [/\bthe (\d{1,2})(?:st|nd|rd|th)\b(?! (?:street|avenue|ave|st|place|terrace|court|drive|floor))/g, (m, now) => checked(dayOfMonth(now, Number(m[1])))],
-  [/\bday after tomorrow\b/g, (m, now) => [plusDays(now, 2)]],
-  [/\btomorrow\b/g, (m, now) => [plusDays(now, 1)]],
-  [/\btoday\b/g, (m, now) => [plusDays(now, 0)]],
+  [/\bday after tomorrow\b/g, (m, now) => [etDateString(addETDays(now, 2))]],
+  [/\btomorrow\b/g, (m, now) => [etDateString(addETDays(now, 1))]],
+  [/\btoday\b/g, (m, now) => [etDateString(addETDays(now, 0))]],
   [new RegExp(`\\b(?:(this|next)(?: coming)? |(coming) )?${WEEKDAY}\\b`, 'g'), (m, now) => weekdayReadings(now, m[3], m[1] || m[2])],
 ];
 const DAY_NOT_READ = new RegExp('\\b(?:yesterday|tonight|last (?:week|month|' + WEEKDAYS.join('|') + ')|weekend|(?:next|this|following|every) (?:week|month|year)|'
