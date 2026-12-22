@@ -3,6 +3,7 @@ const SKIP = !process.env.DATABASE_URL;
 
 (SKIP ? describe.skip : describe)('mosquito, rodent and bed bug usage match the protocols (real PG)', () => {
   const migration = require('../models/migrations/20261222060000_mosquito_rodent_bed_bug_usage');
+  const keepNotes = require('../models/migrations/20261222070000_usage_lists_keep_office_notes');
   const BARRIER = 'Mosquito Treatment - Essential Barrier';
   const IGR = 'Mosquito Treatment - IGR';
   const TYPES = [BARRIER, IGR, 'Rodent Bait', 'Commercial Rodent Bait', 'Bed Bug Treatment'];
@@ -22,9 +23,9 @@ const SKIP = !process.env.DATABASE_URL;
       }
       await trx('service_product_usage').whereIn('service_type', TYPES).del();
       await trx('service_product_usage').insert([
-        { service_type: BARRIER, product_id: ids['LESCO Crosscheck Plus'], usage_amount: 3, usage_unit: 'oz', usage_per_1000sf: 0.5, is_primary: true },
-        { service_type: IGR, product_id: ids['Tekko Pro IGR'], usage_amount: 1, usage_unit: 'oz', usage_per_1000sf: null, is_primary: false },
-        { service_type: 'Rodent Bait', product_id: ids['Contrac Blox'], usage_amount: 4, usage_unit: 'blocks', usage_per_1000sf: null, is_primary: true },
+        { service_type: BARRIER, product_id: ids['LESCO Crosscheck Plus'], usage_amount: 3, usage_unit: 'oz', usage_per_1000sf: 0.5, is_primary: true, notes: '[usage:max_base_or_per_1000] Standard barrier adulticide for monthly/seasonal mosquito programs.' },
+        { service_type: IGR, product_id: ids['Tekko Pro IGR'], usage_amount: 1, usage_unit: 'oz', usage_per_1000sf: null, is_primary: false, notes: 'IGR added where breeding pressure exists.' },
+        { service_type: 'Rodent Bait', product_id: ids['Contrac Blox'], usage_amount: 4, usage_unit: 'blocks', usage_per_1000sf: null, is_primary: true, notes: '2-4 blocks per tamper-resistant station' },
       ]);
       await work(trx);
       throw rollback;
@@ -53,5 +54,25 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await list(trx, 'Rodent Bait')).toEqual({ 'Contrac Blox': '5 blocks' });
     expect(await list(trx, BARRIER)).toEqual({ 'LESCO Crosscheck Plus': '3 oz +0.5/1000' });
     expect(await list(trx, IGR)).toEqual({ 'Tekko Pro IGR': '3 fl_oz' });
+  }));
+
+  test('a list whose notes the office edited comes back as it was; the others keep the protocol products', () => rolledBack(async (trx) => {
+    await trx('service_product_usage').where({ service_type: 'Rodent Bait' }).update({ notes: 'Ask Adam first' });
+    const before = await trx('service_product_usage').where({ service_type: 'Rodent Bait' });
+    await migration.up(trx);
+    await keepNotes.up(trx);
+    await keepNotes.up(trx);
+    expect(await trx('service_product_usage').where({ service_type: 'Rodent Bait' })).toEqual(before);
+    expect(await list(trx, BARRIER)).toEqual({ 'Suspend Polyzone': '3.3 fl_oz' });
+    expect(await list(trx, IGR)).toEqual({ 'Tekko Pro IGR': '3 fl_oz' });
+    expect(await trx('audit_log').where('action', 'migration:20261222070000:usage')).toHaveLength(1);
+  }));
+
+  test('a list the office changed after the update is left alone', () => rolledBack(async (trx) => {
+    await trx('service_product_usage').where({ service_type: 'Rodent Bait' }).update({ notes: 'Ask Adam first' });
+    await migration.up(trx);
+    await trx('service_product_usage').where({ service_type: 'Rodent Bait' }).update({ usage_amount: 5 });
+    await keepNotes.up(trx);
+    expect(await list(trx, 'Rodent Bait')).toEqual({ 'Tomcat Bait Chunx with Bromethalin': '5 blocks' });
   }));
 });
