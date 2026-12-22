@@ -12,10 +12,12 @@ const { staffPastVisitFilter } = require('./technician-visit-scope');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NO_CODE = { url: null };
 
-// The same three facts the automatic ask reads from the visit's record (visit-completion-packets.js).
+// The same facts the automatic ask reads from the visit's record (visit-completion-packets.js). A report kept from the
+// customer means no ask either.
 function askWasOn(notes) {
-  return notes?.requestReview === true
-    && (!notes.reviewSuppression || notes.reviewSuppression === 'invoice_created')
+  return notes?.requestReview === true && notes.internalOnlyCompletion !== true
+    && !require('./post-visit-followup').completionReviewSuppressed(notes.reviewSuppression, notes)
+    && (!notes.typedReportDelivery || notes.typedReportDelivery === 'auto_send')
     && (!notes.visitOutcome || notes.visitOutcome === 'completed');
 }
 
@@ -26,8 +28,7 @@ async function visitReviewCode(req, visitId) {
     .first('scheduled_services.customer_id');
   const customer = visit && await db('customers').where({ id: visit.customer_id }).whereNull('deleted_at').first();
   if (!customer) return NO_CODE;
-  const record = await db('service_records').where({ scheduled_service_id: visitId }).orderBy('created_at', 'desc')
-    .first('structured_notes');
+  const record = await require('./staff-review-text').visitRecord(visitId);
   if (!askWasOn(record?.structured_notes)) return NO_CODE;
   if (await require('./review-request').resultsVisitSkipFor({ customerId: customer.id, scheduledServiceId: visitId })) return NO_CODE;
   if (await require('./review-ask-drafter').__private.checkRecentFriction(customer)) return NO_CODE;

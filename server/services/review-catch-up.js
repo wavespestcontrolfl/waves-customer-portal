@@ -7,7 +7,9 @@
  */
 const db = require('../models/db');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+const { toE164 } = require('../utils/phone');
 const { dateOnly } = require('./visit-groups');
+const { getServiceContactSmsRecipient } = require('./customer-contact');
 const { ASK_TOUCH_SQL } = require('./review-outreach-templates');
 
 const SERVED_WITHIN_DAYS = 180;
@@ -27,7 +29,6 @@ function candidates() {
       AND sr.structured_notes->>'visitOutcome' IN ('incomplete', 'customer_declined'))`)
     .whereNull('customers.deleted_at')
     .whereRaw('customers.has_left_google_review IS NOT TRUE')
-    .whereRaw("COALESCE(customers.phone, '') <> ''")
     .whereNotExists(customerRows('google_reviews'))
     .whereNotExists(customerRows('review_requests').whereRaw('(review_requests.sms_sent_at IS NOT NULL OR review_requests.sent_at IS NOT NULL OR review_requests.redirected_at IS NOT NULL)')
       .whereRaw(ASK_TOUCH_SQL))
@@ -36,7 +37,16 @@ function candidates() {
       .whereRaw("(notification_prefs.review_request IS FALSE OR notification_prefs.sms_enabled IS FALSE OR notification_prefs.review_request_channel = 'email')"))
     .distinctOn('customers.id')
     .orderBy(['customers.id', { column: 'visit.scheduled_date', order: 'desc' }])
-    .select('customers.id', 'customers.first_name', 'customers.last_name', 'customers.city', 'visit.service_type', 'visit.scheduled_date');
+    .select('customers.*', 'visit.service_type', 'visit.scheduled_date');
+}
+
+// The number the text would really go to (customer-contact.js), without the ones that said STOP.
+async function reachable(rows) {
+  const held = await require('./recipient-optin').optinHeldPhoneKeys(rows.map((row) => row.id));
+  const phoneOf = new Map(rows.map((row) => [row.id, toE164(getServiceContactSmsRecipient(row, { heldPhoneKeys: held.get(String(row.id)) || null }).phone)]));
+  const stopped = new Set(await db('messaging_suppression').whereIn('phone', [...new Set(phoneOf.values())].filter(Boolean))
+    .where({ active: true }).pluck('phone'));
+  return rows.filter((row) => phoneOf.get(row.id) && !stopped.has(phoneOf.get(row.id)));
 }
 
 // An ask can also be a text someone typed by hand, which leaves no review_requests row. Stops one past the list's length.
@@ -52,7 +62,7 @@ async function neverAsked(rows) {
 }
 
 async function reviewCatchUpList() {
-  const never = await neverAsked(await db.from(candidates().as('list')).orderBy('scheduled_date', 'desc').orderBy('id'));
+  const never = await neverAsked(await reachable(await db.from(candidates().as('list')).orderBy('scheduled_date', 'desc').orderBy('id')));
   return {
     days: SERVED_WITHIN_DAYS,
     more: never.length > LIST_LIMIT,

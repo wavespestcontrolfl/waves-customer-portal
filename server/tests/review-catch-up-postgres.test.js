@@ -73,6 +73,7 @@ postgres('never asked for a review', () => {
     ['no longer a customer', () => customer({ active: false })],
     ['removed', () => customer({ deleted_at: new Date() })],
     ['no phone', () => customer({ phone: '' })],
+    ['a number that said STOP', async () => trx('messaging_suppression').insert({ phone: (await trx('customers').where({ id: await customer() }).first('phone')).phone, reason: 'opted_out', active: true })],
     ['a matched Google review', async () => trx('google_reviews').insert({ customer_id: await customer(), google_review_id: `t-${randomUUID()}`, star_rating: 5, reviewer_name: 'S', location_id: 'parrish' })],
     ['asked before, even years ago', async () => trx('review_requests').insert({ customer_id: await customer(), token: randomUUID().replace(/-/g, ''), status: 'sent', sms_sent_at: new Date('2024-01-05T15:00:00Z') })],
     ['scanned a review code', async () => trx('review_requests').insert({ customer_id: await customer(), token: randomUUID().replace(/-/g, ''), status: 'pending', redirected_at: new Date() })],

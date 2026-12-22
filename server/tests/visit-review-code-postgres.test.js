@@ -76,6 +76,9 @@ postgres('the review code of a finished visit', () => {
     ['turned off in the Wrap-up', { requestReview: false }],
     ['never offered', { requestReview: undefined }],
     ['held back', { reviewSuppression: 'callback' }],
+    ['kept to email', { reviewChannel: 'email_disabled' }],
+    ['on a report kept from the customer', { typedReportDelivery: 'internal_only' }],
+    ['on a visit for the office only', { internalOnlyCompletion: true }],
     ['on a visit that was not done', { visitOutcome: 'customer_declined' }],
   ])('no code when the review ask was %s', async (_label, patch) => {
     await notes(patch);
@@ -95,6 +98,14 @@ postgres('the review code of a finished visit', () => {
       await earlier(60);
       expect((await visitReviewCode(asTech(), visitId)).url).toBeTruthy();
     } finally { delete process.env.GATE_REVIEW_ASK_RESULTS_VISIT; }
+  });
+
+  it('reads the record the finish saved, not a newer one on the same visit', async () => {
+    const saved = await trx('service_records').where({ scheduled_service_id: visitId }).first('id');
+    await trx('service_records').insert({ customer_id: customerId, scheduled_service_id: visitId, technician_id: tech, service_date: day(0), service_type: 'Pest Control', created_at: new Date(Date.now() + 60000), structured_notes: JSON.stringify({ requestReview: false }) });
+    expect(await visitReviewCode(asTech(), visitId)).toEqual(NONE); // no finish on file: the newest
+    const finish = jest.spyOn(require('../services/completion-attempts'), 'completionStatusForService').mockResolvedValue({ serviceRecordId: saved.id });
+    try { expect((await visitReviewCode(asTech(), visitId)).url).toBeTruthy(); } finally { finish.mockRestore(); }
   });
 
   it('no code for a customer who already reviewed or turned review texts off', async () => {
