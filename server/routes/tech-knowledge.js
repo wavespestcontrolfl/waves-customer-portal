@@ -16,6 +16,7 @@ const {
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../services/inventory-units');
 const { spreaderForMixRow, spreaderInfoForProduct } = require('../services/spreader-settings');
 const { resolveProductUseSites } = require('../services/product-use-rates');
+const { photoFile, photosForSpecies } = require('../services/species-library-photos');
 
 const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
 const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
@@ -285,6 +286,7 @@ function loadReferenceSpecies(query) {
       traits: Array.isArray(e.traits) ? e.traits : [],
       techNotes: e.tech_notes ? technicianText(e.tech_notes) : null,
       aliases: [...new Set([...(e.aliases || []), ...(e.aka || [])].map(clean).filter(Boolean))],
+      libraryPhotos: photosForSpecies(e.slug),
     }))
     .filter((item) => matchesQuery([
       item.title, item.category, item.verdict, item.whatItMeans, item.techNotes, item.aliases.join(' '),
@@ -325,6 +327,18 @@ router.get('/reference', async (req, res, next) => {
       },
     });
   } catch (err) { next(err); }
+});
+
+// GET /api/tech/knowledge/species-photos/:id?size=small
+// One Pest ID picture, behind the same staff sign-in as the list. The day-long
+// cache is the phone's own (private), so scrolling back costs no data.
+router.get('/species-photos/:id', (req, res, next) => {
+  const file = photoFile(req.params.id, { small: req.query.size === 'small' });
+  if (!file) return res.status(404).json({ error: 'Photo not found' });
+  return res.sendFile(file, { cacheControl: false, headers: { 'Cache-Control': 'private, max-age=86400' } }, (err) => {
+    // ECONNABORTED: the row scrolled away before its picture finished.
+    if (err && err.code !== 'ECONNABORTED' && !res.headersSent) next(err);
+  });
 });
 
 // POST /api/tech/knowledge/query

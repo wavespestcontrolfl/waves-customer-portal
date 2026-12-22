@@ -11,9 +11,14 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
+jest.mock('../services/service-report/visit-promises', () => ({
+  ...jest.requireActual('../services/service-report/visit-promises'), openVisitPromises: jest.fn(async () => []),
+}));
+
 const knex = require('knex');
 const { randomUUID } = require('crypto');
 const logger = require('../services/logger');
+const { openVisitPromises } = require('../services/service-report/visit-promises');
 const spokenAlerts = require('../services/spoken-alerts');
 
 const describeDb = SKIP ? describe.skip : describe;
@@ -36,6 +41,7 @@ describeDb('spoken alerts dry run', () => {
   afterAll(async () => { await database.destroy(); });
   beforeEach(async () => {
     jest.clearAllMocks();
+    openVisitPromises.mockResolvedValue([]);
     sequence = 0;
     trx = await database.transaction();
     mockPg = trx;
@@ -82,6 +88,23 @@ describeDb('spoken alerts dry run', () => {
   }
   const rows = () => trx('spoken_alerts').orderBy('created_at');
   const engineOff = (payload, now = NOW) => spokenAlerts.noteEngineOff({ tech, payload, now });
+  const missed = (callLogId, now = NOW) => spokenAlerts.noteMissedCall({ callLogId, now });
+  // A call nobody answered and its open bell, five minutes later.
+  async function addMissedCall(customerId, { seconds = -400, phone = '+12025550101', bell = {} } = {}) {
+    const [call] = await trx('call_log').insert({
+      customer_id: customerId, direction: 'inbound', from_phone: phone, to_phone: '+12025550199', status: 'no-answer', answered_by: 'missed',
+      twilio_call_sid: `CA-synthetic-${++sequence}`, created_at: at(seconds),
+    }).returning('id');
+    await trx('notifications').insert({
+      recipient_type: 'admin', category: 'missed_call', title: 'Missed call', created_at: at(seconds + 300),
+      metadata: JSON.stringify({ triggerKey: 'customer_missed_call', payload: { callLogId: call.id } }), ...bell,
+    });
+    return call.id;
+  }
+  const addPrefs = (customerId, prefs) => trx('property_preferences').insert({ customer_id: customerId, ...prefs });
+  const byTrip = async (id) => (await rows()).find((row) => row.trigger_ref === id);
+  const ids = (row) => row.items.map((item) => item.id);
+  const logged = () => JSON.stringify(Object.values(logger).flatMap((fn) => fn.mock.calls));
   const text = (messageSid, now = NOW) => spokenAlerts.noteText({ messageSid, now });
 
   test('a route customer texts while the engine is off: one row, the message id and the topic only', async () => {
@@ -283,6 +306,140 @@ describeDb('spoken alerts dry run', () => {
     const outcome = Object.fromEntries((await rows()).map((row) => [row.trigger_ref, row.outcome]));
     expect(outcome).toEqual({ 'trip-1': 'expired', 'trip-2': 'expired', 'trip-3': 'dry_run' });
     expect((await rows()).find((row) => row.trigger_ref === 'trip-3').items).toEqual([{ id: `text:${sid}`, code: 'way_in' }]);
+  });
+
+  test('a missed call from a route customer: now when parked, at the next engine off when driving, once', async () => {
+    const customer = await addCustomer('+12025550101');
+    const visit = await addVisit(customer);
+    await logTrip('trip-start', -900);
+    await logTrip('trip-end', -600);
+    const first = await addMissedCall(customer);
+    await missed(first);
+    await missed(first);
+    expect(await rows()).toMatchObject([{
+      kind: 'call', trigger_ref: first, scheduled_service_id: visit, outcome: 'dry_run', items: [{ id: `call:${first}`, code: 'missed' }],
+    }]);
+
+    await logTrip('trip-start', -200, 'trip-2');
+    const second = await addMissedCall(customer, { seconds: -350 });
+    await missed(second);
+    expect(await rows()).toHaveLength(1);
+    await engineOff(await logTrip('trip-end', -5, 'trip-2', -1));
+    expect(ids(await byTrip('trip-2'))).toEqual([`call:${second}`]);
+  });
+
+  test('a missed call stays silent off the route, once read or closed, and when somebody has called back', async () => {
+    const customer = await addCustomer('+12025550101');
+    await addVisit(customer);
+    await logTrip('trip-end', -600);
+    const stranger = await addMissedCall(await addCustomer('+12025550102'), { phone: '+12025550102' });
+    const read = await addMissedCall(customer, { bell: { read_at: at(-50) } });
+    const done = await addMissedCall(customer, { bell: { done_at: at(-50) } });
+    for (const id of [stranger, read, done]) await missed(id);
+    expect(await rows()).toEqual([]);
+    await engineOff(trip('trip-end', -20, 'trip-1'));
+    expect(await rows()).toMatchObject([{ outcome: 'nothing_to_say', items: [] }]);
+
+    const calledBack = await addMissedCall(customer);
+    await trx('call_log').insert({
+      customer_id: customer, direction: 'outbound', from_phone: '+12025550199', to_phone: '+12025550101', status: 'completed',
+      bridged_at: at(-100), created_at: at(-110), metadata: JSON.stringify({ customer_leg: { status: 'completed', duration_seconds: '42' } }),
+    });
+    await missed(calledBack);
+    expect(await rows()).toHaveLength(1);
+    await engineOff(trip('trip-end', -5, 'trip-2'));
+    expect(await byTrip('trip-2')).toMatchObject({ outcome: 'nothing_to_say', items: [] });
+  });
+
+  test('house facts: on arrival only, at most 3, once per visit, and no word or code in the row or the log', async () => {
+    openVisitPromises.mockResolvedValue([{ description: `Look at the ${SECRET} shed` }]);
+    const customer = await addCustomer('+12025550101');
+    await addPrefs(customer, {
+      pet_details: `Two dogs, ${SECRET}`, access_notes: 'Side gate on the left. The gate code is 4821', parking_notes: 'Park on the street', property_gate_code: '4821',
+    });
+    await trx('home_notes').insert({ customer_id: customer, body: 'Beehive by the shed', updated_by_type: 'admin' });
+    const visit = await addVisit(customer);
+    await engineOff(await logTrip('trip-end', -80, 'trip-0'));
+    expect(await byTrip('trip-0')).toMatchObject({ outcome: 'nothing_to_say', items: [] });
+
+    await trx('scheduled_services').where({ id: visit }).update({ arrived_at: at(-20) });
+    await engineOff(await logTrip('trip-end', -5, 'trip-1'));
+    expect(await byTrip('trip-1')).toMatchObject({
+      scheduled_service_id: visit, outcome: 'dry_run', dropped: 0,
+      items: ['pet', 'way_in', 'parking'].map((code) => ({ id: `house:${code}:${customer}`, code })),
+    });
+    // He moves the truck on the same visit.
+    await engineOff(await logTrip('trip-end', -2, 'trip-2'));
+    expect(await byTrip('trip-2')).toMatchObject({ outcome: 'nothing_to_say', items: [] });
+    expect(JSON.stringify(await rows()) + logged()).not.toMatch(/4821|Zanzibar|dogs|gate on|street|Beehive/i);
+  });
+
+  test('house facts: the promise and the house note fill the room that is left', async () => {
+    openVisitPromises.mockResolvedValue([{ description: 'Treat the shed' }, { description: 'Bring a ladder' }]);
+    const customer = await addCustomer('+12025550101');
+    await trx('home_notes').insert({ customer_id: customer, body: 'Beehive by the shed', updated_by_type: 'admin' });
+    await addVisit(customer, { arrived_at: at(-20) });
+    await engineOff(await logTrip('trip-end', -5));
+    expect(ids(await byTrip('trip-1'))).toEqual([`house:promise:${customer}`, `house:house_note:${customer}`]);
+  });
+
+  test('the open report of an earlier stop is said once, at another stop, and never for the house where he stands', async () => {
+    const before = await addCustomer('+12025550102');
+    const here = await addCustomer('+12025550101');
+    const open = await addVisit(before, { arrived_at: at(-3000) });
+    const [done, notReached] = [await addCustomer('+12025550103'), await addCustomer('+12025550104')];
+    await addVisit(done, { arrived_at: at(-6000), status: 'completed' });
+    await addVisit(notReached);
+    // Two services at this house: the other one is no earlier report.
+    await addVisit(here, { arrived_at: at(-21) });
+    const visit = await addVisit(here, { arrived_at: at(-20) });
+    // An engine off that is no arrival at a visit names no report.
+    await engineOff(await logTrip('trip-end', -1000, 'gas', -998), at(-990));
+    expect(await byTrip('gas')).toMatchObject({ outcome: 'nothing_to_say', items: [] });
+
+    await engineOff(await logTrip('trip-end', -5));
+    expect(await byTrip('trip-1')).toMatchObject({ scheduled_service_id: visit, items: [{ id: `report:${open}`, code: 'open' }] });
+    await engineOff(await logTrip('trip-end', -2, 'trip-2'));
+    expect(await byTrip('trip-2')).toMatchObject({ outcome: 'nothing_to_say', items: [] });
+  });
+
+  test("another technician's visit: no house fact and no report", async () => {
+    const other = await addTech(null);
+    const customer = await addCustomer('+12025550101');
+    await addPrefs(customer, { pet_details: 'Two dogs' });
+    await addVisit(customer, { technician_id: other.id, arrived_at: at(-20) });
+    await addVisit(await addCustomer('+12025550102'), { technician_id: other.id, arrived_at: at(-3000) });
+    await engineOff(await logTrip('trip-end', -5));
+    expect(await rows()).toMatchObject([{ technician_id: tech.id, outcome: 'other_tech', items: [] }]);
+  });
+
+  test('one message: texts, missed calls, this house, the open report; over 50 words the end is left out and stays unheard', async () => {
+    const long = Array.from({ length: 20 }, () => 'dog').join(' ');
+    const before = await addCustomer('+12025550102');
+    const here = await addCustomer('+12025550101');
+    await addPrefs(here, { pet_details: long, access_notes: 'Side gate on the left' });
+    const report = `report:${await addVisit(before, { arrived_at: at(-3000) })}`;
+    await addVisit(here, { arrived_at: at(-20) });
+    const elsewhere = await addText(before, 'Did my invoice go out?', { seconds: -500, from: '+12025550102' });
+    const mine = await addText(here, 'The gate is open', { seconds: -100 });
+    const call = await addMissedCall(before, { phone: '+12025550102' });
+    await engineOff(await logTrip('trip-end', -5));
+    // 7 + 7 + 6 + 21 + 8 words, then 8 more would pass 50.
+    expect(await byTrip('trip-1')).toMatchObject({ outcome: 'dry_run', dropped: 1 });
+    expect(ids(await byTrip('trip-1'))).toEqual([`text:${mine}`, `text:${elsewhere}`, `call:${call}`, `house:pet:${here}`, `house:way_in:${here}`]);
+    await engineOff(await logTrip('trip-end', -2, 'trip-2'));
+    expect(await byTrip('trip-2')).toMatchObject({ dropped: 0, items: [{ id: report, code: 'open' }] });
+  });
+
+  test('a finished day is silent, with a house on file and an open missed call', async () => {
+    const customer = await addCustomer('+12025550101');
+    await addPrefs(customer, { pet_details: 'Two dogs' });
+    await addVisit(customer, { status: 'completed', arrived_at: at(-20) });
+    await logTrip('trip-end', -600);
+    await missed(await addMissedCall(customer));
+    expect(await rows()).toEqual([]);
+    await engineOff(trip('trip-end', -5, 'trip-2'));
+    expect(await rows()).toMatchObject([{ outcome: 'nothing_to_say', items: [] }]);
   });
 
   test('every visit of the day completed: silent', async () => {

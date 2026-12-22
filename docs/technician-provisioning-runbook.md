@@ -195,8 +195,10 @@ to it is lost.
 3. **What then happens** (gate on): a text to the line rings the office bell
    and sits in `/admin/communications` as today AND shows on the tech's home
    screen as a kept card ("Text on your line") with a push; a call rings the
-   tech's cell for 20 s with the press-1 screen, then the office forward list,
-   then voicemail. The customer card / Save-contact vCard carries the line.
+   tech's cell for 15 s with the press-1 screen, then the office forward list,
+   then voicemail. On a day the tech does not work (Work days below, or marked
+   out) the cell and the push stay quiet and the office list rings straight
+   away; the text card waits. The customer card / Save-contact vCard carries the line.
 4. **Who-answered attribution**: add the tech's cell to
    `WAVES_CSR_NUMBER_MAP` (`+1…:Name`) so a call they accept is scored under
    their name instead of *Unknown*.

@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Pre-push related-tests runner (Codex lessons Nov 30 Draft #8).
+ * Related-tests runner (Codex lessons Nov 30 Draft #8). GitHub runs it for every push
+ * (.github/workflows/push-tests.yml, with --strict: a check that could not run fails);
+ * the pre-push hook runs it on this machine only with RUN_RELATED_TESTS_LOCALLY=1.
  *
  * Splits changed files into:
  *   - server/ & scripts/ -> Jest `--listTests --findRelatedTests` + basename
@@ -26,6 +28,8 @@ const GENERIC_NAMES = new Set(['index.js', 'index.jsx', 'index.cjs', 'index.mjs'
 const DEFAULT_MAX_SERVER_SUITES = 40;
 const DEFAULT_MAX_CLIENT_SUITES = 40;
 const DEFAULT_VITEST_MAX_WORKERS = 1;
+// A GitHub runner is not shared: three workers, and the 15 s limit tests.yml uses for cold loads.
+const CI_JEST_ARGS = ['--ci', '--maxWorkers=3', '--testTimeout=15000'];
 const CLIENT_TEST_SETUP = 'client/src/test-setup.js'; // Vitest loads it before every test file
 const RELATIVE_IMPORT = /(?:from\s*|import\s*\(\s*|import\s+|vi\.(?:mock|importActual)\(\s*|require\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
 const RESOLVE_ENDINGS = ['', '.jsx', '.js', '.mjs', '/index.js', '/index.jsx'];
@@ -43,10 +47,11 @@ function parsePositiveInt(raw, fallback) {
 }
 
 function parseArgs(argv) {
-  const opts = { base: 'origin/main', head: 'HEAD' };
+  const opts = { base: 'origin/main', head: 'HEAD', strict: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--base') opts.base = argv[++i];
+    if (a === '--strict') opts.strict = true;
+    else if (a === '--base') opts.base = argv[++i];
     else if (a.startsWith('--base=')) opts.base = a.slice(7);
     else if (a === '--head') opts.head = argv[++i];
     else if (a.startsWith('--head=')) opts.head = a.slice(7);
@@ -142,7 +147,7 @@ function listJestRelated(localJest, serverDir, changedFromRepo) {
   const res = spawnSync(localJest, ['--listTests', '--findRelatedTests', ...absFiles], {
     cwd: serverDir,
     encoding: 'utf8',
-    timeout: 30000,
+    timeout: 120000,
     maxBuffer: 16 * 1024 * 1024,
   });
   if (res.status !== 0) return null;
@@ -229,7 +234,11 @@ function runnerOutcome({ status, signal }, side) {
   return { result: 'crashed', why: `${side} test run ended with ${signal || `exit code ${status}`} (push stopped)` };
 }
 
-function runServerRelated(serverSide, allBasenames) {
+function jestRunArgs(suites, isCI = Boolean(process.env.CI)) {
+  return [...(isCI ? CI_JEST_ARGS : ['--runInBand']), ...suites];
+}
+
+function runServerRelated(serverSide, allBasenames, strict) {
   const serverDir = path.join(REPO_ROOT, 'server');
   const localJest = findBin([
     path.join(REPO_ROOT, 'node_modules', '.bin', 'jest'),
@@ -242,19 +251,21 @@ function runServerRelated(serverSide, allBasenames) {
     return { result: 'skipped', why: 'jest or node_modules is missing' };
   }
   const listed = listJestRelated(localJest, serverDir, serverSide);
+  const unlisted = { result: 'skipped', why: 'jest could not list the related tests' };
+  if (!listed && strict) return unlisted;
   const byJest = listed || [];
   const byGrep = findBasenameMatches(allBasenames, walkFiles(path.join(serverDir, 'tests'), TEST_FILE));
   const maxSuites = parseNonNegativeInt(process.env.RELATED_TESTS_MAX_SERVER_SUITES, DEFAULT_MAX_SERVER_SUITES);
   const { suites, truncated, totalMatched } = selectLocalServerSuites({ serverSide, byJest, byGrep, maxSuites });
-  if (suites.length === 0) return listed ? PASSED : { result: 'skipped', why: 'jest could not list the related tests' };
+  if (suites.length === 0) return listed ? PASSED : unlisted;
 
   if (truncated) {
     console.error(
       `[related-tests] ${totalMatched} server suites matched (local cap: ${maxSuites}); running ${suites.length} direct/changed suite(s) locally (full suite runs in CI; override with RELATED_TESTS_MAX_SERVER_SUITES=0).`,
     );
   }
-  console.error(`[related-tests] running ${suites.length} server suite(s) via ${path.basename(runner)} --runInBand...`);
-  const res = spawnSync(runner, ['--runInBand', ...suites], { cwd: serverDir, stdio: 'inherit' });
+  console.error(`[related-tests] running ${suites.length} server suite(s) via ${path.basename(runner)}...`);
+  const res = spawnSync(runner, jestRunArgs(suites), { cwd: serverDir, stdio: 'inherit' });
   return runnerOutcome(res, 'server');
 }
 
@@ -355,7 +366,7 @@ function main() {
   } catch (e) {
     console.error(`[related-tests] ${e.message}`);
     reportOutcome('crashed', e.message);
-    return 0;
+    return process.argv.includes('--strict') ? 1 : 0;
   }
 
   let changed;
@@ -364,7 +375,7 @@ function main() {
   } catch (e) {
     console.error(`[related-tests] could not diff ${opts.base}...${opts.head} (${e.message}) — skipping.`);
     reportOutcome('skipped', 'git could not compare the commit with the base');
-    return 0;
+    return opts.strict ? 1 : 0;
   }
 
   const { serverSide, clientSide } = splitChangedFiles(changed);
@@ -396,14 +407,18 @@ function main() {
 
   const allBasenames = extractSearchBasenames([...serverSide, ...clientSide]);
   const stopped = ({ result }) => result === 'blocked' || result === 'crashed';
-  let outcome = runServerRelated(serverSide, allBasenames);
+  let outcome = runServerRelated(serverSide, allBasenames, opts.strict);
   if (!stopped(outcome)) {
     const client = runClientRelated(clientSide);
     if (client.result !== 'ran') outcome = client;
   }
   reportOutcome(outcome.result, outcome.why);
   if (stopped(outcome)) {
-    console.error('[related-tests] FAILED — fix failing related suite(s) before pushing (skip with SKIP_RELATED_TESTS=1).');
+    console.error('[related-tests] FAILED — fix the failing related suite(s).');
+    return 1;
+  }
+  if (opts.strict && outcome.result !== 'ran') {
+    console.error(`[related-tests] FAILED — could not check this push: ${outcome.why}.`);
     return 1;
   }
   console.error('[related-tests] OK: related tests passed.');
@@ -418,6 +433,7 @@ module.exports = {
   DEFAULT_MAX_SERVER_SUITES,
   DEFAULT_VITEST_MAX_WORKERS,
   parseArgs,
+  jestRunArgs,
   parseNonNegativeInt,
   parsePositiveInt,
   splitChangedFiles,

@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import ReturnTab from './ReturnTab.jsx';
 import { etParts } from '../../../lib/timezone';
 
@@ -172,15 +172,28 @@ it('a failed save leaves the year dirty and Mark filed disabled', async () => {
   expect(screen.getByText(/Save the year first/)).toBeInTheDocument();
 });
 
-it('a filed year shows its date, locks the form, and Unmark filed posts to unfile', async () => {
+it('a filed year shows its date and locks the form; Unmark filed asks first and only a yes posts to unfile', async () => {
   detail = { ...detail, row: { ...baseRow, status: 'filed', filed_on: '2026-04-10' } };
   render(<ReturnTab />);
   await screen.findByText('Filed Apr 10, 2026');
   expect(screen.getByLabelText('Other income')).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Save year' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Mark filed' })).toBeNull();
+  const unfiled = () => calls.filter((c) => c.method === 'POST' && c.url.endsWith(`/tax-years/${YEAR}/unfile`));
+
+  // Unmarking deletes the saved copy of the filed return and its filed date: the question says so
   fireEvent.click(screen.getByRole('button', { name: 'Unmark filed' }));
-  await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith(`/tax-years/${YEAR}/unfile`))).toBe(true));
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent(`Unmark ${YEAR} as filed?`);
+  expect(question).toHaveTextContent('The saved copy of the filed return and its filed date are removed.');
+  expect(question).toHaveTextContent(`The ${YEAR + 1} default carry-ins come from that copy and can change.`);
+  fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(unfiled()).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Unmark filed' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Unmark filed' }));
+  await waitFor(() => expect(unfiled()).toHaveLength(1));
 });
 
 it('a year with no constants shows the server message instead of a return', async () => {

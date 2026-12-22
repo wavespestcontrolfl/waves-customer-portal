@@ -316,7 +316,7 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
   // The tag tells this sheet's saved attempt apart (useSavedFastCompletions).
   const submission = useFastCompleteSubmit({ base, request, serviceId: service?.id, operatorId, sheet: 'assessment' });
   const { submitting, done } = submission;
-  const photoManager = usePhotoManager();
+  const photoManager = usePhotoManager(service);
   // A recorded dictation clip still being taken or transcribed: the full form
   // carries nothing over, so Full form waits for it, like Complete.
   const [dictationPending, setDictationPending] = useState(false);

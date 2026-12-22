@@ -17,12 +17,21 @@
  */
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+process.env.GATE_COMPLETION_SERVICE_PRICING = 'true'; // the finish form's price review is on in production
 jest.setTimeout(30000);
 
 let mockCurrentRole = 'technician';
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn(async () => {}) }));
+// The finish form's price review as the pricing module builds it for any role (synthetic values).
+const mockFullReview = { serviceId: 'svc-own', witness: 'b'.repeat(64), canApply: false, currentAmount: 89, proposedAmount: null, tier: 'Gold',
+  estimate: { id: 'est-1', reference: 'EST-2026-0001', pdfUrl: '/api/estimates/tok_public_bearer/pdf' },
+  lines: [{ jobLineId: 'primary', serviceName: 'pest_control', scheduledAmount: 89, quote: { base: 89, amount: 89 } }] };
+jest.mock('../services/completion-pricing', () => ({
+  ...jest.requireActual('../services/completion-pricing'),
+  loadCompletionPricing: jest.fn(async () => ({ view: mockFullReview })),
+}));
 jest.mock('../services/estimate-deposits', () => ({
   summarizeEstimateDeposit: jest.fn(async () => ({ required: false, amount: 0 })),
 }));
@@ -171,5 +180,21 @@ describe('GET /:id/estimate-source — technician projection', () => {
     expect(body.estimateToken).toBe('tok_public_bearer');
     expect(body.monthlyTotal).toBe(89);
     expect(body.quotedTotal).toBe(89);
+  });
+});
+
+describe('GET /:id/estimate-source?completion=1 — the finish form price review', () => {
+  test('a technician on their own visit gets the witness only — no bearer token, prices, tier or estimate lines', async () => {
+    const { status, body } = await get('/api/admin/schedule/svc-own/estimate-source?completion=1');
+    expect(status).toBe(200);
+    expect(body.completionPricing).toEqual({ serviceId: 'svc-own', witness: 'b'.repeat(64), canApply: false, lines: [], pricesHidden: true });
+    expect(JSON.stringify(body)).not.toMatch(/tok_public_bearer|89|Gold|EST-2026/);
+  });
+
+  test('control: an admin still receives the whole review', async () => {
+    mockCurrentRole = 'admin';
+    const { status, body } = await get('/api/admin/schedule/svc-own/estimate-source?completion=1');
+    expect(status).toBe(200);
+    expect(body.completionPricing).toEqual(mockFullReview);
   });
 });
