@@ -18,6 +18,7 @@ import {
 } from "../../components/ui";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { EmailTemplateList, EmailTemplatePanes, showEmailTemplateRow } from "./EmailTemplateList";
+import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
@@ -1076,22 +1077,23 @@ function BlockEditor({ blocks, onChange, variables }) {
   );
 }
 
+// Save and Publish come first, so a phone shows them without swiping.
 function EmailTemplateActions({ template, canEdit, busy, disabled, onReload, onNewDraft, onPreview, onSave, onPublish, onDelete }) {
   return (
-    <div className="flex flex-wrap gap-2">
-      <Button variant="primary" size="sm" onClick={onReload} disabled={busy || !template}>Reload</Button>
-      {canEdit ? null : <Button variant="primary" size="sm" onClick={onNewDraft} disabled={disabled}>New draft</Button>}
-      <Button variant="primary" size="sm" onClick={onPreview} disabled={disabled}>Preview</Button>
-      {canEdit ? (
-        <>
-          <Button variant="primary" size="sm" onClick={onSave} disabled={disabled}>Save</Button>
-          <Button variant="primary" size="sm" onClick={onPublish} disabled={disabled}>Publish</Button>
-        </>
-      ) : null}
-      {template && canDeleteEmailTemplate(template) ? (
-        <Button variant="ghost" size="sm" aria-label={`Delete ${template.name}`} onClick={() => onDelete(template)} disabled={busy}>Delete</Button>
-      ) : null}
-    </div>
+    <ActionSlider
+      label="Email template actions"
+      className="u-scroll-strip -m-1 max-w-full p-1"
+      actions={[
+        canEdit && { key: "save", label: "Save", onClick: onSave, disabled },
+        canEdit && { key: "publish", label: "Publish", onClick: onPublish, disabled },
+        !canEdit && { key: "draft", label: "New draft", onClick: onNewDraft, disabled },
+        { key: "preview", label: "Preview", onClick: onPreview, disabled },
+        { key: "reload", label: "Reload", onClick: onReload, disabled: busy || !template },
+        template && canDeleteEmailTemplate(template) && {
+          key: "delete", label: "Delete", quiet: true, "aria-label": `Delete ${template.name}`, onClick: () => onDelete(template), disabled: busy,
+        },
+      ]}
+    />
   );
 }
 
