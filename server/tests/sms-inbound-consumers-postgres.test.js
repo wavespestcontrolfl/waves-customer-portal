@@ -32,6 +32,8 @@ jest.mock('../services/sms-reply-alert-delivery', () => ({
   ringUnknownOfficeText: jest.fn(async () => false),
 }));
 jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => ({})) }));
+// Never waited for by the route, so it could still use the connection after this suite closed it.
+jest.mock('../services/spoken-alerts', () => ({ noteText: jest.fn(async () => {}) }));
 
 const knex = require('knex');
 const { randomUUID } = require('node:crypto');
