@@ -147,6 +147,8 @@ const ADMIN_TECH_RESPONSE_FIELDS = [
   // Team tab "Can create estimates" & "Can raise estimate prices" switches (GATE_TECH_ESTIMATES / GATE_ESTIMATE_PRICE_RAISE).
   'can_create_estimates',
   'can_raise_estimate_prices',
+  // Team tab "Can handle billing" switch (GATE_TECH_BILLING).
+  'can_manage_billing',
   // Hired button state (Google press only); derived flags, no credential column ships.
   'hire_action', 'hire_login', 'hire_google_only',
   // Team tab "Work days" (GATE_TECH_WORK_DAYS); dropped from the response while the gate is off.
@@ -1216,7 +1218,7 @@ async function outsideNewShiftReply(conn, before, tech) {
   }
 }
 
-// A staff row with any operational or pay history is a person, not a slot.
+// A staff row with any operational or pay history, or a decision to let them work alone, is a person, not a slot.
 async function technicianHasHistory(conn, technicianId) {
   const tables = [
     'scheduled_services',
@@ -1227,6 +1229,7 @@ async function technicianHasHistory(conn, technicianId) {
     'payroll_pay_lines',
     'payroll_time_off',
     'payroll_w4_elections',
+    'technician_solo_clearances',
   ];
   for (const table of tables) {
     if (await conn(table).where({ technician_id: technicianId }).first('id')) return true;
@@ -1300,7 +1303,7 @@ function uniqueViolationBody(err) {
   return err.constraint === 'technicians_twilio_number_unique' ? TECH_LINE_TAKEN : EMAIL_IN_USE;
 }
 
-// Team tab estimate switches (GATE_TECH_ESTIMATES / GATE_ESTIMATE_PRICE_RAISE): booleans, off for every new row.
+// Team tab estimate and billing switches (GATE_TECH_ESTIMATES / GATE_ESTIMATE_PRICE_RAISE / GATE_TECH_BILLING): booleans, off for every new row.
 function canCreateEstimatesInput(body) {
   const patch = {};
   if (body.canCreateEstimates !== undefined) {
@@ -1310,6 +1313,10 @@ function canCreateEstimatesInput(body) {
   if (body.canRaiseEstimatePrices !== undefined) {
     if (typeof body.canRaiseEstimatePrices !== 'boolean') return { error: 'canRaiseEstimatePrices must be a boolean' };
     patch.can_raise_estimate_prices = body.canRaiseEstimatePrices;
+  }
+  if (body.canManageBilling !== undefined) {
+    if (typeof body.canManageBilling !== 'boolean') return { error: 'canManageBilling must be a boolean' };
+    patch.can_manage_billing = body.canManageBilling;
   }
   return { patch };
 }

@@ -3282,7 +3282,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                   aria-label={`${ch.channel} revenue`}
                   value={ch.totalRevenue}
                   max={maxChannelVal}
-                  className="h-3 w-full accent-zinc-700"
+                  className="h-3 w-full accent-[var(--waves-ocean)]"
                 />
               </div>{" "}
               <div className="flex gap-[16px] text-ui-body text-ink-secondary mt-[2px]">
@@ -3299,7 +3299,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               Cost
             </span>{" "}
             <span>
-              <span className="inline-block w-3 h-3 rounded-sm mr-1 bg-zinc-700" />
+              <span className="inline-block w-3 h-3 rounded-sm mr-1 bg-[var(--waves-ocean)]" />
               Revenue
             </span>{" "}
           </div>{" "}
@@ -3474,7 +3474,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                           aria-label={`${b.label} won leads`}
                           value={b.won || 0}
                           max={maxResp}
-                          className="h-1.5 w-full accent-zinc-700"
+                          className="h-1.5 w-full accent-[var(--waves-ocean)]"
                         />
                       </div>
                       <span className="text-ui-body text-ink-secondary">
@@ -3492,7 +3492,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 Total
               </span>{" "}
               <span>
-                <span className="inline-block w-[10px] h-[10px] bg-zinc-700 rounded-sm mr-[4px]" />
+                <span className="inline-block w-[10px] h-[10px] bg-[var(--waves-ocean)] rounded-sm mr-[4px]" />
                 Won
               </span>{" "}
             </div>{" "}

@@ -138,7 +138,7 @@ function salesTax(data) {
   };
 }
 
-function closePacket(data) {
+export function closePacket(data) {
   const exceptions = data.exceptions || [];
   return {
     headline: "Net income",
@@ -161,5 +161,4 @@ export const STATEMENT_MODELS = {
   "trial-balance": trialBalance,
   "cash-flow": cashFlow,
   "sales-tax": salesTax,
-  "monthly-packet": closePacket,
 };

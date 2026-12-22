@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Taxes page behaviour (admin audit 2026-12-19): the open tab lives in the
 // address, Custom P&L never asks the server without both dates, the three add
-// forms say what is missing beside their Save button, and Revenue shows only
-// the boxes the server fills.
+// forms say what is missing beside their Save button, Revenue shows only the
+// boxes the server fills, and the export shortcut sits on the Overview only.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -86,6 +86,19 @@ it('a reload on any tab comes back to that tab, and a tab name the page does not
   expect(await screen.findByText('Upcoming deadlines')).toBeInTheDocument();
 });
 
+// The shortcut is a second door to Compliance > Exports. On every other tab it
+// sat above the tab's own action (Add equipment, Add expense) or did nothing.
+it('the Export tax package shortcut shows on the Overview only, and opens Exports', async () => {
+  open('/admin/tax');
+  fireEvent.click(await screen.findByRole('button', { name: 'Export tax package' }));
+  expect(window.location.search).toBe('?tab=exports');
+  expect(await screen.findByRole('button', { name: 'Download ZIP' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Export tax package' })).not.toBeInTheDocument();
+
+  fireEvent.click(nav('Taxes section').getByRole('button', { name: 'Overview' }));
+  expect(await screen.findByRole('button', { name: 'Export tax package' })).toBeInTheDocument();
+});
+
 it('Custom P&L opens on this year so far and never asks the server while a date is empty', async () => {
   open('/admin/tax?tab=pnl');
   fireEvent.click(await screen.findByRole('button', { name: 'Custom' }));
@@ -97,7 +110,7 @@ it('Custom P&L opens on this year so far and never asks the server while a date 
   await new Promise((resolve) => setTimeout(resolve, 30));
   expect(pnlAsks()).toHaveLength(1);
   expect(screen.queryByText(/Could not load P&L/)).not.toBeInTheDocument();
-  expect(screen.getByText('2026-01-01 to 2026-12-22')).toBeInTheDocument();
+  expect(screen.getByText('1/1/2026 to 12/22/2026')).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-03-31' } });
   await waitFor(() => expect(pnlAsks()).toHaveLength(2));
@@ -115,7 +128,7 @@ it('Add equipment with no purchase date says what is missing beside Save and sen
   expect(messageBefore(save)).toHaveTextContent('Enter a name, a purchase date and a purchase cost.');
   expect(posts()).toHaveLength(0);
 
-  fireEvent.change(screen.getByLabelText('Purchase date'), { target: { value: '2026-11-02' } });
+  fireEvent.change(screen.getByLabelText('Purchase date *'), { target: { value: '2026-11-02' } });
   fireEvent.click(save);
   await waitFor(() => expect(posts()).toEqual([{ path: '/admin/tax/equipment', method: 'POST' }]));
   expect(screen.queryByText('Enter a name, a purchase date and a purchase cost.')).not.toBeInTheDocument();
@@ -123,7 +136,7 @@ it('Add equipment with no purchase date says what is missing beside Save and sen
 
 it('Save on an expense with no amount says what is missing beside Save and sends nothing', async () => {
   render(<MemoryRouter><ExpensesTab /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole('button', { name: '+ Add Expense' }));
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add expense' }));
   fireEvent.change(screen.getByLabelText('Description *'), { target: { value: 'Sample hose reel' } });
   const save = screen.getByRole('button', { name: 'Save' });
   fireEvent.click(save);
@@ -146,7 +159,7 @@ it('+ Add on a trip with no miles, or with miles below zero, says what is missin
 
 it('Revenue shows the two figures the server fills, and no Tax Owed or Difference box', async () => {
   open('/admin/tax?tab=revenue');
-  expect(await screen.findByText('Tax Collected')).toBeInTheDocument();
+  expect(await screen.findByText('Tax collected')).toBeInTheDocument();
   expect(screen.getByText('$1,200.00')).toBeInTheDocument();
   expect(screen.getByText('$30.00')).toBeInTheDocument();
   expect(screen.queryByText('Tax Owed')).not.toBeInTheDocument();

@@ -94,7 +94,7 @@ function leadName(lead) {
 }
 
 function laneDot(lane) {
-  return lane === "yellow" ? "bg-zinc-500" : "bg-zinc-900";
+  return lane === "yellow" ? "bg-[var(--waves-ring-gold)]" : "bg-[var(--waves-ocean)]";
 }
 
 function AgentInline({ children }) {
@@ -166,11 +166,11 @@ function LeadPicker({ selectedId, leads, value, loading, disabled, onValueChange
               onClick={() => onSelect(lead.id)}
               disabled={disabled}
               className={cn(
-                "h-auto min-h-16 w-full whitespace-normal px-3 py-3 text-left",
+                "h-auto min-h-16 w-full justify-start whitespace-normal px-3 py-3 text-left",
                 selected ? "bg-zinc-100" : "bg-white hover:bg-zinc-50",
               )}
             >
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex w-full min-w-0 items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="truncate text-ui-body font-medium text-zinc-950">{leadName(lead)}</div>
                   <div className="mt-0.5 truncate text-ui-body text-zinc-500">

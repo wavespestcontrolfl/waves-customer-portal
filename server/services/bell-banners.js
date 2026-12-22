@@ -1,16 +1,15 @@
 /**
- * Phone banners for bell-only admin alerts (owner 2026-11-03, "ok add", choices A and B).
+ * Phone banners for bell-only admin alerts (owner 2026-11-03, "ok add").
  *
- * Three kinds of admin alert reached only the portal bell. A write that RANG also sends one phone
+ * These kinds of admin alert reached only the portal bell. A write that RANG also sends one phone
  * banner (APNs push) through triggerNotification, pushOnly: the bell row is already written by the caller.
  *   A. sms_operational_followup ("text follow-up due") and call_commitment_overdue ("promise to a caller overdue")
  *      push only between 7:00 AM and 9:00 PM Eastern. Outside those hours the bell row stays and no banner is sent
  *      (the 8 AM summary banner covers them).
- *   B. messenger_reply (a Facebook message) pushes at any hour, like a text.
- *   C. new_lead_email (a lead created from an email, or an email that completed a quote request) pushes at any hour, like
+ *   B. new_lead_email (a lead created from an email, or an email that completed a quote request) pushes at any hour, like
  *      a text (owner 2026-11-04, "ring new"). Its
  *      writer names the kind with notifyAdmin's `bannerKind` option, which is never stored on the row.
- *   D. new_lead_quote (a website quote: the public quote wizard's new-lead bell) pushes at any hour, like a web form
+ *   C. new_lead_quote (a website quote: the public quote wizard's new-lead bell) pushes at any hour, like a web form
  *      lead (owner 2026-11-19, "do phase 1 first": the lead plan's "missing push for website quotes"). Its writer
  *      (routes/public-quote.js) names the kind with `bannerKind`; the bell row is written exactly as before.
  *
@@ -30,7 +29,6 @@ const { etParts } = require('../utils/datetime-et');
 const BELL_BANNER_KINDS = Object.freeze({
   sms_operational_followup: Object.freeze({ nightQuiet: true }),
   call_commitment_overdue: Object.freeze({ nightQuiet: true }),
-  messenger_reply: Object.freeze({ nightQuiet: false }),
   new_lead_email: Object.freeze({ nightQuiet: false }),
   // A website quote (routes/public-quote.js, the quote wizard's new-lead bell): any hour, like a web form lead.
   new_lead_quote: Object.freeze({ nightQuiet: false }),

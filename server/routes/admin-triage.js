@@ -20,7 +20,7 @@ router.use(adminAuthenticate, requireAdmin);
 
 // Cards whose payload.customer_ids lists the customers to open: the list resolves each to its live merge
 // survivor (owed_customer_open_ids).
-const OWED_CUSTOMER_LIST_REASONS = ['missing_first_name', 'family_account_candidates', 'name_spelling_differs'];
+const OWED_CUSTOMER_LIST_REASONS = ['missing_first_name', 'family_account_candidates', 'name_spelling_differs', 'new_number_booking'];
 // Cards only an admin sees and settles: property-role proposals embed the customer's other property
 // addresses, and a family-account suggestion lists customers and the caller's number for the office to
 // link. Hidden from the tech list and counts, and refused on every shared transition.
@@ -30,11 +30,11 @@ const OWED_CUSTOMER_LIST_REASONS = ['missing_first_name', 'family_account_candid
 const VERSION_BOUND_REASONS = [
   'property_role_confirm', 'reschedule_link_promise', 'on_file_house_number_conflict', 'attached_booking_followup_unbooked',
   'auto_booking_skipped_after_approval', 'missing_first_name', 'text_number_differs', 'family_account_candidates', 'name_spelling_differs',
-  'call_prepay_choice', 'call_phone_yes',
+  'call_prepay_choice', 'call_phone_yes', 'new_number_booking',
 ];
 // call_prepay_choice (GATE_CALL_PREPAY_CHOICE): the card carries the customer's estimate amount, and its one tap leads to an invoice: admin only.
 // call_phone_yes (GATE_CALL_PHONE_YES_ACCEPT): the card asks the office to accept an estimate (a billing decision): admin only.
-const ADMIN_ONLY_REASONS = ['property_role_confirm', 'family_account_candidates', 'name_spelling_differs', 'call_prepay_choice', 'call_phone_yes', 'unresolved_billing_party'];
+const ADMIN_ONLY_REASONS = ['property_role_confirm', 'family_account_candidates', 'name_spelling_differs', 'call_prepay_choice', 'call_phone_yes', 'unresolved_billing_party', 'new_number_booking'];
 // Cards settled by their own Resolve / Dismiss / Apply, never by a call verdict: /verdict answers 400 with
 // the instruction for the card instead (a verdict would close it, and the call's other cards, without doing
 // what the card asks).
@@ -49,6 +49,7 @@ const NOT_A_VERDICT_MESSAGES = {
   name_spelling_differs: 'This card is a name-spelling check, not a call verdict — fix the name on the record if the spelling is theirs, then use Resolve or Dismiss.',
   call_prepay_choice: 'This card offers to accept the customer\u2019s estimate as annual prepay, not a call verdict — use Accept as annual prepay, or Resolve or Dismiss.',
   call_phone_yes: 'This card asks the office to accept the customer\u2019s estimate, not a call verdict — use Accept as pay per application, or accept it from the estimate, then use Resolve or Dismiss.',
+  new_number_booking: 'This card asks whether a new number belongs to this customer, not a call verdict — use Confirm number or Remove number.',
   unresolved_billing_party: 'This card holds billing for an unresolved third-party payer, not a call verdict — verify billing on the schedule, then use Resolve or Dismiss.',
 };
 
@@ -719,6 +720,22 @@ async function streetLevelHoldStillPending(conn, item) {
 }
 const STREET_LEVEL_HOLD_MESSAGE = 'This card is an address hold on a pending visit: confirm the address with the customer, then confirm (or correct or cancel) the visit itself. It resolves when the visit does.';
 
+// What a card still needs before this action may close it, as the outcome the route answers, or null. Judged on the
+// LIVE payload under the per-call lock the card's writer also takes.
+async function owedBeforeClose(trx, reasonCode, nextStatus, payload) {
+  // Resolve on an owed-first-name card means the names were ENTERED: every listed customer must be live with a
+  // nonblank first name (Dismiss is the explicit waiver).
+  if (reasonCode === 'missing_first_name' && nextStatus === 'resolved') {
+    const { everyOwedCustomerNamed } = require('../utils/missing-first-name-card');
+    return (await everyOwedCustomerNamed(trx, payload)) ? null : 'first_name_missing';
+  }
+  // A visit booked from an unconfirmed number: closing the card would let it be charged, so the number is settled first.
+  if (reasonCode === 'new_number_booking' && ['resolved', 'dismissed'].includes(nextStatus)) {
+    return (await require('../services/call-new-number-booking').cardNumberStillPending(trx, payload)) ? 'number_unconfirmed' : null;
+  }
+  return null;
+}
+
 // Status transition WITHOUT touching res, so callers can gate side effects (like
 // the feedback write) on actually winning the compare-and-swap. Returns an
 // outcome the caller maps to HTTP: 'ok' | 'not_found' | 'already' | 'conflict'.
@@ -814,13 +831,8 @@ async function transitionCore({ id, nextStatus, note, assignedTo, expectedUpdate
         return { outcome: 'stale_version' };
       }
     }
-    // Resolve on an owed-first-name card means the names were ENTERED: every listed customer
-    // must be live with a nonblank first name, judged on the LIVE payload under the per-call
-    // lock the append writer also takes (Dismiss is the explicit waiver).
-    if (nextStatus === 'resolved' && item.reason_code === 'missing_first_name') {
-      const { everyOwedCustomerNamed } = require('../utils/missing-first-name-card');
-      if (!(await everyOwedCustomerNamed(trx, live?.payload))) return { outcome: 'first_name_missing' };
-    }
+    const owed = await owedBeforeClose(trx, item.reason_code, nextStatus, live?.payload);
+    if (owed) return { outcome: owed };
     if (nextStatus === 'resolved' && emailReviewCard) {
       // Judge the LIVE payload, not the route's pre-lock snapshot — a
       // force-reprocess can refresh a plain card into a disagreement one
@@ -1009,6 +1021,7 @@ function sendTransitionResult(res, result, id, nextStatus) {
     case 'already': return res.status(409).json({ error: `Item already ${result.current}` });
     case 'conflict': return res.status(409).json({ error: 'Item was just actioned by someone else' });
     case 'stale_version': return res.status(409).json({ error: 'Card changed since it was displayed — reload and review the latest', code: 'STALE_CARD_VERSION' });
+    case 'number_unconfirmed': return res.status(409).json({ error: 'Use Confirm number or Remove number first', code: 'NUMBER_UNCONFIRMED' });
     case 'first_name_missing': return res.status(409).json({ error: 'Enter the first name on the customer record first', code: 'FIRST_NAME_STILL_MISSING' });
     case 'email_disagreement_unconfirmed': return res.status(409).json({
       error: 'V1 and V2 disagreed on the spelled email — correct the customer\'s email on the customer record with the confirmed spelling before resolving this card.',
@@ -2153,6 +2166,17 @@ router.get('/:id/call-phone-yes', requireAdmin, async (req, res) => {
   }
 });
 
+// POST /api/admin/triage/:id/settle-number   { action: 'confirm' | 'unlink', expected_updated_at }
+// Confirm number / Remove number on a new_number_booking card (call-new-number-booking.js settleNumberFromCard).
+router.post('/:id/settle-number', requireAdmin, async (req, res, next) => {
+  const { action, expected_updated_at: expectedUpdatedAt } = req.body || {};
+  if (!UUID_RE.test(req.params.id) || !['confirm', 'unlink'].includes(action) || !expectedUpdatedAt) return res.status(400).json({ error: 'Card, action and card version are required' });
+  try {
+    const out = await require('../services/call-new-number-booking').settleNumberFromCard(db, { cardId: req.params.id, action, expectedUpdatedAt, actorId: req.technicianId || 'admin' });
+    return res.status(out.status || 200).json(out);
+  } catch (err) { return next(err); }
+});
+
 // POST /api/admin/triage/:id/accept-call-phone-yes   { expected_updated_at, preview_token }
 // Accept as pay per application (GATE_CALL_PHONE_YES_ACCEPT, call_phone_yes cards): the call booked a pest visit while the
 // customer had an open estimate. Runs the office's own accept (markEstimateManuallyAccepted, standard billing, as Mark
@@ -2777,7 +2801,7 @@ router.post('/:id/verdict', async (req, res) => {
         // it in would resolve (and release the hold of) evidence the
         // operator never saw. It survives for its own click instead.
         .whereNotIn('reason_code', [
-          'email_bounce_reverify', 'property_role_confirm', 'reschedule_link_promise', 'attached_booking_followup_unbooked', 'missing_first_name', 'unresolved_billing_party',
+          'email_bounce_reverify', 'property_role_confirm', 'reschedule_link_promise', 'attached_booking_followup_unbooked', 'missing_first_name', 'unresolved_billing_party', 'new_number_booking',
           // …and the phone-yes card, settled by the office's accept on the estimate (or Resolve / Dismiss).
           'call_phone_yes',
           // …and a family-account suggestion, which only a link (or its own Resolve / Dismiss) settles.
