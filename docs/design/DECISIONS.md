@@ -3733,3 +3733,10 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner uses the sheet in the field: "look at it and know what we need to do. Not have like a paragraph of verbiage."
 **Retained** WDO, the slab pre-treat certificate and termite pretreatment keep their layout (`keepsClassicCompleteSheet`); Bora-Care takes the new one. The Taurus line warns and never blocks. The existing screening of customer messages, the fast-complete gate and `+ Other product` in the edit view are unchanged.
 **Revisit if** the messages push the visit note too far down on a phone.
+
+## 2026-12-21 — Service SOPs open on screen as well as download
+
+**Decision** Each available row in Service SOPs has View beside Download. View opens the whole SOP in the shared `Sheet` (`ServiceSopSheet`): revision, effective date, safety, steps, if-needed steps, notes, and products with label and SDS links. Download PDF sits at the top of the sheet, not in a fixed footer, so a phone keeps its full height for reading.
+**Why** The owner asked for both a download and a pop-up to view. Reading an SOP meant saving a file first.
+**Retained** One source: the sheet makes the PDF's request without `pdf=1`, and the section titles and notice come from the server's PDF labels. Lawn services still need a grass type, and General Appointment stays unavailable.
+**Revisit if** staff want the tank mix-safety check in this sheet, as the program card's Full SOP has.
