@@ -14,8 +14,10 @@ import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import { useUiDensity } from "../../../components/ui/UiSurface";
 import { cn } from "../../../components/ui/cn";
 import { appendStaticLinkClause } from "../../../lib/composerLinks";
+import { EMPTY_COMPOSE } from "../../../lib/emailDrafts";
 
 import useDictationPending from "../../../hooks/dictationPending";
+import CopyFields from "./CopyFields";
 import EmailSendOutcome from "./EmailSendOutcome";
 import EmailSignature from "./EmailSignature";
 import MessageEditor from "./MessageEditor";
@@ -134,6 +136,7 @@ export default function EmailComposer({ active, editor, onSent }) {
                   </button>)}
             </div>}
           </div>
+          <CopyFields id="email-compose" copies={composeForm} disabled={composeBusy} onChange={editor.setComposeCopies} />
           <Field id="email-compose-subject" label="Subject">
             <Input value={composeForm.subject} onChange={(event) => setComposeForm((form) => ({ ...form, subject: event.target.value }))} />
           </Field>
@@ -152,9 +155,7 @@ export default function EmailComposer({ active, editor, onSent }) {
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t-hairline border-zinc-200 px-4 py-3 max-md:order-first max-md:border-t-0 max-md:border-b-hairline">
           <Button variant="ghost" onClick={close} disabled={composeLocked} className="max-md:hidden">Close</Button>
-          <Button variant="ghost" disabled={composeLocked} onClick={() => {
-            setComposeForm(() => ({ to: "", subject: "", body: "" })); setShowCompose(false);
-          }}>Discard draft</Button>
+          <Button variant="ghost" disabled={composeLocked} onClick={() => { setComposeForm(() => EMPTY_COMPOSE); setShowCompose(false); }}>Discard draft</Button>
           <div className="flex gap-px">
             <Button onClick={() => handleComposeSend(onSent)} loading={composeBusy} disabled={sendDisabled}>Send</Button>
             {editor.scheduleEnabled && <ScheduleSendMenu disabled={scheduleDisabled} opensDown={isMobile}

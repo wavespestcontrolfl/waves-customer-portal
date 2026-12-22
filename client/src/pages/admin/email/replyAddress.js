@@ -1,5 +1,5 @@
 // In `Pat <pat@…> (office)` only the part in brackets is an address: a name or a note can look like one too.
-const addressesIn = (line) => (line || "").replace(/"[^"]*"|\([^()]*\)/g, "").split(",")
+export const addressesIn = (line) => (line || "").replace(/"[^"]*"|\([^()]*\)/g, "").split(/[,;]/)
   .map((entry) => (entry.match(/<([^<>]+)>/)?.[1] ?? entry).trim().toLowerCase()).filter((address) => address.includes("@"));
 
 const isSent = (email) => Boolean(email.label_ids?.includes("SENT"));
@@ -14,4 +14,10 @@ export const wentOut = (email) => isSent(email) && (sentToOthers(email) || addre
 // ourselves (a website form) is answered like incoming mail.
 export function replyAddress(email) {
   return isSent(email) && sentToOthers(email) ? email.to_address : email.reply_to || email.from_address;
+}
+
+// The Cc line of Reply all: everyone else on the email, never us or the person the reply already goes to.
+export function everyoneElse(email, ourAddress) {
+  const covered = new Set([...addressesIn(replyAddress(email)), ourAddress?.toLowerCase(), isSent(email) && email.from_address?.toLowerCase()]);
+  return [...new Set([email.to_address, email.cc_address].flatMap(addressesIn))].filter((address) => !covered.has(address)).join(", ");
 }

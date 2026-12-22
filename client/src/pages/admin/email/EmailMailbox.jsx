@@ -205,7 +205,8 @@ function ThreadMessage({ message, onDownload }) {
       <div className="min-w-0 break-words"><span className="font-medium">{message.from_name || message.from_address}</span>{message.from_address && <span className="text-ink-secondary"> &lt;{message.from_address}&gt;</span>}</div>
       <span className="u-nums text-ui-caption text-ink-secondary">{new Date(message.received_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York" })}</span>
     </div>
-    {message.to_address && <p className="m-0 mb-3 break-words text-ui-caption text-ink-secondary">To: {message.to_address}</p>}
+    {[["To", message.to_address], ["Cc", message.cc_address], ["Bcc", message.bcc_address]].map(([label, line]) => line
+      && <p key={label} className="m-0 mb-1 break-words text-ui-caption text-ink-secondary last-of-type:mb-3">{label}: {line}</p>)}
     <EmailBody html={message.body_html} text={message.body_text} />
     {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
       {message.attachments.map((attachment) => <button type="button" key={attachment.id}
