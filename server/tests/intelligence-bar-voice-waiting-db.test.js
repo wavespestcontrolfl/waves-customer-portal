@@ -143,6 +143,44 @@ suite('spoken requests wait until the evening (scripted model)', () => {
     expect(JSON.stringify(fresh.contract)).toContain('We are on the way.');
   }, 40000);
 
+  test('a text to a number that was said, with no customer, can be reviewed again', async () => {
+    // The number has texted the office before, so a reply is allowed.
+    const digits = `555018${String(crypto.randomInt(1e4)).padStart(4, '0')}`;
+    const [text] = await db('sms_log').insert({ direction: 'inbound', from_phone: `+1${digits}`, to_phone: '+15550100000', message_body: 'Hello' }).returning('id');
+    try {
+      const { card } = await ask(`Text ${digits} we are on the way`, 'send_sms', { phone: digits, message: 'We are on the way.' });
+      await end(card);
+      const shown = await showAgain(card);
+      expect(shown.status).toBe(200);
+      expect(JSON.stringify(shown.body.pendingAction.contract)).toContain('We are on the way.');
+    } finally { await db('sms_log').where({ id: text.id }).del(); }
+  }, 40000);
+
+  test('a change to a restock request can be reviewed again', async () => {
+    const [product] = await db('products_catalog').insert({ name: `Fixol ${name}`, category: 'insecticide', active: true, inventory_unit: 'fl_oz', inventory_on_hand: 128 }).returning(['id', 'name']);
+    const [request] = await db('product_restock_requests').insert({ product_id: product.id, requested_quantity: 64, unit: 'fl_oz' }).returning('id');
+    try {
+      const { card } = await ask(`Mark the restock request for ${product.name} as ordered`, 'update_restock_request', { request_id: request.id, action: 'mark_ordered' });
+      await end(card);
+      expect(await showAgain(card)).toMatchObject({ status: 200, body: { pendingAction: { tool: 'update_restock_request' } } });
+    } finally {
+      await db('product_restock_requests').where({ id: request.id }).del();
+      await db('products_catalog').where({ id: product.id }).update({ active: false });
+    }
+  }, 40000);
+
+  test('cards a continued request replaced do not push an older request off the list', async () => {
+    const { card: older } = await endedMove('Kim');
+    const { card: newer } = await endedMove('Lou');
+    const { paramsHash } = require('../services/intelligence-bar/pending-actions');
+    for (let i = 0; i < 20; i += 1) {
+      const id = crypto.randomUUID();
+      await db.raw('INSERT INTO ib_pending_actions SELECT (jsonb_populate_record(card, ?::jsonb)).* FROM ib_pending_actions card WHERE id = ?',
+        [JSON.stringify({ id, step_key: paramsHash('ib-replaced-step', id) }), newer.id]);
+    }
+    expect((await waiting()).map((item) => item.id)).toEqual([newer.id, older.id]);
+  }, 40000);
+
   test('dropping an ended request takes it off the list for good', async () => {
     const { card } = await endedMove('Dee');
     expect((await api('/cancel-action', { pending_action_id: card.id })).body.cancelled).toBe(true);

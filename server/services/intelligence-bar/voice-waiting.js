@@ -30,6 +30,9 @@ async function requestFor(row, actorId, now = new Date()) {
   return stillWaiting(task, now) ? task : null;
 }
 
+/** The product of a restock request: that card stores the request, not the product. */
+const restockProduct = async (id) => (await db('product_restock_requests').where({ id }).first('product_id'))?.product_id;
+
 /** A model round that is running can still propose this step itself. */
 const isRunning = (task) => task.state === 'running' && new Date(task.lease_expires_at).getTime() >= Date.now();
 
@@ -44,9 +47,10 @@ async function list(actorId, now = new Date()) {
   const rows = await db('ib_pending_actions as card').join('ib_tasks as task', 'task.id', 'card.task_id')
     .where({ 'card.requested_by': String(actorId), 'task.actor_id': String(actorId), 'card.status': 'pending' })
     .where('task.created_at', '>=', startOfETDay(now)).whereRaw("task.request->>'dictation_used' = 'true'")
-    .orderBy('task.created_at', 'desc').orderBy('card.created_at', 'desc').limit(MAX_ROWS)
+    .orderBy('task.created_at', 'desc').orderBy('card.created_at', 'desc')
     .select('card.*', 'task.created_at as said_at', db.raw("task.request->>'prompt' as said"));
-  return PendingActions.taskSteps(rows).map((row) => ({
+  // A continued request leaves its replaced cards in the table: they are dropped before the limit counts.
+  return PendingActions.taskSteps(rows).slice(0, MAX_ROWS).map((row) => ({
     id: row.id, taskId: row.task_id, said: words(row.said), saidAt: row.said_at, tool: row.tool_name,
     label: row.contract?.action_label || null,
     expiresInMs: Math.max(0, new Date(row.expires_at).getTime() - Date.now()),
@@ -54,4 +58,4 @@ async function list(actorId, now = new Date()) {
   }));
 }
 
-module.exports = { live, stillWaiting, requestFor, isRunning, list, WAITS_UNTIL_HOUR };
+module.exports = { live, stillWaiting, requestFor, restockProduct, isRunning, list, WAITS_UNTIL_HOUR };
