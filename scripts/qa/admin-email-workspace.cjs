@@ -561,9 +561,28 @@ async function main() {
         await archivedResponse;
         await row(page).click();
         await page.frameLocator('iframe[title="Email body"]').getByText('Fixture HTML email content', { exact: true }).waitFor();
-        assert.equal(await page.locator('iframe[title="Email body"]').getAttribute('sandbox'), 'allow-popups allow-popups-to-escape-sandbox');
+        assert.equal(await page.locator('iframe[title="Email body"]').getAttribute('sandbox'), 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
         assert.equal(await page.evaluate(() => window.fixtureUnsafe), undefined);
         await shot(page, 'html-email-1440');
+        await page.close();
+      });
+      for (const width of [390, 1440]) await scenario(`An opened email fits the page at ${width}, and nothing in it can run`, async () => {
+        const { page, state } = await openPage(width);
+        const picture = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420"><rect width="640" height="420" fill="orange"/></svg>')}`;
+        const attack = "top.postMessage('fixture-ran','*')";
+        state.emails[0].body_html = `<script>${attack}</script><table width="640" style="width:640px"><tr><td style="width:320px"><img src="${picture}" width="320" onload="${attack}"></td><td style="width:320px">Up to 35% off</td></tr></table>`
+          + `<img src="broken:" onerror="${attack}">${'<p>Select garage cabinets, shelving and accessories.</p>'.repeat(40)}<a href="javascript:${attack}" target="_self">Trick link</a><p>End of email</p>`;
+        await page.addInitScript(() => { if (window === top) addEventListener('message', (event) => { if (event.data === 'fixture-ran') window.fixtureRan = true; }); });
+        await inbox(page);
+        await row(page).click();
+        const body = page.frameLocator('iframe[title="Email body"]');
+        await body.getByText('End of email', { exact: true }).waitFor();
+        await body.getByText('Trick link', { exact: true }).click();
+        await page.waitForTimeout(500);
+        const frame = await body.locator('html').evaluate((node) => ({ tall: node.scrollHeight - innerHeight, wide: node.scrollWidth - innerWidth, height: innerHeight }));
+        assert.ok(frame.height > 1000 && frame.tall <= 1 && frame.wide <= 1, `The email must not scroll inside the page: ${JSON.stringify(frame)}`);
+        assert.equal(await page.evaluate(() => window.fixtureRan), undefined);
+        await shot(page, `opened-email-${width}`);
         await page.close();
       });
       await scenario('Long conversations fold older mail and keep it open across a send', async () => {
