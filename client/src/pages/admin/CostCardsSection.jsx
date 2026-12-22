@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActionFeedback,
@@ -179,7 +180,7 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
   const id = `tech-${tech.id}`;
   return (
     <div className="space-y-3 border-t border-zinc-200 pt-4">
-      <p className="text-ui-body font-medium text-zinc-900">Add card for {tech.name}</p>
+      <p className="text-ui-body font-medium text-ink-primary">Add card for {tech.name}</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Effective date" id={`${id}-date`}>
           <Input type="date" value={form.effectiveDate} onChange={set("effectiveDate")} />
@@ -253,7 +254,7 @@ function VehicleCardForm({ vehicle, today, onSaved }) {
   const id = `veh-${vehicle.id}`;
   return (
     <div className="space-y-3 border-t border-zinc-200 pt-4">
-      <p className="text-ui-body font-medium text-zinc-900">Add card for {vehicle.name}</p>
+      <p className="text-ui-body font-medium text-ink-primary">Add card for {vehicle.name}</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Effective date" id={`${id}-date`}>
           <Input type="date" value={form.effectiveDate} onChange={set("effectiveDate")} />
