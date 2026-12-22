@@ -28,6 +28,7 @@ import {
   Package,
   Receipt,
 } from "lucide-react";
+import { AGING_LABELS } from "../../lib/aging-buckets";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import {
   MoneyHeader,
@@ -4648,12 +4649,7 @@ function AccountsReceivableTab() {
     return <TaxReadFeedback read={read} label="accounts receivable" />;
   const s = data?.summary || {};
   const invoices = data?.invoices || [];
-  const bucketColor = (bucket) => {
-    if (bucket === "90+") return "var(--waves-ring-alert)";
-    if (bucket === "60") return "var(--text-primary)";
-    if (bucket === "30") return "var(--text-secondary)";
-    return "var(--text-primary)";
-  };
+  const bucketLabels = Object.fromEntries(AGING_LABELS);
   return (
     <div>
       <h2
@@ -4691,14 +4687,14 @@ function AccountsReceivableTab() {
           color={s.total > 500 ? "var(--waves-ring-alert)" : "var(--text-primary)"}
           sub={`${s.count} invoices`}
         />{" "}
-        <StatCard label="Current" value={fmtM(s.current)} color={"var(--text-primary)"} />{" "}
-        <StatCard label="30 Days" value={fmtM(s.over30)} color={"var(--text-secondary)"} />{" "}
-        <StatCard label="60 Days" value={fmtM(s.over60)} color={"var(--text-primary)"} />{" "}
-        <StatCard
-          label="90+ Days"
-          value={fmtM(s.over90)}
-          color={s.over90 > 0 ? "var(--waves-ring-alert)" : "var(--text-primary)"}
-        />{" "}
+        {AGING_LABELS.map(([key, label]) => (
+          <StatCard
+            key={key}
+            label={label}
+            value={fmtM(s[key])}
+            color={key === "over_90" && s[key] > 0 ? "var(--waves-ring-alert)" : "var(--text-primary)"}
+          />
+        ))}{" "}
       </div>
       {/* Invoices table */}
       {invoices.length === 0 ? (
@@ -4751,19 +4747,13 @@ function AccountsReceivableTab() {
             </THead>
             <TBody>
               {invoices.map((inv, i) => {
-                const rowBg =
-                  inv.daysOverdue >= 90
-                    ? "var(--waves-tint-alert-bg)"
-                    : inv.daysOverdue >= 60
-                      ? "var(--surface-hover)"
-                      : inv.daysOverdue >= 30
-                        ? "var(--surface-hover)"
-                        : "transparent";
+                const over90 = inv.bucket === "over_90";
+                const lateBg = inv.bucket === "current" ? "transparent" : "var(--surface-hover)";
                 return (
                   <TR
                     key={inv.id || i}
                     style={{
-                      background: rowBg,
+                      background: over90 ? "var(--waves-tint-alert-bg)" : lateBg,
                       borderBottom: "1px solid var(--border-subtle)",
                     }}
                   >
@@ -4797,27 +4787,13 @@ function AccountsReceivableTab() {
                     </TD>
                     <TD
                       style={{
-                        color: bucketColor(inv.bucket),
+                        color: over90 ? "var(--waves-ring-alert)" : "var(--text-primary)",
                       }}
                     >
                       {inv.daysOverdue}d
                     </TD>
                     <TD>
-                      <Badge
-                        tone={
-                          bucketColor(inv.bucket) === "var(--waves-ring-alert)"
-                            ? "alert"
-                            : "neutral"
-                        }
-                      >
-                        {inv.bucket === "90+"
-                          ? "90+ days"
-                          : inv.bucket === "60"
-                            ? "60 days"
-                            : inv.bucket === "30"
-                              ? "30 days"
-                              : "Current"}
-                      </Badge>
+                      <Badge tone={over90 ? "alert" : "neutral"}>{bucketLabels[inv.bucket]}</Badge>
                     </TD>
                   </TR>
                 );
@@ -7064,9 +7040,9 @@ export default function TaxPage() {
                       : "Not loaded",
                 accentSub: Boolean(arSummary),
                 extra:
-                  arSummary?.over90 > 0 ? (
+                  arSummary?.over_90 > 0 ? (
                     <div className="money-stat-sub text-alert-fg mt-1">
-                      {fmtM(arSummary.over90)} over 90 days
+                      {fmtM(arSummary.over_90)} over 90 days
                     </div>
                   ) : null,
                 onClick: () => setActiveTab("ar"),
