@@ -244,6 +244,75 @@ jest.setTimeout(30000);
     expect(await prefs()).toMatchObject({ irrigation_controller_brand: 'hunter', irrigation_controller_app: 'yes' });
   });
 
+  test('codes filed in the access codes section or the neighborhood gate directory are hidden too, however they are written', async () => {
+    const file = (row) => trx('customer_access_codes').insert({ customer_id: customerId, kind: 'door', life: 'visit', status: 'dismissed', source_type: 'staff', value_hash: randomUUID(), ...row });
+    await file({ code: '7305#' });
+    await file({ code: 'bluebird' });
+    await file({ code: 'gate 6612, door 9043#', life: 'standing', status: 'active' });
+    const [{ id: hood }] = await trx('neighborhoods').insert({ name: 'Sample Oaks', match_key: `sample-${randomUUID()}`, source: 'office' }).returning('id');
+    await trx('customer_properties').where({ id: homeId }).update({ neighborhood_id: hood });
+    await trx('neighborhood_access').insert({ neighborhood_id: hood, access_type: 'keypad', code: 'QT88', instructions: 'Press 3177 at the box', source: 'office' });
+    const shown = async (plan) => {
+      await trx('property_preferences').insert({ customer_id: customerId, pets_secured_plan: plan }).onConflict('customer_id').merge();
+      return (await read()).pets.petsSecuredPlan;
+    };
+    for (const [plan, code] of [['Cat in, 7305 for the door', /7305/], ['Cat in, say Bluebird', /bluebird/i], ['Cat in, say Blue Bird', /blue/i], ['Cat in, then 66-12', /66/], ['Cat in, QT88 out front', /QT88/], ['Cat in, 3177 out front', /3177/]]) {
+      expect(await shown(plan)).not.toMatch(code);
+      expect(await shown(plan)).toContain('[redacted]');
+    }
+    // The words beside a code are not codes.
+    expect(await shown('Dog stays behind the side gate, door closed')).toBe('Dog stays behind the side gate, door closed');
+  });
+
+  test('a pet detail saved elsewhere while the card was open is not removed by the older card', async () => {
+    const pet = { name: 'Biscuit', type: 'Dog', breed: 'Beagle', temperament: '' };
+    await trx('property_preferences').insert({ customer_id: customerId, pet_count: 1, pets_structured: JSON.stringify([pet]) });
+    const opened = await read();
+    await trx('property_preferences').where({ customer_id: customerId }).update({ pets_structured: JSON.stringify([{ ...pet, temperament: 'Bites' }]) });
+    expect(await refused(save('pets', {}, { clear: ['pets'], info: opened }))).toMatchObject({ status: 409, body: { code: 'info_changed' } });
+    expect((await prefs()).pets_structured[0].temperament).toBe('Bites');
+  });
+
+  test('a pet row with a missing or blank name or kind keeps what is saved, unless the row clears it', async () => {
+    const pet = { name: 'Biscuit', type: 'Dog', breed: 'Beagle' };
+    await trx('property_preferences').insert({ customer_id: customerId, pet_count: 1, pets_structured: JSON.stringify([pet]) });
+    await save('pets', { pets: [{ from: 0 }] });
+    await save('pets', { pets: [{ from: 0, name: ' ', type: '' }] });
+    expect((await prefs()).pets_structured).toEqual([pet]);
+    for (const bad of [null, 'Biscuit', { from: 5 }, { from: 'length' }, { from: '0' }, { from: 0, name: ['x'] }, { from: 0, clear: ['breed'] }]) {
+      expect(await refused(save('pets', { pets: [bad] }))).toMatchObject({ status: 400 });
+    }
+    await save('pets', { pets: [{ from: 0, name: '', type: 'Dog', clear: ['name'] }] });
+    expect((await prefs()).pets_structured).toEqual([{ ...pet, name: '' }]);
+  });
+
+  test("a visit moved to the customer's other home during the read never answers with the first home's facts", async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, irrigation_zones: 6 });
+    const otherHome = await addHome({ address_line1: '99 Other Ave', is_primary: false });
+    const lawnCheck = jest.spyOn(require('../services/property-preferences-schema'), 'customerQualifiesForLawnInches').mockImplementation(async () => {
+      await trx('scheduled_services').where({ id: visitId }).update({ property_id: otherHome });
+      return true;
+    });
+    try {
+      expect(await refused(read())).toMatchObject({ status: 409, body: { code: 'visit_changed' } });
+    } finally { lawnCheck.mockRestore(); }
+  });
+
+  test('the older sprinkler save takes its locks in the same order as this card, so the two cannot deadlock', async () => {
+    const route = require('../routes/admin-lawn-assessment').stack.find((layer) => layer.route?.path === '/irrigation-capture').route;
+    const locks = [];
+    const note = ({ sql }) => { if (/pg_advisory_xact_lock/.test(sql)) locks.push('preferences'); else if (/scheduled_services.*for update/s.test(sql)) locks.push('visit'); };
+    database.on('query', note);
+    try {
+      const reply = await new Promise((resolve, reject) => {
+        const res = { status: (code) => ({ json: (body) => resolve({ code, body }) }), json: (body) => resolve({ code: 200, body }) };
+        route.stack.at(-1).handle({ ...tech(), body: { customerId, serviceId: visitId, irrigation_run_minutes: 20 } }, res, reject);
+      });
+      expect(reply).toMatchObject({ code: 200 });
+    } finally { database.removeListener('query', note); }
+    expect(locks.slice(0, 2)).toEqual(['preferences', 'visit']);
+  });
+
   test('an editor opened before the customer moved saves nothing at the new home', async () => {
     await trx('property_preferences').insert({ customer_id: customerId, pet_count: 1 });
     const opened = await read();

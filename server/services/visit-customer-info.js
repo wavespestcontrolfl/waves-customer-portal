@@ -20,13 +20,13 @@ const Store = require('./property-preferences-store');
 const Scope = require('./technician-visit-scope');
 const Timer = require('./controller-timer');
 const Confirm = require('./irrigation-schedule-confirmation');
+const { customerCodeRedactor } = require('./customer-code-redactor');
 const { parsePets } = require('./pet-name-line');
 const { recordAuditEvent } = require('./audit-log');
 
-const VISIT_COLUMNS = [
-  'id', 'customer_id', 'technician_id', 'status', 'scheduled_date', 'property_id', 'source_estimate_id',
-  'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
-];
+// What says which home a visit is at.
+const HOME_COLUMNS = ['property_id', 'source_estimate_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip'];
+const VISIT_COLUMNS = ['id', 'customer_id', 'technician_id', 'status', 'scheduled_date', ...HOME_COLUMNS];
 const CUSTOMER_COLUMNS = ['id', 'waveguard_tier', 'lawn_type', 'address_line1', 'address_line2', 'city', 'zip'];
 const SPRINKLER_FIELDS = {
   irrigationInchesPerWeek: 'Inches per week must be a number from 0 to 5.',
@@ -50,16 +50,7 @@ const isBlank = (v) => v === null || v === undefined || v === '' || (Array.isArr
 const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
 
 // A technician never reads a code through this card, whatever the visit's day; an admin reads the text as saved.
-// Every code on the account counts, whichever home or record holds it: people type them into any note.
-async function redactorFor(conn, req, customerId) {
-  if (!Scope.isTechnicianRequest(req)) return (value) => value;
-  const [customer, sources] = await Promise.all([
-    conn('customers').where({ id: customerId }).first('gate_code'),
-    Store.readAllCustomerAccessCodeSources(conn, customerId),
-  ]);
-  const codes = [...new Set([customer, ...sources].flatMap((source) => Scope.collectStoredAccessCodes(source, source)))];
-  return (value) => (value ? Scope.redactFreeTextAccessCodes(value, codes) : value);
-}
+const redactorFor = async (conn, req, customerId) => (Scope.isTechnicianRequest(req) ? customerCodeRedactor(conn, customerId) : (value) => value);
 
 // { propertyId, isSecondary, place } for the home this visit is at, or null when it cannot be told. `place` names the
 // home itself, so facts read at one address are never saved over another after a move or a change of main home.
@@ -111,6 +102,11 @@ function petsView(prefs, redact) {
   };
 }
 
+// Everything on file about the pets, shown on the card or not, so a removal never takes details saved meanwhile. Codes
+// stay hidden here too: a digest of a known text around a short code would give the code away.
+const petRecord = (prefs, redact) => [Number(prefs?.pet_count) || 0, storedPets(prefs).map((pet) => Object.keys(pet).sort()
+  .map((field) => [field, typeof pet[field] === 'string' ? redact(pet[field]) : pet[field]]))];
+
 function shapeInfo({ req, visit, home, prefs, showInches, redact }) {
   const base = { customerId: visit.customer_id, editable: false, reason: null };
   if (!home) return { ...base, reason: NO_HOME };
@@ -135,7 +131,7 @@ function shapeInfo({ req, visit, home, prefs, showInches, redact }) {
       // The timer's phone-app answer is not shown here, but it is part of the one timer record a save writes.
       version: digest('sprinklers', key, sprinklers, Timer.controllerTimerKey(prefs)),
     },
-    pets: { ...pets, version: digest('pets', key, pets) },
+    pets: { ...pets, version: digest('pets', key, pets, petRecord(prefs, redact)) },
   };
 }
 
@@ -161,6 +157,8 @@ async function readVisitCustomerInfo(conn, req, visitId) {
   // The last read before the answer: facts read for a visit reassigned or moved to another customer meanwhile are never sent.
   const still = await scopedVisit(conn, req, visitId);
   if (!still || String(still.customer_id) !== String(visit.customer_id)) throw visitRefusal(req);
+  // Moved to another of the customer's homes meanwhile: these are the other home's facts.
+  if (HOME_COLUMNS.some((column) => String(still[column] ?? '') !== String(visit[column] ?? ''))) throw refuse(409, 'This visit just changed. Load it again.', { code: 'visit_changed' });
   return shapeInfo({ req, visit: still, home, prefs, showInches, redact });
 }
 
@@ -195,22 +193,40 @@ function sprinklerColumns({ changes, clear, stored }) {
   return columns;
 }
 
+const RELOAD_PETS = 'Reload this card, then edit the pets again.';
+// A row as this card sends it: { from, name, type, clear }. `from` is the saved pet's place in the list, null for a new pet.
+function checkPetRow(row, rows) {
+  const isNew = row?.from === null || row?.from === undefined;
+  const shaped = row && typeof row === 'object' && !Array.isArray(row)
+    && [row.name, row.type].every((value) => value === undefined || value === null || typeof value === 'string')
+    && (row.clear === undefined || (Array.isArray(row.clear) && row.clear.every((field) => ['name', 'type'].includes(field))))
+    && (isNew || (Number.isInteger(row.from) && row.from >= 0 && row.from < rows.length));
+  if (!shaped) throw refuse(400, RELOAD_PETS);
+  return isNew ? {} : rows[row.from];
+}
+
+// What a row does to one saved value: a blank or missing one keeps it, unless the row names it in `clear`.
+function petChange(row, field, shown) {
+  const sent = textOf(row[field]);
+  const next = sent || ((row.clear || []).includes(field) ? '' : shown);
+  return { next, changed: next !== shown };
+}
+
 // One edited row over the stored one, so breed, temperament and where the pet lives are kept.
 function mergedPet(row, rows, redact) {
-  const before = isBlank(row?.from) ? {} : rows[row.from];
-  if (!before) throw refuse(400, 'Reload this card, then edit the pets again.');
-  const name = textOf(row.name);
-  const type = textOf(row.type);
-  const next = !Object.keys(before).length ? { name: '', type: '', breed: '', indoor: '', temperament: '', ...before } : { ...before };
-  if (name.length > 60) throw refuse(400, 'A pet name can be at most 60 characters.');
-  if (name !== redact(textOf(before.name))) {
-    if (redact(name) !== name) throw refuse(400, CODE_IN_TEXT);
-    next.name = name;
+  const before = checkPetRow(row, rows);
+  const name = petChange(row, 'name', redact(textOf(before.name)));
+  const type = petChange(row, 'type', redact(petKind(before)));
+  const next = !Object.keys(before).length ? { name: '', type: '', breed: '', indoor: '', temperament: '' } : { ...before };
+  if (name.changed) {
+    if (name.next.length > 60) throw refuse(400, 'A pet name can be at most 60 characters.');
+    if (redact(name.next) !== name.next) throw refuse(400, CODE_IN_TEXT);
+    next.name = name.next;
   }
-  if (type !== redact(petKind(before))) {
-    if (type && !PET_KINDS.includes(type)) throw refuse(400, 'Pick the kind of pet from the list.');
-    next.type = type;
-    if (!type) delete next.species;
+  if (type.changed) {
+    if (type.next && !PET_KINDS.includes(type.next)) throw refuse(400, 'Pick the kind of pet from the list.');
+    next.type = type.next;
+    if (!type.next) delete next.species;
     // A breed belongs to the old kind.
     if ('breed' in next) next.breed = '';
   }
@@ -220,7 +236,7 @@ function mergedPet(row, rows, redact) {
 function petListColumns(list, rows, stored, redact) {
   if (!Array.isArray(list) || list.length > MAX_PETS) throw refuse(400, `Save at most ${MAX_PETS} pets.`);
   const kept = list.map((row) => row?.from).filter((from) => from !== null && from !== undefined);
-  if (new Set(kept).size !== kept.length) throw refuse(400, 'Reload this card, then edit the pets again.');
+  if (new Set(kept).size !== kept.length) throw refuse(400, RELOAD_PETS);
   const merged = list.map((row) => mergedPet(row, rows, redact));
   return {
     pets_structured: merged,
