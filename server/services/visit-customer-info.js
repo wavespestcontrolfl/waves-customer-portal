@@ -194,27 +194,27 @@ function sprinklerColumns({ changes, clear, stored }) {
 }
 
 const RELOAD_PETS = 'Reload this card, then edit the pets again.';
-// A row as this card sends it: { from, name, type, clear }. `from` is the saved pet's place in the list, null for a new pet.
-function checkPetRow(row, rows) {
-  const isNew = row?.from === null || row?.from === undefined;
-  const shaped = row && typeof row === 'object' && !Array.isArray(row)
-    && [row.name, row.type].every((value) => value === undefined || value === null || typeof value === 'string')
-    && (row.clear === undefined || (Array.isArray(row.clear) && row.clear.every((field) => ['name', 'type'].includes(field))))
-    && (isNew || (Number.isInteger(row.from) && row.from >= 0 && row.from < rows.length));
+const isTextOrMissing = (value) => value === undefined || value === null || typeof value === 'string';
+const isPetField = (field) => field === 'name' || field === 'type';
+// A row as this card sends it: { from, name, type, clear }. `from` is the saved pet's place in the list, blank for a new pet.
+function savedPetOf(row, rows) {
+  const shaped = Object(row) === row && [row.name, row.type].every(isTextOrMissing) && [].concat(row.clear || []).every(isPetField);
   if (!shaped) throw refuse(400, RELOAD_PETS);
-  return isNew ? {} : rows[row.from];
+  if (isBlank(row.from)) return {};
+  if (!Number.isInteger(row.from) || !(row.from in rows)) throw refuse(400, RELOAD_PETS);
+  return rows[row.from];
 }
 
 // What a row does to one saved value: a blank or missing one keeps it, unless the row names it in `clear`.
 function petChange(row, field, shown) {
   const sent = textOf(row[field]);
-  const next = sent || ((row.clear || []).includes(field) ? '' : shown);
+  const next = sent || ([].concat(row.clear || []).includes(field) ? '' : shown);
   return { next, changed: next !== shown };
 }
 
 // One edited row over the stored one, so breed, temperament and where the pet lives are kept.
 function mergedPet(row, rows, redact) {
-  const before = checkPetRow(row, rows);
+  const before = savedPetOf(row, rows);
   const name = petChange(row, 'name', redact(textOf(before.name)));
   const type = petChange(row, 'type', redact(petKind(before)));
   const next = !Object.keys(before).length ? { name: '', type: '', breed: '', indoor: '', temperament: '' } : { ...before };
