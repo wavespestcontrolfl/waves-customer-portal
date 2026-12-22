@@ -19,7 +19,7 @@ vi.mock("./api", () => ({
 import { getJson, downloadCsv } from "./api";
 import { fireEvent } from "@testing-library/react";
 
-describe("ReportsTab CashFlowView", () => {
+describe("ReportsTab", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -28,7 +28,7 @@ describe("ReportsTab CashFlowView", () => {
     cleanup();
   });
 
-  it("renders Non-Cash Owner-Paid Expenses reconciling line when nonzero and omits it when zero", async () => {
+  it("renders owner-paid expenses reconciling line when nonzero and omits it when zero", async () => {
     getJson.mockResolvedValueOnce({
       from: "2026-10-01",
       to: "2026-10-31",
@@ -54,11 +54,11 @@ describe("ReportsTab CashFlowView", () => {
 
     const { unmount } = render(<ReportsTab reportType="cash-flow" />);
     await waitFor(() => {
-      expect(screen.getByText("Non-cash owner-paid expenses")).toBeInTheDocument();
+      expect(screen.getByText("Expenses the owner paid")).toBeInTheDocument();
     });
     expect(screen.getByText("$249.99")).toBeInTheDocument();
     expect(screen.getByText("($249.99)")).toBeInTheDocument();
-    expect(screen.getByText("Reconciles to cash")).toBeInTheDocument();
+    expect(screen.getByText("Matches the cash accounts")).toBeInTheDocument();
     unmount();
 
     getJson.mockResolvedValueOnce({
@@ -88,7 +88,7 @@ describe("ReportsTab CashFlowView", () => {
     await waitFor(() => {
       expect(screen.getByText("Net income")).toBeInTheDocument();
     });
-    expect(screen.queryByText("Non-cash owner-paid expenses")).not.toBeInTheDocument();
+    expect(screen.queryByText("Expenses the owner paid")).not.toBeInTheDocument();
   });
 
   it("lists the trial balance one line per account under its type, with the word debit or credit", async () => {
@@ -183,5 +183,35 @@ describe("ReportsTab CashFlowView", () => {
         expect.stringMatching(/^waves-gl-journal-entries-.*\.csv$/),
       );
     });
+  });
+
+  const pnl = (from, to, extra = {}) => ({
+    from, to, basis: "accrual",
+    sections: {
+      revenue: [{ id: "rev", code: "4000", name: "Residential pest", amount_cents: 100000, deductible_pct: 100 }],
+      cogs: [{ id: "chem", code: "5200", name: "Chemicals", amount_cents: 25000, deductible_pct: 100 }],
+      expenses: [{ id: "meals", code: "6100", name: "Meals", amount_cents: 5000, schedule_c_line: "24b", deductible_pct: 50 }],
+    },
+    totals: {
+      revenue_cents: 100000, cogs_cents: 25000, gross_profit_cents: 75000, operating_expenses_cents: 5000,
+      ebitda_cents: 70000, net_income_cents: 70000, ...extra,
+    },
+  });
+
+  it("shows profit and loss sections with tax notes", async () => {
+    getJson.mockResolvedValueOnce(pnl("2026-11-01", "2026-11-30"));
+    render(<ReportsTab />);
+    expect(await screen.findByText("Gross profit")).toBeVisible();
+    expect(screen.getByText("11/1/2026 to 11/30/2026, accrual basis")).toBeVisible();
+    expect(screen.getByRole("button", { name: /Cost of goods sold/ })).toHaveTextContent("25.0%");
+    expect(screen.getByText("6100, Schedule C line 24b, 50% deductible")).toBeVisible();
+  });
+
+  it("lists what blocks the close in the packet", async () => {
+    getJson.mockResolvedValueOnce({ exceptions: ["Stripe clearing is not zero"], pnlAccrual: { totals: { net_income_cents: 100 } }, unreviewedBankCount: 3 });
+    render(<ReportsTab reportType="monthly-packet" linkedMonth="2026-11" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Stripe clearing is not zero");
+    expect(getJson).toHaveBeenCalledWith("/reports/monthly-packet?month=2026-11");
+    expect(screen.queryByText("Ready to close")).toBeNull();
   });
 });

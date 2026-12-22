@@ -85,7 +85,7 @@ describe('TechNoticeFeed — missing-tracking cards', () => {
     const cards = await screen.findAllByTestId('tracking-notice');
     expect(cards).toHaveLength(2);
     // Stage 2 ranks ahead of Stage 1 inside the cap; Stage 2 resolver returned null -> only Got it.
-    expect(cards[0]).toHaveTextContent('Arrival check needed');
+    expect(cards[0]).toHaveTextContent('No arrival marked');
     expect(cards[0].querySelector('[data-testid="tracking-notice-actions"]')).toBeNull();
     // Stage 1 has all 4 action buttons.
     fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));

@@ -981,6 +981,49 @@ describe('triggerNotification bell outcome', () => {
       : table === 'notification_preferences' ? [{ admin_user_id: 'admin-1', trigger_key: 'job_complete', bell_enabled: true, push_enabled: true, sound_enabled: true }]
         : []);
 
+  // Owner 2026-12-21: a customer text rings a technician only for a visit today or tomorrow. The office always hears it.
+  test('a customer text rings a technician with a visit soon, on the tag the visit relay uses', async () => {
+    const scope = require('../services/technician-visit-scope');
+    const route = jest.spyOn(scope, 'technicianServicesCustomer').mockResolvedValue(true);
+    const soon = jest.spyOn(scope, 'technicianHasVisitSoon');
+    const privacy = jest.spyOn(require('../config/feature-gates'), 'techLoginPrivacyLive').mockReturnValue(true);
+    try {
+      db.mockImplementation((table) => tableMock(table === 'technicians'
+        ? [{ id: 'admin-1', role: 'admin' }, { id: 'tech-1', role: 'technician' }] : []));
+      const PushService = require('../services/push-notifications');
+      const ring = async (visitSoon, opts = {}) => {
+        soon.mockReset().mockImplementation(visitSoon);
+        NotificationService.notifyAdmin.mockClear().mockResolvedValueOnce({ id: 'thread-row' });
+        PushService.sendToAdminUsers.mockClear();
+        await triggerNotification('sms_reply', { threadId: 'cust-1', twilioSid: 'SM-3', message: 'Gate is open' }, { dedupeKey: 'sms-thread:cust-1', ...opts });
+        return PushService.sendToAdminUsers.mock.calls[0];
+      };
+      const [ids, build] = await ring(async () => true);
+      expect(soon).toHaveBeenLastCalledWith('tech-1', 'cust-1');
+      expect(ids).toEqual(['admin-1', 'tech-1']);
+      expect([build('admin-1').tag, build('tech-1').tag]).toEqual(['waves-sms_reply-SM-3', 'waves-sms_reply-SM-3']);
+      expect((await ring(async () => false))[0]).toEqual(['admin-1']);
+      // A failed lookup drops the technician only; the office still hears it.
+      expect((await ring(async () => { throw new Error('lookup down'); }))[0]).toEqual(['admin-1']);
+      // A text to a technician's own line: tech-line.js sends the holder's banner, so only that phone is left out. Another
+      // technician with the visit still rings, also when nobody holds the line. The list row always lands.
+      const holder = jest.spyOn(require('../services/tech-line'), 'technicianForLine').mockResolvedValue({ id: 'tech-1' });
+      const techLine = '+19415550188';
+      expect((await ring(async () => true, { techLine }))[0]).toEqual(['admin-1']);
+      expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+      expect(holder).toHaveBeenLastCalledWith(techLine);
+      holder.mockResolvedValue({ id: 'tech-2' });
+      expect((await ring(async () => true, { techLine }))[0]).toEqual(['admin-1', 'tech-1']);
+      holder.mockResolvedValue(null);
+      expect((await ring(async () => true, { techLine }))[0]).toEqual(['admin-1', 'tech-1']);
+      holder.mockRestore();
+    } finally {
+      route.mockRestore();
+      soon.mockRestore();
+      privacy.mockRestore();
+    }
+  });
+
   // The Call on the Waves Admin push (alert-call-button.js pushCallAction): the row this emission wrote names
   // itself on admin-role pushes only; a technician's push of the same tech-visible alert carries no Call.
   test('the push carries the written row\'s Call for admins only', async () => {

@@ -347,7 +347,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
       scheduled_services: [],
     });
     const ok = await techLine.notifyTechLineText({
-      lineNumber: LINE.number, from: ONSITE_PHONE, body: 'Key is under the mat', customer: null, mediaCount: 0,
+      lineNumber: LINE.number, from: ONSITE_PHONE, body: 'Key is under the mat', customer: null, mediaCount: 0, messageSid: 'SM-1',
     });
     expect(ok).toBe(true);
     expect(inserted).toHaveLength(1);
@@ -366,7 +366,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     });
     const pushArg = PushService.sendToAdminUser.mock.calls[0][1];
     expect(pushArg.title).toBe('Text from Sarah Agent · Listing agent');
-    expect(pushArg.tag).toBe(`tech-line-onsite-${VISIT}`);
+    expect(pushArg.tag).toBe('waves-sms_reply-SM-1');
     expect(JSON.stringify(pushArg)).not.toContain('8391');
   });
 
@@ -541,6 +541,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
       customer: null,
       mediaCount: 0,
       standaloneReply: { visitId: OTHER_VISIT },
+      messageSid: 'SM-1',
     });
     expect(inserted).toHaveLength(1);
     const stored = inserted[0].row;
@@ -550,7 +551,7 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     expect(payload.headline).toBe('On-site contact text');
     const pushArg = PushService.sendToAdminUser.mock.calls[0][1];
     expect(pushArg.title).toBe('Text from On-site contact');
-    expect(pushArg.tag).toMatch(/^tech-line-opaque-[a-f0-9]{12}$/);
+    expect(pushArg.tag).toBe('waves-sms_reply-SM-1');
     expect(JSON.stringify(pushArg)).not.toContain('8391');
 
     // Also test lookup error fallback (never leaks phone digits into message/title/tag)
