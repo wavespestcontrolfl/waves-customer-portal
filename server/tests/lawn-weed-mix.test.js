@@ -10,7 +10,7 @@ jest.mock('../services/fawn-weather', () => ({ getCurrent: jest.fn() }));
 const engine = require('../services/waveguard-plan-engine');
 const { resolvePropertyCoordinates } = require('../services/property-coordinates');
 const { getCurrent } = require('../services/fawn-weather');
-const { SURFACTANT_MAX_TEMP_F, weedMixGroup, buildWeedMix } = require('../services/lawn-weed-mix');
+const { SURFACTANT_MAX_TEMP_F, weedMixGroup, buildWeedMix, sprayedGallonsFreeze, sprayedGallonsOf } = require('../services/lawn-weed-mix');
 
 const LEAD = 'p-lead';
 const CERT = 'p-member';
@@ -334,5 +334,20 @@ describe('buildWeedMix with places: one decision per place', () => {
     cappedAt('front');
     await runPlaces();
     expect(getCurrent).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Weed spots are measured in gallons sprayed (owner 2026-12-21).
+describe('the gallons sprayed on the visit record', () => {
+  test('kept per product; an unusable number is dropped, never refused; no gallons leaves the record as it was', () => {
+    const notes = sprayedGallonsFreeze([
+      { productId: 'P-Lead', sprayedGallons: '1.5' }, { productId: CERT, sprayedGallons: 0 }, { productId: SURF, sprayedGallons: 41 },
+      { productId: REPL, sprayedGallons: 'x' }, { productId: OTHER, areaValue: 500 },
+    ]);
+    expect(notes).toEqual({ lawnSprayedGallons: { v: 1, rows: [{ productId: LEAD, gallons: 1.5 }] } });
+    expect(sprayedGallonsFreeze([{ productId: LEAD, areaValue: 500 }])).toEqual({});
+    expect(sprayedGallonsFreeze(undefined)).toEqual({});
+    expect(sprayedGallonsOf(JSON.stringify(notes), 'P-LEAD')).toBe(1.5);
+    expect([sprayedGallonsOf(notes, CERT), sprayedGallonsOf('not json', LEAD), sprayedGallonsOf(null, LEAD)]).toEqual([null, null, null]);
   });
 });
