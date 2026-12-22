@@ -182,6 +182,7 @@ postgres('Sold by from a scanned Quote QR code', () => {
       ['a new phone and address with the email of a customer', 'customers', { phone: '+19415550123', address_line1: '5 Other St', email: 'Sample.Person@Example.com ' }, 'existing_customer'],
       ['a new phone at a customer address', 'customers', { phone: '+19415550123', address_line1: '77 Sample Way' }, 'existing_customer'],
       ['a phone with an open lead typed another way', 'leads', { first_name: 'Sample', phone: '(941) 555-0177', status: 'new', lead_type: 'inbound_call' }, 'open_lead'],
+      ['known when another street has that house number and ZIP', 'customers', { phone: '+19415550123', address_line1: '77 Orchard Ln' }, 'unknown'],
       ['an email with an open lead on another phone', 'leads', { first_name: 'Sample', phone: '+19415550123', email: 'Sample.Person@Example.com', status: 'new', lead_type: 'inbound_call' }, 'open_lead'],
       ['a phone with an open lead', 'leads', { first_name: 'Sample', phone: PHONE, status: 'new', lead_type: 'inbound_call' }, 'open_lead'],
     ])('is not %s', async (_who, table, row, verdict) => {

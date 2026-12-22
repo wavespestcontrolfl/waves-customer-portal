@@ -1667,7 +1667,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       },
     });
     expect(mockState.raiseAdminAlertCalls).toHaveLength(1);
-    expect(mockState.raiseAdminAlertCalls[0].spec.why).toContain('address lookup was unavailable');
+    expect(mockState.raiseAdminAlertCalls[0].spec.why).toContain('address could not be matched for certain');
 
     await walkup.saveWalkupEstimate({
       intakeId: created.intakeId,

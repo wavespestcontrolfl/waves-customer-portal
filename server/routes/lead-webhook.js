@@ -2440,9 +2440,10 @@ async function refreshLeadTriageDraftEstimate({
     db('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
     createdEstimateServiceInterest,
   );
-  await estimateUpdateQuery.update({
+  const totals = draftTotalsInsertFields(triageDraftEstimate);
+  const updated = await estimateUpdateQuery.update({
     service_interest: triageServiceInterestUpdate,
-    ...draftTotalsInsertFields(triageDraftEstimate),
+    ...totals,
     pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
     estimate_data: JSON.stringify(triageDraftEstimate?.estimateData || {
       automation: {
@@ -2454,8 +2455,8 @@ async function refreshLeadTriageDraftEstimate({
   });
   // A scan credits the draft once it has a price, never the empty one: Sold by on an empty draft would stop the
   // website price page from replacing it (untouchedWebFormShells).
-  const priced = [triageDraftEstimate?.monthly, triageDraftEstimate?.annual, triageDraftEstimate?.oneTimeTotal].some((amount) => amount > 0);
-  if (scan && priced) {
+  const priced = [totals.monthly_total, totals.annual_total, totals.onetime_total].some((amount) => amount > 0);
+  if (scan && updated && priced) {
     await require('../services/estimate-sold-by').autoFillSoldByBestEffort(createdEstimateId, 'lead-triage', { walkupScan: scan });
   }
 }

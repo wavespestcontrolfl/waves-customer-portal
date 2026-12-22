@@ -42,10 +42,11 @@ async function readVerdict({ account, leadSource, customerId, phoneFormatted, em
     const emailOwner = await whoHasEmail(database, email, customerId);
     if (emailOwner === 'existing_customer') return emailOwner;
     const atAddress = await walkup.findAddressMatchInSavepoint(database, fullAddress, zip);
-    if (others(atAddress.matches)) return 'existing_customer';
+    // exactMatch false = the matcher cannot tell (another street with that house number and ZIP): the office looks.
+    if (others(atAddress.matches.filter((row) => row.exactMatch !== false))) return 'existing_customer';
     if (emailOwner || await walkup.findOpenLeadForWalkup(database, phoneFormatted, null, false)) return 'open_lead';
     if (leadSource?.channel === 'paid') return 'ad_lead'; // the offer letter pays nothing on an ad lead
-    return atAddress.lookupFailed ? 'unknown' : 'new';
+    return atAddress.lookupFailed || others(atAddress.matches) ? 'unknown' : 'new';
   } catch (err) {
     logger.warn(`[walkup-scan] customer check failed: ${err.code || err.name || 'error'}`);
     return 'unknown';
@@ -155,8 +156,8 @@ async function creditWalkupScan(trx, estimate, { at, columns }) {
 
 /**
  * The lead that proves a 'scan' sale to the commission check: this technician's code, this customer, new, before the
- * sale. Two drafts can hold one scan, so an office choice of anyone else on the customer's other estimate, made before
- * the sale, refuses it here too.
+ * sale. Two drafts can hold one scan, so it is refused too when the office's choice on the customer's other estimate, as
+ * it stood at the sale (audit log: the estimate keeps only its latest), was someone else or no one.
  */
 async function readScanLeadId(trx, estimateId, sale) {
   if (sale.sold_by_source !== 'scan' || !sale.sold_by_lead_id) return null;
@@ -166,10 +167,13 @@ async function readScanLeadId(trx, estimateId, sale) {
     .whereRaw(`${STAMP}->>'credit' = 'new'`)
     .whereRaw(`${STAMP}->>'id' = ?`, [String(sale.technician_id)])
     .whereRaw(`${STAMP}->>'customer_id' = ?`, [String(sale.customer_id)])
-    .whereNotExists(trx('estimates as other').select(trx.raw('1')).whereNot('other.id', estimateId)
-      .where('other.customer_id', sale.customer_id).whereIn('other.sold_by_source', ['office', 'cleared'])
-      .where('other.sold_by_set_at', '<=', sale.sale_at)
-      .whereRaw('other.sold_by_technician_id IS DISTINCT FROM ?::uuid', [sale.technician_id]))
+    .whereRaw(`NOT EXISTS (
+      SELECT 1 FROM estimates other
+        CROSS JOIN LATERAL (SELECT a.metadata->>'technician_id' AS technician_id FROM audit_log a
+          WHERE a.action = 'estimate.sold_by_set' AND a.resource_type = 'estimate' AND a.resource_id = other.id
+            AND a.created_at <= ? ORDER BY a.created_at DESC LIMIT 1) choice
+       WHERE other.customer_id = ? AND other.id <> ? AND choice.technician_id IS DISTINCT FROM ?)`,
+    [sale.sale_at, sale.customer_id, estimateId, String(sale.technician_id)])
     .first('id');
   return lead?.id ?? null;
 }

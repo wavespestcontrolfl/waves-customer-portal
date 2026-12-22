@@ -683,13 +683,19 @@ postgres('payroll commission ledger', () => {
         const tech = await readyTech('Sample Scan', { hire_date: '2026-08-01' });
         const { estimateId } = await scanned(tech);
         const { customer_id: cust } = await trx('estimates').where({ id: estimateId }).first('customer_id');
-        const otherDraft = await estimate(cust, null, {
-          accepted_at: null, sold_by_technician_id: null, sold_by_source: 'cleared', sold_by_set_at: '2026-08-10T10:00Z',
+        const otherDraft = await estimate(cust, null, { accepted_at: null });
+        const choose = (technicianId, at) => trx('audit_log').insert({
+          actor_type: 'admin', actor_id: ADMIN_ID, action: 'estimate.sold_by_set', resource_type: 'estimate', resource_id: otherDraft,
+          metadata: { technician_id: technicianId }, created_at: at,
         });
-        await expect(verifyCommissionPlan(trx, { ...walkupTerms, estimateId })).rejects.toThrow(/origination/);
-        // The same technician, or a choice made after the sale, is no contradiction.
-        await trx('estimates').where({ id: otherDraft }).update({ sold_by_technician_id: tech, sold_by_source: 'office' });
-        await verifyCommissionPlan(trx, { ...walkupTerms, estimateId });
+        const check = () => verifyCommissionPlan(trx, { ...walkupTerms, estimateId });
+        await choose(null, '2026-08-10T10:00Z');
+        await expect(check()).rejects.toThrow(/origination/);
+        // A choice made after the sale does not undo it; the same technician chosen before the sale does.
+        await choose(tech, '2026-08-12T10:00Z');
+        await expect(check()).rejects.toThrow(/origination/);
+        await choose(tech, '2026-08-10T11:00Z');
+        await check();
         expect(await planRows(estimateId)).toHaveLength(1);
       });
 

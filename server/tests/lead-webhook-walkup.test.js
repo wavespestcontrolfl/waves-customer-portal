@@ -288,6 +288,8 @@ describe('POST /api/leads walkup attribution', () => {
     expect(autoFillSoldByBestEffort.mock.calls.map(([id]) => id)).toEqual(credited);
     if (credited.length) expect(autoFillSoldByBestEffort).toHaveBeenCalledWith('estimates-1', 'lead-triage', { walkupScan: scan });
     await reprice({ scan: null });
+    require('../models/db').mockImplementationOnce((table) => Object.assign(mockMakeChain(table), { update: jest.fn(async () => 0) }));
+    await reprice({ scan }); // the draft moved on: its price was not saved
     expect(autoFillSoldByBestEffort).toHaveBeenCalledTimes(credited.length);
   });
 
