@@ -1,5 +1,7 @@
+// admin-ui-standard: v1
 import { useState } from "react";
-import { ActionFeedback, Button, Field, Input, Textarea } from "../../../../components/ui";
+import ActionSlider from "../../../../components/admin/ActionSlider";
+import { ActionFeedback, Field, Input, Textarea } from "../../../../components/ui";
 import { errorMessage } from "./factCopy";
 
 const MAX_CHARS = 400;
@@ -123,10 +125,10 @@ export default function FactForm({ mode, initial = {}, onSubmit, onCancel, loadC
         </div>
       )}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div className="flex flex-wrap gap-2">
-        <Button loading={busy} onClick={save}>{conflict?.clashes.length ? "Keep my version and save" : COPY[mode].save}</Button>
-        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-      </div>
+      <ActionSlider label="Fact form actions" actions={[
+        { key: "save", label: conflict?.clashes.length ? "Keep my version and save" : COPY[mode].save, loading: busy, onClick: save },
+        { key: "cancel", label: "Cancel", quiet: true, onClick: onCancel },
+      ]} />
     </fieldset>
   );
 }

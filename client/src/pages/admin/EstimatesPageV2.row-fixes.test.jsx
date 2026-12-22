@@ -214,14 +214,17 @@ it.each([
   expect(within(rowOf(container, "snd-1")).queryByText("Draft")).not.toBeInTheDocument();
 });
 
-it("(desktop) turning invoice mode on asks first, then the list asks the server again and Send booking link leaves", async () => {
+it.each([
+  ["desktop", 1440],
+  ["mobile", 390],
+])("(%s) turning invoice mode on asks first, then the list asks the server again and Send booking link leaves", async (_label, width) => {
   listRows = [quote("inv-1", "Invoice Customer", {
     status: "viewed",
     viewedAt: ago(DAY),
     billByInvoice: false,
     bookingLinkEligible: true,
   })];
-  const { container } = renderPage(1440);
+  const { container } = renderPage(width);
   await rowShown(container, "inv-1");
   const menu = await openMenu(container, "inv-1");
   expect(within(menu).getByRole("button", { name: "Send booking link" })).toBeInTheDocument();
@@ -272,8 +275,7 @@ it.each([
   await rowShown(desktop.container, "par-1");
   const desktopRow = within(rowOf(desktop.container, "par-1"));
   const canSchedule = desktopRow.queryByRole("button", { name: "Schedule" }) !== null;
-  // The 1x and invoice-mode switches are still desktop-only.
-  const wanted = menuLabels(await openMenu(desktop.container, "par-1")).filter((l) => !/^(1× Option|Invoice mode):/.test(l));
+  const wanted = menuLabels(await openMenu(desktop.container, "par-1"));
   expect(wanted).toContain("Commercial proposal");
   cleanup();
 
@@ -282,6 +284,24 @@ it.each([
   const offered = menuLabels(await openMenu(phone.container, "par-1"));
   expect(offered).toEqual(expect.arrayContaining(wanted));
   expect(offered.includes("Schedule")).toBe(canSchedule);
+  expect(offered).toContain("Flag as urgent");
+});
+
+it("(mobile) Flag as urgent saves and shows the Urgent badge; a refused save says why and shows none", async () => {
+  listRows = [quote("urg-1", "Urgent Customer")];
+  const { container } = renderPage(390);
+  await rowShown(container, "urg-1");
+  const serve = globalThis.fetch.getMockImplementation();
+  globalThis.fetch.mockImplementation(async (url, init = {}) =>
+    (init.method === "PATCH" ? response({ error: "Save refused" }, false) : serve(url, init)));
+  fireEvent.click(within(await openMenu(container, "urg-1")).getByRole("button", { name: "Flag as urgent" }));
+  expect(await screen.findByText(/Failed to update priority/)).toBeInTheDocument();
+  expect(within(rowOf(container, "urg-1")).queryByText("Urgent")).not.toBeInTheDocument();
+
+  globalThis.fetch.mockImplementation(serve);
+  fireEvent.click(within(await openMenu(container, "urg-1")).getByRole("button", { name: "Flag as urgent" }));
+  expect(await within(rowOf(container, "urg-1")).findByText("Urgent")).toBeInTheDocument();
+  expect(requests).toContainEqual({ method: "PATCH", path: "/api/admin/estimates/urg-1", body: { isPriority: true } });
 });
 
 it("(mobile) Schedule opens a new appointment on the quote, also for a lead with no customer record", async () => {

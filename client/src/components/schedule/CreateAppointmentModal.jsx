@@ -2212,7 +2212,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // Debounced Service Library search (picker mode drops hidden-description noise and ranks title matches first).
   useEffect(() => {
     const q = cleanSearchInput(serviceSearch);
-    if (!q) { setServiceResults([]); setServiceLoading(false); return; }
+    setServiceResults([]);
+    if (!q) { setServiceLoading(false); return; }
     setServiceLoading(true);
     // A response belongs to the customer + query that asked for it (codex
     // r27): once either changes, the superseded request's response is
@@ -3596,6 +3597,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const doSearch = async (val) => {
     setCustomerSearch(val);
     setCustomerSearchError('');
+    setCustomerResults([]);
     const seq = ++customerSearchSeqRef.current;
     if (val.trim().length >= 2) {
       setCustomerLoading(true);
@@ -3605,13 +3607,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         setCustomerResults(r.customers || []);
       } catch {
         if (seq !== customerSearchSeqRef.current) return;
-        setCustomerResults([]);
         setCustomerSearchError('Could not search customers. Try again.');
       } finally {
         if (seq === customerSearchSeqRef.current) setCustomerLoading(false);
       }
     } else {
-      setCustomerResults([]);
       setCustomerLoading(false);
     }
   };

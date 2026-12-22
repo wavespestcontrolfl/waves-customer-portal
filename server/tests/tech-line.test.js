@@ -164,6 +164,14 @@ describe('notifyTechLineText', () => {
     expect(JSON.parse(inserted[0].payload).body).toBe('A billing message. The office has it.');
   });
 
+  test('an admin who holds a line reads the billing text itself, on the card and the banner', async () => {
+    const inserted = [];
+    db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted }) : chain({ first: { ...HOLDER, role: 'admin' } })));
+    await techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body: 'I mailed a check yesterday' });
+    expect(JSON.parse(inserted[0].payload).body).toBe('I mailed a check yesterday');
+    expect(PushService.sendToAdminUser.mock.calls[0][1].body).toBe('I mailed a check yesterday');
+  });
+
   // The service worker replaces a banner with the same tag without a sound.
   test('two texts from one sender are two banners', async () => {
     db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted: [] }) : chain({ first: HOLDER })));

@@ -1389,11 +1389,9 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
 
   useEffect(() => {
     const term = query.trim();
-    if (!open || term.length < 2) {
-      setResults(null);
-      setSearchFailed(false);
-      return undefined;
-    }
+    setResults(null);
+    setSearchFailed(false);
+    if (!open || term.length < 2) return undefined;
     let cancelled = false;
     const timer = setTimeout(() => {
       adminFetch(`/admin/customers?search=${encodeURIComponent(term)}&limit=10`)

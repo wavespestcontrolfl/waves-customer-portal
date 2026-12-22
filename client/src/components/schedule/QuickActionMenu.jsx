@@ -8,6 +8,7 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { callViaBridge } from '../admin/CallBridgeLink';
 import { customerMessageHref, stopPhone } from './customerMessageHref';
 import LinkCode from '../admin/LinkCode';
+import { ReviewTextCompose, useReviewTextOn } from '../tech/ReviewTextPanel';
 import { Sheet, SheetBody } from '../ui/Sheet';
 import useLinkLibrary from '../../hooks/useLinkLibrary';
 import { codeTitle, visitLinkForCode } from '../../lib/quickLinkCodes';
@@ -37,6 +38,9 @@ const pendingLabel = (kind, label) => (kind === REVIEW_REQUEST ? 'Getting review
 // straight into the message draft with no Email/Both sub-chooser.
 function QuickLinksGroup({ service, office, href, settled, onQuickLink, linkPending, linkError, linkNotice, onAllLinks }) {
   const [code, setCode] = useState(null);
+  const [texting, setTexting] = useState(false);
+  const canTextReview = useReviewTextOn(code?.key === REVIEW_REQUEST);
+  const closeCode = () => { setCode(null); setTexting(false); };
   const { techLinkTextsEnabled } = useLinkLibrary(!office);
   const linkTexts = office || techLinkTextsEnabled;
   return (
@@ -64,10 +68,14 @@ function QuickLinksGroup({ service, office, href, settled, onQuickLink, linkPend
       {linkNotice && <div role="status" className="px-3 py-2 text-14 text-ink-primary">{linkNotice}</div>}
       {linkError && <div role="alert" className="px-3 py-2 text-14 text-alert-fg">{linkError}</div>}
       {/* The customer looks at this screen, so it covers the menu and the schedule. */}
-      <Sheet open={Boolean(code)} onClose={() => setCode(null)} layer={10000} className="!max-w-none" ariaLabel="Code to scan">
+      <Sheet open={Boolean(code)} onClose={closeCode} layer={10000} className="!max-w-none" ariaLabel={texting ? 'Text review link' : 'Code to scan'}>
         <SheetBody>
-          <Button variant="ghost" className="mb-4" onClick={() => setCode(null)}>Back</Button>
-          {code && <LinkCode name={codeTitle(code)} getUrl={() => visitLinkForCode(service, code.key)} />}
+          <Button variant="ghost" className="mb-4" onClick={texting ? () => setTexting(false) : closeCode}>Back</Button>
+          {code && texting && <ReviewTextCompose visitId={service.id} onShowCode={() => setTexting(false)} onDone={closeCode} />}
+          {code && !texting && <LinkCode name={codeTitle(code)} getUrl={() => visitLinkForCode(service, code.key)} />}
+          {code?.key === REVIEW_REQUEST && !texting && canTextReview && (
+            <Button variant="primary" className="mt-4 w-full" onClick={() => setTexting(true)}>Text the link</Button>
+          )}
         </SheetBody>
       </Sheet>
     </div>

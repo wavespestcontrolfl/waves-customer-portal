@@ -1,11 +1,15 @@
 // admin-ui-standard: v1
 // Quote row actions shared by the desktop table and the phone list
 // (EstimatesPageV2.jsx), so an action added here reaches both screens.
-import React, { Suspense } from "react";
+import React, { Suspense, useCallback, useState } from "react";
 import {
+  Archive,
   CalendarPlus,
+  Check,
   ClipboardList,
   FileText,
+  Flag,
+  Plus,
   SlidersHorizontal,
   X,
 } from "lucide-react";
@@ -17,6 +21,10 @@ const CreateAppointmentModal = lazyPanel(
 );
 const ICON = { size: 16, strokeWidth: 1.75 };
 
+// The server refuses an in-place edit of a customer's own mint
+// (admin-estimate-persistence.js REVISE_REFUSED_MINT_SOURCES), so the menus
+// never offer one. It refuses any change to the 1× option or invoice mode too.
+export const EDIT_REFUSED_SOURCES = ["plan_restart", "plan_start"];
 // An open portal plan-start quote is the customer's own booking: the server
 // refuses a staff accept and an accept-on-book on it (409
 // plan_start_self_serve), so its row offers neither Schedule nor Mark Won nor
@@ -36,12 +44,79 @@ export function canScheduleEstimate(estimate) {
     !isOpenPlanStartQuote(estimate)
   );
 }
+function canToggleEstimateOptions(estimate) {
+  return (
+    !estimate.archivedAt &&
+    ["draft", "sent", "viewed"].includes(estimate.status) &&
+    !EDIT_REFUSED_SOURCES.includes(estimate.source)
+  );
+}
 function canMarkEstimateLost(estimate) {
   return (
     !estimate.archivedAt &&
     !estimate.repricePending &&
     ["sent", "viewed", "scheduled", "send_failed"].includes(estimate.status)
   );
+}
+
+// Urgent, 1× option and invoice mode: PATCH /admin/estimates/:id, one request
+// per quote and switch at a time. `applyToRows` takes a rows updater.
+export function useEstimateToggles({
+  adminFetch,
+  applyToRows,
+  refreshEstimates,
+  confirm,
+  notify,
+}) {
+  const [pendingKeys, setPendingKeys] = useState(() => new Set());
+  const patchToggle = useCallback(
+    async (estimate, field, failure) => {
+      const key = `${estimate.id}:${field}`;
+      if (pendingKeys.has(key)) return false;
+      const value = !estimate[field];
+      setPendingKeys((prev) => new Set(prev).add(key));
+      try {
+        await adminFetch(`/admin/estimates/${estimate.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ [field]: value }),
+        });
+        applyToRows((prev) =>
+          prev.map((est) => (est.id === estimate.id ? { ...est, [field]: value } : est)),
+        );
+        return true;
+      } catch (err) {
+        notify({ error: true, text: `Failed to update ${failure}: ${err.message}` });
+        return false;
+      } finally {
+        setPendingKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      }
+    },
+    [adminFetch, applyToRows, notify, pendingKeys],
+  );
+  const toggleBillByInvoice = async (e) => {
+    if (
+      !e.billByInvoice &&
+      !(await confirm(
+        "Invoice mode: when the customer accepts, an invoice due immediately will be created and pay-link delivery will be attempted — no onboarding or payment method up front.\n\nContinue?",
+        { confirmLabel: "Turn on invoice mode" },
+      ))
+    )
+      return;
+    // Invoice mode decides whether "Send booking link" applies: the list asks the server again.
+    if (await patchToggle(e, "billByInvoice", "invoice mode")) {
+      refreshEstimates({ silent: true });
+    }
+  };
+  return {
+    isPending: (estimate, field) => pendingKeys.has(`${estimate.id}:${field}`),
+    togglePriority: (e) => patchToggle(e, "isPriority", "priority"),
+    toggleOneTimeOption: (e) => patchToggle(e, "showOneTimeOption", "one-time option"),
+    toggleBillByInvoice,
+  };
 }
 
 // The phone row has no room for the desktop's Schedule button, so it leads the
@@ -55,6 +130,46 @@ export function scheduleMenuItem(estimate, onSchedule) {
       onClick: () => onSchedule?.(estimate),
     }
   );
+}
+
+// The desktop row carries its own flag button; the phone's is in the menu.
+export function priorityMenuItem(estimate, toggles) {
+  return {
+    key: "priority",
+    label: estimate.isPriority ? "Remove urgent flag" : "Flag as urgent",
+    icon: <Flag {...ICON} />,
+    disabled: toggles?.isPending(estimate, "isPriority"),
+    onClick: () => toggles?.togglePriority(estimate),
+  };
+}
+
+// A customer's own mint takes no staff delivery option change in either
+// direction (server 409).
+export function estimateOptionMenuItems(estimate, toggles) {
+  if (!canToggleEstimateOptions(estimate)) return [];
+  const { showOneTimeOption: oneTime, billByInvoice: invoice } = estimate;
+  return [
+    {
+      key: "one-time",
+      label: `1× Option: ${oneTime ? "On" : "Off"}`,
+      icon: oneTime ? <Check {...ICON} /> : <Plus {...ICON} />,
+      title: oneTime
+        ? "One-time option is visible to the customer"
+        : "Let the customer pick one-time instead of recurring",
+      disabled: toggles?.isPending(estimate, "showOneTimeOption"),
+      onClick: () => toggles?.toggleOneTimeOption(estimate),
+    },
+    {
+      key: "invoice",
+      label: `Invoice mode: ${invoice ? "On" : "Off"}`,
+      icon: invoice ? <Check {...ICON} /> : <Plus {...ICON} />,
+      title: invoice
+        ? "Customer acceptance creates an invoice immediately"
+        : "Switch to invoice mode (skip onboarding, invoice on accept)",
+      disabled: toggles?.isPending(estimate, "billByInvoice"),
+      onClick: () => toggles?.toggleBillByInvoice(estimate),
+    },
+  ];
 }
 
 // The outline entries open one composer on a service line. The server marks
@@ -98,6 +213,18 @@ export function markLostMenuItem(estimate, onMarkLost) {
       label: "Mark lost",
       icon: <X {...ICON} />,
       onClick: () => onMarkLost?.(estimate),
+    }
+  );
+}
+
+export function archiveMenuItem(estimate, onArchive) {
+  return (
+    !estimate.archivedAt &&
+    ["sent", "viewed", "declined", "expired", "accepted"].includes(estimate.status) && {
+      key: "archive",
+      label: "Archive",
+      icon: <Archive {...ICON} />,
+      onClick: () => onArchive?.(estimate),
     }
   );
 }

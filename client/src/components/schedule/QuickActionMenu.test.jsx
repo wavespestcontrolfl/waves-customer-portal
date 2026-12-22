@@ -27,6 +27,8 @@ let now;
 let techTexts;
 const makeCode = vi.fn();
 vi.mock('../../hooks/useLinkLibrary', () => ({ default: (open) => ({ techLinkTextsEnabled: open && techTexts }) }));
+const staffFetch = vi.fn(async () => ({ enabled: false }));
+vi.mock('../../utils/admin-fetch', async (real) => ({ ...await real(), adminFetch: (...args) => staffFetch(...args) }));
 vi.mock('../../lib/quickLinkCodes', async (real) => ({ ...await real(), visitLinkForCode: (...a) => makeCode(...a) }));
 
 function renderMenu(props = {}) {
@@ -157,6 +159,25 @@ describe('QuickActionMenu Quick links', () => {
     fireEvent.click(within(code).getByRole('button', { name: 'Back' }));
     expect(screen.queryByRole('dialog', { name: 'Code to scan' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Text Pay balance link' })).toBeInTheDocument();
+  });
+
+  it('texting switched on: the review code offers a text for this visit, and Back returns to the code', async () => {
+    staffFetch.mockImplementation(async (path) => (path.includes('/setup') ? { enabled: true } : { name: 'Avery S.', cannotSend: 'Not sent. No number.' }));
+    renderMenu({ office: false });
+    now += MENU_SETTLE_MS;
+    tap(screen.getByRole('button', { name: 'Code Pay balance link' }));
+    const pay = screen.getByRole('dialog', { name: 'Code to scan' });
+    await within(pay).findByRole('img');
+    expect(within(pay).queryByRole('button', { name: 'Text the link' })).not.toBeInTheDocument();
+    fireEvent.click(within(pay).getByRole('button', { name: 'Back' }));
+    tap(screen.getByRole('button', { name: 'Code Review request' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Text the link' }));
+    const text = await screen.findByRole('dialog', { name: 'Text review link' });
+    expect(await within(text).findByRole('alert')).toHaveTextContent('Not sent. No number.');
+    expect(staffFetch).toHaveBeenCalledWith(`/tech/review-text/prepare?visitId=${STOP.id}`);
+    fireEvent.click(within(text).getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('dialog', { name: 'Code to scan' })).toBeInTheDocument();
+    staffFetch.mockImplementation(async () => ({ enabled: false }));
   });
 
   it('a code that cannot be made says why and can be tried again', async () => {

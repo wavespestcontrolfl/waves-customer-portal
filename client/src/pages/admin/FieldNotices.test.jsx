@@ -107,7 +107,7 @@ it("opens the rain move options from a storm warning, and refreshes the schedule
 it("lets the technician message the office from here and shows the office's answer", async () => {
   answers["/tech/office-chat"] = { enabled: true, messages: [
     { id: "m1", sender: "technician", body: "Which gate is it?", photos: [], createdAt: "2026-12-21T14:00:00.000Z" },
-    { id: "m2", sender: "owner", body: "The left one", photos: [], createdAt: "2026-12-21T14:05:00.000Z", gotItAt: null }] };
+    { id: "m2", sender: "owner", replyToId: "m1", body: "The left one", photos: [], createdAt: "2026-12-21T14:05:00.000Z", gotItAt: null }] };
   show();
   expect(await screen.findByRole("region", { name: "Office answered" })).toHaveTextContent("You asked: Which gate is it?The left one");
   fireEvent.click(screen.getByRole("button", { name: "Message office" }));

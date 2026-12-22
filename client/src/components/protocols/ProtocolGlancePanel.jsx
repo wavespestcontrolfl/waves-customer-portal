@@ -224,39 +224,54 @@ function ServiceGlanceBody({ visit, safetyRules, primaryLines }) {
 }
 
 function searchEntryMatches(cache, catalogItems, needle) {
+  const words = needle.split(/\s+/);
+  const matches = (text) => words.every((word) => text.toLowerCase().includes(word));
   const hits = [];
   for (const item of catalogItems) {
     const data = cache.get(item.key);
     const serviceLabel = programDisplayName(item.name, item.key);
     if (!data) {
-      if (serviceLabel.toLowerCase().includes(needle)) hits.push({ key: item.key, serviceLabel, visitIdx: 0, monthNum: null, title: serviceLabel, hint: "" });
+      if (matches(serviceLabel)) hits.push({ key: item.key, serviceLabel, visitIdx: 0, monthNum: null, title: serviceLabel, hint: "" });
       continue;
     }
     (data.visits || []).forEach((visit, idx) => {
       const title = visitDisplayTitle(visit, idx);
       const products = (visit.mixRates || []).map((r) => [r.product, r.generic, r.where, r.dose, r.epa].filter(Boolean).join(" ")).join(" ");
-      const blob = [serviceLabel, title, visit.visit_type, visit.month, visit.main_goal, stripPriceTokens(visit.primary), stripPriceTokens(visit.secondary), products, ...(data.safety_rules || [])].filter(Boolean).join(" ").toLowerCase();
-      if (!blob.includes(needle)) return;
-      const matched = (visit.mixRates || []).find((r) => `${r.product || ""} ${r.generic || ""}`.toLowerCase().includes(needle));
+      const blob = [serviceLabel, title, visit.visit_type, visit.month, visit.main_goal, stripPriceTokens(visit.primary), stripPriceTokens(visit.secondary), products, ...(data.safety_rules || [])].filter(Boolean).join(" ");
+      if (!matches(blob)) return;
+      const matched = (visit.mixRates || []).find((r) => matches(`${r.product || ""} ${r.generic || ""}`));
       hits.push({ key: item.key, serviceLabel, visitIdx: idx, monthNum: parseMonthNumber(visit.month), title, hint: matched?.product || "" });
     });
   }
   return hits.slice(0, 12);
 }
 
-function SearchBox({ admin, query, onChange, hits, dismissed, showResults = true, onPick }) {
+// The search reads every protocol, so "no match" waits until all of them have loaded.
+function SearchStatus({ search, found }) {
+  if (search.failed) return (
+    <div role="alert" className="pg-tile p-3">
+      <p>Some protocols did not load, so results may be missing.</p>
+      <button type="button" onClick={search.retry} className="pg-btn mt-2 px-3">Try again</button>
+    </div>
+  );
+  if (!search.complete) return <div role="status" className="pg-tile p-3 pg-muted">Searching…</div>;
+  return found ? null : <div className="pg-tile p-3 pg-muted">No matching protocol cards.</div>;
+}
+
+function SearchBox({ admin, query, onChange, hits, dismissed, search, showResults = true, onPick }) {
   return (
     <div>
       <SearchInput id="protocol-glance-search" aria-label={admin ? "Search" : "Search protocols"}
         value={query} onChange={(e) => onChange(e.target.value)} />
       {showResults && query.trim() && !dismissed && (
         <div className="mt-2 space-y-1.5" role="region" aria-label="Protocol search results">
-          {!hits.length ? <div className="pg-tile p-3 pg-muted">No matching protocol cards.</div> : hits.map((hit, i) => (
+          {hits.map((hit, i) => (
             <button key={`${hit.key}-${hit.visitIdx}-${i}`} type="button" onClick={() => onPick(hit)} className="pg-btn flex w-full flex-col items-start justify-center px-3 py-2 text-left">
               <span className="font-bold">{hit.title}</span>
               <span className="pg-muted font-normal">{hit.serviceLabel}{hit.hint ? `: ${hit.hint}` : ""}</span>
             </button>
           ))}
+          <SearchStatus search={search} found={hits.length > 0} />
         </div>
       )}
     </div>
@@ -294,13 +309,17 @@ function resolveSelectionFromTarget(data, isLawn, opts) {
   return { visitIdx: findVisitIndex(visits, opts.targetVisit, opts.targetVisitIdx) };
 }
 
-function useSearchPrefetch(programs, query, catalogItems, cacheRef, setProgramCache, reloadKey) {
-  const prefetchedRef = useRef(-1);
+function useSearchPrefetch(programs, query, catalogItems, cacheRef, setProgramCache, catalogReload) {
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const reloadKey = `${catalogReload}:${attempt}`;
+  const prefetchedRef = useRef(null);
   useEffect(() => {
     if (!programs || !query.trim() || prefetchedRef.current === reloadKey) return;
     prefetchedRef.current = reloadKey;
     const missing = catalogItems.filter((item) => !cacheRef.current.has(item.key));
     if (!missing.length) return;
+    setFailed(false);
     Promise.allSettled(missing.map(async (item) => {
       const payload = await protocolFetch(`/admin/protocols/programs?${item.isLawn ? "track" : "program"}=${encodeURIComponent(item.key)}`);
       return [item.key, payload.track || payload.program];
@@ -308,8 +327,11 @@ function useSearchPrefetch(programs, query, catalogItems, cacheRef, setProgramCa
       const entries = results.filter((r) => r.status === "fulfilled" && r.value[1]).map((r) => r.value);
       // A directly selected program may have finished while this search was pending.
       if (entries.length) setProgramCache((prev) => new Map([...entries, ...prev]));
+      setFailed(entries.length < missing.length);
     });
   }, [programs, query, catalogItems, cacheRef, setProgramCache, reloadKey]);
+  const complete = catalogItems.every((item) => cacheRef.current.has(item.key));
+  return { complete, failed: failed && !complete, retry: () => setAttempt((n) => n + 1) };
 }
 
 function useProtocolCatalog({ initialProgram, initialVisit, initialMonth, query }) {
@@ -376,9 +398,9 @@ function useProtocolCatalog({ initialProgram, initialVisit, initialMonth, query 
     if (wanted) loadProgramKey(wanted, { isLawn: lawnKeySet.has(wanted), targetVisit: initialVisit, targetMonth: initialMonth });
   }, [programs, catalogItems, lawnKeySet, initialProgram, initialVisit, initialMonth, loadProgramKey]);
 
-  useSearchPrefetch(programs, query, catalogItems, cacheRef, setProgramCache, catalogReload);
+  const search = useSearchPrefetch(programs, query, catalogItems, cacheRef, setProgramCache, catalogReload);
   return {
-    catalogItems, lawnKeySet, selectedKey, programCache, catalogError, programError,
+    catalogItems, lawnKeySet, selectedKey, programCache, catalogError, programError, search,
     loadingCatalog, loadingProgram, selectedVisitIdx, setSelectedVisitIdx, selectedMonth, setSelectedMonth,
     loadProgramKey, retryCatalog: () => setCatalogReload((n) => n + 1),
   };
@@ -477,7 +499,7 @@ function ProgramReference({ searchParams = null, initialProgram = null, initialV
   const searchHits = useMemo(() => (query.trim() && !searchDismissed ? searchEntryMatches(state.programCache, state.catalogItems, query.trim().toLowerCase()) : []), [query, searchDismissed, state.programCache, state.catalogItems]);
   return (
     <div className="protocol-glance-root space-y-4 text-[14px]">
-      <SearchBox admin={Boolean(searchParams)} query={query} onChange={updateQuery} hits={searchHits} dismissed={searchDismissed} showResults={!state.loadingCatalog && !state.catalogError} onPick={(hit) => { setSearchDismissed(true); state.loadProgramKey(hit.key, { isLawn: state.lawnKeySet.has(hit.key), targetVisitIdx: hit.monthNum ? null : hit.visitIdx, targetMonth: hit.monthNum }); }} />
+      <SearchBox admin={Boolean(searchParams)} query={query} onChange={updateQuery} hits={searchHits} dismissed={searchDismissed} search={state.search} showResults={!state.loadingCatalog && !state.catalogError} onPick={(hit) => { setSearchDismissed(true); state.loadProgramKey(hit.key, { isLawn: state.lawnKeySet.has(hit.key), targetVisitIdx: hit.monthNum ? null : hit.visitIdx, targetMonth: hit.monthNum }); }} />
       <CatalogBody state={state} trackData={trackData} />
     </div>
   );

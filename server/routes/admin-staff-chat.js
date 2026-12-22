@@ -2,9 +2,9 @@
  * /api/admin/staff-chat — the owner's side of Message office (GATE_OFFICE_CHAT, dark by default).
  *
  *   GET  /threads                 -> { enabled, threads }   ({ enabled: false } while dark or for any other admin)
- *   GET  /threads/:technicianId   -> { technician, messages }
- *   POST /threads/:technicianId/read   { messageId } -> { ok }
- *   POST /threads/:technicianId/reply  multipart { clientId, body, photos[] } -> 201 { message }
+ *   GET  /threads/:technicianId   ?limit= -> { technician, messages }
+ *   POST /threads/:technicianId/read   { messageIds } -> { ok }
+ *   POST /threads/:technicianId/reply  multipart { clientId, body, replyToId, photos[] } -> 201 { message }
  *
  * Owner login only (requireFullAccess): the questions go to the owner and nobody else (owner 2026-12-22).
  */
@@ -37,19 +37,19 @@ router.get('/threads', handle(async (req, res) => {
 router.use((_req, res, next) => (officeChatLive() ? next() : res.status(404).json({ enabled: false })));
 
 router.get('/threads/:technicianId', requireFullAccess, handle(async (req, res) => {
-  res.json(await staffChat.getThread(req.params.technicianId));
+  res.json(await staffChat.getThread(req.params.technicianId, req.query.limit));
 }));
 
 router.post('/threads/:technicianId/read', requireFullAccess, handle(async (req, res) => {
-  await staffChat.markRead(req.params.technicianId, req.body?.messageId);
+  await staffChat.markRead(req.params.technicianId, req.body?.messageIds);
   res.json({ ok: true });
 }));
 
 router.post('/threads/:technicianId/reply', requireFullAccess, staffChatUpload, handle(async (req, res) => {
-  const { clientId, body } = req.body || {};
+  const { clientId, body, replyToId } = req.body || {};
   const message = await staffChat.answerTechnician({
     technicianId: req.params.technicianId, ownerId: req.technicianId,
-    clientId, body, files: req.files,
+    clientId, body, replyToId, files: req.files,
   });
   res.status(201).json({ message });
 }));

@@ -150,6 +150,18 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(nextTimelineReads).toBe(1);
   });
 
+  it.each([[false, 1], [true, 0]])('lets the Ask Waves box close a record popup, never the Customers page (embedded=%s)', async (embedded, closes) => {
+    vi.stubGlobal('fetch', vi.fn(url => (String(url).endsWith('/customer-a')
+      ? response(customerDetail('customer-a', 'Avery')) : response({ timeline: [], payers: [] }))));
+    const onClose = vi.fn();
+    const Follow = () => { const { closeRecordRef } = useIntelligenceBarActions(); return <button type="button" onClick={() => closeRecordRef.current?.()}>Follow link</button>; };
+    render(<IntelligenceBarPageDataProvider><Follow /><Customer360ProfileV2 customerId="customer-a" onClose={onClose} embedded={embedded} /></IntelligenceBarPageDataProvider>);
+    await screen.findAllByText('Avery Customer');
+    fireEvent.click(screen.getByRole('button', { name: 'Follow link' }));
+    await act(async () => {});
+    expect(onClose).toHaveBeenCalledTimes(closes);
+  });
+
   it('hosts the Ask Waves box and refreshes only a matching customer after its verified property change', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     let name = 'Before';

@@ -113,7 +113,8 @@ describe("AdsRouteFillTab", () => {
     expect(screen.getByText("Watch only")).toBeInTheDocument();
     expect(screen.getByText("Off (read-only watch)")).toBeInTheDocument();
     expect(screen.getByText("$2,140")).toBeInTheDocument();
-    expect(screen.getByText(/Google Ads \$940 · LSA \$1,200/)).toBeInTheDocument();
+    expect(screen.getByText("Google Ads $940")).toBeInTheDocument();
+    expect(screen.getByText("Google LSA $1,200")).toBeInTheDocument();
     expect(screen.getByText("38")).toBeInTheDocument();
     expect(screen.getByText("14")).toBeInTheDocument();
     expect(screen.getAllByText("Paused in Google")).toHaveLength(2);

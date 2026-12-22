@@ -8,6 +8,7 @@ import { shareDocumentLink } from '../DocumentActionBar';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { currentReviewCodeUrl } from '../../lib/reviewCode';
+import { FindReviewCustomer, ReviewTextCompose, useReviewTextOn } from './ReviewTextPanel';
 import TechWalkupHandPhoneFlow from './TechWalkupHandPhoneFlow';
 import './tech-field.css';
 
@@ -108,25 +109,40 @@ function useWalkupSetup(open) {
   return walkupSetup;
 }
 
+// The code, then (staff only) a customer found by name, then the text to them.
+const REVIEW_STEP_TITLES = { find: 'Find a customer', text: 'Text review link' };
+
 function CodesCard({ quoteUrl, canHandPhone, onClose, onHandPhone }) {
   const [tab, setTab] = useState('quote');
+  const [step, setStep] = useState('code');
+  const [picked, setPicked] = useState(null);
+  const canText = useReviewTextOn();
+  const showCode = () => setStep('code');
+  const title = REVIEW_STEP_TITLES[step] || 'Show a code';
   const getQuoteUrl = useCallback(() => quoteUrl, [quoteUrl]);
   return (
     <div
       className="tf-drawer-backdrop admin-shell-v2 md:!items-center"
       role="dialog"
       aria-modal="true"
-      aria-label="Show a code"
+      aria-label={title}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div className="tf-drawer mb-[84px] max-md:!max-h-[calc(100%-84px)] md:mb-0 md:!max-w-[440px] rounded-[14px] bg-[var(--surface-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
         <div className="tf-drawer-head border-b border-[var(--border-subtle)]">
-          <strong className="text-16 font-semibold text-[var(--text-primary)]">Show a code</strong>
+          <strong className="text-16 font-semibold text-[var(--text-primary)]">{title}</strong>
           <Button type="button" variant="ghost" className="min-h-[44px] -mr-3" onClick={onClose}>
             Close
           </Button>
         </div>
-        <div className="tf-drawer-body">
+        {step !== 'code' && (
+          <div className="tf-drawer-body">
+            <Button type="button" variant="ghost" className="min-h-[44px] self-start -ml-4" onClick={() => setStep(step === 'text' ? 'find' : 'code')}>Back</Button>
+            {step === 'find' && <FindReviewCustomer onPick={(customer) => { setPicked(customer); setStep('text'); }} />}
+            {step === 'text' && <ReviewTextCompose visitId={picked.visitId} customerId={picked.customerId} onShowCode={showCode} onDone={onClose} />}
+          </div>
+        )}
+        {step === 'code' && <div className="tf-drawer-body">
           <Tabs value={tab} onValueChange={setTab}>
             <TabList aria-label="Codes">
               <Tab value="quote" className={TAB_CLASS}>Quote</Tab>
@@ -140,10 +156,12 @@ function CodesCard({ quoteUrl, canHandPhone, onClose, onHandPhone }) {
               </CodePanel>
             </TabPanel>
             <TabPanel value="review">
-              <CodePanel label="Scan to leave a Google review" getUrl={currentReviewCodeUrl} shareTitle="Leave Waves Pest Control a Google review" />
+              <CodePanel label="Scan to leave a Google review" getUrl={currentReviewCodeUrl} shareTitle="Leave Waves Pest Control a Google review">
+                {canText && <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={() => setStep('find')}>Find a customer</Button>}
+              </CodePanel>
             </TabPanel>
           </Tabs>
-        </div>
+        </div>}
       </div>
     </div>
   );

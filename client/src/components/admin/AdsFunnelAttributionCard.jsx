@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useCallback, useRef, useState } from "react";
 import { ActionFeedback, Button, Card } from "../ui";
+import { SourceLabel } from "./brandMarks";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -62,6 +63,9 @@ function FunnelSection({ funnelData }) {
   );
 }
 
+// The `website` bucket is "Unattributed (web)": no form matched, so it gets no logo.
+const logoKey = (sourceKey) => (sourceKey === "website" ? null : sourceKey);
+
 function SourcesSection({ revenueData }) {
   const sources = revenueData?.sources || [];
   if (sources.length === 0) {
@@ -78,7 +82,7 @@ function SourcesSection({ revenueData }) {
       <ul className="list-none m-0 p-0">
         {sources.map((s) => (
           <li key={s.source} className="flex flex-wrap items-baseline justify-between gap-2 border-t border-zinc-200 py-2 first:border-t-0 text-ui-body u-nums">
-            <span className="text-ink-primary">{s.source}</span>
+            <SourceLabel kind={logoKey(s.sourceKey)} className="text-ink-primary">{s.source}</SourceLabel>
             <span className="flex items-baseline gap-3">
               <span data-metric="revenue" className="font-medium text-ink-primary">{fmtMoney(s.revenue)}</span>
               {s.roas != null && <span data-metric="roas" className="text-ink-secondary">{s.roas}x ROAS</span>}

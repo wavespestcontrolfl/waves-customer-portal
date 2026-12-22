@@ -11,6 +11,7 @@ import {
   TR,
   UiSurface,
 } from "../../components/ui";
+import { SourceLabel } from "../../components/admin/brandMarks";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   const body =
@@ -699,7 +700,7 @@ export default function WavesSEODashboard() {
                           {kw.citedBy}
                         </TD>
                         <TD data-label="Provider" className="[padding:10px_12px] text-ink-secondary">
-                          {kw.provider}
+                          <SourceLabel kind={kw.aio ? "google_ai_overview" : null}>{kw.provider}</SourceLabel>
                         </TD>
                       </TR>
                     ))}
