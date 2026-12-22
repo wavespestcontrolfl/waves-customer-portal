@@ -1220,6 +1220,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
   const chinchNymphs = confirmedChinchNymphsFrom({ confirmedChinchNymphs, tetrinoScout, assessment: assessmentRow });
   const { unavailable: plannedProductsUnavailable, troubleSeed, ...plannedProducts } = await loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoScout, chinchNymphs);
   const turfHeightCapture = typed ? false : await loadTurfHeightCapture(technicianId, knex, readFailures);
+  const mowDayCapture = await require('./tech-mowing-day-capture').canShowTechMowDayCapture({ svc, knex });
   const reCheck = await loadReCheckNote(svc, knex);
   // The visit's new-sod holds, for a sod-aware sheet only (lawn-sod-sheet.js: `sodContextParts`).
   // An older sheet that did not send the signal: the legacy context exactly, no read of the sod record.
@@ -1240,6 +1241,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     // The height-of-cut capture is a lawn-visit feature the typed lawn form
     // never renders (mirrors /complete's turfHeightApplicable).
     turfHeightCapture,
+    mowDayCapture,
     plannedProducts: sod.plannedProducts,
     // The banner, the held lines and the rooted tick, only for a home with a sod record that holds something today.
     ...sod.fields,

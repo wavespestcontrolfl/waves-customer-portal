@@ -190,6 +190,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/lawn-assessment/history/:customerId` | admin-lawn-assessment |
 | POST | `/api/admin/lawn-assessment/irrigation-capture` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/latest/:customerId` | admin-lawn-assessment |
+| POST | `/api/admin/lawn-assessment/mowing-day` | admin-lawn-assessment |
 | POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/service/:serviceId` | admin-lawn-assessment |
 | GET | `/api/admin/messenger/summary` | admin-messenger |

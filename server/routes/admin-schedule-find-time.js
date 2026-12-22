@@ -613,7 +613,7 @@ router.post('/', trackRoadLimit, async (req, res) => {
       rainSpan: rainPlan.rainSpan,
       // The chips' Google prices are staff-only and counted against the
       // staff user who asked (Codex #6881 security).
-      paidRoads, roadSpender: req.technicianId,
+      paidRoads, roadSpender: req.technicianId, conn: db,
     });
     const pickedOut = built.picked;
     // The staff line for a stopped spending limit. Nothing refused: no field.
