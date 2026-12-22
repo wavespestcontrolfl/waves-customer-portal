@@ -243,10 +243,13 @@ describe('POST /api/leads walkup attribution', () => {
   test('a form with no code finds the technician whose phone texted this number the link', async () => {
     mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
     mockDbState.linkText = { technician_id: TECH_UUID, outcome: 'sent', sent_at: new Date() };
+    const lookup = jest.spyOn(require('../services/walkup-link-text'), 'technicianOfLinkText');
     expect((await post(walkupBody())).statusCode).toBe(200);
     const [lead] = mockDbState.inserts.leads;
     expect(lead.assigned_to).toBe(TECH_UUID);
     expect(JSON.parse(lead.extracted_data).walkup_tech).toMatchObject({ id: TECH_UUID, via: 'text' });
+    expect(lookup.mock.calls[0][1].receivedAt).toBeInstanceOf(Date); // the 14 days count from the form's arrival
+    lookup.mockRestore();
     expect(triggerNotification).toHaveBeenCalledWith('new_lead', expect.objectContaining({ source: 'Texted quote link (Jordan)' }));
   });
 
