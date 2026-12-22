@@ -44,7 +44,9 @@ function PendingActionsCard(props) {
   );
 }
 
-function VoiceWaiting(props) {
+// Not shown while any of `off` is true (a technician, a running request, the history list).
+function VoiceWaiting({ off, ...props }) {
+  if (off.some(Boolean)) return null;
   return (
     <Suspense fallback={null}>
       <VoiceWaitingLazy request={adminFetch} {...props} />
@@ -1189,9 +1191,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     onAsk={() => { openerRef.current?.focus({ preventScroll: true }); onNavigate?.(); setNavigationOpen(false); setOpen(true); }} />;
   if (!open) return null;
 
-  const waitingList = !isTechnician && !loading && !showThreads
-    && <VoiceWaiting currentTaskId={activeTask?.taskId} onResolved={onActionResolved} />;
-
+  const waitingList = <VoiceWaiting off={[isTechnician, loading, showThreads]} currentTask={activeTask} onResolved={onActionResolved} />;
   if (isMobile) {
     return (
       <MobileSheet
@@ -1254,7 +1254,6 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   // ─── Desktop centered modal (unchanged from original) ─────────
   return (
     <>
-      {" "}
       <div
         onClick={close}
         style={{
@@ -1290,7 +1289,6 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
           animation: "paletteIn 0.15s ease",
         }}
       >
-        {" "}
         <div
           style={{
             padding: "14px 18px",
@@ -1300,9 +1298,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             borderBottom: `1px solid ${D.border}44`,
           }}
         >
-          {" "}
           <div style={{ flex: 1, position: "relative" }}>
-            {" "}
             <textarea
               data-own-mic="true"
               ref={inputRef}
@@ -1536,7 +1532,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             ))}
           </div>
         )}
-        {waitingList && <div style={{ maxHeight: "45vh", overflow: "auto", padding: "0 18px", flexShrink: 0 }}>{waitingList}</div>}
+        <div style={{ maxHeight: "45vh", overflow: "auto", padding: "0 18px", flexShrink: 0 }}>{waitingList}</div>
         {showResponsePane && (
           <div style={{ flex: 1, overflow: "auto", padding: "14px 18px" }} aria-live="polite">
             {taskCard}

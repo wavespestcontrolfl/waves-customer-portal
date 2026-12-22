@@ -45,7 +45,7 @@ test('Drop it removes the request; a refusal is said on its own row', async () =
 });
 
 test('three rows first, the rest on request; the request on screen is not repeated', async () => {
-  render(<VoiceWaiting request={bar([1, 2, 3, 4, 5].map((n) => item(n)))} currentTaskId="task-2" />);
+  render(<VoiceWaiting request={bar([1, 2, 3, 4, 5].map((n) => item(n)))} currentTask={{ taskId: 'task-2' }} />);
   expect(await screen.findAllByRole('listitem')).toHaveLength(3);
   expect(screen.queryByText(/customer 2/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Show 1 more' }));

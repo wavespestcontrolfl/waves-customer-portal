@@ -14,7 +14,7 @@ import PendingActionsCard from "./PendingActionsCard";
 const FIRST_SHOWN = 3;
 const said = (at) => formatETDateTime(at, { hour: "numeric", minute: "2-digit" });
 
-export default function VoiceWaiting({ request, currentTaskId, onResolved }) {
+export default function VoiceWaiting({ request, currentTask, onResolved }) {
   const [waiting, setWaiting] = useState([]);
   // The card each request opened here, by request row id. It stays after a
   // decision, so its result can be read.
@@ -58,7 +58,7 @@ export default function VoiceWaiting({ request, currentTaskId, onResolved }) {
     () => setWaiting((previous) => previous.filter((other) => other.id !== item.id)));
 
   // The request on screen already shows its own card.
-  const rows = waiting.filter((item) => item.taskId !== currentTaskId || cards[item.id]);
+  const rows = waiting.filter((item) => item.taskId !== currentTask?.taskId || cards[item.id]);
   if (!rows.length) return null;
   const shown = all ? rows : rows.slice(0, FIRST_SHOWN);
 
