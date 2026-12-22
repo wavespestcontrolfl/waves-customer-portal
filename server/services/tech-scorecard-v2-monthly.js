@@ -4,7 +4,8 @@
  * Wires all six Monthly Scorecard v2 parts into one REPEATABLE READ snapshot:
  *   1. callbacks  (25%) — rolling 3-month callbacks per 100 completed non-callback visits
  *   2. arrival    (20%) — calendar month first-stop + 2-hour told-window arrival compliance
- *   3. productUse (20%) — rolling 3-month SiteOne buys vs expected pest protocol use
+ *   3. productUse (20%) — full points for now (PRODUCT_USE_PART); the rolling 3-month SiteOne buys vs
+ *      expected pest protocol use stay readable in `details`
  *   4. truck      (15%) — calendar month truck check pass rate (equipment_checks until AI photo check)
  *   5. closeout   (10%) — calendar month 2-hour customer report delivery compliance
  *   6. reviews    (10%) — calendar month confirmed Google review count (4+ -> 100, 2-3 -> 50, 0-1 -> 0)
@@ -114,6 +115,11 @@ async function readMonthlyReviewsPart(technicianId, monthWin, conn) {
     detail: { reviewCount, window: monthWin },
   };
 }
+
+// Owner 2026-12-21: product use counts as full points for now. What a technician bought and what the visits
+// should have used do not compare correctly yet, so the comparison is kept in `details` for the office and
+// never moves a score, a bonus or a commission rate.
+const PRODUCT_USE_PART = Object.freeze({ status: 'owner_missing' });
 
 function mapReaderStatus(res) {
   if (!res || res.status === 'low_volume') return { status: 'low_volume' };
@@ -260,7 +266,7 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
   const parts = {
     callbacks: callbacksRes.part,
     arrival: mapReaderStatus(arrivalRes),
-    productUse: mapReaderStatus(productUseRes),
+    productUse: PRODUCT_USE_PART,
     truck: truckRes.part,
     closeout: mapReaderStatus(closeoutRes),
     reviews: reviewsRes.part,

@@ -33,7 +33,7 @@ const BOARD_V2 = {
     parts: [
       { key: 'callbacks', label: 'Return visits', target: '2 or fewer per 100 visits (3-month rolling)', weight: 33, status: 'scored', score: 100, detail: '1 return visit across 60 completed visits (3-month rolling).' },
       { key: 'arrival', label: 'Arrival on time', target: 'First stop on time + 95% inside 2-hour window', weight: 27, status: 'scored', score: 95, detail: 'First stop on time 19/20 days; 57/60 stops inside the 2-hour window.' },
-      { key: 'productUse', label: 'Product use in line', target: 'SiteOne buys within 15% of protocol (3-month rolling)', weight: 27, status: 'owner_missing', score: 100, detail: 'Full points awarded — waiting on office data.' },
+      { key: 'productUse', label: 'Product use in line', target: 'SiteOne buys within 15% of protocol (3-month rolling)', weight: 27, status: 'owner_missing', score: 100, detail: 'Full points for now. Product use is not scored yet.' },
       { key: 'truck', label: 'Truck clean & complete', target: '7 payday truck photos clean and complete', weight: 0, status: 'low_volume', score: null, detail: 'Re-weighted across other parts (low volume).' },
       { key: 'closeout', label: 'Visit closed in 2 hours', target: 'Report, photos and products logged within 2 hours (97%)', weight: 13, status: 'scored', score: 100, detail: '59/60 visits closed within 2 hours.' },
       { key: 'reviews', label: 'Reviews', target: '4+ confirmed Google reviews in the month (2–3 = half)', weight: 0, status: 'scored', score: 100, detail: '8 confirmed Google reviews this month.' },
@@ -125,7 +125,7 @@ describe('Personal scoreboard', () => {
     press('See my scores');
     const table = screen.getByRole('table', { name: 'Score parts' });
     expect(within(table).getAllByRole('row')).toHaveLength(5);
-    for (const text of ['Return visits', 'Arrival on time', 'Product use in line', 'Visit closed in 2 hours', 'Full points (waiting on office)']) {
+    for (const text of ['Return visits', 'Arrival on time', 'Product use in line', 'Visit closed in 2 hours', 'Full points for now']) {
       expect(within(table).getByText(text)).toBeInTheDocument();
     }
     expect(table.textContent).not.toMatch(/Truck|Reviews/);
