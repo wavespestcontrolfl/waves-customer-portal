@@ -841,6 +841,30 @@ function ThankYouNotes({ flash }) {
   );
 }
 
+// Customer rows under the convert and enroll searches. null = the search failed.
+function CustomerMatches({ results, buttonStyle, onPick, disabled }) {
+  if (!results) {
+    return <div role="alert" style={{ color: D.red, fontSize: 14 }}>Customers could not be searched. Change the text to try again.</div>;
+  }
+  if (!results.length) return null;
+  return (
+    <div style={{ background: D.bg, border: `1px solid ${D.border}`, borderRadius: 8, marginTop: 4, maxHeight: 200, overflow: "auto" }}>
+      {results.map((c) => (
+        <button
+          type="button"
+          key={c.id}
+          onClick={() => onPick(c)}
+          disabled={disabled}
+          style={{ ...buttonStyle, ...(disabled ? { opacity: 0.6, cursor: "default" } : {}) }}
+        >
+          {customerDisplayName(c)}{" "}
+          <span style={{ color: D.muted }}>({c.phone})</span>{" "}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function ErrorRow({ what, onRetry }) {
   return (
     <div
@@ -1061,11 +1085,9 @@ export default function ReferralsPageV2() {
   const searchCustomers = async (q) => {
     const req = ++custReq.current;
     setCustSearch(q);
+    setCustResults([]);
     setConvertModal((m) => (m?.customerId ? { ...m, customerId: "" } : m));
-    if (q.length < 2) {
-      setCustResults([]);
-      return;
-    }
+    if (q.trim().length < 2) return;
     try {
       const r = await af(
         `/admin/customers?search=${encodeURIComponent(q)}&limit=8`,
@@ -1074,7 +1096,7 @@ export default function ReferralsPageV2() {
       setCustResults(r.customers || []);
     } catch {
       if (req !== custReq.current) return;
-      setCustResults([]);
+      setCustResults(null); // null = the search failed
     }
   };
 
@@ -1431,38 +1453,19 @@ export default function ReferralsPageV2() {
                   value={custSearch}
                   onChange={(e) => searchCustomers(e.target.value)}
                 />
-                {custResults.length > 0 && (
-                  <div
-                    style={{
-                      background: D.bg,
-                      border: `1px solid ${D.border}`,
-                      borderRadius: 8,
-                      marginTop: 4,
-                      maxHeight: 150,
-                      overflow: "auto",
-                    }}
-                  >
-                    {custResults.map((c) => (
-                      <button
-                        type="button"
-                        key={c.id}
-                        onClick={() => {
-                          custReq.current += 1;
-                          setConvertModal((m) => ({ ...m, customerId: c.id }));
-                          setCustSearch(customerDisplayName(c));
-                          setCustResults([]);
-                          setConvertError("");
-                          // The pressed result unmounts; keep focus in the form.
-                          tierSelectRef.current?.focus();
-                        }}
-                        style={resultBtnSt(isMobile, "8px 12px")}
-                      >
-                        {customerDisplayName(c)}{" "}
-                        <span style={{ color: D.muted }}>({c.phone})</span>{" "}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <CustomerMatches
+                  results={custResults}
+                  buttonStyle={resultBtnSt(isMobile, "8px 12px")}
+                  onPick={(c) => {
+                    custReq.current += 1;
+                    setConvertModal((m) => ({ ...m, customerId: c.id }));
+                    setCustSearch(customerDisplayName(c));
+                    setCustResults([]);
+                    setConvertError("");
+                    // The pressed result unmounts; keep focus in the form.
+                    tierSelectRef.current?.focus();
+                  }}
+                />
               </div>{" "}
               <div>
                 {" "}
@@ -1608,33 +1611,12 @@ export default function ReferralsPageV2() {
               onChange={(e) => searchCustomers(e.target.value)}
               className="mb-2"
             />
-            {custResults.length > 0 && (
-              <div
-                style={{
-                  background: D.bg,
-                  border: `1px solid ${D.border}`,
-                  borderRadius: 8,
-                  maxHeight: 200,
-                  overflow: "auto",
-                }}
-              >
-                {custResults.map((c) => (
-                  <button
-                    type="button"
-                    key={c.id}
-                    onClick={() => handleEnroll(c.id)}
-                    disabled={enrollPending}
-                    style={{
-                      ...resultBtnSt(isMobile, "10px 14px"),
-                      ...(enrollPending ? { opacity: 0.6, cursor: "default" } : {}),
-                    }}
-                  >
-                    {customerDisplayName(c)}{" "}
-                    <span style={{ color: D.muted }}>({c.phone})</span>{" "}
-                  </button>
-                ))}
-              </div>
-            )}
+            <CustomerMatches
+              results={custResults}
+              buttonStyle={resultBtnSt(isMobile, "10px 14px")}
+              onPick={(c) => handleEnroll(c.id)}
+              disabled={enrollPending}
+            />
             {enrollPending && (
               <div role="status" style={{ fontSize: 14, color: D.muted, marginTop: 8 }}>
                 Enrolling...

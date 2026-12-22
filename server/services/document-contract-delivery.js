@@ -2,6 +2,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const sendgrid = require('./sendgrid-mail');
 const EmailService = require('./email');
+const { applyListSearch } = require('./list-search-sql');
 const { wrapEmail, plainText } = require('./email-template');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { toE164 } = require('../utils/phone');
@@ -129,23 +130,22 @@ function requestSelect(query) {
   );
 }
 
-function applyRequestSearch(query, search) {
-  const term = clean(search);
-  if (!term) return query;
-  const needle = `%${term}%`;
-  return query.where((builder) => {
-    builder.whereILike('cc.title', needle)
-      .orWhereILike('cc.document_template_key', needle)
-      .orWhereILike('cc.recipient_name', needle)
-      .orWhereILike('cc.recipient_email', needle)
-      .orWhereILike('cc.recipient_phone', needle)
-      .orWhereILike('c.first_name', needle)
-      .orWhereILike('c.last_name', needle)
-      .orWhereILike('c.email', needle)
-      .orWhereILike('c.phone', needle)
-      .orWhereRaw("CONCAT_WS(' ', c.first_name, c.last_name, c.company_name, c.address_line1, c.city, c.state, c.zip) ILIKE ?", [needle]);
-  });
-}
+const REQUEST_SEARCH = {
+  nameGroups: [['c.first_name', 'c.last_name'], ['cc.recipient_name']],
+  textExprs: [
+    'cc.title',
+    'cc.document_template_key',
+    'cc.recipient_name',
+    'cc.recipient_email',
+    'cc.recipient_phone',
+    'c.first_name',
+    'c.last_name',
+    'c.email',
+    'c.phone',
+    "CONCAT_WS(' ', c.first_name, c.last_name, c.company_name, c.address_line1, c.city, c.state, c.zip)",
+  ],
+  phoneExprs: ['cc.recipient_phone', 'c.phone'],
+};
 
 function customerFromRequestRow(row = {}) {
   return {
@@ -213,7 +213,7 @@ async function listDocumentRequests({ status = 'open', search = '', limit = 100,
   const safeLimit = Math.max(1, Math.min(250, Number(limit) || 100));
   const safePage = Math.max(1, Number(page) || 1);
   const offset = (safePage - 1) * safeLimit;
-  const filteredBase = applyRequestSearch(statusFilter(requestBaseQuery(), status), search);
+  const filteredBase = applyListSearch(statusFilter(requestBaseQuery(), status), search, REQUEST_SEARCH);
   const countRow = await filteredBase.clone().countDistinct('cc.id as count').first();
   const rows = await requestSelect(filteredBase.clone())
     .orderBy('cc.created_at', 'desc')
