@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '../ui';
 
 const W = 320;
 const H = 180;
@@ -85,18 +86,15 @@ export default function InsideTrackSvg({ points, entryLabel = 'Visitor gate' }) 
     <div data-testid="inside-track-svg" className="mt-2 rounded-sm border border-solid border-zinc-200 bg-zinc-50 p-2.5">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-14 text-ink-secondary">
         <span className="font-medium text-zinc-900">Recorded inside path · {fmtDistance(geo.totalMeters)} (works offline)</span>
-        <button
-          type="button"
-          onClick={() => { setLivePos(null); setGpsError(''); setLiveOn((v) => !v); }}
-          className="rounded-sm border border-solid border-zinc-300 bg-white px-2.5 py-1 text-14 font-medium text-zinc-900 cursor-pointer"
-        >
+        <Button density="touch" variant={liveOn ? 'ghost' : 'primary'} onClick={() => { setLivePos(null); setGpsError(''); setLiveOn((v) => !v); }}>
           {liveOn ? 'Hide my GPS dot' : 'Show my GPS dot'}
-        </button>
+        </Button>
       </div>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Recorded path from ${entryLabel} to house`} className="block w-full rounded-sm border border-solid border-zinc-200 bg-white">
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Recorded path from ${entryLabel} to house`} className="block w-full max-w-lg rounded-sm border border-solid border-zinc-200 bg-white">
         <text x={W - 14} y={16} textAnchor="middle" fontSize="11" fontWeight="700" fill="#71717a">N</text>
         <polyline points={polyline} fill="none" stroke="#065A8C" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-        <circle cx={start[0]} cy={start[1]} r="7" fill="#18181b" />
+        {/* A class, not a fill attribute: the dark theme turns near-black fills light, which hid the white G. */}
+        <circle cx={start[0]} cy={start[1]} r="7" className="fill-zinc-600" />
         <text x={start[0]} y={start[1] + 3.5} textAnchor="middle" fontSize="9" fontWeight="700" fill="#ffffff">G</text>
         <circle cx={end[0]} cy={end[1]} r="7" fill="#065A8C" />
         <text x={end[0]} y={end[1] + 3.5} textAnchor="middle" fontSize="9" fontWeight="700" fill="#ffffff">H</text>

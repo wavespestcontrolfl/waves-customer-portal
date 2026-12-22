@@ -210,7 +210,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const uploads = [];
     const reconciles = [];
     fetch.mockImplementation(async (url, options) => {
-      if (url === `/api/tech/services/${service.id}/photos`) {
+      if (url === `/api/tech/services/${service.id}/photos` && options?.method === 'POST') {
         uploads.push(options);
         return { ok: !failUpload, status: 503, json: async () => failUpload ? { error: 'Upload unavailable' } : { photo: { id: 'photo-1' } } };
       }
@@ -271,7 +271,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const uploads = [];
     const reconciles = [];
     fetch.mockImplementation(async (url, options) => {
-      if (url === `/api/tech/services/${service.id}/photos`) {
+      if (url === `/api/tech/services/${service.id}/photos` && options?.method === 'POST') {
         uploads.push(options);
         const response = {
           ok: false,
@@ -326,7 +326,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const originalFetch = fetch.getMockImplementation();
     const reconciles = [];
     fetch.mockImplementation(async (url, options) => {
-      if (url === `/api/tech/services/${service.id}/photos`) throw new Error('response lost after commit');
+      if (url === `/api/tech/services/${service.id}/photos` && options?.method === 'POST') throw new Error('response lost after commit');
       if (url === `/api/tech/services/${service.id}/photos/reconcile`) {
         reconciles.push(options);
         return { ok: true, json: async () => ({ ok: true }) };
@@ -359,7 +359,7 @@ describe('completion photos in an unsubmitted draft', () => {
     let rejectUpload;
     const uploadWait = new Promise((_resolve, reject) => { rejectUpload = reject; });
     fetch.mockImplementation((url, options) => {
-      if (url === `/api/tech/services/${service.id}/photos`) return uploadWait;
+      if (url === `/api/tech/services/${service.id}/photos` && options?.method === 'POST') return uploadWait;
       return originalFetch(url, options);
     });
 
@@ -408,7 +408,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const uploads = [];
     const reconciles = [];
     fetch.mockImplementation(async (url, options) => {
-      if (url === `/api/tech/services/${service.id}/photos`) {
+      if (url === `/api/tech/services/${service.id}/photos` && options?.method === 'POST') {
         uploads.push(options);
         if (uploads.length === 1) return { ok: true, json: async () => ({ photo: { id: 'photo-1' } }) };
         throw new Error('offline');
@@ -597,7 +597,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const uploads = [];
     const originalFetch = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, options) => {
-      if (url === `/api/tech/services/${service.id}/photos`) { uploads.push(options); return { ok: true, json: async () => ({ photo: { id: 'photo-1' } }) }; }
+      if (url === `/api/tech/services/${service.id}/photos` && options?.method === 'POST') { uploads.push(options); return { ok: true, json: async () => ({ photo: { id: 'photo-1' } }) }; }
       if (url === `/api/tech/services/${service.id}/photos/reconcile`) return { ok: true, json: async () => ({ ok: true }) };
       return originalFetch(url, options);
     });
@@ -634,7 +634,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const uploads = [];
     const reconciles = [];
     fetch.mockImplementation(async (url, options) => {
-      if (url === `/api/tech/services/${service.id}/photos`) { uploads.push(options); return { ok: true, json: async () => ({}) }; }
+      if (url === `/api/tech/services/${service.id}/photos` && options?.method === 'POST') { uploads.push(options); return { ok: true, json: async () => ({}) }; }
       if (url === `/api/tech/services/${service.id}/photos/reconcile`) { reconciles.push(options); return { ok: true, json: async () => ({ ok: true }) }; }
       return originalFetch(url, options);
     });
@@ -663,7 +663,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const uploads = [];
     const reconciles = [];
     fetch.mockImplementation(async (url, options) => {
-      if (url === `/api/tech/services/${service.id}/photos`) {
+      if (url === `/api/tech/services/${service.id}/photos` && options?.method === 'POST') {
         uploads.push(options);
         return { ok: true, json: async () => ({ photo: { id: 'photo-1' } }) };
       }

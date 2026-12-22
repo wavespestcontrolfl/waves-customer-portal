@@ -942,6 +942,11 @@ const PINNED_DISPLAY_BUILDERS = {
   book_plan_visits: (_params, preview) => (preview?.preview === true && preview.visits
     ? { customer: preview.customer_name, address: preview.address, service: `${preview.service} (${preview.cadence})`, first_visit: preview.visits[0]?.date }
     : null),
+  // quick_move: who and where. Every other fact (the old and new slot, overlaps, later plan visits, the text) is one
+  // of the contract's curated lines (quick-move-tools.js cardLines), so nothing is said twice.
+  quick_move: (_params, preview) => (preview?.preview === true && preview.quick_move === true
+    ? { customer: [preview.customer_name, preview.address].filter(Boolean).join(', ') }
+    : null),
   // The card names the invoice, what the receipt states, whether this is a
   // re-send, and who it reaches — never just the raw invoice id the model sent.
   resend_receipt: (params, preview) => (preview?.preview === true
@@ -1181,6 +1186,9 @@ const VERIFIED_VERSION_PARAMS = {
   // book_plan_visits binds the exact create body, every planned date, the price, the property, the technician and the
   // customer's billing fields the card showed (book-plan-visits-tools.js _version).
   book_plan_visits: '_verified_book_plan_version',
+  // quick_move binds the visit's slot and technician, the target, every overlap, the later plan visits and the text
+  // the card showed (quick-move-tools.js _version).
+  quick_move: '_verified_quick_move_version',
   // create_customer_link binds the customer, kind and the phone (last ten)
   // the card showed; a number changed since is refused at commit
   // (customer-link-tools.js pinnedVersionRefusal).

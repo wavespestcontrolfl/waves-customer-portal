@@ -414,8 +414,8 @@ export default function SettingsPage() {
                 {[
                   { label: "Company", value: "Waves Pest Control" },
                   { label: "Main phone", value: "(941) 297-5749" },
+                  { label: "Email", value: "contact@wavespestcontrol.com" },
                   { label: "Website", value: "wavespestcontrol.com" },
-                  { label: "Service area", value: "Bradenton, Sarasota, Venice, Parrish, LWR, North Port, Port Charlotte" },
                 ].map((field) => (
                   <div key={field.label} className="rounded-md bg-[var(--surface-hover)] p-3">
                     <dt className="text-ui-caption text-ink-secondary">{field.label}</dt>
@@ -669,12 +669,31 @@ function filterFeatureGates(gates, query) {
   );
 }
 
+// One or two plain sentences, with the full note a tap away. The confirm
+// dialog always shows the full description (GateFlipDialog).
+function GateDescription({ gate: { name, description, summary } }) {
+  if (!description) return null;
+  return (
+    <>
+      <div className="mt-1 text-ui-caption text-ink-secondary">{summary || description}</div>
+      {summary && summary !== description && (
+        <details>
+          <summary aria-label={`Details for ${name}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
+            Details
+          </summary>
+          <p className="break-words pb-1 text-ui-caption text-ink-secondary">{description}</p>
+        </details>
+      )}
+    </>
+  );
+}
+
 function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
   return (
     <div className="flex min-h-14 flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
         <div className="break-all font-medium text-ink-primary u-nums">{g.name}</div>
-        {g.description && <div className="mt-1 text-ui-caption text-ink-secondary [overflow-wrap:anywhere]">{g.description}</div>}
+        <GateDescription gate={g} />
         {!g.readByCode && <div className="mt-1 text-ui-caption text-ink-secondary">Set in Railway, but no code reads it.</div>}
         {g.value !== null && g.value !== g.value.trim() && (
           <div className="mt-1 text-ui-caption text-ink-secondary">The value has extra spaces. Some readers ignore them and some do not; remove them.</div>
@@ -776,11 +795,10 @@ function FeatureGatesTab() {
           />
         )}
         <p className="mt-4 rounded-md bg-[var(--surface-hover)] p-3 text-ui-body text-ink-secondary">
-          This shows each setting, not whether its feature runs: many features also need
-          other gates or checks. Look a gate up in docs/gates-and-env.md before you change it.
+          Shows each feature switch currently set in Railway.
           {flipAvailable
-            ? " Flip an on/off gate with its switch; anything else: Railway Dashboard → Variables. Every change restarts the server."
-            : " To change one: Railway Dashboard → Variables. A change restarts the server."}
+            ? " Use an on/off switch to change simple toggles, or Railway Variables for mode settings; every change restarts the server."
+            : " To change a switch, update it in Railway Variables; every change restarts the server."}
         </p>
         {flipRequest && (
         <GateFlipDialog
