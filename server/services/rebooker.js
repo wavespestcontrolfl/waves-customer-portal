@@ -3393,7 +3393,8 @@ class SmartRebooker {
 
   // A whole-plan move tells the technician about the ONE visit that was moved, as a single move does (owner 2026-12-21:
   // 152 plan moves since Oct 2 told nobody). Its later visits are weeks out and get no card. A replayed move and a grouped
-  // stop's outer call carry no anchorBefore, so one move is one notice.
+  // stop's outer call carry no anchorBefore, so one move is one notice. anchorBefore is the visit as the move's own locked
+  // read found it: the technician who holds it now gets the notice.
   notifyTechAfterSeriesMove({ service, moved, initiatedBy, options }) {
     const anchor = (moved.rescheduledOccurrences || []).find((occ) => String(occ.id) === String(service.id));
     if (!anchor) return;
@@ -3618,7 +3619,6 @@ class SmartRebooker {
     const rewoundSiblings = [];
     let anchorRewound = false;
     let rewoundAnchorRow = null;
-    let anchorHeldBy = null; // the technician on the locked read of the moved visit: gets the notice
     let seriesMoveId = null;
     let committedResult = null;
     let skippedCount = 0;
@@ -5263,7 +5263,6 @@ class SmartRebooker {
         occurrence_property_id: (row && row.property_id) || null,
       });
       const lockedAnchor = siblings.find((r) => String(r.id) === String(serviceId)) || service;
-      anchorHeldBy = lockedAnchor.technician_id;
       // slot AND scope from the one locked anchor read (Codex #5669 r2 pre-push)
       await trx('reschedule_log').insert({
         scheduled_service_id: serviceId,
@@ -5481,7 +5480,7 @@ class SmartRebooker {
         dates: seriesChangeDates,
       });
     }
-    return { ...committedResult, originalDate: service.scheduled_date, seriesMoveId, anchorBefore: { ...service, technician_id: anchorHeldBy } };
+    return { ...committedResult, originalDate: service.scheduled_date, seriesMoveId, anchorBefore: moveRows.filter((r) => r.anchor).map((r) => ({ id: r.id, ...r.before }))[0] };
   }
 
   // Read-only: where the NEXT plan visit lands for each candidate anchor
