@@ -149,19 +149,9 @@ class PricingIntelligence {
     const monthlyRecurring = parseFloat(customer.monthly_rate || 0);
     const estimatedLtv = monthlyRecurring * retentionMonths;
 
-    // Acquisition cost — check referrals or default
+    // Acquisition cost — from the lead's ad source, else organic
     let acquisitionCost = 0;
     let acquisitionSource = 'organic';
-
-    const referral = await db('referrals')
-      .where('referred_customer_id', customerId)
-      .first()
-      .catch(() => null);
-
-    if (referral) {
-      acquisitionCost = 25; // referral bonus cost
-      acquisitionSource = 'referral';
-    }
 
     // Check if there's an existing ad attribution (from lead sources)
     const lead = await db('leads')
@@ -324,14 +314,6 @@ class PricingIntelligence {
     const totalLeads = await db('leads').whereNull('deleted_at').modify(scopeToProspects).count('id as cnt').first().catch(() => ({ cnt: 0 }));
     const totalEstimates = await db('estimates').count('id as cnt').first();
     const acceptedEstimates = await db('estimates').where('status', 'accepted').count('id as cnt').first();
-
-    // One-time service revenue (attraction stage)
-    const onetimeRevenue = await db('payments')
-      .where('status', 'paid')
-      .whereNotNull('service_record_id')
-      .sum('amount as total')
-      .first()
-      .catch(() => ({ total: 0 }));
 
     // Stage 2: Core — WaveGuard recurring revenue. MEMBERSHIP audience
     // (real tier OR explicit monthly lane), deliberately NOT the

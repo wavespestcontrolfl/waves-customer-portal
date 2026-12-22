@@ -844,6 +844,16 @@ router.get('/route-fill', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// GET /api/admin/ads/lsa-simulation — read-only: the practice Local Services ad on the newest real callers, then the real
+// ad next to it (owner 2026-12-21). null after Jan 31, 2027.
+let _lsaSimulation;
+function getLsaSimulation() { return _lsaSimulation || (_lsaSimulation = require('../services/ads/lsa-simulation')); }
+router.get('/lsa-simulation', async (req, res, next) => {
+  try {
+    return res.json(await getLsaSimulation().buildLsaSimulation());
+  } catch (err) { return next(err); }
+});
+
 // GET /api/admin/ads/results?period=30d|90d|180d — the read-only Ad results card (owner 2026-11-23, plan v2): per
 // campaign and ET day, spend, leads, paid customers (plan or one-time), 90-day paid, and cancels.
 // The window covers today and the days before it, like /service-lines.

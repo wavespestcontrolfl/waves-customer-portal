@@ -16,7 +16,6 @@ import {
   ChevronLeft,
   PhoneCall,
   User,
-  Mail,
   MapPin,
   Tag,
   Trash2,
@@ -33,6 +32,7 @@ import {
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDate } from "../../lib/timezone";
+import { GmailMark, SourceMark } from "../../components/admin/brandMarks";
 import CallBridgeLink from "../../components/admin/CallBridgeLink";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 
@@ -276,11 +276,7 @@ export default function CustomerEstimatesPanel({
               {c.email && (
                 <div className="flex items-center gap-2">
                   {" "}
-                  <Mail
-                    size={14}
-                    strokeWidth={1.75}
-                    className="text-ink-tertiary flex-shrink-0"
-                  />{" "}
+                  <GmailMark size={16} />{" "}
                   <a
                     href={`mailto:${c.email}`}
                     className="text-zinc-900 hover:underline truncate"
@@ -308,8 +304,10 @@ export default function CustomerEstimatesPanel({
               {c.lead_source && (
                 <div className="flex items-center gap-2">
                   {" "}
-                  <Tag
-                    size={14}
+                  <SourceMark
+                    kind={c.lead_source}
+                    fallback={Tag}
+                    size={16}
                     strokeWidth={1.75}
                     className="text-ink-tertiary flex-shrink-0"
                   />{" "}
@@ -638,6 +636,7 @@ function formatLeadSource(src) {
   if (!src) return "";
   const map = {
     google: "Google",
+    google_lsa: "Google LSA",
     facebook: "Facebook",
     instagram: "Instagram",
     website: "Website",

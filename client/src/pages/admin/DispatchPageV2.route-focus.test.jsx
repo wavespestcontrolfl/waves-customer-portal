@@ -18,7 +18,7 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
 vi.mock('../../components/admin/AuthenticatedCallAudio', () => ({ default: () => null }));
 vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div>Day strip</div> }));
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
-vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, EditReminderModal: () => null, patchCalendarReminder: vi.fn() }));
+vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, ReminderModal: () => null, patchCalendarReminder: vi.fn() }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
 vi.mock('./ForgottenMoneyStrip', () => ({ default: () => <div>Money queue</div> }));
 vi.mock('./OnHoldStrip', () => ({ default: () => <div>Hold queue</div> }));

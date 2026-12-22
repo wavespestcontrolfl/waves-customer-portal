@@ -125,6 +125,7 @@ import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
 import { useLawnTroubleAnchor } from './LawnTroubleAnchorStrip';
 import TechIrrigationCaptureCard from './TechIrrigationCaptureCard';
+import TechMowingDayCard from './TechMowingDayCard';
 import { LAWN_FINDINGS_TYPE } from '../../lib/lawn-fast-complete';
 import { detectServiceCategory } from '../../lib/service-colors';
 import { LAWN_DEFAULT_AREAS, recordedLawnArea } from '../../lib/lawn-completion';
@@ -406,6 +407,7 @@ const optionalContextFields = (raw) => {
     hasCurrentTreatmentZone: data.hasCurrentTreatmentZone === true,
     hasPriorTreatmentZone: data.hasPriorTreatmentZone === true,
     reusableOutline: data.reusableOutline || null,
+    mowDayCapture: data.mowDayCapture === true,
     ...treatmentAddonsContextFrom(data),
   };
 };
@@ -2344,7 +2346,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           {(blog.available || form.blogPost) && <BlogPostSection quiet search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
           <LawnWrapUpFooter phase1={phase1} wrapUp={wrapUp} />
         </fieldset>
-        <TechIrrigationCaptureCard service={service} request={request} locked={locked} />
+        <TechIrrigationCaptureCard service={service} request={request} locked={locked} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} />
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
       </VisitBody>
