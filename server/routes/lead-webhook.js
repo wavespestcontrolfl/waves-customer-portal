@@ -535,8 +535,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       }
     }
 
-    let customer;
-    let account; // only for a customer this form creates
+    let customer, account; // account: only for a customer this form creates
     let isNewCustomer = false;
 
     if (existing) {
@@ -599,9 +598,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       });
       ({ customer, account } = created);
     }
-    const scan = await checkWalkupScan({
-      walkupTech, account, leadSource, customerId: customer.id, phoneFormatted, email, fullAddress, zip: normalizedAddress.zip,
-    });
+    const scan = await checkWalkupScan({ walkupTech, account, leadSource, customerId: customer.id, phoneFormatted, email, fullAddress, zip: normalizedAddress.zip });
     await ringWalkupScanReview(scan, { customerId: customer.id, firstName, lastName });
 
     estimateAutomationReadiness = applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
