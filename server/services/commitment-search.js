@@ -8,10 +8,11 @@ const { parseMixedSearch, escapeLikePattern } = require('../../shared/search-que
 
 const MAX_SEARCH_LENGTH = 100;
 
-// Compared the way normalizeSearchText treats the typed words: lower case, plain
-// letters for the accents staff meet in names, one space for any punctuation.
-const TEXT_SQL = `regexp_replace(translate(lower(concat_ws(' ', cu.first_name, cu.last_name, cc.description, cc.human_note, cc.kind)),
-  'áàâãäéèêëíìîïóòôõöúùûüñç', 'aaaaaeeeeiiiiooooouuuunc'), '[^[:alnum:]]+', ' ', 'g')`;
+// Folded the way normalizeSearchText folds the typed words: compatibility forms
+// and accents to plain letters, lower case, one space for any punctuation.
+const TEXT_SQL = `regexp_replace(lower(regexp_replace(
+  normalize(concat_ws(' ', cu.first_name, cu.last_name, cc.description, cc.human_note, cc.kind), NFKD),
+  '[\\u0300-\\u036f]', '', 'g')), '[^[:alnum:]]+', ' ', 'g')`;
 const PHONES_SQL = `concat_ws(' ',
   regexp_replace(CASE WHEN cl.direction LIKE 'outbound%' THEN cl.to_phone ELSE cl.from_phone END, '[^0-9]', '', 'g'),
   regexp_replace(cl.metadata->'gpt_live'->>'callback_phone', '[^0-9]', '', 'g'))`;

@@ -963,7 +963,7 @@ maybeDescribe('call_commitments (live Postgres)', () => {
   });
 
   test('listOpenCommitments: search matches every word in the name, promise, kind or note, and a number only when phones are allowed', async () => {
-    const [cust] = await db('customers').insert({ first_name: 'José', last_name: "O'Quill", phone: '+15555550189' }).returning('id');
+    const [cust] = await db('customers').insert({ first_name: 'José Jiří', last_name: "O'Quill-Åsa", phone: '+15555550189' }).returning('id');
     cleanup.customerIds.push(cust.id);
     const [call] = await db('call_log').insert({
       twilio_call_sid: 'CA' + '8'.repeat(30) + 's1', direction: 'inbound', from_phone: '+15555550189', to_phone: OUR_NUMBER, status: 'completed', customer_id: cust.id,
@@ -977,6 +977,7 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     const both = ['send_photos', 'send_report'];
     expect(await find('jose')).toEqual(both);
     expect(await find('José O’Quill')).toEqual(both);
+    for (const typed of ['Jiří', 'JIRI', 'Åsa', 'asa']) expect(await find(typed)).toEqual(both);
     expect(await find('LANAI quill')).toEqual(['send_photos']);
     expect(await find('send report')).toEqual(['send_report']);
     expect(await find('lanai termite')).toEqual([]);
