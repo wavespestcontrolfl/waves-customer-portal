@@ -13,6 +13,7 @@ import {
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import BrowseTab from "./knowledge-base/BrowseTab";
 import CompanyFactsTab from "./knowledge-base/company-facts/CompanyFactsTab";
+import { FACT_STATES } from "./knowledge-base/company-facts/factCopy";
 import { ARTICLE_VIEWS } from "./knowledge-base/config";
 import CreateTab from "./knowledge-base/CreateTab";
 import KnowledgeQuestionDialog from "./knowledge/KnowledgeQuestionDialog";
@@ -88,25 +89,28 @@ function useFeedback() {
 // No Health issue asked for an article.
 const NO_ARTICLE = {};
 
-// Actions come first. The section row shows only when there is more than one section. `office` is
-// the office's Articles tab: it adds New article and the collections as the second row.
-function KnowledgeHeader({ tabs, tab, onTab, office, view, onView, onAsk, onCreate }) {
+// Actions come first. The section row shows only when there is more than one section. For the office, two
+// sections bring a creation action and a second row: the collections of Articles, the states of Company facts.
+function KnowledgeHeader({ tabs, tab, onTab, office, view, onView, factState, factsRef, onAsk, onCreate }) {
   const ask = { label: "Ask a question", icon: MessageSquare, onClick: onAsk };
-  const create = { label: "New article", icon: Plus, onClick: onCreate };
+  const own = office && {
+    articles: { lead: { label: "New article", icon: Plus, onClick: onCreate }, rows: ARTICLE_VIEWS, active: view, onChange: onView, name: "Article collection" },
+    "company-facts": { lead: { label: "Add draft", icon: Plus, onClick: () => factsRef.current?.add() }, rows: FACT_STATES, active: factState, onChange: (key) => factsRef.current?.choose(key), name: "Fact state" },
+  }[tab];
   return (
     <AdminCommandHeader
       variant="workspace"
       title="Knowledge"
       icon={Library}
-      actions={office ? [create, ask] : [ask]}
+      actions={own ? [own.lead, ask] : [ask]}
       sections={tabs.length > 1 ? tabs : []}
       activeKey={tab}
       onSectionChange={onTab}
       ariaLabel="Knowledge sections"
-      secondarySections={office ? ARTICLE_VIEWS : []}
-      secondaryActiveKey={view}
-      onSecondaryChange={onView}
-      secondaryAriaLabel="Article collection"
+      secondarySections={own?.rows}
+      secondaryActiveKey={own?.active}
+      onSecondaryChange={own?.onChange}
+      secondaryAriaLabel={own?.name}
     />
   );
 }
@@ -145,6 +149,9 @@ export default function KnowledgeHubPage() {
   // The article a Health issue asked for: { id, collection }.
   const [articleToOpen, setArticleToOpen] = useState(NO_ARTICLE);
   const [articleView, setArticleView] = useState(initialArticleView);
+  // The Company facts tab: the state its list shows, and its own header moves ({ add, choose }).
+  const [factState, setFactState] = useState("draft");
+  const factsRef = useRef(null);
   // The Articles tab's question about unsaved typing, asked before another section or collection replaces it.
   const leaveArticlesRef = useRef(null);
   const leaveArticles = (move) => (leaveArticlesRef.current ? leaveArticlesRef.current(move) : move());
@@ -152,6 +159,7 @@ export default function KnowledgeHubPage() {
   const showTab = (nextTab, open = NO_ARTICLE) => {
     setArticleToOpen(open);
     setArticleView(open.collection || "written");
+    setFactState("draft");
     const next = new URLSearchParams(searchParams);
     next.delete("area");
     next.delete("kbTab");
@@ -175,12 +183,7 @@ export default function KnowledgeHubPage() {
       density="comfortable"
       className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"
     >
-      {showQA && (
-        <KnowledgeQuestionDialog
-          open
-          onClose={() => setShowQA(false)}
-        />
-      )}
+      {showQA && <KnowledgeQuestionDialog open onClose={() => setShowQA(false)} />}
 
       <CreateArticleDialog
         open={isAdminRole && showCreate}
@@ -197,9 +200,11 @@ export default function KnowledgeHubPage() {
         tabs={tabs}
         tab={tab}
         onTab={(nextTab) => leaveArticles(() => showTab(nextTab))}
-        office={isAdminRole && tab === "articles"}
+        office={isAdminRole}
         view={articleView}
         onView={(key) => leaveArticles(() => setArticleView(key))}
+        factState={factState}
+        factsRef={factsRef}
         onAsk={opening(setShowQA)}
         onCreate={opening(setShowCreate)}
       />
@@ -226,7 +231,7 @@ export default function KnowledgeHubPage() {
       )}
 
       {tab === "company-facts" && isAdminRole && (
-        <CompanyFactsTab showFeedback={showFeedback} />
+        <CompanyFactsTab showFeedback={showFeedback} status={factState} onStatus={setFactState} headerRef={factsRef} />
       )}
 
       {tab === "health" && isAdminRole && <HealthCheck onOpenArticle={(issue) => showTab("articles", issue)} />}

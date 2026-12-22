@@ -27,7 +27,7 @@ function LoadingState({ children }) {
 function IssueRow({ issue, onOpen }) {
   const body = (
     <>
-      <Badge dot tone={SEVERITY_TONE[issue.severity] || "neutral"}>{plainLabel(issue.severity || "issue")}</Badge>
+      <Badge dot tone={SEVERITY_TONE[issue.severity] || "neutral"} className="w-20 shrink-0">{plainLabel(issue.severity || "issue")}</Badge>
       <span className="min-w-0 flex-1">
         <span className="block font-medium text-zinc-900">{issue.title || issue.article}</span>
         <span className="block text-ink-secondary">{issue.detail}</span>

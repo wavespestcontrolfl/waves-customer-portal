@@ -34,8 +34,16 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
   },
 }));
 
+// The tab as the page sees it: the state it is told to show, and the two header moves it hands back.
 vi.mock("./knowledge-base/company-facts/CompanyFactsTab", () => ({
-  default: () => <div>Company Facts Workspace</div>,
+  default: ({ status, onStatus, headerRef }) => {
+    const [adding, setAdding] = React.useState(false);
+    React.useEffect(() => {
+      headerRef.current = { add: () => setAdding(true), choose: onStatus };
+      return () => { headerRef.current = null; };
+    });
+    return <div>Company Facts Workspace<output data-testid="fact-state">{status}{adding ? " adding" : ""}</output></div>;
+  },
 }));
 
 vi.mock("./knowledge/KnowledgeReader", () => ({
@@ -226,10 +234,34 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     expect(screen.getByRole("dialog", { name: "New article" })).toBeInTheDocument();
     cleanup();
 
-    // New article and the collections belong to Articles: the other sections show neither.
-    renderHub("/admin/knowledge?tab=company-facts", "admin");
+    // New article and the collections belong to Articles: Health & Gaps shows neither, and no second row.
+    renderHub("/admin/knowledge?tab=health", "admin");
     expect(headerActions()).toEqual(["Ask a question"]);
+    expect(screen.getAllByRole("navigation")).toHaveLength(1);
+  });
+
+  it("leads Company facts with Add draft and names its states in the header's second row", async () => {
+    renderHub("/admin/knowledge?tab=company-facts", "admin");
+    const state = () => screen.getByTestId("fact-state").textContent;
+    const stateButton = (name) => within(screen.getByRole("navigation", { name: "Fact state" })).getByRole("button", { name });
+
+    expect(headerActions()).toEqual(["Add draft", "Ask a question"]);
+    expect(within(screen.getByRole("navigation", { name: "Fact state" })).getAllByRole("button").map((button) => button.textContent))
+      .toEqual(["Drafts", "Approved", "Retired"]);
+    expect(stateButton("Drafts")).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("navigation", { name: "Article collection" })).not.toBeInTheDocument();
+
+    // A tap on a state goes to the tab, which answers with the state to show.
+    fireEvent.click(stateButton("Approved"));
+    expect(state()).toBe("approved");
+    expect(stateButton("Approved")).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Add draft" }));
+    expect(state()).toBe("approved adding");
+
+    // Another section and back: the list starts at Drafts again.
+    fireEvent.click(screen.getByRole("button", { name: "Health & Gaps" }));
+    fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
+    expect(state()).toBe("draft");
   });
 
   it("loads the collection a tap names, and asks first when an article has unsaved typing", async () => {

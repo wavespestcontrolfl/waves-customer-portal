@@ -105,6 +105,7 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile 
 
         <Checkbox
           id="kb-new-visible-to-techs"
+          className="mt-1 self-start"
           checked={visibleToTechs}
           onChange={(event) => setVisibleToTechs(event.target.checked)}
           label={(

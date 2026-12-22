@@ -74,7 +74,7 @@ export default function KnowledgeQuestionDialog({ open, onClose }) {
           {error && <ActionFeedback error>{error}</ActionFeedback>}
 
           {result && (
-            <section className="space-y-3 border-t-hairline border-zinc-200 pt-4" aria-label="Answer">
+            <section className="space-y-3 border-t border-hairline border-zinc-200 pt-4" aria-label="Answer">
               {/* The answer is written in Markdown, so it reads like an article. */}
               <SafeMarkdown markdown={result.answer} className={ADMIN_ARTICLE_TEXT} style={ADMIN_ARTICLE_THEME} />
               {sourceNames && (
