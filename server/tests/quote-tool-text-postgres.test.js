@@ -21,10 +21,10 @@ jest.mock('../services/messaging/send-customer-message', () => ({
 
 const { randomUUID } = require('node:crypto');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
-const { processWizardTexts, waitAgain, wizardPriceShown } = require('../services/wizard-price-text');
+const { processWizardTexts, waitAgain, wizardPriceShown } = require('../services/quote-tool-text');
 
 const MINUTE = 60000;
-const GATE = 'GATE_WIZARD_PRICE_TEXT_SINCE';
+const GATE = 'GATE_QUOTE_TOOL_TEXT_SINCE';
 const SID = `SM${'a'.repeat(32)}`;
 
 postgres('the quote tool text, ten minutes later (live Postgres)', () => {
@@ -55,25 +55,15 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     await database?.destroy();
   });
 
-  // The page's frozen prices, as the publication writes them.
-  const PAGE = {
-    services: [{ key: 'pest_control', defaultFrequencyKey: 'quarterly', frequencies: [{
-      key: 'quarterly', annual: 432, monthly: 36, perTreatment: 108, visitsPerYear: 4,
-      perServiceTreatments: [{ service: 'pest_control', perTreatment: 108, displayPrice: 108, visitsPerYear: 4 }],
-    }] }],
-    setupFee: { service: 'waveguard_setup', amount: 99 },
-    firstVisitFees: [{ service: 'waveguard_setup', amount: 99 }],
-  };
   const estimate = async (fields = {}) => {
     const [row] = await trx('estimates').insert({
       customer_id: customerId, customer_phone: phone, customer_name: 'Sam Sample', address: '12 Sample St, Parrish, FL 34219',
-      status: 'sent', source: 'quote_wizard', monthly_total: 36, annual_total: 432, created_at: new Date(),
-      estimate_data: JSON.stringify({ sendSnapshot: { pricingBundle: PAGE } }), ...fields,
+      status: 'sent', source: 'quote_wizard', monthly_total: 36, annual_total: 432, created_at: new Date(), ...fields,
     }).returning('id');
     return row.id;
   };
   const priceShown = (over = {}) => wizardPriceShown({
-    to: phone, firstName: 'Sam', serviceLabel: 'Pest Control', price: { service: 'pest control', amount: 108, setupFee: 99 },
+    to: phone, firstName: 'Sam', serviceLabel: 'Pest Control',
     link: 'https://portal.wavespestcontrol.com/estimate/token?website=1', published: true, leadId, estimateId: quoteId, ...over,
   });
   const run = (minutes = 10.1) => processWizardTexts(new Date(Date.now() + minutes * MINUTE));
@@ -110,7 +100,8 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     expect(await run()).toEqual({ sent: 1 });
     expect(await run(12)).toEqual({});
     expect(sent).toHaveLength(1);
-    expect(sent[0].body).toMatch(/^Hi Sam, your Waves pest control quote is \$108 per application plus a one-time \$99 setup fee\. See it and pick a time: /);
+    expect(sent[0].body).toMatch(/^Hi Sam, your Waves quote for Pest Control is ready\.\n\nPick a time: \S+\n\nReply STOP to opt out\.$/);
+    expect(sent[0].body).not.toContain('$');
     expect(await row()).toMatchObject({ outcome: 'sent', twilio_sid: SID });
   });
 
@@ -194,31 +185,11 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     expect(sent).toHaveLength(0);
   });
 
-  test('every new price starts the wait again; one with no link of its own drops the first number', async () => {
+  test('every new price starts the wait again, also one with no link of its own', async () => {
     await priceShown();
     await waitAgain(phone, trx, new Date(Date.now() + 8 * MINUTE));
     expect(await run()).toEqual({});
     expect(await run(18.1)).toEqual({ sent: 1 });
-    expect(sent[0].body).toContain('your Waves quote for Pest Control is ready');
-    expect(sent[0].body).not.toContain('$');
-  });
-
-  const changeOnPage = () => trx('estimates').where({ id: quoteId })
-    .update({ annual_total: 392, monthly_total: 32.67, estimate_data: JSON.stringify({ sendSnapshot: {} }) });
-
-  test('the quote changed on its page while the text waited: the text goes with no number', async () => {
-    await priceShown();
-    await changeOnPage();
-    expect(await run()).toEqual({ sent: 1 });
-    expect(sent[0].body).toContain('your Waves quote for Pest Control is ready');
-    expect(sent[0].body).not.toContain('$');
-  });
-
-  test('the quote changed while the text was on its way out: the last check stops it', async () => {
-    await priceShown();
-    beforeProvider = changeOnPage;
-    expect(await run()).toEqual({ not_sent: 1 });
-    expect(sent).toHaveLength(0);
   });
 
   test('one text a day for a phone, also when nobody knows whether the first went', async () => {

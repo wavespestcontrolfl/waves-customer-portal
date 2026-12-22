@@ -118,7 +118,7 @@ async function publishInTransaction(trx, { estimateId, leadId, engineInput, engi
     resource_type: 'estimate', resource_id: row.id,
     metadata: { leadId }, critical: true, trx,
   });
-  return { token, textPrice: require('./wizard-price-text').textPriceOf(bundle, row) };
+  return { token };
 }
 
 // The text that carries a website quote's link went out: the customer was reached,

@@ -275,8 +275,8 @@ async function noAnswerBells(now) {
   return rung;
 }
 
-// The website quote tool's waiting texts (GATE_WIZARD_PRICE_TEXT_SINCE; off = nothing read).
-const quoteTexts = (now) => require('./wizard-price-text').processWizardTexts(now);
+// The website quote tool's waiting texts (GATE_QUOTE_TOOL_TEXT_SINCE; off = nothing read).
+const quoteTexts = (now) => require('./quote-tool-text').processWizardTexts(now);
 
 /**
  * One scheduler tick. Each step runs on its own, so one failing step never

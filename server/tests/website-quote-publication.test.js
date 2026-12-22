@@ -161,7 +161,7 @@ test.each(['scheduled_services', 'service_records'])('rejects a lead-stage accou
 
 test('does not confuse another account’s service history with this prospect', async () => {
   rows.scheduled_services = [{ id: 'service-fixture', customer_id: 'another-customer' }];
-  expect(await publishWebsiteQuote(args)).toEqual({ token: expect.any(String), textPrice: null });
+  expect(await publishWebsiteQuote(args)).toEqual({ token: expect.any(String) });
 });
 
 test.each([
@@ -211,11 +211,11 @@ test.each([98.99, 99.01, null])('refuses a changed or missing membership fee: %s
 });
 
 test.each([
-  [{ pest: { frequency: 'quarterly' } }, 'Pest Control', 99, { service: 'pest control', amount: 112, setupFee: 99 }],
-  [{ lawn: { track: 'st_augustine', lawnFreq: 9 } }, 'Lawn Care', 0, { service: 'lawn care', amount: 64, setupFee: 0 }],
-  [{ oneTimePest: { urgency: 'NONE', afterHours: false } }, 'One-Time Pest Treatment', 0, null],
-  [{ pest: { frequency: 'quarterly' }, lawn: { track: 'st_augustine', lawnFreq: 9 } }, 'Pest Control + Lawn Care', 0, null],
-])('freezes the actual engine quote through the canonical send snapshot: %s', async (services, serviceInterest, fee, textPrice) => {
+  [{ pest: { frequency: 'quarterly' } }, 'Pest Control', 99],
+  [{ lawn: { track: 'st_augustine', lawnFreq: 9 } }, 'Lawn Care', 0],
+  [{ oneTimePest: { urgency: 'NONE', afterHours: false } }, 'One-Time Pest Treatment', 0],
+  [{ pest: { frequency: 'quarterly' }, lawn: { track: 'st_augustine', lawnFreq: 9 } }, 'Pest Control + Lawn Care', 0],
+])('freezes the actual engine quote through the canonical send snapshot: %s', async (services, serviceInterest, fee) => {
   const { generateEstimate } = require('../services/pricing-engine');
   const engineInput = {
     homeSqFt: 2000, lotSqFt: 10000, stories: 1, propertyType: 'single_family',
@@ -239,7 +239,7 @@ test.each([
   delivery.buildEstimateSendSnapshot.mockImplementation(actualDelivery.buildEstimateSendSnapshot);
   delivery._internals.assertEstimateSendable.mockImplementation(actualDelivery._internals.assertEstimateSendable);
   const result = await publishWebsiteQuote({ ...args, engineInput, engineResult, totals });
-  expect(result).toEqual({ token: expect.any(String), textPrice });
+  expect(result).toEqual({ token: expect.any(String) });
   const stored = JSON.parse(rows.estimates[0].estimate_data);
   expect(stored.engineInputs).toEqual(engineInput);
   expect(stored.engineInput).toBeUndefined();

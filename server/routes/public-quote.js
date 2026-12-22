@@ -982,7 +982,7 @@ async function withoutFormShellBlock(trx, duplicateBlock, { phone, address, cust
   // open estimate: any other newest estimate blocks without a read.
   if (duplicateBlock.existingSource !== 'lead_webhook' || duplicateBlock.existingStatus !== 'draft') return duplicateBlock;
   if (require('../config/feature-gates').wizardSupersedesFormDraftLive?.() !== true) return duplicateBlock;
-  const since = require('../config/feature-gates').wizardPriceTextSinceDate?.() || null;
+  const since = require('../config/feature-gates').quoteToolTextSinceDate?.() || null;
   if (!await onlyUntouchedWebFormShellsOpen(trx, { phone, address, customerId, email, since })) return duplicateBlock;
   logger.info(`[public-quote] An untouched web-form draft (${duplicateBlock.existingEstimateId}) did not block the wizard estimate`);
   return null;
@@ -4321,7 +4321,6 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // using the same frozen send snapshot as other customer-visible estimates.
     // The legacy booking handoff is unchanged for deployed fleet consumers.
     let websiteEstimateUrl = null;
-    let textPrice = null;
     if (req.body.websiteFlow === true && require('../config/feature-gates').isEnabled('websiteQuoteBooking')) {
       const selfBookable = !!bookingUrl && !!draftEstimateId;
       bookingUrl = null;
@@ -4335,7 +4334,6 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
           if (published) {
             websiteEstimateUrl = `${PORTAL_BASE_URL}/estimate/${published.token}?website=1`;
             bookingUrl = websiteEstimateUrl;
-            textPrice = published.textPrice;
           }
         } catch (publishError) {
           logger.warn('[public-quote] Website publication unavailable', { estimateId: draftEstimateId, code: publishError.code || 'publication_failed' });
@@ -4555,9 +4553,9 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       }
     }
     if (normalizedPhone && !quoteRequired) {
-      await require('../services/wizard-price-text').wizardPriceShown({
+      await require('../services/quote-tool-text').wizardPriceShown({
         to: normalizedPhone, firstName: contactFirstName, serviceLabel: bookingServiceLabel || serviceInterest,
-        price: textPrice, link: smsLinkDeliverable ? bookingUrl : null, published: !!bookingUrl && bookingUrl === websiteEstimateUrl,
+        link: smsLinkDeliverable ? bookingUrl : null, published: !!bookingUrl && bookingUrl === websiteEstimateUrl,
         leadId: lead.id, estimateId: draftEstimateId,
       });
     }

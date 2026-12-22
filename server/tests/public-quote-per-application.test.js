@@ -156,7 +156,7 @@ describe('booking SMS template wiring', () => {
   test('quote-moment SMS renders quote_wizard_booking_invite, not estimate_accepted_onetime', () => {
     // estimate_accepted_onetime stays in use elsewhere (estimate-accept flow,
     // admin resend) — but the wizard route itself must not send it.
-    const textSource = fs.readFileSync(path.join(__dirname, '../services/wizard-price-text.js'), 'utf8');
+    const textSource = fs.readFileSync(path.join(__dirname, '../services/quote-tool-text.js'), 'utf8');
     expect(textSource).toContain("'quote_wizard_booking_invite'");
     expect(textSource).not.toContain("'estimate_accepted_onetime'");
     expect(routeSource).not.toContain("'estimate_accepted_onetime'");

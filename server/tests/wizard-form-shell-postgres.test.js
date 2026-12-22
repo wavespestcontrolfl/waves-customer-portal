@@ -379,10 +379,10 @@ postgres('untouched web-form shell drafts and the quote wizard (live Postgres)',
     expect(await shellsOnly({ phone: '555' })).toBe(false);
   });
 
-  // Owner 2026-12-21 "build quote text" (GATE_WIZARD_PRICE_TEXT_SINCE): the form
+  // Owner 2026-12-21 "build quote text" (GATE_QUOTE_TOOL_TEXT_SINCE): the form
   // and the wizard minutes apart.
   describe('a form draft made minutes ago, after the switch', () => {
-    const GATE = 'GATE_WIZARD_PRICE_TEXT_SINCE';
+    const GATE = 'GATE_QUOTE_TOOL_TEXT_SINCE';
     const MINUTES = 60000;
     let since;
     let gateBefore;

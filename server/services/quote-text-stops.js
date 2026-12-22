@@ -2,7 +2,7 @@
  * Who must not get a text with a quote link (owner 2026-12-21: "why would they
  * get this ... if they booked an appt? or added a card, etc?"). The text is for
  * a person who saw a price and left. Asked by the quote tool's text
- * (wizard-price-text.js) and by an auto-sent form estimate's text.
+ * (quote-tool-text.js) and by an auto-sent form estimate's text.
  *
  * The window starts a day before the quote: someone already talking with us
  * then is with a person, not lost. A query that fails throws, and every caller

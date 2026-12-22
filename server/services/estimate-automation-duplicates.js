@@ -356,7 +356,7 @@ async function archiveSupersededDraftInTx(trx, stale, { reason } = {}) {
  * refreshes that draft like every wizard draft (routes/public-quote.js,
  * owner-hit 2026-06-12).
  *
- * GATE_WIZARD_PRICE_TEXT_SINCE (owner 2026-12-21) adds one more kind of shell,
+ * GATE_QUOTE_TOOL_TEXT_SINCE (owner 2026-12-21) adds one more kind of shell,
  * for a form draft made after that time (freshFormShell): the form and the
  * wizard minutes apart. The 30 minutes, "never written" and "no lead" are then
  * replaced by proof that only the form's own automation was there. The caller
@@ -418,7 +418,7 @@ const phoneIs = (query, last10) => query.whereRaw(
 // A wizard quote made for the phone after this form draft.
 async function newerWizardQuote(conn, draft) {
   const { last10 } = phoneLookupValues(draft.customer_phone);
-  if (!last10 || !require('../config/feature-gates').wizardPriceTextSinceDate?.()) return false;
+  if (!last10 || !require('../config/feature-gates').quoteToolTextSinceDate?.()) return false;
   return Boolean(await phoneIs(conn('estimates'), last10)
     .where({ source: 'quote_wizard' })
     .whereNull('archived_at')
@@ -430,7 +430,7 @@ async function newerWizardQuote(conn, draft) {
 // wizard writes its quote under, then writes only while no wizard quote is
 // newer than the draft, so a phone never holds two live quotes.
 async function writeFormDraft(estimateId, write, { database = db } = {}) {
-  if (!require('../config/feature-gates').wizardPriceTextSinceDate?.()) return write(database);
+  if (!require('../config/feature-gates').quoteToolTextSinceDate?.()) return write(database);
   const draft = await database('estimates').where({ id: estimateId }).first('customer_phone', 'created_at');
   if (!draft) return write(database);
   return withAutomatedEstimatePhoneLock(

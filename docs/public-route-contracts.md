@@ -6884,16 +6884,16 @@ wizard's existing refresh rule (2026-06-12), which this gate does not
 change. No new request field, no new response field, no new auth surface,
 no migration.
 
-Form draft made minutes ago, and the text with the price (owner 2026-12-21;
-DARK behind `GATE_WIZARD_PRICE_TEXT_SINCE`, an ISO time with a zone; unset or
+Form draft made minutes ago, and the text that waits (owner 2026-12-21;
+DARK behind `GATE_QUOTE_TOOL_TEXT_SINCE`, an ISO time with a zone; unset or
 future = everything above, unchanged). For a web-form draft made after that
 time, "older than 30 minutes, never written, no lead" is replaced by: written
 only by the form's own automation (its stamp equals the row's `updated_at`),
 and the only lead on it is the form's own, new, unassigned, with no activity
 by a person. The run locks those drafts while it writes its own estimate and
 still never writes them. The run sends no text: it writes a waiting row, and
-ten minutes later a job texts the price per application from the quote page this run
-published (`quote_wizard_price_link`), at most one per phone in 24 hours, and
+ten minutes later a job sends the same "your quote is ready" text
+(`quote_wizard_booking_invite`), at most one per phone in 24 hours, and
 only when the person has not booked, accepted, added a card, paid or been in
 touch (`server/services/quote-text-stops.js`). No new request or
 response field, no new auth surface.
