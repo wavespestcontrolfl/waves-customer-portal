@@ -34,18 +34,18 @@ router.get('/threads', handle(async (req, res) => {
   return res.json({ enabled: true, threads: await staffChat.listThreads() });
 }));
 
-router.use(requireFullAccess, (_req, res, next) => (officeChatLive() ? next() : res.status(404).json({ enabled: false })));
+router.use((_req, res, next) => (officeChatLive() ? next() : res.status(404).json({ enabled: false })));
 
-router.get('/threads/:technicianId', handle(async (req, res) => {
+router.get('/threads/:technicianId', requireFullAccess, handle(async (req, res) => {
   res.json(await staffChat.getThread(req.params.technicianId));
 }));
 
-router.post('/threads/:technicianId/read', handle(async (req, res) => {
+router.post('/threads/:technicianId/read', requireFullAccess, handle(async (req, res) => {
   await staffChat.markRead(req.params.technicianId, req.body?.messageId);
   res.json({ ok: true });
 }));
 
-router.post('/threads/:technicianId/reply', staffChatUpload, handle(async (req, res) => {
+router.post('/threads/:technicianId/reply', requireFullAccess, staffChatUpload, handle(async (req, res) => {
   const { clientId, body } = req.body || {};
   const message = await staffChat.answerTechnician({
     technicianId: req.params.technicianId, ownerId: req.technicianId,
