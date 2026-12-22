@@ -87,7 +87,7 @@ export default function RecurringAlertsBannerV2() {
         <span className="u-label text-alert-fg">{expanded ? 'Hide' : 'Review'}</span>
       </button>
       {(annualCount > 0 || recurringCount > 0) && (
-        <div className="mt-1 text-14 text-alert-fg/80">
+        <div className="mt-1 text-14 text-alert-fg">
           {recurringCount > 0 ? `${recurringCount} recurring plan${recurringCount === 1 ? '' : 's'}` : ''}
           {recurringCount > 0 && annualCount > 0 ? ' · ' : ''}
           {annualCount > 0 ? `${annualCount} annual prepay` : ''}
