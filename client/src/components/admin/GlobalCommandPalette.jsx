@@ -482,6 +482,8 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   // the mic. The mic's existing "Customer on this screen" section already uses this id; the wider
   // name list is added on the server.
   const dictationContext = ibPageData?.customer_id ? { customerId: String(ibPageData.customer_id) } : undefined;
+  // The mic itself drops words spoken for another customer; an open invoice or lead it does not know, so it remounts.
+  const micKey = [micEpoch, ibPageData?.invoice_id, ibPageData?.lead_id].join(":");
   const { notifyMutation, askSlot } = useIntelligenceBarActions();
   const context = detectContext(location.pathname, location.search, location.hash, user);
 
@@ -1137,7 +1139,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
           <AskBarTools open={open} shown={inUse} hasText={Boolean(prompt.trim())} busy={choicesDisabled} attaching={attachmentsLoading}
             addAttachments={addAttachments} onSend={() => submit()}>
             <DictationButton
-              key={micEpoch}
+              key={micKey}
               onAppend={appendTranscript}
               title="Tap to talk"
               size={38}

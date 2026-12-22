@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React, { createRef } from 'react';
+import React, { createRef, useState } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -27,8 +27,11 @@ vi.mock('../../hooks/useIsMobile', () => ({ default: vi.fn(() => false) }));
 const CUSTOMER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const ok = (body) => ({ ok: true, json: async () => body });
 
+let openRow;
 function PageCustomer({ id }) {
-  usePublishIntelligenceBarPageData({ customer_id: id });
+  const [row, setRow] = useState({});
+  openRow = setRow;
+  usePublishIntelligenceBarPageData({ customer_id: id, ...row });
   return null;
 }
 
@@ -91,6 +94,17 @@ describe('Intelligence Bar mic context', () => {
     const before = screen.getByTestId('mic:Tap to talk');
     fireEvent.click(screen.getByText('New chat'));
     await waitFor(() => expect(screen.getByTestId('mic:Tap to talk')).not.toBe(before));
+  });
+
+  it.each(['invoice_id', 'lead_id'])('opening another row (%s) remounts the mic: words spoken for one row never land on the next', async (field) => {
+    useIsMobile.mockReturnValue(false);
+    await openBar(null);
+    act(() => openRow({ [field]: 'row-a' }));
+    const before = await screen.findByTestId('mic:Tap to talk');
+    act(() => openRow({ [field]: 'row-a' }));
+    expect(screen.getByTestId('mic:Tap to talk')).toBe(before);
+    act(() => openRow({ [field]: 'row-b' }));
+    expect(screen.getByTestId('mic:Tap to talk')).not.toBe(before);
   });
 
   const savedThread = (id, reply) => ({ id, lastSeq: 2,
