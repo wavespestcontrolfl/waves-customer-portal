@@ -13,7 +13,8 @@ import {
   stopGlassesSpeech,
   subscribeGlassesEvents,
 } from '../../native/wavesAdminGlasses';
-import { Button } from '../ui';
+import ActionSlider from '../admin/ActionSlider';
+import { Button, Card } from '../ui';
 import { dispatchVoiceCommand, normalizeVoiceCommand, WAVES_VOICE_COMMANDS } from './wavesVoiceCommands';
 
 function speechSupported() {
@@ -39,7 +40,7 @@ function spokenAnswerText(card) {
 
 function InstantAnswerCard({ card, canReadAloud, speaking, onToggleReadAloud, onClose }) {
   return (
-    <div className="px-3 pb-3" aria-live="polite">
+    <Card className="p-3" aria-live="polite">
       <div role={card.error ? 'alert' : undefined} className="text-16 text-ink-primary">
         <div className="mb-1 font-medium">{card.title}</div>
         {card.lines.map((line, i) => <div key={i} className="break-words">{line}</div>)}
@@ -52,21 +53,20 @@ function InstantAnswerCard({ card, canReadAloud, speaking, onToggleReadAloud, on
           <Button variant="ghost" density="touch" onClick={onClose} aria-label="Close answer">Close</Button>
         </div>
       </div>
-    </div>
+    </Card>
   );
 }
 
 function InstantAnswerChips({ kinds, commands, busy, onOpen, onVoiceCommand }) {
-  const actions = [
-    ...kinds.map((k) => ({ key: k.kind, label: k.label, run: () => onOpen(k.kind) })),
-    ...commands.map((c) => ({ key: c.id, label: c.label, run: () => onVoiceCommand(c.id, 'chip') })),
-  ];
+  const shared = { density: 'touch', disabled: busy };
   return (
-    <div className="grid grid-cols-2 gap-2 px-3 pb-3 lg:grid-cols-4">
-      {actions.map((a) => (
-        <Button key={a.key} variant="primary" density="touch" disabled={busy} onClick={a.run}>{a.label}</Button>
-      ))}
-    </div>
+    <ActionSlider
+      label="Quick answers"
+      actions={[
+        ...kinds.map((k) => ({ ...shared, key: k.kind, label: k.label, onClick: () => onOpen(k.kind) })),
+        ...commands.map((c) => ({ ...shared, key: c.id, label: c.label, onClick: () => onVoiceCommand(c.id, 'chip') })),
+      ]}
+    />
   );
 }
 
