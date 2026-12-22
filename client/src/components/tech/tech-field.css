@@ -624,3 +624,12 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tf-landing-notices { display: grid; gap: 12px; background: transparent; }
 .tf-landing-notices:not(:empty) { padding: 12px 12px 0; }
 .tf-landing-notices > * { margin: 0 !important; }
+
+/* Message office: one full-width button that stays above the bottom tabs, and his answer at the top of Today. */
+.tf-ask-bar { position: sticky; bottom: -16px; z-index: 3; max-width: 1200px; margin: 16px auto 0; padding: 10px 0; background: var(--tfx-bg); }
+.tf-ask-bar .tf-button { width: 100%; min-height: 56px; font-size: 18px; }
+.tf-ask-answer { margin-bottom: 12px; border: 2px solid var(--tf-ocean); background: var(--tf-ice); }
+.tf-ask-sent { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--tf-ice-border); border-radius: 10px; background: var(--tf-ice); color: var(--tf-ink); }
+.tf-ask-words { margin: 6px 0; color: var(--tf-ink); font-size: 18px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The photo menu opens upward, past the edge of the sheet's own scroll area. */
+.tf-ask-drawer, .tf-ask-drawer .tf-drawer-body { overflow: visible; }

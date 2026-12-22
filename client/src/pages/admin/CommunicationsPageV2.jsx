@@ -93,7 +93,6 @@ import {
   SmsTriageActionButton,
   NewTextButton,
   SmsListControls,
-  SmsThreadSectionHeader,
   SmsThreadRowTriageButton,
   SmsWaitBadge,
   useSmsInboxTriage,
@@ -178,6 +177,7 @@ import {
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
 import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
@@ -1795,6 +1795,7 @@ export function SmsTab({
   // PR 4 — status filter chips, reply-from lock.
   const initialStatusFilter = routeNeedsResponse ? "unanswered" : place?.options.statusFilter ?? "all";
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
+  const staffChat = useStaffChatInbox({ active, customer, isAdmin: smsIsAdminRole, hash: location.hash, pile: statusFilter, search: smsSearch });
   const statusFilterRef = useRef(initialStatusFilter);
   const routeLocationKeyRef = useRef(location.key);
   const [selected360Id, setSelected360Id] = useState(null);
@@ -3912,7 +3913,7 @@ export function SmsTab({
       } }} />
   );
   return (
-    <div className={customer ? undefined : "staff-inbox-sms"}>
+    <StaffInboxPane chat={staffChat} className={customer ? undefined : "staff-inbox-sms"}>
       {spamDialog}
       {!customer && (
         <>
@@ -4590,9 +4591,7 @@ export function SmsTab({
           <ConversationReadError error={listReadError} />
           <div className="md:max-h-[600px] md:overflow-y-auto">
             {filteredThreads.length === 0 ? (
-              <div className="p-5 text-center text-14 text-ink-secondary">
-                {smsLoadError ? "Messages are unavailable. Try refreshing the inbox." : "No conversations found."}
-              </div>
+              <EmptyTextList chat={staffChat} loadError={smsLoadError} />
             ) : (
               filteredThreads.map((t, i) => {
                 const hasUnseen = t.unread;
@@ -4600,7 +4599,7 @@ export function SmsTab({
                 const initials = getInitials(displayName);
                 return (
                   <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
-                    <SmsThreadSectionHeader waiting={waiting} index={i} />
+                    <InboxSectionStart chat={staffChat} waiting={waiting} index={i} />
                     <div
                       data-place-id={t.messages.at(-1).id} data-place-name={t.customerName}
                       data-place-detail={timeAgo(t.lastTimestamp)}
@@ -4643,6 +4642,7 @@ export function SmsTab({
                 );
               })
             )}
+            <InboxListEnd chat={staffChat} waiting={waiting} count={filteredThreads.length} />
           </div>{" "}
           {renderLoadMore("Load older conversations")}
         </Card>
@@ -4695,7 +4695,7 @@ export function SmsTab({
         </Suspense>
       )}
       </>}
-    </div>
+    </StaffInboxPane>
   );
 }
 
