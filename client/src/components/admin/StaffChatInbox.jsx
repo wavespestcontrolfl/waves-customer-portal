@@ -11,6 +11,9 @@ import { StaffChatComposer, StaffChatPhotos, staffChatTime, useMicOffWhenHidden,
 
 const LIST_MS = 30 * 1000;
 const THREAD_MS = 10 * 1000;
+// How many messages a thread opens with, and how many more each "Show earlier" adds.
+const THREAD_PAGE = 200;
+const THREAD_MAX = 2000;
 const INBOX = "/admin/communications#tab=sms";
 
 const staffFromHash = (hash) => new URLSearchParams(String(hash || "").replace(/^#/, "")).get("staff") || "";
@@ -161,9 +164,17 @@ function AnsweringNote({ answering, disabled }) {
   );
 }
 
+function ThreadMessages({ messages, limit, onEarlier }) {
+  return <>
+    {messages.length >= limit && limit < THREAD_MAX && <Button variant="primary" className="min-h-11 self-center" onClick={onEarlier}>Show earlier</Button>}
+    {messages.map((message, i) => <Bubble key={message.id} message={message} asked={askedAbove(messages, i)} />)}
+  </>;
+}
+
 export function StaffChatThread({ technicianId, active = true, onBack }) {
   const base = `/admin/staff-chat/threads/${encodeURIComponent(technicianId)}`;
-  const { data, failed, load, addSent } = useStaffChatRead(base);
+  const [limit, setLimit] = useState(THREAD_PAGE);
+  const { data, failed, load, addSent } = useStaffChatRead(limit > THREAD_PAGE ? `${base}?limit=${limit}` : base);
   useVisiblePoll(load, THREAD_MS, active);
   const newest = data?.messages.at(-1);
   const asks = (data?.messages || []).filter((message) => message.sender === "technician");
@@ -191,7 +202,7 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
       </div>
       {failed && !data && <ActionFeedback error onRetry={load}>Could not open this thread.</ActionFeedback>}
       <div ref={listRef} className="flex flex-col gap-2 md:max-h-[500px] md:overflow-y-auto">
-        {data?.messages.map((message, i) => <Bubble key={message.id} message={message} asked={askedAbove(data.messages, i)} />)}
+        <ThreadMessages messages={data?.messages || []} limit={limit} onEarlier={() => setLimit(limit + THREAD_PAGE)} />
       </div>
       {data && (
         <div ref={endRef} className="mt-4 scroll-mb-36">

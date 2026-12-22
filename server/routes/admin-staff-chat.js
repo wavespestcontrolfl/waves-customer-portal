@@ -2,7 +2,7 @@
  * /api/admin/staff-chat — the owner's side of Message office (GATE_OFFICE_CHAT, dark by default).
  *
  *   GET  /threads                 -> { enabled, threads }   ({ enabled: false } while dark or for any other admin)
- *   GET  /threads/:technicianId   -> { technician, messages }
+ *   GET  /threads/:technicianId   ?limit= -> { technician, messages }
  *   POST /threads/:technicianId/read   { messageIds } -> { ok }
  *   POST /threads/:technicianId/reply  multipart { clientId, body, replyToId, photos[] } -> 201 { message }
  *
@@ -37,7 +37,7 @@ router.get('/threads', handle(async (req, res) => {
 router.use((_req, res, next) => (officeChatLive() ? next() : res.status(404).json({ enabled: false })));
 
 router.get('/threads/:technicianId', requireFullAccess, handle(async (req, res) => {
-  res.json(await staffChat.getThread(req.params.technicianId));
+  res.json(await staffChat.getThread(req.params.technicianId, req.query.limit));
 }));
 
 router.post('/threads/:technicianId/read', requireFullAccess, handle(async (req, res) => {

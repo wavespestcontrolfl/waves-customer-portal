@@ -201,6 +201,31 @@ describeDb('Message office', () => {
     expect(await needsReply()).toBe(false);
   });
 
+  test('answers saved before the column get the question they came after, and named ones keep theirs', async () => {
+    const first = (await ask('tech')).body.message;
+    const url = `/api/admin/staff-chat/threads/${staff.tech.id}`;
+    const reply = async () => (await call('owner', 'POST', `${url}/reply`, form({ replyToId: first.id }))).body.message.id;
+    const old = await reply();
+    await db('staff_chat_messages').where({ id: old }).update({ reply_to_id: null });
+    await ask('tech');
+    const named = await reply();
+    await require('../models/migrations/20261222164000_staff_chat_reply_to_backfill').up(db);
+    expect(await db('staff_chat_messages').whereIn('id', [old, named]).pluck('reply_to_id')).toEqual([first.id, first.id]);
+  });
+
+  test('a thread opens with its newest 200 messages, and earlier ones on request', async () => {
+    const row = (i) => ({ technician_id: staff.tech.id, sender: 'technician', sender_id: staff.tech.id, client_id: crypto.randomUUID(), body: `n${i}`, created_at: new Date(Date.now() - (300 - i) * 1000) });
+    await db('staff_chat_messages').insert(Array.from({ length: 205 }, (_, i) => row(i)));
+    const url = `/api/admin/staff-chat/threads/${staff.tech.id}`;
+    const bodies = async (query) => (await get('owner', `${url}${query}`)).body.messages.map((message) => message.body);
+    expect((await bodies(''))[0]).toBe('n5');
+    expect((await bodies('?limit=x'))).toHaveLength(200);
+    const all = (await get('owner', `${url}?limit=400`)).body.messages;
+    expect(all).toHaveLength(205);
+    await call('owner', 'POST', `${url}/read`, { messageIds: all.map((message) => message.id) });
+    expect((await get('owner', '/api/admin/staff-chat/threads')).body.threads.find((t) => t.technicianId === staff.tech.id).unread).toBe(0);
+  });
+
   test('a badly formed or foreign reply is refused in plain words', async () => {
     const mine = (await ask('tech')).body.message;
     const theirs = (await ask('other')).body.message;

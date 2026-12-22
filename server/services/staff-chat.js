@@ -21,6 +21,7 @@ const MAX_PHOTOS = 4;
 const PHOTO_TYPES = Object.freeze({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' });
 const PHOTO_PREFIX = 'staff-chat/';
 const THREAD_LIMIT = 200;
+const THREAD_MAX = 2000;
 const PUSH_BODY_MAX = 180;
 const PUSH_LIFE_MS = 2 * 60 * 60 * 1000;
 
@@ -48,9 +49,9 @@ async function shape(row) {
   };
 }
 
-async function threadRows(technicianId) {
+async function threadRows(technicianId, limit = THREAD_LIMIT) {
   const rows = await messageRows().where('m.technician_id', technicianId)
-    .orderBy([{ column: 'm.created_at', order: 'desc' }, { column: 'm.id', order: 'desc' }]).limit(THREAD_LIMIT);
+    .orderBy([{ column: 'm.created_at', order: 'desc' }, { column: 'm.id', order: 'desc' }]).limit(limit);
   return rows.reverse();
 }
 
@@ -235,17 +236,19 @@ async function listThreads() {
     .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
 }
 
-async function getThread(technicianId) {
+// The newest messages, 200 unless the owner asked for earlier ones too.
+async function getThread(technicianId, asked) {
+  const limit = Math.min(Math.max(Number.parseInt(asked, 10) || 0, THREAD_LIMIT), THREAD_MAX);
   if (!UUID_RE.test(String(technicianId))) throw refuse(404, 'not_found');
   const technician = await db('technicians').where({ id: technicianId }).first('id', 'name');
-  const messages = technician ? await Promise.all((await threadRows(technicianId)).map(shape)) : [];
+  const messages = technician ? await Promise.all((await threadRows(technicianId, limit)).map(shape)) : [];
   if (!messages.length) throw refuse(404, 'not_found');
   return { technician, messages };
 }
 
 // Read is exactly the questions that were on screen: one that lands meanwhile stays unread.
 async function markRead(technicianId, messageIds) {
-  const ids = Array.isArray(messageIds) ? messageIds.slice(0, THREAD_LIMIT) : [];
+  const ids = Array.isArray(messageIds) ? messageIds.slice(0, THREAD_MAX) : [];
   if (![technicianId, ...ids].every((id) => UUID_RE.test(String(id)))) throw refuse(404, 'not_found');
   await db('staff_chat_messages')
     .where({ technician_id: technicianId, sender: 'technician' }).whereNull('read_at').whereIn('id', ids)

@@ -497,3 +497,13 @@ test("a sent answer shows at once, even when the refresh after it fails", async 
   await waitFor(() => expect(document.getElementById("sms-message-a1")).toBeTruthy());
   expect(screen.getByLabelText("Message").value).toBe("");
 });
+
+test("a long thread shows earlier messages on request, and marks them read", async () => {
+  const many = Array.from({ length: 205 }, (_, i) => ({ ...question, id: `m${i}`, body: `n${i}` }));
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : { technician: { id: "t1", name: "Matt Tester" }, messages: path.endsWith("?limit=400") ? many : many.slice(5) }));
+  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
+  fireEvent.click(await screen.findByText("Show earlier"));
+  await screen.findByText("n0");
+  expect(screen.queryByText("Show earlier")).toBeNull();
+  await waitFor(() => expect(JSON.parse(posts().at(-1)[1].body).messageIds).toHaveLength(205));
+});
