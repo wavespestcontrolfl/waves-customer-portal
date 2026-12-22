@@ -73,8 +73,11 @@ jest.setTimeout(30000);
   });
 
   test('refuses what automatic ordering owns, by source or by its ledger row', async () => {
-    const auto = await request({ source: 'auto_reorder' });
-    await expect(change(auto.id)).rejects.toMatchObject({ statusCode: 409, code: 'auto_order_amount' });
+    for (const source of ['auto_reorder', 'auto_inventory']) {
+      const auto = await request({ source, metadata: { containers: 1 } });
+      await expect(change(auto.id)).rejects.toMatchObject({ statusCode: 409, code: 'auto_order_amount' });
+      expect(Number((await reload(auto.id)).requested_quantity)).toBe(78);
+    }
     const claimed = await request();
     await mockConn('vendor_orders').insert({ restock_request_id: claimed.id, adapter: 'siteone', status: 'needs_review' });
     await expect(change(claimed.id)).rejects.toMatchObject({ statusCode: 409, code: 'auto_order_amount' });
