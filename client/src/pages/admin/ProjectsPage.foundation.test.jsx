@@ -439,7 +439,8 @@ describe("Reports deep link outside the loaded lists", () => {
       expect(await screen.findByText("Project not found")).toBeInTheDocument();
       expect(screen.queryByText("No reports yet.")).not.toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
-      expect(await screen.findByText("No reports yet.")).toBeVisible();
+      // The hidden list already holds this text: wait for it to show, not to exist.
+      await waitFor(() => expect(screen.getByText("No reports yet.")).toBeVisible());
       expect(screen.queryByText("Project not found")).not.toBeInTheDocument();
     } finally {
       viewport.mobile = false;
