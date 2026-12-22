@@ -78,6 +78,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/AutoDispatchPage.jsx',
   'pages/admin/PendingDraftsTab.jsx',
   'pages/admin/agents/AgentControlCenterTab.jsx',
+  'pages/admin/accounting/JournalEntriesTab.jsx',
   'pages/admin/agents/AreaBoard.jsx',
   'pages/admin/agents/LaneCard.jsx',
   'pages/admin/agents/LaneDetailSheet.jsx',
