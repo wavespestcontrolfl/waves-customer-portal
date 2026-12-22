@@ -12,10 +12,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import '../index.css';
 import '../styles/brand-tokens.css';
 import ScheduleFlowPage from '../pages/ScheduleFlowPage';
+import OpenTimesBox from '../components/schedule/OpenTimesBox';
 import { addETDays, etDateString, formatETDateOnly } from '../lib/timezone';
 
 const TOKEN = 'a'.repeat(64);
 const params = new URLSearchParams(window.location.search);
+const view = params.get('view');
 const flow = params.get('flow') === 'reservice' ? 'reservice' : 'reschedule';
 const collective = params.get('scenario') === 'collective';
 const now = new Date();
@@ -91,10 +93,47 @@ window.fetch = async (input, options = {}) => {
   return realFetch(input, options);
 };
 
-ReactDOM.createRoot(document.getElementById('root')).render(
-  <MemoryRouter initialEntries={[`/${flow}/${TOKEN}`]}>
-    <Routes>
-      <Route path={`/${flow}/:token`} element={<ScheduleFlowPage flow={flow} />} />
-    </Routes>
-  </MemoryRouter>,
-);
+function OpenTimesPreview() {
+  const sampleDays = [
+    { date: etDateString(addETDays(now, 2)), status: 'open', hours: [{ date: etDateString(addETDays(now, 2)), start: '09:00', end: '10:00', detourMinutes: 7, driveSource: 'google', rainTier: 0, technicianId: 't1', technicianName: 'Sam Tech' }] },
+    { date: etDateString(addETDays(now, 3)), status: 'open', mow: 'before', hours: [{ date: etDateString(addETDays(now, 3)), start: '09:00', end: '10:00', detourMinutes: 4, driveSource: 'google', rainTier: 0, mow: 'before', technicianId: 't1', technicianName: 'Sam Tech' }] },
+    { date: etDateString(addETDays(now, 4)), status: 'open', mow: 'day', hours: [{ date: etDateString(addETDays(now, 4)), start: '10:00', end: '11:00', detourMinutes: 3, driveSource: 'google', rainTier: 0, mow: 'day', technicianId: 't1', technicianName: 'Sam Tech' }] },
+    { date: etDateString(addETDays(now, 5)), status: 'open', hours: [{ date: etDateString(addETDays(now, 5)), start: '11:00', end: '12:00', detourMinutes: 11, driveSource: 'google', rainTier: 0, technicianId: 't2', technicianName: 'Alex Tech' }] },
+    { date: etDateString(addETDays(now, 6)), status: 'open', hours: [{ date: etDateString(addETDays(now, 6)), start: '13:00', end: '14:00', detourMinutes: 14, driveSource: 'model', rainTier: 1, estimatedArrival: '14:40', technicianId: 't1', technicianName: 'Sam Tech' }] },
+  ];
+  const [picked, setPicked] = React.useState({ date: sampleDays[0].date, start: '09:00', technicianId: 't1' });
+  const openTimesAvailability = {
+    openTimes: { from: sampleDays[0].date, to: sampleDays[sampleDays.length - 1].date },
+    days: sampleDays,
+  };
+  const mowWeekday = formatETDateOnly(sampleDays[2].date, { weekday: 'long' });
+  return (
+    <main style={{ maxWidth: 640, margin: '0 auto', padding: '16px 12px 160px', fontFamily: 'Roboto, system-ui, sans-serif' }}>
+      <h1 style={{ fontSize: 18, fontWeight: 700, color: '#1b2c5b', margin: '0 0 4px' }}>Open times — Lawn Care Service</h1>
+      <p style={{ fontSize: 13, color: '#475569', margin: '0 0 12px' }}>{`Jordan Sample · Mows ${mowWeekday} (mow day and day before sort after other days in Best)`}</p>
+      <OpenTimesBox
+        availability={openTimesAvailability}
+        currentDate={picked.date}
+        currentStart={picked.start}
+        currentTechnicianId={picked.technicianId}
+        techPick
+        onPick={(slot) => setPicked({ date: slot.date, start: slot.start, technicianId: slot.technicianId })}
+      />
+    </main>
+  );
+}
+
+if (view === 'open-times') {
+  document.documentElement.classList.add('admin-app');
+  document.body.style.margin = '0';
+  document.body.style.background = '#f3f7fa';
+  ReactDOM.createRoot(document.getElementById('root')).render(<OpenTimesPreview />);
+} else {
+  ReactDOM.createRoot(document.getElementById('root')).render(
+    <MemoryRouter initialEntries={[`/${flow}/${TOKEN}`]}>
+      <Routes>
+        <Route path={`/${flow}/:token`} element={<ScheduleFlowPage flow={flow} />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
