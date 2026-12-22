@@ -2,6 +2,7 @@
 // "this step is wrong" reports. Needs a migrated database (the Database suite in CI). Every fixture rolls back.
 const SKIP = !process.env.DATABASE_URL;
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+process.env.GATE_STAFF_DEFAULT_DENY = 'true'; // as in production: a technician reaches only the listed routes
 
 jest.mock('../models/db', () => {
   const db = (...args) => mockPg(...args);
@@ -135,5 +136,37 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(await closeReport({ id, outcome: 'no_change', closedBy: technicianId })).toMatchObject({ statusCode: 404 });
     expect(await openReports()).toEqual([]);
     expect((await bells())[0].done_at).not.toBeNull();
+  });
+
+  test('a signed-in technician reads the SOP and reports a step on their own visit only, and cannot close a report', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const [{ id: technicianId }] = await mockPg('technicians').insert({
+      name: 'Fixture technician', role: 'technician', active: true, employment_status: 'active', auth_token_version: 1, must_change_password: false,
+    }).returning('id');
+    const own = await visit('pest_general_quarterly', { technician_id: technicianId, scheduled_date: etDateString() });
+    const other = await visit('pest_general_quarterly', { scheduled_date: etDateString() });
+    const app = require('express')();
+    app.use(require('express').json());
+    app.use('/api/admin/protocols', require('../routes/admin-protocols'));
+    app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
+    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    try {
+      const token = require('jsonwebtoken').sign({ technicianId, type: 'access', tokenVersion: 1 }, require('../config').jwt.secret);
+      const call = async (path, body) => {
+        const response = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/protocols/${path}`, {
+          method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}),
+        });
+        return { status: response.status, body: await response.json() };
+      };
+      const sop = await call(`visit-sop/${own}`);
+      expect(sop).toMatchObject({ status: 200, body: { available: true } });
+      const report = { revision: sop.body.revision, step: sop.body.primaryLines[0], note: 'The order is wrong' };
+      expect((await call(`visit-sop/${other}`)).status).toBe(404);
+      expect((await call(`visit-sop/${other}/reports`, report)).status).toBe(404);
+      const sent = await call(`visit-sop/${own}/reports`, report);
+      expect(sent.status).toBe(201);
+      expect((await call(`step-reports/${sent.body.id}/close`, { outcome: 'no_change' })).status).toBe(403);
+      expect(await openReports()).toEqual([expect.objectContaining({ id: sent.body.id })]);
+    } finally { await new Promise((resolve) => { server.close(resolve); }); }
   });
 });
