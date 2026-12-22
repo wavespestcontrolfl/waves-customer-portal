@@ -55,7 +55,7 @@ const posts = () => calls.filter((c) => c.method === 'POST');
 it('renders a row with its suggestion chip and signed amount', async () => {
   render(<LedgerInboxTab />);
   expect(await screen.findByText('ACME HARDWARE 123')).toBeInTheDocument();
-  expect(screen.getByText('expense · Tools')).toBeInTheDocument();
+  expect(screen.getByText('Business · Tools')).toBeInTheDocument();
   expect(screen.getByText('Hardware store')).toBeInTheDocument();
   expect(screen.getByText('-$42.50')).toBeInTheDocument();
   expect(screen.getByText('1 rows to review · 3 rules')).toBeInTheDocument();
@@ -518,7 +518,7 @@ it('checking Always removes the Later action, and a decided row shows the decisi
   expect(within(card).queryByRole('button', { name: 'Later' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Income view' }));
   const decided = await screen.findByTestId('ledger-row-row-4');
-  expect(within(decided).getByText('income')).toBeInTheDocument();
+  expect(within(decided).getByText('Income')).toBeInTheDocument();
   expect(within(decided).queryByText(/review/)).not.toBeInTheDocument();
 });
 
@@ -540,7 +540,8 @@ it('an Always decision reloads the view so sibling rows show the new rule', asyn
   fireEvent.click(within(card).getByRole('button', { name: 'Personal' }));
   await waitFor(() => expect(inboxLoads).toBeGreaterThanOrEqual(2));
   const sibling = await screen.findByTestId('ledger-row-row-5');
-  await waitFor(() => expect(within(sibling).getByText('personal')).toBeInTheDocument());
+  // the rule's tag, not the Personal answer button
+  await waitFor(() => expect(within(sibling).getByText('Personal', { ignore: 'button' })).toBeInTheDocument());
   expect(screen.queryByTestId('ledger-row-row-1')).not.toBeInTheDocument();
 });
 
