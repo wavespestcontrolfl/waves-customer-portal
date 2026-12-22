@@ -59,6 +59,7 @@ async function main() {
       else if (api === '/admin/communications/unread-count') body = { conversations: 0 };
       else if (api === '/admin/usage/track') body = {};
       else if (api === '/admin/email/oauth/status') { await state.statusHold; body = { connected: state.connected }; }
+      else if (api === '/admin/email/signature') body = { signature: '<div><b>Waves Pest Control</b><br>(941) 555-0100<br>www.wavespestcontrol.com</div>' };
       else if (api === '/admin/email/reclassify-options') body = { categories: [] };
       else if (api === '/admin/email/oauth/auth-url') body = { url: `${server.baseUrl}/synthetic-oauth` };
       else if (api === '/admin/email/inbox') {
@@ -141,6 +142,17 @@ async function main() {
     await row(page, mail).click();
     await page.getByRole('heading', { name: mail.subject, exact: true }).waitFor();
     await page.getByText(mail.body_text, { exact: true }).waitFor();
+  }
+  // A phone opens the reply as its own screen; wider screens keep it under the email.
+  const phone = (page) => page.viewportSize().width < 768;
+  async function openReply(page) {
+    if (phone(page)) await page.getByRole('button', { name: /^(Reply|Resume reply)$/ }).click();
+    const box = page.getByRole('textbox', { name: 'Reply', exact: true });
+    await box.waitFor();
+    return box;
+  }
+  async function closeReply(page) {
+    if (phone(page)) await page.getByRole('button', { name: 'Close reply', exact: true }).click();
   }
   async function geometry(page, label) {
     const measurements = await page.locator('[data-ui-density="comfortable"] button, [data-ui-density="comfortable"] input:not([type="radio"]):not([type="checkbox"]), [data-ui-density="comfortable"] textarea, [data-ui-density="comfortable"] select').evaluateAll((nodes) => nodes.filter((node) => node.getClientRects().length).map((node) => ({ tag: node.tagName, name: node.getAttribute('aria-label') || node.textContent.trim() || node.id, height: node.getBoundingClientRect().height, fontSize: parseFloat(getComputedStyle(node).fontSize) })));
@@ -275,9 +287,13 @@ async function main() {
         }
         await shot(page, `inbox-${width}`);
         await page.getByText(a.subject, { exact: false }).first().click();
-        await page.getByRole('textbox', { name: 'Reply', exact: true }).waitFor();
         await page.getByText(a.body_text, { exact: true }).waitFor();
         await shot(page, `conversation-${width}`);
+        if (!baseline) {
+          await openReply(page);
+          await shot(page, `reply-${width}`);
+          await closeReply(page);
+        }
         await page.getByRole('button', { name: /New email/i, exact: true }).click();
         await page.getByRole('dialog', { name: 'New email', exact: true }).waitFor();
         await shot(page, `compose-${width}`);
@@ -288,7 +304,7 @@ async function main() {
       const { page, state } = await openPage(390);
       await page.goto(`${server.baseUrl}/admin/communications#tab=email`);
       await page.getByRole('button', { name: /^Open email:/ }).filter({ hasText: a.subject }).click();
-      await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Retain this reactivation draft');
+      await (await openReply(page)).fill('Retain this reactivation draft'); await closeReply(page);
       await channel(page, 'SMS').click();
       state.fail.add(`/admin/email/message/${a.id}`);
       await channel(page, 'Email').click();
@@ -296,14 +312,14 @@ async function main() {
       state.fail.delete(`/admin/email/message/${a.id}`);
       await page.getByRole('button', { name: 'Try again', exact: true }).click();
       await page.getByText(a.body_text, { exact: true }).waitFor();
-      assert.equal(await page.getByRole('textbox', { name: 'Reply', exact: true }).inputValue(), 'Retain this reactivation draft');
+      assert.equal(await (await openReply(page)).inputValue(), 'Retain this reactivation draft');
       await shot(page, 'reactivation-retry-390');
       await page.close();
     });
     if (!baseline) await scenario('Mobile inbox escape after a retained message refresh fails', async () => {
       const { page, state } = await openPage(390);
       await inbox(page); await openMail(page);
-      await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Keep this reply after returning');
+      await (await openReply(page)).fill('Keep this reply after returning'); await closeReply(page);
       await channel(page, 'SMS').click();
       state.fail.add(`/admin/email/message/${a.id}`);
       await channel(page, 'Email').click();
@@ -313,7 +329,7 @@ async function main() {
       await openMail(page, b);
       await page.getByRole('button', { name: 'Back to inbox', exact: true }).click();
       await openMail(page);
-      assert.equal(await page.getByRole('textbox', { name: 'Reply', exact: true }).inputValue(), 'Keep this reply after returning');
+      assert.equal(await (await openReply(page)).inputValue(), 'Keep this reply after returning');
       await shot(page, 'retained-message-error-return-390');
       await page.close();
     });
@@ -356,7 +372,7 @@ async function main() {
         await scenario(`Reply failure, pending guard and confirmed send at ${width}`, async () => {
           const { page, state } = await openPage(width);
           await inbox(page); await openMail(page);
-          const reply = page.getByRole('textbox', { name: 'Reply', exact: true });
+          const reply = await openReply(page);
           const send = page.getByRole('button', { name: 'Send reply', exact: true });
           await reply.fill('Fixture reply with a clear recipient');
           state.fail.add('/admin/email/send');
@@ -379,7 +395,8 @@ async function main() {
           assert.deepEqual(sentPayload, { to: a.from_address, subject: `Re: ${a.subject}`, body: 'Fixture reply with a clear recipient', threadId: a.gmail_thread_id, replyEmailId: a.id });
           state.releaseSend();
           await page.getByText('Reply sent.', { exact: true }).waitFor();
-          assert.equal(await reply.inputValue(), '');
+          if (width === 390) assert.equal(await reply.count(), 0, 'A sent reply closes its screen');
+          else assert.equal(await reply.inputValue(), '');
           await shot(page, `sent-reply-${width}`);
           await page.close();
         });
@@ -389,9 +406,9 @@ async function main() {
           const opener = page.getByRole('button', { name: 'New email', exact: true });
           await opener.click();
           const dialog = page.getByRole('dialog', { name: 'New email', exact: true });
-          await dialog.getByLabel('To', { exact: false }).fill('Avery');
+          await dialog.getByLabel(/^To\b/).fill('Avery');
           await dialog.getByRole('button', { name: /Avery Sample/ }).click();
-          assert.equal(await dialog.getByLabel('To', { exact: false }).inputValue(), a.from_address);
+          assert.equal(await dialog.getByLabel(/^To\b/).inputValue(), a.from_address);
           await dialog.getByLabel('Subject', { exact: true }).fill('Fixture subject');
           await dialog.getByLabel('Message', { exact: false }).fill('Fixture draft for recovery');
           const links = dialog.getByRole('button', { name: 'Quick Links', exact: true });
@@ -409,7 +426,7 @@ async function main() {
           assert.equal(await page.getByRole('button', { name: 'Resume draft', exact: true }).evaluate((element) => element === document.activeElement), true);
           await page.reload();
           await page.getByRole('button', { name: 'Resume draft', exact: true }).click();
-          assert.equal(await dialog.getByLabel('To', { exact: false }).inputValue(), a.from_address);
+          assert.equal(await dialog.getByLabel(/^To\b/).inputValue(), a.from_address);
           assert.equal(await dialog.getByLabel('Subject', { exact: true }).inputValue(), 'Fixture subject');
           await shot(page, `recovered-compose-${width}`);
           await geometry(page, `Compose ${width}`);
@@ -567,6 +584,23 @@ async function main() {
         assert.equal(await history.evaluate((node) => node.scrollTop), 0);
         await page.close();
       });
+      for (const theme of ['light', 'dark']) {
+        for (const width of [390, 1440]) {
+          await scenario(`Email screens at ${width} in ${theme}`, async () => {
+            const { page, state } = await openPage(width, { theme });
+            state.history = [{ ...a, id: 'earlier-1', body_text: 'An earlier note.' }, a];
+            await inbox(page);
+            await shot(page, `theme-inbox-${width}-${theme}`);
+            await openMail(page);
+            await shot(page, `theme-email-${width}-${theme}`);
+            await (await openReply(page)).fill('Hi Avery, no need to move the furniture.');
+            await page.getByTitle('Signature preview').first().waitFor();
+            await geometry(page, `reply ${width} ${theme}`);
+            await shot(page, `theme-reply-${width}-${theme}`);
+            await page.close();
+          });
+        }
+      }
       for (const role of ['csr', 'technician']) {
         await scenario(`${role} cannot open office tabs or request their records`, async () => {
           for (const tab of ['email', 'email_templates', 'queue']) {
@@ -588,13 +622,14 @@ async function main() {
           await inbox(page); await geometry(page, label);
           await shot(page, `inbox-${label.replaceAll(' ', '-')}`);
           await openMail(page);
-          await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Fixture responsive reply');
+          await (await openReply(page)).fill('Fixture responsive reply');
           await geometry(page, `${label} reply`);
           if (width < 1280) {
+            await closeReply(page);
             assert.equal(await row(page).isVisible(), false);
             await page.getByRole('button', { name: 'Back to inbox', exact: true }).click();
             await row(page).waitFor(); await openMail(page);
-            assert.equal(await page.getByRole('textbox', { name: 'Reply', exact: true }).inputValue(), 'Fixture responsive reply');
+            assert.equal(await (await openReply(page)).inputValue(), 'Fixture responsive reply');
           }
           await shot(page, `reply-${label.replaceAll(' ', '-')}`);
           await page.close();

@@ -3794,6 +3794,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
 **Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.
 
+## 2026-12-22 — Email: a reply screen, the signature and talk to text
+
+**Decision** On a phone, Reply opens a full screen with Send at the top, a "Talk to text" mic beside AI draft and Quick Links, a tall text box, and the Gmail signature under it. A fixed Reply button stays above the tab bar while an email is open. Wider screens keep the reply under the email with the same controls. New email gets the same mic and signature.
+**Why** The owner found it very hard to respond to emails on a phone, asked whether a signature is included (it was added on send but never shown), and called talk to text extremely important (owner OK 2026-12-22).
+**Retained** Send, schedule, draft recovery and unknown-outcome rules. Send, Close, Discard and AI draft wait while spoken words are on their way. The signature is still edited in Gmail; `GET /api/admin/email/signature` only reads it. The email frame keeps its sandbox, so HTML emails get an estimated height and a long one scrolls inside its frame.
+**Next** Reply all, Cc, Bcc and forward; then attachments and undo send.
+
 ## 2026-12-22 — Vendor logos in Inventory
 
 **Decision** The Integrations logo tile becomes the shared `BrandLogo` (20, 28 and 40px), and `BrandName` puts it beside a written name. Inventory uses it for vendors, price sync, approvals, products, vendor prices, restock requests and vendor pickers. Price Match uses it beside each competitor. `client/src/lib/brandLogos.js` matches the vendor's own website first, then its exact name; anything else shows its first letter.
