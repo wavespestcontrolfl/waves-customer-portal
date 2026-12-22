@@ -7,8 +7,8 @@
  * they are adopted here, name and history untouched. 6355 is new.
  *
  * No expense moves: old purchases keep their category until the 2026 data repair sorts them.
- * Safe to run twice. A hand-made account is taken over only when it is plainly this one (same code
- * and name) and nobody uses it another way; a category that already has an account keeps that one.
+ * Safe to run twice. What someone set up by hand stands: an account already used another way is
+ * left alone, and a category that already has an account keeps that one.
  */
 const { SYSTEM_CODES, SYSTEM_ACCOUNTS, ensureSystemAccounts } = require('../../services/accounting/coa-seed');
 
@@ -20,39 +20,35 @@ const LINES = [
 
 exports.up = async function up(knex) {
   if (!(await knex.schema.hasTable('expense_categories')) || !(await knex.schema.hasTable('gl_accounts'))) return;
+  const lines = LINES.map(([code, irsDescription, notes]) => ({ ...SYSTEM_ACCOUNTS.find((a) => a.code === code), irsDescription, notes }));
 
-  const ready = [];
-  for (const [code, irsDescription, notes] of LINES) {
-    const seed = SYSTEM_ACCOUNTS.find((a) => a.code === code);
-    const made = await knex('gl_accounts').where({ code }).first('name', 'account_type', 'active', 'expense_category_id');
-    const free = !made || (made.name === seed.name && made.account_type === 'expense' && made.active && !made.expense_category_id);
-    if (!free) continue;
-    ready.push(seed);
+  for (const { code, legacy_category_name: name, schedule_c_line: irsLine, irsDescription, notes } of lines) {
+    const made = await knex('gl_accounts').where({ code }).first('account_type', 'active', 'expense_category_id');
+    // Used another way: adding the category would leave it with no account to post to.
+    if (made && (made.expense_category_id || !made.active || made.account_type !== 'expense')) continue;
     // The sorting rules and reports look the name up exactly, so a near-match takes the exact name.
-    const name = seed.legacy_category_name;
     if (await knex('expense_categories').whereRaw('lower(trim(name)) = ?', [name.toLowerCase()]).update({ name })) continue;
     const last = await knex('expense_categories').max('sort_order as max').first();
     await knex('expense_categories').insert({
-      name, irs_line: seed.schedule_c_line, irs_description: irsDescription, is_deductible: true, notes, sort_order: (Number(last?.max) || 0) + 1,
+      name, irs_line: irsLine, irs_description: irsDescription, is_deductible: true, notes, sort_order: (Number(last?.max) || 0) + 1,
     });
   }
 
   await ensureSystemAccounts(knex);
-  for (const seed of ready) {
+  for (const { code, legacy_category_name: name, schedule_c_line: scheduleC, form_1120s_line: form1120s } of lines) {
     await knex.raw(
       `UPDATE gl_accounts a SET expense_category_id = c.id, is_system = true,
               schedule_c_line = COALESCE(a.schedule_c_line, ?), form_1120s_line = COALESCE(a.form_1120s_line, ?)
          FROM expense_categories c
-        WHERE a.code = ? AND a.expense_category_id IS NULL AND c.name = ?
+        WHERE a.code = ? AND a.active AND a.account_type = 'expense' AND a.expense_category_id IS NULL AND c.name = ?
           AND NOT EXISTS (SELECT 1 FROM gl_accounts other WHERE other.expense_category_id = c.id)`,
-      [seed.schedule_c_line, seed.form_1120s_line, seed.code, seed.legacy_category_name],
+      [scheduleC, form1120s, code, name],
     );
   }
 
-  // Emailed Anthropic receipts take their category from this label, once AI Tools has an account to post to.
+  // Emailed Anthropic receipts take their category from this label.
   if (await knex.schema.hasTable('vendor_email_domains')) {
     await knex('vendor_email_domains').where({ domain: 'anthropic.com', expense_category: 'Software & Services' })
-      .whereExists(knex('gl_accounts as a').join('expense_categories as c', 'c.id', 'a.expense_category_id').where('c.name', 'AI Tools').select(knex.raw('1')))
       .update({ expense_category: 'AI Tools' });
   }
 };

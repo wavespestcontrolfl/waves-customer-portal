@@ -8,7 +8,8 @@ const postgres = SKIP ? describe.skip : describe;
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const migration = require('../models/migrations/20261222150000_tools_uniforms_ai_cost_lines');
+const adopt = require('../models/migrations/20261222150000_tools_uniforms_ai_cost_lines');
+const giveBack = require('../models/migrations/20261222160000_cost_lines_give_back_other_accounts');
 const { SYSTEM_ACCOUNTS } = require('../services/accounting/coa-seed');
 const { syncSubledgersToGl } = require('../services/accounting/sync-bridge');
 
@@ -17,6 +18,7 @@ jest.setTimeout(60000);
 const NAMES = ['Tools & Equipment', 'Uniforms', 'AI Tools'];
 const CODES = ['6410', '6420', '6355'];
 const NOON = new Date('2021-03-05T17:00:00Z');
+const migrate = async (trx) => { await adopt.up(trx); await giveBack.up(trx); };
 
 postgres('tools, uniforms and AI cost lines (real PostgreSQL)', () => {
   let database;
@@ -28,6 +30,7 @@ postgres('tools, uniforms and AI cost lines (real PostgreSQL)', () => {
   const handMade = (code, over = {}) => trx('gl_accounts').insert({
     code, name: SYSTEM_ACCOUNTS.find((a) => a.code === code).name, account_type: 'expense', sub_type: 'operating_expense', normal_balance: 'debit', is_system: false, ...over,
   });
+  const accounts = () => trx('gl_accounts').whereIn('code', CODES).orderBy('code');
   const receiptLabel = async () => (await trx('vendor_email_domains').where({ domain: 'anthropic.com' }).first()).expense_category;
 
   beforeAll(() => {
@@ -54,8 +57,8 @@ postgres('tools, uniforms and AI cost lines (real PostgreSQL)', () => {
   afterAll(async () => { if (database) await database.destroy(); });
 
   test('adopts the hand-made accounts, adds the AI one, and links each category once', async () => {
-    await migration.up(trx);
-    await migration.up(trx);
+    await migrate(trx);
+    await migrate(trx);
 
     expect(await linked()).toEqual([
       { code: '6355', name: 'AI Tools & Usage', is_system: true, schedule_c_line: '27a', form_1120s_line: '19', category: 'AI Tools', irs_line: '27a' },
@@ -67,18 +70,26 @@ postgres('tools, uniforms and AI cost lines (real PostgreSQL)', () => {
   });
 
   test.each([
-    ['linked to another category', async () => ({ expense_category_id: (await trx('expense_categories').insert({ name: 'Synthetic own line', irs_line: '22', sort_order: 99 }).returning('id'))[0].id })],
+    ['with its own name and category', async () => ({ name: 'Synthetic own account', expense_category_id: (await trx('expense_categories').insert({ name: 'Synthetic own line', irs_line: '22', sort_order: 99 }).returning('id'))[0].id })],
     ['switched off', async () => ({ active: false })],
     ['that is not an expense', async () => ({ account_type: 'asset' })],
-    ['named for something else', async () => ({ name: 'Synthetic other account' })],
   ])('leaves alone a hand-made account %s, whether or not the category exists', async (_name, used) => {
     await handMade('6355');
     await trx('gl_accounts').whereIn('code', CODES).update(await used());
     await trx('expense_categories').insert({ name: 'Uniforms', irs_line: '27a', sort_order: 98 });
-    const before = await trx('gl_accounts').whereIn('code', CODES).orderBy('code');
-    await migration.up(trx);
-    expect(await trx('gl_accounts').whereIn('code', CODES).orderBy('code')).toEqual(before);
+    const before = await accounts();
+    await migrate(trx);
+    expect(await accounts()).toEqual(before);
     expect(await trx('expense_categories').whereIn('name', ['Tools & Equipment', 'AI Tools'])).toEqual([]);
+    expect(await receiptLabel()).toBe('Software & Services');
+  });
+
+  test('gives back a hand-made account that is named for something else, with its own tax lines', async () => {
+    await handMade('6355', { name: 'Synthetic other account', schedule_c_line: '8' });
+    const before = await accounts();
+    await migrate(trx);
+    expect((await accounts()).find((a) => a.code === '6355')).toEqual(before.find((a) => a.code === '6355'));
+    expect((await linked()).map((a) => a.code)).toEqual(['6410', '6420']);
     expect(await receiptLabel()).toBe('Software & Services');
   });
 
@@ -87,13 +98,13 @@ postgres('tools, uniforms and AI cost lines (real PostgreSQL)', () => {
     await trx('gl_accounts').insert({
       code: '6356', name: 'Synthetic own AI account', account_type: 'expense', sub_type: 'operating_expense', normal_balance: 'debit', expense_category_id: own.id,
     });
-    await migration.up(trx);
+    await migrate(trx);
     expect(await trx('expense_categories as c').leftJoin('gl_accounts as a', 'a.expense_category_id', 'c.id').whereRaw('lower(trim(c.name)) = ?', ['ai tools']).select('c.id', 'c.name', 'a.code'))
       .toEqual([{ id: own.id, name: 'AI Tools', code: '6356' }]);
   });
 
   test('a tool purchase posts to the tools account, not to chemicals', async () => {
-    await migration.up(trx);
+    await migrate(trx);
     const tools = await trx('expense_categories').where({ name: 'Tools & Equipment' }).first('id');
     const [exp] = await trx('expenses').insert({
       description: 'Synthetic sprayer part', amount: 40, tax_deductible_amount: 40, expense_date: '2021-03-05', category_id: tools.id,
