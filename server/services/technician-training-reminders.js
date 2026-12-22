@@ -6,6 +6,8 @@
 //   ID card application   14 days before, 3 days before, overdue   (30 days after the hire date)
 //   Classroom hours       30 days before, 7 days before, overdue   (6 months after the card issue date)
 //   Renewal training      30 days before the license expiry
+// and for each certificate with an expiry date (services/technician-certificates.js):
+//   60 days before while course hours are missing, 30 days before, expired, and (operator) past the 60 days to renew
 // A deadline holds one stage at a time: the earlier stage's bell closes when the next one rings. The audience is the admin
 // bell only. Nothing is sent to a technician or a customer, and nothing here touches who may be assigned field work.
 const db = require('../models/db');
@@ -15,6 +17,7 @@ const { closeAdminAlertKeys, openAdminAlertKeys, raiseAdminAlertWithReopen } = r
 const { fitAction, shortDateET } = require('./admin-alert-names');
 const { etDateString } = require('../utils/datetime-et');
 const { daysBetween, idCardDeadline, classroomDeadline, renewalTrainingDeadline } = require('./technician-training-dates');
+const { certificateRecords, certificateStatus, hasCurrentOperatorCertificate, operatorRenewBy, renewalHours } = require('./technician-certificates');
 
 const LOG = '[technician-training-reminders]';
 const AREA = 'System';
@@ -57,8 +60,33 @@ function stageOf(deadline, dueOn, doneOn, today) {
   return hit ? hit[0] : null;
 }
 
-// Every live reminder for one technician row: [{ deadline, stage, dueOn, key }].
-function dueReminders(tech, today) {
+const CERTIFICATE_NAMES = Object.freeze({ certified_operator: 'operator certificate', fertilizer: 'fertilizer certificate', county_fertilizer: 'county card' });
+
+function certificateStage(cert, hours, today) {
+  const status = certificateStatus(cert, today);
+  if (status === 'new_exam_required') return 'exam';
+  if (status === 'expired') return 'overdue';
+  if (status !== 'due_soon') return null;
+  if (daysBetween(today, cert.expires_on) <= 30) return 'd30';
+  return hours && !hours.met ? 'd60' : null;
+}
+
+function certificateReminders(techId, { certificates, courses }, today) {
+  return certificates.filter((cert) => CERTIFICATE_NAMES[cert.kind]).flatMap((cert) => {
+    const hours = renewalHours(cert, courses);
+    const stage = certificateStage(cert, hours, today);
+    return stage ? [{ deadline: cert.kind, stage, dueOn: cert.expires_on, cert, hours, key: `${keyFor(cert.kind, techId, cert.expires_on, stage)}:${cert.id}` }] : [];
+  });
+}
+
+// Every live reminder for one technician row: [{ deadline, stage, dueOn, key }]. The ID-card deadlines start with a hire date;
+// the owner's own row has none, and still gets reminders for its certificates.
+function dueReminders(tech, today, records = { certificates: [], courses: [] }) {
+  const cards = tech.hire_date ? idCardReminders(tech, today, hasCurrentOperatorCertificate(records.certificates, today)) : [];
+  return [...cards, ...certificateReminders(tech.id, records, today)];
+}
+
+function idCardReminders(tech, today, certifiedOperator) {
   const out = [];
   const add = (deadline, dueOn, done) => {
     const stage = stageOf(deadline, dueOn, done, today);
@@ -66,6 +94,8 @@ function dueReminders(tech, today) {
   };
   const card = idCardDeadline({ hireDate: tech.hire_date, appliedOn: tech.id_card_applied_on, issuedOn: tech.id_card_issued_on, today });
   add('idcard', card.applicationDueOn, card.appliedOn || card.issuedOn);
+  // 482.091(10): a certified operator is exempt from the two class deadlines, not from the card.
+  if (certifiedOperator) return out;
   const classroom = classroomDeadline({ issuedOn: tech.id_card_issued_on, doneOn: tech.classroom_hours_done_on, today });
   add('classroom', classroom.dueOn, classroom.doneOn);
   const renewal = renewalTrainingDeadline({ licenseExpiry: tech.license_expiry, doneOn: tech.renewal_training_done_on, today });
@@ -74,8 +104,34 @@ function dueReminders(tech, today) {
   return out;
 }
 
+function hoursWords(hours) {
+  if (!hours) return '';
+  if (!hours.needKnown) return '; its categories are not entered';
+  if (hours.met) return '; the course hours are logged';
+  return `; ${hours.missing} course ${hours.missing === 1 ? 'hour is' : 'hours are'} still missing`;
+}
+
+function certificateWhy({ cert, stage, hours }) {
+  const day = (value) => shortDateET(new Date(`${value}T12:00:00Z`));
+  const subject = cert.county ? `The ${cert.county} County fertilizer card` : 'It';
+  if (stage === 'exam') return `It expired ${day(cert.expires_on)}; the 60 days to renew ended ${day(operatorRenewBy(cert))}, so a new exam is required.`;
+  if (stage !== 'overdue') return `${subject} expires ${day(cert.expires_on)}${hoursWords(hours)}.`;
+  return cert.kind === 'certified_operator'
+    ? `It expired ${day(cert.expires_on)}; after ${day(operatorRenewBy(cert))} the state requires a new exam.`
+    : `${subject} expired ${day(cert.expires_on)}.`;
+}
+
+function certificateDefinition(reminder) {
+  const what = CERTIFICATE_NAMES[reminder.deadline];
+  return {
+    doneWhen: 'certificate_renewed',
+    headline: [(n) => `renew the ${what} for ${n}`, (n) => `renew ${n}'s ${what}`],
+    why: () => certificateWhy(reminder),
+  };
+}
+
 function alertSpec(tech, reminder, today) {
-  const def = DEADLINES[reminder.deadline];
+  const def = reminder.cert ? certificateDefinition(reminder) : DEADLINES[reminder.deadline];
   const left = daysBetween(today, reminder.dueOn);
   const due = shortDateET(new Date(`${reminder.dueOn}T12:00:00Z`));
   return {
@@ -84,7 +140,7 @@ function alertSpec(tech, reminder, today) {
     why: def.why(due, left),
     severity: 'needs-you',
     link: LINK,
-    subject: { type: 'check', id: String(tech.id) },
+    subject: { type: 'check', id: String(reminder.cert?.id || tech.id) },
     // Closes itself once the matching date is entered on the Licenses tab.
     doneWhen: def.doneWhen,
     who: 'person',
@@ -94,10 +150,9 @@ function alertSpec(tech, reminder, today) {
 // The date columns a deadline reads, as 'YYYY-MM-DD' text (a pg DATE would arrive as a Date at server-local midnight).
 const DATE_COLUMNS = ['hire_date', 'license_expiry', 'id_card_applied_on', 'id_card_issued_on', 'classroom_hours_done_on', 'renewal_training_done_on'];
 
-// Active employees with a hire date. The owner's own row has none and is never listed.
+// Active employees, and the owner's own row (no hire date: certificates only).
 function candidates(conn, technicianId) {
   const query = conn('technicians')
-    .whereNotNull('hire_date')
     .where({ active: true, employment_status: 'active' })
     .select('id', 'name', ...DATE_COLUMNS.map((column) => conn.raw(`to_char(${column}, 'YYYY-MM-DD') as ${column}`)));
   return technicianId ? query.where({ id: technicianId }) : query;
@@ -116,10 +171,11 @@ async function closeStale(conn, wanted, technicianId) {
 // closeOnly (used right after a save on the Licenses tab): close what the entered dates settled, raise nothing.
 async function runTechnicianTrainingReminders({ conn = db, today = etDateString(), technicianId = null, closeOnly = false } = {}) {
   const techs = await candidates(conn, technicianId);
+  const recordsOf = await certificateRecords(conn, techs.map((tech) => tech.id));
   const wanted = new Set();
   const reminders = [];
   for (const tech of techs) {
-    for (const reminder of dueReminders(tech, today)) {
+    for (const reminder of dueReminders(tech, today, recordsOf(tech.id))) {
       wanted.add(reminder.key);
       reminders.push({ tech, reminder });
     }
