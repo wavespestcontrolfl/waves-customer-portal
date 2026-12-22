@@ -166,11 +166,11 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
       {/* 1. Subledger -> GL Sync */}
       <Card>
         <CardHeader>
-          <CardTitle>Subledger Sync to General Ledger (Idempotent)</CardTitle>
+          <CardTitle>Subledger Sync to Ledger (Idempotent)</CardTitle>
         </CardHeader>
         <CardBody className="space-y-3">
           <p className="text-14 text-[var(--text-secondary)]">
-            Posts balanced journal entries from Waves invoices, payments, Stripe payouts, expenses, and finalized pay runs into the General Ledger. Re-running skips already-posted items safely.
+            Posts balanced journal entries from Waves invoices, payments, Stripe payouts, expenses, and finalized pay runs into the Ledger. Re-running skips already-posted items safely.
           </p>
           <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-end gap-3">
             <div>

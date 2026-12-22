@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React from "react";
 import { cn } from "../../../components/ui";
 
