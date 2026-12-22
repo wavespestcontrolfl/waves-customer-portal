@@ -19,7 +19,7 @@ export default function EmailSignature({ active }) {
   if (!signature) return <ActionFeedback error onRetry={refresh}>Gmail has no saved signature, so emails cannot be sent. Add one in Gmail settings on a computer.</ActionFeedback>;
   return <section aria-label="Signature" className="space-y-1">
     <p className="m-0 text-ui-caption text-ink-secondary">Added when you send</p>
-    <EmailBody title="Signature preview" html={signature} height="200px" />
+    <EmailBody title="Signature preview" html={signature} />
     <details>
       <summary className="u-focus-ring flex min-h-11 cursor-pointer items-center text-ink-secondary">Signature settings</summary>
       <p className="m-0 text-ink-secondary">Change it in Gmail settings on a computer, then refresh it here.</p>

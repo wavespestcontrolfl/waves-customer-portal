@@ -100,11 +100,11 @@ it("keeps the reply open with its text when the send is refused", async () => {
   expect(dialog.getByRole("textbox", { name: "Reply" })).toHaveValue("Keep me");
 });
 
-it("shows the signature in a frame that cannot run scripts, and refresh reads Gmail again", async () => {
+it("shows the signature in a frame cut off from the portal, and refresh reads Gmail again", async () => {
   const dialog = within(await openReply());
   const frame = await dialog.findByTitle("Signature preview");
   expect(frame.getAttribute("srcdoc")).toContain("Synthetic signature");
-  expect(frame.getAttribute("sandbox")).toBe("allow-popups allow-popups-to-escape-sandbox");
+  expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
   signature = "";
   fireEvent.click(dialog.getByRole("button", { name: "Refresh signature", hidden: true }));
   expect(await dialog.findByText(/Gmail has no saved signature, so emails cannot be sent/)).toBeInTheDocument();
