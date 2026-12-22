@@ -61,7 +61,7 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
-const { strongLinkMayBook, newNumberBooking, heldResult, removedNumberCard, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
+const { strongLinkMayBook, newNumberBooking, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
 const {
   REBINDABLE_PENDING_SQL,
   rethrowIfAbort,
@@ -17560,37 +17560,38 @@ const CallRecordingProcessor = {
         // admin-editable secondary slot is on file — flagging it would ask the
         // office to save a number the account already has (codex round-2 P2).
         const identityPhoneCols = [...CONTACT_MATCH_PHONE_COLS, 'secondary_phone'];
-        const linked = await db('customers').where({ id: customerId }).whereNotExists(removedNumberCard(db, call.id))
+        const linked = await db('customers').where({ id: customerId })
           .first(['first_name', 'last_name', 'service_preferences', ...identityPhoneCols]);
         const phoneOnFile = voiceEligibleIdentityMatch(linked, crmArgs.callerAni, identityPhoneCols);
         // Not for a no-text line: "save this number to the account" is the opposite ask
         // (the text_number_differs card above covers the phones).
         if (linked && !phoneOnFile && !callAniCannotText) {
           callerPhoneUnverified = true;
-          await db('triage_items')
-            .insert(buildTriageItem({
-              callLogId: call.id,
-              flag: 'caller_phone_not_on_file',
-              onFileAddress,
-              extraction: v2CanonicalExtraction,
-              severity: 'advisory',
-              extraPayload: {
-                caller_phone: crmArgs.callerAni,
-                matched_customer_name: [linked.first_name, linked.last_name].filter(Boolean).join(' ') || null,
-                on_file_phone: linked.phone || null,
-              },
-            }))
-            .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
-            .ignore();
-          // Mirror into the bridge list: the finalizer sets
-          // call_log.review_status='open' from bridgeNeedsConfirmation, and
-          // the lead timeline's CONFIRM-BEFORE-DISPATCH note reads it too —
-          // without this, a mismatch-only call looks fully processed
-          // (codex round-2 P2).
-          if (!bridgeNeedsConfirmation.includes('caller_phone_not_on_file')) {
+          // Not a second time when this call's new-number booking card asks it, or staff took the number off there.
+          if (!await numberCardAsks(db, call.id, customerId)) {
+            await db('triage_items')
+              .insert(buildTriageItem({
+                callLogId: call.id,
+                flag: 'caller_phone_not_on_file',
+                onFileAddress,
+                extraction: v2CanonicalExtraction,
+                severity: 'advisory',
+                extraPayload: {
+                  caller_phone: crmArgs.callerAni,
+                  matched_customer_name: [linked.first_name, linked.last_name].filter(Boolean).join(' ') || null,
+                  on_file_phone: linked.phone || null,
+                },
+              }))
+              .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
+              .ignore();
+            // Mirror into the bridge list: the finalizer sets
+            // call_log.review_status='open' from bridgeNeedsConfirmation, and
+            // the lead timeline's CONFIRM-BEFORE-DISPATCH note reads it too —
+            // without this, a mismatch-only call looks fully processed
+            // (codex round-2 P2).
             bridgeNeedsConfirmation.push('caller_phone_not_on_file');
+            logger.info(`[call-proc] Caller ANI not on any phone slot of linked customer ${customerId} — advisory identity-confirm card opened for ${maskSid(callSid)}`);
           }
-          logger.info(`[call-proc] Caller ANI not on any phone slot of linked customer ${customerId} — advisory identity-confirm card opened for ${maskSid(callSid)}`);
         }
       } catch (e) {
         // Fail CLOSED: we couldn't prove the number is on file, so the

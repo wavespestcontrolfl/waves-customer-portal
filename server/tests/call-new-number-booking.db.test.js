@@ -451,10 +451,29 @@ describe('what a strong link may do before the number is confirmed', () => {
     await skipped('pending_crm_address_link');
     await lane().reuse(trx, await visit());
     expect(await trx('triage_items').where({ call_log_id: callId, status: 'open' }).pluck('reason_code')).toEqual(['new_number_booking']);
-    expect(await booking.removedNumberCard(trx, callId)).toHaveLength(0);
+    // The general card is not filed again while this one is open, nor after Remove. Another account's call still gets it.
+    const asks = (who = customerId) => booking.numberCardAsks(trx, callId, who);
+    expect(await asks()).toBe(true);
+    expect(await asks(randomUUID())).toBe(false);
     expect((await office('unlink')).code).toBe(200);
-    expect(await booking.removedNumberCard(trx, callId)).toHaveLength(1);
-    expect(fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8')).toMatch(/const linked = await db\('customers'\)\.where\(\{ id: customerId \}\)\.whereNotExists\(removedNumberCard\(db, call\.id\)\)/);
+    expect((await put('resolve')).status).toBe(200);
+    expect(await asks()).toBe(true);
+    await trx('triage_items').where({ call_log_id: callId, reason_code: 'new_number_booking' }).update({ payload: trx.raw("payload - 'unlinked'") });
+    expect(await asks()).toBe(false);
+    // Whatever the card says, the number stays marked unverified (nothing may save it to the account).
+    expect(fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8')).toMatch(/callerPhoneUnverified = true;\n\s*\/\/[^\n]*\n\s*if \(!await numberCardAsks\(db, call\.id, customerId\)\) \{\n\s*await db\('triage_items'\)/);
+  });
+
+  test('no no-show or late-cancel fee until the card is settled', async () => {
+    const fee = () => guard.assertVisitNumberConfirmed(trx, visitId, null).then(() => null, (e) => e.code);
+    expect(await fee()).toBeNull();
+    // An unlinked payer's card holds invoices, as it does today; it does not start holding this fee.
+    await trx('triage_items').insert({ call_log_id: callId, reason_code: 'unresolved_billing_party', status: 'open', category: 'billing_review', severity: 'blocking', payload: JSON.stringify({ scheduled_service_id: visitId }) });
+    expect(await fee()).toBeNull();
+    await file();
+    expect(await fee()).toBe('NEW_NUMBER_BOOKING_HOLD');
+    expect((await office('confirm')).code).toBe(200);
+    expect(await fee()).toBeNull();
   });
 
   test('removing the number keeps the visit and its charge hold until someone resolves the card', async () => {

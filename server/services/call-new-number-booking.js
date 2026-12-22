@@ -21,13 +21,14 @@ const parse = (v) => { try { return typeof v === 'string' ? JSON.parse(v) : v ||
 
 const confirmedStart = (v2) => v2?.scheduling?.status === 'confirmed' && require('./call-recording-processor').v2IsoToEtWallClock(v2.scheduling.confirmed_start_at);
 
-// The call's card, once its number was removed: a later link of the same number does not undo that.
-const removedNumberCard = (conn, callId) => conn('triage_items').select('id').where({ call_log_id: callId, reason_code: NEW_NUMBER_BOOKING_FLAG }).whereRaw("payload->>'unlinked' = 'true'");
+// Does this call's card already ask this account about the number, or did staff take the number off there?
+const numberCardAsks = async (conn, callId, customerId) => Boolean(await conn('triage_items').where({ call_log_id: callId, reason_code: NEW_NUMBER_BOOKING_FLAG })
+  .whereRaw("(status IN ('open', 'in_progress') OR payload->>'unlinked' = 'true')").whereRaw("payload->'customer_ids' @> ?::jsonb", [JSON.stringify([String(customerId)])]).first('id'));
 
 // Two cases the office books itself: staff removed the number after this very call, or the account has an inspection credit
 // in its window, which a booking would turn into spendable money before anyone confirmed who booked.
 async function officeMustBook(conn, callId, customerId) {
-  return Boolean(await removedNumberCard(conn, callId).first()
+  return Boolean(await conn('triage_items').where({ call_log_id: callId, reason_code: NEW_NUMBER_BOOKING_FLAG }).whereRaw("payload->>'unlinked' = 'true'").first('id')
     || await conn('inspection_credit_offers').where({ customer_id: customerId }).where('expires_at', '>=', new Date()).first('id')
     // Promised at a closeout whose offer never saved: the hourly sweep still adds it, dated back to the closeout.
     || await conn('service_records as r').join('scheduled_services as s', 's.id', 'r.scheduled_service_id').leftJoin('inspection_credit_offers as o', 'o.source_scheduled_service_id', 's.id')
@@ -196,4 +197,4 @@ async function cardNumberStillPending(conn, rawPayload) {
   return payload.unlinked !== true && await crmLink.numberStateOn(conn, await cardCustomerId(conn, { payload }), payload.caller_phone) !== 'confirmed';
 }
 
-module.exports = { NEW_NUMBER_BOOKING_FLAG, ALREADY_BOOKED, strongLinkMayBook, notBooked, newNumberBooking, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending, removedNumberCard };
+module.exports = { NEW_NUMBER_BOOKING_FLAG, ALREADY_BOOKED, strongLinkMayBook, notBooked, newNumberBooking, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending, numberCardAsks };
