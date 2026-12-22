@@ -484,6 +484,8 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
       {children}
     </PhoneScheduleDay>
   );
+  // The phone List has its own dates and search, so the page's step aside.
+  if (isMobile && activeTab === "board" && viewMode === "list") return <>{children}{viewSwitch}</>;
   const arrow = "min-w-11 min-h-11 px-3 waves-seg-btn rounded-sm text-14 u-focus-ring";
   return (
     <>
@@ -1204,7 +1206,7 @@ export default function DispatchPageV2({
     setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id)); setScheduleRefreshKey((k) => k + 1);
   }, []);
 
-  // A desktop-only view (5-Day, List) falls back to Week on a phone.
+  // A desktop-only view (5-Day) falls back to Week on a phone.
   useEffect(() => {
     if (isMobile && !isPhoneView(viewMode)) {
       setViewMode("week");

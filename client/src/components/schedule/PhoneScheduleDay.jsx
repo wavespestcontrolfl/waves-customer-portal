@@ -11,6 +11,7 @@ const PHONE_VIEWS = [
   { id: 'day', label: 'Day' },
   { id: 'week', label: 'Week' },
   { id: 'month', label: 'Month' },
+  { id: 'list', label: 'List' },
 ];
 
 export const isPhoneView = (mode) => PHONE_VIEWS.some((view) => view.id === mode);

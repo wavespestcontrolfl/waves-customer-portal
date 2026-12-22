@@ -313,6 +313,17 @@ it('a phone opens Month, stays on it and returns to Day', async () => {
   await waitFor(() => expect(screen.queryByText(/Month date:/)).not.toBeInTheDocument());
 });
 
+it('a phone opens List with its own search in place of the date controls', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'List', exact: true }));
+  expect(await screen.findByRole('button', { name: 'List', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('button', { name: 'Next', exact: true })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Week', exact: true }));
+  expect(await screen.findByRole('button', { name: 'Next', exact: true })).toBeInTheDocument();
+});
+
 it('the mobile Week list opens the Protocol panel, as the Day list does', async () => {
   vi.stubGlobal('innerWidth', 390);
   vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
