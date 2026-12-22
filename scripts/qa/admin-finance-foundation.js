@@ -797,6 +797,13 @@ const addButton = (page, label) =>
 // The page asks before some writes and shows some results in a dialog.
 const press = (page, name) =>
   page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
+// A write the page asks about first: do it, then press each answer in turn
+// (Mark business: one question; a filing marked paid: the amount, then the
+// confirmation number).
+const answering = (page, act, ...names) => async () => {
+  await act();
+  for (const name of names) await press(page, name);
+};
 async function retryWrite(page, state, key, submit, verify) {
   const before = state.requests.filter((r) => r.key === key).length;
   state.failures.add(key);
@@ -958,10 +965,7 @@ async function workflows(page, server, state, report, device) {
     page,
     state,
     "POST /api/admin/tax/mileage/bulk-classify",
-    async () => {
-      await page.getByRole("button", { name: /Mark business/i }).click();
-      await press(page, "Classify trips");
-    },
+    answering(page, () => page.getByRole("button", { name: /Mark business/i }).click(), "Classify trips"),
     async () =>
       assert.equal(
         await page.getByLabel("Select trip", { exact: true }).isChecked(),
@@ -974,11 +978,7 @@ async function workflows(page, server, state, report, device) {
     page,
     state,
     "PUT /api/admin/tax/filings/filing-example",
-    // Paid asks for the amount, then for a confirmation number.
-    async () => {
-      await page.getByLabel("Filing status", { exact: true }).selectOption("paid");
-      for (const name of ["Continue", "Mark paid"]) await press(page, name);
-    },
+    answering(page, () => page.getByLabel("Filing status", { exact: true }).selectOption("paid"), "Continue", "Mark paid"),
   );
   await taxSection(page, "Expenses", "Import");
   await page
