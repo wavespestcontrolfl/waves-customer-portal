@@ -8100,7 +8100,7 @@ ${shellQuestionsBar()}
   const API = '/api/estimates/' + encodeURIComponent(TOKEN);
   const ESTIMATE_ASK_TOKEN = ${safeJsonForScript(estimateAskToken)};
   const DEFAULT_RECURRING_FREQUENCY = ${safeJsonForScript(selectedRecurringFrequencyKey)};
-  const INITIAL_SERVICE_MODE = ${safeJsonForScript(isOneTimeOnly ? 'one_time' : 'recurring')};
+  const INITIAL_SERVICE_MODE = ${safeJsonForScript(resolveSsrInitialServiceMode(isOneTimeOnly, canChooseOneTime, estData))};
   const REQUIRE_PAYMENT_SETUP_BEFORE_SLOTS = ${safeJsonForScript(requirePaymentSetupBeforeSlots)};
   const BILLING_INTERVAL_MONTHS = ${safeJsonForScript(billingIntervalMonthsForFrequencyKey(selectedRecurringFrequencyKey))};
   const PRICE_PERIOD_WORD = ${safeJsonForScript(recurringPricePeriodWord)};
@@ -8629,9 +8629,8 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
       document.querySelectorAll('[data-pay-pref]').forEach((b) => { b.disabled = false; });
     }
   }
-  document.querySelectorAll('[data-mode-set]').forEach((btn) => {
-    btn.addEventListener('click', () => setServiceMode(btn.dataset.modeSet));
-  });
+  document.querySelectorAll('[data-mode-set]').forEach((btn) => { btn.addEventListener('click', () => setServiceMode(btn.dataset.modeSet)); });
+  if (INITIAL_SERVICE_MODE === 'one_time' && document.querySelector('[data-mode-set="one_time"]')) setServiceMode('one_time');
 
   function syncPaymentMode() {
     const isOneTime = bookingState.serviceMode === 'one_time';
@@ -11227,9 +11226,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     const isOneTimeOnly = isStructuralOneTimeOnlyEstimate(estData, estimate);
     const oneTimeChoicePrice = resolveAcceptOneTimeTotal(estimateForPricing, pricingBundle);
     const canChooseOneTime = !!estimate.show_one_time_option && oneTimeChoicePrice > 0;
-    if (requestedOneTime && !isOneTimeOnly && !canChooseOneTime) {
-      return res.status(400).json({ error: 'one-time option is not available for this estimate' });
-    }
+    const modeErr = dualOptionAcceptModeError({ isOneTimeOnly, canChooseOneTime, requestedOneTime, estData, body: req.body });
+    if (modeErr) return res.status(400).json({ error: modeErr });
     // Customer-choice "treat as one-time" — either the estimate is
     // structurally one-time-only, OR the customer picked the one-time
     // toggle on the v2 view (serviceMode='one_time'). Gates the same
@@ -12570,10 +12568,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         try {
           const EstimateConverter = require('../services/estimate-converter');
           const frozenRecurring = EstimateConverter.recurringServicesFromEstimateData(nextEstimateData);
-          if (nextEstimateData.acceptedSetupFeeAmount == null
-            && EstimateConverter.shouldIncludeWaveGuardSetupFeeForRecurring({
-              recurringServices: frozenRecurring, estimateData: nextEstimateData,
-            })) {
+          if (shouldFreezeAcceptSetupFee({ treatAsOneTime, nextEstimateData, frozenRecurring, EstimateConverter })) {
             // Frozen-disclosure resolver: the amount the quote showed, with
             // the constant only as the pre-freeze legacy fallback.
             nextEstimateData.acceptedSetupFeeAmount = EstimateConverter.frozenSetupFeeAmount(nextEstimateData);
@@ -31175,6 +31170,35 @@ function addMissingBilledPerApplicationFlags(bundle) {
 // P1): the flags in this bundle and the cta.monthlyBilled beside it are read
 // by the same page, and a lookup that succeeds for one call and fails for the
 // other would tell it two contradictory things about the same plan.
+function resolveSsrInitialServiceMode(isOneTimeOnly, canChooseOneTime, estData) {
+  if (isOneTimeOnly) return 'one_time';
+  return canChooseOneTime && estData?.initialServiceMode === 'one_time' ? 'one_time' : 'recurring';
+}
+
+function dualOptionAcceptModeError({ isOneTimeOnly, canChooseOneTime, requestedOneTime, estData, body }) {
+  if (!isOneTimeOnly && canChooseOneTime && estData?.initialServiceMode === 'one_time' && !body?.serviceMode) {
+    return 'Please select a service option before accepting.';
+  }
+  if (requestedOneTime && !isOneTimeOnly && !canChooseOneTime) {
+    return 'one-time option is not available for this estimate';
+  }
+  return null;
+}
+
+function shouldFreezeAcceptSetupFee({ treatAsOneTime, nextEstimateData, frozenRecurring, EstimateConverter }) {
+  return !treatAsOneTime
+    && nextEstimateData.acceptedSetupFeeAmount == null
+    && EstimateConverter.shouldIncludeWaveGuardSetupFeeForRecurring({
+      recurringServices: frozenRecurring, estimateData: nextEstimateData,
+    });
+}
+
+function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pricingBundle) {
+  if (estimate.status === 'accepted' || defaultServiceMode === 'one_time') return {};
+  if (estimate.show_one_time_option !== true || estData?.initialServiceMode !== 'one_time') return {};
+  return Number(pricingBundle?.anchorOneTimePrice || 0) > 0 ? { initialServiceMode: 'one_time' } : {};
+}
+
 async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
   let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
@@ -34150,7 +34174,7 @@ async function composeEstimateDataPayload(estimate, {
         licenseNumber: process.env.WAVES_FDACS_LICENSE || null,
         showOneTimeOption: !!estimate.show_one_time_option,
         isOneTimeOnly: defaultServiceMode === 'one_time',
-        defaultServiceMode,
+        defaultServiceMode, ...publicInitialServiceModeField(estimate, defaultServiceMode, estimateDataForIntelligence, pricingBundle),
         // C4 restart quote (codex GH #3671 r27 P2): the offer is FROZEN —
         // cadence, add-ons, bond, interior, and opt-out mutations all 409
         // restart_quote_frozen, and accept refuses a non-default selection —

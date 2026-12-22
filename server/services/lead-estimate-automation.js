@@ -671,6 +671,7 @@ function compactLineItem(item = {}) {
     // would clamp a v2 automated draft's opt-outs at the lower v1 floor
     // (codex #2966 r6 P1 — same contract as the quote-wizard mirror).
     pricingVersion: item.pricingVersion ?? undefined,
+    ...pestAgeAdjField(item),
     // Rodent bait new-model provenance (codex #3591 r9 P0): the saved-
     // estimate replay treats a rodent row WITHOUT these as a pre-realignment
     // legacy plan (pinned monthly, no tier count, no %). Every compact
@@ -755,6 +756,55 @@ function provisionalTotalsForEstimate(estimate) {
     monthly: Number(s.recurringMonthlyAfterDiscount || 0),
     annual: Number(s.recurringAnnualAfterDiscount || 0),
     oneTimeTotal: Number(s.oneTimeTotal || 0) + Number(s.specialtyTotal || 0),
+  };
+}
+
+function pestAgeAdjField(item) {
+  return Number.isFinite(Number(item?.pestAgeAdj)) ? { pestAgeAdj: Number(item.pestAgeAdj) } : {};
+}
+
+function compactLeadPricingMetadata(meta) {
+  if (typeof meta?.legacyPricingRules !== 'boolean') return {};
+  const boolFlags = require('./estimate-floor-signal-replay').pickBooleanRuleStamps(meta, [
+    'legacyPricingRules', 'legacyTwoStoryRoof', 'legacyWdoFlat', 'legacyOneTimePestBuffer',
+    'legacyPestAboveTable', 'legacyWholeHomeSizing', 'legacyLawnOneLane', 'legacySpecialty1126',
+    'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat',
+    'legacyBedBugSubcontractFloor', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp',
+  ]);
+  return {
+    pricingMetadata: {
+      ...boolFlags,
+      ...pestFloorMetadataStamps(meta),
+      ...year1PrepayMetadataStamp(meta),
+    },
+  };
+}
+
+function buildLeadEstimateDataBody({
+  services: draftServices,
+  estimate: draftEstimate,
+  monthly: draftMonthly,
+  annual: draftAnnual,
+  oneTimeTotal: draftOneTime,
+  quoteRequired: draftQuoteRequired,
+  quoteRequiredReason,
+  manualQuoteLines: draftManualLines,
+}) {
+  return {
+    services: draftServices,
+    monthly: draftMonthly,
+    annual: draftAnnual,
+    oneTimeTotal: draftOneTime,
+    isOneTimeOnly: !draftMonthly && !draftAnnual && draftOneTime > 0,
+    quoteRequired: draftQuoteRequired,
+    quoteRequiredReason,
+    manualQuoteLines: draftManualLines.map(compactLineItem),
+    engineResult: {
+      summary: draftEstimate?.summary || {},
+      ...compactLeadPricingMetadata(draftEstimate?.pricingMetadata),
+      lineItems: (draftEstimate?.lineItems || []).map(compactLineItem),
+      waveGuard: draftEstimate?.waveGuard || null,
+    },
   };
 }
 
@@ -922,62 +972,57 @@ async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, bod
       parkingFieldVerifyFlags,
     });
 
-    return {
+    const buildEstimateDataBody = (args) => buildLeadEstimateDataBody({
+      ...args,
+      quoteRequiredReason: automation.quoteRequiredReason,
+    });
+    const standaloneResult = {
       automation,
       monthly,
       annual,
       oneTimeTotal,
       quoteRequired,
+      showOneTimeOption: false,
       estimateData: {
-        services: mapped.services,
+        ...buildEstimateDataBody({
+          services: mapped.services,
+          estimate,
+          monthly,
+          annual,
+          oneTimeTotal,
+          quoteRequired,
+          manualQuoteLines,
+        }),
         ...soloPestLadderField({ engineInput, mappedServices: mapped.services, estimate, parked, quoteRequired, leadSource }),
-        monthly,
-        annual,
-        oneTimeTotal,
-        isOneTimeOnly: !monthly && !annual && oneTimeTotal > 0,
-        quoteRequired,
-        quoteRequiredReason: automation.quoteRequiredReason,
-        manualQuoteLines: manualQuoteLines.map(compactLineItem),
-        engineResult: {
-          summary: estimate?.summary || {},
-          ...(typeof estimate?.pricingMetadata?.legacyPricingRules === 'boolean'
-            ? { pricingMetadata: {
-              legacyPricingRules: estimate.pricingMetadata.legacyPricingRules,
-              ...(typeof estimate.pricingMetadata.legacyTwoStoryRoof === 'boolean'
-                ? { legacyTwoStoryRoof: estimate.pricingMetadata.legacyTwoStoryRoof }
-                : {}),
-              ...(typeof estimate.pricingMetadata.legacyWdoFlat === 'boolean'
-                ? { legacyWdoFlat: estimate.pricingMetadata.legacyWdoFlat }
-                : {}),
-              ...(typeof estimate.pricingMetadata.legacyOneTimePestBuffer === 'boolean'
-                ? { legacyOneTimePestBuffer: estimate.pricingMetadata.legacyOneTimePestBuffer }
-                : {}),
-              ...(typeof estimate.pricingMetadata.legacyPestAboveTable === 'boolean'
-                ? { legacyPestAboveTable: estimate.pricingMetadata.legacyPestAboveTable }
-                : {}),
-              ...(typeof estimate.pricingMetadata.legacyWholeHomeSizing === 'boolean'
-                ? { legacyWholeHomeSizing: estimate.pricingMetadata.legacyWholeHomeSizing }
-                : {}),
-              ...(typeof estimate.pricingMetadata.legacyLawnOneLane === 'boolean'
-                ? { legacyLawnOneLane: estimate.pricingMetadata.legacyLawnOneLane }
-                : {}),
-              ...(typeof estimate.pricingMetadata.legacySpecialty1126 === 'boolean'
-                ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 }
-                : {}),
-              ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat', 'legacyBedBugSubcontractFloor', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
-              ...pestFloorMetadataStamps(estimate.pricingMetadata),
-              ...year1PrepayMetadataStamp(estimate.pricingMetadata),
-            } }
-            : {}),
-          lineItems: (estimate?.lineItems || []).map(compactLineItem),
-          waveGuard: estimate?.waveGuard || null,
-        },
         automation: {
           leadEstimateAutomation: gateRecord,
           draftEstimateAutomation: automation,
         },
       },
     };
+    return require('./lead-onetime-pest-option').maybeUpgradeLeadOneTimePestDraft(standaloneResult, {
+      leadSource,
+      mapped,
+      readiness: gateRecord,
+      gateRecord,
+      serviceInterest,
+      intake,
+      customer,
+      body,
+      engineInput,
+      estimate,
+      parked,
+      quoteRequired,
+      automation,
+      helpers: {
+        normalizedServiceClauses,
+        hasUnnegatedMention,
+        structuredCommercialSignal,
+        lineRequiresReview,
+        soloResidentialPestLadderInputs,
+        buildEstimateDataBody,
+      },
+    });
   } catch (error) {
     automation.status = 'generation_failed';
     automation.error = error.message;

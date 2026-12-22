@@ -6626,6 +6626,15 @@ function resolveEffectiveAcceptance(rawAcceptance, modeMultiHourOverride, servic
   return resolved;
 }
 
+function resolveLoadedServiceMode(body, prev, preserveSelection) {
+  const est = body && body.estimate ? body.estimate : {};
+  const defaultMode = est.defaultServiceMode || (body && body.pricing && body.pricing.defaultServiceMode);
+  if (est.acceptedServiceMode === 'one_time' || est.acceptedServiceMode === 'recurring') return est.acceptedServiceMode;
+  if (est.isOneTimeOnly === true || defaultMode === 'one_time') return 'one_time';
+  if (preserveSelection) return prev;
+  return (est.initialServiceMode || defaultMode) === 'one_time' ? 'one_time' : 'recurring';
+}
+
 function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = null }) {
   const { token } = useParams();
   // Root subscription to the module-global glass-copy flag: a change
@@ -7323,13 +7332,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // unless the payload turned terminal (carryRefreshProjections).
     setData((prev) => carryRefreshProjections(prev, body, isRefresh));
     setLoading(false);
-    const defaultServiceMode = body?.estimate?.defaultServiceMode || body?.pricing?.defaultServiceMode;
-    const isOneTimeOnly = body?.estimate?.isOneTimeOnly === true || defaultServiceMode === 'one_time';
-    setServiceMode((prev) => {
-      if (isOneTimeOnly) return 'one_time';
-      if (preserveSelection) return prev;
-      return defaultServiceMode === 'one_time' ? 'one_time' : 'recurring';
-    });
+    setServiceMode((prev) => resolveLoadedServiceMode(body, prev, preserveSelection));
     const nextServices = pricingServices(body?.pricing);
     let nextSelected = defaultSelectedForServices(nextServices, selectedRef.current, preserveSelection);
     // For a reopened ACCEPTED estimate, pin the recurring frequency to the one

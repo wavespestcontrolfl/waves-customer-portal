@@ -746,6 +746,17 @@ function perApplicationLinesForCandidate(candidate, estimate, { annualTotal, bun
     })));
 }
 
+function filterAcceptedModeProposalLines(lineItems, estimate) {
+  if (estimate?.status !== 'accepted') return lineItems;
+  if (estimate.accepted_service_mode === 'one_time') {
+    return lineItems.filter((item) => item.frequency === 'one_time');
+  }
+  if (estimate.accepted_service_mode === 'recurring' && estimate.show_one_time_option) {
+    return lineItems.filter((item) => item.frequency !== 'one_time' || (item.service && item.service !== 'one_time_pest'));
+  }
+  return lineItems;
+}
+
 // Build a single-building fallback proposal from the engine line items /
 // estimate fields so ANY estimate can still produce a PDF even before the
 // operator has authored an explicit multi-building proposal.
@@ -874,7 +885,7 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
     // headed "Commercial Service Proposal". Authored proposals keep their
     // stored title (the commercial modal's default).
     title: 'Service Proposal',
-    buildings: [{ name: estimate.address || 'Service location', note: null, lineItems }],
+    buildings: [{ name: estimate.address || 'Service location', note: null, lineItems: filterAcceptedModeProposalLines(lineItems, estimate) }],
   };
 }
 

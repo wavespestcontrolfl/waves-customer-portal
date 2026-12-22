@@ -328,6 +328,69 @@ async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
   return false;
 }
 
+function draftTotalsInsertFields(draft) {
+  return {
+    monthly_total: draft?.monthly || null,
+    annual_total: draft?.annual || null,
+    onetime_total: draft?.oneTimeTotal || null,
+    show_one_time_option: draft?.showOneTimeOption === true,
+  };
+}
+
+function resolveTriageServiceInterestUpdate(leadServiceKey, draftReadiness, currentInterest, triageInterest) {
+  if (leadServiceKey || draftReadiness?.serviceKeyUnverified) return null;
+  return serviceInterestUpdateFromTriage(currentInterest, triageInterest);
+}
+
+function scopeDraftServiceInterest(query, expectedInterest) {
+  if (expectedInterest) return query.where('service_interest', expectedInterest);
+  return query.where((q) => q.whereNull('service_interest').orWhere('service_interest', ''));
+}
+
+async function refreshLeadTriageDraftEstimate({
+  createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
+  intake, customer, body, phone, isNewCustomer,
+}) {
+  if (!createdEstimateId || !triageServiceInterestUpdate) return;
+  const triageReadiness = buildLeadTriageReadiness({
+    intake, serviceInterest: triageServiceInterestUpdate, customer, body, phone, isNewCustomer,
+  });
+  const triageDraftEstimate = await buildAutomatedLeadDraftEstimate({
+    intake: { ...intake, serviceInterest: triageServiceInterestUpdate },
+    customer, body, readiness: triageReadiness,
+    measurements: await pendingLeadMeasurements(createdEstimateId),
+  });
+  const estimateUpdateQuery = scopeDraftServiceInterest(
+    db('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
+    createdEstimateServiceInterest,
+  );
+  await estimateUpdateQuery.update({
+    service_interest: triageServiceInterestUpdate,
+    ...draftTotalsInsertFields(triageDraftEstimate),
+    pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
+    estimate_data: JSON.stringify(triageDraftEstimate?.estimateData || {
+      automation: {
+        leadEstimateAutomation: triageReadiness,
+        draftEstimateAutomation: triageDraftEstimate?.automation || null,
+      },
+    }),
+    updated_at: new Date(),
+  });
+}
+
+function buildLeadTriageReadiness({ intake, serviceInterest, customer, body, phone, isNewCustomer }) {
+  return {
+    ...applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
+      intake: { ...intake, serviceInterest },
+      customer,
+      body,
+      phone,
+      serviceInterest,
+    })),
+    existingCustomer: !isNewCustomer,
+  };
+}
+
 router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res) => {
   // When the form arrived: the delayed lead fallback stands down for any text
   // exchanged with the customer after this moment.
@@ -809,6 +872,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       serviceKey: leadServiceKey,
       serviceKeyInstant: keyedService ? keyedService.instant === true : null,
       serviceKeyUnverified: !!serviceKey && !keyedService,
+      existingCustomer: !isNewCustomer,
     };
     // The draft step. A form runs it here, before its lead row. A quiz page
     // that asked to continue on a price page (quizPriceAsk) runs it AFTER
@@ -853,9 +917,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
               customer_phone: phoneFormatted,
               customer_email: email || null,
               address: fullAddress || '',
-              monthly_total: automatedDraftEstimate?.monthly || null,
-              annual_total: automatedDraftEstimate?.annual || null,
-              onetime_total: automatedDraftEstimate?.oneTimeTotal || null,
+              ...draftTotalsInsertFields(automatedDraftEstimate),
               status: 'draft',
               source: 'lead_webhook',
               // Engine-verified price → explicit SERVER stamp; a parked /
@@ -1157,13 +1219,10 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
             // A keyed lead's label IS its catalog identity — triage prose must
             // not rewrite it (or reprice the draft under a different service)
             // while service_key stays put (pre-push codex P1).
-            const triageServiceInterestUpdate = leadServiceKey ? null : serviceInterestUpdateFromTriage(
-              leadRecord.service_interest,
-              triageResult.serviceInterest
+            const triageServiceInterestUpdate = resolveTriageServiceInterestUpdate(
+              leadServiceKey, draftReadiness, leadRecord.service_interest, triageResult.serviceInterest,
             );
-            if (triageServiceInterestUpdate) {
-              updates.service_interest = triageServiceInterestUpdate;
-            }
+            if (triageServiceInterestUpdate) updates.service_interest = triageServiceInterestUpdate;
             // The customer's declared timeline is the authority on urgency —
             // the triage's prose guess only fills in when the form didn't ask.
             if (triageResult.urgency && !declaredUrgency) updates.urgency = triageResult.urgency;
@@ -1205,68 +1264,10 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
                 return;
               }
             }
-            if (createdEstimateId && triageServiceInterestUpdate) {
-              const triageReadiness = applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
-                intake: {
-                  ...intake,
-                  serviceInterest: triageServiceInterestUpdate,
-                },
-                customer,
-                // Structured commercial flags must survive the triage
-                // re-evaluation too, or a concrete generic service label
-                // replaces the blocked snapshot with an auto-sendable
-                // residential one (codex r46 P1).
-                body,
-                phone: phoneFormatted,
-                serviceInterest: triageServiceInterestUpdate,
-              }));
-              const triageDraftEstimate = await buildAutomatedLeadDraftEstimate({
-                intake: {
-                  ...intake,
-                  serviceInterest: triageServiceInterestUpdate,
-                },
-                customer,
-                body,
-                readiness: triageReadiness,
-                // The county sizes the draft's background lookup proves, when
-                // one is still in flight: this write would otherwise land
-                // first, on the defaults, and the lookup's re-price then
-                // stands down for a row it no longer recognizes.
-                measurements: await pendingLeadMeasurements(createdEstimateId),
-              });
-              const estimateUpdateQuery = db('estimates')
-                .where({
-                  id: createdEstimateId,
-                  source: 'lead_webhook',
-                  status: 'draft',
-                })
-                // An archived draft is retired: never rewrite it unseen.
-                .whereNull('archived_at');
-              if (createdEstimateServiceInterest) {
-                estimateUpdateQuery.where('service_interest', createdEstimateServiceInterest);
-              } else {
-                estimateUpdateQuery.where((q) => {
-                  q.whereNull('service_interest').orWhere('service_interest', '');
-                });
-              }
-              await estimateUpdateQuery.update({
-                service_interest: triageServiceInterestUpdate,
-                monthly_total: triageDraftEstimate?.monthly || null,
-                annual_total: triageDraftEstimate?.annual || null,
-                onetime_total: triageDraftEstimate?.oneTimeTotal || null,
-                // Same stamp as the initial insert (GH codex P1 on #3750): a
-                // triage-generated engine price is SERVER, else unstamped —
-                // the auto-send lane fails closed on anything else.
-                pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
-                estimate_data: JSON.stringify(triageDraftEstimate?.estimateData || {
-                  automation: {
-                    leadEstimateAutomation: triageReadiness,
-                    draftEstimateAutomation: triageDraftEstimate?.automation || null,
-                  },
-                }),
-                updated_at: new Date(),
-              });
-            }
+            await refreshLeadTriageDraftEstimate({
+              createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
+              intake, customer, body, phone: phoneFormatted, isNewCustomer,
+            });
             await db('lead_activities').insert({
               lead_id: leadRecord.id,
               activity_type: 'ai_triage',
