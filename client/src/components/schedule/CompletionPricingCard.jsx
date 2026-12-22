@@ -6,6 +6,7 @@ import { useAdminPortalShellClass } from "../tech/fieldPortal";
 const ink = "var(--cp-text, #18181b)";
 const muted = "var(--cp-muted, #71717a)";
 const border = "var(--cp-border, #e4e4e7)";
+const warn = "var(--cp-warn, #92400e)";
 const rowStyle = { display: "flex", justifyContent: "space-between", gap: 12, padding: "9px 0", alignItems: "flex-start" };
 const moneyStyle = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 const buttonStyle = { background: "transparent", border: 0, color: ink, minHeight: 44, padding: "8px 0", cursor: "pointer", font: "inherit", textDecoration: "underline", textUnderlineOffset: 3 };
@@ -108,7 +109,7 @@ export default function CompletionPricingCard({ service, adminFetch, onReviewCha
       {data.lines.map((line) => <ServicePrice key={line.jobLineId} line={line} apply={apply} />)}
       {data.appointmentDiscount && <div style={{ padding: "0 16px", borderTop: `1px solid ${border}` }}><DiscountRow discount={(apply && data.proposedAppointmentDiscount) || data.appointmentDiscount} note="Entire appointment · Already recorded" /></div>}
       {data.canApply && <label style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "12px 16px", borderTop: `1px solid ${border}`, cursor: disabled ? "default" : "pointer" }}>
-        <input type="checkbox" checked={apply} disabled={disabled} onChange={(event) => setApply(event.target.checked)} style={{ width: 20, height: 20, accentColor: "var(--cp-accent, #18181b)", flexShrink: 0 }} />
+        <input type="checkbox" checked={apply} disabled={disabled} onChange={(event) => setApply(event.target.checked)} style={{ width: 20, height: 20, accentColor: `var(--cp-accent, ${ink})`, flexShrink: 0 }} />
         <span>Apply eligible discounts when completing<div style={{ color: muted, marginTop: 3 }}>This application only. Nothing is saved yet.</div></span>
       </label>}
       <JobCharge service={service} data={data} apply={apply} />
@@ -181,7 +182,7 @@ function JobCharge({ service, data, apply }) {
   const note = data.alreadyInvoiced ? "Already invoiced · Check job billing" : siblingNeedsReview ? "Combined-trip invoice needs review — resolve on Customer 360" : covered || noCharge || siblingCollectible ? billing.headline : "Before applicable tax or payment fees";
   const paymentNotes = { payer: "Billed to the payer", auto_charge: "Invoice then Auto Pay · Nothing charged yet" };
   return <div style={{ ...rowStyle, padding: "14px 16px", background: "var(--cp-subtle, #f4f4f5)", alignItems: "center" }}>
-    <div><span style={{ fontWeight: 500, color: flagged ? "var(--cp-warn, #92400E)" : ink }}>{label}</span><div style={{ color: flagged ? "var(--cp-warn, #92400E)" : muted, marginTop: 3 }}>{note}</div>
+    <div><span style={{ fontWeight: 500, color: flagged ? warn : ink }}>{label}</span><div style={{ color: flagged ? warn : muted, marginTop: 3 }}>{note}</div>
       {paymentNotes[billing.kind] && <div style={{ color: muted, marginTop: 3 }}>{paymentNotes[billing.kind]}</div>}
     </div>
     <span style={{ ...moneyStyle, fontSize: 26, fontWeight: 500 }}>{fmt(amount)}</span>
