@@ -330,6 +330,7 @@
  *   GATE_SIGNUP_SINGLE_EMAIL=true (ONE email at recurring signup: the accepted-onboarding email also carries the property and the plan (no payment section: the "Auto Pay is set up" email stays its own email, owner 2026-09-30), and the separate membership.started / welcome emails are skipped ONLY when that combined email was accepted for sending — each still sends if it was not; same-day later acceptances get a short per-property email; the welcome TEXT is unchanged; strict === 'true', read at call time; dark in dev AND prod)
  *   GATE_LEAD_ESTIMATE_AUTOMATION=true    (generate priced lead draft estimates)
  *   GATE_LEAD_ESTIMATE_AUTO_SEND=true    (auto-send generated lead estimates)
+ *   GATE_QUOTE_TOOL_TEXT_SINCE=<ISO-8601 with a zone> (owner 2026-12-21 "build quote text", dark by default, owner flips: it changes a text to customers. On from that time: [1] a web-form draft made after it that only our own automation wrote no longer blocks the website quote tool minutes later, so the person gets their quote and link; [2] the quote tool's "your quote is ready" text waits 10 minutes and goes only to a person who has not booked, accepted, added a card, paid or been in touch; [3] at most one such text a day per phone, checked again right before it goes; [4] the older form draft can no longer price or send itself beside that quote. Est. cost: no added text, $0. Missing, unreadable or future = off. Kill = unset.)
  *   GATE_WIZARD_SUPERSEDES_FORM_DRAFT=true (owner 2026-11-21, "build": an old web-form draft estimate that has no price and that nobody touched no longer blocks the website quote wizard. The wizard makes its own estimate beside it, so the person gets the booking link on the page, in the email and by text. The old draft is not changed and stays in the list. Still blocks: any other open estimate for the phone, a draft with a price, a draft that was changed after it was made, a draft of another person or for another address, a draft younger than 30 minutes, a draft that waits for the customer's answer. While on, every address check also reads six words inside a street name as one street, short or in full: Point/Pt, Glen/Gln, Grove/Grv, Beach/Bch, Vista/Vis, Shores/Shrs; that is how the web form and the wizard write one street in two ways. Off = the old draft blocks as before and the address checks are as before. It can text a customer, so the flip is the owner's. Kill: unset.)
  *   GATE_LEAD_TURNSTILE=true    (enforce Cloudflare Turnstile on the public lead webhook)
  *   GATE_LAWN_ASSESSMENT=true   (public lawn-assessment photo funnel — paid vision per upload)
@@ -8328,6 +8329,15 @@ module.exports.callPromiseAiNoCustomerLive = callPromiseAiNoCustomerLive;
 module.exports.planRateLedgerReconcileLive = planRateLedgerReconcileLive;
 // GATE_LEAD_DRAFT_PROPERTY_LOOKUP reader, on its own line so gate PRs never conflict.
 module.exports.leadDraftPropertyLookupLive = leadDraftPropertyLookupLive;
+// GATE_QUOTE_TOOL_TEXT_SINCE read at CALL time (owner 2026-12-21 "build quote text", DARK by default). An ISO
+// time with a zone: on from that time, for website quotes run and form drafts made after it; unset, unreadable
+// or still ahead = off. Kill = unset. What it does: services/quote-tool-text.js, quote-text-stops.js.
+function quoteToolTextSinceDate(env = process.env, now = new Date()) {
+  const since = strictIsoDate(env.GATE_QUOTE_TOOL_TEXT_SINCE);
+  return since && since.getTime() <= now.getTime() ? since : null;
+}
+module.exports.quoteToolTextSinceDate = quoteToolTextSinceDate;
+
 // GATE_WIZARD_SUPERSEDES_FORM_DRAFT reader, on its own line so gate PRs never conflict.
 module.exports.wizardSupersedesFormDraftLive = wizardSupersedesFormDraftLive;
 // GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_SEND reader, on its own line so gate PRs never conflict.
@@ -9380,8 +9390,9 @@ function unifiedCardAddTriggerLive() {
   return unifiedCardAddTriggerMode() === 'live';
 }
 const STRICT_ISO_WITH_OFFSET_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
-function unifiedCardAddSinceDate() {
-  const raw = String(process.env.GATE_UNIFIED_CARD_ADD_SINCE || '').trim();
+// A complete ISO time on a day that exists (JavaScript reads Feb 30 as Mar 2), else null.
+function strictIsoDate(value) {
+  const raw = String(value || '').trim();
   if (!STRICT_ISO_WITH_OFFSET_RE.test(raw)) return null;
   const parsed = new Date(raw);
   if (!Number.isFinite(parsed.getTime())) return null;
@@ -9389,6 +9400,9 @@ function unifiedCardAddSinceDate() {
   const check = new Date(Date.UTC(y, m - 1, d));
   if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== m || check.getUTCDate() !== d) return null;
   return parsed;
+}
+function unifiedCardAddSinceDate() {
+  return strictIsoDate(process.env.GATE_UNIFIED_CARD_ADD_SINCE);
 }
 // GATE_UNIFIED_CARD_ADD_TRIGGER readers, on their own lines so gate PRs never conflict.
 module.exports.unifiedCardAddTriggerMode = unifiedCardAddTriggerMode;

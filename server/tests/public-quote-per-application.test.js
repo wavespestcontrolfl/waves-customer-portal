@@ -156,15 +156,19 @@ describe('booking SMS template wiring', () => {
   test('quote-moment SMS renders quote_wizard_booking_invite, not estimate_accepted_onetime', () => {
     // estimate_accepted_onetime stays in use elsewhere (estimate-accept flow,
     // admin resend) — but the wizard route itself must not send it.
-    expect(routeSource).toContain("'quote_wizard_booking_invite'");
+    const textSource = fs.readFileSync(path.join(__dirname, '../services/quote-tool-text.js'), 'utf8');
+    expect(textSource).toContain("'quote_wizard_booking_invite'");
+    expect(textSource).not.toContain("'estimate_accepted_onetime'");
     expect(routeSource).not.toContain("'estimate_accepted_onetime'");
   });
 
   test('one-time quote SMS uses the regular booking invite path', () => {
     const retiredTemplateKey = ['estimate', 'onetime', 'followup'].join('_');
     expect(routeSource).not.toContain(retiredTemplateKey);
-    // …with the per-leg deliverability recheck this PR added (#4667 r32).
-    expect(routeSource).toContain('if (normalizedPhone && !quoteRequired && bookingUrl && smsLinkDeliverable)');
+    // …with the per-leg deliverability recheck this PR added (#4667 r32): a link it could not vouch for is never texted.
+    expect(routeSource).toContain('if (normalizedPhone) {');
+    // A run the office must price hands over no link, only the fact (it drops a waiting text).
+    expect(routeSource).toContain('link: smsLinkDeliverable && !quoteRequired ? bookingUrl : null, quoteRequired: !!quoteRequired');
     expect(routeSource).toContain('bookingServiceFor(serviceInterest, keyedService)');
     expect(routeSource).toContain("'quote-wizard-onetime'");
     expect(routeSource).toContain("bookingParams.set('service_label', bookingServiceLabel)");
