@@ -140,7 +140,7 @@ const INVOICE_SECTIONS = [
   { key: "overdue", label: "Overdue" },
   { key: "unpaid", label: "Unpaid" },
   { key: "draft", label: "Drafts" },
-  { key: "needs_receipt", label: "Needs receipt" },
+  { key: "needs_receipt", label: "Receipts" },
   { key: "paid", label: "Paid" },
   { key: "prepaid", label: "Prepaid" },
   { key: "archived", label: "Archived" },

@@ -6,7 +6,7 @@ export const TEMPLATE_VIEWS = [
   { key: "templates", label: "Text" },
   { key: EMAIL_TAB, label: "Email" },
   { key: "events", label: "Automations" },
-  { key: "history", label: "Send history", tab: EMAIL_TAB },
+  { key: "history", label: "History", tab: EMAIL_TAB },
   { key: "issues", label: "Issues", tab: EMAIL_TAB },
   { key: "suppressions", label: "Suppressions", tab: EMAIL_TAB },
   { key: "deliverability", label: "Deliverability", tab: EMAIL_TAB },

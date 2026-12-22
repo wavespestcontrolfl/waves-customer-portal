@@ -186,7 +186,7 @@ const WORKSPACES = [
       },
       {
         key: "geo-grid",
-        label: "Geo-Grid",
+        label: "Grid",
       },
     ],
   },

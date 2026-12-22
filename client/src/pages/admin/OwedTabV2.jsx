@@ -60,7 +60,7 @@ function fmtWhen(value, withTime = true) {
 
 // Card summary when the cards are not on screen.
 const NO_CARDS = { open: 0, overdue: 0, hasMore: false };
-const PARTIES = [{ key: "waves", label: "Waves promised" }, { key: "customer", label: "Customer agreed" }, { key: "all", label: "All" }];
+const PARTIES = [{ key: "waves", label: "Waves" }, { key: "customer", label: "Customer" }, { key: "all", label: "All" }];
 const SOURCE_LABEL = (row) => (row.source === "human" ? "office" : row.extractor_version === "relay-v1" ? "AI assistant" : "AI");
 const MORE_MARK = { true: "+", false: "" };
 const PAGE_SIZE = 200;

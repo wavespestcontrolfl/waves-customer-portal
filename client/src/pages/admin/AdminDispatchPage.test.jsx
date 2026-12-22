@@ -192,7 +192,7 @@ describe("AdminDispatchPage", () => {
   it("exposes Board, Schedule, Protocols and Gate codes only for an admin", () => {
     renderSchedule("/admin/dispatch?tab=schedule");
 
-    for (const label of ["Board", "Schedule", "Protocols", "Gate codes", "Reports"]) {
+    for (const label of ["Board", "Schedule", "Protocols", "Gates", "Reports"]) {
       expect(screen.getByRole("button", { name: label })).not.toHaveClass("hidden");
     }
     for (const retired of ["Scores", "Capacity", "Scorecard"]) {
@@ -215,7 +215,7 @@ describe("AdminDispatchPage", () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=revenue");
 
-    for (const label of ["Board", "Gate codes", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
+    for (const label of ["Board", "Gates", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
       expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
     }
     for (const label of ["Schedule", "Protocols", "Reports"]) {
@@ -228,7 +228,7 @@ describe("AdminDispatchPage", () => {
     renderSchedule("/admin/dispatch?tab=gate-codes&view=found");
     expect(await screen.findByText("Gate code directory")).toBeInTheDocument();
     expect(screen.getAllByRole("navigation", { name: "Schedule section" })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Gate codes" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Gates" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("navigation", { name: "Gate codes view" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "+ New gate code" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
