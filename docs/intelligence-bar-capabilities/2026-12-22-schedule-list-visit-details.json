@@ -1,0 +1,3 @@
+[
+  {"id":"34c0b2f3247853f5de1faed2","module":"DispatchPageV2.jsx","ui":{"file":"client/src/pages/admin/DispatchPageV2.jsx","line":286,"handler":"useListVisitDetails"},"operation":{"method":"GET","endpoint":"/admin/schedule","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lMrZ83W9h6TdxN0HslJuuk8J_b_6-Rxy_Rl1nWmLyaI","exception":{"review":"Schedule List: reads the full visit before its detail sheet opens.","reason":"Read only (GET /admin/schedule for the visit day), so the sheet shows the stored visit note. No Intelligence Bar support is claimed."}}
+]

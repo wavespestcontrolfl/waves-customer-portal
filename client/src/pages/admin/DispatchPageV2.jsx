@@ -274,6 +274,24 @@ function openMobileRouteStop(service, handleComplete, setDetailService) {
   else setDetailService(service);
 }
 
+// A List row leaves out the visit note, and the detail sheet saves the note it
+// shows, so read the whole visit before opening the sheet.
+function useListVisitDetails(viewMode, onOpen) {
+  const seq = useRef(0);
+  useEffect(() => () => { seq.current += 1; }, [viewMode]);
+  return async (row) => {
+    const request = ++seq.current;
+    let visit = null;
+    try {
+      const day = await adminFetch(`/admin/schedule?date=${row.scheduledDate}`);
+      visit = day?.services?.find((service) => service.id === row.id);
+    } catch { /* the notice below covers it */ }
+    if (request !== seq.current) return;
+    if (visit) onOpen(visit);
+    else showScheduleSaveNotice("Couldn't open that visit. Try again.");
+  };
+}
+
 function projectCompletionIsClosed(service) {
   return isProjectBackedCompletion(service)
     && (service?.linkedProject?.status === "closed" || service?.status === "completed");
@@ -850,6 +868,7 @@ export default function DispatchPageV2({
     if (isAdminRole) setEditingService(svc);
     else setDetailService(svc);
   };
+  const openListVisitDetails = useListVisitDetails(viewMode, setDetailService);
   const [checkoutService, setCheckoutService] = useState(null);
   const [paymentData, setPaymentData] = useState(null);
   useDispatchVisitStepReloadHold([
@@ -1867,13 +1886,7 @@ export default function DispatchPageV2({
       {viewMode === "list" && (
         <ScheduleListView
           technicians={data?.technicians || []} onViewCustomer={openListCustomer}
-          onEdit={(svc) => {
-            if (isMobile) {
-              setDetailService(svc);
-            } else {
-              openVisitEditor(svc);
-            }
-          }}
+          onEdit={isMobile || !isAdminRole ? openListVisitDetails : setEditingService}
           onRefresh={() => fetchSchedule(date)}
           refreshKey={scheduleRefreshKey}
           lastSave={lastSavedVisit}
