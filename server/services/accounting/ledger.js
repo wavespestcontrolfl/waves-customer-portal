@@ -14,6 +14,7 @@
 const db = require('../../models/db');
 const { etDateString, validCalendarDate } = require('../../utils/datetime-et');
 const { recordAuditEvent } = require('../audit-log');
+const { escapeLikePattern } = require('../../../shared/search-query.cjs');
 const {
   ACCOUNT_TYPES,
   NORMAL_BALANCE_BY_TYPE,
@@ -839,11 +840,34 @@ function buildJournalListQuery(conn, filters) {
   if (filters.sourceType) q = q.where('e.source_type', String(filters.sourceType).trim());
   if (filters.entryType) q = q.where('e.entry_type', String(filters.entryType).trim());
   const term = optionalText(filters.search, 120);
-  if (term) {
-    const like = `%${term}%`;
-    q = q.where((sub) => sub.where('e.memo', 'ilike', like).orWhere('e.reference', 'ilike', like));
-  }
-  return q;
+  return term ? applyJournalSearch(q, conn, term) : q;
+}
+
+// The list prints each entry's number, accounts, vendor and amounts, so a term read off the screen has to
+// find that entry (owner 2026-12-19: search over filters). Text matches anywhere and literally; a number
+// matches the entry number or one side of a line exactly. Zero is never an amount: every line has a zero side.
+const AMOUNT_TERM = /^\$?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$|^\$?\.\d{1,2}$/;
+
+function applyJournalSearch(q, conn, term) {
+  const like = `%${escapeLikePattern(term)}%`;
+  const entryNumber = /^#?\d{1,15}$/.test(term) ? term.replace('#', '') : null;
+  const cents = AMOUNT_TERM.test(term) ? Math.round(Number(term.replace(/[$,]/g, '')) * 100) : 0;
+  const amountCents = cents > 0 && cents <= MAX_LINE_CENTS ? cents : null;
+  return q.where((sub) => {
+    sub.where('e.memo', 'ilike', like).orWhere('e.reference', 'ilike', like);
+    if (entryNumber) sub.orWhere('e.entry_number', entryNumber);
+    sub.orWhereExists((line) => {
+      line.select(conn.raw('1'))
+        .from('gl_journal_lines as sl')
+        .join('gl_accounts as sa', 'sa.id', 'sl.account_id')
+        .leftJoin('gl_vendors as sv', 'sv.id', 'sl.vendor_id')
+        .whereColumn('sl.entry_id', 'e.id')
+        .where((match) => {
+          match.where('sa.code', 'ilike', like).orWhere('sa.name', 'ilike', like).orWhere('sv.display_name', 'ilike', like);
+          if (amountCents) match.orWhere('sl.debit_cents', amountCents).orWhere('sl.credit_cents', amountCents);
+        });
+    });
+  });
 }
 
 async function listJournalEntries(opts = {}) {
