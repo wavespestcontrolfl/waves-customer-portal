@@ -1,0 +1,113 @@
+// @vitest-environment jsdom
+import { Fragment } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { adminFetch } from "../../utils/admin-fetch";
+import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffChatRows, StaffChatThread, useStaffChatInbox } from "./StaffChatInbox";
+import { SmsThreadSectionHeader } from "./SmsInboxTriageControls";
+import { AskAdamButton, AskAdamSheet, AskAdamStatus, useAskAdam } from "../tech/AskAdam";
+
+vi.mock("../../utils/admin-fetch", async (original) => ({ ...(await original()), adminFetch: vi.fn() }));
+
+const question = { id: "q1", sender: "technician", body: "Side gate is locked", photos: [], visitLabel: "Dana Sample", createdAt: new Date(Date.now() - 120000).toISOString(), gotItAt: null };
+const answer = { id: "a1", sender: "owner", body: "Ring the bell", photos: [], visitLabel: null, createdAt: new Date(Date.now() - 60000).toISOString(), gotItAt: null };
+const posts = () => adminFetch.mock.calls.filter(([, options]) => options?.method === "POST");
+
+function Tech({ active = true }) {
+  const chat = useAskAdam({ active });
+  return <>{chat.enabled && <><AskAdamStatus chat={chat} /><AskAdamButton chat={chat} /></>}<AskAdamSheet chat={chat} stopKey="row:v1" /></>;
+}
+function Inbox() {
+  const chat = useStaffChatInbox({ active: true, isAdmin: true, hash: useLocation().hash });
+  if (chat.openId) return <StaffChatThread technicianId={chat.openId} onBack={chat.close} />;
+  return <StaffChatRows threads={chat.waiting} onOpen={chat.open} />;
+}
+
+beforeEach(() => { adminFetch.mockReset(); });
+afterEach(cleanup);
+
+test("a login the server refuses sees no button", async () => {
+  adminFetch.mockResolvedValue({ enabled: false });
+  render(<Tech />);
+  await waitFor(() => expect(adminFetch).toHaveBeenCalled());
+  expect(screen.queryByText("Ask Adam")).toBeNull();
+});
+
+test("a failed send keeps the words, and Send again reuses the same id", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByText("Ask Adam"));
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
+  adminFetch.mockRejectedValueOnce(new TypeError("Load failed"));
+  fireEvent.click(screen.getByText("Send"));
+  await screen.findByText(/Not sent/);
+  expect(screen.getByLabelText("Message").value).toBe("Side gate is locked");
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question], message: question });
+  fireEvent.click(screen.getByText("Send"));
+  await screen.findByText(/Sent to Adam at/);
+  const [first, second] = posts().map(([, options]) => options.body);
+  expect(second.get("clientId")).toBe(first.get("clientId"));
+  expect(second.get("stopKey")).toBe("row:v1");
+});
+
+test("an answer stays on Today until Got it", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer] });
+  render(<Tech />);
+  await screen.findByText("Ring the bell");
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, { ...answer, gotItAt: new Date().toISOString() }] });
+  fireEvent.click(screen.getByText("Got it"));
+  await waitFor(() => expect(screen.queryByText("Ring the bell")).toBeNull());
+  expect(posts()[0][0]).toBe("/tech/ask-adam/a1/got-it");
+});
+
+test("an old question no longer shows as sent", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [{ ...question, createdAt: new Date(Date.now() - 13 * 60 * 60 * 1000).toISOString() }] });
+  render(<Tech />);
+  await screen.findByText("Ask Adam");
+  expect(screen.queryByText(/Sent to Adam at/)).toBeNull();
+});
+
+test("the owner opens a thread from the list, reads it and answers with a photo", async () => {
+  URL.createObjectURL = vi.fn(() => "blob:photo");
+  URL.revokeObjectURL = vi.fn();
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads")
+    ? { enabled: true, threads: [{ technicianId: "t1", name: "Matt Tester", snippet: "Side gate is locked", lastMessageAt: question.createdAt, unread: 1, needsReply: true }] }
+    : { technician: { id: "t1", name: "Matt Tester" }, messages: [question], message: answer }));
+  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms"]}><Inbox /></MemoryRouter>);
+  fireEvent.click(await screen.findByText("Matt Tester"));
+  await screen.findByText("At Dana Sample");
+  await waitFor(() => expect(posts()[0][0]).toBe("/admin/staff-chat/threads/t1/read"));
+  fireEvent.click(screen.getByLabelText("Add attachment"));
+  expect(screen.getByText("Take photo")).toBeTruthy();
+  fireEvent.change(screen.getByTestId("staff-chat-library"), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
+  await screen.findByText(/1 attached/);
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(posts().at(-1)[0]).toBe("/admin/staff-chat/threads/t1/reply"));
+  expect(posts().at(-1)[1].body.getAll("photos")).toHaveLength(1);
+});
+
+test.each([
+  [{ waiting: 2, index: 0 }, "Needs reply (2)"],
+  [{ waiting: 2, index: 2 }, "Earlier and handled"],
+  [{ waiting: 2, index: 0, staffWaiting: 1 }, ""],
+  [{ waiting: 0, index: 0, staffWaiting: 1 }, "Earlier and handled"],
+  [{ waiting: 0, index: 0 }, ""],
+])("list heading for %o", (props, text) => {
+  expect(render(<SmsThreadSectionHeader {...props} />).container.textContent).toBe(text);
+});
+
+test.each([
+  ["texts waiting and handled", ["w", "h"], 1, "Needs reply (2)|Waiting Tech|w|Earlier and handled|Answered Tech|h"],
+  ["every text waiting", ["w"], 1, "Needs reply (2)|Waiting Tech|w|Answered Tech"],
+  ["no texts", [], 0, "Needs reply (1)|Waiting Tech|Answered Tech"],
+])("technicians sit in the text list: %s", (_name, texts, waiting, expected) => {
+  const row = (technicianId, name) => ({ technicianId, name, snippet: "", unread: 0, lastMessageAt: question.createdAt });
+  const chat = { waiting: [row("1", "Waiting Tech")], handled: [row("2", "Answered Tech")], open: vi.fn() };
+  const { container } = render(<div>
+    {texts.length ? texts.map((text, i) => <Fragment key={text}><InboxSectionStart chat={chat} waiting={waiting} index={i} /><p>{text}</p></Fragment>) : <EmptyTextList chat={chat} />}
+    <InboxListEnd chat={chat} waiting={waiting} count={texts.length} />
+  </div>);
+  const seen = [...container.querySelectorAll(".staff-inbox-heading, .truncate.text-16, p")].map((node) => node.textContent);
+  expect(seen.join("|")).toBe(expected);
+});

@@ -1,0 +1,232 @@
+// admin-ui-standard: v1
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Pilcrow, Plus } from "lucide-react";
+import { ActionFeedback, Button, Textarea } from "../ui";
+import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "./SmsDictationAssist";
+import { checkServerDictation } from "../../hooks/serverDictation";
+import { readToken } from "../../hooks/useServerDictationMode";
+import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
+import { formatBytes, shrinkServicePhotoFile } from "../../utils/imageCompression";
+import { holdReloadWhileSending } from "../../lib/reloadHolds";
+import { uuid } from "../../utils/ibSession";
+import { etDateString, formatETDateTime } from "../../lib/timezone";
+
+// Ask Adam (GATE_ASK_ADAM): the parts both sides share, the technician's sheet on Today and the owner's thread in
+// Messages. It looks like the customer text composer, and sends to our own server only: never a text to a customer.
+
+const MAX_PHOTOS = 4;
+const BODY_MAX = 2000;
+const NOT_SENT = "Not sent. Check your signal and tap Send again.";
+
+// The time today, and the day as well for anything older.
+export function staffChatTime(value) {
+  const at = new Date(value);
+  const day = etDateString(at) === etDateString() ? {} : { month: "short", day: "numeric" };
+  return formatETDateTime(at, { ...day, hour: "numeric", minute: "2-digit" });
+}
+
+// Runs `load` now, every `ms` while the page is on screen, and again when it comes back into view.
+export function useVisiblePoll(load, ms, active = true) {
+  useEffect(() => {
+    if (!active) return undefined;
+    const run = () => { if (document.visibilityState === "visible") load(); };
+    run();
+    const timer = setInterval(run, ms);
+    document.addEventListener("visibilitychange", run);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", run);
+    };
+  }, [load, ms, active]);
+}
+
+export function StaffChatPhotos({ photos }) {
+  if (!photos?.length) return null;
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      {photos.map((photo, i) => (
+        <a key={photo.url} href={photo.url} target="_blank" rel="noopener noreferrer" className="u-focus-ring">
+          <img src={photo.url} alt={`Photo ${i + 1}`} className="max-h-40 max-w-full rounded-md object-cover" />
+        </a>
+      ))}
+    </div>
+  );
+}
+
+function PhotoTray({ photos, onRemove }) {
+  if (!photos.length) return null;
+  return (
+    <div className="mt-2">
+      <div className="flex flex-wrap gap-2">
+        {photos.map((photo, i) => (
+          <div key={photo.previewUrl} className="flex items-center gap-1">
+            <img src={photo.previewUrl} alt={photo.file.name} className="h-14 w-14 rounded-md object-cover" />
+            <Button variant="ghost" size="sm" className="min-h-11" aria-label={`Remove ${photo.file.name}`} onClick={() => onRemove(i)}>Remove</Button>
+          </div>
+        ))}
+      </div>
+      <p className="mt-1 text-14 text-ink-secondary u-nums">
+        {photos.length} attached · {formatBytes(photos.reduce((sum, photo) => sum + photo.file.size, 0))}
+      </p>
+    </div>
+  );
+}
+
+// The + button of the text composer: Take photo or Photo library.
+function AddPhotoMenu({ disabled, onFiles }) {
+  const [open, setOpen] = useState(false);
+  const cameraRef = useRef(null);
+  const libraryRef = useRef(null);
+  const pick = (ref) => { setOpen(false); ref.current?.click(); };
+  const picked = (event) => { onFiles([...event.target.files]); event.target.value = ""; };
+  const item = "block w-full min-h-11 px-3 py-2.5 border-0 bg-transparent text-left text-16 text-ink-primary hover:bg-[var(--surface-hover)] u-focus-ring";
+  return (
+    <div className="relative">
+      <Button variant="primary" className="ui-icon-action" aria-label="Add attachment" aria-haspopup="menu" disabled={disabled} onClick={() => setOpen((v) => !v)}>
+        <Plus size={18} strokeWidth={2.25} aria-hidden />
+      </Button>
+      {open && (
+        <div className="absolute bottom-full left-0 z-10 mb-2 w-[180px] overflow-hidden rounded-md border border-[color:var(--border-default)] bg-[var(--surface-primary)] shadow-lg">
+          <button type="button" className={item} onClick={() => pick(cameraRef)}>Take photo</button>
+          <button type="button" className={item} onClick={() => pick(libraryRef)}>Photo library</button>
+        </div>
+      )}
+      <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={picked} data-testid="staff-chat-camera" />
+      <input ref={libraryRef} type="file" accept="image/*" multiple className="hidden" onChange={picked} data-testid="staff-chat-library" />
+    </div>
+  );
+}
+
+function useDraftPhotos(setError) {
+  const [photos, setPhotos] = useState([]);
+  const latest = useRef(photos);
+  latest.current = photos;
+  useEffect(() => () => latest.current.forEach((photo) => URL.revokeObjectURL(photo.previewUrl)), []);
+  const add = async (files) => {
+    const room = MAX_PHOTOS - latest.current.length;
+    setError(files.length > room ? `A message holds up to ${MAX_PHOTOS} photos.` : "");
+    for (const file of files.slice(0, room)) {
+      const small = await shrinkServicePhotoFile(file).catch(() => file);
+      setPhotos((prev) => [...prev, { file: small, previewUrl: URL.createObjectURL(small) }]);
+    }
+  };
+  const drop = (kept) => {
+    latest.current.filter((photo) => !kept.includes(photo)).forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
+    setPhotos(kept);
+  };
+  return { photos, add, remove: (index) => drop(photos.filter((_, i) => i !== index)), clear: () => drop([]) };
+}
+
+// Opens the mic once, after the server has said which transcriber this login uses.
+function useAutoListen(autoListen, dictation) {
+  const [ready, setReady] = useState(false);
+  const started = useRef(false);
+  useEffect(() => {
+    let alive = autoListen;
+    if (alive) checkServerDictation(readToken()).finally(() => { if (alive) setReady(true); });
+    return () => { alive = false; };
+  }, [autoListen]);
+  useEffect(() => {
+    if (!ready || started.current || !dictation.supported) return;
+    started.current = true;
+    dictation.toggle();
+  }, [ready, dictation]);
+}
+
+/**
+ * path: where the message posts. fields: extra form fields. onSent(message) runs after the server saved it.
+ * A failed send keeps the words and photos and the same clientId, so tapping Send again never sends twice.
+ */
+export function StaffChatComposer({ path, fields, onSent, autoListen = false, paragraphBreak = false }) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef(null);
+  const clientId = useRef(null);
+  const inFlight = useRef(false);
+  const { photos, add, remove, clear } = useDraftPhotos(setError);
+  const dict = useSmsComposerDictation({ selectedCustomerId: null, toNumber: "", msgBody: text, smsComposerRef: inputRef, setMsgBody: setText, disabled: sending });
+  useAutoListen(autoListen, dict.dictation);
+
+  const post = async () => {
+    const form = new FormData();
+    clientId.current ||= uuid();
+    form.append("clientId", clientId.current);
+    form.append("body", text.trim());
+    Object.entries(fields || {}).forEach(([key, value]) => { if (value) form.append(key, value); });
+    photos.forEach((photo) => form.append("photos", photo.file));
+    return (await adminFetch(path, { method: "POST", body: form })).message;
+  };
+  const send = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSending(true);
+    setError("");
+    try {
+      const message = await holdReloadWhileSending("staff-chat", post);
+      clientId.current = null;
+      dict.markSubmitted(text);
+      setText("");
+      clear();
+      onSent(message);
+    } catch (err) {
+      // Under 500 our server refused it in plain words; anything else is a lost or failed request.
+      setError(!isRateLimitError(err) && err?.status < 500 ? err.message : NOT_SENT);
+    } finally {
+      inFlight.current = false;
+      setSending(false);
+    }
+  };
+
+  return (
+    <div>
+      <SmsTalkComposer dict={dict} hasDraft={Boolean(text.trim())} dictationSupported={dict.dictation.supported} disabled={sending || dict.busy} onToggle={dict.dictation.toggle}>
+        <Textarea
+          id="sms-composer-message"
+          ref={inputRef}
+          data-own-mic="true"
+          placeholder="Type your message…"
+          rows={3}
+          maxLength={BODY_MAX}
+          value={text}
+          readOnly={sending}
+          onChange={(e) => { setText(e.target.value); dict.clearTransient(); }}
+          className="ui-talk-composer__input w-full text-16 text-ink-primary"
+        />
+      </SmsTalkComposer>
+      <SmsDictationAssist dict={dict} busyFlags={sending} />
+      <PhotoTray photos={photos} onRemove={remove} />
+      {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
+      <div className="mt-2 flex items-center gap-2">
+        {paragraphBreak && (
+          <Button variant="primary" className="ui-icon-action" aria-label="Insert paragraph break" disabled={dict.breakDisabled || sending} onClick={dict.insertParagraphBreak}>
+            <Pilcrow size={16} strokeWidth={2.2} aria-hidden />
+          </Button>
+        )}
+        <AddPhotoMenu disabled={sending || photos.length >= MAX_PHOTOS} onFiles={add} />
+        <Button variant="primary" className="min-h-11 flex-1" disabled={sending || dict.hearing || (!text.trim() && !photos.length)} onClick={send}>
+          {sending ? "Sending…" : "Send"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+// A GET that keeps the last good answer when a refresh fails.
+export function useStaffChatRead(path) {
+  const [data, setData] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const latest = useRef(0);
+  const load = useCallback(async () => {
+    if (!path) return;
+    latest.current += 1;
+    const request = latest.current;
+    try {
+      const next = await adminFetch(path);
+      if (request === latest.current) { setData(next); setFailed(false); }
+    } catch {
+      if (request === latest.current) setFailed(true);
+    }
+  }, [path]);
+  return { data, failed, load };
+}
