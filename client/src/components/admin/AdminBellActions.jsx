@@ -197,8 +197,9 @@ function ConfirmActionBar({ confirming, busy, busyId, onConfirm, onCancel }) {
   );
 }
 
-function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel, mainActions, busy, busyId, onReply, onOpenReport, onOpen, onTapAction }) {
-  const showOpen = openHref && !replyHref && !draftQuoteUrl && mainActions.length === 0;
+function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel, mainActions, keepOpen, busy, busyId, onReply, onOpenReport, onOpen, onTapAction }) {
+  // A bell card opens on a tap anywhere, so its other actions replace Open. `keepOpen`: the card itself does not open.
+  const showOpen = openHref && (keepOpen || (!replyHref && !draftQuoteUrl && mainActions.length === 0));
   return (
     <>
       {replyHref && (
@@ -225,7 +226,7 @@ function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel
   );
 }
 
-function CloseRowButton({ n, closeAction, allowDone, busy, busyId, onTapAction, onDone }) {
+function CloseRowButton({ n, closeAction, allowDone, doneBusy, busy, busyId, onTapAction, onDone }) {
   if (closeAction) {
     return (
       <button
@@ -243,9 +244,10 @@ function CloseRowButton({ n, closeAction, allowDone, busy, busyId, onTapAction, 
     <button
       type="button"
       className="admin-bell-btn admin-bell-btn--done waves-focus-ring"
+      disabled={doneBusy}
       onClick={(e) => onDone(e, n)}
     >
-      Done
+      {doneBusy ? 'Saving\u2026' : 'Done'}
     </button>
   );
 }
@@ -310,7 +312,7 @@ export default function AdminBellActions(props) {
   const {
     n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, fullText, reportLink, allowDone,
     canSendToClaude, canCopyToClaude, moreOpen, setMoreOpen, detailOpen, setDetailOpen,
-    onReply, onRunAction, onDone, onOpenReport, onOpen, onSendToClaude, onSendCopyToClaude,
+    onReply, onRunAction, onDone, onOpenReport, onOpen, onSendToClaude, onSendCopyToClaude, keepOpen, doneBusy,
   } = props;
   const [claudeOpen, setClaudeOpen] = useState(false);
   const runner = useRowActionRunner(onRunAction);
@@ -343,11 +345,11 @@ export default function AdminBellActions(props) {
       <div role="group" aria-label="Alert actions" className="admin-bell-actions">
         <PrimaryActionButtons
           n={n} replyHref={replyHref} draftQuoteUrl={draftQuoteUrl} openHref={openHref} openLabel={openLabel}
-          mainActions={mainActions} busy={runner.busy} busyId={runner.busyId}
+          mainActions={mainActions} keepOpen={keepOpen} busy={runner.busy} busyId={runner.busyId}
           onReply={onReply} onOpenReport={onOpenReport} onOpen={onOpen} onTapAction={runner.tapAction}
         />
         <CloseRowButton
-          n={n} closeAction={closeAction} allowDone={allowDone}
+          n={n} closeAction={closeAction} allowDone={allowDone} doneBusy={doneBusy}
           busy={runner.busy} busyId={runner.busyId} onTapAction={runner.tapAction} onDone={onDone}
         />
       </div>
