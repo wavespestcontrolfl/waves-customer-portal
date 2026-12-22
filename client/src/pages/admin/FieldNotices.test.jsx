@@ -10,6 +10,8 @@ vi.mock("../../components/schedule/RainOutSheet", () => ({ default: ({ service, 
     <button onClick={() => onDone({ movedCount: 1 })}>Moved</button>
     <button onClick={() => onDone({ movedCount: 1, notTexted: true })}>Moved, no text</button>
     <button onClick={onClose}>Close move</button></div>) }));
+const lock = vi.hoisted(() => ({ navigationBusy: false, setNavigationBusy: () => {} }));
+vi.mock("../../components/tech/TechNavigationLock", async (original) => ({ ...(await original()), useTechNavigationLock: () => lock }));
 import FieldNotices from "./FieldNotices";
 
 const answers = {};
@@ -31,7 +33,7 @@ beforeEach(() => {
     return new Response(JSON.stringify(key ? answers[key] : {}), { status: 200, headers: { "Content-Type": "application/json" } });
   }));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { lock.navigationBusy = false; cleanup(); vi.unstubAllGlobals(); });
 
 it("shows a text to the technician's line, a due truck check, a document to sign and last week's hours", async () => {
   answers["/tech/notifications"] = { notifications: [{ id: "n1", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
@@ -53,6 +55,18 @@ it("opens the visit an arrival warning is about", async () => {
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Open stop" }));
   expect(await screen.findByText("/admin/today?alertVisit=visit-9")).toBeInTheDocument();
+});
+
+it("keeps the page while a reply is sending: no notice button or link leaves it", async () => {
+  lock.navigationBusy = true;
+  answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "follow_through_tracking", message: "Window ends soon",
+    created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 } }] };
+  answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, lastCheck: null };
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Open stop" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Check truck" }));
+  expect(screen.getByText("/admin/dispatch")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open stop" })).toBeInTheDocument();
 });
 
 it("takes no space when nothing waits", async () => {
