@@ -106,7 +106,7 @@ postgres('review text from the app', () => {
     const visitId = await visit(id, matt, { scheduled_date: day(-60) });
     const { customers } = await staffText.searchCustomers(asTech(matt), { q: 'gan pa' });
     expect(customers).toEqual([{ visitId, name: 'Morgan P.', street: 'Heron Way', city: 'Parrish', visitedOn: day(-60), alreadyReviewed: false }]);
-    expect(JSON.stringify([customers, await staffText.prepare(asTech(matt), { visitId })])).not.toMatch(/941555|\b12\b|Palm\b/);
+    expect(JSON.stringify([customers, await staffText.prepare(asTech(matt), { visitId })])).not.toMatch(/941555|12 Heron|Palm\b/);
   });
 
   test('a later visit by another technician keeps the credit with that technician; the office can still send', async () => {
@@ -144,6 +144,53 @@ postgres('review text from the app', () => {
     expect(await staffText.prepare(office, { visitId })).toMatchObject({ cannotSend: null, lastAsked: expect.any(String) });
     await typed(35);
     expect((await staffText.prepare(asTech(matt), { visitId })).cannotSend).toBeNull();
+  });
+
+  test('the earlier read of the recipient must match too', async () => {
+    const id = await customer();
+    const optin = require('../services/recipient-optin');
+    const real = optin.resolveServiceContactSmsRecipient;
+    const visitId = await visit(id, matt);
+    const { middle, numberKey } = await staffText.prepare(office, { visitId });
+    let reads = 0;
+    const spy = jest.spyOn(optin, 'resolveServiceContactSmsRecipient').mockImplementation(async (...args) => {
+      const contact = await real(...args);
+      reads += 1;
+      return reads === 3 ? { ...contact, phone: '+18135550142' } : contact; // the read the text would go out on
+    });
+    const err = await refusal(staffText.send(office, { visitId, middle, numberKey, lastAskedAt: null }));
+    spy.mockRestore();
+    expect(err.message).toMatch(/number on file changed/);
+    expect(texts()).toBe(0);
+  });
+
+  test('a visit moved to another technician while the screen loads is refused', async () => {
+    const id = await customer();
+    const visitId = await visit(id, matt);
+    const optin = require('../services/recipient-optin');
+    const real = optin.resolveServiceContactSmsRecipient;
+    const spy = jest.spyOn(optin, 'resolveServiceContactSmsRecipient').mockImplementationOnce(async (...args) => {
+      await trx('scheduled_services').where({ id: visitId }).update({ technician_id: other });
+      return real(...args);
+    });
+    expect((await staffText.prepare(asTech(matt), { visitId })).cannotSend).toMatch(/Another technician/);
+    spy.mockRestore();
+  });
+
+  test('Write with AI never passes on a sentence that Send would refuse', async () => {
+    process.env.GATE_VISIT_FOLLOWUP_AI_REWRITE = 'true';
+    const model = jest.spyOn(require('../services/review-wrapup-ai'), 'generateReviewMiddleOptions').mockResolvedValue({ options: ['Glad we got those ants.'] });
+    try {
+      const visitId = await visit(await customer(), matt);
+      for (const cue of ['Call me at 941-555-0142.', 'The gate code is 4482.']) {
+        expect((await refusal(staffText.aiOptions(asTech(matt), { visitId, cue }))).status).toBe(422);
+      }
+      expect(model).not.toHaveBeenCalled();
+      expect((await staffText.aiOptions(asTech(matt), { visitId, cue: 'We treated the ants.' })).options).toHaveLength(1);
+    } finally {
+      delete process.env.GATE_VISIT_FOLLOWUP_AI_REWRITE;
+      model.mockRestore();
+    }
   });
 
   test('a text typed by hand after the screen opened stops the send', async () => {

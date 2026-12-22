@@ -71,8 +71,8 @@ const askedOn = (at) => `${formatETDate(at)} at ${formatETTime(at)}`;
 async function technicianStop(req, { visit, customer }) {
   const newest = await byNewest(staffPastVisitFilter({ techRole: 'admin' }, db('scheduled_services'))
     .where('scheduled_services.customer_id', customer.id)).first('scheduled_services.id', 'scheduled_services.technician_id');
-  if (newest && newest.id !== visit.id) {
-    return newest.technician_id === req.technicianId ? 'You have a newer visit with this customer. Send it from that one.'
+  if (newest?.id !== visit.id || newest.technician_id !== req.technicianId) {
+    return newest?.technician_id === req.technicianId ? 'You have a newer visit with this customer. Send it from that one.'
       : 'Another technician has visited since. The office can send this one.';
   }
   const asked = await lastAskAt(customer.id, new Date(Math.min(parseETDateTime(`${dateOnly(visit.scheduled_date)}T00:00:00`), Date.now() - 30 * 86400000)));
@@ -203,17 +203,23 @@ async function recordSend(req, draft, requestId) {
   }).catch(() => {});
 }
 
+// The whole text around a sentence that passes the wording rules (no phone numbers, codes, links or prices).
+function checkedText(middle, draft) {
+  const check = require('./post-visit-followup').composerCopyViolations(middle,
+    { kind: 'review_ask', firstName: draft.firstName, techName: draft.techName || '', closing: CLOSING });
+  if (!check.ok) throw new ReviewTextRefusal(422, check.errors[0]);
+  return check.renderedTemplate;
+}
+
 async function send(req, body) {
   const draft = await loadDraft(req, body);
   if (draft.stop) throw cannotSend(draft.stop);
   if (!body.numberKey || body.numberKey !== numberKey(draft)) throw numberChanged();
-  const check = require('./post-visit-followup').composerCopyViolations(body.middle,
-    { kind: 'review_ask', firstName: draft.firstName, techName: draft.techName || '', closing: CLOSING });
-  if (!check.ok) throw new ReviewTextRefusal(422, check.errors[0]);
+  const text = checkedText(body.middle, draft);
   const office = !isTechnicianRequest(req);
   const result = await require('./review-request').sendGatedAsk({
     customerId: draft.customer.id,
-    body: check.renderedTemplate,
+    body: text,
     serviceType: draft.visit?.service_type || null,
     serviceDate: draft.visit ? dateOnly(draft.visit.scheduled_date) : null,
     techName: draft.techName,
@@ -239,6 +245,7 @@ async function aiOptions(req, body) {
   if (!require('../config/feature-gates').visitFollowupAiRewriteLive()) throw new ReviewTextRefusal(404, 'Write with AI is off.');
   const draft = await loadDraft(req, body);
   if (draft.stop) throw cannotSend(draft.stop);
+  checkedText(body.cue, draft); // refused here, so it never reaches the model
   const { etCalendarDaysBetween } = require('./review-ask-drafter').__private;
   const delayDays = draft.visit ? Math.max(0, etCalendarDaysBetween(dateOnly(draft.visit.scheduled_date), new Date()) || 0) : 1;
   return require('./review-wrapup-ai').generateReviewMiddleOptions({

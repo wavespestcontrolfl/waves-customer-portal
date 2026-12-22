@@ -5117,7 +5117,7 @@ const ReviewService = {
     // The SMS identity also waits for a contact's own YES (recipient-optin.js).
     const { resolveServiceContactSmsRecipient } = require("./recipient-optin");
     const contact = await resolveServiceContactSmsRecipient(customer);
-    if (approvedPhone && (await resolveServiceContactSmsRecipient(await db("customers").where({ id: customer.id }).first())).phone !== approvedPhone) return { ok: false, reason: "approved_phone_drift", terminal: true };
+    if (approvedPhone && [contact, await resolveServiceContactSmsRecipient(await db("customers").where({ id: customer.id }).first())].some((c) => c.phone !== approvedPhone)) return { ok: false, reason: "approved_phone_drift", terminal: true };
     const emailContact = getServiceContact(customer);
 
     // Load consent prefs once. Channel resolution is OPT-OUT-AWARE and honors
