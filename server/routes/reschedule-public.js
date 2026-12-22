@@ -57,6 +57,7 @@ const { noStore } = require('../middleware/no-store');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { recordPageView } = require('../services/customer-page-views');
 const failedConfirm = require('../services/reschedule-failed-confirm');
+const { alertStuck } = require('../services/booking-page-alert');
 
 // Token-keyed appointment data (address, visit window) — never cacheable.
 router.use(noStore);
@@ -971,6 +972,16 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
   return availability;
 }
 
+// No list at all (the build threw, or the visit has no map location) rings the office. An empty list does not: the page
+// tells the customer how to reach us.
+function alertNoTimesBuilt(req, svc, availability) {
+  if (availability) return;
+  alertStuck({
+    req, page: 'reschedule', reason: 'times_failed', subject: { type: 'visit', id: svc.id }, customerId: svc.customer_id,
+    person: { first_name: svc.cust_first_name, last_name: svc.cust_last_name },
+  });
+}
+
 router.get('/:token', async (req, res, next) => {
   if (!TOKEN_RE.test(req.params.token || '')) {
     return res.status(404).json({ error: 'Not found' });
@@ -1045,6 +1056,7 @@ router.get('/:token', async (req, res, next) => {
     } catch (err) {
       logger.error(`[reschedule-public] availability failed for ${svc.id}: ${err.message}`);
     }
+    alertNoTimesBuilt(req, svc, availability);
     weatherMove = await weatherMovePromise;
     const pickFields = await pickFieldsPromise;
     const limited = applyMoveLimit(limit, availability, availability, range);

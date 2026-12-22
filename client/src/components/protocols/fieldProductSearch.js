@@ -65,6 +65,6 @@ export function matchingProducts(products, question) {
   return scope.map(p => {
     const rest = qualifiers(question, p.product);
     const directions = (p.directions || []).filter(d => matchesDirection(d, rest));
-    return { ...p, directions, qualified: Boolean(rest), noMatch: Boolean(rest && p.directions?.length && !directions.length) };
+    return { ...p, directions, uses: p.directions, qualified: Boolean(rest), noMatch: Boolean(rest && p.directions?.length && !directions.length) };
   });
 }

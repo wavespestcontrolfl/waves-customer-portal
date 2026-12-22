@@ -11,12 +11,8 @@ vi.mock("./CallBridgeLink", () => ({ callViaBridge }));
 const ID_HOT = "11111111-1111-4111-8111-111111111111";
 const ID_DRAFT = "22222222-2222-4222-8222-222222222222";
 const ID_CALLER = "33333333-3333-4333-8333-333333333333";
-const ID_WINBACK = "44444444-4444-4444-8444-444444444444";
-const ID_WINBACK_2 = "55555555-5555-4555-8555-555555555555";
 
 const QUEUE = {
-  winbackGateLive: true,
-  counts: { hotClicks: 1, staleDrafts: 1, quietCallers: 1, winback: 2, winbackTotalPool: 57, winbackWeeklyUsed: 0, winbackWeeklyRemaining: 20, total: 5 },
   hotClicks: [{
     bucket: "hot_click", hotClickId: "hc-1", leadId: ID_HOT, name: "Pat Clicker", firstName: "Pat", lastName: "Clicker",
     phone: "+19415550100", email: "pat@example.invalid", city: "Bradenton", serviceLabel: "pest control", tech2Priority: true,
@@ -31,10 +27,6 @@ const QUEUE = {
     phone: "+19415550102", email: "", phoneOnly: true, city: "Venice", serviceLabel: "pest control", tech2Priority: true,
     createdAt: "2026-11-26T14:00:00Z", suggestedSms: "Hi Alex, it's Waves — still need a hand with pest control?",
   }],
-  winback: [
-    { bucket: "winback", leadId: ID_WINBACK, name: "Jamie Quiet", email: "jamie@example.invalid", city: "Parrish", serviceLabel: "pest control", tech2Priority: true, createdAt: "2026-10-15T14:00:00Z" },
-    { bucket: "winback", leadId: ID_WINBACK_2, name: "Robin Still", email: "robin@example.invalid", city: "Venice", serviceLabel: "lawn care", tech2Priority: false, createdAt: "2026-10-12T14:00:00Z" },
-  ],
 };
 
 let queue;
@@ -73,7 +65,6 @@ it("gives every row its own actions", async () => {
   const names = (row) => row.getAllByRole("button").map((button) => button.textContent);
   expect(names(rowOf("hot-click", ID_HOT))).toEqual(["Call", "Text", "Open lead", "Dismiss"]);
   expect(names(rowOf("stale-draft", ID_DRAFT))).toEqual(["Send quote", "Call", "Open lead", "Dismiss"]);
-  expect(names(rowOf("winback", ID_WINBACK))).toEqual(["Open lead", "Dismiss"]);
 
   const caller = rowOf("quiet-caller", ID_CALLER);
   press(caller, "Text");
@@ -105,14 +96,13 @@ it("opens the builder for a draft without a price", async () => {
   expect(navigate).toHaveBeenCalledWith("/admin/pipeline?tab=new&editEstimateId=est-draft-1");
 });
 
-it("removes a dismissed row at once and keeps the ticked Win-Back rows", async () => {
+it("removes a dismissed row at once and keeps the other rows", async () => {
   await openPanel();
-  fireEvent.click(screen.getByLabelText("Select Jamie Quiet"));
   fireEvent.click(screen.getByRole("button", { name: "Dismiss Pat Clicker" }));
   await waitFor(() => expect(screen.queryByTestId(`hot-click-row-${ID_HOT}`)).not.toBeInTheDocument());
   expect(sent("/dismiss")).toEqual([{ path: "/dismiss", body: { leadId: ID_HOT, bucket: "hot_click", reason: "handled" } }]);
   expect(sent("")).toHaveLength(1);
-  expect(screen.getByLabelText("Select Jamie Quiet")).toBeChecked();
+  expect(screen.getByTestId(`stale-draft-row-${ID_DRAFT}`)).toBeInTheDocument();
 });
 
 it("removes every open click of a dismissed lead and keeps the next lead's row", async () => {
@@ -145,40 +135,12 @@ it("shows no empty lists when the first load fails, and loads on Try again", asy
   expect(await screen.findByTestId(`hot-click-row-${ID_HOT}`)).toBeInTheDocument();
 });
 
-it("sends Win-Back emails only to the ticked leads, after a confirm step", async () => {
-  replies["/winback/approve"] = () => {
-    queue = { ...QUEUE, winback: [QUEUE.winback[1]] };
-    return reply({ sent: 1, skipped: 0, failed: 0 });
-  };
+it("lists no Win-Back leads: the Tuesday and Friday automation sends those emails", async () => {
+  queue = { ...QUEUE, winback: [{ bucket: "winback", leadId: "lead-4", name: "Jamie Quiet", email: "jamie@example.invalid", createdAt: "2026-10-15T14:00:00Z" }] };
   await openPanel();
-  expect(screen.getByRole("button", { name: "Send emails" })).toBeDisabled();
-  fireEvent.click(screen.getByLabelText("Select Jamie Quiet"));
-  fireEvent.click(screen.getByRole("button", { name: "Send 1 email" }));
-
-  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-  expect(sent("/winback/approve")).toHaveLength(0);
-
-  fireEvent.click(screen.getByRole("button", { name: "Send 1 email" }));
-  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Send 1 email" }));
-  expect(await screen.findByText("Sent: 1 · Skipped: 0 · Failed: 0")).toBeInTheDocument();
-  expect(sent("/winback/approve")).toEqual([{ path: "/winback/approve", body: { leadIds: [ID_WINBACK] } }]);
-  await waitFor(() => expect(screen.queryByTestId(`winback-row-${ID_WINBACK}`)).not.toBeInTheDocument());
-});
-
-it("cannot send while sending is switched off, and says so", async () => {
-  queue = { ...QUEUE, winbackGateLive: false };
-  await openPanel();
-  fireEvent.click(screen.getByLabelText("Select all"));
-  expect(screen.getByRole("button", { name: "Send 2 emails" })).toBeDisabled();
-  expect(screen.getByText("Sending is switched off.")).toBeInTheDocument();
-});
-
-it("says that this week's emails are used up instead of that nobody is left", async () => {
-  queue = { ...QUEUE, winback: [], counts: { ...QUEUE.counts, winbackWeeklyUsed: 20, winbackWeeklyRemaining: 0 } };
-  await openPanel();
-  expect(screen.getByText("This week's 20 emails are sent.")).toBeInTheDocument();
-  expect(screen.getByRole("region", { name: "Win-Back" })).toHaveTextContent("0 of 57");
+  expect(screen.getAllByRole("region").map((section) => section.getAttribute("aria-label"))).toEqual(["Hot Clicks", "Unsent Drafts", "Quiet Callers"]);
+  expect(screen.queryByText("Jamie Quiet")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /send.*email/i })).not.toBeInTheDocument();
 });
 
 it("points out the lead that a bell links to", async () => {

@@ -55,16 +55,16 @@ function saneLawnSqft(value) {
   return n >= LAWN_SQFT_MIN && n <= LAWN_SQFT_MAX ? n : null;
 }
 
-/** Priced lawn lines, wherever the saved estimate keeps them. */
-function lawnLines(data) {
+/** Priced lines of one service, wherever the saved estimate keeps them. */
+function linesOf(service, data) {
   const containers = [
     data.result?.lineItems, data.engineResult?.lineItems, data.lineItems,
-    data.result?.engineResult?.lineItems,
+    data.result?.engineResult?.lineItems, data.result?.oneTime?.items,
   ];
   const out = [];
   for (const list of containers) {
     if (!Array.isArray(list)) continue;
-    for (const li of list) if (isObject(li) && li.service === 'lawn_care') out.push(li);
+    for (const li of list) if (isObject(li) && li.service === service) out.push(li);
   }
   return out;
 }
@@ -76,6 +76,23 @@ function lawnMetas(data) {
     if (isObject(meta)) out.push(meta);
   }
   return out;
+}
+
+/**
+ * Every lawn size this estimate was priced on, with the basis it was measured
+ * on. A one-time lawn line carries neither: its size is on the saved property
+ * the engine priced it from (owner 2026-12-21), read only when no recurring
+ * lawn says its own.
+ */
+function pricedLawnSizes(data) {
+  const own = [
+    ...linesOf('lawn_care', data).map((li) => ({ field: 'lineItems[lawn_care].lawnSqFt', raw: li.lawnSqFt ?? li.turfSf, basis: li.turfBasis, estimated: li.turfEstimated })),
+    ...lawnMetas(data).map((m) => ({ field: 'results.lawnMeta.lsf', raw: m.lsf, basis: m.turfBasis, estimated: m.turfEstimated })),
+  ].filter((p) => p.basis);
+  if (own.length || !linesOf('one_time_lawn', data).length) return own;
+  return [data.engineResult?.property, data.result?.property].filter(isObject)
+    .map((p) => ({ field: 'property.lawnSqFt', raw: p.lawnSqFt ?? p.turfSf, basis: p.turfBasis, estimated: p.turfEstimated }))
+    .filter((p) => p.basis);
 }
 
 /**
@@ -123,12 +140,7 @@ function echoesSavedSize(data) {
  */
 function confirmedLawnSqftFromEstimate(estimateData) {
   const data = parseData(estimateData);
-  const lines = lawnLines(data);
-  const metas = lawnMetas(data);
-  const priced = [
-    ...lines.map((li) => ({ field: 'lineItems[lawn_care].lawnSqFt', raw: li.lawnSqFt ?? li.turfSf, basis: li.turfBasis, estimated: li.turfEstimated })),
-    ...metas.map((m) => ({ field: 'results.lawnMeta.lsf', raw: m.lsf, basis: m.turfBasis, estimated: m.turfEstimated })),
-  ].filter((p) => p.basis);
+  const priced = pricedLawnSizes(data);
 
   if (priced.length) {
     const unconfirmed = priced.filter((p) => !CONFIRMED_TURF_BASES.has(String(p.basis)) || p.estimated === true);
@@ -178,10 +190,7 @@ const GUESS_CEILING_SQFT = 20000;
  */
 function unconfirmedLawnGuessFromEstimate(estimateData) {
   const data = parseData(estimateData);
-  const priced = [
-    ...lawnLines(data).map((li) => ({ field: 'lineItems[lawn_care].lawnSqFt', raw: li.lawnSqFt ?? li.turfSf, basis: li.turfBasis, estimated: li.turfEstimated })),
-    ...lawnMetas(data).map((m) => ({ field: 'results.lawnMeta.lsf', raw: m.lsf, basis: m.turfBasis, estimated: m.turfEstimated })),
-  ].filter((p) => p.basis);
+  const priced = pricedLawnSizes(data);
   if (!priced.length) return { sqft: null, reason: 'no_priced_basis' };
   if (priced.some((p) => CONFIRMED_TURF_BASES.has(String(p.basis)) && p.estimated !== true)) return { sqft: null, reason: 'has_confirmed_size' };
   if (echoesSavedSize(data)) return { sqft: null, reason: 'saved_size_echo' };
@@ -220,6 +229,13 @@ function estimateTargetsPrimary(estimate, customer, primary, { properties = [] }
   if (!parts || !String(parts.address_line1 || '').trim()) return { match: false, reason: 'unmatched', targetPropertyId: null };
   if (linkage.estimateQuotesCustomerAddress(estimate.address, customer)) return { match: true };
   return { match: false, reason: 'other_property', targetPropertyId: null };
+}
+
+/** estimateTargetsPrimary on the customer and primary property as they stand now. */
+async function readEstimateTarget(trx, customerId, estimate) {
+  const customer = await trx('customers').where({ id: customerId }).first();
+  const primary = await trx('customer_properties').where({ customer_id: customerId, is_primary: true, active: true }).first();
+  return estimateTargetsPrimary(estimate, customer, primary);
 }
 
 /**
@@ -343,9 +359,7 @@ async function applyEstimateLawnSqft(database, { customerId, estimate, estimateD
       const stale = await revalidate(trx);
       if (stale) return { status: 'skipped', reason: 'changed_since_read', detail: stale, sqft: confirmed.sqft };
     }
-    const customer = await trx('customers').where({ id: customerId }).first();
-    const primary = await trx('customer_properties').where({ customer_id: customerId, is_primary: true, active: true }).first();
-    const targets = estimateTargetsPrimary(estimate, customer, primary);
+    const targets = await readEstimateTarget(trx, customerId, estimate);
     if (!targets.match) {
       // Say what the right target would be, but do not build multi-property
       // support: the other property's own property_sqft is where this size
@@ -398,6 +412,6 @@ async function applyOwnerSetLawnSqft(database, { customerId, sqft, reason, reval
 
 module.exports = {
   LAWN_SQFT_MIN, LAWN_SQFT_MAX, CONFIRMED_TURF_BASES, GUESS_FLOOR_SQFT, GUESS_CEILING_SQFT,
-  parseEstimateData: parseData, saneLawnSqft, confirmedLawnSqftFromEstimate, unconfirmedLawnGuessFromEstimate, estimateTargetsPrimary,
+  parseEstimateData: parseData, saneLawnSqft, confirmedLawnSqftFromEstimate, unconfirmedLawnGuessFromEstimate, estimateTargetsPrimary, readEstimateTarget,
   syncLawnSqftMirrors, writeLawnSqft, applyEstimateLawnSqft, applyOwnerSetLawnSqft,
 };

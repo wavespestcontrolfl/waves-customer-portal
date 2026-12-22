@@ -1440,6 +1440,8 @@ async function movingUnitIds(service, ctx) {
 //     customer's preferred day + time window.
 //   mowing_day (mowing-days.js): a
 //     Lawn Care Service unit never lands on or next to a mowing day.
+//   wet_day (rain-term.js wetLandingDates, owner 2026-12-21): an outdoor visit never moves onto a
+//     forecast-wet day that is wetter than the day it leaves. A visit in conflict has to move, so it may still.
 //   south_day_kept (GATE_SOUTH_ZONE_DAY_FUNNEL, south-day-kept.js): a visit outside the
 //     funneled far-south zones never moves onto another DATE that holds a far-south stop
 //     (with GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of the slot's technician, or an unassigned one).
@@ -1463,6 +1465,7 @@ const HARD_FILTERS = [
   ['preferred_day', (slot, h) => violatesPreferredDay(slot.date, h.prefs)],
   ['preferred_time', (slot, h) => violatesPreferredTime(slot.start_time, h.prefs, h.ctx)],
   ['mowing_day', (slot, h) => mowingDays.blocksDay(slot.date, h.mowing)],
+  ['wet_day', (slot, h) => !!h.wetDates && h.wetDates.has(slot.date)],
   ['south_day_kept', (slot, h) => southDayKept.blocks(slot.date, h.south, slotTechId(slot))],
   ['other_tech', (slot, h) => h.ctx.keepTech === true && !!h.service.technician_id && String(slotTechId(slot)) !== String(h.service.technician_id)],
   ['other_territory', (slot, h) => !!h.territoryTechId && !isTerritoryHolder(slotTechId(slot), h)],
@@ -1874,6 +1877,17 @@ async function unitTerritory(service, geo, ctx) {
   return { techId: siblingIds.length ? [...named][0] : members[0].techId, coverId: sameCover ? covers[0] : null };
 }
 
+// The wet days this visit may not move to, its own day left out; null when there are none, when the run has no
+// live forecast (ctx.rainLanding), or when the visit is in conflict and has to move.
+async function wetLandingDatesFor(service, current, ctx, drops) {
+  if (!ctx.rainLanding || (current && current.conflict)) return null;
+  const dates = await require('./rain-term').wetLandingDates(ctx.rainLanding, service, ctx.nowDate);
+  dates.delete(toDateStr(service.scheduled_date));
+  if (!dates.size) return null;
+  drops.wet_day = 0;
+  return dates;
+}
+
 async function findValidCandidateSlots(service, prefs, baseCtx) {
   const geo = resolveGeo(service);
   if (!geo) return { current: null, candidates: [], note: 'no_geo' };
@@ -1983,6 +1997,7 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
   // The current placement is read first: a visit in overlap also gets every
   // free same-day hour (conflictSameDaySlots), through the same filters.
   const current = await computeCurrentPlacement(service, prefs, ctx);
+  const wetDates = await wetLandingDatesFor(service, current, ctx, drops);
   // FLEX-TIER (Codex #4995): HARD — a destination inside the 73h freeze, or
   // on a date the window does not admit, never becomes a candidate (apply.js
   // re-checks both authoritatively, grouped members' derived starts included).
@@ -1992,7 +2007,7 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
   ]);
   const admitted = flexRules.admit(slots.concat(sameDayConflictSlots, partnerStartSlots), drops);
   const hard = {
-    service, prefs, ctx, category, siblingDates, drops, territoryTechId, territoryCoverId: ctx.territoryCoverId || null, mowing, south,
+    service, prefs, ctx, category, siblingDates, drops, territoryTechId, territoryCoverId: ctx.territoryCoverId || null, mowing, south, wetDates,
   };
   const candidates = admitted.map((slot) => candidateFromSlot(slot, hard)).filter(Boolean);
 

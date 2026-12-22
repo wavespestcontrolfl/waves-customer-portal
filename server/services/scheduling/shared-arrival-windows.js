@@ -599,14 +599,14 @@ async function loadTechDayMeta(conn, { techId, dateStr, shift, loadShift }) {
   const { loadTechStartPoints } = require('./tech-start-point');
   const { dayDepartureMinutes } = require('./departure-time');
   const { loadTechRampMinutes } = require('./tech-ramp');
+  const { excludeNonBlockingScheduleBlocks, isNonBlockingScheduleBlock } = require('./day-blocks');
   const reads = [
     () => loadTechStartPoints(conn, [techId]).catch(() => new Map()),
     () => dayDepartureMinutes(conn).catch(() => 8 * 60),
-    () => conn('tech_schedule_blocks')
-      .where({ date: dateStr })
-      .whereNot('block_type', 'available')
+    () => excludeNonBlockingScheduleBlocks(conn('tech_schedule_blocks').where({ date: dateStr }))
       .where((q) => q.where('technician_id', techId).orWhereNull('technician_id'))
-      .select('start_time', 'end_time')
+      .select('start_time', 'end_time', 'block_type')
+      .then((rows) => (Array.isArray(rows) ? rows.filter((r) => !isNonBlockingScheduleBlock(r)) : []))
       .catch(() => []),
     () => conn('technicians').where({ id: techId }).first('role').catch(() => null),
     () => (loadShift ? loadLiveShiftForTechDay(conn, techId, dateStr, shift) : Promise.resolve(shift ?? null)),

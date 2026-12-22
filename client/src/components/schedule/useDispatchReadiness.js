@@ -7,7 +7,8 @@ const UNAVAILABLE = { issues: [{ kind: 'readiness', status: 'unknown', label: 'C
 // One reader at the page boundary, shared by the desktop grid and phone list.
 // Batches stay small; old dates, assignments and late responses never carry
 // their checks into the next schedule snapshot. Nothing is persisted locally.
-export default function useDispatchReadiness({ services, date, active }) {
+// `refreshKey`: bump it when a save elsewhere on the page changes what a check would say.
+export default function useDispatchReadiness({ services, date, active, refreshKey = 0 }) {
   const [snapshot, setSnapshot] = useState(null);
 
   useEffect(() => {
@@ -77,7 +78,7 @@ export default function useDispatchReadiness({ services, date, active }) {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onVisible);
     };
-  }, [services, date, active]);
+  }, [services, date, active, refreshKey]);
 
   return active && snapshot?.services === services && snapshot.date === date && snapshot.enabled
     ? snapshot.visits

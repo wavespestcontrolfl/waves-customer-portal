@@ -671,6 +671,22 @@ const TRIGGER_REGISTRY = {
       link: p.alertLink || '/admin/leads',
     }),
   },
+  // The phone banner 15 minutes before a booked lead callback (bell-banners.js kind lead_callback_reminder,
+  // owner 2026-12-21). lead-callback-scheduler.js writes the 'lead' bell row ("Leads — call {Name} at 8:00 AM")
+  // and names this kind with notifyAdmin's bannerKind; `build` takes the written row's own words. Admin-only.
+  lead_callback_reminder: {
+    label: 'Booked lead callback reminder (15 min before)',
+    category: 'lead',
+    priority: 'high',
+    group: 'Leads & Sales',
+    rule: { area: 'Leads', severity: 'needs-you', who: 'person', expiryDays: 30 },
+    adminRoleOnly: true,
+    build: (p) => ({
+      title: p.alertTitle || 'Leads — booked callback in 15 minutes',
+      body: p.alertBody || 'Open the lead before your phone rings with press 1.',
+      link: p.alertLink || '/admin/leads',
+    }),
+  },
   // The phone banner for an upset caller on a live call (GATE_LIVE_CALL_UPSET_ALERT, bell-banners.js kind live_call_upset,
   // owner 2026-11-16). live-call-upset-alert.js writes the bell row (category live_call_upset, one per call) and names
   // this kind with notifyAdmin's bannerKind; `build` takes the row's own words. The call ends within the hour, so the

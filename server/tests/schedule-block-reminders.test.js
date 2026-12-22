@@ -1,7 +1,12 @@
 const {
+  LEAD_CALLBACK_SOURCE,
+  LEAD_CALLBACK_BLOCK_TYPE,
   ScheduleBlockError,
   createBlock,
   deleteBlock,
+  resolveAdamTechnicianId,
+  upsertLeadCallbackReminderBlock,
+  deleteLeadCallbackReminderBlocks,
   deliverBlockReminder,
   processDueScheduleBlockReminders,
   formatTime12,
@@ -217,5 +222,142 @@ describe('schedule-block-reminders unit guards', () => {
     });
     expect(res).toEqual({ claimed: 1, delivered: 0, errors: 1 });
     expect(db._blockUpdates).toEqual([{ cond: { id: BLOCK_ID }, patch: { reminder_sent_at: null } }]);
+  });
+
+  test('resolveAdamTechnicianId prefers ADAM_TECHNICIAN_ID, then active Adam admin, then first active admin', async () => {
+    const OTHER_ADMIN = '44444444-4444-4444-8444-444444444444';
+    const makeTechConn = (admins) => (table) => {
+      if (table !== 'technicians') throw new Error(`Unexpected table ${table}`);
+      let filter = {};
+      const chain = {
+        where: (cond) => { filter = { ...filter, ...cond }; return chain; },
+        orderBy: () => chain,
+        first: async () => admins.find((a) => a.id === filter.id && a.active !== false) || null,
+        select: async () => admins.filter((a) => a.active !== false && (!filter.role || a.role === filter.role)),
+      };
+      return chain;
+    };
+
+    const prev = process.env.ADAM_TECHNICIAN_ID;
+    try {
+      delete process.env.ADAM_TECHNICIAN_ID;
+      const connWithAdam = makeTechConn([
+        { id: OTHER_ADMIN, name: 'Office Admin', role: 'admin', active: true },
+        { id: ADMIN_ID, name: 'Adam', role: 'admin', active: true },
+      ]);
+      await expect(resolveAdamTechnicianId(connWithAdam)).resolves.toBe(ADMIN_ID);
+
+      const connNoAdam = makeTechConn([
+        { id: OTHER_ADMIN, name: 'Office Admin', role: 'admin', active: true },
+      ]);
+      await expect(resolveAdamTechnicianId(connNoAdam)).resolves.toBe(OTHER_ADMIN);
+
+      process.env.ADAM_TECHNICIAN_ID = OTHER_ADMIN;
+      await expect(resolveAdamTechnicianId(connWithAdam)).resolves.toBe(OTHER_ADMIN);
+    } finally {
+      if (prev === undefined) delete process.env.ADAM_TECHNICIAN_ID;
+      else process.env.ADAM_TECHNICIAN_ID = prev;
+    }
+  });
+
+  test('upsertLeadCallbackReminderBlock writes a non-blocking 15-min ET reminder block with null reminder_at', async () => {
+    const REQUEST_ID = '55555555-5555-4555-8555-555555555555';
+    const rawCalls = [];
+    const conn = (table) => {
+      if (table === 'technicians') {
+        const chain = {
+          where: () => chain,
+          orderBy: () => chain,
+          select: async () => [{ id: ADMIN_ID, name: 'Adam', role: 'admin' }],
+        };
+        return chain;
+      }
+      throw new Error(`Unexpected table ${table}`);
+    };
+    conn.raw = async (sql, bindings) => {
+      rawCalls.push({ sql, bindings });
+      return {
+        rows: [{
+          id: BLOCK_ID,
+          technician_id: bindings[0],
+          date: bindings[1],
+          start_time: bindings[2],
+          end_time: bindings[3],
+          block_type: bindings[4],
+          title: bindings[5],
+          notes: bindings[6],
+          reminder_minutes_before: null,
+          reminder_at: null,
+          source: bindings[7],
+          source_id: bindings[8],
+        }],
+      };
+    };
+
+    const prev = process.env.ADAM_TECHNICIAN_ID;
+    delete process.env.ADAM_TECHNICIAN_ID;
+    try {
+      // 2026-12-21 08:00 AM EST = 13:00Z
+      const winter = await upsertLeadCallbackReminderBlock({
+        requestId: REQUEST_ID,
+        customerName: 'Pat Sample',
+        phone: '+19415550100',
+        scheduledFor: new Date('2026-12-21T13:00:00Z'),
+      }, conn);
+      expect(winter).toMatchObject({
+        technician_id: ADMIN_ID,
+        date: '2026-12-21',
+        start_time: '08:00:00',
+        end_time: '08:15:00',
+        block_type: LEAD_CALLBACK_BLOCK_TYPE,
+        title: 'Callback: Pat Sample',
+        notes: 'Booked lead callback · (941) 555-0100 · Auto-rings at 8:00 AM',
+        reminder_minutes_before: null,
+        reminder_at: null,
+        source: LEAD_CALLBACK_SOURCE,
+        source_id: REQUEST_ID,
+      });
+
+      // 2026-07-15 10:00 AM EDT = 14:00Z
+      const summer = await upsertLeadCallbackReminderBlock({
+        requestId: REQUEST_ID,
+        customerName: 'Pat Sample',
+        phone: '+19415550100',
+        scheduledFor: new Date('2026-07-15T14:00:00Z'),
+      }, conn);
+      expect(summer).toMatchObject({
+        date: '2026-07-15',
+        start_time: '10:00:00',
+        end_time: '10:15:00',
+      });
+      expect(rawCalls).toHaveLength(2);
+      expect(rawCalls[0].sql).toMatch(/ON CONFLICT \(source, source_id\)/);
+    } finally {
+      if (prev === undefined) delete process.env.ADAM_TECHNICIAN_ID;
+      else process.env.ADAM_TECHNICIAN_ID = prev;
+    }
+  });
+
+  test('deleteLeadCallbackReminderBlocks deletes only lead_callback rows for valid UUIDs', async () => {
+    const REQUEST_ID = '55555555-5555-4555-8555-555555555555';
+    const seen = [];
+    const conn = (table) => ({
+      where: (cond) => ({
+        whereIn: (col, ids) => ({
+          del: async () => { seen.push({ table, cond, col, ids }); return ids.length; },
+        }),
+      }),
+    });
+
+    await expect(deleteLeadCallbackReminderBlocks(['not-a-uuid', null], conn)).resolves.toBe(0);
+    expect(seen).toHaveLength(0);
+
+    await expect(deleteLeadCallbackReminderBlocks([REQUEST_ID, REQUEST_ID, 'bad'], conn)).resolves.toBe(1);
+    expect(seen).toEqual([{
+      table: 'tech_schedule_blocks',
+      cond: { source: LEAD_CALLBACK_SOURCE },
+      col: 'source_id',
+      ids: [REQUEST_ID],
+    }]);
   });
 });

@@ -336,4 +336,20 @@ describe('integration health', () => {
     expect(byId.perplexity.health.status).toBe('connected');
     expect(byId.perplexity.health.checkMode).toBe('sync');
   });
+
+  test('Perplexity reads Paused, not degraded, when the owner turned the mention checks off', async () => {
+    const lastRun = new Date(Date.now() - 35 * 86_400_000).toISOString();
+    mockDbState.perplexityLastRunAt = lastRun;
+    process.env.PERPLEXITY_API_KEY = 'pplx-key';
+    tokenHealth.getAll.mockResolvedValue([]);
+    const perplexityHealth = async () => (await getIntegrationHealth()).integrations.find((i) => i.id === 'perplexity').health;
+
+    process.env.LLM_MENTIONS_MAX_PROBES = '0';
+    expect(await perplexityHealth()).toMatchObject({
+      status: 'unknown', reason: 'Paused: the daily AI mention checks are turned off.', lastCheckedAt: lastRun,
+    });
+
+    delete process.env.LLM_MENTIONS_MAX_PROBES;
+    expect((await perplexityHealth()).status).toBe('degraded');
+  });
 });

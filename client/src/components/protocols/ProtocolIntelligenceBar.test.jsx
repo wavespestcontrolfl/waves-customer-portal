@@ -176,6 +176,41 @@ it("requires an explicit use for broad lookups and clears the opened rate on swi
   expect(screen.queryByText("Other use")).toBeNull();
 });
 
+it("offers the reviewed uses by title when a common pest name misses the label row", async () => {
+  const row = (useSite, targets, quote) => ({ useSite, targets, method: "Spray", quote, url: "https://example.test/a.pdf#page=7", page: 7 });
+  const labelRows = [row("Indoors", "Ants (excluding Pharaoh)", "Ant passage"), row("Nest", "Paper Wasps, Yellowjackets", "Wasp passage")];
+  adminFetch.mockImplementationOnce(async () => ({ ok: true, json: async () => ({ services, products }) }))
+    .mockImplementationOnce(async () => ({ ok: true, json: async () => ({ available: true, products: [{ ...products[0], directions: labelRows }] }) }));
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  await screen.findByText("Monthly service");
+  ask("Training A mix rate for ants");
+  const ants = await screen.findByRole("button", { name: /Ants \(excluding Pharaoh\)/ });
+  expect(screen.getByText(/No reviewed match for those words/)).toBeVisible();
+  expect(screen.queryByText(/passage$/)).toBeNull();
+  fireEvent.click(ants);
+  expect(screen.getByText("Ant passage")).toBeVisible();
+  expect(screen.queryByText("Wasp passage")).toBeNull();
+  // The next question starts with every passage closed.
+  ask("rate for wasps");
+  expect(await screen.findByRole("button", { name: /Paper Wasps/ })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText(/passage$/)).toBeNull();
+});
+
+it("does not list another product's uses when one product in the service matches", async () => {
+  const other = { useSite: "Attic", targets: "Moths", method: "Dust", quote: "Moth passage", url: "https://example.test/b.pdf#page=1", page: 1 };
+  adminFetch.mockImplementationOnce(async () => ({ ok: true, json: async () => ({ services, products }) }))
+    .mockImplementationOnce(async () => ({ ok: true, json: async () => ({ available: true, service: services[0], safetyRules: [], primaryLines: [], secondaryLines: [],
+      products: [{ ...products[0], directions }, { ...products[1], directions: [other] }] }) }));
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  fireEvent.click(await screen.findByText("Monthly service"));
+  await screen.findByRole("button", { name: "Mix rate" });
+  ask("rate for ants");
+  expect(await screen.findByText("Reviewed passage")).toBeVisible();
+  expect(screen.getByText(/No reviewed match for that use/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Moths/ })).toBeNull();
+  expect(screen.queryByText("Moth passage")).toBeNull();
+});
+
 it("keeps a compound site and method intact while matching individual listed pests", () => {
   const item = { product: "Training A", searchAlias: "Demo", epa: "100-1",
     directions: [{ useSite: "Florida, exterior wall", targets: "Ants, mites", method: "Spray, equipment limits apply" }] };

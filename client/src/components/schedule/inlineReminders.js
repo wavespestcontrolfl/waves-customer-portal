@@ -10,6 +10,8 @@ import { formatTimeWindow } from './timeWindow';
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 const ZIP5_RE = /\b(\d{5})(?:-\d{4})?\b/;
 export const DEFAULT_REMINDER_DURATION_MIN = 30;
+export const CALLBACK_BLOCK_SOURCE = 'lead_callback';
+export const DEFAULT_CALLBACK_DURATION_MIN = 15;
 
 export function parseReminderMinutes(hhmm) {
   if (!hhmm || typeof hhmm !== 'string') return null;
@@ -178,6 +180,46 @@ export function interleaveMobileRows({ rows, sorted, reminders, dateStr, parseTi
   return interleaveWithReminders(rows, inline, (entry) => (
     entry.svc ? parseTime(entry.svc.windowStart) : entry.hour * 60
   ));
+}
+
+function callbackDurationMinutes(startMin, rawEnd) {
+  const endMin = parseReminderMinutes(String(rawEnd || '').slice(0, 5));
+  if (endMin == null || endMin <= startMin) return DEFAULT_CALLBACK_DURATION_MIN;
+  return Math.max(15, Math.min(480, endMin - startMin));
+}
+
+function projectCallbackBlock(b) {
+  if (!b || b.source !== CALLBACK_BLOCK_SOURCE || !b.date) return null;
+  const rawStart = String(b.startTime || b.start_time || '').slice(0, 5);
+  const startMin = parseReminderMinutes(rawStart);
+  if (startMin == null) return null;
+  return {
+    id: `block:${b.id}`,
+    blockId: b.id,
+    source: CALLBACK_BLOCK_SOURCE,
+    sourceId: b.sourceId || b.source_id || null,
+    isScheduleBlockCallback: true,
+    kind: 'lead_callback',
+    status: 'active',
+    title: b.title || 'Booked callback',
+    notes: b.notes || null,
+    reminderDate: b.date,
+    reminderTime: rawStart,
+    durationMinutes: callbackDurationMinutes(startMin, b.endTime || b.end_time),
+    assignedToId: b.technicianId || b.technician_id || null,
+    address: null,
+    lat: null,
+    lng: null,
+  };
+}
+
+export function callbackBlocksToInlineReminders(scheduleBlocks = []) {
+  return (scheduleBlocks || []).map(projectCallbackBlock).filter(Boolean);
+}
+
+export function mergeCallbackBlockReminders(reminders = [], scheduleBlocks = []) {
+  const callbacks = callbackBlocksToInlineReminders(scheduleBlocks);
+  return callbacks.length ? [...(reminders || []), ...callbacks] : (reminders || []);
 }
 
 export function buildTimedGridReminders(reminders = [], { dayStartHour, dayEndHour, slotMin, minutesToHHMM }) {

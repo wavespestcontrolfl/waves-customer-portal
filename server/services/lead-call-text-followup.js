@@ -290,7 +290,7 @@ const BELL_RETRY_DELAYS_MS = [0, 2000, 10000];
 
 // One Leads bell per request, tried 3 times; only a written, deduped or
 // deliberately held row counts (the ring's own rule, lead-call-reply-ring.js).
-async function raiseLeadBell({ customer, leadId, requestId, why, actions = null, key = 'lead-call-text-followup' }, delaysMs = BELL_RETRY_DELAYS_MS) {
+async function raiseLeadBell({ customer, leadId, requestId, why, actions = null, key = 'lead-call-text-followup', bannerKind = null }, delaysMs = BELL_RETRY_DELAYS_MS) {
   const { raiseAdminAlert } = require('./admin-alert-compose');
   const { fitAction } = require('./admin-alert-names');
   const { _test: { bellSettled } } = require('./lead-call-reply-ring');
@@ -311,7 +311,10 @@ async function raiseLeadBell({ customer, leadId, requestId, why, actions = null,
     if (delay) await new Promise((resolve) => { setTimeout(resolve, delay); });
     try {
       const result = await raiseAdminAlert('lead', spec, {
-        bell: true, dedupeKey: `${key}:${requestId}`, metadata: { leadId, customerId: customer.id, leadCallbackRequestId: requestId },
+        bell: true,
+        dedupeKey: `${key}:${requestId}`,
+        ...(bannerKind ? { bannerKind } : {}),
+        metadata: { leadId, customerId: customer.id, leadCallbackRequestId: requestId },
       });
       if (bellSettled(result)) return true;
     } catch (err) {
@@ -320,6 +323,41 @@ async function raiseLeadBell({ customer, leadId, requestId, why, actions = null,
   }
   logger.error(`[lead-call-text-followup] bell not delivered for customer ${customer.id} after ${delaysMs.length} tries (request ${requestId})`);
   return false;
+}
+
+async function syncCallbackReminderBlock({ request, customer, scheduledFor }) {
+  try {
+    const { upsertLeadCallbackReminderBlock } = require('./schedule-block-reminders');
+    await upsertLeadCallbackReminderBlock({
+      requestId: request?.id,
+      customerName: fullName(customer),
+      phone: request?.phone || customer?.phone || null,
+      scheduledFor,
+    });
+  } catch (err) {
+    logger.warn(`[lead-call-text-followup] callback reminder block sync failed for request ${request?.id} (${errCode(err)})`);
+  }
+}
+
+async function removeCallbackReminderBlocks(requestIds) {
+  if (!requestIds?.length) return;
+  try {
+    const { deleteLeadCallbackReminderBlocks } = require('./schedule-block-reminders');
+    await deleteLeadCallbackReminderBlocks(requestIds);
+  } catch (err) {
+    logger.warn(`[lead-call-text-followup] callback reminder block cleanup failed (${errCode(err)})`);
+  }
+}
+
+async function cancelOpenCallRequestsForText(trx, kind, phoneMatch, now) {
+  if (kind !== 'text_reply') return [];
+  const rows = await trx('lead_callback_requests')
+    .whereIn('state', ['asked', 'scheduled'])
+    .where({ kind: 'call_request' })
+    .whereRaw(...phoneMatch)
+    .update({ state: 'cancelled', updated_at: now })
+    .returning('id');
+  return (rows || []).map((r) => (r && typeof r === 'object' ? r.id : r)).filter(Boolean);
 }
 
 // Settles only a row still in the claimed state: a TEXT answer or a
@@ -387,13 +425,10 @@ async function startFollowup({ customer, fromPhone, smsLogId, kind, now }) {
     // A TEXT answer replaces an open night ask: the lead chose text instead.
     // Closed even when no new text goes out, so their next reply reaches intake.
     // A booked call is cancelled the same way: the lead switched to text.
-    if (kind === 'text_reply') {
-      await trx('lead_callback_requests').whereIn('state', ['asked', 'scheduled']).where({ kind: 'call_request' }).whereRaw(...phoneMatch)
-        .update({ state: 'cancelled', updated_at: now });
-    }
-    if (await sentKindRecently({ digits, kind, now }, trx)) return { reason: 'sent_today' };
+    const cancelledCallIds = await cancelOpenCallRequestsForText(trx, kind, phoneMatch, now);
+    if (await sentKindRecently({ digits, kind, now }, trx)) return { reason: 'sent_today', cancelledCallIds };
     const open = await trx('lead_callback_requests').whereIn('state', ['asked', 'scheduled']).whereRaw(...phoneMatch).first('id');
-    if (open) return { reason: 'open_followup' };
+    if (open) return { reason: 'open_followup', cancelledCallIds };
     const [row] = await trx('lead_callback_requests').insert({
       customer_id: customer.id,
       lead_id: leadId,
@@ -403,8 +438,9 @@ async function startFollowup({ customer, fromPhone, smsLogId, kind, now }) {
       request_sms_log_id: smsLogId,
       target_date: kind === 'call_request' ? targetDateFor(now) : null,
     }).returning(['id']);
-    return { requestId: row.id };
+    return { requestId: row.id, cancelledCallIds };
   });
+  await removeCallbackReminderBlocks(claim.cancelledCallIds);
   if (!claim.requestId) return { action: 'none', reason: claim.reason };
   const { requestId } = claim;
 
@@ -485,11 +521,15 @@ async function answerTimeAsk({ customer, request, body, smsLogId, now }) {
   const start = Math.ceil(parsed.minutes / SLOT_MINUTES) * SLOT_MINUTES;
   const booked = await bookSlot({ ...request, target_date: dateText(request.target_date) }, start, now);
   if (!booked) return toOwner(`Asked for a call at ${asked}; no call slot is free after that time.`);
+  await syncCallbackReminderBlock({ request, customer, scheduledFor: booked });
 
   const dayWord = etDateString(booked) === etDateString(now) ? 'today' : 'tomorrow';
   const confirm = `You're all set. We'll call you ${dayWord} at ${formatETTime(booked)}.`;
   const outcome = await sendFollowup({ customer, phone: request.phone, body: confirm, kind: 'call_confirm', requestId: request.id, requireState: 'scheduled' });
   const still = await db('lead_callback_requests').where({ id: request.id }).first('state');
+  if (still?.state === 'cancelled') {
+    await removeCallbackReminderBlocks([request.id]);
+  }
   if (outcome === 'not_sent' && still?.state === 'scheduled') {
     await raiseLeadBell({ customer, leadId: request.lead_id, requestId: request.id, why: `Call booked for ${formatETTime(booked)}; our confirmation text did not send.` });
   }
@@ -571,6 +611,6 @@ module.exports = {
   EARLY_MORNING_CALL_BODY,
   FORM_SERVICE_PHRASES,
   _test: { targetDateFor, slotInstant, bookSlot, dateText, formAwareTextBody, formAwareSubmissionContext, afterHoursCallBody, parseCallTimeForDay },
-  // For lead-callback-scheduler.js (part 2b): the same send and bell rules.
-  _shared: { sendFollowup, raiseLeadBell },
+  // For lead-callback-scheduler.js (part 2b): the same send, bell, and block cleanup rules.
+  _shared: { sendFollowup, raiseLeadBell, removeCallbackReminderBlocks },
 };

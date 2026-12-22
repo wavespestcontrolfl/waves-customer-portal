@@ -44,6 +44,7 @@ describe('alert sounds map', () => {
     expect(soundForTrigger('new_job_application')).toBe('waves-lead.caf');
     expect(soundForTrigger('job_applicant_reply')).toBe('waves-email.caf');
     expect(soundForTrigger('job_interview_booked')).toBe('waves-reminder.caf');
+    expect(soundForTrigger('lead_callback_reminder')).toBe('waves-reminder.caf');
   });
 
   test('the map is frozen', () => {

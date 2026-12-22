@@ -72,7 +72,9 @@ const {
   reserviceLanesForCustomer,
   openReserviceCallbacks,
   reserviceLaneAvailability,
+  lanesCoveredElsewhere,
 } = require('../services/reservice-scheduler');
+const { alertStuck, emptyTimesReason, failedStatusReason } = require('../services/booking-page-alert');
 const {
   RESERVICE_PEST_CHOICES,
   normalizeRequestPests,
@@ -168,6 +170,23 @@ async function reserviceLocationReviewRequired(customer, database = db) {
   return reviewed?.permanent === true
     && !reviewed.location
     && reviewed.reason === 'address_review_required';
+}
+
+// Why this customer's visit cannot be booked online at the address on their account, or null: the address is under
+// review, or the plan covers only another home for every one of `lanes`.
+async function addressHold(customer, lanes) {
+  if (await reserviceLocationReviewRequired(customer)) return 'address_review';
+  try {
+    const elsewhere = await lanesCoveredElsewhere(customer, lanes);
+    return lanes.length && elsewhere.length === lanes.length ? 'other_address' : null;
+  } catch (err) {
+    logger.warn(`[reservice-public] plan address check failed for customer ${customer.id}: ${err.code || err.name || 'error'}`);
+    return null;
+  }
+}
+
+function alertStuckCustomer(customer, reason, { req = null, pick = null } = {}) {
+  alertStuck({ req, page: 'reservice', reason, subject: { type: 'customer', id: customer?.id }, customerId: customer?.id, person: customer || {}, pick });
 }
 
 function locationReviewFailure() {
@@ -314,14 +333,15 @@ function reserviceAvailabilityPayload(availability, range) {
 // Lane state for the payload: which lanes the customer holds, and per lane
 // whether an open callback already blocks it (with the tie-in reschedule
 // link). Returns { lanes: [...payload rows], bookableLanes: ['pest',...] }.
-async function resolveLaneState(customer, laneCatalog, database = db) {
+async function resolveLaneState(customer, laneCatalog, database = db, { mustCheck = false } = {}) {
   // Churned/deactivated rows keep their token but lose eligibility — the
   // page renders the friendly not-eligible state with the office contacts.
   // Codex round-11 P2 (PR #5336): the SAME shared computation the SMS promise
   // validators use (reservice-scheduler.reserviceLaneAvailability).
   // A coordinated read must propagate cancellation before the transaction
   // becomes unusable. The public page keeps its existing fail-soft verdict.
-  const { eligible, open } = await reserviceLaneAvailability(customer, database, { strict: database !== db });
+  const { eligible, open, checkFailed } = await reserviceLaneAvailability(customer, database, { strict: database !== db });
+  if (mustCheck && checkFailed) throw new Error('re-service eligibility could not be read');
   const lanes = eligible
     .filter((lane) => laneCatalog[lane])
     .map((lane) => ({
@@ -332,6 +352,7 @@ async function resolveLaneState(customer, laneCatalog, database = db) {
   return {
     lanes,
     bookableLanes: lanes.filter((l) => !l.alreadyBooked).map((l) => l.key),
+    planCheck: checkFailed ? { payload: { check_failed: true }, reason: 'plan_check_failed' } : { payload: {}, reason: null },
   };
 }
 
@@ -359,7 +380,7 @@ router.get('/:token', async (req, res, next) => {
   try {
     const pageState = await pageLaneState(req.params.token);
     if (!pageState) return res.status(404).json({ error: 'Not found' });
-    const { customer, laneCatalog, lanes, bookableLanes } = pageState;
+    const { customer, laneCatalog, lanes, bookableLanes, planCheck } = pageState;
     // Customer-page-view log (bots/staff skipped, deduped, never blocks).
     void recordPageView({ req, page: 'reservice', customerId: customer.id, subjectType: 'customer', subjectId: customer.id });
 
@@ -369,6 +390,7 @@ router.get('/:token', async (req, res, next) => {
         : (bookableLanes.length === 0 ? 'already_booked' : 'bookable'),
       customerFirstName: customer.first_name || null,
       lanes,
+      ...planCheck.payload,
       ...(bookableLanes.length
         ? {
           pestChoices: Object.fromEntries(bookableLanes.map((key) => [key, RESERVICE_PEST_CHOICES[key]])),
@@ -377,6 +399,7 @@ router.get('/:token', async (req, res, next) => {
         : {}),
     };
     if (bookableLanes.length === 0) {
+      alertStuckCustomer(customer, planCheck.reason, { req });
       return res.json({ ...base, availability: null });
     }
     const booking = require('./booking');
@@ -394,7 +417,9 @@ router.get('/:token', async (req, res, next) => {
     if (capacityEnabled() && browseLanes.length > 1) {
       return res.json({ ...base, availability: null });
     }
-    if (await reserviceLocationReviewRequired(customer)) {
+    const hold = await addressHold(customer, browseLanes);
+    if (hold) {
+      alertStuckCustomer(customer, hold, { req });
       return res.json({ ...base, availability: null, location_review_required: true });
     }
     const browseDuration = Math.max(...browseLanes.map((lane) => laneCatalog[lane].durationMinutes));
@@ -406,6 +431,7 @@ router.get('/:token', async (req, res, next) => {
     } catch (err) {
       logger.error(`[reservice-public] availability failed for customer ${customer.id}: ${err.message}`);
     }
+    alertStuckCustomer(customer, emptyTimesReason(availability), { req });
 
     return res.json({
       ...base,
@@ -445,7 +471,7 @@ router.post('/:token/find-slots', findSlotsLimiter, async (req, res, next) => {
     if (capacityEnabled() && browseLanes.length > 1) {
       return res.status(400).json({ error: 'Choose a service before searching for times.' });
     }
-    if (await reserviceLocationReviewRequired(customer)) {
+    if (await addressHold(customer, browseLanes)) {
       return res.status(409).json(locationReviewFailure());
     }
 
@@ -508,8 +534,9 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
   const requestedPests = normalizeRequestPests(req.body?.pests, lane);
   const requestedPestLabels = requestedPests ? pestLabels(requestedPests, lane) : [];
 
+  let customer = null;
   try {
-    const customer = await loadByToken(req.params.token);
+    customer = await loadByToken(req.params.token);
     if (!customer) return res.status(404).json({ error: 'Not found' });
 
     // Owner 2026-10-02: any text counts; a pest chip alone does not replace
@@ -523,7 +550,8 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     }
 
     const laneCatalog = await loadLaneCatalog();
-    const { lanes, bookableLanes } = await resolveLaneState(customer, laneCatalog);
+    // mustCheck: could not check is a failure on our side, not "no plan".
+    const { lanes, bookableLanes } = await resolveLaneState(customer, laneCatalog, db, { mustCheck: true });
     const laneRow = lanes.find((l) => l.key === lane);
     if (!laneRow) {
       return res.status(409).json({
@@ -542,7 +570,9 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       });
     }
     const catalog = laneCatalog[lane];
-    if (await reserviceLocationReviewRequired(customer)) {
+    const hold = await addressHold(customer, [lane]);
+    if (hold) {
+      alertStuckCustomer(customer, hold, { pick: { date, startTime } });
       return res.status(409).json(locationReviewFailure());
     }
 
@@ -570,6 +600,18 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     // refuses it (LOCATION_CHANGED_RETRY, handled below).
     let rebuildLocation = null;
     const serviceIdentity = { catalogServiceKey: catalog.serviceKey, serviceType: catalog.serviceType };
+    // Fresh times for a customer whose pick was refused; null when they can't be built (the page then reloads).
+    const freshTimes = async (who) => {
+      try {
+        const fresh = await buildAvailabilityForCustomer(who, {
+          ...range, config, duration: catalog.durationMinutes, lanes: [lane], serviceIdentity,
+        });
+        return fresh ? reserviceAvailabilityPayload(fresh, range) : null;
+      } catch (err) {
+        logger.warn(`[reservice-public] refresh availability failed for customer ${who.id}: ${err.message}`);
+        return null;
+      }
+    };
     const dayAvailability = await buildAvailabilityForCustomer(customer, {
       rangeFrom: date,
       rangeTo: date,
@@ -583,18 +625,10 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     const day = dayAvailability?.days?.find((d) => d.date === date);
     const slot = day?.slots?.find((s) => s.start_time === startTime);
     if (!slot) {
-      let refreshed = null;
-      try {
-        refreshed = await buildAvailabilityForCustomer(customer, {
-          ...range, config, duration: catalog.durationMinutes, lanes: [lane], serviceIdentity,
-        });
-      } catch (err) {
-        logger.warn(`[reservice-public] refresh availability failed for customer ${customer.id}: ${err.message}`);
-      }
       return res.status(409).json({
         error: 'That time is no longer open. Here are the latest available times.',
         code: 'SLOT_TAKEN',
-        availability: refreshed ? reserviceAvailabilityPayload(refreshed, range) : null,
+        availability: await freshTimes(customer),
       });
     }
 
@@ -659,34 +693,23 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
         if (locationChanged || await reserviceLocationReviewRequired(currentCustomer)) {
           return res.status(409).json(locationReviewFailure());
         }
-        let refreshed = null;
-        try {
-          refreshed = await buildAvailabilityForCustomer(currentCustomer, {
-            ...range, config, duration: catalog.durationMinutes, lanes: [lane], serviceIdentity,
-          });
-        } catch { /* answer without the refresh; the client reloads */ }
         return res.status(409).json({
           error: 'Your account details changed while we were booking. Please choose a time again.',
           code: 'SLOT_TAKEN',
-          availability: refreshed ? reserviceAvailabilityPayload(refreshed, range) : null,
+          availability: await freshTimes(currentCustomer),
         });
       }
       // Any other 409 out of the transaction is a slot-level race
       // (SLOT_TAKEN) — refresh the list so the page recovers in
       // one step, the same shape the pre-check above answers with.
       if (result.status === 409) {
-        let refreshed = null;
-        try {
-          refreshed = await buildAvailabilityForCustomer(customer, {
-            ...range, config, duration: catalog.durationMinutes, lanes: [lane], serviceIdentity,
-          });
-        } catch { /* answer without the refresh */ }
         return res.status(409).json({
           error: result.error,
           code: 'SLOT_TAKEN',
-          availability: refreshed ? reserviceAvailabilityPayload(refreshed, range) : null,
+          availability: await freshTimes(customer),
         });
       }
+      alertStuckCustomer(customer, failedStatusReason(result.status), { pick: { date, startTime } });
       return res.status(result.status || 500).json({ error: result.error });
     }
 
@@ -725,6 +748,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     });
   } catch (err) {
     next(err);
+    alertStuckCustomer(customer, 'confirm_failed', { pick: { date, startTime } });
   }
 });
 

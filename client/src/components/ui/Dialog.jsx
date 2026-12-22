@@ -12,7 +12,14 @@ import useModalFocus from '../../hooks/useModalFocus';
 import { cn } from './cn';
 import { useUiDensity } from './UiSurface';
 
-const DialogTitleContext = createContext(null);
+const DialogContext = createContext(null);
+
+// The bottom 140 px of an upright phone sit under Safari's toolbar and the tab bar (owner rule
+// 2026-12-02). A dialog that fills the phone keeps its last buttons above them: the footer carries
+// the space, or the body when nothing follows it (owner 2026-12-21: one shared fix, not a class on
+// every dialog). Sheet.jsx carries the same two classes.
+const PHONE_SAFE_BOTTOM = 'max-md:portrait:pb-[140px]';
+const PHONE_SAFE_BOTTOM_LAST = 'max-md:portrait:last:pb-[140px]';
 
 // Hand-rolled modal. If focus-trap edge cases accumulate, swap the root
 // for @radix-ui/react-dialog (see DECISIONS.md 2026-04-18 entry on primitives).
@@ -118,9 +125,9 @@ export function Dialog({
           className
         )}
       >
-        <DialogTitleContext.Provider value={{ titleId, registerTitle }}>
+        <DialogContext.Provider value={{ titleId, registerTitle, fillsPhone: !isCompact }}>
           {children}
-        </DialogTitleContext.Provider>
+        </DialogContext.Provider>
       </div>
     </div>,
     document.body
@@ -142,7 +149,7 @@ export function DialogHeader({ className, children, ...rest }) {
 }
 
 export function DialogTitle({ id, className, children, ...rest }) {
-  const context = useContext(DialogTitleContext);
+  const context = useContext(DialogContext);
   const resolvedId = id || context?.titleId;
   const registerTitle = context?.registerTitle;
   // Register the rendered ID, including a caller's custom ID. Depending on
@@ -163,18 +170,21 @@ export function DialogTitle({ id, className, children, ...rest }) {
 }
 
 export function DialogBody({ className, children, ...rest }) {
+  const context = useContext(DialogContext);
   return (
-    <div className={cn('p-5 min-h-0 overflow-y-auto overscroll-contain', className)} {...rest}>
+    <div className={cn('p-5 min-h-0 overflow-y-auto overscroll-contain', context?.fillsPhone && PHONE_SAFE_BOTTOM_LAST, className)} {...rest}>
       {children}
     </div>
   );
 }
 
 export function DialogFooter({ className, children, ...rest }) {
+  const context = useContext(DialogContext);
   return (
     <div
       className={cn(
         'ui-dialog-footer px-5 py-3 border-t border-hairline border-zinc-200 flex flex-wrap justify-end gap-2 shrink-0',
+        context?.fillsPhone && PHONE_SAFE_BOTTOM,
         className
       )}
       {...rest}

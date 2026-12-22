@@ -349,11 +349,11 @@ describe('the Dispatch weather chip', () => {
     expect(chip([talak, alpine], [10, 10])).toBeNull();
   });
 
-  test('a caution comes before "Weather unknown" (a missing forecast), and other days wait', () => {
+  test('a caution comes before "Weather unknown" (a missing forecast), and other days say nothing', () => {
     // Talak has no start-hour reading (unknown); Sedgehammer's rain is still said.
     expect(chip([talak, sedgehammer], [null, 0, 70])).toEqual({ kind: 'weather', status: 'caution', label: 'Rain caution' });
     expect(chip([talak], [null])).toEqual({ kind: 'weather', status: 'unknown', label: 'Weather unknown' });
-    expect(chip([talak], [10], false)).toEqual({ kind: 'weather', status: 'unknown', label: 'Weather on visit day' });
+    expect(chip([talak], [null], false)).toBeNull();
   });
 });
 

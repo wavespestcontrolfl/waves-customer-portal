@@ -4,6 +4,7 @@ let mockFrozenRodentSetup = 0;
 let mockTermiteSignBeforePay = false;
 jest.mock('../services/estimate-converter', () => ({
   convertEstimate: jest.fn(),
+  saveLawnProfileFromEstimate: jest.fn(),
   // The add-on classifier's evidence the bar card pins (tests set it).
   otherPlanRowsPin: jest.fn(async () => ''),
   // Sign-before-pay predicate (codex #4819 r7) — tests flip it to exercise
@@ -273,6 +274,24 @@ describe('estimate manual acceptance', () => {
     // One-way: only ever SETS commercial (no-op when already commercial).
     expect(stamp.rawClause).toBe("coalesce(property_type, '') <> 'commercial'");
     expect(stamp.patch).toEqual({ property_type: 'commercial' });
+  });
+
+  // Owner 2026-12-21. What the save writes is checked on a real database, through this same function, in
+  // estimate-accept-new-customer-billing-mode.postgres.test.js.
+  test('a one-time win saves its lawn facts itself; a monthly win leaves them to the converter', async () => {
+    const { saveLawnProfileFromEstimate } = require('../services/estimate-converter');
+    const data = { inputs: { grassType: 'zoysia' }, result: { oneTime: { items: [{ service: 'one_time_lawn', price: 120 }] } } };
+    const win = async (monthly) => {
+      saveLawnProfileFromEstimate.mockClear();
+      const estimate = { id: 'estimate-lawn', status: 'sent', customer_id: 'customer-3', sent_at: '2026-08-20T12:00:00.000Z', accepted_at: null, monthly_total: monthly, onetime_total: '120.00', estimate_data: JSON.stringify(data) };
+      const estimateConverter = { convertEstimate: jest.fn().mockResolvedValue({}) };
+      await markEstimateManuallyAccepted({
+        estimateId: estimate.id, adminUserId: 'admin-1', database: makeDb(estimate).database, leadLinkService: { markLinkedLeadEstimateAccepted: jest.fn().mockResolvedValue() }, estimateConverter,
+      });
+      return { converted: estimateConverter.convertEstimate.mock.calls.length, saved: saveLawnProfileFromEstimate.mock.calls.map((call) => call[1]) };
+    };
+    expect(await win(null)).toEqual({ converted: 0, saved: [{ customerId: 'customer-3', estimate: expect.objectContaining({ id: 'estimate-lawn' }), estimateData: expect.objectContaining(data) }] });
+    expect(await win('55.00')).toEqual({ converted: 1, saved: [] });
   });
 
   test('residential one-time win never touches property_type', async () => {

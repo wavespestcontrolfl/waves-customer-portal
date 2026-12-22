@@ -61,7 +61,7 @@ function reminderBody(customer) {
 
 // ── 15 minutes before ────────────────────────────────────────────────────
 async function sendReminders(now) {
-  const { sendFollowup, raiseLeadBell } = shared();
+  const { sendFollowup, raiseLeadBell, removeCallbackReminderBlocks } = shared();
   const rows = await db('lead_callback_requests')
     .where({ state: 'scheduled' }).whereNull('reminded_at')
     .where('scheduled_for', '>', now)
@@ -76,6 +76,7 @@ async function sendReminders(now) {
     // a customer who booked it answering our current-customer quote text does.
     if (await customerBlocker({ customer, digits: phoneDigits(row.phone), asOf: row.created_at })) {
       await db('lead_callback_requests').where({ id: row.id, state: 'scheduled' }).update({ state: 'cancelled', updated_at: now });
+      await removeCallbackReminderBlocks([row.id]);
       continue;
     }
     const adamPaused = await isForwardNumberPaused(adamPhone(), db);
@@ -83,6 +84,7 @@ async function sendReminders(now) {
     const time = formatETTime(new Date(row.scheduled_for));
     const rung = await raiseLeadBell({
       customer, leadId: row.lead_id, requestId: row.id, key: 'lead-callback-reminder',
+      bannerKind: 'lead_callback_reminder',
       actions: [(who) => `call ${who} at ${time}`, (who) => `call ${who}`],
       why: adamPaused
         ? 'Booked call in 15 minutes; your incoming call ring is paused, so no reminder text went out.'
@@ -179,8 +181,23 @@ async function releaseRingClaim(id, fromState, now) {
     .update({ state: 'scheduled', ring_claimed_at: null, updated_at: now });
 }
 
+async function recordRingOutcome(row, result, now, removeCallbackReminderBlocks) {
+  if (result?.reason === 'existing_customer') {
+    await removeCallbackReminderBlocks([row.id]);
+    return false;
+  }
+  if (RETRY_RING_REASONS.has(result.reason)) {
+    await releaseRingClaim(row.id, 'scheduled', now);
+    return false;
+  }
+  if (result.callLogId) {
+    await db('lead_callback_requests').where({ id: row.id }).update({ ring_call_log_id: result.callLogId, updated_at: now });
+  }
+  return Boolean(result.rang);
+}
+
 async function ringDue(now) {
-  const { raiseLeadBell } = shared();
+  const { raiseLeadBell, removeCallbackReminderBlocks } = shared();
   const { placeRing } = require('./lead-call-reply-ring');
   const stale = new Date(now.getTime() - STALE_RING_CLAIM_MS);
   const unclaimed = (q) => q.whereNull('ring_claimed_at').orWhere('ring_claimed_at', '<', stale);
@@ -202,6 +219,7 @@ async function ringDue(now) {
       const customer = await loadCustomer(row.customer_id);
       if (!customer) {
         await db('lead_callback_requests').where({ id: row.id }).update({ state: 'cancelled', updated_at: now });
+        await removeCallbackReminderBlocks([row.id]);
         continue;
       }
       if (handOff) {
@@ -212,14 +230,7 @@ async function ringDue(now) {
         continue;
       }
       const result = await placeRing({ customer, fromPhone: row.phone, now, blocker: bookedRingBlocker(row.id) });
-      if (RETRY_RING_REASONS.has(result.reason)) {
-        await releaseRingClaim(row.id, 'scheduled', now);
-        continue;
-      }
-      if (result.callLogId) {
-        await db('lead_callback_requests').where({ id: row.id }).update({ ring_call_log_id: result.callLogId, updated_at: now });
-      }
-      if (result.rang) rang += 1;
+      if (await recordRingOutcome(row, result, now, removeCallbackReminderBlocks)) rang += 1;
     } catch (err) {
       // Nothing rang (placeRing throws only before any call exists): free the
       // claim so the next tick tries again, or hands the call off once late.

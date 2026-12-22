@@ -37,7 +37,7 @@ import { useBulkSlotConflicts } from './useSlotConflicts';
 import { openHoursForTech, formatOpenHour, hourToHHMM, useHourClock } from './openHours';
 import { useBoardOpenTimes, LitHours } from './BoardOpenTimes';
 import { getAdminUser } from '../../lib/adminAuth';
-import { buildTimedGridReminders } from './inlineReminders';
+import { buildTimedGridReminders, mergeCallbackBlockReminders, parseReminderMinutes, reminderDurationMinutes } from './inlineReminders';
 import { TimeGridReminderBlock } from './InlineReminderCard';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -954,6 +954,28 @@ function SlotDroppable({ techId, slotIdx, onCreateStart, takesNew = true }) {
   );
 }
 
+function columnRemindersForTech(reminders, scheduleBlocks, techId) {
+  return mergeCallbackBlockReminders(reminders, scheduleBlocks).filter((r) => String(r.assignedToId) === String(techId));
+}
+
+function openHourLabelAlignment(h, reminders) {
+  const start = h * 60;
+  const mid = start + 30;
+  const end = start + 60;
+  let topHalf = false;
+  let bottomHalf = false;
+  for (const r of reminders || []) {
+    const rStart = parseReminderMinutes(r?.reminderTime);
+    if (rStart == null) continue;
+    const rEnd = rStart + Math.max(SLOT_MIN, reminderDurationMinutes(r));
+    if (rStart < mid && rEnd > start) topHalf = true;
+    if (rStart < end && rEnd > mid) bottomHalf = true;
+  }
+  if (topHalf && !bottomHalf) return 'items-end pb-1.5';
+  if (bottomHalf && !topHalf) return 'items-start pt-1.5';
+  return 'items-center';
+}
+
 function renderColumnReminderBlocks({ timedReminders, lanes, reminderBusyId, onReminderStatusChange, onEditReminder }) {
   return timedReminders.map(({ reminder, dispStart, durationMin }) => {
     const lane = lanes.get(`rem:${reminder.id}`) || { laneIdx: 0, laneCount: 1 };
@@ -1104,8 +1126,8 @@ function TechColumn({ tech, services, reminders, onReminderStatusChange, onEditR
               // hour (it shows while focused).
               ? 'sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:z-[3] focus-visible:flex focus-visible:items-center focus-visible:gap-2 focus-visible:rounded-xs focus-visible:border focus-visible:border-zinc-900 focus-visible:bg-zinc-50 focus-visible:px-2 focus-visible:text-ink-tertiary u-focus-ring'
               : cn(
-                'absolute z-[2] flex items-center justify-between rounded-xs border border-dashed border-zinc-300 bg-zinc-50 text-ink-tertiary focus-visible:border-zinc-900 u-focus-ring',
-                freedHours.has(h) ? 'cursor-pointer hover:border-zinc-900' : 'pointer-events-none',
+                'absolute z-[2] flex justify-between rounded-xs border border-dashed border-zinc-300 bg-zinc-50 text-ink-tertiary focus-visible:border-zinc-900 u-focus-ring',
+                openHourLabelAlignment(h, reminders), freedHours.has(h) ? 'cursor-pointer hover:border-zinc-900' : 'pointer-events-none',
               )}
             style={underPlanned.has(h)
               ? { top: minutesToTopPx(h * 60) + 3, left: 6, fontSize: 14 }
@@ -2006,7 +2028,7 @@ export default function TimeGridDay({
                 {techList.map((tech, idx) => (
                   <TechColumn
                     key={tech.id} tech={tech} services={byTech[tech.id] || []}
-                    reminders={reminders ? reminders.filter((r) => String(r.assignedToId) === String(tech.id)) : []}
+                    reminders={columnRemindersForTech(reminders, scheduleBlocks, tech.id)}
                     onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} reminderBusyId={reminderBusyId}
                     onEdit={onEdit}
                     onProtocol={onProtocol}
