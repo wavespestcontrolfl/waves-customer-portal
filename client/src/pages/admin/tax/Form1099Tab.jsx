@@ -154,10 +154,10 @@ function PayeeTrackerForm({ year, formType, payee, busy, onSave }) {
       </div>
       <div className="flex flex-wrap items-start gap-2">
         <Field label="W-9 received date" className="flex-1 min-w-[160px]">
-          <Input aria-label={`W-9 received date for ${payee.name}`} placeholder="YYYY-MM-DD" value={form.w9_received_on} onChange={set("w9_received_on")} disabled={busy} />
+          <Input type="date" aria-label={`W-9 received date for ${payee.name}`} value={form.w9_received_on} onChange={set("w9_received_on")} disabled={busy} />
         </Field>
         <Field label="1099 filed date" className="flex-1 min-w-[160px]">
-          <Input aria-label={`1099 filed date for ${payee.name}`} placeholder="YYYY-MM-DD" value={form.filed_on} onChange={set("filed_on")} disabled={busy} />
+          <Input type="date" aria-label={`1099 filed date for ${payee.name}`} value={form.filed_on} onChange={set("filed_on")} disabled={busy} />
         </Field>
         <Field label="Notes (optional)" className="flex-1 min-w-[180px]">
           <Input aria-label={`Notes for ${payee.name}`} value={form.notes} onChange={set("notes")} disabled={busy} />
@@ -173,6 +173,9 @@ function PayeeTrackerForm({ year, formType, payee, busy, onSave }) {
 function PayeeStatusCell({ payee, formType, threshold, open, trackOpen, onToggle, onToggleTrack }) {
   const tracking = payee.tracking;
   const needsBadge = formType === "1099-MISC" ? "Needs a 1099-MISC" : "Needs a 1099-NEC";
+  // Every payee comes with a tracking record, "W-9 needed" by default. Over the
+  // threshold the status always shows; under it only a status someone saved.
+  const showW9 = !!tracking && !tracking.filed_on && (payee.needs_1099 ? !payee.exempt_corp : (tracking.w9_status || "needed") !== "needed");
   return (
     <div className="flex flex-col gap-1 items-start">
       {payee.needs_1099 ? (
@@ -183,9 +186,7 @@ function PayeeStatusCell({ payee, formType, threshold, open, trackOpen, onToggle
         <span className="text-sm text-ink-secondary">Under {money(threshold)}</span>
       )}
       {tracking?.filed_on && <span className="text-sm text-ink-secondary">Filed {readableDate(tracking.filed_on)}</span>}
-      {!tracking?.filed_on && tracking && payee.needs_1099 && !payee.exempt_corp && (
-        <span className="text-sm text-ink-secondary">{W9_LABELS[tracking.w9_status] || "W-9 needed"}</span>
-      )}
+      {showW9 && <span className="text-sm text-ink-secondary">{W9_LABELS[tracking.w9_status] || "W-9 needed"}</span>}
       {payee.unresolved && <span className="text-sm text-ink-secondary">Payee not in the bank text: check who you paid</span>}
       {payee.unclear_method && <span className="text-sm text-ink-secondary">Check how you paid</span>}
       {payee.needs_settlement_review && (
