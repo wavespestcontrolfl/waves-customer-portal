@@ -78,7 +78,7 @@ import RouteListDay, { DayLayoutToggle, useDayLayout } from "../../components/sc
 import TimeGridDays from "../../components/schedule/TimeGridDays";
 import PhoneScheduleDay, { PhoneViewSwitch, isPhoneView } from "../../components/schedule/PhoneScheduleDay";
 import ScheduleTotals from "../../components/schedule/ScheduleTotals";
-import { plannedMinutes, rangeTotals } from "../../components/schedule/scheduleTotals";
+import { plannedMinutes, rangeTotals } from "../../components/schedule/rangeTotals";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList, { formatWindow, sortByWindow } from "../../components/schedule/MobileDispatchList";
 import RouteFocus, { PendingDayControls, selectRouteLayout } from "../../components/schedule/RouteFocus";

@@ -25,7 +25,7 @@ import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './seriesMove';
 import { etStartOfWeek } from '../../lib/timezone';
-import { effectiveDuration, rangeTotals } from './scheduleTotals';
+import { effectiveDuration, rangeTotals } from './rangeTotals';
 import { useBoardOpenTimes, LitHours } from './BoardOpenTimes';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';

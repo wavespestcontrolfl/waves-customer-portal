@@ -11,7 +11,7 @@
 // ET-anchored: "today," week anchoring, and section headers all compute
 // against America/New_York — the business is in SW Florida. No UTC.
 
-import { rangeTotals } from './scheduleTotals';
+import { rangeTotals } from './rangeTotals';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, MoreHorizontal } from 'lucide-react';
 import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
