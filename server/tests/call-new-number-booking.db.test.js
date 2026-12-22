@@ -286,7 +286,6 @@ describe('what a strong link may do before the number is confirmed', () => {
   });
 
   test.each([
-    ['a newer pass took the call', { processing_token: 'newer' }],
     ['staff unlinked the call', { customer_id: null }],
     ['staff chose the customer themselves', { metadata: JSON.stringify({ crm_address_link: { linked: true }, customer_link_override: { customer_id: null } }) }],
   ])('%s while this one waited: nothing is booked or reused', async (_name, change) => {
@@ -295,6 +294,35 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(await heldFor(lane().reuse(trx, await visit()))).toBe('pending_crm_address_link');
     expect(await heldFor(lane().booked(trx, await visit({ id: randomUUID() })))).toBe('pending_crm_address_link');
     expect((await card()).payload.scheduled_service_id).toBe(visitId);
+  });
+
+  test('a newer pass took the call: this one stops, with no card and no booking', async () => {
+    await file();
+    await trx('call_log').where({ id: callId }).update({ processing_token: 'newer' });
+    for (const step of [async () => lane().reuse(trx, await visit()), async () => lane().booked(trx, await visit({ id: randomUUID() }))]) {
+      const err = await step().catch((e) => e);
+      expect(err).toMatchObject({ abortProcessing: true });
+      expect(() => booking.heldResult(err)).toThrow(/claim lost/);
+    }
+  });
+
+  test('a number Confirm cannot save does not book', async () => {
+    const abroad = { callerAni: '+442079460188' };
+    const real = crmLink.currentCrmLinkDecision;
+    try {
+      crmLink.currentCrmLinkDecision = async () => ({ action: 'link', tier: 'strong_full_name', alreadyHeldOnTarget: true, customerId });
+      expect(await mayBook()).toBe(true);
+      expect(await mayBook({ crmArgs: crmArgs(callId, EXACT, abroad) })).toBe(false);
+    } finally { crmLink.currentCrmLinkDecision = real; }
+  });
+
+  test('reprocessing a call that already has its visit does not ask the office to book again', async () => {
+    const asks = (over = {}) => booking.officeStillBooks(trx, { pending: true, call: { id: callId }, customerId, ...over });
+    expect(await asks()).toBe(false);
+    await trx('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
+    expect(await asks()).toBe(true);
+    expect(await asks({ pending: false })).toBe(false);
+    expect(fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8')).toContain('onlyIf: await officeStillBooks(db, { pending: pendingCrmLink.shouldFileSkippedBookingCard(), call, customerId })');
   });
 
   test('a nickname links but does not book, and neither does any weaker kind of match', async () => {

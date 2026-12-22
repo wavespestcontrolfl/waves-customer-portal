@@ -290,10 +290,11 @@ async function lockAndVerifyCallInTrx(trx, call, procToken, targetId) {
   if (await operatorClosedCard(trx, call.id)) return { ok: false, claimLost: false, reason: 'operator_closed_card' };
   return { ok: true, row };
 }
-// Locks the call's row: is it still this pass's claim, and still linked to this customer by the match, with no override?
+// Locks the call's row: is it still linked to this customer by the match, with no override? claimLost: a newer pass owns it.
 async function lockCallStillLinked(trx, { call, procToken }, customerId) {
   const { ok, row } = await lockAndVerifyCallInTrx(trx, call, procToken, customerId);
-  return ok && String(row.customer_id) === String(customerId) && isCallLinkedByCrmAddressMeta(row, customerId);
+  if (ok) return { linked: String(row.customer_id) === String(customerId) && isCallLinkedByCrmAddressMeta(row, customerId) };
+  return { linked: false, claimLost: !await trx('call_log').where({ id: call.id, processing_token: procToken }).first('id') };
 }
 async function evaluateDecision(conn, ctx) {
   const { phoneOwnedElsewhere, alreadyHeldCustomerId } = await inspectExistingPhoneOwnership(conn, ctx.normalizedAni);

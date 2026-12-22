@@ -29,13 +29,16 @@ async function officeMustBook(conn, callId, customerId) {
     || await conn('inspection_credit_offers').where({ customer_id: customerId }).where('expires_at', '>=', new Date()).first('id'));
 }
 
+// Confirm saves US numbers only, so only those may book.
+const canBeConfirmed = (phone) => require('./sms-household-link')._shared.usAutoLinkE164(phone);
+
 // May this call book? Its own words are matched again, now, exactly as the link itself is (call-crm-address-link.js):
 // the strongest tier, to this one account, with the number still held here, unconfirmed, and by nobody else. An earlier
 // match earns nothing. The name must also be the account's exactly (no nickname). `address`, when given, is judged in
 // place of the addresses the caller stated. The approved extraction must itself give the confirmed start (there is
 // none when the call was held, when V2 is only watching, or when only a day was agreed).
 async function strongLinkMayBook(conn, { customerId, link, crmArgs, address = null }) {
-  if (require('../config/feature-gates').callNewNumberBookingLive?.() !== true || !customerId || !crmArgs.callerAni) return false;
+  if (require('../config/feature-gates').callNewNumberBookingLive?.() !== true || !customerId || !canBeConfirmed(crmArgs.callerAni)) return false;
   if (!confirmedStart(crmArgs.v2ApprovedExtraction) || !crmLink.isCallLinkedByCrmAddress(crmArgs.call, customerId, link?.linked)) return false;
   const now = await crmLink.currentCrmLinkDecision(conn, crmArgs, address);
   if (now.action !== 'link' || now.tier !== 'strong_full_name' || !now.alreadyHeldOnTarget || now.customerId !== String(customerId)) return false;
@@ -53,6 +56,13 @@ const visitAddress = (visit) => (visit.service_address_line1 ? {
   street_line_1: visit.service_address_line1, street_line_2: visit.service_address_line2, city: visit.service_address_city, postal_code: visit.service_address_zip,
 } : null);
 
+// Does the office still have to book this unconfirmed caller by hand? Not once the call has a live visit, whoever made it
+// (reprocessing a call whose number was settled must not ask for a second one).
+async function officeStillBooks(conn, { pending, call, customerId }) {
+  return Boolean(pending) && !await conn('scheduled_services').where({ customer_id: customerId, source_call_log_id: call.id })
+    .whereNotIn('status', ['cancelled', 'rescheduled']).first('id');
+}
+
 // What an unconfirmed caller's booking does inside the booking transaction; nothing for anyone else. A refusal throws,
 // so the transaction leaves nothing behind, and heldResult turns it into the booking path's own office hold.
 function newNumberBooking({ pending, customerId, link, crmArgs }) {
@@ -65,7 +75,10 @@ function newNumberBooking({ pending, customerId, link, crmArgs }) {
   // first: every card writer takes it before the call's row.
   const lockCall = async (trx) => {
     await lockTriageCall(trx, call.id);
-    if (!await crmLink.lockCallStillLinked(trx, crmArgs, customerId)) throw hold('pending_crm_address_link');
+    const { linked, claimLost } = await crmLink.lockCallStillLinked(trx, crmArgs, customerId);
+    // A newer pass owns the call: this one stops here and files nothing.
+    if (claimLost) throw Object.assign(new Error('processing claim lost before the booking'), { abortProcessing: true });
+    if (!linked) throw hold('pending_crm_address_link');
     // The call's "number not on file" card asks the same thing: this booking's card replaces it.
     await trx('triage_items').where({ call_log_id: call.id, reason_code: 'caller_phone_not_on_file' }).whereIn('status', LIVE)
       .update({ status: 'resolved', resolution_source: 'auto', resolution_note: 'Replaced by the new-number booking card', resolved_at: new Date(), updated_at: new Date() });
@@ -173,4 +186,4 @@ async function cardNumberStillPending(conn, rawPayload) {
   return payload.unlinked !== true && await crmLink.numberStateOn(conn, await cardCustomerId(conn, { payload }), payload.caller_phone) !== 'confirmed';
 }
 
-module.exports = { NEW_NUMBER_BOOKING_FLAG, strongLinkMayBook, newNumberBooking, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending, removedNumberCard };
+module.exports = { NEW_NUMBER_BOOKING_FLAG, strongLinkMayBook, officeStillBooks, newNumberBooking, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending, removedNumberCard };
