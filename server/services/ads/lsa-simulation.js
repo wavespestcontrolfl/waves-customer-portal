@@ -12,7 +12,8 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString } = require('../../utils/datetime-et');
-const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
+const { NOT_A_ROUTE_STOP_STATUSES, placedOrLegacySql } = require('../stops-ahead');
+const { heldSqlGuard } = require('../visit-hold');
 const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('../voice-agent/relay-protocol');
 const { ownsCampaign } = require('./google-lsa');
 const P = require('./lsa-practice');
@@ -78,22 +79,25 @@ const CALLERS_SQL = `
     ${customerSql('k.et::date', 'k.created_at')} as won, ${firstSaleSql('k.et::date', 'k.created_at')} as first_sale
   from linked k left join leads ld on ld.id = k.lead_id order by k.created_at`;
 
-/** The real ad during the run: every phone lead Google charged and did not credit back. `answered` null = no call matched
+/** The real ad during the run: every phone lead of the synced account that Google charged and did not credit back. `answered` null = no call matched
  * yet. A message or a booking is no call, so it is not in the comparison with a practice ad that only knows calls. */
 const REAL_SQL = `
   select to_char(${et('x.lead_created_at')}, 'YYYY-MM-DD') as date, extract(hour from ${et('x.lead_created_at')})::int as hour,
     extract(minute from ${et('x.lead_created_at')})::int as minute, case when cl.id is null then null else cl.answered_by = 'human' end as answered,
     ${customerSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as won, ${firstSaleSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as first_sale, ld.customer_id
   from lsa_leads x left join call_log cl on cl.id = x.call_log_id left join leads ld on ld.id = x.lead_id
-  where x.lead_type = 'calls' and x.charged is true and coalesce(x.credit_state, '') <> 'CREDITED' and ${et('x.lead_created_at')}::date between :start::date and :end::date
+  where x.account_id = :account and x.lead_type = 'calls' and x.charged is true and coalesce(x.credit_state, '') <> 'CREDITED' and ${et('x.lead_created_at')}::date between :start::date and :end::date
   order by x.lead_created_at`;
 
-/** Stops on Matt's days, Monday to Thursday, by week. Every stop counts: he is filled first, Adam takes the rest. */
-const MATT_SQL = `
+/** Stops on Matt's days, Monday to Thursday, by week. Every stop counts: he is filled first, Adam takes the rest. A visit
+ * that still waits for its place, or that is on hold or cancelled in the tracker, takes no place (as in stops-ahead.js).
+ * A function, because the hold guard reads its gate at call time. */
+const mattSql = () => `
   select to_char(date_trunc('week', s.scheduled_date), 'YYYY-MM-DD') as week,
     count(distinct (s.scheduled_date, coalesce(s.visit_id::text, s.customer_id::text || ' ' || coalesce(s.window_start::text, ''))))::int as booked
   from scheduled_services s
-  where s.customer_id is not null and s.status not in (${NO_STOP})
+  where s.customer_id is not null and s.status not in (${NO_STOP}) and ${placedOrLegacySql('s')}
+    and (s.track_state is null or s.track_state <> 'cancelled')${heldSqlGuard('s')}
     and s.scheduled_date between :from::date and :to::date and extract(isodow from s.scheduled_date) <= 4
   group by 1`;
 
@@ -113,7 +117,7 @@ const mondayOf = (ymd) => P.addDays(ymd, -((new Date(`${ymd}T12:00:00Z`).getUTCD
 async function loadMattWeeks(conn, today) {
   const first = mondayOf(today) > MATT.start ? mondayOf(today) : MATT.start;
   const weeks = Array.from({ length: MATT.weeksShown }, (_, i) => P.addDays(first, 7 * i));
-  const { rows } = await conn.raw(MATT_SQL, { from: first, to: P.addDays(weeks.at(-1), 6) });
+  const { rows } = await conn.raw(mattSql(), { from: first, to: P.addDays(weeks.at(-1), 6) });
   return weeks.map((week) => {
     const booked = rows.find((r) => r.week === week)?.booked || 0;
     return { week, booked, open: Math.max(0, MATT.places - booked), rideAlong: week < MATT.solo };
@@ -132,7 +136,7 @@ async function loadCampaign(conn, today) {
   const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {};
   const weekBudget = Number(row.daily_budget_current) * 7;
   return {
-    id: row.id, status: row.status, performanceMax: meta.performance_max_present === true, syncedOn: job?.last_success_at ? etDateString(new Date(job.last_success_at)) : null, weekBudget,
+    id: row.id, account: String(meta.lsa_customer_id), status: row.status, performanceMax: meta.performance_max_present === true, syncedOn: job?.last_success_at ? etDateString(new Date(job.last_success_at)) : null, weekBudget,
     otherBudget: today < PLAN.followFrom && Math.round(weekBudget) !== Math.round(PLAN.weekBudget) ? Math.round(weekBudget) : null,
   };
 }
@@ -168,7 +172,7 @@ function oneCustomerOnce(rows) {
 // cost of a day is null until a sync ran after that day ended (at the 5:30 AM email, yesterday's cost is not in yet).
 async function realAd(conn, campaign, today) {
   const [leads, costs] = await Promise.all([
-    conn.raw(REAL_SQL, { start: PLAN.start, end: RUN_END }),
+    conn.raw(REAL_SQL, { account: campaign.account, start: PLAN.start, end: RUN_END }),
     conn('ad_performance_daily').where({ campaign_id: campaign.id }).whereBetween('date', [PLAN.start, RUN_END]).select(conn.raw("to_char(date, 'YYYY-MM-DD') as date"), 'cost'),
   ]);
   const rows = oneCustomerOnce(leads.rows);
@@ -291,6 +295,6 @@ async function loadLsaSimulationLines(conn, now = new Date()) {
 }
 
 module.exports = {
-  PLAN, RUN_END, PRACTICE_START, EMAIL_LAST_DAY, LAST_DAY, PAST_DAYS, CALLS_A_DAY, ORDINARY_PICK, CALLERS_SQL, REAL_SQL, MATT_SQL,
+  PLAN, RUN_END, PRACTICE_START, EMAIL_LAST_DAY, LAST_DAY, PAST_DAYS, CALLS_A_DAY, ORDINARY_PICK, CALLERS_SQL, REAL_SQL, mattSql,
   toCaller, buildLsaSimulation, formatLsaSimulationLines, loadLsaSimulationLines,
 };

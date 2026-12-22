@@ -8,7 +8,7 @@ jest.mock('../models/db', () => jest.fn());
 const knexLib = require('knex');
 const { randomUUID } = require('crypto');
 const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('../services/voice-agent/relay-protocol');
-const { CALLERS_SQL, REAL_SQL, MATT_SQL, toCaller } = require('../services/ads/lsa-simulation');
+const { CALLERS_SQL, REAL_SQL, mattSql, toCaller } = require('../services/ads/lsa-simulation');
 
 const describeOrSkip = process.env.REPAIR_TEST_DATABASE_URL ? describe : describe.skip;
 const schema = `lsa_simulation_${randomUUID().replace(/-/g, '')}`;
@@ -18,9 +18,9 @@ const TABLES = {
   call_log: 'direction varchar, from_phone varchar, created_at timestamptz, answered_by varchar, duration_seconds int, source varchar',
   customers: 'phone varchar, created_at timestamptz',
   leads: 'phone varchar, created_at timestamptz, deleted_at timestamptz, status varchar, service_interest varchar, customer_id uuid',
-  scheduled_services: 'customer_id uuid, visit_id uuid, status text, scheduled_date date, window_start time, estimated_price numeric',
+  scheduled_services: 'customer_id uuid, visit_id uuid, status text, scheduled_date date, window_start time, estimated_price numeric, customer_pick_by date, recurring_dispatch_due_date date, track_state text, held_at timestamptz',
   invoices: 'customer_id uuid, status varchar, created_at timestamptz, total numeric',
-  lsa_leads: 'call_log_id uuid, lead_id uuid, lead_type text, charged boolean, credit_state text, lead_created_at timestamptz',
+  lsa_leads: 'account_id text, call_log_id uuid, lead_id uuid, lead_type text, charged boolean, credit_state text, lead_created_at timestamptz',
 };
 const add = async (table, row) => { const id = randomUUID(); await db(table).insert({ id, ...row }); return id; };
 
@@ -114,21 +114,39 @@ describeOrSkip('lsa simulation SQL (PostgreSQL)', () => {
     await stop('2027-01-25', ann, { window_start: null });
     await stop('2027-01-25', ben, { window_start: null }); // two customers without a time are two stops
     await stop('2027-02-22', ann); // after the last week
-    const { rows } = await db.raw(MATT_SQL, { from: '2027-01-18', to: '2027-02-21' });
-    expect(rows.sort((a, b) => a.week.localeCompare(b.week))).toEqual([{ week: '2027-01-18', booked: 4 }, { week: '2027-01-25', booked: 2 }]);
+    await stop('2027-01-19', ann, { window_start: null, recurring_dispatch_due_date: '2027-01-19' }); // no place on the calendar yet
+    await stop('2027-01-19', ann, { window_start: null, customer_pick_by: '2027-01-19' }); // the customer still picks a time
+    await stop('2027-01-19', ann, { track_state: 'cancelled' });
+    await stop('2027-01-26', ann, { recurring_dispatch_due_date: '2027-01-26' }); // has its time
+    const { rows } = await db.raw(mattSql(), { from: '2027-01-18', to: '2027-02-21' });
+    expect(rows.sort((a, b) => a.week.localeCompare(b.week))).toEqual([{ week: '2027-01-18', booked: 4 }, { week: '2027-01-25', booked: 3 }]);
+  });
+
+  test("a visit on hold takes no place in Matt's week while holds are on", async () => {
+    const gate = process.env.GATE_VISIT_HOLD;
+    const stop = (over = {}) => add('scheduled_services', { scheduled_date: '2027-01-18', customer_id: randomUUID(), status: 'confirmed', window_start: '09:00', ...over });
+    await stop();
+    await stop({ held_at: AT });
+    const booked = async (value) => { process.env.GATE_VISIT_HOLD = value; return (await db.raw(mattSql(), { from: '2027-01-18', to: '2027-01-24' })).rows[0].booked; };
+    try {
+      expect([await booked('true'), await booked('false')]).toEqual([1, 2]);
+    } finally {
+      if (gate === undefined) delete process.env.GATE_VISIT_HOLD; else process.env.GATE_VISIT_HOLD = gate;
+    }
   });
 
   test('the real ad: only phone leads that cost money, by the Florida date, with the match to our call', async () => {
     const lead_id = await person('+19415550110', { visits: [['2027-01-05', 'pending', 150]] });
     const missed = await call('+19415550111', { answered_by: 'missed' });
-    const lead = (lead_created_at, over = {}) => add('lsa_leads', { lead_type: 'calls', charged: true, lead_created_at, ...over });
+    const lead = (lead_created_at, over = {}) => add('lsa_leads', { account_id: '1', lead_type: 'calls', charged: true, lead_created_at, ...over });
     for (const lead_type of ['messages', 'bookings']) await lead('2026-12-28T16:00:00Z', { lead_type });
     await lead('2026-12-28T04:30:00Z'); // still Dec 27 in Florida
     await lead('2026-12-28T15:12:00Z', { lead_id });
     await lead('2026-12-29T15:00:00Z', { charged: false });
+    await lead('2026-12-29T16:00:00Z', { account_id: '2' }); // kept from an earlier account
     await lead('2026-12-30T15:00:00Z', { credit_state: 'CREDITED' });
     await lead('2027-01-11T04:30:00Z', { call_log_id: missed, credit_state: 'PENDING' }); // still Jan 10 in Florida
-    const { rows } = await db.raw(REAL_SQL, { start: '2026-12-28', end: '2027-01-10' });
+    const { rows } = await db.raw(REAL_SQL, { account: '1', start: '2026-12-28', end: '2027-01-10' });
     expect(rows.map((r) => [r.date, r.hour, r.minute, r.answered, r.won, Number(r.first_sale)])).toEqual([
       ['2026-12-28', 10, 12, null, true, 150],
       ['2027-01-10', 23, 30, false, false, 0],

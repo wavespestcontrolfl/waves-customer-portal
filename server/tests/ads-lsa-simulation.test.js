@@ -99,7 +99,7 @@ function fakeConn({ callers = [], leads = [], costs = [], campaign = {}, otherCa
     return q;
   };
   return Object.assign((table) => query({ ad_campaigns: [...otherCampaigns, row], job_health: { last_success_at: syncedAt } }[table] || costs), {
-    raw: (sql, bindings) => (bindings ? Promise.resolve({ rows: bindings.start ? leads : bindings.from ? matt : callers }) : sql),
+    raw: (sql, bindings) => (bindings ? Promise.resolve({ rows: bindings.start ? (bindings.account === SYNCED.lsa_customer_id ? leads : []) : bindings.from ? matt : callers }) : sql),
   });
 }
 const dailyCallers = (last, count, hours = [10]) => Array.from({ length: count }, (_, i) => hours.map((hour) => ({
