@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useState } from "react";
 import { ActionFeedback, Button } from "../../ui";
 import { fetchSignedCopy } from "./offerApi";

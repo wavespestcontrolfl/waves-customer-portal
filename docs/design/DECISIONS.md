@@ -3772,6 +3772,11 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints, payloads, every existing confirmation, the exam poll, gate warnings and the intent filter's request. Reject and Dismiss still act without a confirmation; adding one is a behavior change and ships separately.
 **Revisit if** the page is still too long on a phone: it holds six sections, and splitting them into tabs must not hide a pending voice review.
 
+## 2026-12-22 — Quotes leads: one list, stages found by search
+
+**Decision** The owner asked for the List and Board buttons and the stage row (Open, All, New, Estimate sent and the rest) to go, because the top of Quotes was too messy. Leads is always the list and opens on open leads. Typing a stage, such as "estimate sent" or "lost", finds it through the existing search, which looks at every stage. The drag board is removed; a lead's stage changes from its row.
+**Retained** Endpoints, the row's stage picker, sort, paging, and links that name a stage or source. A stage from a link shows as text with a way to clear it.
+
 ## 2026-12-22 — Agents Shadow: every write asks first
 
 **Decision** Reject, Dismiss, Resume and the shadow/suggest switch now use the tab's existing confirmation, as Approve, Accept and Enable auto-send already did (owner OK 2026-12-22). Each dialog states the effect: a rejected profile or dismissed proposal cannot be brought back, and Resume makes paid AI calls.
@@ -3783,3 +3788,10 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** Referrals moves from its own inline `D` styles to the shared admin components (owner OK 2026-12-22). Submit referral and Enroll customer are the create actions above the sections; the submit form becomes a dialog, so the Queue opens on the work. Queue, promoter and payout rows are short lists instead of tables that became a tall stack on a phone. Statuses and labels are sentence case, form boxes have visible labels, and program amounts read and edit in dollars.
 **Retained** Endpoints, payloads (amounts still save as whole cents, and an untouched amount goes back as it was read), the inbound and thank-you-note rules, admin-only status buttons, and the page reload after each action.
 **Next** Behavior ships separately: a warning before Submit texts the friend, a customer search in place of the Promoter ID box, and a confirmation on Approve and Reject.
+
+## 2026-12-22 — Vendor logos in Inventory
+
+**Decision** The Integrations logo tile becomes the shared `BrandLogo` (20, 28 and 40px), and `BrandName` puts it beside a written name. Inventory uses it for vendors, price sync, approvals, products, vendor prices, restock requests and vendor pickers. Price Match uses it beside each competitor. `client/src/lib/brandLogos.js` matches the vendor's own website first, then its exact name; anything else shows its first letter.
+**Why** The owner asked for logos wherever admin lists a brand, as Integrations does. Files ship in `client/public/brands`, so no logo service sees the vendor list.
+**Retained** Data, endpoints and accessible names. Browser menus show words only, so the picked vendor's logo sits beside the menu.
+**Next** Brands we already hold logos for (social, ads, AI engines, saved cards, lead sources), then money screens, then equipment and products.

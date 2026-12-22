@@ -6,6 +6,7 @@
  * job_status_history, invoices, payment_methods, projects) with bounded (<=4)
  * batch reads and per-request completion-profile deduplication.
  */
+const { loadPrefsForVisits } = require('../call-notes-by-house');
 const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounded-pool');
 const { loadBatchLastServices } = require('../../utils/last-line-service');
 const { loadBatchStripePaymentMethods, customerOnAutopayFromMethods } = require('../autopay-eligibility');
@@ -32,7 +33,7 @@ async function loadBatchPropertyPrefs(db, customerIds) {
   const map = new Map();
   if (!customerIds.length) return map;
   const rows = await db('property_preferences').whereIn('customer_id', customerIds);
-  for (const row of rows || []) map.set(String(row.customer_id), row);
+  for (const row of await loadPrefsForVisits(db, rows || [])) map.set(String(row.customer_id), row);
   return map;
 }
 

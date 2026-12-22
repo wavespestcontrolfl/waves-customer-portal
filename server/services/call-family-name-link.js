@@ -70,6 +70,7 @@ const logger = require('./logger');
 const { whereLiveCustomer, CUSTOMER_STAGES } = require('./customer-stages');
 const { sameHouseNumberStreet } = require('./call-triage-flags');
 const { unitAnywhereOnLine } = require('../utils/address-normalizer');
+const { combinedUnitsOnFile, statedUnitFits } = require('../utils/combined-units');
 const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { phoneMatchDigits, phoneIdentityKey } = require('../utils/phone');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
@@ -135,21 +136,23 @@ async function findLiveCustomersByFullName(conn, holder, { limit = MAX_CANDIDATE
 // Does the call's stated address (as originally spoken, before Google correction) match the
 // account's on-file address? House number and street (the existing sameHouseNumberStreet key),
 // ZIP and city when the call stated them, and the unit, fail closed: a stated unit needs the same
-// unit on file, read in either position (address_line2, trailing, or the legacy unit-first form).
+// unit on file, read in either position (address_line2, trailing, or the legacy unit-first form). An account that holds
+// several units ("Unit A And B") matches each of them, and matches when no unit was stated (combined-units.js).
 function statedAddressCorroborates(stated, customer) {
   const street = String((stated && stated.street_line_1) || '').trim();
-  const onFile = String((customer && customer.address_line1) || '').trim();
+  const combined = combinedUnitsOnFile(customer && customer.address_line1, customer && customer.address_line2);
+  const onFile = combined ? combined.street : String((customer && customer.address_line1) || '').trim();
   if (!street || !onFile || !sameHouseNumberStreet(street, onFile)) return false;
   const zip5 = (v) => (String(v || '').match(/\d{5}/) || [''])[0];
   const cityKey = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
-  const statedZip = zip5(stated.postal_code);
-  if (statedZip && zip5(customer.zip) && statedZip !== zip5(customer.zip)) return false;
-  const statedCity = cityKey(stated.city);
-  if (statedCity && cityKey(customer.city) && statedCity !== cityKey(customer.city)) return false;
+  // A ZIP or city contradicts only when both sides have one.
+  const differ = (key, a, b) => Boolean(key(a) && key(b)) && key(a) !== key(b);
+  if (differ(zip5, stated.postal_code, customer.zip) || differ(cityKey, stated.city, customer.city)) return false;
+  const statedUnitText = stated.street_line_2 || stated.unit || unitAnywhereOnLine(street);
+  if (combined) return statedUnitFits(combined, statedUnitText);
   const unitKey = (v) => String(v || '').toLowerCase().replace(/\b(apartment|apt|unit|suite|ste|number|no|bldg|building|lot|#)\b/g, '').replace(/[^a-z0-9]/g, '');
-  const statedUnit = unitKey(stated.street_line_2 || stated.unit || unitAnywhereOnLine(street));
-  const onFileUnit = unitKey(customer.address_line2 || unitAnywhereOnLine(onFile));
-  return !(statedUnit && statedUnit !== onFileUnit);
+  const statedUnit = unitKey(statedUnitText);
+  return !statedUnit || statedUnit === unitKey(customer.address_line2 || unitAnywhereOnLine(onFile));
 }
 
 // The caller's own account: how far from the call a visit or a new record still counts, and

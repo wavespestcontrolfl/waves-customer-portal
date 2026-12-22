@@ -146,7 +146,7 @@ Component classes own presentation. Customer styles may position record sections
 
 ## Content and visual hierarchy
 
-Keep labels short, specific and in sentence case. Omit decorative icons, emojis, eyebrows, em dashes, pill clutter, decorative animation and summary cards without a useful action or decision. Use functional symbols such as search and dictation where specified. Use synthetic examples without customer details. Keep visible focus, inline errors, loading feedback and action progress.
+Keep labels short, specific and in sentence case. Omit decorative icons, emojis, eyebrows, em dashes, pill clutter, decorative animation and summary cards without a useful action or decision. Use functional symbols such as search and dictation where specified. Where a screen lists a vendor or another outside brand, show its logo beside the name with `BrandLogo` or `BrandName` (owner 2026-12-22); this is identification, not decoration. Keep the name visible. Use synthetic examples without customer details. Keep visible focus, inline errors, loading feedback and action progress.
 
 ## Navigation and accessibility
 
