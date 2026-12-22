@@ -418,8 +418,7 @@ router.post('/handoff', adminAuthenticate, async (req, res) => {
     // undo. A miss applies nothing. Full-coverage side effects (stop dunning,
     // annual-prepay term sync) are deferred and run after commit.
     const { autoApplyAccountCreditIfEnabled, runPostFullCoverageSideEffects } = require('../services/customer-credit');
-    let handoffCreditResult = null;
-    let lockedHandoffRefusal = null;
+    let handoffCreditResult = null, lockedHandoffRefusal = null;
     const ownershipHeld = await db.transaction(async (trx) => {
       // Billing lock order (invoice → customer → visit), the order the credit
       // apply and saved-card collection take, so a concurrent collection
@@ -439,6 +438,7 @@ router.post('/handoff', adminAuthenticate, async (req, res) => {
     if (!ownershipHeld) return res.status(404).json({ error: 'Invoice not found' });
     handoffAppliedCredit = handoffCreditResult?.applied || 0;
     if (handoffCreditResult?.fullyCovered) {
+      await require('../services/tech-billing').alertTechPrepay(req, invoice, { what: 'prepay paid by account credit', did: 'covered it with account credit' });
       try {
         await runPostFullCoverageSideEffects(invoice_id);
       } catch (e) {

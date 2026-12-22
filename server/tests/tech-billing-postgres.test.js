@@ -89,7 +89,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
       await new Promise((resolve) => { server.close(resolve); });
     }
   }
-  const recordCash = (invoiceId) => request('POST', `/invoices/${invoiceId}/record-payment`, { method: 'cash', sendReceipt: false });
+  const recordCash = (invoiceId) => request('POST', `/invoices/${invoiceId}/record-payment`, { method: 'cash', sendReceipt: false, totalSeen: 120 });
   const statusOf = async (id) => (await trx('invoices').where({ id }).first('status')).status;
   const bells = () => trx('notifications').where('title', 'like', 'Billing — check%');
 
@@ -109,6 +109,47 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     const invoice = await invoiceFor(other.id);
     expect((await recordCash(invoice.id)).status).toBe(404);
     expect(await statusOf(invoice.id)).toBe('sent');
+  });
+
+  test('only cash or a check, and only at the amount the sheet showed', async () => {
+    const invoice = await invoiceFor(mockTech.id);
+    const record = (body) => request('POST', `/invoices/${invoice.id}/record-payment`, { sendReceipt: false, ...body });
+    expect((await record({ method: 'venmo', totalSeen: 120 })).status).toBe(400);
+    expect((await record({ method: 'cash' })).status).toBe(400);
+    expect((await record({ method: 'cash', totalSeen: 100 })).status).toBe(409);
+    expect(await statusOf(invoice.id)).toBe('sent');
+    expect(await bells()).toEqual([]);
+    expect((await record({ method: 'check', totalSeen: 120 })).status).toBe(200);
+  });
+
+  test('a void rings once: not when repeated, and still when a step after it fails', async () => {
+    const renewals = require('../services/annual-prepay-renewals');
+    const invoice = await invoiceFor(mockTech.id);
+    const voidIt = () => request('POST', `/invoices/${invoice.id}/void`);
+    const sync = jest.spyOn(renewals, 'syncTermForInvoicePayment').mockRejectedValueOnce(new Error('synthetic failure'));
+    try { expect((await voidIt()).status).toBe(500); } finally { sync.mockRestore(); }
+    expect(await statusOf(invoice.id)).toBe('void');
+    expect(await bells()).toHaveLength(1);
+    expect((await voidIt()).status).toBe(200);
+    expect(await bells()).toHaveLength(1);
+  });
+
+  test('a tapped annual prepay rings with who took it; an ordinary visit tap and an admin\'s tap do not', async () => {
+    const { alertTappedPrepay, alertTechPrepay } = require('../services/tech-billing');
+    const tap = (techId) => ({ amount: 48000, amount_received: 48000, metadata: { source: 'tap_to_pay', tech_user_id: techId } });
+    const invoice = await invoiceFor(mockTech.id);
+    await alertTappedPrepay(tap(mockTech.id), invoice);
+    await trx('annual_prepay_terms').insert({ id: randomUUID(), customer_id: invoice.customer_id, prepay_invoice_id: invoice.id, term_start: '2026-12-22', term_end: '2027-12-22', status: 'payment_pending' });
+    const admin = await technician(true);
+    await trx('technicians').where({ id: admin.id }).update({ role: 'admin' });
+    await alertTappedPrepay(tap(admin.id), invoice);
+    await alertTappedPrepay({ amount: 48000, metadata: {} }, invoice);
+    expect(await bells()).toEqual([]);
+    await alertTechPrepay({ techRole: 'technician', technicianId: mockTech.id, technician: mockTech }, invoice, { what: 'prepay paid by account credit', did: 'covered it with account credit' });
+    expect(await bells()).toHaveLength(1);
+    await trx('notifications').where('title', 'like', 'Billing — check%').del();
+    await alertTappedPrepay(tap(mockTech.id), invoice);
+    expect((await bells()).map((row) => row.title)).toEqual(["Billing — check Synthetic Payer's $480.00 prepay tap"]);
   });
 
   test('a customer moved to another technician after the route check keeps the payment and the void from landing', async () => {
