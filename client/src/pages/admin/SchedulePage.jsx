@@ -7457,10 +7457,8 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
 
   useEffect(() => {
     const term = q.trim();
-    if (term.length < 2) {
-      setResults([]);
-      return undefined;
-    }
+    setResults([]);
+    if (term.length < 2) return undefined;
     let cancelled = false;
     const t = setTimeout(async () => {
       try {
