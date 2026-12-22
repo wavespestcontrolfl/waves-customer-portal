@@ -79,9 +79,6 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
       ok: true,
       json: async () => {
         const u = String(url);
-        if (u.includes("/admin/kb/stats")) {
-          return { active: 18, techVisible: 0, flagged: 2, stale: 1, lowConfidence: 1 };
-        }
         if (u.includes("/admin/kb?")) {
           return {
             entries: [{
@@ -174,40 +171,42 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("places search and filters ahead of inline totals and collection controls with a primary New article action", async () => {
+  it("places search ahead of the collection controls with a primary New article action", async () => {
     renderHub("/admin/knowledge", "admin");
 
     const search = await screen.findByRole("searchbox", { name: "Search knowledge base" });
-    const totals = screen.getByRole("region", { name: "Knowledge base totals" });
     const collectionGroup = screen.getByRole("group", { name: "Article collection" });
     const newArticle = screen.getByRole("button", { name: "New article" });
 
-    expect(search.compareDocumentPosition(totals) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(totals.compareDocumentPosition(collectionGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    for (const label of ["Written", "Tech-Visible", "Flagged", "Stale (120d+)", "Needs Review"]) {
-      expect(totals).toHaveTextContent(label);
-    }
+    expect(search.compareDocumentPosition(collectionGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(newArticle.className).toContain("ui-btn-primary");
   });
 
-  it("shows unknown dashes and retry recovery when knowledge base totals fail", async () => {
-    let failStats = true;
-    const defaultImpl = fetch.getMockImplementation();
-    fetch.mockImplementation(async (url, opts) => {
-      if (String(url).includes("/admin/kb/stats") && failStats) {
-        failStats = false;
-        return { ok: false, status: 503, json: async () => ({}) };
-      }
-      return defaultImpl(url, opts);
-    });
+  it("shows no count row and never asks for company-wide totals, for an admin or a technician", async () => {
+    for (const role of ["admin", "technician"]) {
+      renderHub("/admin/knowledge", role);
+      await screen.findByText("Rodent Guarantee SOP");
+      expect(screen.queryByRole("region", { name: "Knowledge base totals" })).not.toBeInTheDocument();
+      expect(screen.queryByText("Tech-Visible")).not.toBeInTheDocument();
+      expect(fetch.mock.calls.some(([url]) => String(url).includes("/admin/kb/stats"))).toBe(false);
+      cleanup();
+    }
+  });
+
+  it("asks before a section tab replaces an article with unsaved typing", async () => {
     renderHub("/admin/knowledge", "admin");
+    fireEvent.click(await screen.findByRole("button", { name: /Rodent Guarantee SOP/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Content" }), { target: { value: "SOP body, half rewritten" } });
 
-    expect(await screen.findByText("Knowledge base totals could not be loaded.")).toBeInTheDocument();
-    const totals = screen.getByRole("region", { name: "Knowledge base totals" });
-    expect(totals.textContent).toContain("—");
+    fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+    expect(screen.getByRole("textbox", { name: "Content" })).toHaveValue("SOP body, half rewritten");
+    expect(screen.queryByText("Company Facts Workspace")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(totals).toHaveTextContent("18"));
+    fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByText("Company Facts Workspace")).toBeInTheDocument();
   });
 
   it("uses a single collection select on phone for admins and hides it for technicians", async () => {

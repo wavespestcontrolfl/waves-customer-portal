@@ -11,11 +11,9 @@ import {
   UiSurface,
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
-import { adminFetch } from "../../utils/admin-fetch";
 import BrowseTab from "./knowledge-base/BrowseTab";
 import CompanyFactsTab from "./knowledge-base/company-facts/CompanyFactsTab";
 import CreateTab from "./knowledge-base/CreateTab";
-import KnowledgeBaseStats from "./knowledge-base/KnowledgeBaseStats";
 import KnowledgeQuestionDialog from "./knowledge/KnowledgeQuestionDialog";
 import { HealthCheck } from "./knowledge/KnowledgeReader";
 
@@ -108,16 +106,15 @@ export default function KnowledgeHubPage() {
 
   useRenderedTabBeacon("/admin/knowledge", wantsTokensRedirect ? null : tab, [searchParams]);
 
-  const [stats, setStats] = useState(null);
-  const [statsLoading, setStatsLoading] = useState(true);
-  const [statsError, setStatsError] = useState("");
   const [feedback, setFeedback] = useState(null);
   const [showQA, setShowQA] = useState(false);
   const [showCreate, setShowCreate] = useState(openCreateOnMount);
   const [refreshToken, setRefreshToken] = useState(0);
   const feedbackTimer = useRef(null);
+  // The Articles tab's question about unsaved typing, asked before another section replaces it.
+  const leaveArticlesRef = useRef(null);
 
-  const setTab = (nextTab) => {
+  const showTab = (nextTab) => {
     const next = new URLSearchParams(searchParams);
     next.delete("area");
     next.delete("kbTab");
@@ -126,24 +123,7 @@ export default function KnowledgeHubPage() {
     else next.set("tab", nextTab);
     setSearchParams(next, { replace: true });
   };
-
-  const loadStats = useCallback(async () => {
-    setStatsLoading(true);
-    setStatsError("");
-    try {
-      setStats(await adminFetch("/admin/kb/stats"));
-    } catch {
-      setStats(null);
-      setStatsError("Knowledge base totals could not be loaded.");
-    } finally {
-      setStatsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (wantsTokensRedirect || tab !== "articles") return;
-    loadStats();
-  }, [loadStats, tab, wantsTokensRedirect]);
+  const setTab = (nextTab) => (leaveArticlesRef.current ? leaveArticlesRef.current(() => showTab(nextTab)) : showTab(nextTab));
 
   useEffect(() => () => clearTimeout(feedbackTimer.current), []);
 
@@ -177,7 +157,6 @@ export default function KnowledgeHubPage() {
         onClose={() => setShowCreate(false)}
         onCreated={() => {
           setShowCreate(false);
-          loadStats();
           setRefreshToken((n) => n + 1);
         }}
       />
@@ -209,21 +188,15 @@ export default function KnowledgeHubPage() {
 
       {tab === "articles" && (
         <BrowseTab
+          // A role change starts the list over: no article or editor is carried across.
+          key={isAdminRole ? "admin" : "technician"}
           showFeedback={showFeedback}
-          onRefresh={loadStats}
           isMobile={isMobile}
           canEdit={isAdminRole}
           initialView={initialArticleView}
           onOpenCreate={isAdminRole ? () => setShowCreate(true) : undefined}
           refreshToken={refreshToken}
-          statsNode={(
-            <KnowledgeBaseStats
-              stats={stats}
-              loading={statsLoading}
-              error={statsError}
-              onRetry={loadStats}
-            />
-          )}
+          leaveGuardRef={leaveArticlesRef}
         />
       )}
 
