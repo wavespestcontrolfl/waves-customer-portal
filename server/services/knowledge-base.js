@@ -1,6 +1,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const MODELS = require('../config/models');
+const { applyListSearch } = require('./list-search-sql');
 
 let Anthropic;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
@@ -351,14 +352,24 @@ const KnowledgeBaseService = {
   },
 
   // ── Full-Text Search ──
-  async search(query, { category, categories, visibleToTechs, source, excludeSources, limit = 20 } = {}) {
+  // Active entries only, unless `allStatuses` (the admin browse list): then
+  // `status` narrows like the list's own filter. `partialWords` also finds
+  // entries holding every typed word as part of a longer one.
+  async search(query, {
+    category, categories, visibleToTechs, source, excludeSources, limit = 20,
+    allStatuses = false, status, partialWords = false,
+  } = {}) {
     let q = db('knowledge_base')
       .select('*', db.raw("ts_rank(search_vector, websearch_to_tsquery('english', ?)) as rank", [query]))
-      .whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [query])
-      .where({ status: 'active' })
+      .where((match) => {
+        match.whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [query]);
+        if (partialWords) match.orWhere((words) => applyListSearch(words, query, { textExprs: ['title', 'content'] }));
+      });
+    if (!allStatuses) {
       // An admin's active=false (status left 'active') hides the row too;
       // a NULL flag on an old row still counts as on.
-      .whereRaw('active IS NOT FALSE');
+      q = q.where({ status: 'active' }).whereRaw('active IS NOT FALSE');
+    } else if (status) q = q.where({ status });
     if (categories) q = q.whereIn('category', categories);
     if (category) q = q.where({ category });
     if (typeof visibleToTechs === 'boolean') q = q.where({ visible_to_techs: visibleToTechs });

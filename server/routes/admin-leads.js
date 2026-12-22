@@ -374,9 +374,9 @@ router.get('/analytics/overview', async (req, res, next) => {
       .reduce((s, r) => s + parseFloat(r.totalRevenue || 0), 0);
     const roi = costTotal > 0 ? Math.round((paidRevenue - costTotal) / costTotal * 1000) / 10 : 0;
 
-    // Cost per customer is the business's one cost to win a customer, as the scorecard
-    // shows it: all paid marketing in the last 90 days over the customers it won (owner
-    // 2026-12-20). It does not follow this page's dates. A failure leaves it null.
+    // Cost per customer is the business's one cost to win a plan customer, as the scorecard
+    // shows it: all paid marketing in the last 90 days over the plan customers it won (owner
+    // 2026-12-22). It does not follow this page's dates. A failure leaves it null.
     let cpa = null;
     try {
       cpa = (await require('./admin-ads').capitalAllocationFor('quarter')).headline.blendedCac;

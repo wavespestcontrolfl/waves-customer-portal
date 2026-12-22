@@ -20,8 +20,10 @@
  * Small-N guard: a source below MIN_CONFIDENT_CUSTOMERS customers is flagged
  * confidence='low'.
  *
- * The headline is the one cost to win a customer (dashboard plan step 2): all
- * paid marketing in the window over the customers it won. Pure / unit-testable.
+ * The headline is the one cost to win a plan customer (owner 2026-12-22, over the
+ * 2026-12-20 figure that also counted one-time customers): all paid marketing in
+ * the window over the plan customers it won. Its lifetime value counts the same
+ * plan customers, so the two compare. Pure / unit-testable.
  */
 const { formatSourceName } = require('./source-names');
 
@@ -32,7 +34,7 @@ function round1(n) { return Math.round((Number(n) || 0) * 10) / 10; }
 /**
  * rankCapitalAllocation(attribution, opts)
  * @param {Object} attribution  fetchChannelAttribution output
- *   ({ sources:[{ source, sourceKey, lifetimeValue, adSpend, allInSpend, customers, planCustomers, ... }] })
+ *   ({ sources:[{ source, sourceKey, lifetimeValue, adSpend, allInSpend, customers, planCustomers, planLifetimeValue, ... }] })
  * @param {Object} opts.leadsBySource  { '<sourceKey>': leads in the same window }
  * @returns { channels (ranked by profitAfterCost), headline, minConfidentCustomers }
  */
@@ -64,20 +66,20 @@ function rankCapitalAllocation(attribution = {}, { leadsBySource = {}, minConfid
   });
   channels.sort((a, b) => b.profitAfterCost - a.profitAfterCost || b.leads - a.leads);
 
-  // The cost to win a customer counts the sources with any recorded cost, so a
+  // The cost to win a plan customer counts the sources with any recorded cost, so a
   // free source never lowers it.
   const paid = channels.filter((c) => spendOf(c) > 0);
-  const paidLifetime = paid.reduce((t, c) => t + (Number(c.lifetimeValue) || 0), 0);
+  const paidLifetime = paid.reduce((t, c) => t + (Number(c.planLifetimeValue) || 0), 0);
   const paidSpend = paid.reduce((t, c) => t + spendOf(c), 0);
-  const blendedCustomers = paid.reduce((t, c) => t + (Number(c.customers) || 0), 0);
+  const blendedPlanCustomers = paid.reduce((t, c) => t + (Number(c.planCustomers) || 0), 0);
   return {
     channels,
     headline: {
       blendedLtvCac: paidSpend > 0 ? round1(paidLifetime / paidSpend) : null,
-      blendedCustomers,
-      blendedCac: blendedCustomers > 0 ? Math.round(paidSpend / blendedCustomers) : null,
-      // First-year profit per paid customer, the scorecard's LTV.
-      blendedLtv: blendedCustomers > 0 ? Math.round(paidLifetime / blendedCustomers) : null,
+      blendedPlanCustomers,
+      blendedCac: blendedPlanCustomers > 0 ? Math.round(paidSpend / blendedPlanCustomers) : null,
+      // First-year profit per paid plan customer, the scorecard's LTV.
+      blendedLtv: blendedPlanCustomers > 0 ? Math.round(paidLifetime / blendedPlanCustomers) : null,
       paidSpend: round1(paidSpend),
     },
     minConfidentCustomers,

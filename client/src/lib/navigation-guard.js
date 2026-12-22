@@ -65,10 +65,17 @@ function onPopState(event) {
   }
 }
 
+// A refused move between two hashes of one page also fires hashchange before the
+// step back. A page that reads its tab from the hash must not follow it.
+function onHashChange(event) {
+  if (restoring) event.stopImmediatePropagation();
+}
+
 export function installHistoryGuard() {
   if (installed) return;
   installed = true;
   window.addEventListener("popstate", onPopState, true);
+  window.addEventListener("hashchange", onHashChange, true);
 }
 
 // Where nothing added the listener first (a test, a preview page), the first

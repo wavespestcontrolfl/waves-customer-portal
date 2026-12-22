@@ -6174,7 +6174,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     </div>
                   )}
                   <AvailabilityStrip
-                    techPick
+                    techPick visit={service}
                     availability={availability}
                     currentDate={form.scheduledDate}
                     currentStart={form.windowStart}

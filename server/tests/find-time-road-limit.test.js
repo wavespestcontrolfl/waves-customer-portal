@@ -135,8 +135,8 @@ const answer = async (body = LIST) => {
 
 describe('the road limit notice on the find-time answer', () => {
   test.each([
-    ['the account\'s day', 'dayCap', 'daily_cap', 'Google road times paused: daily limit reached. Times marked ~ use the estimate.'],
-    ['no counter', 'noCounter', 'counter_unavailable', 'Google road times paused: the spending counter is unavailable. Times marked ~ use the estimate.'],
+    ['the account\'s day', 'dayCap', 'daily_cap', 'Google road times paused: daily limit reached. Times marked "about" use the estimate.'],
+    ['no counter', 'noCounter', 'counter_unavailable', 'Google road times paused: the spending counter is unavailable. Times marked "about" use the estimate.'],
   ])('%s: the answer carries the staff line, and nothing else changes', async (_name, key, reason, note) => {
     const quiet = await answer();
     process.env.PICKER_ROAD_DAILY_CAP_CENTS = '100';
@@ -152,7 +152,7 @@ describe('the road limit notice on the find-time answer', () => {
     purchase = buying.monthCap;
     try {
       expect((await answer()).road_limit).toEqual({
-        reason: 'monthly_cap', note: 'Google road times paused: month limit reached. Times marked ~ use the estimate.',
+        reason: 'monthly_cap', note: 'Google road times paused: month limit reached. Times marked "about" use the estimate.',
       });
     } finally {
       delete process.env.PICKER_ROAD_MONTHLY_CAP_CENTS;
