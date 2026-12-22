@@ -574,6 +574,25 @@ html.admin-app .admin-auth-page {
     scroll-padding-top: calc(52px + env(safe-area-inset-top) + 12px);
   }
 }
+/* Desktop: a sticky page header (AdminCommandHeader, md:top-0) pins below
+   .admin-main's 24px top padding, so scrolled text showed through that strip
+   above it. While such a header is on the page, a page-colour band sticks in
+   the padding. It covers only the padding, so nothing moves at rest. z-index
+   19 keeps it under the header and other z-20 bars (the dashboard jump nav)
+   and over the scrolling page. 24px / 28px are MAIN_PADDING[0] in
+   AdminLayoutV2.jsx; AdminCommandHeader.test.jsx keeps them in step. */
+@media (min-width: 768px) {
+  .admin-shell-v2 .admin-main:has(.ui-command-sticky)::before {
+    content: "";
+    display: block;
+    position: sticky;
+    top: -24px;
+    z-index: 19;
+    height: 24px;
+    margin: -24px -28px 0;
+    background: var(--surface-page);
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .admin-shell-v2 .admin-main {
     scroll-behavior: smooth;
