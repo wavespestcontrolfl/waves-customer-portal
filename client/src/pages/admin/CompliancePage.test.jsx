@@ -546,3 +546,47 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
   });
 });
+
+// Owner 2026-12-21: the clearance list shows and warns; only the owner account gets the buttons.
+describe('cleared to work alone', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+  const service = {
+    family: 'pest', label: 'Pest', fieldDays: [{ category: 'GHP', days: 2, shared: 1, needed: 5 }], questions: ['Can one day count for both?'],
+    certificates: [{ kind: 'id_card', label: 'ID card', state: 'not_entered' }], cleared: false, openItems: ['field days', 'ID card'], history: [],
+  };
+  function open(canDecide, extra = {}) {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ canDecide, people: [{ id: 'p1', name: 'Fixture tech', services: [{ ...service, ...extra }] }] }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderCompliance('/admin/compliance?tab=work-alone');
+    return fetchMock;
+  }
+
+  it('shows the days, the question and what is missing, with no button for an office login', async () => {
+    open(false);
+    expect(await screen.findByText('GHP: 2 of 5 days')).toBeInTheDocument();
+    expect(screen.getByText('Can one day count for both?')).toBeInTheDocument();
+    expect(screen.getByText('not entered')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Clear Fixture tech/ })).not.toBeInTheDocument();
+  });
+
+  it('the owner clears with a note even while items are open', async () => {
+    const fetchMock = open(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear Fixture tech for Pest' }));
+    expect(screen.getByText(/Still open: field days, ID card/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('What they showed you'), { target: { value: 'Five ride-alongs' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/admin/compliance-v2/licenses/p1/solo-clearances', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ service_family: 'pest', decision: 'cleared', note: 'Five ride-alongs' }),
+    })));
+  });
+
+  it('a cleared service keeps its warning and its history, and can be undone', async () => {
+    const row = (id, decision) => ({ id, decision, note: `note ${id}`, decidedBy: 'Fixture owner', decidedAt: '2026-12-21T15:00:00Z' });
+    open(true, { cleared: true, history: [row('2', 'cleared'), row('1', 'undone')] });
+    expect(await screen.findByText('Cleared 12/21/2026 by Fixture owner')).toBeInTheDocument();
+    expect(screen.getByText('Still open: field days, ID card')).toBeInTheDocument();
+    expect(screen.getByText(/Undone 12\/21\/2026 by Fixture owner: note 1/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo Fixture tech for Pest' })).toBeEnabled();
+  });
+});

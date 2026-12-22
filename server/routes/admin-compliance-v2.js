@@ -20,6 +20,8 @@ const { validDateOnly } = require('../utils/date-only');
 const { etDateString, etCalendarDaysUntil } = require('../utils/datetime-et');
 const training = require('../services/technician-training-dates');
 const certificates = require('../services/technician-certificates');
+const soloClearance = require('../services/technician-solo-clearance');
+const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
 
 // Four more dates a license update may carry (F.S. 482.091).
 const TRAINING_DATE_FIELDS = ['id_card_applied_on', 'id_card_issued_on', 'classroom_hours_done_on', 'renewal_training_done_on'];
@@ -547,6 +549,52 @@ const removeRecord = (table) => async (req, res, next) => {
 };
 router.delete('/licenses/:techId/certificates/:recordId', requireAdmin, removeRecord('technician_certificates'));
 router.delete('/licenses/:techId/courses/:recordId', requireAdmin, removeRecord('technician_course_hours'));
+
+// ---- Cleared to work alone (services/technician-solo-clearance.js): shows and warns, never blocks a visit ----
+const DECISIONS = ['cleared', 'undone'];
+
+// GET /api/admin/compliance-v2/solo-clearances — one row per active person and service family
+router.get('/solo-clearances', requireAdmin, async (req, res, next) => {
+  try {
+    const people = await db('technicians').where({ active: true }).orderBy('name')
+      .select('id', 'name', dateText('license_expiry'), dateText('id_card_issued_on'));
+    const ids = people.map((person) => person.id);
+    const recordsOf = await certificates.certificateRecords(db, ids);
+    const days = await db('technician_training_days').whereIn('technician_id', ids).select('technician_id', 'category', dateText('training_date'));
+    const decisions = await soloClearance.decisionRows(db, ids);
+    const mine = (rows, id) => rows.filter((row) => row.technician_id === id);
+    const today = etDateString();
+    res.json({
+      canDecide: ibFullAccess(req),
+      people: people.map((person) => ({
+        id: person.id,
+        name: person.name,
+        services: soloClearance.personRows(person, {
+          trainingDays: mine(days, person.id), certificates: recordsOf(person.id).certificates, decisions: mine(decisions, person.id),
+        }, today),
+      })),
+    });
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/compliance-v2/licenses/:techId/solo-clearances — the owner clears a person for a service family, or undoes it.
+// Open items never refuse it: the page shows them, the owner decides.
+router.post('/licenses/:techId/solo-clearances', requireFullAccess, async (req, res, next) => {
+  try {
+    const techId = techIdParam(req, res);
+    if (!techId) return;
+    const { service_family: family, decision } = req.body || {};
+    if (!soloClearance.SERVICE_FAMILIES.some((item) => item.key === family)) return res.status(400).json({ error: 'Unknown service' });
+    if (!DECISIONS.includes(decision)) return res.status(400).json({ error: 'decision must be cleared or undone' });
+    const note = boundedText(req.body.note, 1000, true);
+    if (!note) return res.status(400).json({ error: 'A note is required (1000 characters or fewer)' });
+    if (!await db('technicians').where({ id: techId }).first('id')) return res.status(404).json({ error: 'Technician not found' });
+    const latest = await db('technician_solo_clearances').where({ technician_id: techId, service_family: family }).orderBy('id', 'desc').first('decision');
+    if ((latest?.decision || 'undone') === decision) return res.status(409).json({ error: 'That is already saved. Reload the page.' });
+    await db('technician_solo_clearances').insert({ technician_id: techId, service_family: family, decision, note, decided_by: recordedBy(req) });
+    res.status(201).json({ success: true });
+  } catch (err) { next(err); }
+});
 
 module.exports = router;
 module.exports._handlers = { updateLicense };
