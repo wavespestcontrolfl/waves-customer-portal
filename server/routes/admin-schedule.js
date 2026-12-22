@@ -27940,6 +27940,11 @@ async function runPrepaySwitch({
   return { invoice, voided, term: mintedTerm, mintPayload, customerId: target.anchor.customer_id || target.visit.customer_id };
 }
 
+// One bell per invoice the undo just re-created; a retry that finds it already there mints nothing and rings nothing.
+async function bellForRestored(req, invoice) {
+  if (invoice) await alertTechBilling(req, { invoice, what: `${money(invoice.total)} restored invoice`, did: 'cancelled a prepay, which put back the bill' });
+}
+
 router.post('/:id/prepay-switch', billingAccess(customerOfVisit), async (req, res, next) => {
   try {
     if (!isEnabled('onsitePrepaySwitch')) return res.status(404).json({ error: 'Not found' });
@@ -28056,8 +28061,7 @@ router.post('/:id/prepay-switch/undo', billingAccess(customerOfVisit), async (re
     // nothing. No estimate origin ⇒ nothing was superseded ⇒ nothing to
     // restore.
     const provenance = target.estimateId ? acceptProvenanceRe(target.estimateId) : null;
-    const restored = [];
-    const failed = [];
+    const restored = [], failed = [];
     for (const id of ids) {
       // IDEMPOTENT + TRANSACTIONAL (Codex P0 r3): the voided row is locked,
       // the restore-marker check and the re-mint commit together, and the
@@ -28204,8 +28208,9 @@ router.post('/:id/prepay-switch/undo', billingAccess(customerOfVisit), async (re
             // Caught INSIDE the transaction: the report keeps the row's identity, and nothing was written.
             return { failed: { id, invoiceNumber: row.invoice_number || null, error: createErr.message } };
           }
-          return { restored: { replacedInvoiceId: id, invoiceId: recreated?.id || null, invoiceNumber: recreated?.invoice_number || null } };
+          return { minted: recreated, restored: { replacedInvoiceId: id, invoiceId: recreated?.id || null, invoiceNumber: recreated?.invoice_number || null } };
         });
+        await bellForRestored(req, outcome.minted);
         if (outcome.restored) restored.push(outcome.restored);
         else if (outcome.failed) failed.push(outcome.failed);
       } catch (err) {
