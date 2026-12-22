@@ -320,6 +320,24 @@ describe('service photo uploads', () => {
     expect(mockS3Send).not.toHaveBeenCalled();
   });
 
+  test('an open-visit-only photo never joins a completed visit', async () => {
+    const { servicePhotoVisitSnapshot, uploadServicePhotoForVisit } = require('../services/service-photos');
+    const upload = (knex, openVisitOnly) => uploadServicePhotoForVisit({
+      scheduledServiceId: knex.visit.id,
+      actor: { techRole: 'admin', technicianId: 'tech-1' },
+      expectedVisit: servicePhotoVisitSnapshot(knex.visit),
+      openVisitOnly,
+      buffer: Buffer.from('glasses photo'),
+      originalName: 'glasses.jpg',
+      mimeType: 'image/jpeg',
+      knex,
+    });
+    const completed = () => makeVisitUploadKnex({ serviceRecordId: 'record-1' });
+    await expect(upload(completed(), true)).rejects.toMatchObject({ statusCode: 409, code: 'visit_completed' });
+    expect(mockS3Send).not.toHaveBeenCalled();
+    await expect(upload(completed(), false)).resolves.toMatchObject({ staged: false });
+  });
+
   test('uploads completion data-url photos into service_photos rows', async () => {
     const { uploadServicePhotoDataUrls } = require('../services/service-photos');
     const knex = makeKnex();

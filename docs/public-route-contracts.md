@@ -5377,7 +5377,11 @@ by `COLLECTIONS_AUTODIAL_MAX_PER_RUN`, default 2, hard ceiling 10). A
 diff adding any OTHER path to `originateCollectionCall`, weakening the
 guarded promote fences (state + case_version), or letting the sweep make
 its own eligibility judgments is a P0),
-`/api/bouncie` + `/api/webhooks/bouncie`, `/api/webhooks/sendgrid`,
+`/api/bouncie` + `/api/webhooks/bouncie` (a `trip-end` also makes
+`server/services/spoken-alerts.js` write one `spoken_alerts` row: what Waves
+would say in the technician's glasses, nothing spoken or sent; the row holds
+ids, short codes and the count `dropped` only, and a failure there is logged
+by code or class and never changes the response), `/api/webhooks/sendgrid`,
 `/api/webhooks/resend` (Svix-signed), `/api/webhooks/lead`
 (+ `POST /api/leads`, an alias accepting the same pair with identical
 semantics; both also accept an OPTIONAL `timeline` — the visitor's own

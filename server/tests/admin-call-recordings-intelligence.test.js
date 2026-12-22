@@ -241,6 +241,24 @@ describe('GET /commitments/open — the Owed queue', () => {
     expect(require('../services/call-promise-ai-close').runInBackground).toHaveBeenCalledWith({ conn: db, callIds: [CALL_ID] });
   });
 
+  test('q searches the whole queue; a number is matched for an admin only, and a bad q is refused', async () => {
+    commitments.listOpenCommitments.mockResolvedValue([]);
+    const open = '/admin/call-recordings/commitments/open';
+    await withServer(async (base) => {
+      expect((await fetch(`${base}${open}?q=${'a'.repeat(101)}`)).status).toBe(400);
+      expect((await fetch(`${base}${open}?q=a&q=b`)).status).toBe(400);
+      expect(commitments.listOpenCommitments).not.toHaveBeenCalled();
+      mockRole = 'admin';
+      expect((await fetch(`${base}${open}?q=941-555-0100&offset=4`)).status).toBe(200);
+      expect(commitments.listOpenCommitments).toHaveBeenLastCalledWith(db, expect.objectContaining({ offset: 4, search: { text: '941-555-0100', phones: true } }));
+      mockRole = 'tech';
+      await fetch(`${base}${open}?q=941-555-0100`);
+      expect(commitments.listOpenCommitments).toHaveBeenLastCalledWith(db, expect.objectContaining({ search: { text: '941-555-0100', phones: false } }));
+      await fetch(`${base}${open}?q=`);
+      expect(commitments.listOpenCommitments.mock.lastCall[1].search).toBeUndefined();
+    });
+  });
+
   test('the queue is paged: a full page plus the probe row says has_more with the next offset; offset is validated (codex #3725 r17 P2)', async () => {
     const open = Array.from({ length: 3 }, (_, i) => ({ id: `c${i}`, call_log_id: CALL_ID, kind: 'callback', status: 'open', overdue: false }));
     commitments.listOpenCommitments.mockResolvedValue(open);

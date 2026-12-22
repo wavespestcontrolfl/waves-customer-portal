@@ -228,7 +228,10 @@ function RulesTable({ rules, busy, onToggle }) {
       <TBody>
         {rules.map((r) => (
           <TR key={r.id}>
-            <TD className="font-medium [overflow-wrap:anywhere]">{r.pattern}</TD>
+            <TD className="[overflow-wrap:anywhere]">
+              <div className="font-medium">{r.pattern}</div>
+              {r.note && <div className="text-sm font-normal text-ink-secondary">{r.note}</div>}
+            </TD>
             <TD data-label="Kind">{KIND_LABEL[r.kind] || r.kind}</TD>
             <TD data-label="Category">{r.category_name || "-"}</TD>
             <TD data-label="Priority">{r.priority}</TD>
@@ -595,7 +598,11 @@ export default function LedgerInboxTab() {
   return (
     <div className="flex flex-col gap-3 text-sm min-w-0">
       <StatusBar status={status} applying={applying} onApply={applyRules} />
-      <ViewSwitch view={view} onView={setView} />
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1"><ViewSwitch view={view} onView={setView} /></div>
+        <Button aria-expanded={showRules} className="shrink-0" onClick={() => setShowRules((v) => !v)}>{showRules ? "Hide rules" : "Rules"}</Button>
+      </div>
+      {showRules && <RulesPanel categories={categories} />}
       <InboxNotices
         status={status}
         view={view}
@@ -626,13 +633,6 @@ export default function LedgerInboxTab() {
           <Button disabled={busyIds.size > 0} onClick={() => loadRows(view, rows.length)}>Load more</Button>
         </div>
       )}
-
-      <div>
-        <Button aria-expanded={showRules} onClick={() => setShowRules((v) => !v)}>
-          {showRules ? "Hide rules" : "Rules"}
-        </Button>
-      </div>
-      {showRules && <RulesPanel categories={categories} />}
     </div>
   );
 }

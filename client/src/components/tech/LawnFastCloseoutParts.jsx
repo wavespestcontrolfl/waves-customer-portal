@@ -1,15 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '../ui';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
+import { mixKeyOf } from '../../lib/lawn-weed-gallons';
 import { CollapsibleWrapUp } from './FastCompleteSpeedParts';
 
 const sameId = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
-
-function sameProductSet(rows, items) {
-  const rowIds = new Set(rows.map((r) => String(r.productId).toLowerCase()));
-  const itemIds = new Set(items.map((i) => String(i.productId).toLowerCase()));
-  return rowIds.size === itemIds.size && [...itemIds].every((id) => rowIds.has(id));
-}
 
 function focusProductSearch(openPicker) {
   const inline = document.querySelector('.tech-product-search--inline input');
@@ -17,24 +12,21 @@ function focusProductSearch(openPicker) {
   openPicker?.();
 }
 
-function treatKnownWeedArea(place, { weedMix, areas, addOns, catalog, rows, setWeedPlaces, addProduct, openPicker, splitAddOns, weedPlaceChoices }) {
+function treatKnownWeedArea(place, { weedMix, areas, addOns, catalog, rows, addProduct, updateRow, openPicker, splitAddOns, weedPlaceChoices }) {
   const split = splitAddOns(addOns, weedMix, catalog);
   const choice = weedPlaceChoices({ weedMix, areas, withProduct: split.withProduct })?.find((c) => c.id === place);
   if (!choice) { focusProductSearch(openPicker); return; }
-  const existingWeeds = (rows || []).filter((r) => r.weedGroup);
-  if (existingWeeds.length && !sameProductSet(existingWeeds, choice.items)) {
-    focusProductSearch(openPicker);
+  const weedGroup = mixKeyOf(choice.items);
+  const mix = (rows || []).filter((row) => row.weedGroup === weedGroup);
+  // The place's mix is on the sheet: the place joins its card.
+  if (mix.length) {
+    const places = [...new Set([...(mix[0].places || []), place])];
+    mix.forEach((row) => updateRow(row.productId, { pickedPlaces: places }));
     return;
   }
-  if (!existingWeeds.length) {
-    setWeedPlaces([place]);
-    choice.items.forEach((item) => addProduct(item.product, { planned: item, weedGroup: true, guided: 'weeds', source: 'tech_tap', place }));
-    return;
-  }
-  setWeedPlaces((prev) => {
-    const current = Array.isArray(prev) ? prev : (prev ? [prev] : []);
-    return current.includes(place) ? current : [...current, place];
-  });
+  // One of its products is on the sheet in another way: the tech sorts it out in the search.
+  if ((rows || []).some((row) => choice.items.some((item) => sameId(item.productId, row.productId)))) { focusProductSearch(openPicker); return; }
+  choice.items.forEach((item) => addProduct(item.product, { planned: item, weedGroup, guided: 'weeds', source: 'tech_tap', place }));
 }
 
 function treatKnownChinchArea(place, { chinchDecision, areas, catalog, rows, addProduct, updateRow, onChinchTap, openPicker, chinchPlaceChoices, catalogProductFor }) {
