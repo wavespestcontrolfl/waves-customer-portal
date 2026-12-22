@@ -181,7 +181,7 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       const result = await transcribeWithOpenAI(req.file.buffer, {
         model: process.env.OPENAI_VOICE_FILL_TRANSCRIBE_MODEL || voiceFill.VOICE_FILL_TRANSCRIBE_MODEL,
         prompt,
-        ...(keywords ? { keywords } : {}),
+        keywords,
         mimeType: baseType,
         filename,
         // silence is an answer ({ text: '' }), not a provider failure
