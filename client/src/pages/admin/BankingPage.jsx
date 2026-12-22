@@ -8,6 +8,7 @@ import {
   UiSurface,
   ActionFeedback,
   Table,
+  TablePagination,
   THead,
   TBody,
   TR,
@@ -23,10 +24,10 @@ import { Fragment, useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   ArrowUpRight,
+  Check,
   ChevronDown,
   ChevronRight,
   Clock3,
-  Download,
   Landmark,
   Zap,
 } from "lucide-react";
@@ -102,10 +103,15 @@ const fmtM = (n) => {
 // Real instants (created_at_stripe, reconciled_at) render as their ET
 // calendar day; bare new Date(d).toLocaleDateString() showed them (and the
 // midnight-UTC Stripe arrival dates) one day early for an ET viewer.
-const fmtD = (d) => (d ? formatETDate(d) : "--");
+const fmtD = (d) => (d ? formatETDate(d) : "—");
 // Calendar-day values (Stripe arrival_date is midnight UTC "the day it
 // arrives") keep their day via the noon-UTC anchor.
-const fmtDay = (d) => (d ? formatETDateOnly(d) : "--");
+const fmtDay = (d) => (d ? formatETDateOnly(d) : "—");
+// "in_transit" reads "In transit", "stripe_fee" reads "Stripe fee".
+const plainWord = (word) => {
+  const text = String(word || "").replaceAll("_", " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
 // Money clawed back or a payout that never happened needs an alert badge.
 const PAYOUT_ALERTS = new Set(["failed", "canceled", "reversed"]);
 const INSTANT_PAYOUT_FEE_RATE = 0.015;
@@ -207,11 +213,11 @@ const BANKING_NAV = {
 function PayoutsTab() {
   const [payouts, setPayouts] = useState([]);
   const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
+  const [list, setList] = useState({ pages: 1, total: 0 });
   const [expanded, setExpanded] = useState(null);
   const [txns, setTxns] = useState({});
   const [txnErrors, setTxnErrors] = useState({});
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   // reqId guard (same pattern as CashFlowTab): rapid Next/Previous clicks
   // must not let a slower OLDER request — success or failure — clobber the
@@ -225,8 +231,8 @@ function PayoutsTab() {
       if (reqId !== reqIdRef.current) return;
       setPayouts(d.payouts || []);
       setLoadError(null);
-      // The server counts the pages: a short first page must not switch Next off.
-      setHasMore(p < d.pages);
+      // The server counts the payouts and their pages; the paging row shows both.
+      setList({ pages: d.pages, total: d.total });
     } catch (e) {
       if (reqId !== reqIdRef.current) return;
       // Distinguish "load failed" from "no payouts" — the old no-op catch
@@ -267,255 +273,197 @@ function PayoutsTab() {
     if (!txns[payoutId]) loadTransactions(payoutId);
   };
   return (
-    <div className="min-h-60">
-      {loading && <ActionFeedback>Loading payouts…</ActionFeedback>}
-      {!loading && !loadError && payouts.length === 0 && (
-        <ActionFeedback>
-          No payouts found. New Stripe payouts will appear here after syncing.
-        </ActionFeedback>
-      )}
-      {!loading && loadError && (
-        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
-          <span>Couldn't load payouts ({loadError}).</span>
-          <Button
-            onClick={() => load(page)}
-            type="button"
-            className="min-w-11"
-          >
-            Retry
-          </Button>
+    <MoneySectionCard
+      title="Recent payouts"
+      right={
+        <a
+          href="https://dashboard.stripe.com/payouts"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="money-link-btn u-focus-ring"
+        >
+          Stripe payouts
+          <ArrowUpRight size={16} strokeWidth={1.9} aria-hidden="true" />
+        </a>
+      }
+    >
+      {loading && (
+        <div className="money-card-section-pad">
+          <ActionFeedback>Loading payouts…</ActionFeedback>
         </div>
       )}
-      <MoneySectionCard title="Recent payouts">
-      <Table
-        layout="records"
-        aria-label="Stripe payouts"
-        containerClassName="banking-payouts-records border-t border-hairline"
-        className="min-[1101px]:min-w-[860px]"
-      >
-        <THead>
-          <TR>
-            <TH>Date</TH>
-            <TH align="right">Amount</TH>
-            <TH>Status</TH>
-            <TH align="right">Transactions</TH>
-            <TH align="right">Fees</TH>
-            <TH>Arrival</TH>
-            <TH>Reconciled</TH>
-          </TR>
-        </THead>
-        <TBody>
-          {payouts.map((p) => (
-            <Fragment key={p.id}>
-              <TR
-                className="banking-payout-row"
-                data-expanded={expanded === p.id}
-                onClick={() => toggleExpand(p.id)}
-              >
-                <TD
-                  data-label="Date"
-                  nums
-                  className="banking-payout-date whitespace-nowrap font-medium text-ink-primary"
-                >
-                  <Button
-                    variant="ghost"
-                    className="justify-start gap-1 whitespace-nowrap px-0"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      toggleExpand(p.id);
-                    }}
-                    aria-expanded={expanded === p.id}
-                    aria-controls={
-                      expanded === p.id ? `payout-detail-${p.id}` : undefined
-                    }
-                    aria-label={`Payout ${p.id}`}
-                  >
-                    {expanded === p.id ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                    {fmtD(
-                      p.created_at_stripe ||
-                        p.created_at ||
-                        p.date ||
-                        p.created,
-                    )}
-                  </Button>
-                </TD>
-                <TD
-                  data-label="Amount"
-                  align="right"
-                  nums
-                  className="banking-payout-amount whitespace-nowrap font-medium text-ink-primary"
-                >
-                  {fmtM(p.amount)}
-                </TD>
-                <TD data-label="Status" className="banking-payout-status">
-                  <Badge
-                    tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}
-                  >
-                    {p.status?.replaceAll("_", " ")}
-                  </Badge>
-                </TD>
-                <TD
-                  data-label="Transactions"
-                  align="right"
-                  nums
-                  className="banking-payout-transactions whitespace-nowrap"
-                >
-                  {p.transaction_count ?? "--"}
-                </TD>
-                <TD
-                  data-label="Fees"
-                  align="right"
-                  nums
-                  className="banking-payout-fees whitespace-nowrap text-ink-secondary"
-                >
-                  {(p.fee_total ?? p.fees) == null ? "--" : fmtM(p.fee_total ?? p.fees)}
-                </TD>
-                <TD
-                  data-label="Arrival"
-                  nums
-                  className="banking-payout-arrival whitespace-nowrap"
-                >
-                  {fmtDay(p.arrival_date)}
-                </TD>
-                <TD
-                  data-label="Reconciled"
-                  align="center"
-                  className="banking-payout-reconciled"
-                >
-                  {p.reconciled ? (
-                    <span
-                      style={{
-                        color: "var(--text-primary, #18181B)",
-                        fontSize: 16,
-                      }}
+      {!loading && loadError && (
+        <div className="money-card-section-pad">
+          <ActionFeedback error onRetry={() => load(page)}>
+            Couldn't load payouts ({loadError}).
+          </ActionFeedback>
+        </div>
+      )}
+      {!loading && !loadError && payouts.length === 0 && (
+        <div className="money-card-section-pad">
+          <ActionFeedback>No payouts found. New Stripe payouts will appear here after syncing.</ActionFeedback>
+        </div>
+      )}
+      {payouts.length > 0 && (
+        <Table
+          layout="records"
+          aria-label="Stripe payouts"
+          containerClassName="banking-payouts-records border-t border-hairline border-zinc-200"
+          className="min-[1101px]:min-w-[860px]"
+        >
+          <THead>
+            <TR>
+              <TH>Date</TH>
+              <TH align="right">Amount</TH>
+              <TH>Status</TH>
+              <TH align="right">Transactions</TH>
+              <TH align="right">Fees</TH>
+              <TH>Arrival</TH>
+              <TH align="center">Reconciled</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {payouts.map((p) => {
+              const open = expanded === p.id;
+              const created = fmtD(p.created_at_stripe || p.created_at);
+              return (
+                <Fragment key={p.id}>
+                  <TR className="banking-payout-row [&>td]:align-middle" data-expanded={open} onClick={() => toggleExpand(p.id)}>
+                    <TD
+                      data-label="Date"
+                      nums
+                      className="banking-payout-date whitespace-nowrap font-medium text-ink-primary"
                     >
-                      &#10003;
-                    </span>
-                  ) : (
-                    <span className="text-ink-secondary">--</span>
-                  )}
-                </TD>
-              </TR>
-              {expanded === p.id && (
-                <TR key={`${p.id}-detail`} id={`payout-detail-${p.id}`}>
-                  <TD
-                    colSpan={7}
-                    style={{
-                      background: "var(--surface-hover, #F4F4F5)",
-                    }}
-                  >
-                    <div className="px-0 py-3 min-[1101px]:px-5">
-                      {txnErrors[p.id] ? (
-                        <ActionFeedback
-                          error
-                          onRetry={() => loadTransactions(p.id)}
-                        >
-                          Could not load payout transactions: {txnErrors[p.id]}
-                        </ActionFeedback>
-                      ) : !txns[p.id] ? (
-                        <div className="text-ink-secondary">
-                          Loading transactions...
-                        </div>
-                      ) : txns[p.id].length === 0 ? (
-                        <div className="text-ink-secondary">
-                          No transaction details available
-                        </div>
+                      <Button
+                        variant="ghost"
+                        className="justify-start gap-1 whitespace-nowrap px-0"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleExpand(p.id);
+                        }}
+                        aria-expanded={open}
+                        aria-controls={open ? `payout-detail-${p.id}` : undefined}
+                        aria-label={`Payout ${created}, ${fmtM(p.amount)}`}
+                      >
+                        {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                        {created}
+                      </Button>
+                    </TD>
+                    <TD
+                      data-label="Amount"
+                      align="right"
+                      nums
+                      className="banking-payout-amount whitespace-nowrap font-medium text-ink-primary"
+                    >
+                      {fmtM(p.amount)}
+                    </TD>
+                    <TD data-label="Status" className="banking-payout-status">
+                      <Badge tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}>{plainWord(p.status)}</Badge>
+                    </TD>
+                    <TD
+                      data-label="Transactions"
+                      align="right"
+                      nums
+                      className="banking-payout-transactions whitespace-nowrap"
+                    >
+                      {p.transaction_count ?? "—"}
+                    </TD>
+                    <TD
+                      data-label="Fees"
+                      align="right"
+                      nums
+                      className="banking-payout-fees whitespace-nowrap text-ink-secondary"
+                    >
+                      {p.fee_total == null ? "—" : fmtM(p.fee_total)}
+                    </TD>
+                    <TD data-label="Arrival" nums className="banking-payout-arrival whitespace-nowrap">
+                      {fmtDay(p.arrival_date)}
+                    </TD>
+                    <TD data-label="Reconciled" align="center" className="banking-payout-reconciled">
+                      {p.reconciled ? (
+                        <Check size={16} aria-label="Yes" className="inline" />
                       ) : (
-                        <Table
-                          layout="records"
-                          aria-label={`Transactions for payout ${p.id}`}
-                          className="min-[1101px]:min-w-[680px]"
-                        >
-                          <THead>
-                            <TR>
-                              <TH>Customer / Type</TH>
-                              <TH>Description</TH>
-                              <TH align="right">Amount</TH>
-                              <TH align="right">Fee</TH>
-                              <TH align="right">Net</TH>
-                            </TR>
-                          </THead>
-                          <TBody>
-                            {txns[p.id].map((t, i) => {
-                              const isFee =
-                                t.type === "stripe_fee" || t.type === "fee";
-                              return (
-                                <TR key={i} className={isFee ? "text-ink-secondary" : undefined}>
-                                  <TD
-                                    data-label="Customer / Type"
-                                    className="break-words"
-                                  >
-                                    {t.customer_name || t.type || "--"}
-                                  </TD>
-                                  <TD
-                                    data-label="Description"
-                                    className="break-words text-ink-secondary"
-                                  >
-                                    {t.description || "--"}
-                                  </TD>
-                                  <TD
-                                    data-label="Amount"
-                                    align="right"
-                                    nums
-                                    className="whitespace-nowrap"
-                                  >
-                                    {fmtM(t.amount)}
-                                  </TD>
-                                  <TD
-                                    data-label="Fee"
-                                    align="right"
-                                    nums
-                                    className="whitespace-nowrap text-ink-secondary"
-                                  >
-                                    {t.fee != null ? fmtM(t.fee) : "--"}
-                                  </TD>
-                                  <TD
-                                    data-label="Net"
-                                    align="right"
-                                    nums
-                                    className="whitespace-nowrap"
-                                  >
-                                    {t.net != null ? fmtM(t.net) : "--"}
-                                  </TD>
-                                </TR>
-                              );
-                            })}
-                          </TBody>
-                        </Table>
+                        <span className="text-ink-secondary">—</span>
                       )}
-                    </div>{" "}
-                  </TD>
-                </TR>
-              )}
-            </Fragment>
-          ))}
-        </TBody>
-      </Table>
-      </MoneySectionCard>
-      <div className="flex justify-center gap-2">
-        <Button
-          disabled={page <= 1}
-          onClick={() => setPage((p) => p - 1)}
-          type="button"
-          variant="ghost"
-          className="min-w-11"
-        >
-          Previous
-        </Button>{" "}
-        <span className="u-nums self-center text-ink-secondary">
-          Page {page}
-        </span>{" "}
-        <Button
-          disabled={!hasMore}
-          onClick={() => setPage((p) => p + 1)}
-          type="button"
-          variant="ghost"
-          className="min-w-11"
-        >
-          Next
-        </Button>{" "}
-      </div>{" "}
-    </div>
+                    </TD>
+                  </TR>
+                  {open && (
+                    <TR id={`payout-detail-${p.id}`}>
+                      <TD colSpan={7} className="banking-payout-detail">
+                        <div className="px-0 py-3 min-[1101px]:px-5">
+                          {txnErrors[p.id] ? (
+                            <ActionFeedback error onRetry={() => loadTransactions(p.id)}>
+                              Could not load payout transactions: {txnErrors[p.id]}
+                            </ActionFeedback>
+                          ) : !txns[p.id] ? (
+                            <ActionFeedback>Loading transactions…</ActionFeedback>
+                          ) : txns[p.id].length === 0 ? (
+                            <ActionFeedback>No transaction details available</ActionFeedback>
+                          ) : (
+                            <Table
+                              layout="records"
+                              aria-label={`Transactions in the payout of ${created}`}
+                              className="min-[1101px]:min-w-[680px]"
+                            >
+                              <THead>
+                                <TR>
+                                  <TH>Customer / type</TH>
+                                  <TH>Description</TH>
+                                  <TH align="right">Amount</TH>
+                                  <TH align="right">Fee</TH>
+                                  <TH align="right">Net</TH>
+                                </TR>
+                              </THead>
+                              <TBody>
+                                {txns[p.id].map((t, i) => (
+                                  <TR
+                                    key={i}
+                                    className={t.type === "stripe_fee" || t.type === "fee" ? "text-ink-secondary" : undefined}
+                                  >
+                                    <TD data-label="Customer / type" className="break-words">
+                                      {t.customer_name || plainWord(t.type) || "—"}
+                                    </TD>
+                                    <TD data-label="Description" className="break-words text-ink-secondary">
+                                      {t.description || "—"}
+                                    </TD>
+                                    <TD data-label="Amount" align="right" nums className="whitespace-nowrap">
+                                      {fmtM(t.amount)}
+                                    </TD>
+                                    <TD data-label="Fee" align="right" nums className="whitespace-nowrap text-ink-secondary">
+                                      {t.fee != null ? fmtM(t.fee) : "—"}
+                                    </TD>
+                                    <TD data-label="Net" align="right" nums className="whitespace-nowrap">
+                                      {t.net != null ? fmtM(t.net) : "—"}
+                                    </TD>
+                                  </TR>
+                                ))}
+                              </TBody>
+                            </Table>
+                          )}
+                        </div>
+                      </TD>
+                    </TR>
+                  )}
+                </Fragment>
+              );
+            })}
+          </TBody>
+        </Table>
+      )}
+      {(list.total > 0 || page > 1) && (
+        <div className="money-card-section-pad">
+          <TablePagination
+            label="Payouts"
+            itemLabel="payouts"
+            page={page}
+            totalPages={list.pages}
+            total={list.total}
+            pageSize={20}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
+    </MoneySectionCard>
   );
 }
 
@@ -1907,17 +1855,6 @@ export default function BankingPage() {
       <MoneyHeader
         title="Banking"
         icon={Landmark}
-        right={
-          tab === "payouts" && <a
-            href="https://dashboard.stripe.com/payouts"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="money-link-action u-focus-ring"
-          >
-            Stripe payouts
-            <ArrowUpRight size={16} strokeWidth={1.9} aria-hidden="true" />
-          </a>
-        }
       />
       <MoneySectionNav
         label="Banking section"
