@@ -962,6 +962,35 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     }
   });
 
+  test('listOpenCommitments: search matches every word in the name, promise, kind or note, and a number only when phones are allowed', async () => {
+    const [cust] = await db('customers').insert({ first_name: 'José Jiří', last_name: "O'Quill-Åsa", phone: '+15555550189' }).returning('id');
+    cleanup.customerIds.push(cust.id);
+    const [call] = await db('call_log').insert({
+      twilio_call_sid: 'CA' + '8'.repeat(30) + 's1', direction: 'inbound', from_phone: '+15555550189', to_phone: OUR_NUMBER, status: 'completed', customer_id: cust.id,
+    }).returning('id');
+    cleanup.callIds.push(call.id);
+    await cc.upsertCommitments(db, call.id, [
+      { party: 'waves', kind: 'send_report', description: 'Email the 100% complete termite_letter', evidence: [] },
+      { party: 'customer', kind: 'send_photos', description: 'Text photos of the lanai', evidence: [] },
+    ], { generation: 1 });
+    const find = async (text, opts = {}) => (await cc.listOpenCommitments(db, { customerId: cust.id, search: { text, ...opts } })).map((r) => r.kind).sort();
+    const both = ['send_photos', 'send_report'];
+    expect(await find('jose')).toEqual(both);
+    expect(await find('José O’Quill')).toEqual(both);
+    for (const typed of ['Jiří', 'JIRI', 'Åsa', 'asa']) expect(await find(typed)).toEqual(both);
+    expect(await find('LANAI quill')).toEqual(['send_photos']);
+    expect(await find('send report')).toEqual(['send_report']);
+    expect(await find('lanai termite')).toEqual([]);
+    // Typed wildcards are only punctuation, never "anything".
+    expect(await find('termite%letter')).toEqual(['send_report']);
+    expect(await find('termite%photos')).toEqual([]);
+    expect(await cc.listOpenCommitments(db, { customerId: cust.id, party: 'waves', search: { text: 'lanai' } })).toEqual([]);
+    for (const typed of ['(555) 555-0189', '+15555550189', '0189']) {
+      expect(await find(typed, { phones: true })).toEqual(both);
+      expect(await find(typed)).toEqual([]);
+    }
+  });
+
   test('listOpenCommitments: overdue first, then soonest due, then oldest call; filters by customer and lead; hints optional', async () => {
     const call = await db('call_log').where({ id: callId }).first();
     const [cust] = await db('customers').insert({ first_name: 'Owed', phone: '+15555550188' }).returning('id');
