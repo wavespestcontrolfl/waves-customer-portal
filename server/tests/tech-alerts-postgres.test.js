@@ -1,0 +1,152 @@
+/**
+ * Technician alerts on real PostgreSQL (owner 2026-12-21). Clock: a technician at work with no shift gets one card and one
+ * banner a day, and one when the truck starts or moves the shift. Customer texts: the phone rings only for a customer the
+ * technician has today or tomorrow. DB-gated: skips without DATABASE_URL, runs in CI. Every row is synthetic and removed
+ * afterwards; push is mocked, so nothing is sent.
+ */
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
+
+jest.setTimeout(60000);
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/twilio', () => ({ sendSMS: jest.fn(), isKnownOwnerPhone: jest.fn(() => true) }));
+jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn().mockResolvedValue({}) }));
+
+const { randomUUID } = require('node:crypto');
+const db = require('../models/db');
+const TwilioService = require('../services/twilio');
+const PushService = require('../services/push-notifications');
+const { ACTIVE_WRITE_GENERATION } = require('../constants/staff-time');
+const { parseETDateTime } = require('../utils/datetime-et');
+const { sendClockNotices } = require('../services/time-tracking-crons');
+const { technicianHearsCustomerAlert } = require('../services/technician-visit-scope');
+
+// A Tuesday far in the past, so no other suite shares the day.
+const DAY = '2019-04-02';
+const TUESDAY = 2;
+const at = (hhmm) => parseETDateTime(`${DAY}T${hhmm}`);
+
+describeDb('technician alerts on PostgreSQL', () => {
+  const techIds = [];
+  const customerIds = [];
+  // 8:00 AM start on Tuesdays, hired, with the owner's own phone number on file: still a card, never a text.
+  const makeTech = async (extra = {}) => {
+    const id = randomUUID();
+    techIds.push(id);
+    await db('technicians').insert({
+      id, name: `QA Clock ${id.slice(0, 8)}`, email: `qa-clock-${id.slice(0, 8)}@example.invalid`, role: 'technician', active: true,
+      phone: '+19415550143', hire_date: '2019-01-07', work_days: [TUESDAY], shift_start: '08:00', shift_end: '18:00', ...extra,
+    });
+    return id;
+  };
+  const cards = (id) => db('tech_notifications').where({ technician_id: id }).select('type', 'message', 'payload');
+  const visit = (technicianId, status, startedAt) => db('scheduled_services').insert({
+    id: randomUUID(), technician_id: technicianId, scheduled_date: DAY, service_type: 'Fixture Pest', status, en_route_at: startedAt,
+  });
+  const truck = (technicianId, extra) => db('truck_clock_in_shadow').insert({
+    technician_id: technicianId, work_date: DAY, trigger: 'first_arrival', event_at: at('07:42'), would_clock_in: true, ...extra,
+  });
+
+  beforeEach(() => jest.clearAllMocks());
+  afterAll(async () => {
+    for (const table of ['tech_notifications', 'truck_clock_in_shadow', 'payroll_time_off', 'time_entries', 'scheduled_services']) {
+      await db(table).whereIn('technician_id', techIds).del();
+    }
+    await db('technicians').whereIn('id', techIds).del();
+    await db('customers').whereIn('id', customerIds).del();
+    await db.destroy();
+  });
+
+  test('a work day that started 15 minutes ago with no shift: one card and one banner, once', async () => {
+    const id = await makeTech();
+    await sendClockNotices(at('08:15'));
+    await sendClockNotices(at('08:17'));
+    expect(await cards(id)).toEqual([expect.objectContaining({
+      type: 'tech_clock_notice', message: 'Tap Clock in to start your shift.', payload: { headline: 'You are not clocked in' },
+    })]);
+    expect(PushService.sendToAdminUser.mock.calls.filter(([to]) => to === id)).toEqual([[id, expect.objectContaining({
+      title: 'You are not clocked in', expiresAt: at('09:15').toISOString(), // a phone that was off never gets it hours later
+    })]]);
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['the first 10 minutes', {}, '08:05'],
+    ['more than 70 minutes after the start', {}, '09:15'],
+    ['a day they do not work', { work_days: [1, 3] }, '08:15'],
+    ['no work days set', { work_days: null }, '08:15'],
+    ['a login with no hire date (the test login)', { hire_date: null }, '08:15'],
+    ['a hire date still ahead', { hire_date: '2019-05-06' }, '08:15'],
+    ['the owner', { role: 'admin' }, '08:15'],
+  ])('no reminder: %s', async (_, extra, time) => {
+    const id = await makeTech(extra);
+    await sendClockNotices(at(time));
+    expect(await cards(id)).toEqual([]);
+  });
+
+  test('no reminder: a shift that day, a day off, or a truck that starts the clock', async () => {
+    const [clockedIn, off, driver] = [await makeTech(), await makeTech(), await makeTech()];
+    await db('time_entries').insert({
+      technician_id: clockedIn, entry_type: 'shift', status: 'active', clock_in: at('08:01'), source: 'app', staff_write_generation: ACTIVE_WRITE_GENERATION,
+    });
+    await db('payroll_time_off').insert({ technician_id: off, work_date: DAY, kind: 'unpaid', minutes: 480 });
+    await truck(driver, { work_date: '2019-03-28', event_at: parseETDateTime('2019-03-28T07:42'), applied_at: at('07:44'), applied_action: 'ok_within_tolerance' });
+    await sendClockNotices(at('08:15'));
+    expect(await Promise.all([clockedIn, off, driver].map(cards))).toEqual([[], [], []]);
+  });
+
+  test('a stop under way for 10 minutes with no shift reminds on any day; a newer one waits', async () => {
+    const [working, justStarted] = [await makeTech({ work_days: [5] }), await makeTech({ work_days: [5] })];
+    await visit(working, 'on_site', at('10:48'));
+    await visit(justStarted, 'en_route', at('10:55'));
+    await sendClockNotices(at('11:00'));
+    expect((await cards(working)).map((c) => c.payload.headline)).toEqual(['You are not clocked in']);
+    expect(await cards(justStarted)).toEqual([]);
+  });
+
+  test('the truck started or moved the shift: the technician sees the time once; an unchanged start says nothing', async () => {
+    const [started, moved, same] = [await makeTech({ work_days: null }), await makeTech({ work_days: null }), await makeTech({ work_days: null })];
+    await truck(started, { applied_at: at('07:44'), applied_action: 'clocked_in' });
+    await truck(moved, { applied_at: at('07:44'), applied_action: 'moved_earlier' });
+    await truck(same, { applied_at: at('07:44'), applied_action: 'ok_within_tolerance' });
+    await sendClockNotices(at('07:46'));
+    await sendClockNotices(at('07:48'));
+    const headlines = await Promise.all([started, moved, same].map(async (id) => (await cards(id)).map((c) => c.payload.headline)));
+    expect(headlines).toEqual([['The truck clocked you in at 7:42 AM'], ['Your clock-in is now 7:42 AM'], []]);
+  });
+
+  test('a card that stopped being true goes by itself: the reminder once the shift starts, the truck start the next day', async () => {
+    const [late, driver, waiting] = [await makeTech(), await makeTech({ work_days: null }), await makeTech()];
+    const open = (id) => db('tech_notifications').where({ technician_id: id }).whereNull('dismissed_at').then((rows) => rows.map((r) => r.payload.headline));
+    await truck(driver, { applied_at: at('07:44'), applied_action: 'clocked_in' });
+    await sendClockNotices(at('08:15'));
+    await db('time_entries').insert({
+      technician_id: late, entry_type: 'shift', status: 'active', clock_in: at('08:16'), source: 'app', staff_write_generation: ACTIVE_WRITE_GENERATION,
+    });
+    await sendClockNotices(at('08:17'));
+    expect(await Promise.all([late, driver, waiting].map(open))).toEqual([[], ['The truck clocked you in at 7:42 AM'], ['You are not clocked in']]);
+    await sendClockNotices(parseETDateTime('2019-04-03T06:00'));
+    expect(await Promise.all([late, driver, waiting].map(open))).toEqual([[], [], []]);
+  });
+
+  test.each([
+    ['a visit today', 0, 'confirmed', true],
+    ['a visit finished today', 0, 'completed', true],
+    ['a visit tomorrow', 1, 'pending', true],
+    ['a visit next week', 7, 'confirmed', false],
+    ['a cancelled visit today', 0, 'cancelled', false],
+  ])('customer text banner, %s', async (_, days, status, rings) => {
+    const { etDateString, addETDays } = require('../utils/datetime-et');
+    const [technicianId, other, customerId] = [await makeTech(), await makeTech(), randomUUID()];
+    customerIds.push(customerId);
+    await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Sample', phone: `+1941${String(Date.now()).slice(-7)}` });
+    const now = new Date();
+    await db('scheduled_services').insert({
+      id: randomUUID(), technician_id: technicianId, customer_id: customerId, scheduled_date: etDateString(addETDays(now, days)), service_type: 'Fixture Pest', status,
+    });
+    expect(await technicianHearsCustomerAlert('sms_reply', { techRole: 'technician', technicianId }, customerId, now)).toBe(rings);
+    expect(await technicianHearsCustomerAlert('sms_reply', { techRole: 'technician', technicianId: other }, customerId, now)).toBe(false);
+    // Every other customer alert keeps the wider route rule: any visit that is not cancelled.
+    expect(await technicianHearsCustomerAlert('customer_missed_call', { techRole: 'technician', technicianId }, customerId, now)).toBe(status !== 'cancelled');
+  });
+});

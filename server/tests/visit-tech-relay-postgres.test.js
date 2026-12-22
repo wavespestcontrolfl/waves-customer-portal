@@ -212,7 +212,7 @@ postgres('visit tech relay (real Postgres)', () => {
     const { sendToAdminUser } = require('../services/push-notifications');
     sendToAdminUser.mockClear();
 
-    const sent = await relay.relayCustomerTextToVisitTech({ from: phone, body: 'The gate is open', mediaCount: 0 });
+    const sent = await relay.relayCustomerTextToVisitTech({ from: phone, body: 'The gate is open', mediaCount: 0, messageSid: 'SM-relay' });
 
     expect(sent).toBe(1);
     const cards = await db('tech_notifications').where({ technician_id: hire.id });
@@ -223,6 +223,6 @@ postgres('visit tech relay (real Postgres)', () => {
     // The text came from the phone on file: Reply texts back through the visit that qualified.
     expect(payload.reply_visit_id).toBe(visitId);
     expect(sendToAdminUser).toHaveBeenCalledTimes(1);
-    expect(sendToAdminUser).toHaveBeenCalledWith(hire.id, expect.objectContaining({ title: 'Text from Gate Fixture', url: '/tech' }));
+    expect(sendToAdminUser).toHaveBeenCalledWith(hire.id, expect.objectContaining({ title: 'Text from Gate Fixture', url: '/tech', tag: 'waves-sms_reply-SM-relay' }));
   });
 });

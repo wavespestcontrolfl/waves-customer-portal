@@ -234,6 +234,13 @@ describe('known-sender thread bell', () => {
   const lastCall = () => triggerNotification.mock.calls.at(-1);
   const openRow = (over = {}) => ({ read_at: null, done_at: null, metadata: { payload: { twilioSid: 'SM-1', textCount: 1 }, dedupeKey: 'sms-thread:cust-1' }, ...over });
 
+  test('a text to a technician\'s own line rings the office only: tech-line.js already told the technician', async () => {
+    await ring();
+    expect(lastCall()[2].adminOnly).toBeUndefined();
+    await delivery.ringSmsReplyBell({ customer, From: input.From, MessageSid: 'SM-3', message: 'Hi', adminOnly: true });
+    expect(lastCall()[2]).toMatchObject({ adminOnly: true });
+  });
+
   test('keys the row on the customer and asks for an in-place refresh that bumps it, deciding the count under the lock', async () => {
     await ring();
     const [key, payload, options] = lastCall();

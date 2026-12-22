@@ -1230,7 +1230,7 @@ router.post('/sms', async (req, res) => {
     if (numberConfig.type !== 'tech_line' && !isAiNumber && (customer || knownCallerRecord) && (Body || inboundMedia.length)
       && !smsReaction && !courtesyOnly && !staffSender && !complianceCommand
       && require('../config/feature-gates').customerTextToVisitTechLive?.()) {
-      const relayInput = { from: From, body: Body, mediaCount: inboundMedia.length };
+      const relayInput = { from: From, body: Body, mediaCount: inboundMedia.length, messageSid: MessageSid };
       res.once('finish', () => {
         const relay = require('../services/visit-tech-relay');
         void relay.relayCustomerTextToVisitTech(relayInput)
@@ -2252,11 +2252,11 @@ function shouldSendFallbackInboundAlert({
     && !(From === process.env.ADAM_PHONE && To === process.env.ADAM_PHONE);
 }
 
-async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCount, leadPreference }) {
+async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCount, leadPreference, adminOnly }) {
   try {
     const message = Body || `${mediaCount} photo${mediaCount === 1 ? '' : 's'}`;
     const stats = await ringSmsReplyBell({
-      customer, From, MessageSid, message,
+      customer, From, MessageSid, message, adminOnly,
       ...(leadPreference !== undefined ? { leadPreference } : {}),
     });
     return bellLanded(stats);
@@ -2297,6 +2297,7 @@ async function ringInboundNotifications(ctx) {
     if (customer && ringable && TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To)) {
       knownInboundNotified = await ringKnownCustomerBell({
         customer, From, MessageSid, Body, mediaCount, leadPreference,
+        adminOnly: lineType === 'tech_line', // that line's technician gets a card and a banner from tech-line.js below
       });
     }
     if (lineType === 'tech_line' && ringable) {

@@ -138,7 +138,7 @@ async function customerForPhone(conn, phone) {
   return rows.length === 1 ? rows[0] : null;
 }
 
-async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, conn = db } = {}) {
+async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messageSid, conn = db } = {}) {
   const customer = await customerForPhone(conn, from);
   if (!customer?.id) return 0;
   const techs = await visitTechniciansFor(customer.id, { conn });
@@ -178,7 +178,8 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, conn =
         title: `Text from ${senderName}`,
         body: snippet.slice(0, PUSH_SNIPPET_CHARS),
         url: '/tech',
-        tag: `visit-text-${customer.id}`,
+        // The tag of the general banner for the same text (notification-triggers.js sms_reply): one text is one banner.
+        tag: `waves-sms_reply-${messageSid}`,
         priority: 'high',
       });
     } catch (pushErr) {

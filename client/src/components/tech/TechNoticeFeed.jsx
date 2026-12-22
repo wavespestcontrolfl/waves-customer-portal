@@ -85,7 +85,7 @@ const TRACKING_TYPES = new Set(['follow_through_tracking']);
 // reminder and the 11 PM automatic clock-out notice (time-tracking-crons.js,
 // GATE_SHIFT_CLOSE_REVIEW) use the same card: headline + server message. So does the one
 // summary card a series handover sends the new technician (ops/agents/second-tech-handover-execute.js).
-const NUDGE_TYPES = new Set(['tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder']);
+const NUDGE_TYPES = new Set(['tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_clock_notice', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder']);
 // A customer's visit-prep photo submission (visit-prep-tech-alert.js) —
 // kept until "Got it" the same way, so it isn't lost to the 5-min auto-
 // dismiss timer before the tech has opened the stop.
@@ -110,32 +110,19 @@ const timedNoticeKey = (n) => {
 };
 const WIN_TYPES = new Set(['tech_win', 'scoreboard_win']);
 const KEPT_TYPES = new Set([...WIN_TYPES, ...VISIT_TYPES, ...TEXT_TYPES, ...TRACKING_TYPES, ...NUDGE_TYPES, ...PHOTO_TYPES, ...WATERING_NOTE_TYPES]);
-// Waves Admin look: ink and stone, amber for a warning, red only where the
-// notice is a genuine alert (a cancelled visit, a late arrival check).
-const VISIT_ACCENT = {
-  visit_assigned: '#1c1917',
-  visit_rescheduled: '#854d0e',
-  visit_unassigned: '#78716c',
-  visit_cancelled: '#a32d2d',
-};
-const VISIT_ICON = {
-  visit_assigned: '🗓',
-  visit_rescheduled: '⏱',
-  visit_unassigned: '↪',
-  visit_cancelled: '✕',
-};
-
+// One look for every card: theme colors, and a colored heading only when the
+// notice is a warning (amber) or needs a check now (red).
 const COLORS = {
-  bg: '#ffffff',
-  border: '#e7e5e4',
-  borderStrong: '#d6d3d1',
-  text: '#1c1917',
-  muted: '#57534e',
-  faint: '#78716c',
-  ink: '#1c1917',
-  amber: '#854d0e',
-  red: '#a32d2d',
+  bg: 'var(--surface-primary, #ffffff)',
+  borderStrong: 'var(--border-strong, #bfd2e2)',
+  text: 'var(--tf-body, #111827)',
+  muted: 'var(--tf-muted, #334155)',
+  faint: 'var(--tf-faint, #475569)',
+  ink: 'var(--tf-ocean, #065a8c)',
+  amber: 'var(--tfx-amber, #78350f)',
+  red: 'var(--tfx-red, #991b1b)',
 };
+const VISIT_TONE = { visit_cancelled: COLORS.red };
 
 async function apiPost(path, body) {
   const token = getAdminAuthToken();
@@ -429,16 +416,16 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
         </SeenOnScreen>
       ))}
       {hiddenVisitCount > 0 && (
-        <div style={{ ...cardStyle(COLORS.muted), padding: 10 }} data-testid="visit-notice-more">
-          <div style={{ fontSize: 13, color: COLORS.muted }}>
-            🗓 {hiddenVisitCount} more notice{hiddenVisitCount === 1 ? '' : 's'} — they'll surface as you clear these.
+        <div style={{ ...CARD_STYLE, padding: 10 }} data-testid="visit-notice-more">
+          <div style={{ fontSize: 14, color: COLORS.muted }}>
+            {hiddenVisitCount} more {hiddenVisitCount === 1 ? 'notice' : 'notices'}. They show as you clear these.
           </div>
         </div>
       )}
       {hiddenStormCount > 0 && (
-        <div style={{ ...cardStyle(COLORS.amber), padding: 10 }}>
-          <div style={{ fontSize: 13, color: COLORS.muted }}>
-            ⛈️ {hiddenStormCount} more storm watch{hiddenStormCount === 1 ? '' : 'es'} — they'll surface as you clear these.
+        <div style={{ ...CARD_STYLE, padding: 10 }}>
+          <div style={{ fontSize: 14, color: COLORS.muted }}>
+            {hiddenStormCount} more storm watch{hiddenStormCount === 1 ? '' : 'es'}. They show as you clear these.
           </div>
         </div>
       )}
@@ -544,8 +531,8 @@ function NoticesOnToday({ count, busy }) {
       onClick={(event) => { if (busy) event.preventDefault(); }}
       data-testid="notices-on-today"
       style={{
-        display: 'flex', alignItems: 'center', minHeight: 44, marginBottom: 12, padding: '0 14px', boxSizing: 'border-box',
-        border: `0.5px solid ${COLORS.borderStrong}`, borderRadius: 6, background: COLORS.bg, color: COLORS.text,
+        display: 'flex', alignItems: 'center', minHeight: 48, marginBottom: 12, padding: '0 14px', boxSizing: 'border-box',
+        border: '1px solid var(--tf-line, #d7e4ef)', borderRadius: 14, background: COLORS.bg, color: COLORS.text,
         fontFamily: "'Roboto', system-ui, sans-serif", fontSize: 14, fontWeight: 500, textDecoration: 'none',
         opacity: busy ? 0.5 : 1,
       }}
@@ -561,14 +548,14 @@ function NoticesOnToday({ count, busy }) {
 function StormCard({ n, onReview, onDismiss }) {
   const p = n.payload || {};
   return (
-    <div style={cardStyle(COLORS.amber)}>
-      <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 4 }}>⛈️ Storm watch</div>
+    <div style={CARD_STYLE}>
+      <div style={headStyle(COLORS.amber)}>Storm watch</div>
       <div style={{ fontSize: 15, fontWeight: 500, color: COLORS.text, marginBottom: 12 }}>
         {n.message || `Storms approaching an upcoming stop${p.city ? ` in ${p.city}` : ''}.`}
       </div>
       <div style={{ display: 'flex', gap: 8 }}>
         <button onClick={onReview} style={btnPrimary}>Review options</button>
-        <button onClick={onDismiss} style={btnSecondary}>Working through it</button>
+        <button onClick={onDismiss} style={btnSecondary}>Keep this stop</button>
       </div>
     </div>
   );
@@ -579,8 +566,8 @@ function StormCard({ n, onReview, onDismiss }) {
 function WeatherAdvisoryCard({ n, onDismiss }) {
   const p = n.payload || {};
   return (
-    <div style={cardStyle(COLORS.amber)} data-testid="weather-advisory-notice">
-      <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 4 }}>⚠️ Weather safety advisory</div>
+    <div style={CARD_STYLE} data-testid="weather-advisory-notice">
+      <div style={headStyle(COLORS.amber)}>Weather safety advisory</div>
       <div style={{ fontSize: 15, fontWeight: 500, color: COLORS.text, marginBottom: 12 }}>
         {n.message || `Heat or wind safety advisory near an upcoming stop${p.city ? ` in ${p.city}` : ''}.`}
       </div>
@@ -622,14 +609,14 @@ function VisitCard({ n, onDismiss }) {
     lines.push(`${p.changed_again ? 'Changed again' : verb} ${p.actor}`);
   }
   return (
-    <div style={cardStyle(VISIT_ACCENT[n.type] || COLORS.ink)} data-testid="visit-notice">
-      <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 4 }}>
-        {VISIT_ICON[n.type]} {p.headline || 'Schedule change'}
+    <div style={CARD_STYLE} data-testid="visit-notice">
+      <div style={headStyle(VISIT_TONE[n.type] || COLORS.ink)}>
+        {p.headline || 'Schedule change'}
       </div>
       <div style={{ fontSize: 16, fontWeight: 500, color: COLORS.text, marginBottom: 4 }}>
         {p.customer_name || 'Customer'}
       </div>
-      <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: 12, lineHeight: 1.4 }}>
+      <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 12, lineHeight: 1.4 }}>
         {lines.filter(Boolean).map((line, i) => (
           typeof line === 'string'
             ? <div key={i}>{line}</div>
@@ -650,8 +637,8 @@ function VisitCard({ n, onDismiss }) {
 function PhotoCard({ n, onDismiss }) {
   const visitDate = formatETDateOnly(n.payload?.scheduled_date, { weekday: 'short', month: 'short', day: 'numeric' }) || null;
   return (
-    <div style={cardStyle(COLORS.ink)} data-testid="photo-notice">
-      <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 4 }}>📷 Photos from a customer</div>
+    <div style={CARD_STYLE} data-testid="photo-notice">
+      <div style={headStyle(COLORS.ink)}>Photos from a customer</div>
       <div style={{ fontSize: 15, fontWeight: 500, color: COLORS.text, marginBottom: visitDate ? 4 : 12 }}>
         {n.message || 'A customer sent photos for a visit on your route'}
       </div>
@@ -673,9 +660,9 @@ function TextCard({ n, onDismiss, techLine = null, request = null, onReplyState 
   const p = n.payload || {};
   const media = Number(p.media_count || 0);
   return (
-    <div style={cardStyle(COLORS.ink)} data-testid="tech-line-text">
-      <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 4 }}>
-        💬 {p.headline || 'Text on your line'}
+    <div style={CARD_STYLE} data-testid="tech-line-text">
+      <div style={headStyle(COLORS.ink)}>
+        {p.headline || 'Text on your line'}
       </div>
       <div style={{ fontSize: 16, fontWeight: 500, color: COLORS.text, marginBottom: 4 }}>
         {p.customer_name || (p.reply_target === 'onsite' ? 'On-site contact' : (p.from || 'Unknown sender'))}
@@ -744,7 +731,7 @@ function MissedTimeReportControl({ workDate }) {
 
   if (sent) {
     return (
-      <div data-testid="missed-time-sent" style={{ fontSize: 13, color: '#166534', marginBottom: 10 }}>
+      <div data-testid="missed-time-sent" style={{ fontSize: 14, color: COLORS.text, marginBottom: 10 }}>
         Missed time sent to the office for payroll review.
       </div>
     );
@@ -790,7 +777,7 @@ function MissedTimeReportControl({ workDate }) {
         placeholder="Extra minutes (optional)"
         value={minutes}
         onChange={(e) => { setMinutes(e.target.value); submissionIdRef.current = makeMissedSubmissionId(); }}
-        style={{ padding: '8px 10px', borderRadius: 4, border: `1px solid ${COLORS.borderStrong}`, fontSize: 14 }}
+        style={fieldStyle}
       />
       <textarea
         rows={2}
@@ -798,9 +785,9 @@ function MissedTimeReportControl({ workDate }) {
         placeholder="What did you work on after your last stop? (e.g., fueled truck, supply run)"
         value={note}
         onChange={(e) => { setNote(e.target.value); submissionIdRef.current = makeMissedSubmissionId(); }}
-        style={{ padding: '8px 10px', borderRadius: 4, border: `1px solid ${COLORS.borderStrong}`, fontSize: 14, resize: 'vertical' }}
+        style={{ ...fieldStyle, resize: 'vertical' }}
       />
-      {errMsg && <div style={{ fontSize: 13, color: COLORS.red }}>{errMsg}</div>}
+      {errMsg && <div style={{ fontSize: 14, color: COLORS.red }}>{errMsg}</div>}
       <div style={{ display: 'flex', gap: 8 }}>
         <button type="submit" disabled={sending} style={{ ...btnPrimary, opacity: sending ? 0.6 : 1 }}>
           {sending ? 'Sending…' : 'Send to office'}
@@ -810,6 +797,8 @@ function MissedTimeReportControl({ workDate }) {
     </form>
   );
 }
+
+const winButton = { flex: '1 1 0', minHeight: 48, padding: '0 12px', border: 0, borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'inherit', fontWeight: 700, fontSize: 15, textDecoration: 'none', cursor: 'pointer' };
 
 function WinCard({ n, busy, onDismiss }) {
   const { headline, scoreboard } = n.payload || {};
@@ -825,12 +814,9 @@ function WinCard({ n, busy, onDismiss }) {
         </div>
         <p style={{ fontSize: 15, lineHeight: 1.4, margin: '6px 0 0' }}>{n.message}</p>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap', gap: 10 }}>
-        {scoreboard && !busy && <Link to="/admin/timetracking?tab=scoreboard" style={{ background: 'var(--waves-gold, gold)', color: 'var(--waves-gold-ink, var(--brand))',
-          padding: '0 12px', borderRadius: 9, display: 'flex', alignItems: 'center', minHeight: 46, fontWeight: 700, fontSize: 15 }}>View scoreboard</Link>}
-        <button type="button" onClick={onDismiss} style={{ minHeight: 46, padding: '0 14px', fontSize: 15, fontWeight: 700,
-          color: scoreboard ? 'white' : 'var(--waves-gold-ink, var(--brand))', background: scoreboard ? 'transparent' : 'var(--waves-gold, gold)',
-          border: '1px solid ' + (scoreboard ? 'currentColor' : 'var(--waves-gold, gold)'), borderRadius: 9 }}>Got it</button>
+      <div style={{ display: 'flex', width: '100%', gap: 8 }}>
+        {scoreboard && !busy && <Link to="/admin/timetracking?tab=scoreboard" style={{ ...winButton, background: 'var(--waves-gold, gold)', color: 'var(--waves-gold-ink, var(--brand))' }}>View scoreboard</Link>}
+        <button type="button" onClick={onDismiss} style={{ ...winButton, color: 'inherit', background: 'transparent' }}>Got it</button>
       </div>
     </article>
   );
@@ -839,18 +825,29 @@ function WinCard({ n, busy, onDismiss }) {
 // The 7 PM reminder that visits from today are still open
 // (tech-open-visit-nudge.js). The server composes `message`: a count line,
 // then one line per stop. Kept until "Got it" like a visit card.
+// "Got it" under "You are not clocked in" reads as a clock-in, so the clock cards say Close.
+const CLOCK_TYPES = new Set(['tech_clock_notice', 'tech_clock_out_reminder']);
+
 function OpenVisitsCard({ n, onDismiss }) {
   const p = n.payload || {};
+  const clockCard = CLOCK_TYPES.has(n.type);
   return (
-    <div style={cardStyle(COLORS.amber)} data-testid="tech-open-visits">
-      <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 4 }}>
-        📋 {p.headline || 'Visits from today still open'}
+    <div style={CARD_STYLE} data-testid="tech-open-visits">
+      <div style={headStyle(n.type === 'series_handover' ? COLORS.ink : COLORS.amber)}>
+        {p.headline || 'Visits from today still open'}
       </div>
       <div style={{ fontSize: 14, color: COLORS.text, marginBottom: 12, lineHeight: 1.4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-        {n.message}
+        {/* The open-visits text starts with its own headline, for the phone banner. */}
+        {(n.message || '').replace(`${p.headline}.\n`, '')}
       </div>
       {n.type === 'tech_auto_clock_out' && Boolean(p.work_date) && <MissedTimeReportControl workDate={p.work_date} />}
-      <button onClick={onDismiss} style={{ ...btnSecondary, width: '100%' }}>Got it</button>
+      <div style={{ display: 'flex', gap: 8 }}>
+        {/* The clock itself is on Today only; this card also shows above Schedule. */}
+        {clockCard && window.location.pathname !== '/admin/today' && (
+          <Link to="/admin/today" style={{ ...btnPrimary, display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' }}>Open time clock</Link>
+        )}
+        <button onClick={onDismiss} style={btnSecondary}>{clockCard ? 'Close' : 'Got it'}</button>
+      </div>
     </div>
   );
 }
@@ -861,9 +858,9 @@ function OpenVisitsCard({ n, onDismiss }) {
 function WateringNoteCard({ n, onDismiss }) {
   const p = n.payload || {};
   return (
-    <div style={cardStyle(COLORS.amber)} data-testid="lawn-watering-tech-note">
-      <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 4 }}>
-        💧 {p.headline || 'Water this in before you leave'}
+    <div style={CARD_STYLE} data-testid="lawn-watering-tech-note">
+      <div style={headStyle(COLORS.amber)}>
+        {p.headline || 'Water this in before you leave'}
       </div>
       {p.customer_name && (
         <div style={{ fontSize: 16, fontWeight: 500, color: COLORS.text, marginBottom: 4 }}>{p.customer_name}</div>
@@ -881,9 +878,9 @@ function TrackingCardActions({ actions }) {
   if (!actions) return null;
   const buttons = [
     actions.onQuickMove && { label: 'Quick Move', onClick: actions.onQuickMove, style: btnPrimary },
-    actions.onMessage && { label: 'Message', onClick: actions.onMessage, style: btnSecondary },
-    actions.onEnRoute && { label: 'En Route', onClick: actions.onEnRoute, style: btnSecondary },
-    actions.onOpenStop && { label: 'Open stop', onClick: actions.onOpenStop, style: btnSecondary },
+    actions.onMessage && { label: 'Message', onClick: actions.onMessage, style: btnPrimary },
+    actions.onEnRoute && { label: 'En Route', onClick: actions.onEnRoute, style: btnPrimary },
+    actions.onOpenStop && { label: 'Open stop', onClick: actions.onOpenStop, style: btnPrimary },
   ].filter(Boolean);
   if (!buttons.length) return null;
   return (
@@ -899,9 +896,9 @@ function TrackingCard({ n, onDismiss, resolveActions = null }) {
   const stage = p.stage;
   const subline = [p.service_type, p.when].filter(Boolean).join(' · ');
   return (
-    <div style={cardStyle(stage === 2 ? COLORS.red : COLORS.amber)} data-testid="tracking-notice">
-      <div style={{ fontSize: 14, color: COLORS.muted, marginBottom: 4 }}>
-        {stage === 2 ? '⚠️ Arrival check needed' : '⏰ Window ending soon'}
+    <div style={stage === 2 ? { ...CARD_STYLE, background: 'var(--tfx-red-bg, #fee2e2)' } : CARD_STYLE} data-testid="tracking-notice">
+      <div style={headStyle(stage === 2 ? COLORS.red : COLORS.amber)}>
+        {stage === 2 ? 'No arrival marked' : 'Window ending soon'}
       </div>
       {/* Same customer_name/when shape a VisitCard reads — identifies which
           stop this is about (codex P1: a tech with more than one open stop
@@ -921,24 +918,18 @@ function TrackingCard({ n, onDismiss, resolveActions = null }) {
   );
 }
 
-function cardStyle(accent) {
-  return {
-    background: COLORS.bg,
-    border: `0.5px solid ${COLORS.borderStrong}`,
-    borderLeft: `4px solid ${accent}`,
-    borderRadius: 6,
-    padding: 14,
-    fontFamily: "'Roboto', system-ui, sans-serif",
-  };
-}
+// 16px keeps an iPhone from zooming into the box.
+const fieldStyle = { minHeight: 48, boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: `1px solid ${COLORS.borderStrong}`, background: COLORS.bg, color: COLORS.text, fontSize: 16, fontFamily: 'inherit' };
+const CARD_STYLE = { background: COLORS.bg, border: '1px solid var(--tf-line, #d7e4ef)', borderRadius: 14, padding: 14, fontFamily: "'Roboto', system-ui, sans-serif" };
+const headStyle = (tone) => ({ fontSize: 14, fontWeight: 600, color: tone, marginBottom: 4 });
 
-// Both share flex 1 1 0 so a primary/secondary pair splits its row evenly.
+// Both share flex 1 1 0 so a pair splits its row evenly.
 const btnPrimary = {
-  flex: '1 1 0', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 4, border: 'none',
-  background: COLORS.ink, color: '#fff', fontWeight: 500, fontSize: 14, cursor: 'pointer',
+  flex: '1 1 0', boxSizing: 'border-box', minHeight: 48, padding: '10px 12px', borderRadius: 10, border: '1px solid var(--tf-gold-border, #e0bd00)',
+  background: 'var(--tf-gold, #ffd700)', color: 'var(--tf-gold-ink, #04395e)', fontWeight: 700, fontSize: 14, cursor: 'pointer',
 };
 
 const btnSecondary = {
-  flex: '1 1 0', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 4, border: `0.5px solid ${COLORS.borderStrong}`,
-  background: 'transparent', color: COLORS.text, fontWeight: 500, fontSize: 14, cursor: 'pointer',
+  flex: '1 1 0', boxSizing: 'border-box', minHeight: 48, padding: '10px 12px', borderRadius: 10, border: 0,
+  background: 'transparent', color: COLORS.ink, fontWeight: 600, fontSize: 14, cursor: 'pointer',
 };

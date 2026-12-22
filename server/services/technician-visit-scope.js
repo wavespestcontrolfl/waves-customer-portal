@@ -431,6 +431,17 @@ async function technicianServicesCustomer(req, customerId) {
   return !!assigned;
 }
 
+// Whose phone rings for a customer's alert: a technician on that customer's route (the Communications rule above). A
+// customer TEXT needs a visit today or tomorrow (owner 2026-12-21): a plan's later visits would ring the phone for nearly
+// every text. Those texts still show in the technician's list.
+async function technicianHearsCustomerAlert(triggerKey, req, customerId, now = new Date()) {
+  if (triggerKey !== 'sms_reply') return technicianServicesCustomer(req, customerId);
+  const { etDateString, addETDays } = require('../utils/datetime-et');
+  const visit = await technicianCurrentVisitFilter(req, require('../models/db')('scheduled_services').where({ customer_id: customerId }))
+    .whereIn('scheduled_services.scheduled_date', [etDateString(now), etDateString(addETDays(now, 1))]).first('id');
+  return !!visit;
+}
+
 // The set of customers a technician currently services, as a subquery over
 // scheduled_services (same current/recent predicate as above). For readers
 // that list across customers — the SMS inbox — a technician's query adds
@@ -583,4 +594,4 @@ async function technicianMayChargeCardOnFile(req, invoice, conn = null) {
   return !(await require('./payment-method-consents').autopayOptedOut(invoice.customer_id, { dbh: database }));
 }
 
-module.exports = { isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, technicianServicesCustomer, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock };
+module.exports = { isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, technicianServicesCustomer, technicianHearsCustomerAlert, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock };
