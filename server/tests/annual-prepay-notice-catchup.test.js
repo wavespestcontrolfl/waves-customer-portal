@@ -69,6 +69,13 @@ test('gate off: every rung matches its exact day only, with no later-rung condit
   expect(queries[1].sql).not.toMatch(/"notice_7_sent_at" is null/);
 });
 
+// Owner ruling 2026-12-22: a prepaid customer without a signed termite plan is never
+// sent an automated year-end text or email, on any rung, gate on or off.
+test.each([undefined, 'true'])('every rung matches signed termite plans only (catch-up gate %s)', async (gate) => {
+  if (gate) process.env.GATE_MONEY_NOTICE_CATCHUP = gate;
+  for (const { sql } of await ladderQueries()) expect(sql).toMatch(/"annual_plan_version" is not null/);
+});
+
 test('gate on: each rung reaches NOTICE_CATCHUP_DAYS back, and no window reaches the next rung\'s', async () => {
   process.env.GATE_MONEY_NOTICE_CATCHUP = 'true';
   expect(_private.NOTICE_CATCHUP_DAYS).toBe(3);
