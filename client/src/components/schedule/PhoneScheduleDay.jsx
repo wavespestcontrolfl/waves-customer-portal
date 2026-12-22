@@ -2,11 +2,36 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
+import { cn } from '../ui';
 import MobileDayStrip from './MobileDayStrip';
 import ScheduleClientSearch from './ScheduleClientSearch';
 import './phoneSchedule.css';
 
-export default function PhoneScheduleDay({ date, onSelect, onShiftDay, onWeek, onAppointment, children }) {
+const PHONE_VIEWS = [
+  { id: 'day', label: 'Day' },
+  { id: 'week', label: 'Week' },
+  { id: 'month', label: 'Month' },
+];
+
+export const isPhoneView = (mode) => PHONE_VIEWS.some((view) => view.id === mode);
+
+export function PhoneViewSwitch({ viewMode, onViewModeChange }) {
+  return (
+    <div role="group" aria-label="Schedule view" className="my-2 flex gap-1.5">
+      {PHONE_VIEWS.map((view) => (
+        <button type="button" key={view.id} aria-pressed={viewMode === view.id} onClick={() => onViewModeChange(view.id)}
+          className={cn(
+            'inline-flex h-11 flex-1 items-center justify-center rounded-sm border-hairline border-solid px-2 text-14 font-medium transition-colors u-focus-ring',
+            viewMode === view.id ? 'waves-pill-selected' : 'waves-seg-btn',
+          )}>
+          {view.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function PhoneScheduleDay({ date, onSelect, onShiftDay, viewSwitch, onAppointment, children }) {
   const [panel, setPanel] = useState(null);
   const toggle = (key) => setPanel((current) => current === key ? null : key);
   return (
@@ -23,7 +48,6 @@ export default function PhoneScheduleDay({ date, onSelect, onShiftDay, onWeek, o
           <ChevronRight size={20} aria-hidden />
         </button>
         {date !== etDateString() && <button type="button" onClick={() => onSelect(etDateString())}>Today</button>}
-        <button type="button" onClick={onWeek}>Week</button>
         <button type="button" aria-label="Search appointments" aria-expanded={panel === 'search'} onClick={() => toggle('search')}>
           <Search size={19} aria-hidden />
         </button>
@@ -33,6 +57,7 @@ export default function PhoneScheduleDay({ date, onSelect, onShiftDay, onWeek, o
         onAppointment(visit);
       }} />}
       <div className="my-2 flex gap-2 empty:hidden [&>button]:flex-1">{children}</div>
+      {viewSwitch}
       <MobileDayStrip date={date} compact onSelect={onSelect} />
     </div>
   );
