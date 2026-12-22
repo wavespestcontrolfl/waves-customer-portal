@@ -6,7 +6,10 @@ import {
   Gift,
   Settings,
 } from "lucide-react";
+import { AnalyticsTab } from "./referrals/AnalyticsTab";
+import { PromotersTab } from "./referrals/PromotersTab";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { PageFrame } from "./referrals/parts";
 import { getAdminUser } from "../../lib/adminAuth";
 import useIsMobile from "../../hooks/useIsMobile";
 import useModalFocus from "../../hooks/useModalFocus";
@@ -1265,8 +1268,7 @@ export default function ReferralsPageV2() {
     REFERRALS_TAB_GROUPS[0];
 
   return (
-    <div>
-      {" "}
+    <PageFrame>
       <AdminCommandHeader
         title="Referrals"
         icon={Gift}
@@ -1770,137 +1772,11 @@ export default function ReferralsPageV2() {
       )}
       {/* PROMOTERS */}
       {tab === "promoters" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {" "}
-          <div style={{ display: "flex", gap: 8 }}>
-            {" "}
-            <ReferralSearch
-              aria-label="Search promoters"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="max-w-[300px] flex-1"
-            />{" "}
-            <button onClick={() => setEnrollModal(true)} style={btnPrimary}>
-              Enroll Customer
-            </button>{" "}
-          </div>{" "}
-          {loadErrors.promotersTab && (
-            <ErrorRow what="promoters" onRetry={load} />
-          )}
-          {!loadErrors.promotersTab && promoterError && (
-            <ErrorRow
-              what="promoters"
-              onRetry={() => fetchPromoters(...promoterLast.current)}
-            />
-          )}
-          {!loadErrors.promotersTab && (
-          <div
-            className="ui-records-table"
-            style={{
-              background: D.card,
-              borderRadius: 14,
-              padding: 20,
-              border: `1px solid ${D.border}`,
-              overflowX: "auto",
-            }}
-          >
-            {" "}
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              {" "}
-              <thead>
-                <tr>
-                  <th style={thSt}>Name</th>
-                  <th style={thSt}>Code</th>
-                  <th style={thSt}>Link</th>
-                  <th style={thR}>Clicks</th>
-                  <th style={thR}>Referrals</th>
-                  <th style={thSt}>Milestone</th>
-                  <th style={thR}>Available</th>
-                  <th style={thR}>Pending</th>
-                </tr>
-              </thead>{" "}
-              <tbody>
-                {promoterRows.map((p) => (
-                  <tr className={recordRow} style={rowStyle} key={p.id}>
-                    {" "}
-                    <td className={recordCell} style={tdSt}>
-                      <span style={{ fontWeight: 500 }}>
-                        {p.first_name} {p.last_name}
-                      </span>
-                      <br />
-                      <span style={{ fontSize: 14, color: D.muted }}>
-                        {p.customer_phone}
-                      </span>
-                    </td>{" "}
-                    <td className={recordCell} data-label="Code" style={{ ...tdSt, fontFamily: MONO, fontSize: 14 }}>
-                      {p.referral_code || "--"}
-                    </td>{" "}
-                    <td className={recordCell} data-label="Link" style={tdSt}>
-                      {p.referral_link ? (
-                        <button
-                          onClick={() => copyLink(p.referral_link)}
-                          style={{ ...btnSmall(D.gold), ...touch(isMobile) }}
-                        >
-                          Copy Link
-                        </button>
-                      ) : (
-                        "--"
-                      )}
-                    </td>{" "}
-                    <td className={recordCell} data-label="Clicks" style={tdR}>{p.total_clicks}</td>{" "}
-                    <td className={recordCell} data-label="Referrals" style={tdR}>
-                      {p.total_referrals_converted}/{p.total_referrals_sent}
-                    </td>{" "}
-                    <td className={recordCell} data-label="Milestone" style={tdSt}>
-                      <MilestoneBadge level={p.milestone_level || "none"} />
-                    </td>{" "}
-                    <td className={recordCell} data-label="Available" style={{ ...tdR, color: D.green }}>
-                      {fc(p.available_balance_cents || 0)}
-                    </td>{" "}
-                    <td className={recordCell} data-label="Pending" style={{ ...tdR, color: D.amber }}>
-                      {fc(p.pending_earnings_cents || 0)}
-                    </td>{" "}
-                  </tr>
-                ))}
-              </tbody>{" "}
-            </table>{" "}
-            {promoterRows.length === 0 && !promoterBusy && !promoterError && (
-              <div
-                style={{
-                  color: D.muted,
-                  padding: 20,
-                  textAlign: "center",
-                  fontSize: 14,
-                }}
-              >
-                {search.trim() ? "No promoters match this search" : "No promoters yet"}
-              </div>
-            )}
-            {promoterBusy && (
-              <div
-                style={{
-                  color: D.muted,
-                  padding: 12,
-                  textAlign: "center",
-                  fontSize: 14,
-                }}
-              >
-                Loading promoters...
-              </div>
-            )}
-            {!promoterBusy && !promoterError && promoterHasMore && (
-              <div style={{ padding: 12, textAlign: "center" }}>
-                <button
-                  onClick={() => fetchPromoters(search.trim(), promoterPage + 1)}
-                  style={btnSmall(D.teal)}
-                >
-                  Load more
-                </button>
-              </div>
-            )}
-          </div>
-          )}{" "}
-        </div>
+        <PromotersTab rows={promoterRows} search={search} onSearch={setSearch} busy={promoterBusy} error={promoterError}
+          firstPageError={loadErrors.promotersTab} hasMore={promoterHasMore} onReload={load} onCopy={copyLink}
+          onEnroll={() => setEnrollModal(true)}
+          onRetry={() => fetchPromoters(...promoterLast.current)}
+          onMore={() => fetchPromoters(search.trim(), promoterPage + 1)} />
       )}
       {/* PAYOUTS */}
       {tab === "payouts" && (
@@ -2306,189 +2182,7 @@ export default function ReferralsPageV2() {
           );
         })()}
       {/* ANALYTICS */}
-      {tab === "analytics" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {!analytics ? (
-            analyticsError ? (
-              <ErrorRow what="analytics" onRetry={loadAnalytics} />
-            ) : (
-              <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-                Loading analytics...
-              </div>
-            )
-          ) : (
-            <>
-              {/* Funnel */}
-              <div
-                style={{
-                  background: D.card,
-                  borderRadius: 14,
-                  padding: 20,
-                  border: `1px solid ${D.border}`,
-                }}
-              >
-                {" "}
-                <div
-                  style={{
-                    fontSize: 16,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 14,
-                  }}
-                >
-                  Conversion Funnel
-                </div>{" "}
-                <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                  {" "}
-                  <Stat
-                    label="Clicks"
-                    value={analytics.funnel.clicks}
-                    sub={`${analytics.funnel.uniqueClicks} unique`}
-                  />{" "}
-                  <Stat
-                    label="Referrals"
-                    value={analytics.funnel.referrals}
-                    sub={`${analytics.funnel.clickToReferralRate}% click-to-ref`}
-                  />{" "}
-                  <Stat
-                    label="Converted"
-                    value={analytics.funnel.converted}
-                    sub={`${analytics.funnel.conversionRate}% rate`}
-                  />{" "}
-                  <Stat
-                    label="Lost"
-                    value={analytics.funnel.lost}
-                  />{" "}
-                  <Stat
-                    label="Pending"
-                    value={analytics.funnel.pending}
-                  />{" "}
-                </div>{" "}
-              </div>
-              {/* Financial */}
-              <div
-                style={{
-                  background: D.card,
-                  borderRadius: 14,
-                  padding: 20,
-                  border: `1px solid ${D.border}`,
-                }}
-              >
-                {" "}
-                <div
-                  style={{
-                    fontSize: 16,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 14,
-                  }}
-                >
-                  Financial / ROI
-                </div>{" "}
-                <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                  {" "}
-                  <Stat
-                    label="Rewards Issued"
-                    value={fd(analytics.financial.totalRewardsDollars)}
-                  />{" "}
-                  <Stat
-                    label="Paid Out"
-                    value={fc(analytics.financial.totalPaidOutCents)}
-                  />{" "}
-                  <Stat
-                    label="Monthly Value"
-                    value={fd(analytics.financial.totalMonthlyValue)}
-                    sub="from converted refs"
-                  />{" "}
-                  <Stat
-                    label="Est. Annual Rev"
-                    value={fd(analytics.financial.estimatedAnnualRevenue)}
-                  />{" "}
-                  <Stat
-                    label="ROI"
-                    value={`${analytics.financial.roi}%`}
-                  />{" "}
-                </div>{" "}
-              </div>
-              {/* Top promoters bar chart */}
-              <div
-                style={{
-                  background: D.card,
-                  borderRadius: 14,
-                  padding: 20,
-                  border: `1px solid ${D.border}`,
-                }}
-              >
-                {" "}
-                <div
-                  style={{
-                    fontSize: 16,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 14,
-                  }}
-                >
-                  Top Promoters
-                </div>
-                {analytics.topPromoters.length === 0 ? (
-                  <div style={{ color: D.muted, fontSize: 14 }}>
-                    No conversions yet
-                  </div>
-                ) : (
-                  analytics.topPromoters.map((p, i) => {
-                    const maxConv = analytics.topPromoters[0].conversions || 1;
-                    const pct = Math.round((p.conversions / maxConv) * 100);
-                    return (
-                      <div key={p.id} style={{ marginBottom: 8 }}>
-                        {" "}
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            marginBottom: 2,
-                          }}
-                        >
-                          {" "}
-                          <span style={{ fontSize: 14, color: D.text }}>
-                            {i + 1}. {p.name}{" "}
-                            <MilestoneBadge level={p.milestone || "none"} />
-                          </span>{" "}
-                          <span
-                            style={{
-                              fontFamily: MONO,
-                              fontSize: 14,
-                              color: D.green,
-                            }}
-                          >
-                            {p.conversions} conv / {fc(p.earned)}
-                          </span>{" "}
-                        </div>{" "}
-                        <div
-                          style={{
-                            background: D.bg,
-                            borderRadius: 4,
-                            height: 8,
-                          }}
-                        >
-                          {" "}
-                          <div
-                            style={{
-                              width: `${pct}%`,
-                              height: "100%",
-                              borderRadius: 4,
-                              background: D.heading,
-                            }}
-                          />{" "}
-                        </div>{" "}
-                      </div>
-                    );
-                  })
-                )}
-              </div>{" "}
-            </>
-          )}
-        </div>
-      )}
+      {tab === "analytics" && <AnalyticsTab analytics={analytics} failed={analyticsError} onRetry={loadAnalytics} />}
       {/* CONVERT MODAL */}
       {convertModal && createPortal(
         <div
@@ -2785,6 +2479,6 @@ export default function ReferralsPageV2() {
         </div>,
         document.body,
       )}
-    </div>
+    </PageFrame>
   );
 }

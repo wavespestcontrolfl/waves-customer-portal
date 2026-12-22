@@ -114,7 +114,7 @@ describe('Referrals dialogs and payout feedback', () => {
     routes['POST /admin/referrals/enroll'] = () => json(409, { error: 'Already a promoter' });
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: /^Promoters/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Enroll Customer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enroll customer' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveAccessibleName('Enroll Customer as Promoter');
     fireEvent.change(within(dialog).getByLabelText('Search customers to enroll'), { target: { value: 'ada' } });
