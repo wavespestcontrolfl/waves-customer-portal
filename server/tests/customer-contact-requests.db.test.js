@@ -133,13 +133,34 @@ jest.setTimeout(30000);
     expect((await customer()).service_contact_email).toBe('robin@example.com');
   });
 
-  test('the preview names each contact who loses texts and sign-in, and only when consent is on file', async () => {
-    await trx('customers').where({ id: customerId }).update({ service_contact_name: 'Lee Sample', service_contact_phone: '+19415550177' });
-    await ask();
-    const { id } = await requestRow();
-    expect((await Requests.previewApproval(trx, id)).effects.join(' ')).not.toMatch(/Lee Sample will stop/);
-    await trx('customers').where({ id: customerId }).update({ service_contacts_consent_at: new Date() });
-    expect((await Requests.previewApproval(trx, id)).effects.join(' ')).toMatch(/Lee Sample will stop getting texts and lose app sign-in/);
+  describe('the preview says who on file loses what', () => {
+    const GATES = ['GATE_CONTACT_LOGIN', 'GATE_CONTACT_LOGIN_HOLDER_ONLY', 'GATE_CONTACT_FULL_ACCESS', 'DISABLE_CONTACT_CONSENT_GATE'];
+    const was = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
+    const setGates = (values) => GATES.forEach((name) => { if (values[name] === undefined) delete process.env[name]; else process.env[name] = values[name]; });
+    afterEach(() => setGates(was));
+    const effects = async (gates, fields = {}) => {
+      setGates(gates);
+      await trx('customers').where({ id: customerId }).update({
+        service_contact_name: 'Lee Sample', service_contact_phone: '+19415550177', service_contacts_consent_at: new Date(), ...fields,
+      });
+      if (!(await requestRow())) await ask();
+      return (await Requests.previewApproval(trx, (await requestRow()).id)).effects.join(' ');
+    };
+
+    test('texts and sign-in, both only when the contact has them now', async () => {
+      expect(await effects({ GATE_CONTACT_LOGIN: 'true' })).toContain('Lee Sample will stop getting texts and lose app sign-in until');
+      expect(await effects({})).toContain('Lee Sample will stop getting texts until');
+      expect(await effects({ GATE_CONTACT_LOGIN: 'true', DISABLE_CONTACT_CONSENT_GATE: '1' })).toContain('Lee Sample will lose app sign-in until');
+      expect(await effects({ GATE_CONTACT_LOGIN: 'true' }, { service_contacts_consent_at: null })).not.toContain('Lee Sample will');
+    });
+
+    test('a contact the office verified keeps sign-in, and one held out of texts loses none', async () => {
+      const gates = { GATE_CONTACT_LOGIN: 'true', GATE_CONTACT_FULL_ACCESS: 'true' };
+      const verified = { service_preferences: JSON.stringify({ admin_verified_login_phone_keys: ['9415550177'] }) };
+      expect(await effects(gates, verified)).toContain('Lee Sample will stop getting texts until');
+      const held = { service_preferences: JSON.stringify({ unconsented_slot_phone_keys: ['9415550177'] }) };
+      expect(await effects(gates, held)).not.toContain('Lee Sample will');
+    });
   });
 
   test('a contact list that changed after the preview: nothing is saved and the ask stays open', async () => {

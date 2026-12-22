@@ -14,6 +14,8 @@
  */
 const { createHash } = require('crypto');
 const Scope = require('./technician-visit-scope');
+const Contact = require('./customer-contact');
+const { contactLoginLive } = require('../config/feature-gates');
 const { executeServiceContactTool, lockedPlanCheck } = require('./intelligence-bar/service-contact-tools');
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
 const { raiseAdminAlert, cutAtWord } = require('./admin-alert-compose');
@@ -161,13 +163,26 @@ async function planFor(db, requestId, includeEmail) {
   return { row, plan };
 }
 
-function effectLines(plan) {
+// Who on file loses what when the save clears the consent stamp, by the senders' and the sign-in check's own rules: a
+// contact the office verified keeps app sign-in, and one who had no texts or sign-in loses neither.
+function lossLines(customer) {
+  const cleared = { ...customer, service_contacts_consent_at: null };
+  const textsStop = Contact.serviceContactsConsented(customer) && !Contact.serviceContactsConsented(cleared);
+  const signIn = (row, phone) => contactLoginLive() && Contact.contactSlotMayLogIn(row, phone);
+  const unconsented = Contact.unconsentedSlotPhoneKeys(customer);
+  return slotsOf(customer).filter((slot) => slot.phone).map((slot) => {
+    const losses = [
+      textsStop && !unconsented.has(phoneKey(slot.phone)) && 'stop getting texts',
+      signIn(customer, slot.phone) && !signIn(cleared, slot.phone) && 'lose app sign-in',
+    ].filter(Boolean);
+    return losses.length ? `${slot.name || slot.phone} will ${losses.join(' and ')} until the account holder confirms the contact list again in the app.` : null;
+  }).filter(Boolean);
+}
+
+function effectLines(plan, customer) {
   const lines = plan.effects.map((line) => line.text);
   const clears = lines.findIndex((line) => line.startsWith('Clears the consent'));
-  const names = plan._version.before.filter((s) => s.name || s.phone || s.email).map((s) => s.name || s.phone);
-  if (clears >= 0 && names.length) {
-    lines[clears] = `${names.join(' and ')} will stop getting texts and lose app sign-in until the account holder confirms the contact list again in the app.`;
-  }
+  if (clears >= 0) lines.splice(clears, 1, ...lossLines(customer));
   // The list after the change and the bar's own undo hint say nothing the panel does not already show.
   return [...lines.filter((line) => !/^(To undo|Contacts on )/.test(line)), 'This does not give the new contact app sign-in. The account holder confirms that in the app.'];
 }
@@ -177,7 +192,9 @@ async function previewApproval(db, requestId, { includeEmail = false } = {}) {
   const { row, plan } = await planFor(db, requestId, includeEmail);
   const request = { id: row.id, customerId: row.customer_id, name: row.name, phone: row.phone, email: row.email, relationship: row.relationship };
   if (plan.error) return { request, problem: plan.error };
-  return { request, effects: effectLines(plan), version: digest(plan._version) };
+  const customer = await liveCustomer(db, row.customer_id).first();
+  if (!customer) throw changedSince();
+  return { request, effects: effectLines(plan, customer), version: digest(plan._version) };
 }
 
 const changedSince = () => refuse(409, 'Something on this account changed, so nothing was saved. Check it again.', { code: 'preview_changed' });
