@@ -125,12 +125,26 @@ const callerIsCustomer = (call, ctx) => Boolean(ctx.customerPhoneKey) && onsite.
 
 // ---- what was said -----------------------------------------------------------------------------------------------------------
 
+// Important only (owner 2026-12-22: "i dont want ot overload the tech with nonsense, just important items"). The stored access
+// note is often small talk ("caller will be home all day"): a sentence stays when it says how to get in, who opens up, how to
+// find the door, or not to go in. The rest stays on the call itself.
+const WAY_IN_RE = new RegExp([
+  'gate[ds]?', 'lock ?box', 'locks?', 'locked', 'unlock(?:ed)?', 'key(?:s|pad|less)?', '(?:pass)?codes?', 'guard(?:ed)?', 'attendant',
+  'let (?:\\S+ ){1,3}in', '(?:provide|give|arrange) (?:\\S+ )?access', 'open the (?:door|house|garage)', '(?:side|back|garage) (?:door|entrance)',
+  'meet', 'call (?:\\S+ ){1,3}(?:before|first|when|on|upon)', 'text (?:\\S+ )?(?:before|when)',
+  'not (?:to )?(?:enter|go in|be (?:home|there|present))', "won't be (?:home|there)", 'no ?(?:body|one)', 'do not', "don't", 'beware', 'aggressive', 'bites?',
+  'cul-de-sac', 'house number',
+].map((word) => `\\b(?:${word})\\b`).join('|'), 'i');
+const NO_ANIMAL_RE = /\b(?:not (?:stated|specified|named|given)|unspecified|unknown)\b/i;
+const sentences = (text) => String(text || '').split(/(?<=[.!?])\s+/).filter(Boolean);
+const wayIn = (text) => sentences(clean(text).replace(/\u2019/g, "'")).filter((part) => WAY_IN_RE.test(part)).join(' ');
+
 function noteLines(x) {
   const p = x.property || {};
   const pets = p.pets_on_property || {};
   return [
-    { key: 'access', label: 'Getting in', text: clean(p.access_notes) },
-    { key: 'pets', label: 'Pets', text: pets.present === true ? clean(pets.species_notes) || 'Pets at the home' : '' },
+    { key: 'access', label: 'Getting in', text: wayIn(p.access_notes) },
+    { key: 'pets', label: 'Pets', text: pets.present === true && !NO_ANIMAL_RE.test(pets.species_notes || '') ? clean(pets.species_notes) : '' },
     { key: 'people', label: 'People at home', text: clean(p.household_children_or_elderly) },
     { key: 'no_spray', label: 'Do not spray', text: clean(p.no_spray_areas) },
     { key: 'sensitivity', label: 'Sensitive to sprays', text: clean(p.chemical_sensitivity_note) },
@@ -261,7 +275,7 @@ function technicianText(text, codes) {
   const { screenBodyForTechnician } = require('./tech-visit-texts');
   const { moneyFree } = require('./visit-customer-asked');
   // A sentence the code redactor would change held a code: it goes whole, like one with a price or a number in it.
-  const parts = String(text || '').split(/(?<=[.!?])\s+/).filter(Boolean);
+  const parts = sentences(text);
   const kept = parts.filter((part) => redactFreeTextAccessCodes(part) === part && moneyFree(part) && screenBodyForTechnician(part, { codes }) === 'ok');
   return { text: kept.join(' '), withheld: kept.length < parts.length, heldCode: redactFreeTextAccessCodes(text) !== String(text || '') };
 }

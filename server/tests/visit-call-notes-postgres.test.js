@@ -307,6 +307,16 @@ describePg('visit call notes', () => {
       } finally { if (before === undefined) delete process.env.OWNER_PHONE; else process.env.OWNER_PHONE = before; }
     });
 
+    test('important only: small talk never reaches the box, for a technician or the office', async () => {
+      const { noteLines } = require('../services/visit-call-notes')._test;
+      const lines = (access, species) => noteLines({ property: { access_notes: access, pets_on_property: { present: true, species_notes: species } } }).map((l) => l.text);
+      expect(lines('Caller will be home all day. The house is mostly empty. Occupant answered the door.', 'Pets; species not stated')).toEqual([]);
+      expect(lines(null, null)).toEqual([]);
+      expect(lines('Home until four. Her son can let the technician in. She likes the lanai.', 'dog')).toEqual(['Her son can let the technician in.', 'dog']);
+      for (const kept of ['Call the owner before arrival.', 'Asked us not to enter before she arrives.', 'Listing agent will provide access.', 'Tell the gate attendant he is on the list.',
+        'She won\u2019t be home until noon.', 'She will meet the technician outside.', 'He may leave the door unlocked.', 'It is at the end of the cul-de-sac.']) expect(lines(kept, null)).toHaveLength(1);
+    });
+
     test('two people named: the office picks one, and the other is no longer offered', async () => {
       const two = [...person().secondary_contacts, { first_name: 'Robin', phone_e164: phone(43), role: 'family_member' }];
       const callId = await call({ secondary_contacts: two });
