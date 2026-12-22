@@ -1083,7 +1083,6 @@ function EventInboxView() {
                     />
                   </TD>
                   <TD data-label="Event" className="px-3 py-2">
-                    <div className="min-w-0">
                     <div className="text-ui-body font-medium text-ink-primary leading-snug line-clamp-1">
                       {(() => {
                         const safe = safeHttpUrl(ev.eventUrl);
@@ -1108,7 +1107,6 @@ function EventInboxView() {
                     )}
                     <div className="text-ui-body text-ink-tertiary mt-0.5">
                       {ev.sourceName?.split("—")[0]?.trim()}
-                    </div>
                     </div>
                   </TD>
                   <TD data-label="Date" className="px-3 py-2 text-ui-body text-ink-secondary">
