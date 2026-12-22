@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
-import { etDateString } from '../../lib/timezone';
+import { etDateString, formatETDateOnly } from '../../lib/timezone';
+import { formatTimeWindow } from '../schedule/timeWindow';
 
 const RECHECK_MS = 60000;
 
@@ -25,7 +26,7 @@ export function UnfinishedPriorVisitsStrip({ visits = [] }) {
             <div key={visit.id} className="tf-stop" style={{ cursor: 'default' }}>
               <span className="tf-stop-copy">
                 <span className="tf-muted">
-                  <strong>{badge}</strong> · {visit.scheduledDate}{visit.windowStart ? ` · ${visit.windowStart}` : ''}
+                  <strong>{badge}</strong> · {[formatETDateOnly(visit.scheduledDate, { weekday: 'short', month: 'short', day: 'numeric' }), formatTimeWindow(visit.windowStart)].filter(Boolean).join(' · ')}
                 </span>
                 <strong>{visit.customerName}</strong>
                 <span className="tf-muted">{visit.serviceType}{visit.addressLine1 ? ` · ${visit.addressLine1}` : ''}</span>
