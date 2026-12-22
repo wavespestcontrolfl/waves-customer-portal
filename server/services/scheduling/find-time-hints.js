@@ -846,20 +846,23 @@ function serviceNameOf(entry) {
  * reusing auto-dispatch/mowing-days.js ruleFor + normalizePreferences. Any read
  * error fails open (returns null) so the open-times list still renders.
  */
-async function loadOpenTimesMowRule(conn, { customerId, target, serviceTypes = [], mowRule } = {}) {
+async function readMowingPrefsRow(conn, customerId, propertyId) {
+  const reader = conn || require('../../models/db');
+  if (propertyId) {
+    const effective = await require('../property-preferences-store').readEffectivePreferences(reader, customerId, propertyId);
+    return effective && !effective.error ? effective.prefs : null;
+  }
+  return reader('property_preferences').where({ customer_id: customerId }).first('preferred_day', 'mowing_days');
+}
+
+async function loadOpenTimesMowRule(conn, { customerId, propertyId, target, serviceTypes = [], mowRule } = {}) {
   if (mowRule !== undefined) return mowRule;
   const resolvedCustomerId = customerId || target?.customerId;
-  if (!resolvedCustomerId || !Array.isArray(serviceTypes) || !serviceTypes.some((s) => mowingDays.isLawnCareService(serviceNameOf(s)))) {
-    return null;
-  }
-  const reader = conn || require('../../models/db');
+  if (!resolvedCustomerId || !serviceTypes.some((s) => mowingDays.isLawnCareService(serviceNameOf(s)))) return null;
   try {
-    const row = await reader('property_preferences')
-      .where({ customer_id: resolvedCustomerId })
-      .first('preferred_day', 'mowing_days');
-    if (!row) return null;
-    const rule = mowingDays.ruleFor(row, normalizePreferences(row, '').preferred_day_indexes);
-    return rule.blocked_weekdays.length ? rule : null;
+    const row = await readMowingPrefsRow(conn, resolvedCustomerId, propertyId || target?.propertyId);
+    const rule = row ? mowingDays.ruleFor(row, normalizePreferences(row, '').preferred_day_indexes) : null;
+    return rule && rule.blocked_weekdays.length ? rule : null;
   } catch (err) {
     logger.warn(`[find-time] open times mowing-days lookup failed (marking nothing): ${err.message}`);
     return null;

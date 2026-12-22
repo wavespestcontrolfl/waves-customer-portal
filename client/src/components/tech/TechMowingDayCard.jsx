@@ -3,13 +3,13 @@ import { useEffect, useState } from 'react';
 const MOW_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 function conflictMessage(err) {
-  const payload = err?.data || err?.body || err || {};
+  const payload = err?.details || err?.data || err?.body || err || {};
   const days = Array.isArray(payload.existingMowingDays) ? payload.existingMowingDays.filter(Boolean) : [];
   return days.length ? `Saved by customer: ${days.join(', ')}` : 'Mowing details already saved by customer';
 }
 
 function isAlreadySavedConflict(err) {
-  const payload = err?.data || err?.body || err || {};
+  const payload = err?.details || err?.data || err?.body || err || {};
   return err?.status === 409 && payload.code === 'MOWING_ALREADY_SAVED';
 }
 

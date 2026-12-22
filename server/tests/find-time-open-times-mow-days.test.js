@@ -89,6 +89,29 @@ describe('open-times mowing-day tagging (find-time-hints.js)', () => {
     expect(conn).not.toHaveBeenCalled();
   });
 
+  test('resolves secondary-property mowing overrides via readEffectivePreferences when propertyId is set', async () => {
+    const store = require('../services/property-preferences-store');
+    const spy = jest.spyOn(store, 'readEffectivePreferences').mockResolvedValueOnce({
+      prefs: { preferred_day: null, mowing_days: ['Tue'] },
+      inherited: false,
+      propertyId: 'prop-2',
+      isSecondary: true,
+    });
+    const conn = prefsDb({ preferred_day: null, mowing_days: ['Fri'] });
+    try {
+      const rule = await loadOpenTimesMowRule(conn, {
+        target: { customerId: 'cust-1', propertyId: 'prop-2' },
+        serviceTypes: [{ name: 'Monthly Lawn Care Service' }],
+      });
+      expect(spy).toHaveBeenCalledWith(conn, 'cust-1', 'prop-2');
+      expect(mowKindForDate(MON, rule)).toBe('before');
+      expect(mowKindForDate(TUE, rule)).toBe('day');
+      expect(mowKindForDate(FRI, rule)).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('failed preferences read marks nothing and keeps the open-times list', async () => {
     const conn = prefsDb(new Error('db unavailable'));
     const built = await buildHintSummary(

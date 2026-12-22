@@ -38,11 +38,13 @@ describe('TechMowingDayCard', () => {
     });
   });
 
-  it('shows customer entry and stops editing on 409 MOWING_ALREADY_SAVED', async () => {
+  it('shows customer entry and stops editing on 409 MOWING_ALREADY_SAVED (adminFetch err.details shape)', async () => {
     const err = Object.assign(new Error('Already saved'), {
       status: 409,
-      code: 'MOWING_ALREADY_SAVED',
-      existingMowingDays: ['Tue'],
+      details: {
+        code: 'MOWING_ALREADY_SAVED',
+        existingMowingDays: ['Tue'],
+      },
     });
     const request = vi.fn().mockRejectedValue(err);
     render(<TechMowingDayCard service={SERVICE} request={request} eligible />);
