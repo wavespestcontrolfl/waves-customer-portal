@@ -13,8 +13,9 @@
  * matches is 409 with the current facts and writes nothing, so two phones (or the customer's app) never overwrite each
  * other unseen. A blank value is ignored; removing a saved value takes its name in `clear`.
  */
-const { createHash } = require('crypto');
+const { createHmac } = require('crypto');
 const { DAY_KEYS } = require('@waves/irrigation-runtime');
+const config = require('../config');
 const Schema = require('./property-preferences-schema');
 const Store = require('./property-preferences-store');
 const Scope = require('./technician-visit-scope');
@@ -47,7 +48,9 @@ const refuse = (status, error, extra = {}) => Object.assign(new Error(error), { 
 const numberOrNull = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
 const textOf = (v) => (typeof v === 'string' ? v.trim() : '');
 const isBlank = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
-const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
+// Keyed: a version covers saved text a technician may not read, and a plain digest of known words around a short code
+// would let the code be worked out.
+const digest = (...parts) => createHmac('sha256', `visit-customer-info:${config.jwt.secret}`).update(JSON.stringify(parts)).digest('hex').slice(0, 32);
 
 // A technician never reads a code through this card, whatever the visit's day; an admin reads the text as saved.
 const redactorFor = async (conn, req, customerId) => (Scope.isTechnicianRequest(req) ? customerCodeRedactor(conn, customerId) : (value) => value);
@@ -102,10 +105,9 @@ function petsView(prefs, redact) {
   };
 }
 
-// Everything on file about the pets, shown on the card or not, so a removal never takes details saved meanwhile. Codes
-// stay hidden here too: a digest of a known text around a short code would give the code away.
-const petRecord = (prefs, redact) => [Number(prefs?.pet_count) || 0, storedPets(prefs).map((pet) => Object.keys(pet).sort()
-  .map((field) => [field, typeof pet[field] === 'string' ? redact(pet[field]) : pet[field]]))];
+// Everything on file about the pets, shown on the card or not, so an older card never saves over details it did not show.
+const petRecord = (prefs) => [Number(prefs?.pet_count) || 0, prefs?.pets_secured_plan || '', prefs?.pet_details || '', storedPets(prefs)
+  .map((pet) => Object.keys(pet).sort().map((field) => [field, pet[field]]))];
 
 function shapeInfo({ req, visit, home, prefs, showInches, redact }) {
   const base = { customerId: visit.customer_id, editable: false, reason: null };
@@ -131,7 +133,7 @@ function shapeInfo({ req, visit, home, prefs, showInches, redact }) {
       // The timer's phone-app answer is not shown here, but it is part of the one timer record a save writes.
       version: digest('sprinklers', key, sprinklers, Timer.controllerTimerKey(prefs)),
     },
-    pets: { ...pets, version: digest('pets', key, pets, petRecord(prefs, redact)) },
+    pets: { ...pets, version: digest('pets', key, petRecord(prefs)) },
   };
 }
 
@@ -154,11 +156,14 @@ async function readVisitCustomerInfo(conn, req, visitId) {
   const redact = await redactorFor(conn, req, visit.customer_id);
   // A failed lawn lookup hides the field; the save checks again and refuses.
   const showInches = home ? await Schema.customerQualifiesForLawnInches(customer).catch(() => false) : false;
+  // The main home can change without the visit changing: the facts read above must still be this home's.
+  const customerNow = await liveCustomer(conn, visit.customer_id);
+  const homeNow = customerNow && await resolveVisitHome(conn, visit, customerNow);
   // The last read before the answer: facts read for a visit reassigned or moved to another customer meanwhile are never sent.
   const still = await scopedVisit(conn, req, visitId);
   if (!still || String(still.customer_id) !== String(visit.customer_id)) throw visitRefusal(req);
-  // Moved to another of the customer's homes meanwhile: these are the other home's facts.
-  if (HOME_COLUMNS.some((column) => String(still[column] ?? '') !== String(visit[column] ?? ''))) throw refuse(409, 'This visit just changed. Load it again.', { code: 'visit_changed' });
+  const moved = HOME_COLUMNS.some((column) => String(still[column] ?? '') !== String(visit[column] ?? ''));
+  if (moved || String(homeNow?.place) !== String(home?.place)) throw refuse(409, 'This visit just changed. Load it again.', { code: 'visit_changed' });
   return shapeInfo({ req, visit: still, home, prefs, showInches, redact });
 }
 
@@ -333,7 +338,8 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
     if (current[input.section].version !== input.version) {
       throw refuse(409, 'Someone else changed this while you had it open.', { code: 'info_changed', info: current });
     }
-    if (!isBlank(input.changes.irrigationInchesPerWeek) && showInches !== true) {
+    const touchesInches = !isBlank(input.changes.irrigationInchesPerWeek) || input.clear.includes('irrigationInchesPerWeek');
+    if (touchesInches && showInches !== true) {
       throw showInches === null
         ? refuse(503, "Couldn't check this customer's lawn service just now. Try again.")
         : refuse(400, 'Inches per week is only kept for lawn customers.');

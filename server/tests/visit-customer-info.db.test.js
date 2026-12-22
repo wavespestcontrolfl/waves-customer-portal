@@ -145,6 +145,10 @@ jest.setTimeout(30000);
     await trx('scheduled_services').where({ id: visitId }).update({ service_type: 'Quarterly Pest Control' });
     expect((await read()).sprinklers.showInches).toBe(false);
     expect(await refused(save('sprinklers', { irrigationInchesPerWeek: '1' }))).toMatchObject({ status: 400, body: { error: expect.stringContaining('lawn customers') } });
+    // Nor removed: the card never showed the number that is on file.
+    await trx('property_preferences').insert({ customer_id: customerId, irrigation_inches_per_week: 1 });
+    expect(await refused(save('sprinklers', {}, { clear: ['irrigationInchesPerWeek'] }))).toMatchObject({ status: 400 });
+    expect(Number((await prefs()).irrigation_inches_per_week)).toBe(1);
     expect((await save('sprinklers', { irrigationRunMinutes: '15' })).sprinklers.irrigationRunMinutes).toBe(15);
   });
 
@@ -273,6 +277,17 @@ jest.setTimeout(30000);
     expect((await prefs()).pets_structured[0].temperament).toBe('Bites');
   });
 
+  test('a hidden code that changed while the card was open still counts as a change', async () => {
+    const plan = (code) => trx('property_preferences').insert({ customer_id: customerId, property_gate_code: code, pets_secured_plan: `Dog inside, gate code ${code}` }).onConflict('customer_id').merge();
+    await plan('4821');
+    const opened = await read();
+    await plan('4822');
+    const now = await read();
+    expect(now.pets.petsSecuredPlan).toBe(opened.pets.petsSecuredPlan);
+    expect(await refused(save('pets', {}, { clear: ['petsSecuredPlan'], info: opened }))).toMatchObject({ status: 409, body: { code: 'info_changed' } });
+    expect((await prefs()).pets_secured_plan).toContain('4822');
+  });
+
   test('a pet row with a missing or blank name or kind keeps what is saved, unless the row clears it', async () => {
     const pet = { name: 'Biscuit', type: 'Dog', breed: 'Beagle' };
     await trx('property_preferences').insert({ customer_id: customerId, pet_count: 1, pets_structured: JSON.stringify([pet]) });
@@ -294,6 +309,15 @@ jest.setTimeout(30000);
       return true;
     });
     try {
+      expect(await refused(read())).toMatchObject({ status: 409, body: { code: 'visit_changed' } });
+      // The main home changed and the visit did not: the same.
+      await trx('scheduled_services').where({ id: visitId }).update({ property_id: homeId });
+      lawnCheck.mockImplementation(async () => {
+        await trx('customer_properties').where({ id: homeId }).update({ is_primary: false });
+        await trx('customer_properties').where({ id: otherHome }).update({ is_primary: true });
+        await trx('customers').where({ id: customerId }).update({ address_line1: '99 Other Ave' });
+        return true;
+      });
       expect(await refused(read())).toMatchObject({ status: 409, body: { code: 'visit_changed' } });
     } finally { lawnCheck.mockRestore(); }
   });
