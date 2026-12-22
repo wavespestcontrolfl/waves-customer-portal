@@ -295,4 +295,14 @@ describe("JournalEntriesTab", () => {
     fireEvent.change(box, { target: { value: "posted" } });
     await waitFor(() => expect(row()).toHaveAttribute("aria-expanded", "false"));
   });
+
+  it("keeps each vendor beside its own line", async () => {
+    const line = (id, account_name, vendor_name) => ({ id, account_code: "6350", account_name, vendor_name, debit_cents: 2500, credit_cents: 0 });
+    serveLedger({ entries: [{ ...POSTED, lines: [line("a", "Software", "Vendor One"), line("b", "Rent", "Vendor Two"), line("c", "Utilities", null)] }] });
+    render(<JournalEntriesTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Posted sample/ }));
+    expect(screen.getByRole("cell", { name: /Software/ })).toHaveTextContent("Vendor One");
+    expect(screen.getByRole("cell", { name: /Rent/ })).toHaveTextContent("Vendor Two");
+    expect(screen.getByRole("cell", { name: /Utilities/ })).toHaveTextContent(/^Utilities 6350$/);
+  });
 });

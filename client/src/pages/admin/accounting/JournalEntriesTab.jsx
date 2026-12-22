@@ -47,6 +47,7 @@ function EntryDetails({ entry, onStartReverse }) {
             <tr key={line.id}>
               <td className="py-1 align-top">
                 {line.account_name} <span className="text-[var(--text-secondary)]">{line.account_code}</span>
+                {line.vendor_name ? <span className="block text-[var(--text-secondary)]">{line.vendor_name}</span> : null}
               </td>
               <td className="py-1 pl-2 text-right align-top u-nums whitespace-nowrap">{line.debit_cents ? formatCents(line.debit_cents) : ""}</td>
               <td className="py-1 pl-2 text-right align-top u-nums whitespace-nowrap">{line.credit_cents ? formatCents(line.credit_cents) : ""}</td>
