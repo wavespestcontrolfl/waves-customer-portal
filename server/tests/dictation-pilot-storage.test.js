@@ -1,0 +1,98 @@
+const {
+  PILOT_PREFIX, savePilotClip, savePilotEdit, listPilotObjects, loadPilotAudio, loadPilotJson, deleteExpiredPilotClips,
+} = require('../services/dictation-pilot-storage');
+
+const CLIP = '11111111-1111-4111-8111-111111111111';
+const CARD = '4111 1111 1111 1111';
+
+function fakeS3() {
+  const store = new Map();
+  return {
+    store,
+    async send(cmd) {
+      const { Key, Prefix, Delete } = cmd.input;
+      switch (cmd.constructor.name) {
+        case 'PutObjectCommand': store.set(Key, { ...cmd.input, LastModified: new Date() }); return {};
+        case 'GetObjectCommand': return { Body: store.get(Key).Body };
+        case 'ListObjectsV2Command':
+          return { Contents: [...store].filter(([k]) => k.startsWith(Prefix)).map(([k, v]) => ({ Key: k, LastModified: v.LastModified })) };
+        case 'DeleteObjectsCommand': for (const o of Delete.Objects) store.delete(o.Key); return {};
+        default: throw new Error('unexpected command');
+      }
+    },
+  };
+}
+
+const clip = (over = {}) => ({
+  clipId: CLIP, buffer: Buffer.from('audio'), mimeType: 'audio/webm', ext: 'webm', durationSeconds: 6, surface: 'staff_mic',
+  channel: 'sms', heard: 'hi there', formattedText: 'Hi there', etDate: '2026-12-22', ...over,
+});
+const edit = (over = {}) => ({
+  clipIds: [CLIP], surface: 'sms', action: 'submitted', editPairs: [{ before: 'a', after: 'b' }], finalText: 'b', etDate: '2026-12-22', ...over,
+});
+
+describe('dictation pilot storage', () => {
+  let s3;
+  let deps;
+  beforeEach(() => { s3 = fakeS3(); deps = { s3, bucket: 'private-test' }; });
+
+  test('a clip is saved encrypted under its ET date, and reads back', async () => {
+    const meta = await savePilotClip(clip(), deps);
+    expect([...s3.store.keys()].sort()).toEqual([`${PILOT_PREFIX}2026-12-22/${CLIP}.json`, `${PILOT_PREFIX}2026-12-22/${CLIP}.webm`]);
+    for (const put of s3.store.values()) expect(put).toMatchObject({ ServerSideEncryption: 'AES256', CacheControl: 'no-store' });
+    expect((await loadPilotAudio(meta.audioKey, deps)).toString()).toBe('audio');
+    expect(await loadPilotJson(`${PILOT_PREFIX}2026-12-22/${CLIP}.json`, deps)).toMatchObject({ heard: 'hi there', formattedText: 'Hi there' });
+  });
+
+  test('a clip that spoke a card number keeps neither the number nor the recording', async () => {
+    const meta = await savePilotClip(clip({ heard: `card is ${CARD}`, formattedText: `Card is ${CARD}` }), deps);
+    expect(meta).toMatchObject({ audioKey: null, audioWithheld: 'card_number' });
+    expect(s3.store.size).toBe(1);
+    expect([...s3.store.values()][0].Body.toString()).not.toMatch(/4111 1111/);
+  });
+
+  test('card numbers are scrubbed from every edit field', async () => {
+    await savePilotEdit(edit({ editPairs: [{ before: `x ${CARD}`, after: `y ${CARD}` }], finalText: `z ${CARD}` }), deps);
+    expect([...s3.store.values()][0]).toMatchObject({ ServerSideEncryption: 'AES256' });
+    expect([...s3.store.values()][0].Body.toString()).not.toMatch(/4111 1111/);
+  });
+
+  test.each([
+    ['clip id', { clipId: '../secret' }], ['extension', { ext: 'exe' }], ['audio', { buffer: Buffer.alloc(0) }], ['date', { etDate: '../x' }],
+  ])('refuses a clip with a bad %s', async (_name, over) => {
+    await expect(savePilotClip(clip(over), deps)).rejects.toThrow();
+    expect(s3.store.size).toBe(0);
+  });
+
+  test.each([
+    ['no clips', { clipIds: [] }], ['51 clips', { clipIds: Array(51).fill(CLIP) }], ['a non-UUID clip', { clipIds: ['x'] }],
+    ['surface', { surface: 'email' }], ['action', { action: 'sent' }], ['21 pairs', { editPairs: Array(21).fill({ before: 'a', after: 'b' }) }],
+    ['a pair without text', { editPairs: [{ before: 'a' }] }], ['long text', { finalText: 'x'.repeat(20001) }],
+  ])('refuses an edit with %s', async (_name, over) => {
+    await expect(savePilotEdit(edit(over), deps)).rejects.toMatchObject({ statusCode: 400 });
+    expect(s3.store.size).toBe(0);
+  });
+
+  test('lists only the asked dates and refuses keys outside the pilot folder', async () => {
+    await savePilotEdit(edit({ etDate: '2026-12-22' }), deps);
+    await savePilotEdit(edit({ etDate: '2026-12-24' }), deps);
+    expect(await listPilotObjects({ sinceEtDate: '2026-12-23', untilEtDate: '2026-12-29' }, deps)).toHaveLength(1);
+    await expect(loadPilotAudio('service-photos/a.jpg', deps)).rejects.toThrow(/Invalid/);
+    await expect(loadPilotAudio(`${PILOT_PREFIX}2026-12-22/../../x.json`, deps)).rejects.toThrow(/Invalid/);
+  });
+
+  test('deletes past 7 days by path date or write time, and fails loudly when S3 refuses', async () => {
+    const now = new Date('2026-12-30T14:15:00Z');
+    const add = (key, LastModified) => s3.store.set(`${PILOT_PREFIX}${key}`, { LastModified: new Date(LastModified) });
+    add('2026-12-22/old-path.json', '2026-12-30T00:00:00Z');
+    add('2026-12-23/old-write.json', '2026-12-23T14:00:00Z');
+    add('2026-12-23/fresh.json', '2026-12-23T15:00:00Z');
+    s3.store.set('dictation-score-test/other.json', { LastModified: new Date('2026-01-01T00:00:00Z') });
+    expect(await deleteExpiredPilotClips({ now }, deps)).toEqual({ scanned: 3, deleted: 2 });
+    expect([...s3.store.keys()]).toEqual([`${PILOT_PREFIX}2026-12-23/fresh.json`, 'dictation-score-test/other.json']);
+
+    const refusing = { send: async (cmd) => (cmd.constructor.name === 'ListObjectsV2Command'
+      ? { Contents: [{ Key: `${PILOT_PREFIX}2026-12-01/a.json`, LastModified: now }] } : { Errors: [{ Code: 'AccessDenied' }] }) };
+    await expect(deleteExpiredPilotClips({ now }, { s3: refusing, bucket: 'b' })).rejects.toThrow(/Failed to delete/);
+  });
+});

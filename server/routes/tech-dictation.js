@@ -35,7 +35,8 @@
  * beside `text`. Amounts are never rewritten: a parser can misread a phrase, so it only suggests
  * (changes) and flags (ambiguous).
  *
- * Nothing is stored: no row, no S3 object. The audit line carries sizes and
+ * Nothing is stored: no row, no S3 object. One exception: the 7-day pilot (GATE_DICTATION_PILOT_CAPTURE)
+ * saves an ADMIN login's clip and words to private S3 (services/dictation-pilot-storage.js). The audit line carries sizes and
  * counts only, never the audio or the words (audio has no ledger: lane-policies
  * marks the transcription lane `unrecordable`).
  * Gate off: availability says { available: false } and POST answers 404, before
@@ -57,6 +58,7 @@ const { respellRecordName } = require('../utils/name-spelling');
 const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
 const { formatDictationDeterministic, formatSmsNumbers, normalizeSmsPunctuation } = require('../utils/dictation-format');
 const { buildDictationSuggestions } = require('../utils/dictation-suggestions');
+const { withPilotClip } = require('../services/dictation-pilot-storage');
 
 const ALLOWED_CHANNELS = new Set(['sms', 'tech_note', 'search', 'general']);
 const normalizeChannel = (v) => (ALLOWED_CHANNELS.has(String(v || '').trim()) ? String(v).trim() : 'general');
@@ -209,7 +211,10 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       });
       const cleanupMs = Date.now() - finalizeStart;
       logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}${bankMeta}${captureMeta}`);
-      return res.json(finalPayload);
+      return res.json(withPilotClip(req, finalPayload, {
+        mimeType: baseType, ext: filename.split('.').pop(), durationSeconds, surface: 'staff_mic', channel, context,
+        captureMeta, promptChars: prompt.length, hintsMeta, heard,
+      }));
     } catch (err) { return next(err); }
   });
 

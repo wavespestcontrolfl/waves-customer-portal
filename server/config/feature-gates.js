@@ -548,6 +548,7 @@
  *   GATE_LAWN_REPORT_CLARITY=true (lawn service report, owner ruling 2026-10-08, one gated change left: "Your plan" on a LAWN report lists only the next upcoming lawn visit at the report's property (needs GATE_REPORT_UPCOMING_VISITS; merged or standalone); other service lines are unchanged. The ruling's other half is permanent and ungated since 2026-10-09: a water-in instruction frozen at completion for a customer with NO sprinkler head type or measured rate on file states the AMOUNT and no minutes ("Water in today's treatment with about ½ inch by Fri 8 PM"), and the LIVE banner adds one line inviting the customer to add their sprinkler setup (banner.setupLine, stripped from the PDF, static and text renders). Strict opt-in: exactly 'true' in every environment, read at call time via lawnReportClarityLive(). Ships DARK; off = byte-identical plan card. Sends nothing to a customer.)
  *   GATE_DICTATION_LIVE_WORDS=true (owner 2026-11-06: while a staff member talks into a mic, their words show in a small bubble beside it. The browser sends the same audio over the staff socket to our server, which relays it to OpenAI's live transcription (`gpt-live-transcribe`, about $0.017 a minute on top of the recorded clip). The bubble is only a preview: the final words still come from the recorded clip (POST /api/tech/dictation) and replace it. Needs GATE_SERVER_DICTATION and OPENAI_API_KEY. Strict opt-in: exactly 'true' in every environment, read at call time via dictationLiveWordsLive(). Ships DARK; off = no live session opens and every mic behaves as before. Nothing is stored; no words are logged.)
  *   GATE_DICTATION_CLEANUP=true (owner 2026-11-28 "ok do all": runs an optional gpt-5-mini cleanup pass on raw staff dictation in POST /api/tech/dictation — strips filler words like "um/uh", fixes punctuation/run-ons, and applies spoken self-corrections like "Tuesday, no wait Wednesday", about $0.0003/clip or ~$0.30/mo at 30 clips/day. Skips short clips (<12 chars) and any clip mentioning money/prices; fails open to the raw transcript on timeout/error/truncation; store:false, nothing logged. Needs GATE_SERVER_DICTATION and OPENAI_API_KEY. Strict opt-in: exactly 'true' in every environment, read at call time via dictationCleanupLive(). Ships DARK; off = raw transcript unchanged. Kill switch: unset.)
+ *   GATE_DICTATION_PILOT_CAPTURE=YYYY-MM-DD (owner 2026-12-22 "7 day pilot": while the America/New_York date is on or before this date, dictation clips from ADMIN logins only, and the words before and after their edits, are saved to private S3 under dictation-pilot/ [AES256, deleted after 7 days, card numbers scrubbed] for an offline OpenAI vs Gemini comparison. Technician logins are never captured. Read at call time via dictationPilotCaptureLive(). Unset, 'off', 'true' or anything that is not a real calendar date = off, and it turns itself off the day after the date. Kill switch: delete the variable.)
  *   GATE_SERVICE_SHEET_PRICE_SCOPE=true (owner 2026-10-26 "Build it as shown", bug 4 of the 10-24 price audit: the service-line sheet (MobileServiceEditModal, phone checkout and the Dispatch checkout's service line) asks "This appointment only / This and following appointments" when a recurring-series visit's price is edited, the same choice Edit appointment offers, and posts it as priceServiceScope. Needs GATE_EDIT_APPT_PRICE_SERVICE_SCOPE too: /series-summary answers canScopeSheetPrice:true only when both are on. Strict opt-in, read at module load via isEnabled('serviceSheetPriceScope'); off = the sheet asks nothing and posts no scope, exactly as before. Kill switch: delete the variable.)
  *   GATE_PAYROLL_MERCURY_STATUS=true (basic payroll option A, owner plan 2026-10-30: Waves works out each W-2 paycheck and Mercury sends it only after the owner approves it in the Mercury app. Needs GATE_PAYROLL. This is the read-only half: the 15-minute poller that reads each payment's approval request and transaction from Mercury, the recipient check when a Mercury recipient id is saved on a technician, the warnings before a send, and the payment chips on the pay run. Needs the env MERCURY_API_TOKEN (a custom token with read scopes and Send Money with Approval) and MERCURY_ACCOUNT_ID; MERCURY_API_BASE defaults to https://api.mercury.com/api/v1. The token, account number, routing number and any Mercury answer are never logged or stored. Read at call time via payrollMercuryStatusLive(), strict 'true', dark by default; off = no Mercury call at all and every payroll output and route is byte for byte today's; rollback = unset. Sends nothing to a customer or staff member.)
  *   GATE_PAYROLL_MERCURY_PAY=true (basic payroll option A, owner plan 2026-10-30. Needs GATE_PAYROLL and GATE_PAYROLL_MERCURY_STATUS. Turns on Send to Mercury and Send again on a finalized pay run: for each bank-transfer paycheck with a Mercury recipient id the portal asks Mercury for an APPROVAL REQUEST (POST request-send-money); no money moves until a different Mercury user approves it in the Mercury app, and the portal never calls Mercury's direct send. A request is never sent twice by code: a lost answer becomes an 'unknown' payment the owner resolves. Read at call time via payrollMercuryPayLive(), strict 'true', dark by default; off = no request is ever made; rollback = unset (existing payment rows stay and still block a void).)
@@ -3868,6 +3869,8 @@ const gates = {
   // transcript goes straight into the tech's notes box. Kill switch: unset.
   // Read at CALL time so a flip needs no redeploy.
   techDictationUpload: gateEnvValue('GATE_TECH_DICTATION_UPLOAD'),
+  // GATE_DICTATION_PILOT_CAPTURE: read at CALL time via dictationPilotCaptureLive(); this entry is for logGateStatus.
+  dictationPilotCapture: dictationPilotCaptureLive(),
 
   // Agent Activity feed — the Activity tab in /admin/agents: one read-only
   // timeline built from autonomous_runs, content_email_approvals,
@@ -6870,6 +6873,7 @@ function logGateStatus() {
       : '  ↳ Lock Screen visit card allowlist configured but has no valid ids → nobody');
     if (cardAllow.invalidCount) console.log(`  ↳ Lock Screen visit card allowlist ignored ${cardAllow.invalidCount} malformed entr${cardAllow.invalidCount === 1 ? 'y' : 'ies'}`);
   }
+  if (dictationPilotCaptureLive()) console.log(`  ↳ dictation pilot capture: admin logins only, through ${process.env.GATE_DICTATION_PILOT_CAPTURE} ET`);
   const envAudit = auditGateEnv();
   if (envAudit.unknown.length) {
     console.warn(`[feature-gates] WARN unknown/retired GATE_* env var(s): ${envAudit.unknown.join(', ')}`);
@@ -10217,3 +10221,16 @@ function rescheduleRequestBoxLive() {
 }
 // GATE_RESCHEDULE_REQUEST_BOX reader, on its own line so gate PRs never conflict.
 module.exports.rescheduleRequestBoxLive = rescheduleRequestBoxLive;
+
+// GATE_DICTATION_PILOT_CAPTURE read at CALL time (owner 2026-12-22, 7-day admin-only dictation pilot). The value is the
+// last ET calendar day it captures, so it expires by itself; anything that is not a real date reads as off.
+// Kill = unset.
+function dictationPilotCaptureLive(env = process.env, now = new Date()) {
+  const raw = String(env.GATE_DICTATION_PILOT_CAPTURE || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const day = new Date(`${raw}T00:00:00Z`);
+  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== raw) return false;
+  return require('../utils/datetime-et').etDateString(now) <= raw;
+}
+// GATE_DICTATION_PILOT_CAPTURE reader, on its own line so gate PRs never conflict.
+module.exports.dictationPilotCaptureLive = dictationPilotCaptureLive;

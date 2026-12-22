@@ -128,6 +128,67 @@ describe("createDictationOutcomeTracker", () => {
   });
 });
 
+describe("7-day pilot wording", () => {
+  const CLIP_A = "11111111-1111-4111-8111-111111111111";
+  const CLIP_B = "22222222-2222-4222-8222-222222222222";
+
+  it("sends no wording when no clip carried a pilotClipId", () => {
+    localStorage.setItem("waves_admin_token", "tok");
+    const fetchMock = vi.fn(() => Promise.resolve({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const tracker = createDictationOutcomeTracker({ surface: "sms" });
+    tracker.onDictationInsert("", "Treated the lanai.", 18);
+    tracker.close("submitted", "Treated the garage.");
+    vi.unstubAllGlobals();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/tech\/dictation\/outcome$/);
+    expect(fetchMock.mock.calls[0][1].body).not.toMatch(/lanai|garage|pilot/i);
+  });
+
+  it("sends only human edits for pilot clips and leaves the outcome payload without wording", () => {
+    const send = vi.fn();
+    const sendPilot = vi.fn();
+    const tracker = createDictationOutcomeTracker({ surface: "visit_note", send, sendPilot, now: () => 1000 });
+    tracker.onDictationInsert("", "um treated the lanai", 20, CLIP_A);
+    tracker.onMachineWrite("um treated the lanai", "Treated the lanai.", "tidy");
+    tracker.onDictationInsert("Treated the garage.", "Treated the garage. Used Talstar.", 13, CLIP_B);
+    tracker.close("submitted", "Treated the garage. Used Talak.");
+
+    expect(sendPilot).toHaveBeenCalledTimes(1);
+    expect(sendPilot).toHaveBeenCalledWith({
+      clipIds: [CLIP_A, CLIP_B],
+      surface: "visit_note",
+      action: "submitted",
+      editPairs: [
+        { before: "Treated the lanai.", after: "Treated the garage." },
+        { before: "Treated the garage. Used Talstar.", after: "Treated the garage. Used Talak." },
+      ],
+      finalText: "Treated the garage. Used Talak.",
+      editDistance: expect.any(Number),
+      tidyCount: 1,
+      undoCount: 0,
+      rawCount: 0,
+      retryCount: 0,
+      clips: 2,
+    });
+    const outcome = send.mock.calls[0][0];
+    expect(Object.keys(outcome)).toHaveLength(11);
+    expect(JSON.stringify(outcome)).not.toMatch(/lanai|garage|clipIds|editPairs/);
+  });
+
+  it("posts to the admin pilot endpoint and never throws when the request fails", () => {
+    localStorage.setItem("waves_admin_token", "tok");
+    const fetchMock = vi.fn(() => { throw new Error("offline"); });
+    vi.stubGlobal("fetch", fetchMock);
+    const tracker = createDictationOutcomeTracker({ surface: "sms", send: vi.fn() });
+    tracker.onDictationInsert("", "See you at two.", 15, CLIP_A);
+    expect(tracker.close("submitted", "See you at two.")).toBe(true);
+    vi.unstubAllGlobals();
+    expect(fetchMock.mock.calls[0][0]).toMatch(/\/admin\/mic-test\/pilot-edits$/);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ clipIds: [CLIP_A], editPairs: [], finalText: "See you at two." });
+  });
+});
+
 describe("useDictationOutcome", () => {
   it("preserves text supplied via setLatestText when the text option is omitted and submitted turns true", () => {
     const send = vi.fn();

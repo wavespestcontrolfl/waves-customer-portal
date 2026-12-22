@@ -2,7 +2,9 @@
 // Tracks only in-memory edit distance and counts for SMS and Visit Note drafts,
 // excluding programmatic writes (clip inserts, Tidy, Use raw, Undo, quick-fix chips,
 // paragraph breaks, AI rewrite). Never stores draft text in web storage and never
-// transmits any text or customer/visit IDs over the network.
+// transmits any text or customer/visit IDs over the network. One exception: during the 7-day
+// dictation pilot (owner 2026-12-22) an admin's draft whose clip came back with a `pilotClipId`
+// also sends its before/after wording to the admin-only pilot endpoint (sendPilotEdits).
 import { useEffect, useRef } from "react";
 import { readToken } from "../hooks/useServerDictationMode";
 
@@ -55,12 +57,44 @@ export function sendDictationOutcome(payload) {
   } catch { /* telemetry never blocks or throws into the UI */ }
 }
 
+const PILOT_MAX_TEXT = 20000;
+const PILOT_MAX_PAIRS = 20;
+const PILOT_MAX_CLIPS = 50;
+const KEEPALIVE_MAX_CHARS = 20000; // browsers refuse a keepalive body over 64 KB
+
+/** Admin-only pilot wording (server answers 404 once the pilot ends); any failure is silent. */
+export function sendPilotEdits(payload) {
+  try {
+    const token = readToken();
+    if (!token || typeof fetch !== "function") return;
+    const body = JSON.stringify(payload);
+    Promise.resolve(fetch(`${API_BASE}/admin/mic-test/pilot-edits`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body,
+      keepalive: body.length <= KEEPALIVE_MAX_CHARS,
+    })).catch(() => {});
+  } catch { /* the pilot never blocks or throws into the UI */ }
+}
+
+const pilotText = (text) => String(text || "").slice(0, PILOT_MAX_TEXT);
+
 /** In-memory per-draft dictation tracker: excludes machine writes and closes idempotently at most once. */
-export function createDictationOutcomeTracker({ surface, send = sendDictationOutcome, now = () => Date.now() }) {
+export function createDictationOutcomeTracker({ surface, send = sendDictationOutcome, sendPilot = sendPilotEdits, now = () => Date.now() }) {
   let session = null;
   let pendingRetries = 0;
 
+  // Kept only for drafts holding a pilot clip; every other draft records no wording at all.
+  const notePilotEdit = (s, nextText) => {
+    if (!s.pilotClipIds.length || s.editPairs.length >= PILOT_MAX_PAIRS) return;
+    if (normalizeDictationText(s.baseline) === normalizeDictationText(nextText)) return;
+    s.editPairs.push({ before: pilotText(s.baseline), after: pilotText(nextText) });
+  };
+  const notePilotClip = (pilotClipId) => {
+    if (pilotClipId && session.pilotClipIds.length < PILOT_MAX_CLIPS) session.pilotClipIds.push(pilotClipId);
+  };
   const foldHumanEdits = (beforeText) => {
+    if (session) notePilotEdit(session, beforeText);
     if (!session || session.overflowed) return;
     const delta = boundedEditDistance(session.baseline, beforeText);
     if (delta === null) { session.overflowed = true; session.humanEditDistance = null; }
@@ -70,15 +104,17 @@ export function createDictationOutcomeTracker({ surface, send = sendDictationOut
   return {
     isActive: () => session !== null,
     setLatestText: () => {},
-    onDictationInsert(beforeText, afterText, snippetLen) {
+    onDictationInsert(beforeText, afterText, snippetLen, pilotClipId) {
       const chars = Math.max(0, Number(snippetLen) || 0);
       if (!session) {
-        session = { startedAt: now(), clips: 1, dictatedChars: chars, baseline: String(afterText || ""), humanEditDistance: 0, overflowed: false, tidyCount: 0, undoCount: 0, rawCount: 0, retryCount: pendingRetries };
+        session = { startedAt: now(), clips: 1, dictatedChars: chars, baseline: String(afterText || ""), humanEditDistance: 0, overflowed: false, tidyCount: 0, undoCount: 0, rawCount: 0, retryCount: pendingRetries, pilotClipIds: [], editPairs: [] };
         pendingRetries = 0;
+        notePilotClip(pilotClipId);
         return;
       }
       foldHumanEdits(beforeText);
       session.clips += 1;
+      notePilotClip(pilotClipId);
       session.dictatedChars += chars;
       session.baseline = String(afterText || "");
     },
@@ -101,7 +137,7 @@ export function createDictationOutcomeTracker({ surface, send = sendDictationOut
       session = null;
       const finalDelta = snap.overflowed ? null : boundedEditDistance(snap.baseline, finalText);
       const editDistance = finalDelta === null ? null : clampInt(snap.humanEditDistance + finalDelta, 0, 20000);
-      send({
+      const outcome = {
         surface,
         action: action === "submitted" ? "submitted" : "discarded",
         clips: clampInt(snap.clips, 1, 50),
@@ -113,7 +149,13 @@ export function createDictationOutcomeTracker({ surface, send = sendDictationOut
         rawCount: clampInt(snap.rawCount, 0, 50),
         retryCount: clampInt(snap.retryCount, 0, 50),
         msToSubmit: clampInt(Math.max(0, now() - snap.startedAt), 0, 3600000),
-      });
+      };
+      send(outcome);
+      if (snap.pilotClipIds.length) {
+        notePilotEdit(snap, finalText);
+        const { action: how, clips, tidyCount, undoCount, rawCount, retryCount } = outcome;
+        sendPilot({ clipIds: snap.pilotClipIds, surface, action: how, editPairs: snap.editPairs, finalText: pilotText(finalText), editDistance, tidyCount, undoCount, rawCount, retryCount, clips });
+      }
       return true;
     },
   };
