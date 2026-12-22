@@ -63,6 +63,7 @@ export default function ScheduledEmails({ scheduled, editor, mailbox }) {
             {row.cc && <p className="m-0 mt-1 text-ink-secondary">Cc: {row.cc}</p>}
             {row.bcc && <p className="m-0 mt-1 text-ink-secondary">Bcc: {row.bcc}</p>}
             <p className="m-0 mt-1">{row.subject || "(no subject)"}</p>
+            {row.forwardEmailId && <p className="m-0 mt-1 text-ink-secondary">Forwards an email with its attachments</p>}
             <p className="m-0 mt-1 truncate text-ink-secondary">{String(row.draftText || "").split("\n")[0]}</p>
             <p className={["failed", "outcome_unknown"].includes(row.status) || row.mayHaveSent ? "m-0 mt-1 text-alert-fg" : "u-nums m-0 mt-1 text-ink-secondary"}>
               {statusText(row)}

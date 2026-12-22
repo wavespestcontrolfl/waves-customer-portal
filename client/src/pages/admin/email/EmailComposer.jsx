@@ -17,9 +17,11 @@ import { appendStaticLinkClause } from "../../../lib/composerLinks";
 import { EMPTY_COMPOSE } from "../../../lib/emailDrafts";
 
 import useDictationPending from "../../../hooks/dictationPending";
+import { composeReady } from "./copies";
 import CopyFields from "./CopyFields";
 import EmailSendOutcome from "./EmailSendOutcome";
 import EmailSignature from "./EmailSignature";
+import ForwardedOriginal from "./ForwardedOriginal";
 import MessageEditor from "./MessageEditor";
 import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
@@ -47,7 +49,7 @@ export default function EmailComposer({ active, editor, onSent }) {
   const [toDropdownOpen, setToDropdownOpen] = useState(false);
   const toFieldRef = useRef(null);
   const scheduleDisabled =
-    composeLocked || Boolean(editor.sendAttempts.compose) || !composeForm.to.trim() || !composeForm.body.trim();
+    composeLocked || Boolean(editor.sendAttempts.compose) || !composeReady(composeForm);
   // An unconfirmed schedule request blocks plain Send only; scheduling the
   // same email again reuses its key, so the server keeps one row.
   const sendDisabled = scheduleDisabled || editor.scheduleUnconfirmed();
@@ -100,8 +102,7 @@ export default function EmailComposer({ active, editor, onSent }) {
 
   const handleSelectCustomer = (customer) => {
     setComposeForm((f) => ({ ...f, to: customer.email }));
-    setToDropdownOpen(false);
-    setToResults([]);
+    setToDropdownOpen(false); setToResults([]);
   };
 
   return createPortal(
@@ -143,10 +144,11 @@ export default function EmailComposer({ active, editor, onSent }) {
           <MessageEditor active={visible} busy={composeBusy} text={composeForm.body} recipient={composeForm.to}
             setText={(body) => setComposeForm((form) => ({ ...form, body }))}
             onInsertLink={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))}>
-            <Field id="email-compose-body" label="Message" required>
+            <Field id="email-compose-body" label="Message" required={!composeForm.forward}>
               <Textarea rows={8} value={composeForm.body} placeholder="Type your email, or tap the mic and talk" onChange={(event) => setComposeForm((form) => ({ ...form, body: event.target.value }))} />
             </Field>
           </MessageEditor>
+          <ForwardedOriginal forward={composeForm.forward} />
           {!composeSending && <EmailSendOutcome attempt={editor.sendAttempts.compose} onResolve={outcome => editor.reconcileSend("compose", outcome)} />}
           {editor.sendFeedback.compose && <ActionFeedback error={editor.sendFeedback.compose.error}>{editor.sendFeedback.compose.message}</ActionFeedback>}
           <ActionFeedback error={storageError}>{recoveryNotice}</ActionFeedback>

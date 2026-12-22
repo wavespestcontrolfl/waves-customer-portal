@@ -199,7 +199,7 @@ function EmailActions({ active, email, mailbox }) {
   </div>;
 }
 
-function ThreadMessage({ message, onDownload }) {
+function ThreadMessage({ message, onDownload, onForward }) {
   return <article className="border-t-hairline border-zinc-200 py-4">
     <div className="mb-2 flex flex-wrap justify-between gap-x-4 gap-y-1">
       <div className="min-w-0 break-words"><span className="font-medium">{message.from_name || message.from_address}</span>{message.from_address && <span className="text-ink-secondary"> &lt;{message.from_address}&gt;</span>}</div>
@@ -215,6 +215,8 @@ function ThreadMessage({ message, onDownload }) {
         <span>{attachment.filename} ({Math.round((attachment.size_bytes || 0) / 1024)} KB)</span>
       </button>)}
     </div>}
+    {/* A reply just sent has no saved copy to forward until the mail sync brings it. */}
+    {!String(message.id).startsWith("sent:") && <Button variant="ghost" className="-ml-4 mt-2" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onForward(message); }}>Forward</Button>}
   </article>;
 }
 
@@ -228,7 +230,7 @@ function firstShownIndex(thread, openedId) {
   return Math.max(0, opened < 0 ? start : Math.min(start, opened));
 }
 
-function EmailHistory({ email, mailbox }) {
+function EmailHistory({ email, mailbox, onForward }) {
   const { thread, threadState, loadThread, handleDownloadAttachment } = mailbox;
   const [showEarlier, setShowEarlier] = useState(false);
   const earlier = firstShownIndex(thread, email.id);
@@ -240,7 +242,7 @@ function EmailHistory({ email, mailbox }) {
       {earlier > 0 && <Button variant="ghost" aria-expanded={showEarlier} onClick={() => setShowEarlier((shown) => !shown)} className="mb-2 w-full">
         {showEarlier ? "Hide earlier messages" : `${earlier} earlier ${earlier === 1 ? "message" : "messages"}`}
       </Button>}
-      {(showEarlier ? thread : thread.slice(earlier)).map((message) => <ThreadMessage key={message.id} message={message} onDownload={handleDownloadAttachment} />)}
+      {(showEarlier ? thread : thread.slice(earlier)).map((message) => <ThreadMessage key={message.id} message={message} onDownload={handleDownloadAttachment} onForward={onForward} />)}
     </div>
   </>;
 }
@@ -264,7 +266,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
       <EmailActions active={active} email={email} mailbox={mailbox} />
       <h2 ref={headingRef} tabIndex={-1} className="m-0 u-focus-ring break-words text-18 font-medium leading-[1.35]">{email.subject || "(no subject)"}</h2>
       <EmailDetails email={email} />
-      <EmailHistory key={email.id} email={email} mailbox={mailbox} />
+      <EmailHistory key={email.id} email={email} mailbox={mailbox} onForward={editor.openForward} />
       <EmailReply key={`reply-${email.id}`} active={active} sender={sender} mailbox={mailbox} editor={editor} />
     </div>
   </section>;
