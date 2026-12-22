@@ -187,9 +187,9 @@ function connectingAnnouncement(row) {
  * in /relay-complete — one shape, so the screen URLs never diverge.
  */
 // Tech line (GATE_TECH_LINES): the holder's cell rings alone for this long
-// before the office list takes over — shorter than the office ring so a caller
-// who reaches voicemail waited ~50s at most, not a full minute.
-const TECH_LINE_RING_SEC = 20;
+// before the office list takes over (owner 2026-12-21: 15 seconds), so a caller
+// who reaches voicemail waited ~45s at most, not a full minute.
+const TECH_LINE_RING_SEC = 15;
 
 function appendStaffRingDial(twiml, forwardNumbers, ringTimeoutSec, { language = null, stage = null } = {}) {
   // A Spanish caller's selection rides the action (the ?lang=es the relay
