@@ -49,13 +49,6 @@ function canDeleteSmsTemplate(template) {
   return template?.category === "custom";
 }
 
-function smsDraftFrom(template = {}) {
-  return {
-    body: template.body || "",
-    is_active: template.is_active !== false,
-  };
-}
-
 function hashTo(params) {
   if (typeof window === "undefined") return;
   const nextHash = `#${new URLSearchParams(params).toString()}`;
@@ -105,6 +98,7 @@ function SmsCard({
   pending,
   showDelete,
   onDraft,
+  onToggle,
   onSave,
   onDelete,
   readOnly,
@@ -123,19 +117,19 @@ function SmsCard({
             </div>
           </div>
           <Switch
-            checked={draft.is_active}
+            checked={template.is_active !== false}
             disabled={pending || readOnly}
-            aria-label={`${draft.is_active ? "Disable" : "Enable"} ${template.name}`}
-            onChange={(next) => onDraft({ ...draft, is_active: next })}
+            aria-label={`${template.is_active !== false ? "Disable" : "Enable"} ${template.name}`}
+            onChange={onToggle}
           />
         </div>
 
         <Textarea
           rows={5}
           aria-label={`${template.name} text`}
-          value={draft.body}
+          value={draft}
           disabled={pending || readOnly}
-          onChange={(e) => onDraft({ ...draft, body: e.target.value })}
+          onChange={(e) => onDraft(e.target.value)}
         />
         <Variables variables={template.variables} />
 
@@ -171,6 +165,7 @@ function EventSection({
   smsDrafts,
   pending,
   onSmsDraft,
+  onSmsToggle,
   onSmsSave,
   isAdminRole,
 }) {
@@ -202,9 +197,10 @@ function EventSection({
             <SmsCard
               key={template.id}
               template={template}
-              draft={smsDrafts[template.id] || smsDraftFrom(template)}
+              draft={smsDrafts[template.id] ?? template.body ?? ""}
               pending={!!pending[`sms:${template.id}`]}
               onDraft={(next) => onSmsDraft(template.id, next)}
+              onToggle={(next) => onSmsToggle(template, next)}
               onSave={() => onSmsSave(template)}
               readOnly={!isAdminRole}
             />
@@ -218,7 +214,7 @@ function EventSection({
   );
 }
 
-function SmsOnlyBucket({ event, smsDrafts, pending, onSmsDraft, onSmsSave, onSmsDelete, isAdminRole }) {
+function SmsOnlyBucket({ event, smsDrafts, pending, onSmsDraft, onSmsToggle, onSmsSave, onSmsDelete, isAdminRole }) {
   const rows = event.sms_templates || [];
   return (
     <details className="rounded-md border-hairline border-zinc-200 bg-white">
@@ -232,10 +228,11 @@ function SmsOnlyBucket({ event, smsDrafts, pending, onSmsDraft, onSmsSave, onSms
               <SmsCard
                 key={template.id}
                 template={template}
-                draft={smsDrafts[template.id] || smsDraftFrom(template)}
+                draft={smsDrafts[template.id] ?? template.body ?? ""}
                 pending={!!pending[`sms:${template.id}`] || !!pending[`delete-sms:${template.id}`]}
                 showDelete={canDeleteSmsTemplate(template)}
                 onDraft={(next) => onSmsDraft(template.id, next)}
+                onToggle={(next) => onSmsToggle(template, next)}
                 onSave={() => onSmsSave(template)}
                 onDelete={() => onSmsDelete(template)}
                 readOnly={!isAdminRole}
@@ -272,7 +269,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
         setEvents(nextEvents);
         setSmsDrafts(Object.fromEntries(
           nextEvents.flatMap((event) =>
-            (event.sms_templates || []).map((template) => [template.id, smsDraftFrom(template)]),
+            (event.sms_templates || []).map((template) => [template.id, template.body || ""]),
           ),
         ));
       })
@@ -296,30 +293,27 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   const smsOnlyEvent = events.find((event) => event.event_key === "__sms_only__");
   const { ask, dialog } = useRowDialogs(isAdminRole ? smsOnlyEvent?.sms_templates || [] : []);
 
-  const saveSms = async (template) => {
+  // One field at a time: a switch never saves unsaved text, and Save never moves the switch.
+  const updateSms = async (template, change, done, failed) => {
     const key = `sms:${template.id}`;
-    const draft = smsDrafts[template.id] || smsDraftFrom(template);
     markPending(key, true);
     setToast("");
     try {
       await adminFetch(`/admin/sms-templates/${encodeURIComponent(template.id)}`, {
         method: "PUT",
-        body: JSON.stringify({ body: draft.body, is_active: draft.is_active }),
+        body: JSON.stringify(change),
       });
-      setEvents((prev) => updateSmsRows(prev, template.id, (row) => ({
-        ...row,
-        body: draft.body,
-        is_active: draft.is_active,
-      })));
-      setToast(`${template.name} saved`);
+      setEvents((prev) => updateSmsRows(prev, template.id, (row) => ({ ...row, ...change })));
+      setToast(`${template.name} ${done}`);
     } catch (e) {
-      // Preserve unsaved edits in smsDrafts so the operator can fix validation
-      // or retry transient errors without retyping their draft.
-      setToast(`SMS save failed: ${e.message}`);
+      // Unsaved text stays in smsDrafts, so staff can fix it or try again without retyping.
+      setToast(`SMS ${failed} failed: ${e.message}`);
     } finally {
       markPending(key, false);
     }
   };
+  const saveSms = (template) => updateSms(template, { body: smsDrafts[template.id] ?? template.body ?? "" }, "saved", "save");
+  const toggleSms = (template, next) => updateSms(template, { is_active: next }, next ? "turned on" : "turned off", "switch");
 
   const deleteSms = async (template) => {
     if (!(await ask(template, "Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
@@ -362,6 +356,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
             smsDrafts={smsDrafts}
             pending={pending}
             onSmsDraft={(id, next) => setSmsDrafts((prev) => ({ ...prev, [id]: next }))}
+            onSmsToggle={toggleSms}
             onSmsSave={saveSms}
             isAdminRole={isAdminRole}
           />
@@ -375,6 +370,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
             smsDrafts={smsDrafts}
             pending={pending}
             onSmsDraft={(id, next) => setSmsDrafts((prev) => ({ ...prev, [id]: next }))}
+            onSmsToggle={toggleSms}
             onSmsSave={saveSms}
             onSmsDelete={deleteSms}
             isAdminRole={isAdminRole}

@@ -4,7 +4,10 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import EmailTemplatesPanelV2 from "./EmailTemplatesPanelV2";
+import { MemoryRouter } from "react-router-dom";
+import Panel from "./EmailTemplatesPanelV2";
+
+const EmailTemplatesPanelV2 = (props) => <MemoryRouter><Panel {...props} /></MemoryRouter>;
 
 const template = (letter, over = {}) => ({ id: `t-${letter}`, template_key: `tpl_${letter}`, name: `Template ${letter.toUpperCase()}`, mode: "service", status: "active", allowed_variables: [], ...over });
 const templates = [template("a"), template("b"), template("m", { mode: "marketing" })];
@@ -32,7 +35,10 @@ beforeEach(() => {
       const letter = path.slice(-1);
       return {
         template: templates.find((t) => t.template_key === `tpl_${letter}`),
-        versions: [{ id: `v-${letter}`, version_number: 1, status: versionStatus, subject: `Subject ${letter.toUpperCase()}`, blocks }],
+        versions: [
+          { id: `v-${letter}`, version_number: 2, status: versionStatus, subject: `Subject ${letter.toUpperCase()}`, blocks },
+          { id: `v-${letter}-old`, version_number: 1, status: "archived", subject: "Older subject", blocks },
+        ],
         fixtures: [{ id: `f-${letter}`, name: "Example data", payload: { first_name: "Pat" }, is_default: true }],
       };
     };
@@ -141,4 +147,65 @@ it("scrolls the view row back to Templates when an Issues link opens a template"
   fireEvent.click(await screen.findByRole("button", { name: "tpl_m" }));
   await waitFor(() => expect(within(row).getByRole("button", { name: "Templates" })).toHaveAttribute("aria-current", "page"));
   expect(row.scrollLeft).toBe(0);
+});
+
+const question = () => within(screen.getByRole("dialog", { name: "Confirmation" }));
+async function typeSubject() {
+  fireEvent.change(await screen.findByDisplayValue("Subject A"), { target: { value: "Typed, not saved" } });
+}
+
+it("asks before another template replaces unsaved text, and Cancel keeps it", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await typeSubject();
+  fireEvent.click(screen.getByText("Template B"));
+  await act(async () => { fireEvent.click(question().getByRole("button", { name: "Cancel" })); });
+  expect(screen.getByDisplayValue("Typed, not saved")).toBeInTheDocument();
+  expect(requests).not.toContain("GET /tpl_b");
+  fireEvent.click(screen.getByText("Template B"));
+  await act(async () => { fireEvent.click(question().getByRole("button", { name: "Discard changes" })); });
+  expect(await screen.findByDisplayValue("Subject B")).toBeInTheDocument();
+});
+
+it("asks before a link or another Messages section replaces unsaved text", async () => {
+  const onSectionChange = vi.fn();
+  const navigation = { title: "Messages", sections: [{ key: "sms", label: "SMS" }], onSectionChange };
+  const view = render(<EmailTemplatesPanelV2 navigation={navigation} />);
+  await typeSubject();
+  fireEvent.click(screen.getByRole("button", { name: "SMS" }));
+  await act(async () => { fireEvent.click(question().getByRole("button", { name: "Cancel" })); });
+  expect(onSectionChange).not.toHaveBeenCalled();
+  window.location.hash = "#tab=email_templates&key=tpl_b";
+  view.rerender(<EmailTemplatesPanelV2 navigation={navigation} routeHash={window.location.hash} />);
+  await act(async () => { fireEvent.click(question().getByRole("button", { name: "Cancel" })); });
+  expect(screen.getByDisplayValue("Typed, not saved")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "SMS" }));
+  await act(async () => { fireEvent.click(question().getByRole("button", { name: "Discard changes" })); });
+  expect(onSectionChange).toHaveBeenCalledWith("sms");
+});
+
+it("switches without asking when nothing is unsaved", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  fireEvent.click(screen.getByText("Template B"));
+  expect(await screen.findByDisplayValue("Subject B")).toBeInTheDocument();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("keeps unsaved settings when the draft is saved", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  fireEvent.change(screen.getByDisplayValue("Template A"), { target: { value: "Renamed, not saved" } });
+  fireEvent.click(screen.getAllByRole("button", { name: /^Save$/ })[0]);
+  expect(await screen.findByText("Draft saved")).toBeInTheDocument();
+  expect(screen.getByDisplayValue("Renamed, not saved")).toBeInTheDocument();
+});
+
+it("asks before another version replaces unsaved text, then opens the one chosen", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await typeSubject();
+  const picker = screen.getByDisplayValue(/^v2/);
+  fireEvent.change(picker, { target: { value: "v-a-old" } });
+  await act(async () => { fireEvent.click(question().getByRole("button", { name: "Discard changes" })); });
+  expect(picker).toHaveValue("v-a-old");
+  expect(screen.getByDisplayValue("Older subject")).toBeInTheDocument();
 });
