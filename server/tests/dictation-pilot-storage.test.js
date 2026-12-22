@@ -65,6 +65,7 @@ describe('dictation pilot storage', () => {
     ['a word in the middle', 'four one one one one one one one then one one one one one one one one'],
     ['digit groups and words', 'four one one one and 1111 then 1111 and after that 1111'],
     ['a security code after other words', 'the security code on the back she said is 123'],
+    ['the code on the back of the card', 'on the back of the card it says seven three one'],
     ['groups of three', '411 111 and 111 111 then 111 1'],
     ['number pairs', '41 11 11 11 um 11 11 11 11'],
     ['pairs said as words', 'forty one eleven eleven eleven eleven eleven eleven eleven'],
@@ -75,7 +76,7 @@ describe('dictation pilot storage', () => {
     expect((await savePilotEdit(edit({ finalText: words }), deps)).finalText).toBe('[removed: possible card number]');
   });
 
-  test.each(['4111 1111', 'four one one one um one one one one', '41 11 and 11 11'])('half a card number (%s) drops the text and the recording', async (words) => {
+  test.each(['five fifty five oh one hundred', '4111 1111', 'four one one one um one one one one', '41 11 and 11 11'])('half a card number or a phone said in pairs (%s) drops the text and the recording', async (words) => {
     const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
     expect(meta.audioKey).toBeNull();
     expect(meta.heard).not.toMatch(/\d|\bone\b/);
@@ -117,7 +118,7 @@ describe('dictation pilot storage', () => {
   });
 
   test.each([
-    ['Used 6 ounces of Talstar on 12/22/2026 at 2:30, 1,200 square feet, two or three spots, gate code 7731, one two three'],
+    ['Used 6 ounces of Talstar on 12/22/2026 at 2:30, 1,200 square feet, two or three spots, gate code 7731, or one two three'],
     ['Treated 3,500 sq ft with 24 oz in 12 gallons, front 2500 back 3100 side 1200, 3 spots'],
     ['the card on file is fine, see you at 2:30 on 12/22/2026'],
   ])('ordinary words with numbers keep their text and audio: %s', async (words) => {

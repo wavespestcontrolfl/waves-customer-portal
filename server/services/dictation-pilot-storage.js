@@ -58,11 +58,10 @@ function maskSaidNumber(run) {
 const plainCharacters = (text) => String(text || '').normalize('NFKC')
   .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\p{Pd}\u2212]/gu, '-').replace(/\p{Zs}/gu, ' ');
 
-// Fail closed where the card scrubber needs a clean run. The whole text goes, not one span, on: 8+ digits in
-// words that talk about a card; 3+ beside a security code; 13+ digits in any grouping with only filler words
+// Fail closed where the card scrubber needs a clean run. The whole text goes, not one span, on: 3+ digits in
+// words that talk about a card or its code; 13+ digits in any grouping with only filler words
 // between; or 15+ digits said singly or in groups of 4 or more with at most 3 words between. Dates, clock times and 1,200 do not count.
-const CODE_WORDS_RE = /\b(?:cvv|cvc|security code)\b/i;
-const CARD_WORDS_RE = /\b(?:card|credit|debit|visa|mastercard|amex|discover|cvv|cvc|security code|expir\w*)\b/i;
+const CARD_WORDS_RE = /\b(?:cards?|credit|debit|visa|mastercard|amex|discover|cvv|cvc|security code|expir\w*)\b/i;
 const NOT_CARD_DIGITS_RE = /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}:\d{2}\b|\b\d{1,3}(?:,\d{3})+\b/g;
 const ONE_DIGIT_RE = /^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double|triple|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)$/i;
 const TWO_DIGIT_RE = /^(?:ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|hundred)$/i;
@@ -87,7 +86,7 @@ function looksLikeCardReadback(text) {
   const words = numberWords(text);
   const sizes = words.map(digitsSaid);
   const total = sizes.reduce((sum, n) => sum + n, 0);
-  return (total >= 8 && CARD_WORDS_RE.test(text)) || (total >= 3 && CODE_WORDS_RE.test(text))
+  return (total >= 3 && CARD_WORDS_RE.test(text))
     || unbrokenDigits(words) >= 13
     || longestDigitRun(sizes.map((n) => (n === 1 || n >= 4 ? n : 0)), 3) >= 15;
 }
@@ -100,7 +99,7 @@ function cleanPilotText(text) {
   const clean = redactContact(noCards).replace(SAID_NUMBER_RE, maskSaidNumber)
     .replace(LOCAL_PHONE_RE, '[redacted-phone]').replace(SAID_EMAIL_RE, '[redacted-email]');
   // Half a card number (the rest in the next clip) or a phone form no rule above knows.
-  if (unbrokenDigits(numberWords(clean)) >= 8) return { text: '[removed: long number]', cards: count, contacts: true };
+  if (unbrokenDigits(numberWords(clean)) >= 7) return { text: '[removed: long number]', cards: count, contacts: true };
   return { text: clean, cards: count, contacts: links.links + links.privateLinks > 0 || clean !== noCards };
 }
 
