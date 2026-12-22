@@ -113,13 +113,13 @@ function RemountableDirectory() {
   </>;
 }
 
-function VerifiedAdminOutlet() {
-  return <Outlet context={{ user: { id: 'verified-admin', role: 'admin' } }} />;
+function VerifiedOutlet({ role }) {
+  return <Outlet context={{ user: { id: `verified-${role}`, role } }} />;
 }
 
-function VerifiedDirectory({ remountable = false }) {
+function VerifiedDirectory({ remountable = false, role = 'admin' }) {
   return <Routes>
-    <Route element={<VerifiedAdminOutlet />}>
+    <Route element={<VerifiedOutlet role={role} />}>
       <Route path="/admin/customers" element={remountable ? <RemountableDirectory /> : <CustomersPageV2 />} />
     </Route>
   </Routes>;
@@ -169,6 +169,18 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getAllByRole('button', { name: 'New customer' })).toHaveLength(1);
     expect(screen.getAllByText('1 result')).toHaveLength(1);
     expect(reads()).toHaveLength(3);
+  });
+
+  it('gives a technician the same phone toolbar, without New customer or Duplicates', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory role="technician" /></MemoryRouter>);
+    const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
+    expect(await controls.findByText('1 result')).toBeVisible();
+    expect(controls.getByRole('button', { name: 'Filter customers' })).toHaveTextContent('Filters');
+    expect(screen.queryByRole('button', { name: 'Directory' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New customer' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Duplicates' })).toBeNull();
   });
 
   it('clears the popup filters while preserving list, search and sort on compact phone, with no saved views in the filters View section', async () => {

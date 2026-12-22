@@ -184,7 +184,6 @@ describe('Today on an office phone', () => {
   });
 
   it.each([
-    ['technician', [NEXT], 'technician', true],
     ['active visit', [NEXT, ACTIVE_STOP], 'admin', true],
     ['earlier completed visit', [{ ...ACTIVE_STOP, windowStart: '07:00', status: 'completed' }, NEXT], 'admin', true],
     ['incomplete assignment', [{ ...NEXT, technicianName: '' }], 'admin', true],
@@ -196,6 +195,16 @@ describe('Today on an office phone', () => {
     await screen.findAllByText('Jordan Brooks');
     expect(Boolean(screen.queryByTestId('route-focus'))).toBe(hasHero);
     expect(screen.getByText('Day strip')).toBeVisible();
+  });
+
+  // Owner 2026-12-19: the technician's screens mirror the office's, minus office tools.
+  it('gives a technician the same phone day, without Block Time', async () => {
+    appointments = [NEXT];
+    renderPage({ role: 'technician' });
+    expect(await screen.findByRole('button', { name: 'Search appointments' })).toBeVisible();
+    await screen.findAllByText('Jordan Brooks');
+    expect(screen.queryByTestId('route-focus')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Block Time' })).toBeNull();
   });
 
   it('keeps ScheduleFollowUps focused on money and held visits without a gate entrances banner', () => {

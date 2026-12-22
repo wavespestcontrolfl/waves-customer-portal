@@ -9,6 +9,7 @@
  */
 
 import { useState, useEffect, useRef } from 'react';
+import { Camera } from 'lucide-react';
 import { fileToImagePart } from '../../utils/ibImages';
 
 const D = {
@@ -449,22 +450,9 @@ export default function TechSnapId({ techFetch }) {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '8px 12px',
-            background: D.teal,
-            color: D.white,
-            border: 'none',
-            borderRadius: 4,
-            fontSize: 14,
-            fontWeight: 500,
-            cursor: 'pointer',
-            fontFamily: FONT,
-          }}
+          className="tf-button"
         >
-          <span aria-hidden="true">📷</span>
+          <Camera aria-hidden="true" />
           <span>Identify</span>
         </button>
       ) : (

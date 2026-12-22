@@ -104,7 +104,8 @@ export function useIntelligenceBar({
       setTaskHistoryError(null);
     } catch (error) {
       if (epoch !== taskHistoryEpochRef.current) return;
-      if (error.status === 404) { setTasksAvailable(false); setTaskHistoryError(null); }
+      // 403: saved requests are office-only, so a technician gets no section instead of a Retry that cannot work.
+      if (error.status === 404 || error.status === 403) { setTasksAvailable(false); setTaskHistoryError(null); }
       else setTaskHistoryError('Saved requests are temporarily unavailable.');
     }
   }, [context]);

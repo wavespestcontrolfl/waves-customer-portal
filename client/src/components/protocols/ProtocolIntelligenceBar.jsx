@@ -306,7 +306,7 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
     } else setMessage("Choose a service or product.");
   }
   const type = value => { change(value); setMessage(""); setAnswer({}); };
-  return <div ref={top} className="protocol-glance-root space-y-3 font-sans text-[14px]">
+  return <div ref={top} className="protocol-glance-root space-y-3 text-[14px]">
     <Answers {...{ catalog, selected, selection, detail, topic, question, reference }} retry={retry}
       choose={t => { setAnswer({ topic: t, question: query || question }); setMessage(""); change(""); }} />
     <Filters {...{ catalog, grass }}
