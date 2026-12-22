@@ -32,19 +32,24 @@ async function filedCodes(conn, customerId) {
   ].map((value) => String(value || '').trim()).filter(Boolean);
 }
 
-function codeForms(value) {
-  const runs = (value.match(/[\p{L}\p{N}#*]+/gu) || []).filter((run) => /\p{Nd}/u.test(run));
-  return [value, ...runs].flatMap((form) => [form, form.replace(/^[#*]+|[#*]+$/g, '')]).filter((form) => form.length >= 3);
-}
+const hasFigure = (form) => /\p{Nd}/u.test(form);
+// As written: the whole field, and each run in it with a figure.
+const writtenForms = (value) => [value, ...(value.match(/[\p{L}\p{N}#*]+/gu) || []).filter(hasFigure)]
+  .flatMap((form) => [form, form.replace(/^[#*]+|[#*]+$/g, '')]).filter((form) => form.length >= 3);
+// Letters and figures only, for a code spaced or punctuated on either side ("12-34", "1 2 3 4", "A-12", "Blue Bird"):
+// the whole field, each word of it with a figure, and each group of figures with only marks or spaces between them.
+const joinedForms = (value) => [value, ...value.split(/\s+/).filter(hasFigure), ...(value.match(/\p{Nd}(?:[^\p{L}\p{N}\n]{0,3}\p{Nd})+/gu) || [])]
+  .map(squeezed).filter((form) => form.length >= (hasFigure(form) ? 3 : 6));
 
 /** A function that hides this customer's codes in a text. */
 async function customerCodeRedactor(conn, customerId) {
-  const forms = [...new Set((await filedCodes(conn, customerId)).flatMap(codeForms))].sort((a, b) => b.length - a.length);
-  // The same code spaced or punctuated another way ("48-21", "Blue Bird" for "bluebird") cannot be cut out word by word.
-  const joined = [...new Set(forms.map(squeezed))].filter((form) => form.length >= (/\p{Nd}/u.test(form) ? 4 : 6));
+  const filed = await filedCodes(conn, customerId);
+  const written = [...new Set(filed.flatMap(writtenForms))].sort((a, b) => b.length - a.length);
+  const joined = [...new Set(filed.flatMap(joinedForms))];
   return (text) => {
     if (!text) return text;
-    const shown = Scope.redactFreeTextAccessCodes(text, forms);
+    const shown = Scope.redactFreeTextAccessCodes(text, written);
+    // Written another way than on file, it cannot be cut out word by word: the whole text is hidden.
     const plain = squeezed(shown);
     return joined.some((form) => plain.includes(form)) ? HIDDEN : shown;
   };

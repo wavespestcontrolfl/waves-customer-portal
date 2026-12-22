@@ -199,6 +199,10 @@ jest.setTimeout(30000);
     await trx('property_preferences').insert({ customer_id: customerId, pet_count: 1, pets_structured: JSON.stringify([{ name: 'Biscuit', type: 'Dog', breed: 'Beagle', indoor: 'Yes' }]) });
     await save('pets', { pets: [{ from: 0, name: 'Biscuit', type: 'Cat' }] });
     expect((await prefs()).pets_structured).toEqual([{ name: 'Biscuit', type: 'Cat', breed: '', indoor: 'Yes' }]);
+    // "dog" from an older form, picked as "Dog", is the same kind.
+    await trx('property_preferences').where({ customer_id: customerId }).update({ pets_structured: JSON.stringify([{ name: 'Biscuit', type: 'dog', breed: 'Beagle' }]) });
+    await save('pets', { pets: [{ from: 0, type: 'Dog' }] });
+    expect((await prefs()).pets_structured).toEqual([{ name: 'Biscuit', type: 'Dog', breed: 'Beagle' }]);
   });
 
   test('pets: a count with no names opens as blank rows, and "no pets" empties the list, the count and the note', async () => {
@@ -255,12 +259,12 @@ jest.setTimeout(30000);
     await file({ code: 'gate 6612, door 9043#', life: 'standing', status: 'active' });
     const [{ id: hood }] = await trx('neighborhoods').insert({ name: 'Sample Oaks', match_key: `sample-${randomUUID()}`, source: 'office' }).returning('id');
     await trx('customer_properties').where({ id: homeId }).update({ neighborhood_id: hood });
-    await trx('neighborhood_access').insert({ neighborhood_id: hood, access_type: 'keypad', code: 'QT88', instructions: 'Press 3177 at the box', source: 'office' });
+    await trx('neighborhood_access').insert({ neighborhood_id: hood, access_type: 'keypad', code: 'QT88', instructions: 'Press 3177 at the box, then 55-20 or B-71, or 8-4-6', source: 'office' });
     const shown = async (plan) => {
       await trx('property_preferences').insert({ customer_id: customerId, pets_secured_plan: plan }).onConflict('customer_id').merge();
       return (await read()).pets.petsSecuredPlan;
     };
-    for (const [plan, code] of [['Cat in, 7305 for the door', /7305/], ['Cat in, say Bluebird', /bluebird/i], ['Cat in, say Blue Bird', /blue/i], ['Cat in, then 66-12', /66/], ['Cat in, QT88 out front', /QT88/], ['Cat in, 3177 out front', /3177/]]) {
+    for (const [plan, code] of [['Cat in, 7305 for the door', /7305/], ['Cat in, say Bluebird', /bluebird/i], ['Cat in, say Blue Bird', /blue/i], ['Cat in, then 66-12', /66/], ['Cat in, QT88 out front', /QT88/], ['Cat in, 3177 out front', /3177/], ['Cat in, 5520 out front', /5520/], ['Cat in, 55 20 out front', /55/], ['Cat in, B71 out front', /B71/], ['Cat in, 8 4 6 out front', /8/]]) {
       expect(await shown(plan)).not.toMatch(code);
       expect(await shown(plan)).toContain('[redacted]');
     }
@@ -300,16 +304,15 @@ jest.setTimeout(30000);
     expect((await read()).sprinklers).toMatchObject({ showInches: false, fromLastHome: false });
   });
 
-  test('the lawn check never runs while a save holds its locks', async () => {
+  test("a save judges the lawn check on its own connection, and a failed one stops only the inches", async () => {
     const Schema = require('../services/property-preferences-schema');
     const info = await read();
-    const order = [];
-    const note = ({ sql }) => { if (/pg_advisory_xact_lock/.test(sql)) order.push('lock'); };
-    const lawnCheck = jest.spyOn(Schema, 'customerQualifiesForLawnInches').mockImplementation(async () => { order.push('lawn check'); return true; });
-    database.on('query', note);
-    try { await save('sprinklers', { irrigationZones: '4' }, { info }); } finally { database.removeListener('query', note); lawnCheck.mockRestore(); }
-    expect(order.indexOf('lock')).toBeGreaterThan(-1);
-    expect(order.lastIndexOf('lawn check')).toBeLessThan(order.indexOf('lock'));
+    const lawnCheck = jest.spyOn(Schema, 'customerQualifiesForLawnInches').mockImplementation(async (_customer, conn) => conn('no_such_table').first());
+    try {
+      expect(await refused(save('sprinklers', { irrigationInchesPerWeek: '1' }, { info }))).toMatchObject({ status: 503 });
+      expect((await save('sprinklers', { irrigationZones: '4' }, { info })).sprinklers.irrigationZones).toBe(4);
+      expect(lawnCheck.mock.calls.every(([, conn]) => conn?.isTransaction && conn !== trx)).toBe(true);
+    } finally { lawnCheck.mockRestore(); }
   });
 
   test('a hidden code that changed while the card was open still counts as a change', async () => {
@@ -329,7 +332,7 @@ jest.setTimeout(30000);
     await save('pets', { pets: [{ from: 0 }] });
     await save('pets', { pets: [{ from: 0, name: ' ', type: '' }] });
     expect((await prefs()).pets_structured).toEqual([pet]);
-    for (const bad of [null, 'Biscuit', { from: 5 }, { from: 'length' }, { from: '0' }, { from: 0, name: ['x'] }, { from: 0, clear: ['breed'] }]) {
+    for (const bad of [null, 'Biscuit', { from: 5 }, { from: 'length' }, { from: '0' }, {}, [], { name: 'Rex' }, { from: 0, name: ['x'] }, { from: 0, clear: ['breed'] }]) {
       expect(await refused(save('pets', { pets: [bad] }))).toMatchObject({ status: 400 });
     }
     await save('pets', { pets: [{ from: 0, name: '', type: 'Dog', clear: ['name'] }] });

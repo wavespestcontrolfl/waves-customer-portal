@@ -202,11 +202,11 @@ function sprinklerColumns({ changes, clear, stored }) {
 const RELOAD_PETS = 'Reload this card, then edit the pets again.';
 const isTextOrMissing = (value) => value === undefined || value === null || typeof value === 'string';
 const isPetField = (field) => field === 'name' || field === 'type';
-// A row as this card sends it: { from, name, type, clear }. `from` is the saved pet's place in the list, blank for a new pet.
+// A row as this card sends it: { from, name, type, clear }. `from` is the saved pet's place in the list, null for a new pet.
 function savedPetOf(row, rows) {
-  const shaped = Object(row) === row && [row.name, row.type].every(isTextOrMissing) && [].concat(row.clear || []).every(isPetField);
+  const shaped = Object(row) === row && !Array.isArray(row) && [row.name, row.type].every(isTextOrMissing) && [].concat(row.clear || []).every(isPetField);
   if (!shaped) throw refuse(400, RELOAD_PETS);
-  if (isBlank(row.from)) return {};
+  if (row.from === null) return {};
   if (!Number.isInteger(row.from) || !(row.from in rows)) throw refuse(400, RELOAD_PETS);
   return rows[row.from];
 }
@@ -233,8 +233,8 @@ function mergedPet(row, rows, redact) {
     if (type.next && !PET_KINDS.includes(type.next)) throw refuse(400, 'Pick the kind of pet from the list.');
     next.type = type.next;
     if (!type.next) delete next.species;
-    // A breed belongs to the old kind.
-    if ('breed' in next) next.breed = '';
+    // A breed belongs to the old kind; "dog" picked as "Dog" is the same kind.
+    if ('breed' in next && type.next.toLowerCase() !== petKind(before).toLowerCase()) next.breed = '';
   }
   return next;
 }
@@ -292,7 +292,7 @@ async function lockForSave(trx, req, visitId, input) {
   if (!sameCustomer) throw refuse(409, 'This visit now belongs to another customer. Reload it.', { code: 'customer_changed' });
   const home = await resolveVisitHome(trx, visit, customer);
   if (!home) throw refuse(409, NO_HOME, { code: 'home_unknown' });
-  return { visit, home };
+  return { visit, customer, home };
 }
 
 async function writePrimary(trx, req, customerId, stored, columns) {
@@ -326,22 +326,15 @@ async function auditSave(trx, req, { visit, home, section, columns }) {
   });
 }
 
-// true / false, or null when it could not be checked. Asked before the save's transaction: it reads on its own
-// connection, and a save holding locks must never wait for a second one.
-async function inchesAllowed(db, req, visitId, customerId) {
-  const visit = await scopedVisit(db, req, visitId);
-  const customer = visit && String(visit.customer_id) === String(customerId) && await liveCustomer(db, visit.customer_id);
-  return customer ? Schema.customerQualifiesForLawnInches(customer).catch(() => null) : null;
-}
-
 /** Saves one section. Returns the card's facts as they are now; throws a `refusal` ({ status, body }) and writes nothing. */
 async function saveVisitCustomerInfo(db, req, visitId, body) {
   const input = parseSave(body);
-  const showInches = await inchesAllowed(db, req, visitId, input.customerId);
   return db.transaction(async (trx) => {
-    const { visit, home } = await lockForSave(trx, req, visitId, input);
+    const { visit, customer, home } = await lockForSave(trx, req, visitId, input);
     if (!home.isSecondary) await trx('property_preferences').where({ customer_id: visit.customer_id }).forUpdate().first('id');
     const stored = await loadHomePrefs(trx, visit.customer_id, home);
+    // Judged under the locks, on this connection. Its own savepoint: a failed lookup must not end the save.
+    const showInches = await trx.transaction((sp) => Schema.customerQualifiesForLawnInches(customer, sp)).catch(() => null);
     const redact = await redactorFor(trx, req, visit.customer_id);
     const current = shapeInfo({ req, visit, home, prefs: stored, showInches: showInches === true, redact });
     if (current[input.section].version !== input.version) {
