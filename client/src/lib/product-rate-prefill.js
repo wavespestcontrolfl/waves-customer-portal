@@ -18,7 +18,7 @@ import { PEST_DEFAULT_MIX } from "./pest-default-mix";
 // A "/"-suffixed display unit is a label rate in the label's own basis — mix
 // concentration ("fl_oz/gal", "fl_oz/100gal"), spot placement ("g/spot"),
 // trunk dose ("ml/inch dbh"), per-acre broadcast ("oz/acre"), bed rate
-// ("lb/100sf"), station density ("each/20ft") — everything except the
+// ("lb/100sf"), station density ("each/15ft") — everything except the
 // per-1,000 area units, whose rates live in default_rate_per_1000 instead.
 // Rate × sqft derivations and 1:1 amount units don't apply to these.
 export function isPerBasisUnit(unit) {
