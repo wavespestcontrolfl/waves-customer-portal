@@ -41,11 +41,11 @@ const EDIT_ACTIONS = new Set(['submitted', 'discarded']);
 // What a person SAYS, which the shared contact redactor (written forms) does not know: digits one at a
 // time or in groups with pauses ("941, 555, 0100", "nine four one five five five ..."), a 7-digit local
 // number, and "name at gmail dot com" or "name at gmail.com".
-const SAID_NUMBER_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7})(?:[\s,.()-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7}))*\b/gi;
+const SAID_NUMBER_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7})(?:[\s,.()-]+(?:(?:um+|uh+|then|and|dash)[\s,.-]+)?(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7}))*\b/gi;
 const SAID_EMAIL_RE = /\b[\w.+-]+(?:\s+at\s+|\s*@\s*)[\w-]+(?:\s+dot\s+|\.)[a-z]{2,}\b/gi;
 const LOCAL_PHONE_RE = /(?<!\d[,.]?)\b(?:\d{3}[\s.,/-]+)?\d{3}[\s.,/-]*\d{4}\b/g;
 function maskSaidNumber(run) {
-  const parts = run.match(/[a-z]+|\d+/gi).map((p) => (/\d/.test(p) ? p : '0'));
+  const parts = run.match(/[a-z]+|\d+/gi).filter((p) => !FILLER_RE.test(p)).map((p) => (/\d/.test(p) ? p : '0'));
   const digits = parts.join('').length;
   // Seven digits count when they split 3 + 4 the way a local number is said ("555 zero one zero zero").
   const splits = parts.reduce((sums, p) => [...sums, (sums.at(-1) || 0) + p.length], []);
@@ -59,8 +59,9 @@ const plainCharacters = (text) => String(text || '').normalize('NFKC')
   .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\p{Pd}\u2212]/gu, '-').replace(/\p{Zs}/gu, ' ');
 
 // Fail closed where the card scrubber needs a clean run. The whole text goes, not one span, on: 8+ digits in
-// words that talk about a card; 13+ digits in any grouping with only filler words between; or 15+ digits said
-// singly or in groups of 4 or more with at most 3 words between. Dates, clock times and 1,200 do not count.
+// words that talk about a card; 3+ beside a security code; 13+ digits in any grouping with only filler words
+// between; or 15+ digits said singly or in groups of 4 or more with at most 3 words between. Dates, clock times and 1,200 do not count.
+const CODE_WORDS_RE = /\b(?:cvv|cvc|security code)\b/i;
 const CARD_WORDS_RE = /\b(?:card|credit|debit|visa|mastercard|amex|discover|cvv|cvc|security code|expir\w*)\b/i;
 const NOT_CARD_DIGITS_RE = /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}:\d{2}\b|\b\d{1,3}(?:,\d{3})+\b/g;
 const ONE_DIGIT_RE = /^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double|triple|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)$/i;
@@ -80,12 +81,14 @@ function longestDigitRun(sizes, maxGap) {
   }
   return longest;
 }
+const numberWords = (text) => text.replace(NOT_CARD_DIGITS_RE, ' x ').match(/[a-z]+|\d+/gi) || [];
+const unbrokenDigits = (words) => longestDigitRun(words.filter((w) => !FILLER_RE.test(w)).map(digitsSaid), 0);
 function looksLikeCardReadback(text) {
-  const words = text.replace(NOT_CARD_DIGITS_RE, ' x ').match(/[a-z]+|\d+/gi) || [];
+  const words = numberWords(text);
   const sizes = words.map(digitsSaid);
   const total = sizes.reduce((sum, n) => sum + n, 0);
-  return (total >= 8 && CARD_WORDS_RE.test(text))
-    || longestDigitRun(words.filter((w) => !FILLER_RE.test(w)).map(digitsSaid), 0) >= 13
+  return (total >= 8 && CARD_WORDS_RE.test(text)) || (total >= 3 && CODE_WORDS_RE.test(text))
+    || unbrokenDigits(words) >= 13
     || longestDigitRun(sizes.map((n) => (n === 1 || n >= 4 ? n : 0)), 3) >= 15;
 }
 
@@ -96,6 +99,8 @@ function cleanPilotText(text) {
   if (looksLikeCardReadback(noCards)) return { text: '[removed: possible card number]', cards: count + 1, contacts: false };
   const clean = redactContact(noCards).replace(SAID_NUMBER_RE, maskSaidNumber)
     .replace(LOCAL_PHONE_RE, '[redacted-phone]').replace(SAID_EMAIL_RE, '[redacted-email]');
+  // Half a card number (the rest in the next clip) or a phone form no rule above knows.
+  if (unbrokenDigits(numberWords(clean)) >= 8) return { text: '[removed: long number]', cards: count, contacts: true };
   return { text: clean, cards: count, contacts: links.links + links.privateLinks > 0 || clean !== noCards };
 }
 

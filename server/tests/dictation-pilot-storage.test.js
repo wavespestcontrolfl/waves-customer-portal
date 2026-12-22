@@ -64,6 +64,7 @@ describe('dictation pilot storage', () => {
   test.each([
     ['a word in the middle', 'four one one one one one one one then one one one one one one one one'],
     ['digit groups and words', 'four one one one and 1111 then 1111 and after that 1111'],
+    ['a security code after other words', 'the security code on the back she said is 123'],
     ['groups of three', '411 111 and 111 111 then 111 1'],
     ['number pairs', '41 11 11 11 um 11 11 11 11'],
     ['pairs said as words', 'forty one eleven eleven eleven eleven eleven eleven eleven'],
@@ -72,6 +73,13 @@ describe('dictation pilot storage', () => {
     const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
     expect(meta).toMatchObject({ audioKey: null, audioWithheld: 'card_number', heard: '[removed: possible card number]' });
     expect((await savePilotEdit(edit({ finalText: words }), deps)).finalText).toBe('[removed: possible card number]');
+  });
+
+  test.each(['4111 1111', 'four one one one um one one one one', '41 11 and 11 11'])('half a card number (%s) drops the text and the recording', async (words) => {
+    const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
+    expect(meta.audioKey).toBeNull();
+    expect(meta.heard).not.toMatch(/\d|\bone\b/);
+    expect((await savePilotEdit(edit({ finalText: words }), deps)).finalText).toBe(meta.heard);
   });
 
   test('card numbers are scrubbed from every edit field', async () => {
@@ -94,7 +102,7 @@ describe('dictation pilot storage', () => {
 
   test.each([
     ['a phone number', 'call 941-555-0100'], ['a number with slashes', 'call 941/555/0100'], ['a number read with pauses', 'call 941, 555, 0100'], ['a local number', 'call 555-0100'], ['a local number run together', 'call 5550100'], ['a local number with a pause', 'call 555, 0100'],
-    ['a mixed local number', 'call five five five 0100'], ['the other mix', 'call 555 zero one zero zero'], ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'], ['a half-spoken email', 'write jane at example.com'], ['a spoken dot co email', 'write jane at example dot co'], ['another email ending', 'write jane at example.io'], ['an email with spaces', 'write jane @ example.com'],
+    ['a mixed local number', 'call five five five 0100'], ['fillers inside a number', 'call five five five um 0100'], ['the other mix', 'call 555 zero one zero zero'], ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'], ['a half-spoken email', 'write jane at example.com'], ['a spoken dot co email', 'write jane at example dot co'], ['another email ending', 'write jane at example.io'], ['an email with spaces', 'write jane @ example.com'],
     ['a private link', 'pay portal.wavespestcontrol.com/l/Ab12'],
   ])('%s is taken out of the words and keeps the recording out', async (_name, words) => {
     const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
