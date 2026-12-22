@@ -30,10 +30,12 @@ jest.mock('../services/logger', () => ({
 let mockStaff = { techRole: 'admin' };
 // The route fence itself runs against real Postgres in tech-billing-postgres.test.js; here, where each writer calls it.
 const mockFence = jest.fn(async () => {});
+const mockBell = jest.fn(async () => {});
 jest.mock('../services/tech-billing', () => ({
   ...jest.requireActual('../services/tech-billing'),
   billingAccess: () => (_req, _res, next) => next(),
   fenceTechRoute: (...args) => mockFence(...args),
+  alertTechBilling: (...args) => mockBell(...args),
 }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => { Object.assign(req, mockStaff); return next(); },
@@ -1069,6 +1071,27 @@ describe('on-site prepay switch — undo (put the invoice back)', () => {
       expect(body).toEqual({ restored: [], failed: [{ id: 'inv-1', invoiceNumber: 'WPC-2026-0345', error: 'This customer is no longer on your route.' }] });
       expect(mockFence).toHaveBeenCalledWith(expect.any(Function), { techRole: 'technician', technicianId: 'tech-1' }, 'cust-1');
       expect(mockCreateInvoice).not.toHaveBeenCalled();
+    } finally { mockStaff = { techRole: 'admin' }; }
+  });
+
+  test("a technician's undo rings once for the invoice it re-created; a retry and a refusal ring nothing", async () => {
+    mockStaff = { techRole: 'technician', technicianId: 'tech-1' };
+    mockBell.mockClear();
+    const undo = () => post('/svc-1/prepay-switch/undo', { voidedInvoiceIds: ['inv-1'] });
+    try {
+      stubTables({ invoices: [VOIDED_ROW], invoicesById: DEAD_PREPAY });
+      mockCreateInvoice.mockResolvedValueOnce({ id: 'inv-back', invoice_number: 'WPC-2', customer_id: 'cust-1', total: '216.00' });
+      const { body } = await undo();
+      expect(body.restored).toEqual([{ replacedInvoiceId: 'inv-1', invoiceId: 'inv-back', invoiceNumber: 'WPC-2' }]);
+      expect(mockBell).toHaveBeenCalledTimes(1);
+      expect(mockBell.mock.calls[0]).toEqual([expect.objectContaining({ technicianId: 'tech-1' }), expect.objectContaining({ invoice: expect.objectContaining({ id: 'inv-back' }), what: '$216.00 restored invoice' })]);
+
+      mockBell.mockClear();
+      stubTables({ invoices: [VOIDED_ROW], invoicesById: DEAD_PREPAY, replacementRow: { id: 'inv-back', invoice_number: 'WPC-2' } });
+      expect((await undo()).body.restored).toHaveLength(1);
+      stubTables({ invoices: [VOIDED_ROW], invoicesById: { 'inv-prepay': { id: 'inv-prepay', status: 'sent' } } });
+      expect((await undo()).body.failed).toHaveLength(1);
+      expect(mockBell).not.toHaveBeenCalled();
     } finally { mockStaff = { techRole: 'admin' }; }
   });
 

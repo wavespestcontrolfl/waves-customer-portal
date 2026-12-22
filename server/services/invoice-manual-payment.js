@@ -654,10 +654,9 @@ async function recordManualPayment(id, {
   // missing on a transient DB failure — with no alert and no sweep (the
   // dashboard gap-fallback only rescues Stripe-PI invoices). Either both
   // commit or the operator gets a retryable error and nothing changed.
-  let settledPaymentId = null;
   // The cash this call booked (the part, or the remainder of a part-paid invoice): the paid flip resets amount_paid, so the row read after it
   // no longer says what was owed.
-  let settledAmount = null;
+  let settledAmount = null, settledPaymentId = null;
   const updatedInvoice = await db.transaction(async (trx) => {
     const prelocked = await lockInvoiceOwnerCustomerFirst(trx, invoice);
     if (prelocked?.ownerId) invoice.customer_id = prelocked.ownerId;
