@@ -761,6 +761,9 @@ describe('Codex #4737 r11 P2s: availability eligibility; race refresh never at a
 });
 
 describe('main merge: ADDRESS_UNVERIFIED from the shared booking', () => {
+  let record;
+  beforeEach(() => { record = jest.spyOn(require('../services/owner-alerts'), 'recordOwnerAlert').mockResolvedValue({ ok: true }); });
+  afterEach(() => record.mockRestore());
   test('answers 409 ADDRESS_UNVERIFIED with the office message — never a slot-taken refresh', async () => {
     firstResults.leads = { ...LINKED_LEAD, customer_id: 'cust-1' };
     firstResults.customers = { id: 'cust-1', phone: '9415550101', address_line1: '123 Palm Ave', city: 'Bradenton', state: 'FL', zip: '34209', latitude: 27.4, longitude: -82.5 };
@@ -771,7 +774,8 @@ describe('main merge: ADDRESS_UNVERIFIED from the shared booking', () => {
     mockCreateSelfBooking.mockResolvedValueOnce({ ok: false, status: 409, code: 'ADDRESS_UNVERIFIED', error: 'County records could not confirm this house number. Our office will verify the address with you before scheduling.' });
     const res = await callPost(mintLeadConsultationToken(LEAD_ID), { date: FUTURE_DATE, time: '09:00' });
     expect(res.statusCode).toBe(409);
-    expect(res.body).toEqual({ error: expect.stringMatching(/verify the address/), code: 'ADDRESS_UNVERIFIED' });
+    expect(res.body).toEqual({ error: expect.stringMatching(/verify the address.*Call or text us at \(\d{3}\)/), code: 'ADDRESS_UNVERIFIED' });
+    expect(record).toHaveBeenCalledWith('booking-stuck', expect.objectContaining({ why: expect.stringContaining('book an assessment') }));
     expect(mockBuildAvailability).toHaveBeenCalledTimes(1);
   });
 });
