@@ -267,8 +267,10 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
   const [taxYear, setTaxYear] = useState(currentYear);
   const [exporting, setExporting] = useState(false);
 
-  // A late answer to an older ask is dropped, so the totals always belong to the year shown.
+  // Each load asks for the year now on screen, and a late answer to an older ask is dropped.
   const asked = useRef(0);
+  const yearShown = useRef(taxYear);
+  yearShown.current = taxYear;
   const loadAll = useCallback(async () => {
     const mine = ++asked.current;
     setLoading(true);
@@ -276,7 +278,7 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
     try {
       const [vRes, repRes, pRes] = await Promise.all([
         getJson("/vendors"),
-        getJson(`/reports/1099?year=${taxYear}`),
+        getJson(`/reports/1099?year=${yearShown.current}`),
         getJson("/periods"),
       ]);
       if (mine !== asked.current) return;
@@ -288,11 +290,11 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
     } finally {
       if (mine === asked.current) setLoading(false);
     }
-  }, [taxYear]);
+  }, []);
 
   useEffect(() => {
     loadAll();
-  }, [loadAll]);
+  }, [loadAll, taxYear]);
 
   const handleSync = async (dryRun) => {
     setSyncRunning(dryRun ? "preview" : "sync");

@@ -269,4 +269,19 @@ describe("VendorsAndPeriodsTab", () => {
     expect(within(rowOf("Sample Fumigation Co")).getByText("$2,500.00")).toBeInTheDocument();
     expect(within(rowOf("Sample Fumigation Co")).getByText("File 1099")).toBeInTheDocument();
   });
+
+  it("reloads the year now on screen when a slow sync ends after the year was changed", async () => {
+    let finish;
+    const { read } = serve({ writes: [() => new Promise((resolve) => { finish = resolve; })] });
+    render(<VendorsAndPeriodsTab />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sync to GL" }));
+    fireEvent.change(screen.getByLabelText("Tax year"), { target: { value: "2025" } });
+    await waitFor(() => expect(within(rowOf("Sample Fumigation Co")).getByText("$0.00")).toBeInTheDocument());
+
+    finish({ ok: true, status: 200, json: () => Promise.resolve({ from: "2026-01-01", to: "2026-12-21", dry_run: false, invoices: bucket() }) });
+    expect(await screen.findByText("Subledger sync completed.")).toBeInTheDocument();
+    expect(read.filter((path) => path.startsWith("/reports/1099")).pop()).toBe("/reports/1099?year=2025");
+    expect(within(rowOf("Sample Fumigation Co")).getByText("$0.00")).toBeInTheDocument();
+    expect(within(rowOf("Sample Fumigation Co")).queryByText("File 1099")).toBeNull();
+  });
 });
