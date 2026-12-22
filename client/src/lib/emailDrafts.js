@@ -3,6 +3,7 @@
 import { registerReloadHold } from "./reloadHolds";
 
 const STORAGE_KEY = "waves_admin_email_drafts_v1";
+const savedForward = (value) => (typeof value?.id === "string" ? { forward: value } : null);
 export const EMPTY_COMPOSE = { to: "", subject: "", body: "" };
 // `copies` holds a reply's Cc and Bcc by email id; a new email keeps its own on `compose`.
 const emptyDrafts = () => ({ compose: EMPTY_COMPOSE, replies: {}, copies: {} });
@@ -42,7 +43,7 @@ export function loadEmailDrafts(userId) {
     if (userId && stored?.userId === userId) {
       const { compose, replies, copies } = { ...stored.drafts };
       if ([compose?.to, compose?.subject, compose?.body].every((value) => typeof value === "string")) {
-        drafts.compose = { to: compose.to, subject: compose.subject, body: compose.body, ...savedCopies(compose) };
+        drafts.compose = { to: compose.to, subject: compose.subject, body: compose.body, ...savedCopies(compose), ...savedForward(compose.forward) };
       }
       drafts.replies = Object.fromEntries(Object.entries({ ...replies })
         .filter(([id, value]) => id && typeof value === "string" && value));

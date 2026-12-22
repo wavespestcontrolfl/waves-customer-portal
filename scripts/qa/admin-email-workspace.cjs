@@ -428,6 +428,26 @@ async function main() {
           assert.deepEqual([to, sentCc, sentBcc], [a.from_address, 'sam@example.invalid, jo@example.invalid', 'records@example.invalid']);
           await page.close();
         });
+        await scenario(`Forward carries the original and asks only for a recipient at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          await inbox(page); await openMail(page);
+          await shot(page, `forward-button-${width}`);
+          await page.getByRole('button', { name: 'Forward', exact: true }).click();
+          const dialog = page.getByRole('dialog', { name: 'New email', exact: true });
+          await dialog.getByText('Attached: Patio notes.pdf', { exact: true }).waitFor();
+          assert.equal(await dialog.getByLabel('Subject', { exact: true }).inputValue(), `Fwd: ${a.subject}`);
+          const send = dialog.getByRole('button', { name: 'Send', exact: true });
+          assert.equal(await send.isDisabled(), true, 'A forward needs a recipient');
+          await dialog.getByLabel(/^To\b/).fill('sam@example.invalid');
+          await dialog.getByLabel('Subject', { exact: true }).click();
+          await geometry(page, `Forward ${width}`);
+          await dialog.getByText('Added under your message', { exact: true }).scrollIntoViewIfNeeded();
+          await shot(page, `forward-${width}`);
+          await send.click();
+          await dialog.waitFor({ state: 'hidden' });
+          assert.equal(state.sends[0].forwardEmailId, a.id);
+          await page.close();
+        });
         await scenario(`Compose recovery, customer lookup, Quick Links and focus at ${width}`, async () => {
           const { page, state } = await openPage(width);
           await inbox(page);

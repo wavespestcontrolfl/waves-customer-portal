@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Cc, Bcc and Reply all: who a reply or a new email goes to, and that a draft keeps them.
 import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const adminFetch = vi.fn();
 vi.mock("./emailApi", () => ({ adminFetch: (...args) => adminFetch(...args) }));
@@ -123,4 +123,48 @@ it.each(settled)("a taken-back reply found in Sent, with %s", async (_, now, kep
   await edit(() => result.current.setReplyCopies("e1", now));
   await edit(() => result.current.resolveSentCheck("e1", true));
   expect(result.current.drafts.copies.e1).toEqual(kept ? now : undefined);
+});
+
+describe("Forward", () => {
+  const message = { id: "e9", subject: "Plan", from_name: "Pat", attachments: [{ filename: "plan.pdf" }] };
+  const forward = { id: "e9", from: "Pat", files: ["plan.pdf"] };
+
+  it("opens a new email that needs only a recipient, and names the original to send", async () => {
+    const result = editor();
+    await edit(() => result.current.openForward(message));
+    expect(result.current.showCompose).toBe(true);
+    expect(result.current.composeForm).toEqual({ to: "", subject: "Fwd: Plan", body: "", forward });
+    await edit(() => result.current.handleComposeSend(async () => {}));
+    expect(posted("send")).toEqual([]);
+    await edit(() => result.current.setComposeForm((form) => ({ ...form, to: "sam@example.com" })));
+    await edit(() => { result.current.setComposeCopies({ cc: "jo@example.com", bcc: "" }); });
+    await edit(() => result.current.handleComposeSend(async () => {}));
+    expect(posted("send")[0]).toMatchObject({ to: "sam@example.com", cc: "jo@example.com", subject: "Fwd: Plan", body: "", forwardEmailId: "e9" });
+    expect(result.current.composeForm).toEqual({ to: "", subject: "", body: "" });
+  });
+
+  it("a taken-back forward found in Sent is removed", async () => {
+    const result = editor();
+    await edit(() => { result.current.restoreScheduledDraft({ id: "s1", to: "sam@example.com", subject: "Fwd: Plan", draftText: "", forwardEmailId: "e9", mayHaveSent: true, ...copies }); });
+    await edit(() => result.current.resolveSentCheck(null, true));
+    expect(result.current.composeForm).toEqual({ to: "", subject: "", body: "" });
+  });
+
+  it("never replaces a new email in progress", async () => {
+    const result = editor();
+    await edit(() => result.current.setComposeForm((form) => ({ ...form, body: "Half written" })));
+    await edit(() => result.current.openForward(message));
+    expect(result.current.composeForm).toEqual({ to: "", subject: "", body: "Half written" });
+    expect(result.current.sendFeedback.compose).toMatchObject({ error: true, message: expect.stringContaining("still in progress") });
+  });
+
+  it("a scheduled forward comes back as one, and a reload keeps it", async () => {
+    const result = editor();
+    await edit(() => { result.current.restoreScheduledDraft({ to: "sam@example.com", subject: "Fwd: Plan", draftText: "", forwardEmailId: "e9" }); });
+    expect(result.current.composeForm.forward).toEqual({ id: "e9" });
+    const saved = sessionStorage.getItem("waves_admin_email_drafts_v1");
+    clearEmailDrafts();
+    sessionStorage.setItem("waves_admin_email_drafts_v1", saved);
+    expect(loadEmailDrafts("u1").drafts.compose.forward).toEqual({ id: "e9" });
+  });
 });
