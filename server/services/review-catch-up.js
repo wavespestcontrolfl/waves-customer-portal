@@ -25,7 +25,7 @@ function candidates() {
     .where('visit.scheduled_date', '>=', etDateString(addETDays(new Date(), -SERVED_WITHIN_DAYS)))
     .where('visit.scheduled_date', '<=', etDateString(new Date()))
     .whereRaw(`NOT EXISTS (SELECT 1 FROM service_records sr WHERE sr.scheduled_service_id = visit.id
-      AND sr.structured_notes->>'visitOutcome' IN ('incomplete', 'customer_declined'))`)
+      AND (sr.structured_notes->>'visitOutcome' IN ('incomplete', 'customer_declined') OR sr.structured_notes->>'internalOnlyCompletion' = 'true'))`)
     .whereNull('customers.deleted_at')
     .whereRaw('customers.has_left_google_review IS NOT TRUE')
     .whereNotExists(customerRows('google_reviews'))

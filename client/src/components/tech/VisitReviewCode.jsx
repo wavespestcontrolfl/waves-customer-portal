@@ -54,12 +54,12 @@ export function SentVisitCode({ visit, onClose }) {
   const url = useVisitReviewCode(visit?.id);
   const [open, setOpen] = useState(false);
   const [texting, setTexting] = useState(false);
-  useEffect(() => { setOpen(false); setTexting(false); }, [visit?.id]);
+  useEffect(() => { setOpen(false); }, [visit?.id]); // it always opens on the code: the customer may be looking
   if (!visit || !url) return null;
   return (
     <section className="tf-open" aria-label="Review code">
       <div className="tf-open-row tf-hold-pill" role="status">
-        <button type="button" className="tf-hold-pill-main" onClick={() => setOpen(true)}><strong>{`Show ${visit.customerName || 'the customer'} the review code`}</strong></button>
+        <button type="button" className="tf-hold-pill-main" onClick={() => { setTexting(false); setOpen(true); }}><strong>{`Show ${visit.customerName || 'the customer'} the review code`}</strong></button>
         <button type="button" className="tf-hold-pill-undo" onClick={onClose}>Dismiss</button>
       </div>
       <Sheet open={open} onClose={() => setOpen(false)} ariaLabel="Review code">

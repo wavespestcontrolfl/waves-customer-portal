@@ -69,6 +69,19 @@ it('after a one-tap finish the home screen offers the code; one tap shows it, Di
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
+it('closed while writing a text, it opens on the code again, not on the staff screen', async () => {
+  texting = true;
+  render(<SentVisitCode visit={{ id: 'visit-1', customerName: 'Pat Rivera' }} onClose={() => {}} />);
+  const line = await screen.findByRole('button', { name: 'Show Pat Rivera the review code' });
+  fireEvent.click(line);
+  fireEvent.click(await screen.findByRole('button', { name: 'Text the link' }));
+  expect(await screen.findByRole('button', { name: 'Show the code' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  fireEvent.click(line);
+  expect(await screen.findByRole('img', { name: NAME })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Show the code' })).not.toBeInTheDocument();
+});
+
 it.each([['no visit', null, 'https://example.test/r/abc'], ['no code', { id: 'visit-1' }, null]])('the home screen stays as it was: %s', async (_label, visit, url) => {
   code = { url };
   const { container } = render(<SentVisitCode visit={visit} onClose={() => {}} />);
