@@ -83,6 +83,17 @@ function canDeleteSmsTemplate(template) {
 
 // ── SMS Templates Tab ───────────────────────────────────────────────
 
+// Scrolls the list to a template's row once the list is back on screen.
+// One pending scroll at a time, and none after the page has closed.
+function useRowScroll() {
+  const timer = useRef();
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (key) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => document.getElementById(`sms-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "instant" }), 80);
+  };
+}
+
 export function SmsTemplatesTabV2({ onUnsaved }) {
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -111,6 +122,7 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
   const [toggleError, setToggleError] = useState("");
   const [variantLoadErrors, setVariantLoadErrors] = useState({});
   const hashApplied = useRef(false);
+  const showRow = useRowScroll();
   useReportUnsavedSms({ templates, drafts, variantsByKey, variantDrafts, variantEditing }, onUnsaved);
 
   useEffect(() => {
@@ -347,9 +359,6 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
     setLoadAttempt((n) => n + 1);
   };
 
-  const showRow = (key) => {
-    window.setTimeout(() => document.getElementById(`sms-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "instant" }), 80);
-  };
   const openTemplate = (template) => {
     setSelectedId(template.id);
     loadVariants(template.template_key);
