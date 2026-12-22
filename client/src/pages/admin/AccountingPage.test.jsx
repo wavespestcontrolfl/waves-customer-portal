@@ -168,18 +168,19 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Chart of Accounts" }));
     expect(await screen.findByText("Capital One Operating Checking")).toBeTruthy();
 
-    const filter = screen.getByRole("searchbox", { name: "Filter accounts" });
+    const filter = screen.getByRole("searchbox", { name: "Search accounts" });
     fireEvent.change(filter, { target: { value: "no match" } });
     expect(screen.getByText("No accounts found.")).toBeTruthy();
     fireEvent.change(filter, { target: { value: "" } });
     expect(screen.queryByText("No accounts found.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "View Register" }));
+    fireEvent.click(screen.getByRole("button", { name: /Capital One Operating Checking/ }));
     await waitFor(() => expect(screen.getByText("Stripe payout settled")).toBeTruthy());
-    expect(screen.getByText(/Showing 1–1 of 150/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Next" }).disabled).toBe(false);
+    expect(screen.getByText("1–100 of 150 entries")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Next page" }).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
     // New Account dialog switches Account Subtype options to match selected Account Type using canonical statement subtypes
-    fireEvent.click(screen.getByRole("button", { name: "New Account" }));
+    fireEvent.click(screen.getByRole("button", { name: "New account" }));
     const typeSelect = screen.getByLabelText("Account Type");
     const subSelect = screen.getByLabelText("Account Subtype");
     fireEvent.change(typeSelect, { target: { value: "asset" } });
