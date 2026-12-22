@@ -276,10 +276,7 @@ router.get('/upsell-opportunities', async (req, res, next) => {
 // concurrent requests and survives a restart or a second app instance — an
 // in-memory guard alone could not. It uses customer_interactions (an
 // existing, durable per-customer log table other senders already write to,
-// e.g. account-membership-email.js) rather than this route's own
-// 'communications' insert below: a repo-wide grep found only that one write
-// site and no migration ever creates a 'communications' table, so it is not
-// a reliable read-back source for a correctness-critical check.
+// e.g. account-membership-email.js).
 const UPSELL_RESEND_COOLDOWN = "interval '1 hour'";
 const UPSELL_SENT_INTERACTION_TYPE = 'upsell_sms_sent';
 
@@ -404,16 +401,6 @@ router.post('/trigger-upsell/:customerId', async (req, res, next) => {
     if (upsell.rule?.id) {
       await db('upsell_rules').where('id', upsell.rule.id).increment('times_triggered', 1);
     }
-
-    // Log to communications
-    await db('communications').insert({
-      customer_id: customer.id,
-      direction: 'outbound',
-      channel: 'sms',
-      message,
-      status: 'sent',
-      metadata: JSON.stringify({ type: 'upsell', upsell }),
-    }).catch(() => {}); // non-critical
 
     res.json({ success: true, upsell, messageSent: message });
   } catch (err) { next(err); }
