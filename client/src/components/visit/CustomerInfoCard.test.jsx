@@ -101,8 +101,22 @@ describe('CustomerInfoCard', () => {
     type('Pet 2 name', 'Koi');
     fireEvent.change(within(screen.getByRole('group', { name: 'Pet 2' })).getByLabelText('Kind'), { target: { value: 'Fish pond' } });
     click('Save pets');
+    expect(screen.getByText('This removes Biscuit from the file.')).toBeTruthy();
+    expect(puts()).toEqual([]);
+    click('Remove and save');
     await screen.findByText('Saved.');
     expect(puts()[0].body).toMatchObject({ section: 'pets', version: 'p1', changes: { pets: [{ from: 1, name: 'Mochi', type: 'Cat' }, { from: null, name: 'Koi', type: 'Fish pond' }] }, clear: [] });
+  });
+
+  it("emptying a saved name asks first and says it is on purpose", async () => {
+    await show();
+    click('Edit pets');
+    type('Pet 1 name', ' ');
+    click('Save pets');
+    expect(screen.getByText('This removes the name of Biscuit from the file.')).toBeTruthy();
+    click('Remove and save');
+    await screen.findByText('Saved.');
+    expect(puts()[0].body.changes.pets).toEqual([{ from: 0, name: ' ', type: 'Dog', clear: ['name'] }, { from: 1, name: 'Mochi', type: 'Cat' }]);
   });
 
   it('removing every pet asks first', async () => {
@@ -111,7 +125,7 @@ describe('CustomerInfoCard', () => {
     click('Remove pet 2');
     click('Remove pet 1');
     click('Save pets');
-    expect(screen.getByText('This removes all pets from the file.')).toBeTruthy();
+    expect(screen.getByText('This removes all pets and the visit-day plan from the file.')).toBeTruthy();
     click('Remove and save');
     await screen.findByText('Saved.');
     expect(puts()[0].body).toMatchObject({ changes: {}, clear: ['pets'] });
@@ -145,6 +159,7 @@ describe('CustomerInfoCard', () => {
     click('Save sprinklers');
     await screen.findByText('Saved.');
     click('Save pets');
+    click('Remove and save');
     await waitFor(() => expect(puts()).toHaveLength(2));
     // The version it was opened on goes back, so the server refuses instead of overwriting their change.
     expect(puts()[1].body).toMatchObject({ section: 'pets', customerId: 'c1', version: 'p1', changes: { pets: [{ from: 1, name: 'Mochi', type: 'Cat' }] } });
