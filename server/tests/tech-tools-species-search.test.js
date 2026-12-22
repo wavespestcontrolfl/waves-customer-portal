@@ -84,7 +84,12 @@ describe('search_knowledge_base and the approved Pest ID entries', () => {
     // A host named in a common name's parentheses is not a name on its own.
     expect(titles('mealybugs on a palm')).toEqual([expect.stringMatching(/^Mealybug/)]);
     expect(titles('brown grass in the lawn')).toEqual([]);
-    expect(titles('palm magnesium deficiency')).toContainEqual(expect.stringMatching(/^Magnesium Deficiency \(palm\)/));
+    // Lawn and palm share this name: the plant in the question decides, and with none both show.
+    expect(titles('palm magnesium deficiency and aphids')).toEqual([
+      expect.stringMatching(/^Magnesium Deficiency \(palm\)/), expect.stringMatching(/^Aphid/),
+    ]);
+    expect(titles('iron deficiency in the lawn')).toEqual([expect.stringMatching(/^Iron Deficiency \(lawn\)/)]);
+    expect(titles('magnesium deficiency')).toHaveLength(2);
     // A group's name picks no single species; a nickname of one thing still does.
     expect(titles('How do I treat whitefly?')).toEqual([]);
     expect(titles('scale insects')).toEqual([]);

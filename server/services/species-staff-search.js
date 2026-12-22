@@ -45,7 +45,7 @@ function entryNames(entry) {
 let named = null;
 function namedEntries() {
   named ||= catalog.listEntries().map((entry) => ({
-    entry, names: entryNames(entry), not: (entry.not_matches || []).map(phrase), host: HOST_KINDS.has(entry.kind),
+    entry, names: entryNames(entry), kind: phrase(entry.common_name.split('(')[1]), not: (entry.not_matches || []).map(phrase), host: HOST_KINDS.has(entry.kind),
   }));
   return named;
 }
@@ -66,14 +66,17 @@ function speciesSnippet(entry) {
 // different approved one with a shorter name.
 function searchApprovedSpecies(query) {
   const asked = phrase(query);
-  const hits = namedEntries().flatMap(({ entry, names, not, host }) => {
+  const hits = namedEntries().flatMap(({ entry, names, kind, not, host }) => {
     // "Plaster bagworm" is an indoor casebearer, not the outdoor bagworm.
     if (not.some((other) => asked.includes(other))) return [];
     const [matched] = names.filter((name) => asked.includes(name)).sort((a, b) => b.length - a.length);
-    return matched ? [{ entry, matched, host }] : [];
+    return matched ? [{ entry, matched, host, exact: Boolean(kind.trim()) && asked.includes(kind) }] : [];
   });
   return hits
     .filter(({ matched }) => !hits.some((other) => other.matched.length > matched.length && other.matched.includes(matched)))
+    // Two entries can share a name, "Iron Deficiency (lawn)" and "(palm)". When the
+    // question says which, only that one stays.
+    .filter(({ matched, exact }) => exact || !hits.some((other) => other.exact && other.matched === matched))
     .filter(({ entry }) => isApproved(entry))
     .sort((a, b) => Number(a.host) - Number(b.host) || b.matched.length - a.matched.length)
     .slice(0, MAX_SPECIES)
