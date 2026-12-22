@@ -73,6 +73,7 @@ const { redactAccessCodes, customerSafeVisitNotes } = require('./context-aggrega
 const { normalizeServiceType, stripServiceSuffixes, detectServiceCategory, hasCompletedVisit } = require('../utils/service-normalizer');
 const { etDateString, etCalendarDayOf, parseETDateTime } = require('../utils/datetime-et');
 const { previewText } = require('../utils/visit-notes');
+const { loadPrefsForVisit } = require('./call-notes-by-house');
 
 // Exact stored type strings. WDO_BRIEF_TYPE mirrors
 // appointment-tagger.js triggerWDOPrep (pre_service_brief_type:
@@ -262,7 +263,7 @@ async function deterministicVisitFacts(svc, dbh = db, opts = {}) {
   let prefs = null;
   let prefsUnavailable = false;
   try {
-    prefs = await withVisitHomePets(dbh, svc, await dbh('property_preferences').where({ customer_id: svc.customer_id }).first());
+    prefs = await withVisitHomePets(dbh, svc, await loadPrefsForVisit(dbh, await dbh('property_preferences').where({ customer_id: svc.customer_id }).first()));
   } catch (err) {
     prefsUnavailable = true;
     logger.warn(`[previsit-brief] visit-facts property_preferences unreadable for customer ${svc.customer_id}: ${err.message}`);
@@ -930,9 +931,9 @@ async function assembleGrounding(svc, dbh = db) {
   // overwrite a valid cached brief without gate codes or pet warnings.
   // Propagate instead; runSweep counts the visit failed and the prior
   // brief survives untouched.
-  const prefs = await dbh('property_preferences')
+  const prefs = await loadPrefsForVisit(dbh, await dbh('property_preferences')
     .where({ customer_id: svc.customer_id })
-    .first();
+    .first());
 
   const history = await loadRecentServiceRecords(dbh, svc.customer_id, svc.service_type);
   // available:false = history UNREADABLE, not empty. Continuing would hash

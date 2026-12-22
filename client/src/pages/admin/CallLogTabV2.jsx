@@ -165,6 +165,27 @@ function CallSortHeading({ field, label, sort, onChange }) {
   );
 }
 
+// The month's calls: new leads by source, then everyone else. Every call is in one of the two.
+function MonthSources({ title, sources }) {
+  if (!sources.length) return null;
+  const total = sources.reduce((sum, source) => sum + source.count, 0);
+  return (
+    <section className="mt-4">
+      <h4 className="m-0 flex items-baseline justify-between gap-3 pb-2 text-14 font-medium text-ink-primary">
+        {title}<span className="u-nums">{total}</span>
+      </h4>
+      <ul className="m-0 grid list-none gap-x-5 p-0 sm:grid-cols-2 lg:grid-cols-3">
+        {sources.map((source) => (
+          <li key={JSON.stringify([source.kind, source.label, source.detail])} className="flex min-w-0 items-center justify-between gap-3 border-t border-zinc-200 py-2">
+            <LeadSourceCell evidence={source} />
+            <span className="text-14 font-medium u-nums">{source.count}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function CallSourceDetails({ call }) {
   const [open, setOpen] = useState(false);
   return (
@@ -184,6 +205,21 @@ function CallSourceDetails({ call }) {
         {open && <SourceVisitLinks kind="call" id={call.id} read={adminFetch} />}
       </div>
     </details>
+  );
+}
+
+// The call's own source, then how the caller first came to Waves, kept apart.
+function CallSource({ call }) {
+  const origin = call.original_source;
+  return (
+    <>
+      <CallSourceDetails call={call} />
+      {origin && (
+        <p className="mb-1 mt-0 text-14 leading-snug text-ink-secondary">
+          Originally came from {origin.label}{origin.detail ? ` · ${origin.detail}` : ""}
+        </p>
+      )}
+    </>
   );
 }
 // 'blocked' is amber, not alert red: nothing broke, but nothing ran either —
@@ -1248,7 +1284,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
       <Card>
         <CardBody>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="m-0 text-16 font-medium text-ink-primary">Inbound calls by source</h3>
+            <h3 className="m-0 text-16 font-medium text-ink-primary">Inbound calls this month</h3>
             {currentMonth && (
               <span className="text-14 text-ink-secondary">
                 {formatETDateOnly(currentMonth.start, { month: "long", year: "numeric" })} · Eastern time
@@ -1258,16 +1294,8 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
           {currentMonth ? (
             <>
               <p className="my-2 text-14 text-ink-primary"><strong className="font-medium u-nums">{currentMonth.total}</strong> inbound calls</p>
-              {currentMonth.sources.length > 0 && (
-                <ul className="m-0 grid list-none gap-x-5 p-0 sm:grid-cols-2 lg:grid-cols-3">
-                  {currentMonth.sources.map((source) => (
-                    <li key={JSON.stringify([source.kind, source.label, source.detail])} className="flex min-w-0 items-center justify-between gap-3 border-t border-zinc-200 py-2">
-                      <LeadSourceCell evidence={source} />
-                      <span className="text-14 font-medium u-nums">{source.count}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <MonthSources title="New-lead calls by source" sources={currentMonth.sources.filter((source) => source.segment === "new_lead")} />
+              <MonthSources title="All other calls" sources={currentMonth.sources.filter((source) => source.segment !== "new_lead")} />
             </>
           ) : (
             <p className="mb-0 mt-2 text-14 text-ink-secondary">{loading ? "Loading monthly totals…" : "Monthly source totals unavailable."}</p>
@@ -1609,7 +1637,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                       </div>
                       <div className="order-3 min-w-0">
                         {c.direction === "inbound" ? (
-                          <CallSourceDetails call={c} />
+                          <CallSource call={c} />
                         ) : <span className="text-14 text-ink-secondary">Outbound call</span>}
                       </div>
                       <div className="order-2 flex flex-col items-end gap-1 md:order-4">

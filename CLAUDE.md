@@ -69,7 +69,7 @@ Three interfaces:
 
 - **Staff admin:** Follow [the phone-first contract](docs/design/admin-ui-consistency-contract.md) for new, refreshed and audited screens, including overlays. Load `waves-design`. Use Waves Admin V2, `components/ui` and `UiSurface`. See [header placement](docs/design/admin-ui-consistency-contract.md#header-placement), [section and action sliders](docs/design/admin-ui-consistency-contract.md#sliders) and [search and dictation](docs/design/admin-ui-consistency-contract.md#search-and-dictation). Keep workflows and role boundaries intact.
 - **Mandatory visual check:** For any UI or phone-screen change, load `ui-verify`. Inspect phone (390px) and desktop (1440px) screenshots before pushing. Check both admin themes and match supplied references.
-- **Other surfaces:** Keep outdoor contrast in `.tech-field`, customer Liquid Glass and Autopilot green. Keep legacy `D` styling for unrelated fixes. Never mix it with `components/ui` in a component. See `docs/design/waves-customer-facing-design-brief.md` for customers and `docs/design/DECISIONS.md` for history.
+- **Other surfaces:** Keep outdoor contrast in `.tech-field`, customer Liquid Glass and Autopilot green. Keep legacy `D` styling for unrelated fixes. Never mix it with `components/ui` in a component. See `docs/design/waves-customer-facing-design-brief.md` for customers and `docs/design/DECISIONS.md` for history; each new decision gets its own file in `docs/design/decisions/`.
 
 # Intelligence Bar System
 

@@ -59,6 +59,7 @@ async function main() {
         '/admin/intelligence-bar/threads/latest': { thread: null },
         '/admin/claude-ideas/status': { enabled: false },
         '/admin/intelligence-bar/tasks': { tasks: [] },
+        '/admin/intelligence-bar/waiting': { waiting: [] },
       };
       if (!Object.hasOwn(fixtures, api)) {
         report.unmatched.push(api);
@@ -175,13 +176,13 @@ async function main() {
     await search.fill('Recovery');
     check('Old page names retain their canonical routes', await pagesList.getByRole('link', { name: /Recovery/ }).getAttribute('href') === '/admin/billing-recovery');
     await search.fill('Accounting');
-    await pagesList.getByRole('link', { name: /General Ledger/ }).waitFor();
-    check('Accounting results preserve Banking, Taxes, General Ledger order',
+    await pagesList.getByRole('link', { name: /Ledger/ }).waitFor();
+    check('Accounting results preserve Banking, Taxes, Ledger order',
       (await hrefs(pagesList.getByRole('link'))).join(',') === '/admin/banking,/admin/tax,/admin/accounting');
     await search.press('ArrowDown');
     check('Down selects the first result', await isFocused(pagesList.getByRole('link', { name: /Banking/ })));
     await desktop.keyboard.press('End');
-    check('End selects the last result', await isFocused(pagesList.getByRole('link', { name: /General Ledger/ })));
+    check('End selects the last result', await isFocused(pagesList.getByRole('link', { name: /Ledger/ })));
 
     for (const name of ['Invoices', 'Quotes', 'Taxes']) {
       await search.fill(name);
@@ -356,7 +357,7 @@ async function main() {
     await tech.getByRole('heading', { level: 1, name: 'Menu', exact: true }).waitFor();
     const techTabs = tech.getByRole('navigation', { name: 'Primary' });
     check('Technician phone tabs and Menu exclude owner-only destinations',
-      (await hrefs(techTabs.getByRole('link'))).join(',') === '/admin/today,/admin/schedule,/admin/communications,/admin/customers,/admin/more'
+      (await hrefs(techTabs.getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/customers,/admin/inventory,/admin/more'
       && await tech.getByRole('button', { name: /^(Money|Sales|Growth)$/ }).count() === 0
       && await tech.getByRole('link', { name: 'Agents', exact: true }).count() === 0
       && await tech.getByRole('switch', { name: 'Field view', exact: true }).count() === 0);

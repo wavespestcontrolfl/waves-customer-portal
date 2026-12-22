@@ -187,9 +187,9 @@ function connectingAnnouncement(row) {
  * in /relay-complete — one shape, so the screen URLs never diverge.
  */
 // Tech line (GATE_TECH_LINES): the holder's cell rings alone for this long
-// before the office list takes over — shorter than the office ring so a caller
-// who reaches voicemail waited ~50s at most, not a full minute.
-const TECH_LINE_RING_SEC = 20;
+// before the office list takes over (owner 2026-12-21: 15 seconds), so a caller
+// who reaches voicemail waited ~45s at most, not a full minute.
+const TECH_LINE_RING_SEC = 15;
 
 function appendStaffRingDial(twiml, forwardNumbers, ringTimeoutSec, { language = null, stage = null } = {}) {
   // A Spanish caller's selection rides the action (the ?lang=es the relay
@@ -1642,7 +1642,8 @@ router.post('/voice', async (req, res) => {
     // → voicemail). Sits BEFORE the answers-first block so Sandy never fronts
     // a call to a tech's own number (codex #4053 r1 P1); no Spanish vestibule
     // on this leg — the greeting alone carries the FL §934.03 disclosure. No
-    // assignable holder or no cell on file → the ordinary flow below.
+    // assignable holder, no cell on file or the holder off today → the office
+    // list below, never the answers-first agent.
     if (numberConfig?.type === 'tech_line') {
       const techCell = await ringTargetForLine(To).catch(() => null);
       if (techCell) {
@@ -1666,7 +1667,7 @@ router.post('/voice', async (req, res) => {
     // ⇒ no Spanish path ⇒ no menu. Falls open to null on any error.
     let vestibule = null;
     try {
-      if (isEnabled('voiceAiAgent')) {
+      if (isEnabled('voiceAiAgent') && numberConfig?.type !== 'tech_line') {
         const routingConfig = await getCallRoutingConfig(db);
         // Only let the configured ring timeout shorten the staff ring when the
         // AI can actually back the call up afterward (endpoint set + backstop
@@ -1676,7 +1677,7 @@ router.post('/voice', async (req, res) => {
         // Only shorten the staff ring when the AI can ACTUALLY back the call up
         // (a reachable agent + backstop enabled). A wss endpoint with the relay
         // server off is NOT reachable → keep the full 30s staff ring.
-        const agentReachable = handoffKind === 'relay' || handoffKind === 'gpt_live' || handoffKind === 'dial';
+        const agentReachable = ['relay', 'gpt_live', 'dial'].includes(handoffKind);
         const backstopActive = agentReachable && routingConfig.noAnswerBackstopEnabled !== false;
         if (backstopActive) ringTimeoutSec = routingConfig.ringTimeoutSec || 30;
         vestibule = languageVestibule({ routingConfig, handoffKind, reentry: langReentry });

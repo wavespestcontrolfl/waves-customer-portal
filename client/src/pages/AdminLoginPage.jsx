@@ -1,3 +1,4 @@
+import { TECHNICIAN_HOME } from '../lib/fieldView';
 import { clearStaffDeviceData } from '../lib/adminAuth';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -231,8 +232,8 @@ export default function AdminLoginPage() {
       // Authentication is already committed and stored. Feature flags fail
       // closed independently, so continue to the authenticated destination.
     }
-    // Honor a ?next= return target. Technicians default to their field
-    // workspace inside Waves Admin (/admin/today): the retired /tech entry
+    // Honor a ?next= return target. Technicians default to
+    // Schedule: the retired /tech entry
     // points (?next=/tech/...) are rewritten to their /admin/today
     // equivalents, and any other target must be an /admin path (the
     // layout's role guard redirects a technician off an owner-only one, so
@@ -243,7 +244,7 @@ export default function AdminLoginPage() {
     const internalNext = isInternalPath(next) ? next : '';
     const techNext = internalNext.replace(TECH_ENTRY, '/admin/today');
     const destination = data.user?.role === 'technician'
-      ? (ADMIN_PATH.test(techNext) ? techNext : '/admin/today')
+      ? (ADMIN_PATH.test(techNext) ? techNext : TECHNICIAN_HOME)
       : (internalNext || '/admin');
     navigate(destination, { replace: true });
   };

@@ -23,7 +23,6 @@ import {
   Droplets,
   FileText,
   Link2,
-  Mail,
   MapPin,
   Phone,
   PenLine,
@@ -36,6 +35,7 @@ import ContactRequestReview from "../visit/ContactRequestReview";
 import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
+import { GmailMark } from "./brandMarks";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
@@ -5043,7 +5043,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
         {c.phone && <span><Phone size={16} aria-hidden="true" />{phoneLabel(c.phone)}</span>}
         {c.email && (
           <a href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(c.email)}`} target="_blank" rel="noopener noreferrer">
-            <Mail size={16} aria-hidden="true" />{c.email}
+            <GmailMark size={16} />{c.email}
           </a>
         )}
         {address && (

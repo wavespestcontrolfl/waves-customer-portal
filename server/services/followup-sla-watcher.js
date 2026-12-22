@@ -45,6 +45,7 @@ const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { raiseAdminAlert, composeAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { fitAction, tidyName, shortDateET, redactedWords, listWords, nameOnFileForPhone } = require('./admin-alert-names');
 const { stripEmoji } = require('../utils/strip-emoji');
+const { agreedTimes } = require('./schedule-visit-proof');
 const {
   STAFF_APPROVED_SMS_TYPES, STAFF_CALL_SOURCES, operatorReply, personCallBack, smsDelivered,
   operatorSentSql, smsContactSelects, callContactSelects, connectedOutboundCallSql,
@@ -104,6 +105,10 @@ function promisedAt(row) {
 // 10") is the promise itself and wins; a snoozed callback waits for its
 // snooze, as everywhere else in the Owed queue.
 function slaDueAt(row, calendar = OPEN_CALENDAR) {
+  // The customer said yes to a time staff texted and no visit exists (withAgreedTimes): booking it is owed from then.
+  return row.agreed_at ? followUpDueAt(row.agreed_at, calendar) : promiseDueAt(row, calendar);
+}
+function promiseDueAt(row, calendar) {
   // A stated time is a DEADLINE only when extraction said so (due_type
   // 'deadline'); otherwise — 'floor' ("send it after the inspection"), or a
   // missing type / human-edited time — it is the earliest moment the work
@@ -131,6 +136,22 @@ function slaDueAt(row, calendar = OPEN_CALENDAR) {
 // and the daily overdue watchdog, which own reviewed work.
 function isPagerScope(r) {
   return !!r && r.party === 'waves' && SLA_KINDS.includes(r.kind) && r.source !== 'human' && !r.human_state;
+}
+
+// Rows with `agreed_at` on each promise to schedule a visit whose customer said yes to a time staff offered by text
+// while no visit was made for it (schedule-visit-proof.js). Staff texts are no follow-up there: the visit is.
+async function withAgreedTimes(conn, rows) {
+  const agreed = await agreedTimes(conn, rows.filter((r) => isPagerScope(r) && r.status === 'open' && !r.snoozed_until));
+  return agreed.size ? rows.map((r) => (agreed.has(String(r.id)) ? { ...r, agreed_at: agreed.get(String(r.id)) } : r)) : rows;
+}
+
+// Which of these the pager must not list: followed up, or a visit the customer agreed to that is booked by now.
+async function settledIds(conn, rows) {
+  const waiting = rows.filter((r) => r.agreed_at);
+  const settled = await followedUpIds(conn, rows.filter((r) => !r.agreed_at));
+  const stillAgreed = await agreedTimes(conn, waiting);
+  for (const r of waiting) if (!stillAgreed.has(String(r.id))) settled.add(r.id);
+  return settled;
 }
 
 // Pure: untouched open Waves promises of the SLA kinds whose deadline passed
@@ -668,6 +689,8 @@ const TODO = {
 };
 const HOW = { sms: { verb: 'text', by: ' by text' }, email: { verb: 'email', by: ' by email' } };
 const howOf = (r) => HOW[r.channel] || { verb: 'call', by: '' };
+const AGREED_TODO = { line: () => 'book the visit; they said yes to a time by text', headline: (who) => `book the visit ${who} agreed to` };
+const todoOf = (r) => (r.agreed_at ? AGREED_TODO : TODO[r.kind]);
 
 // The why: the one promise's call and deadline; one person's several
 // promises and the first deadline; or, for several people, as many names as
@@ -677,6 +700,7 @@ function whyOf(people, now) {
   const oldest = first.rows[0];
   const due = spokenTime(oldest.sla_due_at, now);
   if (people.length === 1 && first.rows.length === 1) {
+    if (oldest.agreed_at) return `They said yes by text at ${spokenTime(oldest.agreed_at, now)}; no visit is booked.`;
     const made = spokenTime(promisedAt(oldest), now);
     return `Promised ${made ? `on the ${made} call` : 'on a call'} and due by ${due}; no follow-up yet.`;
   }
@@ -698,7 +722,7 @@ function detailOf(people, now) {
     for (const r of person.rows) {
       const made = spokenTime(promisedAt(r), now);
       const words = r.description ? cutAtWord(redactedWords(r.description), PROMISE_WORDS_CHARS) : '';
-      lines.push(`• ${person.label}: ${TODO[r.kind].line(howOf(r))} (${made ? `promised ${made}, ` : ''}due ${spokenTime(r.sla_due_at, now)})${words ? `\n  ${words}` : ''}`);
+      lines.push(`• ${person.label}: ${todoOf(r).line(howOf(r))} (${made ? `promised ${made}, ` : ''}due ${spokenTime(r.sla_due_at, now)})${words ? `\n  ${words}` : ''}`);
     }
   }
   return lines.join('\n');
@@ -715,7 +739,7 @@ function listAlert(onList, names, link, now) {
   if (people.length === 1 && first.rows.length === 1) {
     const r = first.rows[0];
     const how = howOf(r);
-    action = fitAction(AREA, first.name, [(who) => TODO[r.kind].headline(who, how), (who) => TODO[r.kind].headline(who, { ...how, by: '' })]);
+    action = fitAction(AREA, first.name, [(who) => todoOf(r).headline(who, how), (who) => todoOf(r).headline(who, { ...how, by: '' })]);
   } else if (people.length === 1) {
     action = fitAction(AREA, first.name, [(who) => `follow up with ${who}`]);
   } else {
@@ -755,7 +779,7 @@ async function slaOwnedIds(conn, rows, now = new Date()) {
     : [];
   const { isRealtimeV2Call } = require('./callback-cards');
   const v2Ids = new Set(calls.filter((c) => isRealtimeV2Call(c.metadata)).map((c) => c.id));
-  const nonV2Callbacks = eligible.filter((r) => !(r.kind === 'callback' && v2Ids.has(r.call_log_id)));
+  const nonV2Callbacks = await withAgreedTimes(conn, eligible.filter((r) => !(r.kind === 'callback' && v2Ids.has(r.call_log_id))));
   const endedById = new Map(calls.map((c) => [c.id, commitments.callEndedAt(c)]));
   const floor = now.getTime() - WINDOW_MS;
   const calendar = await loadSlaCalendar(conn, new Date(now.getTime() - LOOKBACK_MS), now);
@@ -808,7 +832,7 @@ async function emptiedResolution(conn, rows, shown, now) {
   const left = (rows || []).filter((r) => shown.includes(String(r.id)) && isPagerScope(r) && r.status === 'open');
   const owed = left.length ? await commitments.stillOpenIds(conn, left.map((r) => r.id), { now }) : new Set();
   const stillOwed = left.filter((r) => owed.has(r.id));
-  const kept = stillOwed.length ? await followedUpIds(conn, stillOwed) : new Set();
+  const kept = stillOwed.length ? await settledIds(conn, stillOwed) : new Set();
   const unkept = stillOwed.filter((r) => !kept.has(r.id)).length;
   return unkept ? `${unkept} not followed up; still open in Owed` : 'Every listed promise was followed up';
 }
@@ -923,8 +947,8 @@ async function runInner({ now = new Date() } = {}) {
   const { isRealtimeV2Call } = require('./callback-cards');
   const v2Ids = new Set(calls.filter((c) => isRealtimeV2Call(c.metadata)).map((c) => c.id));
   const endedById = new Map(calls.map((c) => [c.id, commitments.callEndedAt(c)]));
-  const rows = listed.filter((r) => !(r.kind === 'callback' && v2Ids.has(r.call_log_id)))
-    .map((r) => ({ ...r, call_ended_at: endedById.get(r.call_log_id) || null }));
+  const rows = await withAgreedTimes(db, listed.filter((r) => !(r.kind === 'callback' && v2Ids.has(r.call_log_id)))
+    .map((r) => ({ ...r, call_ended_at: endedById.get(r.call_log_id) || null })));
   const calendar = await loadSlaCalendar(db, new Date(now.getTime() - LOOKBACK_MS), now);
   let candidates = selectMissed(rows, { now, calendar });
   // Refresh the proof for the candidate calls first — nothing stamps
@@ -942,7 +966,7 @@ async function runInner({ now = new Date() } = {}) {
   const liveCandidates = candidates.filter((r) => live.has(r.id));
   candidates = liveCandidates.filter((r) => !unverified.has(r.call_log_id));
   let missed = [];
-  const followed = await followedUpIds(db, candidates).catch((err) => {
+  const followed = await settledIds(db, candidates).catch((err) => {
     logger.warn(`[followup-sla] activity lookup failed: ${err.message}`);
     return null;
   });
@@ -972,7 +996,7 @@ async function runInner({ now = new Date() } = {}) {
   // A promise held over this way still drops off when later activity
   // (booking, connected call, staff text) independently proves follow-up.
   const heldOver = liveCandidates.filter((r) => unverified.has(r.call_log_id) && shown.includes(String(r.id)));
-  const heldFollowed = await followedUpIds(db, heldOver).catch(() => new Set());
+  const heldFollowed = await settledIds(db, heldOver).catch(() => new Set());
   const carried = heldOver.filter((r) => !heldFollowed.has(r.id));
   const onList = [...missed, ...carried].sort((a, b) => a.sla_due_at - b.sla_due_at);
   // An emptied list's close is worked out before the publishing transaction
@@ -1011,7 +1035,7 @@ async function runInner({ now = new Date() } = {}) {
       || stamp(byId.get(String(r.id)).updated_at) !== stamp(r.updated_at)).length;
     // Follow-up evidence lives in other tables (visits, calls, texts) that
     // this lock does not fence: re-check it now, after the lock.
-    if (!changed) changed = (await followedUpIds(trx, onList)).size;
+    if (!changed) changed = (await settledIds(trx, onList)).size;
     if (changed) {
       logger.info(`[followup-sla] ${changed} listed promise(s) changed during the tick — list left for the next tick`);
       return;

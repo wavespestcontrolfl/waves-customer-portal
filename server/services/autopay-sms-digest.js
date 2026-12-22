@@ -185,7 +185,7 @@ function composeAutopaySmsDigest(rows) {
     ...(total > lines.length ? [`…and ${total - lines.length} more not shown`] : []),
     '',
     `SMS log: ${adminPortalUrl()}/admin/communications`,
-    'Templates (kill switch for every autopay text): ' + `${adminPortalUrl()}/admin/communications?tab=templates`,
+    'Templates (kill switch for every autopay text): ' + `${adminPortalUrl()}/admin/communications#tab=templates`,
   ].join('\n');
 
   const html = [
@@ -196,7 +196,7 @@ function composeAutopaySmsDigest(rows) {
       `<li style="margin:0 0 8px 0;${l.mismatch ? 'color:#b91c1c;' : ''}">${esc(l.when)} <strong>${esc(l.who)}</strong> — ${esc(l.type)} · lane <code>${esc(l.lane)}</code> · ${esc(l.tier)}${l.rate ? ` · ${esc(l.rate)}` : ''}${l.mismatch ? ' <strong>⚠ NOT a monthly member</strong>' : ''}${l.preview ? `<br><span style="color:#52525b;">“${esc(l.preview)}”</span>` : ''}</li>`,
     ).join('')}</ul>`,
     ...(total > lines.length ? [`<p>…and ${total - lines.length} more not shown</p>`] : []),
-    `<p><a href="${esc(adminPortalUrl())}/admin/communications">Open SMS log</a> · <a href="${esc(adminPortalUrl())}/admin/communications?tab=templates">Autopay templates (kill switch)</a></p>`,
+    `<p><a href="${esc(adminPortalUrl())}/admin/communications">Open SMS log</a> · <a href="${esc(adminPortalUrl())}/admin/communications#tab=templates">Autopay templates (kill switch)</a></p>`,
   ].join('\n');
 
   return { subject, text, html, count: total, mismatches };

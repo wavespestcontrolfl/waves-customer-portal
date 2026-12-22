@@ -1,11 +1,14 @@
+// admin-ui-standard: v1
 import React, { useState } from "react";
 import { X } from "lucide-react";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { adminFetch } from "../../utils/admin-fetch";
 import { Card, CardHeader, CardTitle, CardBody } from "../ui/Card";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { Field } from "../ui/Field";
 import { Badge } from "../ui/Badge";
+import { Checkbox } from "../ui/Checkbox";
 import { ActionFeedback } from "../ui/ActionFeedback";
 
 const SUGGESTED_TRADES = [
@@ -28,7 +31,7 @@ function PartnerRow({ row, busyId, onToggleActive, onToggleNotify, onRemove }) {
     <div className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium text-zinc-900 break-words">
+          <span className="font-medium text-ink-primary break-words">
             {row.businessName}{row.contactName ? ` (${row.contactName})` : ""}
           </span>
           <Badge tone="neutral">{row.trade}</Badge>
@@ -43,10 +46,10 @@ function PartnerRow({ row, busyId, onToggleActive, onToggleNotify, onRemove }) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-        <Button variant="secondary" disabled={busy} onClick={() => onToggleNotify(row)}>
+        <Button aria-pressed={row.notifySmsEnabled} disabled={busy} onClick={() => onToggleNotify(row)}>
           {row.notifySmsEnabled ? "Heads-up: On" : "Heads-up: Off"}
         </Button>
-        <Button variant="secondary" disabled={busy} onClick={() => onToggleActive(row)}>
+        <Button disabled={busy} onClick={() => onToggleActive(row)}>
           {row.active ? "Pause" : "Resume"}
         </Button>
         <Button variant="ghost" disabled={busy} onClick={() => onRemove(row)} aria-label={`Remove ${row.businessName}`} className="px-3">
@@ -77,8 +80,8 @@ function PartnerAddForm({ form, setField, onToggleNotify, saving, onSubmit }) {
         <Field label="Service area (optional)"><Input value={form.serviceArea} onChange={setField("serviceArea")} placeholder="e.g. Lakewood Ranch, Bradenton" /></Field>
         <Field label="Internal notes (optional)"><Input value={form.notes} onChange={setField("notes")} placeholder="e.g. Mowing only, no chem overlap" /></Field>
       </div>
-      <label className="flex items-center gap-2 text-ui-body text-zinc-900">
-        <input type="checkbox" checked={form.notifySmsEnabled} onChange={onToggleNotify} className="h-4 w-4 rounded-sm border-zinc-400" />
+      <label className="flex min-h-11 cursor-pointer items-center gap-3 text-ui-body text-ink-primary">
+        <Checkbox checked={form.notifySmsEnabled} onChange={onToggleNotify} />
         <span>Partner agreed to receive referral heads-up texts (zero customer details)</span>
       </label>
       <Button type="submit" loading={saving} className="sm:justify-self-start">{saving ? "Adding…" : "Add referral partner"}</Button>
@@ -120,6 +123,7 @@ export default function ReferralPartnersCard({ partners = [], partnerNotifySmsEn
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [notice, setNotice] = useState(null);
+  const { ask, dialog } = useAdminDialogs();
   const setField = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   const handleAdd = async (e) => {
@@ -144,6 +148,7 @@ export default function ReferralPartnersCard({ partners = [], partnerNotifySmsEn
 
   const handleRemove = async (row) => {
     if (busyId != null) return;
+    if (!(await ask(`Remove ${row.businessName} from referral partners?`, { confirmLabel: "Remove partner" }))) return;
     setBusyId(row.id); setNotice(null);
     try {
       await adminFetch(`/admin/communications/referral-partners/${row.id}`, { method: "DELETE" });
@@ -153,6 +158,7 @@ export default function ReferralPartnersCard({ partners = [], partnerNotifySmsEn
 
   return (
     <Card>
+      {dialog}
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle>Referral partners (Quick Links)</CardTitle>
         <Badge tone={partnerNotifySmsEnabled ? "strong" : "neutral"}>

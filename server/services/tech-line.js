@@ -6,7 +6,8 @@
  * This module is the only reader of that pairing:
  *   - technicianForLine(number)  → the assignable technician holding it, or null
  *   - ringTargetForLine(number)  → that technician's cell (E.164) — the voice
- *                                  webhook rings it BEFORE the office list
+ *                                  webhook rings it BEFORE the office list;
+ *                                  null on a day the holder does not work
  *   - lineForTechnician(id)      → the registry entry the customer card carries
  *   - techLineContext(id)        → { line, cell } for the tech portal's own
  *                                  call/text from the line (routes/tech-line.js)
@@ -27,7 +28,8 @@ const db = require('../models/db');
 const logger = require('./logger');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { gateEnvValue } = require('../config/feature-gates');
-const { isAssignable } = require('./technician-eligibility');
+const { isAssignable, absentTechDays } = require('./technician-eligibility');
+const { etDateString } = require('../utils/datetime-et');
 const { toE164, isLikelyE164 } = require('../utils/phone');
 const { phoneKeyOf, formatRoleLabel } = require('./onsite-contact');
 const { redactFreeTextAccessCodes } = require('./technician-visit-scope');
@@ -85,10 +87,28 @@ function usableCell(tech) {
   return cell;
 }
 
+// Is the holder off today (Eastern)? Off = not one of their work days, or marked
+// out for the date. `onError` is the answer when the read fails: a call counts it
+// as off (the office list answers), a text push as working (never lose the push).
+async function holderOffToday(tech, { onError }) {
+  const today = etDateString();
+  try {
+    const out = await absentTechDays(db, { dateFrom: today, dateTo: today, technicianIds: [tech.id] });
+    return out.has(`${tech.id}:${today}`);
+  } catch (err) {
+    logger.warn(`[tech-line] work-day lookup failed for technician ${tech.id} (${errorTag(err)})`);
+    return onError;
+  }
+}
+
 // The cell to ring for a call on the line; null when nobody assignable holds
-// it or the holder has no usable cell (the office list then rings alone).
+// it, the holder has no usable cell, or the holder is off today (owner
+// 2026-12-21). The office list then rings alone.
 async function ringTargetForLine(number) {
-  return usableCell(await technicianForLine(number));
+  const tech = await technicianForLine(number);
+  const cell = usableCell(tech);
+  if (!cell || await holderOffToday(tech, { onError: true })) return null;
+  return cell;
 }
 
 // The tech portal's view of its own line: { line, cell } when the caller
@@ -160,7 +180,6 @@ async function replyVisitFor(technicianId, customer, from) {
   if (!customer?.id || !phoneOnFileTexted(customer, from)) return null;
   try {
     const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
-    const { etDateString } = require('../utils/datetime-et');
     const visit = await technicianCurrentVisitFilter(
       { techRole: 'technician', technicianId },
       db('scheduled_services').where({ customer_id: customer.id }),
@@ -182,7 +201,6 @@ async function onSiteReplyCandidatesFor(technicianId, from) {
     const base = db('visit_onsite_contacts as oc');
     if (typeof base?.join !== 'function') return { rows: [], failed: false };
     const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
-    const { etDateString } = require('../utils/datetime-et');
     const q = base.join('scheduled_services', 'scheduled_services.id', 'oc.scheduled_service_id')
       .where('oc.phone_key', phoneKey).where('oc.phone_e164', e164);
     const rows = await technicianCurrentVisitFilter({ techRole: 'technician', technicianId }, q)
@@ -259,17 +277,15 @@ function buildOnSiteCardMeta(match) {
   const roleLabel = formatRoleLabel(match.role);
   return {
     headline: 'On-site contact text', customerId: null, senderName: roleLabel ? `${safeName} · ${roleLabel}` : safeName,
-    replyVisitId: match.visit_id, replyTarget: 'onsite', onSiteRoleLabel: roleLabel, pushTag: `tech-line-onsite-${match.visit_id}`,
+    replyVisitId: match.visit_id, replyTarget: 'onsite', onSiteRoleLabel: roleLabel,
   };
 }
 
-function buildOpaquePrivacyCard({ from, standaloneReply }) {
-  const { _internals: { sha256 } } = require('./messaging/audit');
-  const hash = sha256(String(from || '')).slice(0, 12);
+function buildOpaquePrivacyCard({ standaloneReply }) {
   return {
     headline: standaloneReply ? 'On-site contact text' : 'Text on your line', customerId: null,
     senderName: standaloneReply ? 'On-site contact' : 'Unknown sender', replyVisitId: null,
-    replyTarget: standaloneReply ? 'onsite' : null, onSiteRoleLabel: null, pushTag: `tech-line-opaque-${hash}`,
+    replyTarget: standaloneReply ? 'onsite' : null, onSiteRoleLabel: null,
   };
 }
 
@@ -294,7 +310,6 @@ function fallbackCustomerCard({ customer, from, customerReplyVisitId }) {
   return {
     headline: 'Text on your line', customerId: customer?.id || null, senderName: name || displayPhone(from),
     replyVisitId: customerReplyVisitId, replyTarget: null, onSiteRoleLabel: null,
-    pushTag: `tech-line-${String(from || '').replace(/\D/g, '')}`,
   };
 }
 
@@ -306,14 +321,14 @@ async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from
   if (onSiteCard) return onSiteCard;
   const ambiguousOnSite = onSiteMatches.length > 1 && !customerReplyVisitId;
   if (standaloneReply || ambiguousOnSite || (onSiteLookupFailed && !customer)) {
-    return buildOpaquePrivacyCard({ from, standaloneReply: standaloneReply || (ambiguousOnSite ? { standalone: true } : null) });
+    return buildOpaquePrivacyCard({ standaloneReply: standaloneReply || (ambiguousOnSite ? { standalone: true } : null) });
   }
   return fallbackCustomerCard({ customer, from, customerReplyVisitId });
 }
 
 // One tech_notifications card (kept until the tech taps "Got it") + one
 // best-effort push. Returns true when the card was written.
-async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0, standaloneReply = null }) {
+async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0, standaloneReply = null, messageSid }) {
   const tech = await technicianForLine(lineNumber);
   if (!tech) return false;
   const card = await resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from, standaloneReply });
@@ -342,13 +357,17 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
     logger.error(`[tech-line] text card failed for technician ${tech.id} (${errorTag(err)})`);
     return false;
   }
+  // Off today: the card waits for their next work day and the office bell rings
+  // as always; their own phone stays quiet.
+  if (await holderOffToday(tech, { onError: false })) return true;
   try {
     const PushService = require('./push-notifications');
     await PushService.sendToAdminUser(tech.id, {
       title: `Text from ${card.senderName}`,
       body: snippet.slice(0, PUSH_SNIPPET_CHARS),
       url: '/tech',
-      tag: card.pushTag,
+      // One banner a text: a second text rings too, and the general banner for this text (sms_reply) shares the tag.
+      tag: `waves-sms_reply-${messageSid}`,
       priority: 'high',
     });
   } catch (pushErr) {

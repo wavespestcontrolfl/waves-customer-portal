@@ -19,6 +19,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString } = require('../utils/datetime-et');
+const { hasSeveralHomes } = require('./call-notes-by-house');
 
 // Pull a gate/lockbox/garage code out of free-form access notes when the model
 // heard one ("front gate code is 4545", "lockbox 6214"). Conservative: 3-8
@@ -294,6 +295,8 @@ async function enrichFromCall({ customerId, extraction, legacy = null, callCreat
         await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(customerId)]);
         const existing = await trx('property_preferences').where({ customer_id: customerId }).forUpdate().first();
         const codes = extractCodes(accessNotes);
+        // Two or more homes: this field cannot say which one, so the note is not filed here. The visit reads it from the call, by house.
+        const fileNote = accessNotes && !(await hasSeveralHomes(trx, customerId));
         if (!existing) {
           const initialSafety = safetyUpdates({}, safety, callCreatedAt);
           const initialLasting = lastingPropertyUpdates(initialSafety, lastingNotes, callCreatedAt);
@@ -301,7 +304,7 @@ async function enrichFromCall({ customerId, extraction, legacy = null, callCreat
             customer_id: customerId,
             ...Object.fromEntries(Object.entries(codes).filter(([, v]) => v)),
             ...(petDetailsFrom(pets) ? { pet_details: petDetailsFrom(pets) } : {}),
-            ...(accessNotes ? { access_notes: appendWithProvenance(null, String(accessNotes).slice(0, 800), callCreatedAt) } : {}),
+            ...(fileNote ? { access_notes: appendWithProvenance(null, String(accessNotes).slice(0, 800), callCreatedAt) } : {}),
             ...initialSafety,
             ...initialLasting,
           });
@@ -323,7 +326,7 @@ async function enrichFromCall({ customerId, extraction, legacy = null, callCreat
             if (appended !== existing.pet_details) updates.pet_details = appended;
           }
         }
-        if (accessNotes) {
+        if (fileNote) {
           const appended = appendWithProvenance(existing.access_notes, String(accessNotes).slice(0, 800), callCreatedAt);
           if (appended !== existing.access_notes) updates.access_notes = appended;
         }

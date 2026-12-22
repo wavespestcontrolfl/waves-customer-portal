@@ -57,6 +57,7 @@ import GateNavigationPanel from '../tech/GateNavigationPanel';
 import { customerMessageHref } from './customerMessageHref';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { ScheduleAccessSection } from './ScheduleAccess';
+import EmailBouncedNote from './EmailBouncedNote';
 import { useUiDensity } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -896,9 +897,7 @@ export default function MobileAppointmentDetailSheet({
         {/* Customer */}
         {service.customerId && (
           <section className="mt-4 rounded-[14px] border border-[var(--border-default,#d7e4ef)] bg-[var(--surface-primary,white)] p-4">
-            <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>
-              Customer
-            </div>
+            <div className="text-zinc-900 font-bold" style={{ fontSize: 20, marginBottom: 10 }}>Customer</div>
             <button
               type="button"
               onClick={() => {
@@ -918,6 +917,7 @@ export default function MobileAppointmentDetailSheet({
               </div>
               <span aria-hidden className="text-ink-secondary" style={{ fontSize: 20, lineHeight: 1 }}>›</span>
             </button>
+            <EmailBouncedNote bounced={service.emailBounced} office={adminActions} className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }} />
             <CustomerMessageAction
               service={service}
               onMessage={onMessage}

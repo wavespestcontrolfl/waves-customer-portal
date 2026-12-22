@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
@@ -761,9 +761,16 @@ describe("Settings audit fixes", () => {
     });
     mount("link-library");
     await screen.findByText("Second link");
+    // Remove asks first: the way out sends nothing.
     fireEvent.click(screen.getByRole("button", { name: "Remove First link" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await settle();
+    expect(fetch.mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Remove First link" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove link" }));
     await waitFor(() => expect(held).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Remove Second link" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Remove link" }));
     await waitFor(() => expect(screen.queryByText("Second link")).not.toBeInTheDocument());
     held.resolve();
     await settle();
@@ -794,6 +801,54 @@ describe("Feature gates flip switch", () => {
       return response(fixtureFor(url, options));
     });
   }
+
+  it("shows a two-sentence notice with no code path in it", async () => {
+    for (const [flip, how] of [
+      [true, "Use an on/off switch to change simple toggles, or Railway Variables for mode settings; every change restarts the server."],
+      [false, "To change a switch, update it in Railway Variables; every change restarts the server."],
+    ]) {
+      stubGates(flip);
+      mount("gates");
+      expect(await screen.findByText(`Shows each feature switch currently set in Railway. ${how}`)).toBeInTheDocument();
+      expect(screen.queryByText(/gates-and-env/)).not.toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it("shows the summary on the row, the full note under Details and in the confirm dialog", async () => {
+    const full = "owner 2026-11-04: Shows the week card. Read at call time via weekCardLive(). Kill = unset.";
+    const mock = (path) => (path === "/admin/settings/gates"
+      ? { flipAvailable: true, gates: [
+        { ...gates[0], description: full, summary: "Shows the week card." },
+        { ...gates[1], summary: gates[1].description },
+      ] }
+      : { gate: "GATE_SYNTH_FLIP", description: full, currentValue: "unset", newValue: "true", redeployNotice: "Restarts.", prerequisites: [], requireTypedName: true, pendingActionId: "pa-1" });
+    const base = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options) => {
+      const path = String(url).replace(/^\/api/, "");
+      return path.startsWith("/admin/settings/gates") ? response(mock(path)) : base(url, options);
+    });
+    mount("gates");
+    expect(await screen.findByText("Shows the week card.")).toBeVisible();
+    expect(screen.getByText(full)).not.toBeVisible();
+    // Nothing more to say on the second row, so no Details there.
+    expect(screen.getAllByText("Details")).toHaveLength(1);
+    fireEvent.click(screen.getByText("Details"));
+    expect(screen.getByText(full)).toBeVisible();
+    fireEvent.click(screen.getByRole("switch", { name: "Turn on GATE_SYNTH_FLIP" }));
+    expect(await screen.findByText("Restarts.")).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByText(full)).toBeVisible();
+  });
+
+  it("says when an unset gate is on by default", async () => {
+    override({ "/admin/settings/gates": () => response({ flipAvailable: false, gates: [
+      { ...gates[0], name: "GATE_SYNTH_DEFAULT_ON", readsOn: true },
+      gates[0],
+    ] }) });
+    mount("gates");
+    expect(await screen.findByText("Not set, on by default")).toBeInTheDocument();
+    expect(screen.getByText("Not set", { exact: true })).toBeInTheDocument();
+  });
 
   it("shows no switches unless the server allows flipping", async () => {
     stubGates(false);

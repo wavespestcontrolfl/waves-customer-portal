@@ -33,6 +33,16 @@ it('shows the "Customer sent photos" chip only for a stop the server flagged', (
   expect(screen.getAllByText('📷 Customer sent photos')).toHaveLength(1);
 });
 
+it('says the email bounced, and who to tell, on the Up next card of the flagged customer only', () => {
+  const flagged = { ...row('one', 'confirmed'), emailBounced: true };
+  const stops = groupServicesIntoStops([flagged, row('two', 'confirmed')]);
+  const line = 'Email bounced. Ask for a new one and tell the office.';
+  const { rerender } = render(<TechFieldHome section="today" stops={stops} nextStop={stops[0]} onOpen={vi.fn()} />);
+  expect(screen.getByText(line)).toBeInTheDocument();
+  rerender(<TechFieldHome section="today" stops={stops} nextStop={stops[1]} onOpen={vi.fn()} />);
+  expect(screen.queryByText(line)).not.toBeInTheDocument();
+});
+
 it('keeps a failed route distinct from an empty route and offers retry', () => {
   const onRetry = vi.fn();
   render(<TechFieldHome section="today" stops={[]} error="Route unavailable" onRetry={onRetry} />);

@@ -58,7 +58,7 @@ export const ADMIN_NAV_ITEMS = {
     mobileTabIcon: Home,
     keywords: ["home", "overview", "numbers"],
     // server/routes/admin-dashboard.js is requireAdmin — the page is a wall
-    // of 403s for any other role. Technicians land on /admin/today.
+    // of 403s for any other role. Technicians land on Schedule.
     adminOnly: true,
   },
   alerts: {
@@ -70,15 +70,15 @@ export const ADMIN_NAV_ITEMS = {
     adminOnly: true,
   },
   // The technician field workspace (route, visits, tools) inside Waves Admin.
-  // Not adminOnly. `technicianTab` puts it in the mobile tab bar for
-  // technician logins and for admins with Field view on.
+  // Not adminOnly. `fieldViewTab` puts it in the mobile tab bar for admins
+  // with Field view on. Technicians open on Schedule (owner 2026-12-21).
   today: {
     id: "today",
     path: "/admin/today",
     label: "Today",
     icon: CalendarCheck,
     keywords: ["route", "field", "visits", "my day"],
-    technicianTab: true,
+    fieldViewTab: true,
   },
   customers: {
     id: "customers",
@@ -261,6 +261,8 @@ export const ADMIN_NAV_ITEMS = {
     label: "Inventory",
     keywords: ["operations", "products", "stock"],
     icon: Package,
+    // Technicians get stock and the Order list one tap away, where the office has Quotes.
+    technicianTab: true,
   },
   priceMatch: {
     id: "priceMatch",
@@ -320,7 +322,7 @@ export const ADMIN_NAV_ITEMS = {
   books: {
     id: "books",
     path: "/admin/accounting",
-    label: "General Ledger",
+    label: "Ledger",
     keywords: ["accounting", "general ledger", "books", "chart of accounts", "balance sheet", "reconcile", "quickbooks"],
     icon: BookOpen,
     adminOnly: true,
@@ -396,6 +398,7 @@ const MOBILE_TAB_IDS = [
   "communications",
   "pipeline",
   "customers",
+  "inventory",
   "more",
 ];
 
@@ -420,6 +423,7 @@ function materializeItem(itemId, surface) {
         : item.icon,
     adminOnly: Boolean(item.adminOnly),
     technicianTab: Boolean(item.technicianTab),
+    fieldViewTab: Boolean(item.fieldViewTab),
     flag: item.flag || null,
     anyFlag: item.anyFlag || null,
     keywords: item.keywords || [],
@@ -447,11 +451,12 @@ export const ADMIN_MOBILE_TABS = MOBILE_TAB_IDS.map((itemId) =>
 // The 5 bottom tabs one login sees:
 // - Admin (default): Schedule, Messages, Quotes, Customers, Menu
 // - Admin (Field view on): Today replaces Quotes -> Today, Schedule, Messages, Customers, Menu
-// - Technician: Today, Schedule, Messages, Customers, Menu (Quotes is adminOnly)
+// - Technician: Schedule, Messages, Customers, Inventory, Menu (Quotes is adminOnly)
 export function getAdminMobileTabs(role, { fieldView = false } = {}) {
   const fieldAdmin = fieldView === true && role === "admin";
   return ADMIN_MOBILE_TABS.filter((item) => (!item.adminOnly || role === "admin")
-    && (!item.technicianTab || role === "technician" || fieldAdmin)
+    && (!item.technicianTab || role === "technician")
+    && (!item.fieldViewTab || fieldAdmin)
     && !(fieldAdmin && item.id === "pipeline"));
 }
 

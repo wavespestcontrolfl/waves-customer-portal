@@ -21,8 +21,9 @@ const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
 const { nanpPhoneProblem } = require('../utils/phone');
 const { leadServiceDisplay, catalogNameIndex } = require('../utils/lead-service-display');
-const { sourceEvidenceLabelSql, withSourceEvidence } = require('../services/lead-source-evidence');
+const { DIALED_PHONE_SQL, joinFirstContactLine, sourceEvidenceLabelSql, withSourceEvidence } = require('../services/lead-source-evidence');
 const { projectRelatedVisits } = require('../services/related-visit-links');
+const { withQuotePath, quotePathReport } = require('../services/lead-quote-paths');
 const { leadServiceDisplayLive } = require('../config/feature-gates');
 
 const { leadRelatedVisitQuery, RELATED_VISITS_LIMIT } = require('../services/lead-related-visits');
@@ -441,6 +442,13 @@ router.get('/analytics/by-channel', async (req, res, next) => {
     }));
 
     res.json({ channels });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/leads/analytics/quote-paths — web form vs price tool, by person
+router.get('/analytics/quote-paths', async (_req, res, next) => {
+  try {
+    res.json(await quotePathReport());
   } catch (err) { next(err); }
 });
 
@@ -919,16 +927,15 @@ router.get('/', async (req, res, next) => {
     let query = db('leads')
       .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id')
       .leftJoin('technicians', 'leads.assigned_to', 'technicians.id')
-      // The initiating call's dialed number, for the website-only-line rule in
-      // lead-source-evidence.js. twilio_call_sid is unique in call_log.
-      .leftJoin('call_log as lead_call', 'lead_call.twilio_call_sid', 'leads.twilio_call_sid')
+      // The line the first call or text reached, for lead-source-evidence.js.
+      .modify(joinFirstContactLine)
       .leftJoin('estimates', 'leads.estimate_id', 'estimates.id')
       .select(
         'leads.*',
         'lead_sources.name as source_name',
         'lead_sources.source_type',
         'lead_sources.channel as source_channel',
-        'lead_call.to_phone as call_dialed_phone',
+        db.raw(`${DIALED_PHONE_SQL} as dialed_phone`),
         'estimates.status as estimate_status',
         'estimates.source as _est_source',
         'estimates.monthly_total as _est_monthly',
@@ -1058,7 +1065,7 @@ router.get('/', async (req, res, next) => {
 
     leads = withEstimatePreview(leads);
     res.json({
-      leads: withSourceEvidence(await withServiceDisplay(leads)),
+      leads: withSourceEvidence(await withQuotePath(await withServiceDisplay(leads))),
       total: parseInt(count, 10),
       page: pg,
       limit: lim,
@@ -1137,15 +1144,14 @@ router.get('/:id', async (req, res, next) => {
     const lead = await db('leads')
       .leftJoin('lead_sources', 'leads.lead_source_id', 'lead_sources.id')
       .leftJoin('technicians', 'leads.assigned_to', 'technicians.id')
-      // The initiating call's dialed number, for the website-only-line rule in
-      // lead-source-evidence.js. twilio_call_sid is unique in call_log.
-      .leftJoin('call_log as lead_call', 'lead_call.twilio_call_sid', 'leads.twilio_call_sid')
+      // The line the first call or text reached, for lead-source-evidence.js.
+      .modify(joinFirstContactLine)
       .select(
         'leads.*',
         'lead_sources.name as source_name',
         'lead_sources.source_type',
         'lead_sources.channel as source_channel',
-        'lead_call.to_phone as call_dialed_phone',
+        db.raw(`${DIALED_PHONE_SQL} as dialed_phone`),
         db.raw("technicians.name as assigned_name"),
       )
       .where('leads.id', req.params.id)
@@ -1300,7 +1306,7 @@ router.get('/:id', async (req, res, next) => {
       console.error('[leads] call_log lookup failed (non-blocking):', e.message);
     }
 
-    const response = await require('../services/field-finding-photo').withLeadFieldFinding({ lead: withSourceEvidence(await withServiceDisplay([lead]))[0], activities, calls }, lead, activities);
+    const response = await require('../services/field-finding-photo').withLeadFieldFinding({ lead: withSourceEvidence(await withQuotePath(await withServiceDisplay([lead])))[0], activities, calls }, lead, activities);
     if (includeOutcomes) {
       const outcome = await relatedVisitsPromise;
       if (outcome.ok) {

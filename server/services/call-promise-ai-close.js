@@ -140,7 +140,8 @@ function listCandidates(conn, { callIds = null, limit = CANDIDATE_LIMIT, cursor 
 // the rows strictly older on (call start, id), so a promise nothing has changed for never hides an older one.
 function listNoCustomerCandidates(conn, { callIds = null, limit = NO_CUSTOMER_CANDIDATE_LIMIT, cursor = null } = {}) {
   return callPromiseAiNoCustomerLive()
-    ? candidateBase(conn, callIds).whereNull('cl.customer_id')
+    // A visit is always on a customer's account, so no text or call to the number keeps a promise to schedule one.
+    ? candidateBase(conn, callIds).whereNull('cl.customer_id').whereNot('cc.kind', 'schedule_visit')
       .modify((b) => { if (cursor) b.whereRaw('(cl.created_at, cc.id) < (?::timestamptz, ?::uuid)', [cursor.at, cursor.id]); })
       .orderBy([{ column: 'cl.created_at', order: 'desc' }, { column: 'cc.id', order: 'desc' }]).limit(limit)
     : Promise.resolve([]);

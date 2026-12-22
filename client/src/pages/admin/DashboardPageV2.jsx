@@ -67,7 +67,7 @@ export default function DashboardPageV2() {
     data, kpis, compare, salesCapture, funnel, aging, mrrTrend, cohort, capAlloc,
     callsBySource, leadsBySource, channelMix, leadFunnel, serviceLines, mix,
     revenueByCity, reviewTrend, today, billing, alerts, kpiHistory, ebitda, officeCost, crossSell, opsMetrics,
-    mrrBridge, recurringPlansBridge, revenueOverview, churnReasons, staleVisits, buyerView,
+    mrrBridge, recurringPlansBridge, revenueOverview, profitByZip, churnReasons, staleVisits, buyerView,
     opsScoreboard, paidCallbacks, reportEngagement, cashForecast,
   } = values;
   const kpiTargets = useMemo(() => Object.fromEntries(
@@ -152,7 +152,7 @@ export default function DashboardPageV2() {
       {sectionVisible("today") && (
         <TodaySection alerts={alerts?.alerts ?? null} alertFailures={alerts?.failures}
           alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
-          buyerView={buyerView} opsScoreboard={opsScoreboard} paidCallbacks={paidCallbacks} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics}
+          buyerView={buyerView} opsScoreboard={opsScoreboard} paidCallbacks={paidCallbacks} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics} compare={compare}
           errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
       )}
 
@@ -207,7 +207,7 @@ export default function DashboardPageV2() {
           officeCost={officeCost}
           crossSell={crossSell}
           opsMetrics={opsMetrics}
-          revenueOverview={revenueOverview}
+          profitByZip={profitByZip} revenueOverview={revenueOverview}
           {...kpiStripProps}
         />
       )}

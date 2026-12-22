@@ -16,15 +16,15 @@ export async function accountingFetch(path, options = {}) {
     },
   });
   if (!response.ok) {
-    let detail = "";
+    let body = null;
     try {
-      const body = await response.json();
-      detail = body?.error || "";
+      body = await response.json();
     } catch {
       /* non-JSON response */
     }
-    const err = new Error(detail || `HTTP ${response.status}`);
+    const err = new Error(body?.error || `HTTP ${response.status}`);
     err.status = response.status;
+    err.code = body?.code;
     throw err;
   }
   return response.json();
@@ -94,8 +94,8 @@ export const ACCOUNT_TYPE_LABELS = {
   liability: "Liabilities",
   equity: "Equity",
   revenue: "Revenue",
-  cogs: "Cost of Goods Sold",
-  expense: "Operating Expenses",
+  cogs: "Cost of goods sold",
+  expense: "Operating expenses",
 };
 
 export const ACCOUNT_TYPE_ORDER = ["asset", "liability", "equity", "revenue", "cogs", "expense"];

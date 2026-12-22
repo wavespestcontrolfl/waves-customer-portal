@@ -648,7 +648,8 @@ postgres('SMS commitments on PostgreSQL', () => {
     expect(evidence.failures).toEqual([]);
     const sms_context = { property_id: base.property_id, source_at: message.created_at.toISOString(), money_answerable: true };
     const allowed = (kind) => evidence.records.filter((r) => admissibleWitness(r, { kind, sms_context })).map((r) => r.id).sort();
-    expect(allowed('schedule_visit')).toEqual([rows[1].id, rows[4].id].sort());
+    // A bare 'rescheduled' mark (a customer's move request) books nothing: only a visit made, or a logged move, does.
+    expect(allowed('schedule_visit')).toEqual([rows[1].id]);
     expect(allowed('technician_follow_up')).toEqual([rows[3].id]);
   });
 
@@ -992,7 +993,7 @@ postgres('SMS commitments on PostgreSQL', () => {
     const evidence = await loadSmsFulfillmentEvidence(mockPg, commitment, message, new Date(after.getTime() + 1000));
     expect(evidence.failures).toEqual([]);
     expect(evidence.records.filter((r) => admissibleWitness(r, commitment)).map((r) => r.id).sort())
-      .toEqual([rows[0].id, rows[1].id, rows[2].id, rows[6].id].sort());
+      .toEqual([rows[0].id, rows[1].id, rows[2].id].sort());
   });
 
   test.each([['other', 'en_route'], ['callback', 'on_site']])(
