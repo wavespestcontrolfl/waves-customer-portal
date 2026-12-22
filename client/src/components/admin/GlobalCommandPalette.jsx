@@ -1,17 +1,16 @@
 // admin-ui-standard: v1
 import { useIntelligenceBarPageData, useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
 /**
- * Global Command Palette (⌘K / mobile bottom sheet)
+ * Ask Waves: the Intelligence Bar at the top of every admin page
  * client/src/components/admin/GlobalCommandPalette.jsx
  *
- * Desktop: centered modal triggered by ⌘K / Ctrl+K from any admin page.
- * Mobile:  full-height bottom sheet triggered by the Sparkles button in
- *          the admin shell's top bar. Also opens via ⌘K if a keyboard
- *          is attached.
+ * One box for typing, talking and photos. Its buttons show only while it is
+ * in use, and the answer opens under it, in the page (no pop-up; owner
+ * 2026-12-22). AdminLayoutV2 mounts it once above the page. A customer record
+ * open over the page takes the box with it (setAskSlot). Cmd/Ctrl+K opens the
+ * page finder, which this component also owns.
  *
  * Auto-detects which page you're on and loads the right context/tools.
- * Recent prompts (last 5, per staff account) surfaced at the top on mobile
- * for fast re-run.
  */
 
 import {
@@ -23,14 +22,14 @@ import {
   useImperativeHandle,
   forwardRef,
 } from "react";
+import { createPortal, flushSync } from "react-dom";
+import { ArrowUp, Camera, Image, Plus, X } from "lucide-react";
 import { lazyPanel } from "../LazyPanel";
 import { useLocation } from "react-router-dom";
-import useIsMobile from "../../hooks/useIsMobile";
-import useModalFocus from "../../hooks/useModalFocus";
 import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import DictationButton from "../tech/DictationButton";
 import useDictationPending from "../../hooks/dictationPending";
-import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendToClaudeRow, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
+import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
 const IntelligenceTaskCardLazy = lazyPanel(() => import("./IntelligenceTaskCard"));
 const VoiceWaitingLazy = lazyPanel(() => import("./VoiceWaiting"));
@@ -44,12 +43,12 @@ function PendingActionsCard(props) {
   );
 }
 
-// Not shown while any of `off` is true (a technician, a running request, the history list).
+// Not shown while any of `off` is true (a folded box, a technician, a running request, the history list).
 function VoiceWaiting({ off, ...props }) {
   if (off.some(Boolean)) return null;
   return (
     <Suspense fallback={null}>
-      <VoiceWaitingLazy request={adminFetch} {...props} />
+      <div className="ask-bar__waiting"><VoiceWaitingLazy request={adminFetch} {...props} /></div>
     </Suspense>
   );
 }
@@ -69,7 +68,7 @@ import { renderAnswerInline } from "./answerInline";
 import KnowledgeGapPrompt, { useKnowledgeGaps } from "./KnowledgeGapPrompt";
 import { filesToImageParts, MAX_ATTACHMENTS } from "../../utils/ibImages";
 import { formatETDateTime } from "../../lib/timezone";
-import { ASK_RECENTS_KEY, getAdminUser } from "../../lib/adminAuth";
+import { getAdminUser } from "../../lib/adminAuth";
 import useAdminNavigation from "../../hooks/useAdminNavigation";
 import AdminPageFinder from "./AdminPageFinder";
 import useAskDraftHold from "../../hooks/useAskDraftHold";
@@ -101,12 +100,13 @@ function dismissedThreadKey() {
   } catch { /* storage unavailable */ }
   return uid ? `${DISMISSED_THREAD_KEY}:${uid}` : DISMISSED_THREAD_KEY;
 }
-const RECENTS_MAX = 5;
 // The bar's mic may ask to resend a recording whose send got no answer (useSpeechDictation): the
 // prompt has no length limit and is never locked while the mic shows (the mic is gone while a
 // question runs, and remounts when the conversation is replaced: micEpoch), so the words can
 // always go in.
 const PROMPT_TAKES_WORDS = () => true;
+// An iPhone sends the click a moment after the finger lifts.
+const PRESS_SETTLE_MS = 250;
 const D = {
   bg: "#F1F5F9",
   card: "#FFFFFF",
@@ -138,12 +138,9 @@ const submitButtonStyle = {
 // mobile factors in the live viewport height, and growth caps there and the
 // box scrolls internally).
 
-// Roughly 6 lines before a composer stops growing and scrolls internally.
-const COMPOSER_MAX_HEIGHT = {
-  desktop: 132, // ~6 lines @ 15px in the main composer
-  followUp: 120, // ~6 lines @ 14px in the follow-up composer
-  mobile: () => Math.min(148, window.innerHeight * 0.4), // ~6 lines @ 16px, capped to ~40% viewport
-};
+// Roughly 6 lines, or 40% of a short phone screen, before the box stops
+// growing and scrolls internally.
+const composerMaxHeight = () => Math.min(148, window.innerHeight * 0.4);
 
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -209,24 +206,6 @@ const CONTEXT_LABELS = {
   estimates: "Estimates & Quoting Agent",
 };
 
-const CONTEXT_COLORS = {
-  schedule: D.teal,
-  dispatch: D.teal,
-  dashboard: D.teal,
-  customers: D.teal,
-  seo: D.teal,
-  blog: D.teal,
-  procurement: D.purple,
-  revenue: D.green,
-  reviews: D.amber,
-  comms: "#3b82f6",
-  tax: D.purple,
-  leads: D.amber,
-  email: D.green,
-  banking: D.green,
-  estimates: D.teal,
-};
-
 function detectContext(rawPathname, search = "", hash = "", user) {
   // React Router matches /ADMIN/TODAY too: pick the context case-insensitively
   // (Codex #5573 r15).
@@ -266,28 +245,11 @@ function detectContext(rawPathname, search = "", hash = "", user) {
   return ROUTE_CONTEXT_MAP["/admin"];
 }
 
-// Recent prompts are kept per verified staff account, so a shared phone or
-// desk never shows one login's questions to the next, and are deleted when a
-// staff session ends (lib/adminAuth clearStaffDeviceData). No account, none.
-function loadRecents(userId) {
-  if (!userId) return [];
-  const key = `${ASK_RECENTS_KEY}:${userId}`;
-  try {
-    const list = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveRecent(userId, prompt) {
-  if (!userId || !prompt || !prompt.trim()) return;
-  const t = prompt.trim();
-  const list = loadRecents(userId).filter((p) => p !== t);
-  list.unshift(t);
-  try {
-    localStorage.setItem(`${ASK_RECENTS_KEY}:${userId}`, JSON.stringify(list.slice(0, RECENTS_MAX)));
-  } catch {}
+// Server-side taint markers are presentation noise here; they stay on the stored turns.
+const TAINT_MARKERS = /\n\[(?:Image attachment context may contain PII|PII-bearing tool context may contain customer PII|Admin screen data was read in this conversation and may carry untrusted text|Customer or outside text was read in this conversation and may carry untrusted text|Same-name customers or choices were shown in the last reply)\]/g;
+function lastTurnText(history, role) {
+  const turn = [...(history || [])].reverse().find((t) => t.role === role);
+  return turn ? String(turn.content || "").replace(TAINT_MARKERS, "") : null;
 }
 
 // ─── Markdown renderer ──────────────────────────────────────────
@@ -397,12 +359,19 @@ function stuckAnswerFrom(data, { ask, held, taskId, exchange }) {
 }
 
 // ─── MAIN COMPONENT ─────────────────────────────────────────────
-function GlobalCommandPalette({ user, onNavigate }, ref) {
+function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   const isTechnician = user?.role === "technician" || (!user && getAdminUser()?.role === "technician");
   const canFindPages = Boolean(useAdminNavigation());
   const [navigationOpen, setNavigationOpen] = useState(false);
   useEffect(() => { if (!canFindPages) setNavigationOpen(false); }, [canFindPages]);
+  // The operator is using the box (focus inside it): its buttons show.
   const [open, setOpen] = useState(false);
+  const pressedOutsideRef = useRef(false);
+  const foldTimerRef = useRef(null);
+  const stayOpen = () => { clearTimeout(foldTimerRef.current); pressedOutsideRef.current = false; setOpen(true); };
+  // The answer or History is unfolded under the box. Folding it keeps the conversation.
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [question, setQuestion] = useState(null);
   const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
   const [response, setResponse] = useState(null);
@@ -496,99 +465,73 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   const [historyFailed, setHistoryFailed] = useState({});
   const [threadOpenError, setThreadOpenError] = useState(null);
   const historyLoadRef = useRef(0);
-  const [quickActions, setQuickActions] = useState([]);
-  const userId = user?.id;
-  const [recents, setRecents] = useState(() => loadRecents(userId));
   const [attachments, setAttachments] = useState([]);
   const [attachmentsLoading, setAttachmentsLoading] = useState(false);
   useAskDraftHold(prompt, attachments.length, attachmentsLoading);
   // Why picked files did not attach (unreadable, or past the photo limit).
   const [attachmentNotice, setAttachmentNotice] = useState(null);
-  const [dragY, setDragY] = useState(0);
-  const dragStartRef = useRef(null);
   const inputRef = useRef(null);
-  const followUpRef = useRef(null);
-  const openerRef = useRef(null);
-  const fileInputRef = useRef(null);
+  const barRef = useRef(null);
   const attachmentConversionRef = useRef(0);
   const attachmentsLoadingRef = useRef(false);
   const location = useLocation();
-  const isMobile = useIsMobile(768);
-  // Desktop-only composers. MobileSheet owns inputRef's growth (its own
-  // mobile-viewport cap) when isMobile — `enabled: false` here keeps this
-  // effect from also touching the same shared inputRef node on that render.
-  useAutoGrowTextarea(inputRef, prompt, COMPOSER_MAX_HEIGHT.desktop, !isMobile);
-  useAutoGrowTextarea(followUpRef, prompt, COMPOSER_MAX_HEIGHT.followUp, !isMobile);
-  // The shared modal stack consumes Escape before an underlying customer
-  // drawer can see it; closing the bar must leave that record open.
-  const paletteRef = useModalFocus(open, () => setOpen(false));
+  useAutoGrowTextarea(inputRef, prompt, composerMaxHeight);
 
   const ibPageData = useIntelligenceBarPageData();
   // The customer on screen, id only (never words): the server spells their name right when it hears
   // the mic. The mic's existing "Customer on this screen" section already uses this id; the wider
   // name list is added on the server.
   const dictationContext = ibPageData?.customer_id ? { customerId: String(ibPageData.customer_id) } : undefined;
-  const { notifyMutation } = useIntelligenceBarActions();
+  // The mic itself drops words spoken for another customer; an open invoice or lead it does not know, so it remounts.
+  const micKey = [micEpoch, ibPageData?.invoice_id, ibPageData?.lead_id].join(":");
+  const { notifyMutation, askSlot } = useIntelligenceBarActions();
   const context = detectContext(location.pathname, location.search, location.hash, user);
-  const accentColor = CONTEXT_COLORS[context] || D.teal;
-  const contextLabel = CONTEXT_LABELS[context] || "Admin";
 
-  const rememberOpener = () => {
-    // Mode switches retain the trigger from before either dialog opened.
-    if (!open && !navigationOpen) openerRef.current = document.activeElement;
+  const openPageSearch = () => { if (canFindPages) setNavigationOpen(true); };
+  // The finder unmounts first (it hands focus back), and the box takes focus in
+  // the same tap: an iPhone opens its keyboard only then.
+  const focusBar = () => {
+    flushSync(() => { setNavigationOpen(false); stayOpen(); });
+    inputRef.current?.focus();
   };
+  useImperativeHandle(ref, () => ({ open: focusBar, openNavigation: openPageSearch }), [canFindPages]);
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      open: () => { rememberOpener(); setNavigationOpen(false); setOpen(true); },
-      openNavigation: () => { if (canFindPages) { rememberOpener(); setOpen(false); setNavigationOpen(true); } },
-      close: () => { setNavigationOpen(false); setOpen(false); },
-      toggle: () => { rememberOpener(); setNavigationOpen(false); setOpen((v) => !v); },
-    }),
-    [canFindPages, open, navigationOpen],
-  );
-
-  // ⌘K / Ctrl+K listener
+  // Cmd/Ctrl+K is the page finder for every login. Before the staff session is
+  // verified there is no destination list, so it does nothing.
   useEffect(() => {
     const handler = (e) => {
-      if (e.defaultPrevented) return;
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault();
-        // Cmd/Ctrl+K is the page finder for every login. Before the staff
-        // session is verified there is no destination list, so it does
-        // nothing; the assistant opens from its own button.
-        if (!canFindPages) return;
-        rememberOpener();
-        setOpen(false);
-        setNavigationOpen((prev) => !prev);
-      }
-      // useModalFocus owns Escape for real key events (it stops the shared
-      // modal stack from handing it to an underlying record drawer); this
-      // branch covers a keydown dispatched straight at window, which never
-      // reaches the document-level capture listener.
-      if (e.key === "Escape" && open) setOpen(false);
+      if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.key !== "k") return;
+      e.preventDefault();
+      if (canFindPages) setNavigationOpen((prev) => !prev);
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [open, canFindPages, navigationOpen]);
+  }, [canFindPages]);
 
-  // Focus input when opening + refresh recents
+  // The box goes quiet when the operator presses outside it, once that press is
+  // over: its lower rows fold then, and folding on the way down slid the page up
+  // under the pointer, so the press missed its button. A scroll leaves it open.
+  // Not on blur: an iPhone blurs the box on the way to its own buttons. The
+  // dictation strip can sit outside the bar (DictationButton portals it) and
+  // still belongs to it.
   useEffect(() => {
-    if (open) {
-      setRecents(loadRecents(userId));
-      setDragY(0);
-      setTimeout(() => inputRef.current?.focus(), 80);
-    }
-  }, [open, userId]);
-
-  // Load context-specific quick actions when context changes
-  useEffect(() => {
-    if (!open) return;
-    adminFetch(`/admin/intelligence-bar/quick-actions?context=${context}`)
-      .then((d) => setQuickActions(d.actions || []))
-      .catch(() => setQuickActions([]));
-  }, [context, open]);
+    if (!open) return undefined;
+    const onPress = (e) => {
+      clearTimeout(foldTimerRef.current);
+      pressedOutsideRef.current = !barRef.current?.contains(e.target) && !e.target.closest?.('[data-focused-box-mic="true"]');
+    };
+    const onRelease = () => {
+      if (pressedOutsideRef.current) foldTimerRef.current = setTimeout(() => setOpen(false), PRESS_SETTLE_MS);
+    };
+    const onScroll = () => { pressedOutsideRef.current = false; };
+    const listeners = [["pointerdown", onPress], ["pointerup", onRelease], ["pointercancel", onScroll]];
+    listeners.forEach(([name, run]) => document.addEventListener(name, run, true));
+    return () => {
+      clearTimeout(foldTimerRef.current);
+      pressedOutsideRef.current = false;
+      listeners.forEach(([name, run]) => document.removeEventListener(name, run, true));
+    };
+  }, [open]);
 
   const setAttachmentBusy = useCallback((busy) => {
     attachmentsLoadingRef.current = busy;
@@ -662,13 +605,12 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
       renewMics();
     }
     resetAttachments();
-  }, [location.pathname, location.search, context, ibPageData?.customer_id, ibPageData?.property_id, ibPageData?.estimate_id, ibPageData?.appointment_id, ibPageData?.product_id, ibPageData?.viewed_date, resetAttachments, renewMics]);
+  }, [location.pathname, location.search, context, ibPageData?.customer_id, ibPageData?.property_id, ibPageData?.estimate_id, ibPageData?.appointment_id, ibPageData?.product_id, ibPageData?.invoice_id, ibPageData?.lead_id, ibPageData?.viewed_date, resetAttachments, renewMics]);
 
   // Load a server thread into the palette (resume-on-open and the picker
-  // share this). Shows the thread's last reply — otherwise the palette
-  // looks like a new chat while silently sending the old history with the
-  // next prompt. Server-side taint markers are presentation noise here;
-  // they stay on the stored turns.
+  // share this). The automatic resume keeps the reply folded; the box offers
+  // "Show last answer" and "New chat" so it never looks like a new chat while
+  // sending the old history with the next prompt.
   // Holds a thread (or none, id null): its id, tail seq and reopened flag.
   // History open, the automatic resume, a loaded saved task and every query
   // reply set the held thread through here.
@@ -696,17 +638,8 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     // answers can have the same text (the too-many-steps fallback is fixed), and the earlier question would go.
     setAnswerClaude(null);
     try { localStorage.removeItem(dismissedThreadKey()); } catch { /* storage unavailable */ }
-    const lastAssistant = [...hist].reverse().find((t) => t.role === "assistant");
-    setResponse(
-      lastAssistant
-        ? String(lastAssistant.content || "")
-          .replace(/\n\[Image attachment context may contain PII\]/g, "")
-          .replace(/\n\[PII-bearing tool context may contain customer PII\]/g, "")
-          .replace(/\n\[Admin screen data was read in this conversation and may carry untrusted text\]/g, "")
-          .replace(/\n\[Customer or outside text was read in this conversation and may carry untrusted text\]/g, "")
-          .replace(/\n\[Same-name customers or choices were shown in the last reply\]/g, "")
-        : null,
-    );
+    setQuestion(lastTurnText(hist, "user"));
+    setResponse(lastTurnText(hist, "assistant"));
     return true;
   }, [holdThread]);
 
@@ -741,6 +674,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   const toggleThreads = () => {
     const next = !showThreads;
     setShowThreads(next);
+    setPanelOpen(true);
     setThreadOpenError(null);
     if (next) loadThreads();
   };
@@ -909,8 +843,9 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
       setChoices(null);
       setToolActivity([]);
       knowledgeGaps.reset();
-      saveRecent(userId, q);
-      setRecents(loadRecents(userId));
+      const earlier = { onScreen: Boolean(activeTask || pendingActions.length), question };
+      setQuestion(q);
+      setPanelOpen(true);
 
       // The request key outlives a dropped response: the same request
       // resubmitted replays the saved task instead of running it again.
@@ -947,7 +882,12 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
           identityRef.current.settle(identity);
           answered = true;
         }
-        if (threadEpochRef.current === epoch) showQueryError(err);
+        if (threadEpochRef.current === epoch) {
+          // The earlier request's cards are back on screen, so its question is too: a Confirm never sits under the words
+          // of a request that failed. Those are still in the box.
+          if (earlier.onScreen && !err.details?.threadRolledOver) setQuestion(earlier.question);
+          showQueryError(err);
+        }
       }
       if (threadEpochRef.current === epoch) {
         submittingRef.current = false;
@@ -962,7 +902,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
         }
       }
     },
-    [prompt, loading, attachments, queryPayloadFor, applyServerReply, showQueryError, holdThread, resetAttachments, userId, location.pathname, ibPageData],
+    [prompt, loading, attachments, queryPayloadFor, applyServerReply, showQueryError, holdThread, resetAttachments, location.pathname, ibPageData, activeTask, pendingActions.length, question],
   );
 
   const refreshTask = async (id = activeTask?.taskId, operation, candidate, options) => {
@@ -990,6 +930,8 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
       // A loaded task replaces what is on screen, so its cards replace too.
       setPendingActions([]);
       applyServerReply(data, { fallbackTaskId: id, reload: true });
+      // A request still waiting on its customer comes back without its question: keep the one shown only when it is this request's.
+      setQuestion((shown) => lastTurnText(data.conversationHistory, "user") || (held.activeTask?.taskId === id ? shown : null));
       holdThread(data.threadId || null, data.threadSeq, taskLoadReopens(data, held, operation));
       if (!silent) setShowThreads(false);
     } catch (err) {
@@ -1050,8 +992,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   // composer, so a failed request keeps it for a retry like typed text.
   const chooseAnswer = (label) => { setPrompt(label); submit(label); };
   const choicesDisabled = loading || attachmentsLoading || dictationPending;
-  const followUpDisabled = !prompt.trim() || choicesDisabled;
-  const showResponsePane = Boolean(response || pendingActions.length > 0) && !loading && !showThreads;
+  const hasAnswer = Boolean(response || pendingActions.length > 0);
   // Never beside a confirmation card or a receipt, whichever request made it:
   // a legacy card retained across requests (pendingActions) or the open
   // task's cards and receipts. The server only knows this turn's cards.
@@ -1063,7 +1004,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   const answerSend = useSendAnswerToClaude({ exchange: answerClaude?.exchange });
   const taskCard = <IntelligenceTaskCard task={activeTask}
     onSelectTarget={candidate => refreshTask(activeTask?.taskId, 'select-target', candidate)}
-    onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask?.taskId, 'resume')} onResolved={onActionResolved} variant="dark" />;
+    onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask?.taskId, 'resume')} onResolved={onActionResolved} variant="light" />;
   const taskHistory = savedTasks.length > 0 && <div style={{ marginBottom: 12 }}>
     <div style={{ fontSize: 14, marginBottom: 8 }}>Saved requests — clearing a chat does not cancel actions</div>
     {savedTasks.map(task => <button key={task.id} type="button" onClick={() => refreshTask(task.id)}
@@ -1114,9 +1055,6 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     }
     // Shift+Enter falls through unhandled — the textarea's own default
     // behavior inserts a newline.
-    if (e.key === "Escape") {
-      setOpen(false);
-    }
   };
 
   const clear = () => {
@@ -1136,6 +1074,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     dictationUsedRef.current = false;
     pastedRef.current = false;
     setPrompt("");
+    setPanelOpen(false);
     setShowThreads(false);
     resetAttachments();
   };
@@ -1165,916 +1104,176 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     if ((e.clipboardData || e.dataTransfer)?.getData("text/plain")) pastedRef.current = true;
   }, []);
 
-  const close = () => setOpen(false);
-
-  // Touch handlers for swipe-down-to-close on mobile
-  const onTouchStart = (e) => {
-    if (!isMobile) return;
-    dragStartRef.current = e.touches[0].clientY;
+  const fold = () => { setPanelOpen(false); setShowThreads(false); };
+  // Escape folds the answer and leaves the box. An open customer record under
+  // it stays open (data-modal-escape-owned, see useModalFocus).
+  const onBarKeyDown = (e) => {
+    if (e.key !== "Escape") return;
+    e.stopPropagation();
+    fold();
+    setOpen(false);
+    document.activeElement?.blur?.();
   };
-  const onTouchMove = (e) => {
-    if (!isMobile || dragStartRef.current == null) return;
-    const dy = e.touches[0].clientY - dragStartRef.current;
-    if (dy > 0) setDragY(dy);
-  };
-  const onTouchEnd = () => {
-    if (!isMobile) return;
-    if (dragY > 120) {
-      setOpen(false);
-    } else {
-      setDragY(0);
-    }
-    dragStartRef.current = null;
+  // Keyboard users leave with Tab; a press outside is handled above.
+  const onBarBlur = (e) => {
+    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && !pressedOutsideRef.current) setOpen(false);
   };
 
-  if (navigationOpen && canFindPages) return <AdminPageFinder onClose={() => setNavigationOpen(false)} onNavigate={onNavigate}
-    onAsk={() => { openerRef.current?.focus({ preventScroll: true }); onNavigate?.(); setNavigationOpen(false); setOpen(true); }} />;
-  if (!open) return null;
-
-  const waitingList = <VoiceWaiting off={[isTechnician, loading, showThreads]} currentTask={activeTask} onResolved={onActionResolved} />;
-  if (isMobile) {
-    return (
-      <MobileSheet
-        paletteRef={paletteRef}
-        close={close}
-        dragY={dragY}
-        onTouchStart={onTouchStart}
-        onTouchMove={onTouchMove}
-        onTouchEnd={onTouchEnd}
-        inputRef={inputRef}
-        prompt={prompt}
-        setPrompt={setPrompt}
-        onPromptChange={onPromptChange}
-        submit={submit}
-        handleKeyDown={handleKeyDown}
-        notePastedText={notePastedText}
-        loading={loading}
-        response={response}
-        pendingActions={pendingActions}
-        choices={shownChoices}
-        chooseAnswer={chooseAnswer}
-        choicesDisabled={choicesDisabled}
-        taskCard={taskCard}
-        waitingList={waitingList}
-        activeTask={activeTask}
-        onActionResolved={onActionResolved}
-        taskHistory={taskHistory}
-        toolActivity={toolActivity}
-        knowledgeGaps={knowledgeGaps}
-        saveKnowledgeGap={saveKnowledgeGap}
-        recents={recents}
-        quickActions={quickActions}
-        contextLabel={contextLabel}
-        clear={clear}
-        threadsAvailable={threadsAvailable || tasksAvailable}
-        showThreads={showThreads}
-        toggleThreads={toggleThreads}
-        threads={threads}
-        threadsLoading={threadsLoading}
-        historyFailed={historyFailed}
-        threadOpenError={threadOpenError}
-        retryHistory={loadThreads}
-        openThread={openThread}
-        accentColor={accentColor}
-        appendTranscript={appendTranscript}
-        dictationContext={dictationContext}
-        micEpoch={micEpoch}
-        attachments={attachments}
-        attachmentsLoading={attachmentsLoading}
-        attachmentNotice={attachmentNotice}
-        addAttachments={addAttachments}
-        removeAttachment={removeAttachment}
-        claudeIdea={claudeIdea}
-        answerClaude={shownAnswerClaude}
-        answerSend={answerSend}
-      />
-    );
-  }
-
-  // ─── Desktop centered modal (unchanged from original) ─────────
-  return (
-    <>
-      <div
-        onClick={close}
-        style={{
-          position: "fixed",
-          inset: 0,
-          background: "rgba(0,0,0,0.6)",
-          backdropFilter: "blur(4px)",
-          zIndex: 9998,
-        }}
-      />{" "}
-      <div
-        ref={paletteRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Command palette"
-        className="admin-palette-dialog"
-        style={{
-          position: "fixed",
-          top: "10%",
-          left: "50%",
-          transform: "translateX(-50%)",
-          width: "90%",
-          maxWidth: 640,
-          maxHeight: "75vh",
-          background: D.card,
-          border: `1px solid ${D.border}`,
-          borderRadius: 16,
-          boxShadow: "0 24px 80px rgba(0,0,0,0.15)",
-          zIndex: 9999,
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-          animation: "paletteIn 0.15s ease",
-        }}
-      >
-        <div
-          style={{
-            padding: "14px 18px",
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            borderBottom: `1px solid ${D.border}44`,
-          }}
-        >
-          <div style={{ flex: 1, position: "relative" }}>
-            <textarea
-              data-own-mic="true"
-              ref={inputRef}
-              rows={1}
-              aria-label="Ask Waves AI"
-              value={prompt}
-              onChange={(e) => onPromptChange(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onPaste={notePastedText}
-              onDrop={notePastedText}
-              placeholder="Ask anything..."
-              autoFocus
-              style={{
-                width: "100%",
-                minHeight: 52,
-                padding: "12px 14px",
-                paddingRight: 128,
-                background: "#FFFFFF",
-                border: `1px solid ${D.border}`,
-                borderRadius: 10,
-                color: D.text,
-                fontSize: 16,
-                fontFamily: "Roboto, Arial, sans-serif",
-                outline: "none",
-                boxSizing: "border-box",
-                resize: "none",
-              }}
-              onFocusCapture={(e) =>
-                (e.target.style.borderColor = accentColor + "66")
-              }
-              onBlurCapture={(e) => (e.target.style.borderColor = D.border)}
-            />{" "}
-            <div
-              style={{
-                position: "absolute",
-                right: 8,
-                bottom: 4,
-                display: "flex",
-                gap: 6,
-                alignItems: "center",
-              }}
-            >
-              {!loading && (
-                <AttachButton
-                  onClick={() => fileInputRef.current?.click()}
-                  color={D.muted}
-                  size={30}
-                  disabled={attachmentsLoading}
-                />
-              )}
-              {!loading && (
-                <DictationButton
-                  key={micEpoch}
-                  onAppend={appendTranscript}
-                  title="Dictate your question"
-                  size={30}
-                  dictationContext={dictationContext}
-                  resendWanted={PROMPT_TAKES_WORDS}
-                />
-              )}
-              {loading ? (
-                <div
-                  style={{
-                    padding: "5px 10px",
-                    borderRadius: 6,
-                    background: `${accentColor}22`,
-                    color: accentColor,
-                    fontSize: 14,
-                    fontWeight: 500,
-                    fontFamily: "JetBrains Mono, monospace",
-                    animation: "pulse 1.5s ease infinite",
-                  }}
-                >
-                  thinking...
-                </div>
-              ) : prompt.trim() ? (
-                <button
-                  onClick={() => submit()}
-                  disabled={choicesDisabled}
-                  style={{
-                    ...submitButtonStyle,
-                    minWidth: 44,
-                    padding: "6px 14px",
-                    borderRadius: 6,
-                    cursor: choicesDisabled ? "not-allowed" : "pointer",
-                    opacity: choicesDisabled ? 0.45 : 1,
-                  }}
-                >
-                  Go
-                </button>
-              ) : (
-                <span
-                  style={{
-                    padding: "4px 8px",
-                    borderRadius: 4,
-                    background: D.bg,
-                    border: `1px solid ${D.border}`,
-                    fontSize: 14,
-                    color: D.muted,
-                    fontFamily: "JetBrains Mono, monospace",
-                  }}
-                >
-                  ESC
-                </span>
-              )}
-            </div>{" "}
-          </div>{" "}
-          <div
-            style={{
-              padding: "4px 10px",
-              borderRadius: 8,
-              background: `${accentColor}15`,
-              border: `1px solid ${accentColor}33`,
-              color: accentColor,
-              fontSize: 14,
-              fontWeight: 500,
-              whiteSpace: "nowrap",
-            }}
-          >
-            {contextLabel}
-          </div>{" "}
-        </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          multiple
-          style={{ display: "none" }}
-          onChange={(e) => {
-            addAttachments(e.target.files);
-            e.target.value = "";
-          }}
+  const inUse = open || Boolean(prompt.trim()) || attachments.length > 0 || attachmentsLoading;
+  const panelShown = panelOpen && (loading || showThreads || hasAnswer);
+  const bar = (
+    <section ref={barRef} aria-label="Ask Waves" data-modal-escape-owned="true" {...hold}
+      className={`ask-bar${inUse ? " ask-bar--active" : ""}`}
+      onFocus={stayOpen} onBlur={onBarBlur} onKeyDown={onBarKeyDown}>
+      {attachments.length > 0 && <AttachmentStrip attachments={attachments} onRemove={removeAttachment} />}
+      <div className="ask-bar__line">
+        <textarea
+          data-own-mic="true"
+          ref={inputRef}
+          rows={1}
+          className="ask-bar__input"
+          aria-label="Ask Waves AI"
+          value={prompt}
+          onChange={(e) => onPromptChange(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onPaste={notePastedText}
+          onDrop={notePastedText}
+          placeholder={panelShown ? "Ask a follow-up" : "Ask Waves"}
+          enterKeyHint="send"
         />
-        {/* Under the composer, not beside its buttons: at 14px the status
-            would cover typed text. */}
-        {attachmentsLoading && (
-          <div role="status" style={{ padding: "8px 18px 0", fontSize: 14, color: D.muted }}>
-            Attaching…
-          </div>
+        {!loading && (
+          <AskBarTools open={open} shown={inUse} hasText={Boolean(prompt.trim())} busy={choicesDisabled} attaching={attachmentsLoading}
+            addAttachments={addAttachments} onSend={() => submit()}>
+            <DictationButton
+              key={micKey}
+              onAppend={appendTranscript}
+              title="Tap to talk"
+              size={38}
+              dictationContext={dictationContext}
+              resendWanted={PROMPT_TAKES_WORDS}
+            />
+          </AskBarTools>
         )}
-        {attachments.length > 0 && (
-          <AttachmentStrip
-            attachments={attachments}
-            onRemove={removeAttachment}
-            border={D.border}
-          />
-        )}
-        {attachmentNotice && (
-          <div role="status" style={{ padding: "8px 18px", fontSize: 14, color: D.text }}>
-            {attachmentNotice}
-          </div>
-        )}
-        <SendToClaudeRow claude={claudeIdea} hidden={loading} />
-        {showThreads && !loading && (
-          <div style={{ flex: 1, overflow: "auto", padding: "10px 18px 14px" }}>
-            <div
-              style={{
-                fontSize: 14,
-                fontWeight: 500,
-                color: D.muted,
-                padding: "4px 0 8px",
-              }}
-            >
-              Previous conversations
-            </div>
+      </div>
+      {attachmentsLoading && <div role="status" className="ask-bar__note">Attaching…</div>}
+      {attachmentNotice && <div role="status" className="ask-bar__note">{attachmentNotice}</div>}
+      {claudeIdea.enabled && (Boolean(prompt.trim()) || claudeIdea.note) && (
+        <div className="ask-bar__note">
+          {prompt.trim() && <SendToClaudeButton claude={claudeIdea} hidden={loading} />}
+          <SendToClaudeNote claude={claudeIdea} showHelp={Boolean(prompt.trim())} />
+        </div>
+      )}
+      <VoiceWaiting off={[!open, isTechnician, loading, showThreads]} currentTask={activeTask} onResolved={onActionResolved} />
+      {panelShown && (
+        <AskBarPanel title={showThreads ? "Previous conversations" : question} loading={loading} onFold={fold}>
+          {showThreads ? <>
             {taskHistory}
             <ThreadList threads={threads} loading={threadsLoading} failed={historyFailed} openError={threadOpenError}
-              onRetry={loadThreads} onOpen={openThread} variant="dark" />
-          </div>
-        )}
-        {!response && pendingActions.length === 0 && !loading && !showThreads && quickActions.length > 0 && (
-          <div
-            style={{
-              padding: "12px 18px",
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 6,
-              borderBottom: `1px solid ${D.border}22`,
-            }}
-          >
-            {quickActions.map((a) => (
-              <button
-                key={a.id}
-                onClick={() => {
-                  setPrompt(a.prompt);
-                  submit(a.prompt);
-                }}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5,
-                  padding: "5px 12px",
-                  borderRadius: 9999,
-                  background: "#FFFFFF",
-                  border: `1px solid ${D.border}`,
-                  color: "#000",
-                  fontSize: 14,
-                  fontWeight: 500,
-                  fontFamily: "'Roboto', system-ui, sans-serif",
-                  cursor: "pointer",
-                  transition: "all 0.1s",
-                }}
-                onMouseEnter={(e) => {
-                  e.target.style.borderColor = accentColor + "55";
-                }}
-                onMouseLeave={(e) => {
-                  e.target.style.borderColor = D.border;
-                }}
-              >
-                {a.icon && <span style={{ fontSize: 14 }}>{a.icon}</span>}
-                {a.label}
-              </button>
-            ))}
-          </div>
-        )}
-        {loading && (
-          <div style={{ padding: "14px 18px" }} role="status" aria-live="polite" aria-label="Thinking">
-            {[90, 70, 85, 55].map((w, i) => (
-              <div
-                key={i}
-                style={{
-                  height: 13,
-                  borderRadius: 6,
-                  marginBottom: 6,
-                  background: `linear-gradient(90deg, ${D.border}44, ${D.border}88, ${D.border}44)`,
-                  backgroundSize: "200% 100%",
-                  animation: "shimmer 1.5s ease infinite",
-                  width: `${w}%`,
-                }}
-              />
-            ))}
-          </div>
-        )}
-        <div style={{ maxHeight: "45vh", overflow: "auto", padding: "0 18px", flexShrink: 0 }}>{waitingList}</div>
-        {showResponsePane && (
-          <div style={{ flex: 1, overflow: "auto", padding: "14px 18px" }} aria-live="polite">
+              onRetry={loadThreads} onOpen={openThread} />
+          </> : <>
             {taskCard}
-            {" "}
-            <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} variant="dark" onNavigate={close} />
+            <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} onNavigate={fold} />
             <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} />
-            {!activeTask && <PendingActionsCard actions={pendingActions} variant="dark" onResolved={onActionResolved} />}
-            <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="dark" />
-            {shownAnswerClaude && (
-              <SendAnswerToClaude answer={shownAnswerClaude} claude={answerSend} variant="desktop" />
-            )}
-          </div>
-        )}
-        {showResponsePane && (
-          <div
-            style={{
-              padding: "10px 18px",
-              borderTop: `1px solid ${D.border}33`,
-              display: "flex",
-              gap: 8,
-              alignItems: "flex-end",
-            }}
-          >
-            {" "}
-            <textarea
-              ref={followUpRef}
-              rows={1}
-              value={prompt}
-              onChange={(e) => onPromptChange(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onPaste={notePastedText}
-              onDrop={notePastedText}
-              placeholder="Follow up..."
-              style={{
-                flex: 1,
-                padding: "8px 12px",
-                background: "#FFFFFF",
-                border: `1px solid ${D.border}`,
-                borderRadius: 8,
-                color: D.text,
-                fontSize: 16,
-                fontFamily: "Roboto, Arial, sans-serif",
-                outline: "none",
-                boxSizing: "border-box",
-                resize: "none",
-              }}
-            />{" "}
-            <button
-              onClick={() => submit()}
-              disabled={followUpDisabled}
-              style={{
-                ...submitButtonStyle,
-                padding: "8px 14px",
-                borderRadius: 8,
-                cursor: followUpDisabled ? "not-allowed" : "pointer",
-                opacity: followUpDisabled ? 0.4 : 1,
-              }}
-            >
-              Send
-            </button>{" "}
-            <button
-              onClick={clear}
-              style={{
-                minHeight: 44,
-                padding: "8px 10px",
-                background: "transparent",
-                border: `1px solid ${D.border}`,
-                borderRadius: 8,
-                color: D.muted,
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: "pointer",
-              }}
-            >
-              Clear
-            </button>{" "}
-          </div>
-        )}
-        <div
-          style={{
-            padding: "6px 18px",
-            borderTop: `1px solid ${D.border}22`,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
-        >
-          {" "}
-          <span style={{ fontSize: 14, color: D.muted }}>
-            {/* UI audit F0086: was 10px in the border colour — invisible */}
-            Ask Waves — context: {contextLabel}
-          </span>{" "}
-          {(threadsAvailable || tasksAvailable) && (
-            <button
-              onClick={toggleThreads}
-              style={{
-                minHeight: 44,
-                padding: "8px 12px",
-                background: showThreads ? `${accentColor}15` : "transparent",
-                border: `1px solid ${showThreads ? accentColor + "55" : D.border}`,
-                borderRadius: 6,
-                color: showThreads ? accentColor : D.muted,
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: "pointer",
-              }}
-            >
-              {showThreads ? "Back" : "History"}
-            </button>
-          )}
-          <span
-            style={{
-              fontSize: 14,
-              color: D.muted,
-              fontFamily: "JetBrains Mono, monospace",
-            }}
-          >
-            {navigator.platform?.includes("Mac") ? "⌘" : "Ctrl"}+K to toggle
-          </span>{" "}
-        </div>{" "}
-      </div>{" "}
-      <style>{`
-        @keyframes paletteIn {
-          from { opacity: 0; transform: translateX(-50%) translateY(-10px) scale(0.98); }
-          to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
-        }
-        @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
-        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
-      `}</style>{" "}
-    </>
-  );
-}
-
-// ─── Mobile bottom sheet ───────────────────────────────────────
-function MobileSheet({
-  paletteRef,
-  close,
-  dragY,
-  onTouchStart,
-  onTouchMove,
-  onTouchEnd,
-  inputRef,
-  prompt,
-  setPrompt,
-  onPromptChange,
-  submit,
-  handleKeyDown,
-  notePastedText,
-  loading,
-  response,
-  pendingActions,
-  choices,
-  chooseAnswer,
-  choicesDisabled,
-  taskCard,
-  waitingList,
-  activeTask,
-  onActionResolved,
-  taskHistory,
-  toolActivity,
-  knowledgeGaps,
-  saveKnowledgeGap,
-  recents,
-  quickActions,
-  contextLabel,
-  clear,
-  threadsAvailable,
-  showThreads,
-  toggleThreads,
-  threads,
-  threadsLoading,
-  historyFailed,
-  threadOpenError,
-  retryHistory,
-  openThread,
-  accentColor,
-  appendTranscript,
-  dictationContext,
-  micEpoch,
-  attachments,
-  attachmentsLoading,
-  attachmentNotice,
-  addAttachments,
-  removeAttachment,
-  claudeIdea,
-  answerClaude,
-  answerSend,
-}) {
-  const fileInputRef = useRef(null);
-  useAutoGrowTextarea(inputRef, prompt, COMPOSER_MAX_HEIGHT.mobile);
-  const dictationPending = useDictationPending();
-  return (
-    <>
-      {/* Backdrop */}
-      <div
-        onClick={close}
-        style={{
-          position: "fixed",
-          inset: 0,
-          background: "rgba(0,0,0,0.5)",
-          zIndex: 9998,
-          touchAction: "none",
-        }}
-      />
-      {/* Sheet */}
-      <div
-        ref={paletteRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Command palette"
-        className="admin-palette-dialog"
-        style={{
-          position: "fixed",
-          left: 0,
-          right: 0,
-          bottom: "var(--keyboard-inset, 0px)",
-          top: "calc(var(--vv-offset-top, 0px) + env(safe-area-inset-top, 0px) + 12px)",
-          background: "#FFFFFF",
-          zIndex: 9999,
-          display: "flex",
-          flexDirection: "column",
-          borderTopLeftRadius: 16,
-          borderTopRightRadius: 16,
-          boxShadow: "0 -12px 40px rgba(0,0,0,0.18)",
-          transform: `translateY(${dragY}px)`,
-          transition: dragY === 0 ? "transform 0.2s ease" : "none",
-          paddingBottom: "env(safe-area-inset-bottom, 0)",
-        }}
-      >
-        {/* Drag handle + header */}
-        <div
-          onTouchStart={onTouchStart}
-          onTouchMove={onTouchMove}
-          onTouchEnd={onTouchEnd}
-          style={{ paddingTop: 8, paddingBottom: 4, touchAction: "pan-y" }}
-        >
-          {" "}
-          <div
-            style={{
-              width: 40,
-              height: 4,
-              borderRadius: 2,
-              background: "#D4D4D8",
-              margin: "0 auto",
-            }}
-          />{" "}
-        </div>{" "}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "8px 16px 12px",
-          }}
-        >
-          <div>
-            <div
-              style={{
-                fontSize: 18,
-                fontWeight: 500,
-                color: "#18181B",
-              }}
-            >
-              Ask Waves
-            </div>{" "}
-            <div
-              style={{
-                fontSize: 14,
-                color: "#71717A",
-                marginTop: 2,
-              }}
-            >
-              {contextLabel}
-            </div>{" "}
-          </div>{" "}
-          <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-            <details style={{ position: "relative" }}>
-              <summary aria-label="Conversation options" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 44, height: 44, cursor: "pointer", fontSize: 22 }}>⋯</summary>
-              <div style={{ position: "absolute", right: 0, top: 44, minWidth: 170, padding: 6, border: "1px solid #E4E4E7", borderRadius: 10, background: "#FFF", zIndex: 1 }}>
-                {threadsAvailable && <button onClick={toggleThreads} style={{ display: "block", width: "100%", minHeight: 44, textAlign: "left", padding: 10, border: 0, background: "transparent", font: "inherit" }}>{showThreads ? "Back to request" : "History"}</button>}
-                <button onClick={clear} style={{ display: "block", width: "100%", minHeight: 44, textAlign: "left", padding: 10, border: 0, background: "transparent", font: "inherit" }}>New chat</button>
-              </div>
-            </details>
-          <button
-            onClick={close}
-            aria-label="Close"
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 8,
-              border: "none",
-              background: "#F4F4F5",
-              color: "#18181B",
-              fontSize: 18,
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            ×
-          </button>{" "}
-          </div>
-        </div>
-        {/* Input */}
-        <div style={{ padding: "0 16px 12px" }}>
-          {" "}
-          <div style={{ position: "relative" }}>
-            {" "}
-            <textarea
-              data-own-mic="true"
-              ref={inputRef}
-              rows={1}
-              aria-label="Ask Waves AI"
-              value={prompt}
-              onChange={(e) => onPromptChange(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onPaste={notePastedText}
-              onDrop={notePastedText}
-              placeholder="Ask anything…"
-              enterKeyHint="send"
-              style={{
-                width: "100%",
-                padding: "14px 96px 14px 16px",
-                boxSizing: "border-box",
-                background: "#FAFAFA",
-                border: "1px solid #E4E4E7",
-                borderRadius: 10,
-                color: "#18181B",
-                fontSize: 16,
-                fontFamily: "Roboto, Arial, sans-serif",
-                outline: "none",
-                resize: "none",
-              }}
-            />{" "}
-            {!loading && (
-              <div
-                style={{
-                  position: "absolute",
-                  right: 10,
-                  bottom: 10,
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 4,
-                }}
-              >
-                {" "}
-                <AttachButton
-                  onClick={() => fileInputRef.current?.click()}
-                  color="#A1A1AA"
-                  size={44}
-                  disabled={attachmentsLoading}
-                />{" "}
-                <DictationButton
-                  key={micEpoch}
-                  onAppend={appendTranscript}
-                  title="Tap to talk"
-                  dictationContext={dictationContext}
-                  resendWanted={PROMPT_TAKES_WORDS}
-                />{" "}
-              </div>
-            )}{" "}
-          </div>{" "}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            style={{ display: "none" }}
-            onChange={(e) => {
-              addAttachments(e.target.files);
-              e.target.value = "";
-            }}
-          />
-          {attachments.length > 0 && (
-            <AttachmentStrip
-              attachments={attachments}
-              onRemove={removeAttachment}
-              border="#E4E4E7"
-              padded={false}
-            />
-          )}{" "}
-          {attachmentNotice && (
-            <div role="status" style={{ paddingTop: 8, fontSize: 14, color: "#27272A" }}>
-              {attachmentNotice}
-            </div>
-          )}
-          {(prompt.trim() || loading || attachmentsLoading) && <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            {" "}
-            <button
-              onClick={() => submit()}
-              disabled={!prompt.trim() || loading || attachmentsLoading || dictationPending}
-              style={{
-                ...submitButtonStyle,
-                flex: 1,
-                padding: "12px 16px",
-                borderRadius: 10,
-                opacity: prompt.trim() && !loading && !attachmentsLoading && !dictationPending ? 1 : 0.45,
-                cursor: prompt.trim() && !loading && !attachmentsLoading && !dictationPending ? "pointer" : "not-allowed",
-              }}
-            >
-              {loading ? "Thinking…" : attachmentsLoading ? "Attaching…" : "Ask"}
-            </button>
-            <SendToClaudeButton claude={claudeIdea} variant="mobile" hidden={loading} />
-          </div>}
-          <SendToClaudeNote claude={claudeIdea} variant="mobile" showHelp={Boolean(prompt.trim())} />
-        </div>
-        {/* Body: scrollable region below the input; every button in it can scroll clear of the bottom 140 px */}
-        <div
-          style={{
-            flex: 1,
-            minHeight: 0,
-            overflowY: "auto",
-            WebkitOverflowScrolling: "touch",
-            padding: "0 16px 140px",
-          }}
-        >
-          {waitingList}
-          {loading && (
-            <div style={{ padding: "8px 0" }}>
-              {[90, 70, 85, 55].map((w, i) => (
-                <div
-                  key={i}
-                  style={{
-                    height: 14,
-                    borderRadius: 6,
-                    marginBottom: 8,
-                    background:
-                      "linear-gradient(90deg, #E4E4E744, #E4E4E7AA, #E4E4E744)",
-                    backgroundSize: "200% 100%",
-                    animation: "shimmer 1.5s ease infinite",
-                    width: `${w}%`,
-                  }}
-                />
-              ))}
-            </div>
-          )}
-
-          {response && !loading && !showThreads && (
-            taskCard
-          )}
-          {response && !loading && !showThreads && (
-            <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} variant="light" onNavigate={close} />
-          )}
-          {response && !loading && !showThreads && (
-            <ChoiceButtons choices={choices} onChoose={chooseAnswer} disabled={choicesDisabled} />
-          )}
-          {response && !loading && !showThreads && (
+            {!activeTask && <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />}
             <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="light" />
-          )}
-          {answerClaude && response && !loading && !showThreads && (
-            <SendAnswerToClaude answer={answerClaude} claude={answerSend} variant="mobile" />
-          )}
-          {pendingActions.length > 0 && !loading && !showThreads && !activeTask && (
-            <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />
-          )}
+            {shownAnswerClaude && <SendAnswerToClaude answer={shownAnswerClaude} claude={answerSend} />}
+          </>}
+        </AskBarPanel>
+      )}
+      {(open || panelShown) && (
+        <AskBarLinks loading={loading} hasAnswer={hasAnswer} attached={Boolean(threadId || conversationHistory.length)} panelShown={panelShown} showThreads={showThreads}
+          canHistory={threadsAvailable || tasksAvailable} onShow={() => setPanelOpen(true)} onHistory={toggleThreads} onNew={clear} />
+      )}
+    </section>
+  );
+  return <>
+    {navigationOpen && canFindPages && (
+      <AdminPageFinder onClose={() => setNavigationOpen(false)} onNavigate={onNavigate} onAsk={focusBar} />
+    )}
+    {askSlot ? createPortal(bar, askSlot) : bar}
+  </>;
+}
 
-          {showThreads && !loading && (
-            <Section label="Previous conversations">
-              {taskHistory}
-              <ThreadList threads={threads} loading={threadsLoading} failed={historyFailed} openError={threadOpenError}
-                onRetry={retryHistory} onOpen={openThread} variant="light" />
-            </Section>
-          )}
+// The yellow buttons inside the box: a plus for photos, and Talk until there is
+// something to send. The mic is hidden, not removed: words can land while it
+// still records. On a phone or tablet the plus offers the camera or the photo
+// library, in a row inside the box; a computer goes straight to its files.
+function AskBarTools({ open, shown, hasText, busy, attaching, addAttachments, onSend, children }) {
+  const fileInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
+  const [choosing, setChoosing] = useState(false);
+  useEffect(() => { if (!open) setChoosing(false); }, [open]);
+  const pick = (inputRef) => { setChoosing(false); inputRef.current?.click(); };
+  const onPlus = () => (window.matchMedia?.("(pointer: fine)").matches ? pick(fileInputRef) : setChoosing(!choosing));
+  const onFiles = (e) => { addAttachments(e.target.files); e.target.value = ""; };
+  // Keeps the phone keyboard up while a button is pressed.
+  const keepFocus = (e) => e.preventDefault();
+  return <>
+    <div className="ask-bar__tools" hidden={!shown} onMouseDown={keepFocus}>
+      <button type="button" className="ui-mic u-focus-ring" style={{ "--mic-size": "38px" }} disabled={attaching}
+        title="Add a photo" aria-label="Add a photo" aria-expanded={choosing} onClick={onPlus}>
+        <Plus size={22} aria-hidden />
+      </button>
+      <input ref={fileInputRef} type="file" accept="image/*" multiple hidden onChange={onFiles} />
+      <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" hidden onChange={onFiles} />
+      <span className="ask-bar__mic" hidden={hasText}>{children}</span>
+      {hasText && (
+        <button type="button" className="ui-mic u-focus-ring" style={{ "--mic-size": "38px" }} disabled={busy}
+          title="Ask" aria-label="Ask" onClick={onSend}>
+          <ArrowUp size={20} aria-hidden />
+        </button>
+      )}
+    </div>
+    {choosing && (
+      <div className="ask-bar__pick" role="group" aria-label="Add a photo" onMouseDown={keepFocus}>
+        <button type="button" className="ask-bar__quiet u-focus-ring" onClick={() => pick(cameraInputRef)}><Camera size={20} aria-hidden />Take photo</button>
+        <button type="button" className="ask-bar__quiet u-focus-ring" onClick={() => pick(fileInputRef)}><Image size={20} aria-hidden />Photo library</button>
+      </div>
+    )}
+  </>;
+}
 
-          {!response && pendingActions.length === 0 && !loading && !showThreads && recents.length > 0 && (
-            <Section label="Recent">
-              {recents.map((r, i) => (
-                <SheetRow
-                  key={`r-${i}`}
-                  onClick={() => {
-                    setPrompt(r);
-                    submit(r);
-                  }}
-                >
-                  {" "}
-                  <span style={{ fontSize: 14, color: "#18181B" }}>
-                    {r}
-                  </span>{" "}
-                </SheetRow>
-              ))}
-            </Section>
-          )}
-
-          {!response && pendingActions.length === 0 && !loading && !showThreads && quickActions.length > 0 && (
-            <Section label="Quick actions">
-              {quickActions.map((a) => (
-                <SheetRow
-                  key={a.id}
-                  onClick={() => {
-                    setPrompt(a.prompt);
-                    submit(a.prompt);
-                  }}
-                >
-                  {a.icon && <span style={{ fontSize: 16 }}>{a.icon}</span>}
-                  <span style={{ fontSize: 14, color: "#18181B" }}>
-                    {a.label}
-                  </span>{" "}
-                </SheetRow>
-              ))}
-            </Section>
-          )}
-
-          {!response &&
-            pendingActions.length === 0 &&
-            !loading &&
-            !showThreads &&
-            recents.length === 0 &&
-            quickActions.length === 0 && (
-              <div
-                style={{
-                  padding: "32px 16px",
-                  textAlign: "center",
-                  fontSize: 14,
-                  color: "#71717A",
-                }}
-              >
-                Ask a question, or try a quick action once they load.
-              </div>
-            )}
-        </div>{" "}
-      </div>{" "}
-      <style>{`
-        @keyframes shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
-      `}</style>{" "}
-    </>
+// What unfolds under the box. `admin-palette-dialog` gives the legacy inline
+// colors inside it their dark theme (admin-dark.css).
+function AskBarPanel({ title, loading, onFold, children }) {
+  return (
+    <div className="ask-bar__panel admin-palette-dialog" aria-live="polite">
+      <div className="ask-bar__title">
+        <span>{title}</span>
+        {!loading && (
+          <button type="button" className="ask-bar__quiet u-focus-ring" aria-label="Close answer" onClick={onFold}><X size={20} aria-hidden /></button>
+        )}
+      </div>
+      {loading ? <div role="status" aria-label="Thinking" className="ask-bar__wait"><i /><i /><i /></div> : children}
+    </div>
   );
 }
 
-// Attach (photo) control — square icon button sized to match DictationButton.
-function IntelligenceResponse({ response, activity, task, variant, onNavigate }) {
+// While a question runs, New chat is how to leave it. It also stays while an old
+// conversation is attached with no answer on screen: the next question continues it.
+function AskBarLinks({ loading, hasAnswer, attached, panelShown, showThreads, canHistory, onShow, onHistory, onNew }) {
+  const canLeave = loading || hasAnswer || attached;
+  if (!canLeave && !canHistory) return null;
+  return (
+    <div className="ask-bar__links">
+      {hasAnswer && !panelShown && !loading && <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onShow}>Show last answer</button>}
+      {canHistory && !loading && <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onHistory}>{showThreads ? "Back" : "History"}</button>}
+      {canLeave && <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onNew}>New chat</button>}
+    </div>
+  );
+}
+
+function IntelligenceResponse({ response, activity, task, onNavigate }) {
   const hasActions = task && (task.pendingActions?.length || task.receipts?.length);
-  // "dark" is the Tier-2 D palette of the desktop modal; "light" is the
-  // zinc shell used by the shared bar (ToolActivityList reads it the same way).
-  const light = variant === "light";
-  const prose = <div style={{ fontSize: 14, lineHeight: 1.65, color: light ? '#27272A' : D.text }}>{renderMarkdown(response, onNavigate)}</div>;
+  const prose = <div style={{ fontSize: 14, lineHeight: 1.65, color: '#27272A' }}>{renderMarkdown(response, onNavigate)}</div>;
+  // A failure is never folded away under an earlier request's card.
+  const plain = !hasActions || /^(Error|Status unavailable): /.test(response || "");
   return <>
-    {!hasActions && prose}
-    {(hasActions || activity.length > 0) && <details style={{ marginTop: 12, fontSize: 14, color: light ? '#52525B' : D.muted }}>
+    {plain && prose}
+    {(hasActions || activity.length > 0) && <details style={{ marginTop: 12, fontSize: 14, color: '#52525B' }}>
       <summary style={{ minHeight: 44, cursor: 'pointer', paddingTop: 8 }}>Execution details</summary>
-      <ToolActivityList items={activity} variant={variant} />
-      {hasActions && prose}
+      <ToolActivityList items={activity} variant="light" />
+      {!plain && prose}
     </details>}
   </>;
 }
@@ -2111,48 +1310,6 @@ function ChoiceButtons({ choices, onChoose, disabled: locked }) {
   );
 }
 
-function AttachButton({ onClick, color, size = 30, disabled = false }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title="Attach a photo"
-      aria-label="Attach a photo"
-      style={{
-        width: size,
-        height: size,
-        borderRadius: 8,
-        border: "none",
-        background: "transparent",
-        color,
-        cursor: disabled ? "not-allowed" : "pointer",
-        opacity: disabled ? 0.45 : 1,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 0,
-      }}
-    >
-      <svg
-        width={Math.round(size * 0.5)}
-        height={Math.round(size * 0.5)}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <rect x="3" y="3" width="18" height="18" rx="2" />
-        <circle cx="8.5" cy="8.5" r="1.5" />
-        <path d="M21 15l-5-5L5 21" />
-      </svg>
-    </button>
-  );
-}
-
 // What to tell the operator about picked files that did not attach; null
 // when every file attached.
 function attachmentProblem(failed, skipped) {
@@ -2169,14 +1326,14 @@ function attachmentProblem(failed, skipped) {
 }
 
 // Thumbnail strip for attached photos, with per-item remove.
-function AttachmentStrip({ attachments, onRemove, border, padded = true }) {
+function AttachmentStrip({ attachments, onRemove }) {
   return (
     <div
       style={{
         display: "flex",
         flexWrap: "wrap",
         gap: 8,
-        padding: padded ? "10px 18px" : "10px 0 0",
+        padding: "12px 12px 0",
       }}
     >
       {attachments.map((a, i) => (
@@ -2188,7 +1345,7 @@ function AttachmentStrip({ attachments, onRemove, border, padded = true }) {
             height: 52,
             borderRadius: 8,
             overflow: "hidden",
-            border: `1px solid ${border}`,
+            border: "1px solid var(--border-default)",
           }}
         >
           <img
@@ -2229,15 +1386,13 @@ function AttachmentStrip({ attachments, onRemove, border, padded = true }) {
   );
 }
 
-// Previous-conversations picker rows. "dark" = desktop D-palette modal,
-// "light" = mobile sheet (rendered inside a Section card).
+// Previous-conversations picker rows.
 // A failed list read (failed: { threads, tasks }) or open (openError) is said
 // above the rows and never shown as an empty history.
-function ThreadList({ threads, loading, failed, openError, onRetry, onOpen, variant }) {
-  const light = variant === "light";
-  const textColor = light ? "#18181B" : D.text;
-  const mutedColor = light ? "#71717A" : D.muted;
-  const padding = light ? "14px 16px" : "8px 0";
+function ThreadList({ threads, loading, failed, openError, onRetry, onOpen }) {
+  const textColor = "#18181B";
+  const mutedColor = "#71717A";
+  const padding = "14px 0";
   const failedText = failed.threads && failed.tasks ? "History is temporarily unavailable."
     : failed.threads ? "Previous conversations are temporarily unavailable."
       : failed.tasks ? "Saved requests are temporarily unavailable." : null;
@@ -2300,18 +1455,16 @@ function ThreadList({ threads, loading, failed, openError, onRetry, onOpen, vari
         onClick={() => onOpen(t.id)}
         style={{
           display: "flex",
-          // Phones: meta stacks under the title so the title keeps the width.
-          flexDirection: light ? "column" : "row",
-          alignItems: light ? "stretch" : "center",
+          flexDirection: "column",
+          alignItems: "stretch",
           justifyContent: "space-between",
-          gap: light ? 3 : 12,
+          gap: 3,
           width: "100%",
-          padding: light ? "12px 16px" : "9px 10px",
-          minHeight: light ? 52 : 0,
-          background: light ? "#FFFFFF" : "transparent",
+          padding: "12px 0",
+          minHeight: 52,
+          background: "transparent",
           border: "none",
-          borderBottom: light ? "0.5px solid #E4E4E7" : `1px solid ${D.border}22`,
-          borderRadius: light ? 0 : 6,
+          borderBottom: "0.5px solid #E4E4E7",
           cursor: "pointer",
           textAlign: "left",
           fontFamily: "Roboto, Arial, sans-serif",
@@ -2319,7 +1472,6 @@ function ThreadList({ threads, loading, failed, openError, onRetry, onOpen, vari
       >
         <span
           style={{
-            flex: light ? "none" : 1,
             minWidth: 0,
             overflow: "hidden",
             textOverflow: "ellipsis",
@@ -2336,57 +1488,6 @@ function ThreadList({ threads, loading, failed, openError, onRetry, onOpen, vari
       </button>
     );
   })}</>;
-}
-
-function Section({ label, children }) {
-  return (
-    <div style={{ marginBottom: 16 }}>
-      {" "}
-      <div
-        style={{
-          fontSize: 14,
-          fontWeight: 500,
-          color: "#71717A",
-          padding: "6px 4px",
-        }}
-      >
-        {label}
-      </div>{" "}
-      <div
-        style={{
-          background: "#FFFFFF",
-          border: "1px solid #E4E4E7",
-          borderRadius: 10,
-          overflow: "hidden",
-        }}
-      >
-        {children}
-      </div>{" "}
-    </div>
-  );
-}
-
-function SheetRow({ children, onClick }) {
-  return (
-    <button
-      onClick={onClick}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        width: "100%",
-        padding: "14px 16px",
-        background: "#FFFFFF",
-        border: "none",
-        borderBottom: "0.5px solid #E4E4E7",
-        cursor: "pointer",
-        textAlign: "left",
-        minHeight: 52,
-      }}
-    >
-      {children}
-    </button>
-  );
 }
 
 export default forwardRef(GlobalCommandPalette);

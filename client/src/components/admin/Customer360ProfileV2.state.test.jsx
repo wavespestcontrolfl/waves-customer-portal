@@ -150,20 +150,18 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(nextTimelineReads).toBe(1);
   });
 
-  it('opens the shell bar and refreshes only a matching customer after its verified property change', async () => {
+  it('hosts the Ask Waves box and refreshes only a matching customer after its verified property change', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     let name = 'Before';
     const fetchMock = vi.fn(url => String(url).endsWith('/customer-a')
       ? response(customerDetail('customer-a', name)) : response({ timeline: [], payers: [] }));
     vi.stubGlobal('fetch', fetchMock);
-    const open = vi.fn();
-    const tree = id => <IntelligenceBarPageDataProvider open={open}>
+    const tree = id => <IntelligenceBarPageDataProvider>
       <MutationTrigger customerId={id} /><Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />
     </IntelligenceBarPageDataProvider>;
     const view = render(tree('customer-b'));
     await screen.findAllByText('Before Customer');
-    fireEvent.click(screen.getByRole('button', { name: 'Ask', exact: true }));
-    expect(open).toHaveBeenCalledOnce();
+    expect(document.querySelector('.c360-ask-slot')).toBeInTheDocument();
     const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/customer-a')).length;
     const before = reads(); name = 'After';
     fireEvent.click(screen.getByRole('button', { name: 'Saved fixture' }));

@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import {
   ActionFeedback,
   Badge,
@@ -1663,8 +1664,7 @@ function InvoiceList({
   const reversingIdRef = useRef(false);
   const cancellingPlanInvoiceIdRef = useRef(false);
   const [searchParams, setSearchParams] = useSearchParams();
-  const customerFilterId =
-    searchParams.get("customer") || searchParams.get("customerId") || "";
+  const customerFilterId = searchParams.get("customer") || searchParams.get("customerId") || "";
   // POST /admin/invoices/:id/charge-card is requireAdmin on the server
   // (off-session saved-card charges are admin-only); the charge action only
   // renders for admin-role users, failing closed on missing/unknown role.
@@ -2557,12 +2557,10 @@ function InvoiceList({
                           )}
                         </div>
                         <div className="px-4">
+                        <OpenRecordForAsk invoice_id={inv.id} />
                         <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />
                         {/* Mounted only for the expanded row so attachment fetches stay lazy. */}
-                        <InvoiceAttachmentsPanel
-                          invoiceId={inv.id}
-                          showToast={showToast}
-                        />
+                        <InvoiceAttachmentsPanel invoiceId={inv.id} showToast={showToast} />
                         {canCollect && inv.status !== "draft" && (
                           <FollowupPanel
                             invoiceId={inv.id}

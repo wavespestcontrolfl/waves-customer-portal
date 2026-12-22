@@ -24,7 +24,7 @@ vi.mock("./admin/GlobalCommandPalette", async () => {
   return {
     default: ReactModule.forwardRef(function PaletteMock(_props, ref) {
       ReactModule.useImperativeHandle(ref, () => ({ open: vi.fn() }));
-      return null;
+      return <section aria-label="Ask Waves" />;
     }),
   };
 });
@@ -165,10 +165,10 @@ describe("AdminLayoutV2", () => {
     expect(screen.getByRole("button", { name: "Search pages" })).toBeInTheDocument();
     const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").map((link) => link.textContent);
     expect(tabs).toEqual(["Schedule", "Messages", "Customers", "Inventory", "Menu"]);
-    // Ask is a bar under the header, the codes took its icon, and the trophy is gone (owner 2026-12-21).
+    // Ask is the box above the page, the codes took its icon, and the trophy is gone (owner 2026-12-21).
     const main = document.getElementById("admin-main");
-    expect(within(main).getByRole("button", { name: "Ask Waves" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Ask Waves" })).toHaveLength(1);
+    expect(within(main).getByRole("region", { name: "Ask Waves" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask Waves" })).toBeNull();
     expect(screen.getByRole("button", { name: "Show a code" })).toBeInTheDocument();
     expect(document.getElementById("tech-today-score")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show a code" }));
@@ -263,9 +263,9 @@ describe("AdminLayoutV2", () => {
       expect(labelSpan, link.textContent).toBeTruthy();
       expect(labelSpan.style.fontSize).toBe("14px");
     }
-    // The phone top bar always offers page search and the assistant.
+    // The phone top bar offers page search; Ask Waves is the box above the page.
     expect(screen.getAllByRole("button", { name: "Search pages" }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("button", { name: "Ask Waves" }).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("main")).getByRole("region", { name: "Ask Waves" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Intelligence Bar" })).not.toBeInTheDocument();
   });
 

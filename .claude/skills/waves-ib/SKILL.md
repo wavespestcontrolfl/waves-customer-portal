@@ -12,7 +12,7 @@ queries powered by Claude.
 ## Architecture
 
 ```
-GlobalCommandPalette (admin ⌘K / Ctrl+K or Ask AI),
+GlobalCommandPalette (the Ask Waves box at the top of every admin page),
 or a dedicated Agent Estimate / tech workflow
     ↓
 POST /api/admin/intelligence-bar/query
@@ -183,7 +183,9 @@ max_tokens for field speed.
   Field-speed max_tokens.
 - **Write operations require UI confirmation (issue #1568).** See `## Write Tools & Confirm Trust Boundary` below (merged from the retired `ib-write-tools` skill).
 - **Admin contexts use `GlobalCommandPalette`.** `AdminLayoutV2` mounts
-  the palette; update the palette's route context mapping instead of adding another
+  the box once above the page, for every login; a customer record open over the
+  page hosts it through `setAskSlot`. A page with a record open on it publishes
+  the id with `usePublishIntelligenceBarPageData` so "this invoice" resolves; update the palette's route context mapping instead of adding another
   page-level embed. The former admin embeds were retired. The dedicated
   `AgentEstimatePage` uses `useIntelligenceBar` with `buildPageData` and
   imports `AttachIcon` from `IntelligenceBarShell` — retain that hook and
