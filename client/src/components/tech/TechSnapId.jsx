@@ -10,7 +10,10 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { Camera } from 'lucide-react';
+import { getAdminAuthToken } from '../../lib/adminAuth';
 import { fileToImagePart } from '../../utils/ibImages';
+
+const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 const D = {
   bg: '#fafaf9',
@@ -344,7 +347,21 @@ function SnapResultCard({ result, previewUrl, copied, onCopy, onSnapAnother, onC
   );
 }
 
-export default function TechSnapId({ techFetch }) {
+export function snapFetch(path, options = {}) {
+  const token = getAdminAuthToken();
+  return fetch(`${API_BASE}${path}`, {
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...options,
+  }).then(async r => {
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      throw new Error(body.message || body.error || `HTTP ${r.status}`);
+    }
+    return r.json();
+  });
+}
+
+export default function TechSnapId({ techFetch = snapFetch }) {
   const [enabled, setEnabled] = useState(false);
   const [modes, setModes] = useState(DEFAULT_MODES);
   const [open, setOpen] = useState(false);

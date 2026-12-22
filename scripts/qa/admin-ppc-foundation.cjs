@@ -89,6 +89,7 @@ function fixture(api, method, { emptyCampaigns = false, largeRevenue = false, lo
       recentBudgetChanges: [],
     };
   }
+  if (api === '/admin/ads/lsa-simulation') return null;
   if (api === '/admin/ads/gap-rule') return { mode: 'off', campaigns: [] };
   return undefined;
 }

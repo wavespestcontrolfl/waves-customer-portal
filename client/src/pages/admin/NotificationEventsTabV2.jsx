@@ -36,36 +36,48 @@ function hashTo(params) {
 
 const openTemplate = (key) => hashTo({ tab: "templates", ...(key && { key }) });
 
+// One row for each message an automation sends: texts first, then emails.
+const messagesOf = (event) => [
+  ...event.sms_templates.map((t) => ({
+    id: `text-${t.id}`, key: t.template_key, name: t.name, kind: "Text", on: t.is_active !== false,
+    detail: t.body, tab: "templates", editor: "Text templates",
+  })),
+  ...event.email_templates.map((t) => ({
+    id: `email-${t.id}`, key: t.template_key, name: t.name, kind: "Email", on: t.status === "active",
+    tab: "email_templates", editor: "Email templates",
+  })),
+];
+
 function searchFields(event) {
   return [
     event.name, event.event_key, event.description, event.fires_when, event.audience,
-    ...event.sms_templates.flatMap((t) => [t.name, t.template_key, t.body]),
+    ...messagesOf(event).flatMap((m) => [m.name, m.key, m.detail]),
   ];
 }
 
-function LinkedText({ template }) {
-  const on = template.is_active !== false;
+function LinkedMessage({ message }) {
   return (
     <li>
       <button
         type="button"
-        aria-label={`Open ${template.name} in Text templates`}
-        onClick={() => openTemplate(template.template_key)}
+        aria-label={`Open ${message.name} in ${message.editor}, ${message.on ? "On" : "Off"}`}
+        onClick={() => hashTo({ tab: message.tab, key: message.key })}
         className="block min-h-14 w-full px-4 py-2 text-left hover:bg-zinc-50 u-focus-ring"
       >
         <span className="flex flex-wrap items-center gap-2 text-14 font-medium text-ink-primary">
-          {template.name}
-          <Badge tone={on ? "neutral" : "strong"}>{on ? "On" : "Off"}</Badge>
+          {message.name}
+          <Badge tone="neutral">{message.kind}</Badge>
+          <Badge tone={message.on ? "neutral" : "strong"}>{message.on ? "On" : "Off"}</Badge>
         </span>
-        <span className="mt-0.5 block truncate text-14 text-ink-secondary">{template.body}</span>
+        {message.detail ? <span className="mt-0.5 block truncate text-14 text-ink-secondary">{message.detail}</span> : null}
       </button>
     </li>
   );
 }
 
 function Trigger({ event }) {
-  const texts = event.sms_templates;
-  const needsText = !texts.length && event.channels_expected?.includes("sms");
+  const messages = messagesOf(event);
+  const needsText = !event.sms_templates.length && event.channels_expected?.includes("sms");
   return (
     <Card>
       <div className="px-4 py-3 text-14">
@@ -77,9 +89,9 @@ function Trigger({ event }) {
         {event.fires_when ? <p className="m-0 mt-1 text-ink-secondary">{event.fires_when}</p> : null}
         {needsText ? <p className="m-0 mt-1 text-ink-secondary">No text is linked to this trigger.</p> : null}
       </div>
-      {texts.length ? (
+      {messages.length ? (
         <ul className="m-0 list-none divide-y divide-zinc-200 border-t border-hairline border-zinc-200 p-0">
-          {texts.map((t) => <LinkedText key={t.id} template={t} />)}
+          {messages.map((m) => <LinkedMessage key={m.id} message={m} />)}
         </ul>
       ) : null}
     </Card>
@@ -112,8 +124,8 @@ function TriggerList({ triggers, unlinked }) {
   );
 }
 
-// What sends a text on its own, and which text. Wording and On/Off are changed
-// in Text templates only, so there is one place to edit a text.
+// What sends a message on its own, and which texts and emails it can send. Wording
+// and On/Off are changed in Text templates and Email templates only.
 export default function NotificationEventsTabV2() {
   const [events, setEvents] = useState(null);
   const [loadError, setLoadError] = useState("");
@@ -124,7 +136,7 @@ export default function NotificationEventsTabV2() {
     setLoadError("");
     return adminFetch("/admin/notification-events")
       .then((d) => {
-        if (seq === loadSeqRef.current) setEvents((d.events || []).map((e) => ({ ...e, sms_templates: e.sms_templates || [] })));
+        if (seq === loadSeqRef.current) setEvents((d.events || []).map((e) => ({ ...e, sms_templates: e.sms_templates || [], email_templates: e.email_templates || [] })));
       })
       .catch((e) => {
         if (seq === loadSeqRef.current) setLoadError(e.message || "Request failed");

@@ -728,7 +728,7 @@
     },
     {
       "endpoint": "/admin/dispatch/jobs/:id",
-      "reviewed": "Handler: one scheduled_services row with its customer and technician, an explicit column list (names, phone, email, address, window, status, notes, internal_notes). Scope is broad on purpose: the visit id is not a customer id, so a task for one customer cannot use it. The notes and internal_notes are free text and are withheld by the key-name default. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row.",
+      "reviewed": "Handler: one scheduled_services row with its customer and technician, an explicit column list (names, phone, email, address, window, status, notes, internal_notes). Scope is broad on purpose: the visit id is not a customer id, so a task for one customer cannot use it. The notes and internal_notes are free text and are withheld by the key-name default. Handler and every followed function read end to end. Keep mode (Codex #6366 round 3): the row lists the response keys it keeps and every other key is dropped, so a new column or an operator-entered text field never reaches the model; the older free-text declarations are retired on this row. Re-read 2026-12-22 (#10353): the on-site contact loader now leaves out ended visits for a technician (the unresolved call is .includes on a literal status list); the read stays read-only and on_site_contact is not a kept key.",
       "scope": "broad",
       "params": {
         "id": "uuid"
@@ -766,8 +766,10 @@
         "internal_notes"
       ],
       "signals": [],
-      "unresolved": [],
-      "hash": "2d300efec3c4397ea8973dfea4d2376d"
+      "unresolved": [
+        "services/onsite-contact.js#TECH_ACCESS_CODE_ENDED_STATUSES.includes"
+      ],
+      "hash": "4b7e2bf2ff4c6c50deb468dd5f40d529"
     },
     {
       "endpoint": "/admin/dispatch/products/catalog",
