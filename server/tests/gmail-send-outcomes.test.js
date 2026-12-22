@@ -32,6 +32,18 @@ test('a valid accepted response retains its provider identifier', async () => {
   expect(requests).toHaveLength(1);
 });
 
+test('Cc and Bcc go out as headers, and only when given', async () => {
+  acceptedData = { id: 'synthetic-message' };
+  const headers = () => {
+    const { data } = requests.at(-1), raw = (typeof data === 'string' ? JSON.parse(data) : data).raw;
+    return Buffer.from(raw, 'base64url').toString().split('\r\n\r\n')[0].split('\r\n');
+  };
+  await gmail.sendMessage('fixture@example.test', 'Synthetic', 'Fixture', null, null, { cc: 'a@example.test, b@example.test\r\nX-Evil: 1', bcc: 'c@example.test' });
+  expect(headers()).toEqual(expect.arrayContaining(['To: fixture@example.test', 'Cc: a@example.test, b@example.test X-Evil: 1', 'Bcc: c@example.test']));
+  await gmail.sendMessage('fixture@example.test', 'Synthetic', 'Fixture');
+  expect(headers().filter((line) => /^b?cc:|^x-evil/i.test(line))).toEqual([]);
+});
+
 test.each([{}, null])('an accepted response without an id stays uncertain for every caller: %j', async data => {
   acceptedData = data;
   await expect(gmail.sendMessage('fixture@example.test', 'Synthetic', 'Fixture'))

@@ -280,15 +280,18 @@ async function runBeforeSend(gmail, options) {
   await options.beforeSend();
 }
 
-// The base64url MIME message: our From, the recipient, an encoded subject,
-// HTML body, and In-Reply-To / References when it answers a message.
-function buildRawMessage(to, subject, body, inReplyTo) {
+// The base64url MIME message: our From, the recipients, an encoded subject,
+// HTML body, and In-Reply-To / References when it answers a message. Gmail
+// delivers to the Bcc header and removes it from every copy it sends out.
+function buildRawMessage(to, subject, body, inReplyTo, { cc, bcc } = {}) {
   const safeTo = sanitizeHeaderValue(to);
   if (!safeTo) throw new Error('Recipient (to) is required');
   const safeInReplyTo = sanitizeHeaderValue(inReplyTo);
+  const copies = [['Cc', sanitizeHeaderValue(cc)], ['Bcc', sanitizeHeaderValue(bcc)]].filter(([, line]) => line);
   const headers = [
     `From: ${fromHeader()}`,
     `To: ${safeTo}`,
+    ...copies.map(([name, line]) => `${name}: ${line}`),
     `Subject: ${encodeHeaderUtf8(subject)}`,
     'MIME-Version: 1.0',
     'Content-Type: text/html; charset=utf-8',
@@ -311,9 +314,10 @@ function markUncertainSendFailure(err) {
   return err;
 }
 
+// options.cc / options.bcc (optional): comma-separated addresses.
 async function sendMessage(to, subject, body, threadId = null, inReplyTo = null, options) {
   const gmail = await getGmail();
-  const raw = buildRawMessage(to, subject, body, inReplyTo);
+  const raw = buildRawMessage(to, subject, body, inReplyTo, options || {});
   const params = { userId: 'me', requestBody: { raw, ...(threadId ? { threadId } : {}) } };
 
   await runBeforeSend(gmail, options);

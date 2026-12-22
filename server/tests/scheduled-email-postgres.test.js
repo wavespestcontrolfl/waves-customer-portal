@@ -50,6 +50,7 @@ const restoredMigration = require('../models/migrations/20261022150000_scheduled
 const restoreKeyMigration = require('../models/migrations/20261022160000_scheduled_emails_restore_key');
 const sweepIndexMigration = require('../models/migrations/20261022170000_scheduled_emails_sweep_indexes');
 const cancelledIndexMigration = require('../models/migrations/20261022180000_scheduled_emails_cancelled_index_drop_restore_key');
+const copiesMigration = require('../models/migrations/20261222180000_scheduled_emails_cc_bcc');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('scheduled emails on PostgreSQL', () => {
@@ -80,6 +81,7 @@ jest.setTimeout(30000);
     await restoreKeyMigration.up(database);
     await sweepIndexMigration.up(database);
     await cancelledIndexMigration.up(database);
+    await copiesMigration.up(database);
     // Minimal stand-ins for the tables the sender reads beside its own.
     await database.schema.createTable('notifications', (t) => {
       t.increments('id'); t.string('recipient_type'); t.jsonb('metadata');
@@ -131,6 +133,24 @@ jest.setTimeout(30000);
     expect(await row(first.body.scheduled.id)).toMatchObject({ status: 'sent', gmail_message_id: 'gmail-fixture-1', attempts: 1 });
     expect((await sendDueScheduledEmails()).results).toEqual([]);
     expect(gmail.sendMessage).toHaveBeenCalledTimes(1);
+    expect((await call('GET', '/scheduled')).body.emails).toEqual([]);
+  });
+
+  test('Cc and Bcc are listed, and go out with the email', async () => {
+    const { body } = await queue({ cc: 'Pat Fixture <pat@example.invalid>, sam@example.invalid', bcc: 'office@example.invalid' });
+    const copies = { cc: 'pat@example.invalid, sam@example.invalid', bcc: 'office@example.invalid' };
+    expect((await call('GET', '/scheduled')).body.emails[0]).toMatchObject(copies);
+    await makeDue(body.scheduled.id);
+    gmail.sendMessage.mockResolvedValue({ id: 'gmail-fixture-copies' });
+    await sendDueScheduledEmails();
+    expect(gmail.sendMessage.mock.calls[0][5]).toMatchObject(copies);
+  });
+
+  test('a bad Cc address queues nothing, and voids the key so a late copy cannot queue', async () => {
+    const clientKey = randomUUID();
+    const refused = await queue({ clientKey, cc: 'pat@example.invalid, sam' });
+    expect(refused).toEqual({ status: 400, body: { error: 'Check the Cc address "sam".', keyChecked: true } });
+    expect((await queue({ clientKey })).body.scheduled.status).toBe('cancelled');
     expect((await call('GET', '/scheduled')).body.emails).toEqual([]);
   });
 
