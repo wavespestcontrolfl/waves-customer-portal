@@ -480,17 +480,20 @@ jest.setTimeout(30000);
     } finally { lawnCheck.mockRestore(); }
   });
 
-  test('the older sprinkler save takes its locks in the same order as this card, so the two cannot deadlock', async () => {
-    const route = require('../routes/admin-lawn-assessment').stack.find((layer) => layer.route?.path === '/irrigation-capture').route;
+  test.each([
+    ['the older sprinkler save', '/irrigation-capture', { irrigation_run_minutes: 20 }],
+    ['the mowing day save', '/mowing-day', { mowingDay: 'Tue' }],
+  ])('%s takes its locks in the same order as this card, so the two cannot deadlock', async (_name, path, body) => {
+    const route = require('../routes/admin-lawn-assessment').stack.find((layer) => layer.route?.path === path).route;
     const locks = [];
     const note = ({ sql }) => { if (/pg_advisory_xact_lock/.test(sql)) locks.push('preferences'); else if (/scheduled_services.*for update/s.test(sql)) locks.push('visit'); };
     database.on('query', note);
     try {
       const reply = await new Promise((resolve, reject) => {
         const res = { status: (code) => ({ json: (body) => resolve({ code, body }) }), json: (body) => resolve({ code: 200, body }) };
-        route.stack.at(-1).handle({ ...tech(), body: { customerId, serviceId: visitId, irrigation_run_minutes: 20 } }, res, reject);
+        route.stack.at(-1).handle({ ...tech(), body: { customerId, serviceId: visitId, ...body } }, res, reject);
       });
-      expect(reply).toMatchObject({ code: 200 });
+      if (path === '/irrigation-capture') expect(reply).toMatchObject({ code: 200 });
     } finally { database.removeListener('query', note); }
     expect(locks.slice(0, 2)).toEqual(['preferences', 'visit']);
   });
