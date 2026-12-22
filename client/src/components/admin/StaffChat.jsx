@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pilcrow, Plus } from "lucide-react";
 import { ActionFeedback, Button, Textarea } from "../ui";
 import { useTechNavigationLock } from "../tech/TechNavigationLock";
@@ -149,6 +149,11 @@ function useAutoListen(autoListen, dictation) {
   }, [ready, dictation]);
 }
 
+function useDraftNotice(onDraft, parts) {
+  const drafting = parts.some(Boolean);
+  useEffect(() => { onDraft?.(drafting); }, [onDraft, drafting]);
+}
+
 // The composer can stay mounted behind another Messages tab: the mic must not go on listening there.
 export function useMicOffWhenHidden(active, { listening, starting, toggle, cancel }) {
   useEffect(() => {
@@ -164,8 +169,9 @@ export function useMicOffWhenHidden(active, { listening, starting, toggle, cance
  * goes as a new message: the server answers a clientId it already has with its first copy, and the edit would be lost.
  * onSending(true|false): whoever can close the composer keeps it open meanwhile, or a failed send would lose all that.
  * Leaving the page is held the same way.
+ * onDraft(true|false): whether an answer is under way, typed, spoken or with a photo.
  */
-export function StaffChatComposer({ path, fields, onSent, onSending, active = true, autoListen, paragraphBreak }) {
+export function StaffChatComposer({ path, fields, onSent, onSending, onDraft, active = true, autoListen, paragraphBreak }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -177,10 +183,13 @@ export function StaffChatComposer({ path, fields, onSent, onSending, active = tr
   const dict = useSmsComposerDictation({ selectedCustomerId: null, toNumber: "", msgBody: text, smsComposerRef: inputRef, setMsgBody: setText, disabled: sending });
   useAutoListen(autoListen, dict.dictation);
   useMicOffWhenHidden(active, dict.dictation);
+  useDraftNotice(onDraft, [text.trim(), photos.length, dict.dictation.listening, dict.hearing]);
 
   const post = async () => {
     const form = new FormData();
-    if (attempt.current.text !== text || attempt.current.photos !== photos) attempt.current = { id: uuid(), text, photos };
+    const about = JSON.stringify(fields);
+    const same = attempt.current.text === text && attempt.current.photos === photos && attempt.current.about === about;
+    if (!same) attempt.current = { id: uuid(), text, photos, about };
     form.append("clientId", attempt.current.id);
     form.append("body", text.trim());
     Object.entries(fields || {}).forEach(([key, value]) => { if (value) form.append(key, value); });
@@ -243,15 +252,26 @@ export function StaffChatComposer({ path, fields, onSent, onSending, active = tr
   );
 }
 
+// The messages of a read, and the ones sent from here that it does not have yet.
+function withSent(data, sent) {
+  if (!data?.messages) return data;
+  const known = new Set(data.messages.map((message) => message.id));
+  const missing = sent.filter((message) => !known.has(message.id));
+  if (!missing.length) return data;
+  return { ...data, messages: [...data.messages, ...missing].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)) };
+}
+
 // A GET that keeps the last good answer when a refresh fails. Reads overlap on a slow connection, so any answer newer than
 // the one on screen is shown: waiting for the last one asked shows nothing while every read outlasts the poll.
+// addSent shows a message the server has saved at once, whether or not the next read gets through.
 export function useStaffChatRead(path) {
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
+  const [sent, setSent] = useState([]);
   const asked = useRef(0);
   const shown = useRef(0);
   // An answer for the path before this one is dropped.
-  useEffect(() => () => { shown.current = asked.current; }, [path]);
+  useEffect(() => () => { shown.current = asked.current; setSent([]); }, [path]);
   const load = useCallback(async () => {
     if (!path) return;
     asked.current += 1;
@@ -263,5 +283,7 @@ export function useStaffChatRead(path) {
       if (request > shown.current) setFailed(true);
     }
   }, [path]);
-  return { data, failed, load };
+  const addSent = useCallback((message) => setSent((prev) => [...prev, message]), []);
+  const merged = useMemo(() => withSent(data, sent), [data, sent]);
+  return { data: merged, failed, load, addSent };
 }

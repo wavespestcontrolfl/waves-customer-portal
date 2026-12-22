@@ -9,6 +9,9 @@ import { getAdminAuthToken } from '../../lib/adminAuth';
 import { dispatchVoiceCommand, normalizeVoiceCommand, useGlassesVoiceCommands, WAVES_VOICE_COMMANDS, WAVES_VOICE_EVENT } from './wavesVoiceCommands';
 import './tech-field.css';
 
+// How long a spoken call for help waits to learn whether Message office is on, before it opens SOS.
+const HELP_WAIT_MS = 4000;
+
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 async function fetchVoiceAnswer(kind) {
@@ -54,6 +57,20 @@ function useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navig
   return [voiceCard, setVoiceCard];
 }
 
+// "Need office help" or "Message office" by voice opens the chat when it is on, and SOS when it is not. Said as the app
+// starts, it waits for the answer to that first; with no answer in time it opens SOS.
+function useSpokenHelp({ enabled, known, setOpen }, setSosOpen) {
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    if (!asked) return undefined;
+    const open = () => { setAsked(false); (enabled ? setOpen : setSosOpen)(true); };
+    if (known) { open(); return undefined; }
+    const timer = setTimeout(open, HELP_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [asked, enabled, known, setOpen, setSosOpen]);
+  return useCallback(() => setAsked(true), []);
+}
+
 function VoiceAnswerBanner({ card, onClose }) {
   if (!card) return null;
   return (
@@ -87,9 +104,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
   useEffect(() => { rootRef.current?.closest('.admin-main')?.scrollTo?.({ top: 0, behavior: 'instant' }); }, [pathname, visitKey]);
   const { navigationBusy, setNavigationBusy } = useTechNavigationLock();
   const messageOffice = useMessageOffice({ active: techRole === 'technician' });
-  const { enabled: askEnabled, setOpen: setAskOpen } = messageOffice;
-  // "Need office help" or "Message office" by voice opens this chat once it is on. Until then it opens SOS, as before.
-  const openHelp = useCallback(() => (askEnabled ? setAskOpen(true) : setSosOpen(true)), [askEnabled, setAskOpen]);
+  const openHelp = useSpokenHelp(messageOffice, setSosOpen);
   const [voiceCard, setVoiceCard] = useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, openHelp });
   const documentsRoute = Boolean(matchPath(`${base}/documents`, pathname));
   const todayRoute = Boolean(matchPath(base, pathname));

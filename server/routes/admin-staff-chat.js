@@ -3,8 +3,8 @@
  *
  *   GET  /threads                 -> { enabled, threads }   ({ enabled: false } while dark or for any other admin)
  *   GET  /threads/:technicianId   -> { technician, messages }
- *   POST /threads/:technicianId/read   { messageId } -> { ok }
- *   POST /threads/:technicianId/reply  multipart { clientId, body, photos[] } -> 201 { message }
+ *   POST /threads/:technicianId/read   { messageIds } -> { ok }
+ *   POST /threads/:technicianId/reply  multipart { clientId, body, replyToId, photos[] } -> 201 { message }
  *
  * Owner login only (requireFullAccess): the questions go to the owner and nobody else (owner 2026-12-22).
  */
@@ -41,15 +41,15 @@ router.get('/threads/:technicianId', requireFullAccess, handle(async (req, res) 
 }));
 
 router.post('/threads/:technicianId/read', requireFullAccess, handle(async (req, res) => {
-  await staffChat.markRead(req.params.technicianId, req.body?.messageId);
+  await staffChat.markRead(req.params.technicianId, req.body?.messageIds);
   res.json({ ok: true });
 }));
 
 router.post('/threads/:technicianId/reply', requireFullAccess, staffChatUpload, handle(async (req, res) => {
-  const { clientId, body } = req.body || {};
+  const { clientId, body, replyToId } = req.body || {};
   const message = await staffChat.answerTechnician({
     technicianId: req.params.technicianId, ownerId: req.technicianId,
-    clientId, body, files: req.files,
+    clientId, body, replyToId, files: req.files,
   });
   res.status(201).json({ message });
 }));

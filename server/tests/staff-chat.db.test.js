@@ -25,7 +25,7 @@ const { technicianMayReach } = require('../middleware/technician-scope');
 
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
-const PNG = Buffer.from('iVBORw0KGgo=', 'base64');
+const PNG = Buffer.from('89504e470d0a1a0a0000000d', 'hex');
 
 test('a technician reaches only his own Message office routes', () => {
   const id = crypto.randomUUID();
@@ -61,7 +61,7 @@ describeDb('Message office', () => {
   const form = (fields, files = []) => {
     const data = new FormData();
     Object.entries({ clientId: crypto.randomUUID(), body: 'Side gate is locked', ...fields }).forEach(([key, value]) => data.append(key, value));
-    files.forEach((type) => data.append('photos', new Blob([PNG], { type }), 'photo'));
+    files.forEach((file) => data.append('photos', new Blob([file.bytes || PNG], { type: file.type || file }), 'photo'));
     return data;
   };
   const ask = (who, fields, files) => call(who, 'POST', '/api/tech/office-chat', form(fields, files));
@@ -171,8 +171,8 @@ describeDb('Message office', () => {
   test('an answer alerts the technician, Got it shows to the owner, and only his own tap counts', async () => {
     const question = (await ask('tech')).body.message;
     const url = `/api/admin/staff-chat/threads/${staff.tech.id}`;
-    expect((await call('owner', 'POST', `${url}/read`, { messageId: question.id })).status).toBe(200);
-    const answer = await call('owner', 'POST', `${url}/reply`, form({ body: 'Ring the bell' }));
+    expect((await call('owner', 'POST', `${url}/read`, { messageIds: [question.id] })).status).toBe(200);
+    const answer = await call('owner', 'POST', `${url}/reply`, form({ body: 'Ring the bell', replyToId: question.id }));
     expect(answer.status).toBe(201);
     await settle();
     const [ids, notice] = push.sendToAdminUsers.mock.calls.at(-1);
@@ -185,6 +185,50 @@ describeDb('Message office', () => {
     expect((await call('tech', 'POST', `/api/tech/office-chat/${answer.body.message.id}/got-it`)).status).toBe(200);
     const { messages } = (await get('owner', url)).body;
     expect(messages.at(-1).gotItAt).toBeTruthy();
+  });
+
+  test('an answer keeps the question it was written for, and a newer question still needs a reply', async () => {
+    const url = `/api/admin/staff-chat/threads/${staff.tech.id}`;
+    const reply = (replyToId) => call('owner', 'POST', `${url}/reply`, form({ body: 'Ring the bell', replyToId }));
+    const needsReply = async () => (await get('owner', '/api/admin/staff-chat/threads')).body.threads.find((t) => t.technicianId === staff.tech.id).needsReply;
+    const first = (await ask('tech')).body.message;
+    const second = (await ask('tech', { body: 'Dog in the yard' })).body.message;
+    const answer = (await reply(first.id)).body.message;
+    expect(answer.replyToId).toBe(first.id);
+    expect((await get('tech', '/api/tech/office-chat')).body.messages.at(-1).replyToId).toBe(first.id);
+    expect(await needsReply()).toBe(true);
+    await reply(second.id);
+    expect(await needsReply()).toBe(false);
+  });
+
+  test('a badly formed or foreign reply is refused in plain words', async () => {
+    const mine = (await ask('tech')).body.message;
+    const theirs = (await ask('other')).body.message;
+    const reply = (technicianId, replyToId) => call('owner', 'POST', `/api/admin/staff-chat/threads/${technicianId}/reply`, form(replyToId ? { replyToId } : {}));
+    for (const [technicianId, replyToId, status] of [['not-an-id', mine.id, 400], [staff.tech.id, 'x', 400], [staff.tech.id, null, 400], [staff.tech.id, theirs.id, 404]]) {
+      const refused = await reply(technicianId, replyToId);
+      expect(refused.status).toBe(status);
+      expect(refused.body.error).toMatch(/Go back and open/);
+    }
+  });
+
+  test('Read and Got it cover only the messages that were on screen', async () => {
+    const url = `/api/admin/staff-chat/threads/${staff.tech.id}`;
+    const seen = (await ask('tech')).body.message;
+    const answer = (await call('owner', 'POST', `${url}/reply`, form({ replyToId: seen.id }))).body.message;
+    // Saved after the screen was drawn, with an earlier time on them: a slower save.
+    const late = { technician_id: staff.tech.id, body: 'Late', created_at: new Date(Date.now() - 60000) };
+    const [question, reply] = await db('staff_chat_messages').insert([
+      { ...late, sender: 'technician', sender_id: staff.tech.id, client_id: crypto.randomUUID() },
+      { ...late, sender: 'owner', sender_id: staff.owner.id, client_id: crypto.randomUUID(), reply_to_id: seen.id },
+    ]).returning('id');
+    expect((await call('owner', 'POST', `${url}/read`, { messageIds: [seen.id] })).status).toBe(200);
+    expect((await call('tech', 'POST', `/api/tech/office-chat/${answer.id}/got-it`)).status).toBe(200);
+    const rows = await db('staff_chat_messages').where({ technician_id: staff.tech.id });
+    const row = (id) => rows.find((r) => r.id === id);
+    expect([row(seen.id).read_at, row(answer.id).acked_at].every(Boolean)).toBe(true);
+    expect([row(question.id).read_at, row(reply.id).acked_at]).toEqual([null, null]);
+    expect((await call('owner', 'POST', `${url}/read`, { messageIds: ['x'] })).status).toBe(404);
   });
 
   test("another technician's stop is left off, and the question still goes", async () => {
@@ -239,7 +283,12 @@ describeDb('Message office', () => {
 
   test('an empty message, a non-photo and a fifth photo are refused in plain words', async () => {
     expect((await ask('tech', { body: '  ' })).body.error).toBe('Type a message or add a photo.');
-    expect((await ask('tech', {}, ['application/pdf'])).status).toBe(415);
+    // The bytes decide, not the type the upload claims.
+    const page = Buffer.from('<html><script>alert(1)</script></html>');
+    expect((await ask('tech', {}, [{ bytes: page, type: 'image/png' }])).status).toBe(415);
+    expect(photos.putPhotoBuffer).not.toHaveBeenCalled();
+    expect((await ask('tech', {}, ['application/pdf'])).status).toBe(201);
+    expect(photos.putPhotoBuffer).toHaveBeenCalledWith(expect.stringMatching(/\.png$/), PNG, 'image/png');
     expect((await ask('tech', {}, Array(5).fill('image/png'))).body.error).toBe('A message holds up to 4 photos.');
   });
 });

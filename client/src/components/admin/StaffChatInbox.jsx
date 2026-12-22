@@ -112,11 +112,15 @@ export function StaffInboxPane({ chat, dictation, className, children }) {
   );
 }
 
-function Bubble({ message }) {
+const wordsOf = (message) => message?.body || "Photo";
+
+// `asked` is set on an answer whose question is not the one right above it.
+function Bubble({ message, asked }) {
   const mine = message.sender === "owner";
   return (
     <div id={`sms-message-${message.id}`} className={cn("flex", mine ? "justify-end" : "justify-start")}>
       <div className={cn("max-w-[75%] rounded-md border-hairline px-3.5 py-2.5", mine ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-200 bg-zinc-50 text-zinc-900")}>
+        {asked && <div className="truncate text-14 opacity-80">Answer to: {wordsOf(asked)}</div>}
         {message.visitLabel && <div className="text-14 font-semibold">At {message.visitLabel}</div>}
         {message.body && <div className="whitespace-pre-wrap break-words text-ui-body leading-normal">{message.body}</div>}
         <StaffChatPhotos photos={message.photos} />
@@ -128,12 +132,43 @@ function Bubble({ message }) {
   );
 }
 
+// The question each answer is for, where a newer question sits between the two.
+function askedAbove(messages, index) {
+  const { replyToId } = messages[index];
+  const above = messages.slice(0, index).filter((message) => message.sender === "technician").at(-1);
+  return replyToId && above?.id !== replyToId ? messages.find((message) => message.id === replyToId) : null;
+}
+
+// An answer belongs to the newest question on screen when it was begun. One that lands meanwhile does not take it over;
+// the owner is told which question the answer goes to, and can move it to the new one.
+function useAnswering(asks) {
+  const newest = asks.at(-1);
+  const newestId = useRef(null);
+  newestId.current = newest?.id || null;
+  const [heldId, setHeldId] = useState(null);
+  const onDraft = useCallback((drafting) => setHeldId(drafting ? newestId.current : null), []);
+  const held = asks.find((ask) => ask.id === heldId);
+  return { question: held || newest, late: Boolean(held && held !== newest), onDraft, moveToNewest: () => setHeldId(newestId.current) };
+}
+
+function AnsweringNote({ answering, disabled }) {
+  if (!answering.late) return null;
+  return (
+    <div role="status" className="mb-2 flex items-center gap-2 text-14 text-ink-secondary">
+      <span className="min-w-0 flex-1 truncate">Answering: {wordsOf(answering.question)}</span>
+      <Button size="sm" variant="primary" className="min-h-11" disabled={disabled} onClick={answering.moveToNewest}>Answer the new one</Button>
+    </div>
+  );
+}
+
 export function StaffChatThread({ technicianId, active = true, onBack }) {
   const base = `/admin/staff-chat/threads/${encodeURIComponent(technicianId)}`;
-  const { data, failed, load } = useStaffChatRead(base);
+  const { data, failed, load, addSent } = useStaffChatRead(base);
   useVisiblePoll(load, THREAD_MS, active);
   const newest = data?.messages.at(-1);
-  const newestAsk = data?.messages.filter((message) => message.sender === "technician").at(-1)?.id;
+  const asks = (data?.messages || []).filter((message) => message.sender === "technician");
+  const askIds = asks.map((ask) => ask.id).join();
+  const answering = useAnswering(asks);
   const [sending, setSending] = useState(false);
   const listRef = useRef(null);
   const endRef = useRef(null);
@@ -144,9 +179,9 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
   }, [newest?.id, active]);
   // Read means on screen: a poll can answer behind another tab or app. Coming back makes the read, or a failed one again.
   const markRead = useCallback(() => {
-    adminFetch(`${base}/read`, { method: "POST", body: JSON.stringify({ messageId: newestAsk }) }).catch(() => {});
-  }, [base, newestAsk]);
-  useVisiblePoll(markRead, null, active && Boolean(newestAsk));
+    adminFetch(`${base}/read`, { method: "POST", body: JSON.stringify({ messageIds: askIds.split(",") }) }).catch(() => {});
+  }, [base, askIds]);
+  useVisiblePoll(markRead, null, active && Boolean(askIds));
   return (
     <Card className="p-5">
       <div className="staff-conversation-header mb-4 flex items-center gap-2 border-b border-hairline border-zinc-200 pb-3">
@@ -156,9 +191,17 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
       </div>
       {failed && !data && <ActionFeedback error onRetry={load}>Could not open this thread.</ActionFeedback>}
       <div ref={listRef} className="flex flex-col gap-2 md:max-h-[500px] md:overflow-y-auto">
-        {data?.messages.map((message) => <Bubble key={message.id} message={message} />)}
+        {data?.messages.map((message, i) => <Bubble key={message.id} message={message} asked={askedAbove(data.messages, i)} />)}
       </div>
-      {data && <div ref={endRef} className="mt-4 scroll-mb-36"><StaffChatComposer path={`${base}/reply`} onSent={load} onSending={setSending} active={active} paragraphBreak /></div>}
+      {data && (
+        <div ref={endRef} className="mt-4 scroll-mb-36">
+          <AnsweringNote answering={answering} disabled={sending} />
+          <StaffChatComposer
+            path={`${base}/reply`} fields={{ replyToId: answering.question?.id }} active={active} paragraphBreak
+            onDraft={answering.onDraft} onSending={setSending} onSent={(message) => { addSent(message); load(); }}
+          />
+        </div>
+      )}
     </Card>
   );
 }
