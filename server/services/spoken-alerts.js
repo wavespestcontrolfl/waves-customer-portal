@@ -1,0 +1,194 @@
+'use strict';
+
+// Spoken alerts for the glasses, step 1 (owner 2026-12-21, "ok start"): the server decides what Waves would say and
+// writes it to spoken_alerts. Nothing speaks and nothing is sent.
+//
+// Two triggers:
+//   - noteText: a customer's text, after its own alert was handed off. Speaks only while the engine is off.
+//   - noteEngineOff: the truck's trip-end. Collects the texts he has not read and has not heard.
+// Only customers on that day's route count, and only the technician who has both the truck and the visit.
+// An engine state that is unknown or older than 12 hours counts as driving.
+//
+// Callers never wait for these and never see an error. No word of a text, no name and no phone number is stored or
+// logged: a row holds message ids and topic codes.
+const db = require('../models/db');
+const logger = require('./logger');
+const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { phoneIdentityKey } = require('../utils/phone');
+const { isSmsReaction, isCourtesyOnly } = require('./sms-intent');
+const { normalizeEventType, tripEndTime, tripIdentity, tripStartTime } = require('./bouncie-payload');
+
+const ENGINE_STATE_MAX_MS = 12 * 60 * 60 * 1000;
+// A parked message is worth hearing for 90 seconds from the trip-end's own time.
+const PARKED_VALID_MS = 90 * 1000;
+// The arrival mark lands a median 12 seconds before the engine goes off. An older arrival is an earlier stop.
+const ARRIVED_THIS_TRIP_MS = 10 * 60 * 1000;
+const OFF_ROUTE_STATUSES = ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show'];
+// The inbound texts that ring an alert. A picker answer ("1") or an applicant's reply is consumed under another type.
+const ALERTED_TEXT_TYPES = ['inbound', 'domain_lead', 'van_lead', 'lead_intake', 'mail_home_text_to_book'];
+
+// The first match wins. Time words are the loosest ("here", "home", "today"), so they come last.
+const TOPICS = [
+  ['way_in', /\b(?:gates?|codes?|keys?|lock(?:s|ed|box)?|unlock(?:ed)?|open|doors?|side yard|fence|garage)\b/i],
+  ['bill', /\b(?:bill(?:s|ed|ing)?|invoices?|pay\w*|paid|charge\w*|cards?|prices?|costs?|quotes?|receipts?|refund\w*)\b/i],
+  ['pet', /\b(?:dogs?|cats?|pets?|pupp(?:y|ies))\b/i],
+  ['work', /\b(?:ants?|roach\w*|spiders?|bugs?|termites?|rats?|mice|mouse|rodents?|wasps?|bees?|mosquito\w*|fleas?|ticks?|weeds?|grass|lawn|brown|sod|fertiliz\w*|spray\w*|treat\w*)\b/i],
+  ['photo', /\b(?:photos?|pictures?|pics?)\b/i],
+  ['time', /\b(?:time|when|today|tomorrow|morning|afternoon|\d{1,2}\s*(?:am|pm)|arriv\w*|eta|late|early|resched\w*|cancel\w*|appointment|coming|here|home|minutes?|hours?)\b/i],
+];
+
+function topicOf(body, hasPhoto = false) {
+  const text = String(body || '');
+  for (const [code, words] of TOPICS) {
+    if (words.test(text) || (code === 'photo' && hasPhoto)) return code;
+  }
+  return 'none';
+}
+
+const hasPhotoOf = (row) => Array.isArray(row.metadata?.media) && row.metadata.media.length > 0;
+
+// "ok", "thanks" and every tapback stay silent, also when they answer a question. A photo is never quiet.
+function isQuietText(row) {
+  if (isSmsReaction(row.message_body)) return true;
+  if (hasPhotoOf(row)) return false;
+  return !String(row.message_body || '').trim() || isCourtesyOnly(row.message_body, { awaitingAnswer: false });
+}
+
+const textItem = (row) => ({ id: `text:${row.twilio_sid}`, code: topicOf(row.message_body, hasPhotoOf(row)) });
+
+// The later of trip-start and trip-end for this truck, by the event's own time (never later than when it reached us).
+// A tie, or a start with no time of its own, leans to driving. null = unknown.
+async function engineState(imei, now) {
+  const rows = await db('bouncie_webhook_log')
+    .where({ vehicle_imei: imei })
+    .whereIn('event_type', ['trip-start', 'tripStart', 'trip-end', 'tripEnd'])
+    .where('received_at', '>=', new Date(now.getTime() - ENGINE_STATE_MAX_MS))
+    .orderBy('id', 'desc').limit(20)
+    .select('event_type', 'payload', 'received_at');
+  let latest = null;
+  for (const row of rows) {
+    const on = normalizeEventType(row.event_type) === 'trip-start';
+    const receivedMs = new Date(row.received_at).getTime();
+    const statedMs = Date.parse(String(on ? tripStartTime(row.payload) : tripEndTime(row.payload)));
+    if (!on && !Number.isFinite(statedMs)) continue;
+    const atMs = Number.isFinite(statedMs) ? Math.min(statedMs, receivedMs) : receivedMs;
+    if (!latest || atMs > latest.atMs || (atMs === latest.atMs && on)) latest = { on, atMs };
+  }
+  return latest && now.getTime() - latest.atMs <= ENGINE_STATE_MAX_MS ? latest : null;
+}
+
+const routeOn = (now) => db('scheduled_services')
+  .where({ scheduled_date: etDateString(now) }).whereNotIn('status', OFF_ROUTE_STATUSES)
+  .select('id', 'customer_id', 'technician_id', 'status', 'arrived_at');
+
+// Complete is what sends the report, so a day with every visit completed has nothing left to say.
+const dayIsDone = (visits) => visits.every((visit) => visit.status === 'completed');
+
+const dayStart = (now) => parseETDateTime(`${etDateString(now)}T00:00`);
+
+// Today's unread texts worth saying, each with the customer it belongs to. A second phone on an account has no
+// customer on its row: the saved household contact names the customer.
+async function speakableTexts(now, messageSid = null) {
+  const query = db('sms_log as s')
+    .leftJoin('messages as m', function sameText() { this.on('m.twilio_sid', 's.twilio_sid').andOnVal('m.channel', 'sms'); })
+    .where('s.direction', 'inbound').whereIn('s.message_type', ALERTED_TEXT_TYPES)
+    .where('s.created_at', '>=', dayStart(now)).where('s.created_at', '<=', now)
+    .whereRaw('COALESCE(m.is_read, s.is_read, false) = false')
+    .orderBy('s.created_at')
+    .select('s.twilio_sid', 's.customer_id', 's.from_phone', 's.message_body', 's.metadata');
+  if (messageSid) query.where('s.twilio_sid', messageSid);
+  const rows = (await query).filter((row) => row.twilio_sid && !isQuietText(row));
+  const unlinked = rows.filter((row) => !row.customer_id).map((row) => row.from_phone);
+  const contacts = unlinked.length
+    ? await require('./sms-household-link').resolveSavedHouseholdSmsContactsBatch(db, unlinked) : new Map();
+  return rows.map((row) => ({
+    item: textItem(row),
+    customerId: row.customer_id || contacts.get(phoneIdentityKey(row.from_phone))?.customerId || null,
+  }));
+}
+
+async function heardIds(technicianId, now) {
+  const rows = await db('spoken_alerts').where({ technician_id: technicianId, outcome: 'dry_run' })
+    .where('created_at', '>=', dayStart(now)).select('items');
+  return new Set(rows.flatMap((row) => row.items.map((item) => item.id)));
+}
+
+const writeRow = (row) => db('spoken_alerts')
+  .insert({ ...row, dedupe_key: `${row.kind}:${row.trigger_ref}`, items: JSON.stringify(row.items || []) })
+  .onConflict('dedupe_key').ignore();
+
+async function decideText(messageSid, now) {
+  const [text] = await speakableTexts(now, messageSid);
+  if (!text?.customerId) return null;
+  const route = await routeOn(now);
+  const visits = route.filter((visit) => visit.customer_id === text.customerId);
+  if (!visits.length) return null;
+  const visit = visits.find((v) => v.status !== 'completed') || visits[0];
+  if (dayIsDone(route.filter((v) => v.technician_id === visit.technician_id))) return null;
+
+  const row = { technician_id: visit.technician_id, scheduled_service_id: visit.id };
+  const tech = visit.technician_id
+    ? await db('technicians').where({ id: visit.technician_id }).first('bouncie_imei') : null;
+  if (!tech?.bouncie_imei) return { ...row, outcome: 'other_tech' };
+  const engine = await engineState(tech.bouncie_imei, now);
+  if (!engine) return { ...row, outcome: 'no_engine_state' };
+  // Driving: the next trip-end picks this text up.
+  if (engine.on || (await heardIds(visit.technician_id, now)).has(text.item.id)) return null;
+  return { ...row, items: [text.item], engine_event_at: new Date(engine.atMs), outcome: 'dry_run' };
+}
+
+async function parkedItems(mine, current, technicianId, now) {
+  if (dayIsDone(mine)) return [];
+  const customers = new Set(mine.map((visit) => visit.customer_id));
+  const [texts, heard] = await Promise.all([speakableTexts(now), heardIds(technicianId, now)]);
+  const fresh = texts.filter((text) => customers.has(text.customerId) && !heard.has(text.item.id));
+  const here = (text) => text.customerId === current?.customer_id;
+  return [...fresh.filter(here), ...fresh.filter((text) => !here(text))].map((text) => text.item);
+}
+
+async function decideParked(tech, endedMs, now) {
+  if (!Number.isFinite(endedMs)) return { outcome: 'no_engine_state' };
+  const route = await routeOn(now);
+  const mine = route.filter((visit) => visit.technician_id === tech.id);
+  if (!mine.length) return { outcome: route.length ? 'other_tech' : 'nothing_to_say' };
+  const sinceArrival = (visit) => (visit.arrived_at ? Math.abs(endedMs - new Date(visit.arrived_at).getTime()) : Infinity);
+  const [current] = mine.filter((visit) => visit.status !== 'completed' && sinceArrival(visit) <= ARRIVED_THIS_TRIP_MS)
+    .sort((a, b) => sinceArrival(a) - sinceArrival(b));
+
+  const items = await parkedItems(mine, current, tech.id, now);
+  const row = { scheduled_service_id: current?.id || null, items };
+  if (!items.length) return { ...row, outcome: 'nothing_to_say' };
+  // Too late, or he already drove off: these items stay unheard for the next engine off.
+  const engine = await engineState(tech.bouncie_imei, now);
+  const droveOff = Boolean(engine?.on && engine.atMs >= endedMs);
+  return { ...row, outcome: droveOff || now.getTime() - endedMs > PARKED_VALID_MS ? 'expired' : 'dry_run' };
+}
+
+// Only the error's code or class is logged: a database error's message can hold the statement and its values.
+async function record(base, decide) {
+  try {
+    const decision = await decide();
+    if (decision) await writeRow({ ...base, ...decision });
+  } catch (err) {
+    logger.warn(`[spoken-alerts] ${base.kind} decision failed (${err.code || err.name || 'error'})`);
+    await writeRow({ ...base, outcome: 'error' }).catch(() => {});
+  }
+}
+
+async function noteText({ messageSid, now = new Date() }) {
+  if (!messageSid) return;
+  await record({ kind: 'text', trigger_ref: messageSid }, () => decideText(messageSid, now));
+}
+
+async function noteEngineOff({ tech, payload, now = new Date() }) {
+  const endedMs = Date.parse(String(tripEndTime(payload)));
+  const endedAt = Number.isFinite(endedMs) ? new Date(endedMs) : null;
+  const trip = tripIdentity(payload) || (endedAt && `${tech.id}:${endedAt.toISOString()}`);
+  if (!trip) return;
+  await record(
+    { kind: 'parked', trigger_ref: trip, technician_id: tech.id, engine_event_at: endedAt },
+    () => decideParked(tech, endedMs, now),
+  );
+}
+
+module.exports = { noteText, noteEngineOff, topicOf };
