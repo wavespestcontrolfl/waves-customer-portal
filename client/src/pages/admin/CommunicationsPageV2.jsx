@@ -156,6 +156,7 @@ const Customer360ProfileV2 = lazyPanel(
 );
 import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "../../lib/howToGuides";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { messagesHash, templateNavigation } from "./messageTemplateViews";
 import EmergencyContactsView from "../../components/tech/EmergencyContactsView";
 import {
   Badge,
@@ -435,9 +436,10 @@ const TABS = [
   { key: "messenger", label: "Messenger", Component: MessengerTabV2, summary: "/admin/messenger/summary", countField: "unanswered" },
   { key: "queue", label: "Queue" },
   { key: "owed", label: "Promises" },
-  { key: "templates", label: "Text templates" },
-  { key: "email_templates", label: "Email templates" },
-  { key: "events", label: "Automations" },
+  // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
+  { key: "templates", label: "Templates" },
+  { key: "email_templates", label: "Email templates", hiddenFromNav: true },
+  { key: "events", label: "Automations", hiddenFromNav: true },
   { key: "call_routing", label: "Routing" },
   { key: "emergency", label: "Emergency" },
   { key: "triage", label: "Triage", hiddenFromNav: true },
@@ -4786,12 +4788,10 @@ export default function CommunicationsPageV2() {
     if (activeTab === "sms" && smsTargetKey) setOpenedSmsTarget(smsTargetKey);
   }, [activeTab, smsTargetKey]);
   const visitedTabs = useVisitedTabs(tab, activeTab);
-  const selectTab = (nextTab) => {
+  const selectTab = (nextTab, view) => {
     if (nextTab !== tab) refreshInboxCounts();
     setTab(nextTab);
-    const params = new URLSearchParams(location.hash.replace(/^#/, ""));
-    params.set("tab", nextTab);
-    navigate({ pathname: location.pathname, search: location.search, hash: `#${params}` });
+    navigate({ pathname: location.pathname, search: location.search, hash: messagesHash(location.hash, nextTab, view) });
   };
 
   useCommunicationsHashSync(tabs, tab, location, setTab);
@@ -4806,8 +4806,9 @@ export default function CommunicationsPageV2() {
     sections: tabs.filter((t) => !t.hiddenFromNav)
       .map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),
     activeKey: activeTab,
-    onSectionChange: selectTab,
+    onSectionChange: (key) => selectTab(key),
     ariaLabel: "Messages section",
+    ...templateNavigation(activeTab, location.hash, selectTab),
   };
 
   return (
