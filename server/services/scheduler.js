@@ -1116,6 +1116,17 @@ async function runOutboundCommsCatcherCron() {
   }
 }
 
+// Reschedule page follow-up (owner 2026-12-21, "ok build"): a plan customer who opened the reschedule page and did not
+// move the visit within 2 hours gets one in-app office alert. Sends no text and no email. Shares the 15-minute reminder
+// tick and runs last, so it can never delay or stop a customer reminder.
+async function runRescheduleLeftTick() {
+  try {
+    await runExclusive('reschedule-left-sweep', () => require('./reschedule-follow-up').runRescheduleLeftSweep());
+  } catch (err) {
+    logger.error(`Reschedule page follow-up failed: ${err.message}`);
+  }
+}
+
 async function runAppointmentRemindersAndCatcherTick() {
   try {
     await runExclusive('appointment-reminders', async () => {
@@ -1128,6 +1139,7 @@ async function runAppointmentRemindersAndCatcherTick() {
     logger.error(`Reminder check failed: ${err.message}`);
   }
   await runOutboundCommsCatcherCron();
+  await runRescheduleLeftTick();
 }
 
 async function runThreeMinuteInboxAndRescueTick() {
@@ -11314,7 +11326,7 @@ function initScheduledJobs() {
   cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
 
-  scheduleMorningOpsRetryAndRescheduleFollowUp();
+  registerDeployKillRetry('morning-ops-audit-email', runMorningOpsAuditTick);
 
   logger.info('Scheduled jobs initialized');
 }
@@ -11327,20 +11339,6 @@ function runMorningOpsAuditTick() {
     const res = await require('./morning-ops-audit-email').runMorningOpsAuditEmail({ nowDate: new Date() });
     if (res && res.error === true) throw new Error('morning-ops audit email delivery failed');
   }).catch((err) => logger.error(`[morning-ops-audit] cron failed: ${err.message}`));
-}
-
-function scheduleMorningOpsRetryAndRescheduleFollowUp() {
-  registerDeployKillRetry('morning-ops-audit-email', runMorningOpsAuditTick);
-  scheduleRescheduleLeftSweep();
-}
-
-// EVERY 15 MIN — Reschedule page follow-up (owner 2026-12-21, "ok build"). A plan customer who opened the reschedule page
-// and did not move the visit within 2 hours: one in-app office alert per visit. Sends no text and no email.
-function scheduleRescheduleLeftSweep() {
-  cron.schedule('*/15 * * * *', () => (
-    runExclusive('reschedule-left-sweep', () => require('./reschedule-follow-up').runRescheduleLeftSweep())
-      .catch((err) => logger.error(`Reschedule page follow-up failed: ${err.message}`))
-  ), { timezone: 'America/New_York' });
 }
 
 // Banking sync is a passive Stripe→DB mirror with no customer-facing side
