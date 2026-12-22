@@ -62,6 +62,11 @@ jest.mock('../services/token-health', () => ({
   getAll: jest.fn(),
 }));
 
+const mockActivityCounts = jest.fn(async () => ({}));
+jest.mock('../services/integration-activity', () => ({
+  getIntegrationActivityCounts: (...args) => mockActivityCounts(...args),
+}));
+
 const tokenHealth = require('../services/token-health');
 const { getEnvPresence, getIntegrationHealth } = require('../services/integration-health');
 const { getIntegrationEnvKeys } = require('../config/integration-registry');
@@ -83,6 +88,7 @@ describe('integration health', () => {
     mockPlaidStatus.configured = false;
     mockPlaidStatus.tokenKey = false;
     mockPlaidStatus.items = [];
+    mockActivityCounts.mockResolvedValue({});
   });
 
   afterAll(() => {
@@ -335,6 +341,21 @@ describe('integration health', () => {
     expect(byId.sam_gov.health.checkMode).toBe('sync');
     expect(byId.perplexity.health.status).toBe('connected');
     expect(byId.perplexity.health.checkMode).toBe('sync');
+  });
+
+  test('attaches Step 3 activity payloads to tracked cards and null to untracked cards', async () => {
+    tokenHealth.getAll.mockResolvedValue([]);
+    mockActivityCounts.mockResolvedValue({
+      twilio: { tracked: true, available: true, count: 120, label: '100 texts · 20 calls (30d)', window: '30d' },
+      sendgrid: { tracked: true, available: false, count: null, label: null, window: '30d' },
+    });
+
+    const result = await getIntegrationHealth();
+    const byId = Object.fromEntries(result.integrations.map((i) => [i.id, i]));
+
+    expect(byId.twilio.activity).toMatchObject({ tracked: true, available: true, label: '100 texts · 20 calls (30d)' });
+    expect(byId.sendgrid.activity).toMatchObject({ tracked: true, available: false, count: null, label: null });
+    expect(byId.railway.activity).toBeNull();
   });
 
   test('Perplexity reads Paused, not degraded, when the owner turned the mention checks off', async () => {
