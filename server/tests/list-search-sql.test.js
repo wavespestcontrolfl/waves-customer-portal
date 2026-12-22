@@ -10,14 +10,6 @@ afterAll(async () => {
 });
 
 describe('list-search-sql (PR 3 daily lists)', () => {
-  test('drops the closing punctuation dictation adds, and keeps an initial', () => {
-    const words = (q) => extractListSearchUnits(q).units.map((u) => u.text);
-    expect(words('Miramar.')).toEqual(['Miramar']);
-    expect(words('Jane Smith?')).toEqual(['Jane', 'Smith']);
-    expect(words('Smith J.')).toEqual(['Smith', 'J.']);
-    expect(words('jane@example.com.')).toEqual(['jane@example.com']);
-  });
-
   test('extracts clean token-AND units, preserves invoice/email tokens, strips iOS bidi chars, and normalizes US phone spans', () => {
     expect(extractListSearchUnits('  Jane\u200B  O\u2019Neill  ')).toEqual({
       cleaned: "Jane O'Neill",

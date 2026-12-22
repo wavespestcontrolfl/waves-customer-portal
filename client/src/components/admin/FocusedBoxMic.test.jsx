@@ -369,6 +369,15 @@ describe("FocusedBoxMic", () => {
     expect(clipRequests[0]).toContain("channel=search");
   });
 
+  it("sends a legacy search box as a search whatever its label says, so the closing period is dropped", async () => {
+    stubServer({ available: true });
+    await mount(<InlineSearchInput aria-label="Neighborhoods" defaultValue="" />);
+    await focusBox("Neighborhoods");
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await waitFor(() => expect(clipRequests[0]).toContain("channel=search"));
+  });
+
   it("shows timer, level meter, and Cancel button while recording; Cancel and Escape discard without uploading", async () => {
     stubServer({ available: true });
     await mount(<textarea aria-label="notes" defaultValue="Keep me" />);

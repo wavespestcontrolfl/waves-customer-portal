@@ -1238,6 +1238,26 @@
       "status": "unmapped"
     },
     {
+      "id": "06a6411755985f46c5272fbf",
+      "module": "CredentialsPage.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/CredentialsPage.jsx",
+        "line": 218,
+        "handler": "onRestore"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/credentials/:param/restore",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "QPGHHWogQAv5aXD53fcwS3F7_7Z2WWIfOjM_0lluMj4",
+      "exception": {
+        "review": "Admin audit program, compliance lane (owner 2026-12-19): Restore on an archived credential card. POST /api/admin/credentials/:id/restore (router.use adminAuthenticate + requireAdmin) clears archived_at of an archived row only, logs credential_restored, and answers 404 for a row that is not archived. Tests: server/tests/admin-credentials-route.test.js, client/src/pages/admin/CredentialsPage.test.jsx.",
+        "reason": "Restoring a public credential puts it back on service reports and the public credentials feed, so it stays an owner action on the Credentials tab; no Intelligence Bar tool is granted."
+      }
+    },
+    {
       "id": "06b2374b44df59ce22af4b84",
       "module": "shared admin",
       "ui": {

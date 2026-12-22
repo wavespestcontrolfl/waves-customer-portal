@@ -185,7 +185,7 @@ export function detectDictationChannel(el, pageData) {
   const explicit = String(el.getAttribute?.("data-dictation-channel") || "").trim();
   if (ALLOWED_CHANNELS.has(explicit)) return explicit;
   const hints = [el.getAttribute?.("name"), el.getAttribute?.("placeholder"), el.getAttribute?.("aria-label")].filter(Boolean).join(" ");
-  if (el.tagName === "INPUT" && (el.type === "search" || SEARCH_HINT_RE.test(hints))) return "search";
+  if (isSearchBar(el) || (el.tagName === "INPUT" && SEARCH_HINT_RE.test(hints))) return "search";
   if (SMS_HINT_RE.test(hints)) return "sms";
   if (pageData?.appointment_id || NOTE_HINT_RE.test(hints)) return "tech_note";
   return "general";

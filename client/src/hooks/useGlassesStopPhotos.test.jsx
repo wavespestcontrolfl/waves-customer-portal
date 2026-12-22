@@ -113,7 +113,7 @@ describe('top bar', () => {
     queue = [item('3')];
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
     fireEvent.click(await screen.findByRole('button', { name: /glasses controls/i }));
-    expect(await screen.findByText(/1 glasses photo is still on this phone/)).toBeInTheDocument();
+    expect(await screen.findByText(/Glasses photos still on this phone: 1\./)).toBeInTheDocument();
     expect(uploads).toHaveLength(2);
   });
 });
