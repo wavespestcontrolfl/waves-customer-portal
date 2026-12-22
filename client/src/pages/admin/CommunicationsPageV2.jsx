@@ -129,7 +129,7 @@ import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
-import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
+import SmsTemplatesScreen from "./SmsTemplatesScreen";
 import { LogCallApproval, callViaBridge } from "../../components/admin/CallBridgeLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
@@ -146,7 +146,7 @@ const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
 const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
 // These panels draw the Messages header themselves, with their sections as its second row.
-const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates", "owed"]);
+const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates", "owed", "templates"]);
 const NotificationEventsTabV2 = lazyPanel(() => import("./NotificationEventsTabV2"));
 const CallRoutingSettingsV2 = lazyPanel(() => import("../../components/admin/CallRoutingSettingsV2"));
 const Customer360ProfileV2 = lazyPanel(
@@ -156,6 +156,7 @@ const Customer360ProfileV2 = lazyPanel(
 import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "../../lib/howToGuides";
 import { PRICE_LINK_KEYS, customerLinkForCode } from "../../lib/quickLinkCodes";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { messagesHash, templateNavigation } from "./messageTemplateViews";
 import EmergencyContactsView from "../../components/tech/EmergencyContactsView";
 import {
   Badge,
@@ -435,9 +436,10 @@ const TABS = [
   { key: "messenger", label: "Messenger", Component: MessengerTabV2, summary: "/admin/messenger/summary", countField: "unanswered" },
   { key: "queue", label: "Queue" },
   { key: "owed", label: "Promises" },
-  { key: "templates", label: "Text templates" },
-  { key: "email_templates", label: "Email templates" },
-  { key: "events", label: "Automations" },
+  // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
+  { key: "templates", label: "Templates" },
+  { key: "email_templates", label: "Email templates", hiddenFromNav: true },
+  { key: "events", label: "Automations", hiddenFromNav: true },
   { key: "call_routing", label: "Routing" },
   // Opened from the top of Quick Links (owner 2026-12-21); a saved link to the tab still opens the same screen.
   { key: "emergency", label: "Emergency", hiddenFromNav: true },
@@ -4793,12 +4795,10 @@ export default function CommunicationsPageV2() {
     if (activeTab === "sms" && smsTargetKey) setOpenedSmsTarget(smsTargetKey);
   }, [activeTab, smsTargetKey]);
   const visitedTabs = useVisitedTabs(tab, activeTab);
-  const selectTab = (nextTab) => {
+  const selectTab = (nextTab, view) => {
     if (nextTab !== tab) refreshInboxCounts();
     setTab(nextTab);
-    const params = new URLSearchParams(location.hash.replace(/^#/, ""));
-    params.set("tab", nextTab);
-    navigate({ pathname: location.pathname, search: location.search, hash: `#${params}` });
+    navigate({ pathname: location.pathname, search: location.search, hash: messagesHash(location.hash, nextTab, view) });
   };
 
   useCommunicationsHashSync(tabs, tab, location, setTab);
@@ -4813,8 +4813,9 @@ export default function CommunicationsPageV2() {
     sections: tabs.filter((t) => !t.hiddenFromNav)
       .map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),
     activeKey: activeTab,
-    onSectionChange: selectTab,
+    onSectionChange: (key) => selectTab(key),
     ariaLabel: "Messages section",
+    ...templateNavigation(activeTab, location.hash, selectTab),
   };
 
   return (
@@ -4834,7 +4835,7 @@ export default function CommunicationsPageV2() {
         {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
-        {activeTab === "templates" && <SmsTemplatesTabV2 />}
+        {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}
         {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>

@@ -119,7 +119,7 @@ const PERFORMANCE_MAX = new Set([10, 'PERFORMANCE_MAX']);
 // Google names the campaign it makes for a Local Services account
 // "LocalServicesCampaign:SystemGenerated:<hex>". That name means nothing on the
 // Ads page, so the row is named with the page's own label for the channel.
-const DISPLAY_NAME = 'Local Service Ads';
+const DISPLAY_NAME = 'Google LSA';
 
 const LEAD_TYPE = { 2: 'messages', 3: 'calls', 4: 'bookings', MESSAGE: 'messages', PHONE_CALL: 'calls', BOOKING: 'bookings' };
 // LocalServicesCreditState: Google gave the charge for the lead back.

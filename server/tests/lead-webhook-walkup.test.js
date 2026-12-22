@@ -59,6 +59,7 @@ function mockMakeChain(table) {
 jest.mock('../models/db', () => {
   const db = jest.fn((table) => mockMakeChain(table));
   db.raw = jest.fn((sql, bindings) => ({ sql, bindings }));
+  db.fn = { now: () => 'now()' };
   return db;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -83,6 +84,10 @@ jest.mock('../services/lead-response-agent', () => ({
 jest.mock('../services/notification-triggers', () => ({
   triggerNotification: jest.fn(async () => ({ bellWritten: true, push: { sent: 0 } })),
 }));
+jest.mock('../services/estimate-automation-duplicates', () => {
+  const actual = jest.requireActual('../services/estimate-automation-duplicates');
+  return { ...actual, writeFormDraft: jest.fn(actual.writeFormDraft) };
+});
 jest.mock('../services/estimate-sold-by', () => ({ autoFillSoldByBestEffort: jest.fn(async () => {}) }));
 jest.mock('../services/lead-estimate-automation', () => ({
   automationNote: jest.fn(() => ''),
@@ -290,6 +295,8 @@ describe('POST /api/leads walkup attribution', () => {
     await reprice({ scan: null });
     require('../models/db').mockImplementationOnce((table) => Object.assign(mockMakeChain(table), { update: jest.fn(async () => 0) }));
     await reprice({ scan }); // the draft moved on: its price was not saved
+    require('../services/estimate-automation-duplicates').writeFormDraft.mockResolvedValueOnce({ outcome: 'wizard_quoted' });
+    await reprice({ scan }); // a newer website quote kept it from being written
     expect(autoFillSoldByBestEffort).toHaveBeenCalledTimes(credited.length);
   });
 

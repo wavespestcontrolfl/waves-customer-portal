@@ -1156,45 +1156,6 @@ router.delete('/schedule/:id', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// =========================================================================
-// CONTENT AGENT — Run History (legacy /agent/run & /agent/batch removed)
-// =========================================================================
-
-// GET /api/admin/content/agent/runs — get content agent run history
-router.get('/agent/runs', async (req, res, next) => {
-  try {
-    const { limit = 20 } = req.query;
-    const runs = await db('content_agent_runs')
-      .leftJoin('blog_posts', 'content_agent_runs.blog_post_id', 'blog_posts.id')
-      .select(
-        'content_agent_runs.*',
-        'blog_posts.title as post_title',
-        'blog_posts.url',
-        'blog_posts.status as post_status'
-      )
-      .orderBy('content_agent_runs.created_at', 'desc')
-      .limit(parseInt(limit));
-
-    res.json({
-      runs: runs.map(r => ({
-        id: r.id,
-        sessionId: r.session_id,
-        topic: r.topic,
-        city: r.city,
-        status: r.status,
-        title: r.post_title,
-        wordCount: r.word_count,
-        qaScore: r.qa_score,
-        siteUrl: r.url,
-        postStatus: r.post_status,
-        toolsExecuted: typeof r.tools_executed === 'string' ? JSON.parse(r.tools_executed) : r.tools_executed,
-        durationSeconds: r.duration_seconds,
-        createdAt: r.created_at,
-      })),
-    });
-  } catch (err) { next(err); }
-});
-
 module.exports = router;
 module.exports.parseBoundedInt = parseBoundedInt;
 module.exports.normalizeBlogUpdates = normalizeBlogUpdates;

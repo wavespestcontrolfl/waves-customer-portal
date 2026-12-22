@@ -146,6 +146,7 @@ module.exports = {
   encodeEmailBody,
   appendSavedGmailSignatureHtml,
   requireSavedGmailSignatureHtml,
+  hasVisibleSignatureContent,
   SIGNATURE_MISSING_ERROR,
   __resetIdempotencyCache,
 };

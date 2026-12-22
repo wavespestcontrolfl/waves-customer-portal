@@ -350,4 +350,36 @@ describe("Cash forecast tab", () => {
     expect(await screen.findByText(/could not be read again: the forecast read failed\. These numbers are from the last read\./)).toBeInTheDocument();
     expect(screen.getByText("$10,000")).toBeInTheDocument();
   });
+
+  it("names each week figure for the phone layout and marks the balance a closed week keeps", async () => {
+    render(<CashForecastTab />);
+    const table = within(await screen.findByRole("table"));
+    const week = table.getAllByRole("row")[2]; // Nov 9
+    expect(week).toHaveAttribute("data-expanded", "false");
+    expect(within(week).getByText("$400")).toHaveAttribute("data-label", "Money in");
+    expect(within(week).getByText("$1,900")).toHaveAttribute("data-label", "Money out");
+    const end = within(week).getByText("$8,000");
+    expect(end).toHaveAttribute("data-label", "End, booked only");
+    expect(end).toHaveClass("forecast-week-end");
+    // The closed line shows that one balance without its label, so the card head names it.
+    expect(screen.getByText("End, booked only", { selector: ".forecast-weeks-caption" })).toBeInTheDocument();
+    fireEvent.click(within(week).getByRole("button", { name: "Nov 9" }));
+    expect(week).toHaveAttribute("data-expanded", "true");
+  });
+
+  it("groups last year's month boxes under one label and says when the numbers were read", async () => {
+    routes.set("GET /api/admin/banking/cash-forecast", () => response(forecastBody({ missing: [{ kind: "last_year_months", months: ["2025-11"] }] })));
+    render(<CashForecastTab />);
+    const months = within(await screen.findByRole("group", { name: "Last year's money in by month" }));
+    expect(months.getByLabelText("November 2025 ($)", { exact: true })).toBeInTheDocument();
+    expect(months.queryByLabelText("Floor: the lowest cash you want both accounts to hold ($)", { exact: true })).toBeNull();
+    // 14:00 UTC on Nov 5 is 9:00 AM in Eastern time.
+    expect(screen.getByText("As of Nov 5, 9:00 AM ET")).toBeInTheDocument();
+  });
+
+  it("shows no month group when no month is asked for or typed", async () => {
+    render(<CashForecastTab />);
+    await screen.findByRole("button", { name: "Save settings" });
+    expect(screen.queryByRole("group", { name: "Last year's money in by month" })).toBeNull();
+  });
 });

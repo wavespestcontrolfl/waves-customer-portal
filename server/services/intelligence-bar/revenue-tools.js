@@ -272,6 +272,7 @@ async function getAdAttribution(period = 'month') {
   // Try to get ad spend data
   let adSpend = {};
   try {
+    // sql-identifiers-allow: absent-table-caught
     const spendRows = await db('ad_spend_log')
       .whereBetween('date', [p.start, p.end])
       .select('source', db.raw('SUM(spend) as total_spend'))

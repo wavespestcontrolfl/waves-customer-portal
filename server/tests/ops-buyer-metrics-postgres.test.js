@@ -274,6 +274,25 @@ postgres('ops buyer metrics (live Postgres)', () => {
     });
   });
 
+  describe('route days, day by day', () => {
+    it('gives each worked day before today, their average over all route days, and today so far apart', async () => {
+      const visitId = await group('2037-11-20');
+      await record('2037-11-20', { revenue: 100, technician_id: owner }, { visit_id: visitId });
+      await record('2037-11-20', { revenue: 60, technician_id: owner }, { visit_id: visitId }); // same stop
+      await record('2037-11-20', { revenue: 200, technician_id: other });
+      await record('2037-11-24', { revenue: 90, technician_id: owner });
+      await record('2037-11-26', { revenue: 75, technician_id: owner }); // today
+      await record('2037-10-28', { revenue: 999, technician_id: owner }); // before the 28 days
+      const { routeDays: out } = await svc.buildOpsBuyerMetrics({ db: trx, now: NOW });
+      expect(out).toMatchObject({ window: { from: '2037-10-29', to: '2037-11-25' }, revenue: 450, routeDays: 3, stops: 3, perRouteDay: 150, stopsPerRouteDay: 1 });
+      expect(out.days).toEqual([
+        { date: '2037-11-20', revenue: 360, routeDays: 2, stops: 2, perRouteDay: 180 },
+        { date: '2037-11-24', revenue: 90, routeDays: 1, stops: 1, perRouteDay: 90 },
+      ]);
+      expect(out.today).toMatchObject({ date: '2037-11-26', stops: 1, perRouteDay: 75 });
+    });
+  });
+
   describe('return-visit rate', () => {
     it('counts callbacks and included follow-ups over every completed stop, a grouped visit once', async () => {
       await seedYear();

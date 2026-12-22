@@ -155,12 +155,12 @@ async function main() {
 
       await page.getByRole('button', { name: 'Limits' }).click();
       await page.getByLabel('Customer ID').fill('customer-1');
-      await page.getByRole('button', { name: 'Check Limits' }).click();
+      await page.getByRole('button', { name: 'Check Limits', exact: true }).click();
       await page.getByText('Synthetic annual limit').waitFor();
 
       await page.getByRole('button', { name: 'Licenses' }).click();
       await page.getByText('Fixture technician', { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'Edit' }).click();
+      await page.getByRole('button', { name: 'Edit license' }).click();
       await page.getByRole('dialog', { name: 'Edit license' }).waitFor();
       await page.getByLabel('License #').fill('NEW-2');
       await page.screenshot({ path: path.join(output, `${name}-license-dialog.png`), fullPage: true });
@@ -180,13 +180,13 @@ async function main() {
 
       await page.getByRole('button', { name: 'Credentials' }).click();
       await page.getByText('Synthetic operating license', { exact: true }).waitFor();
-      await page.getByRole('button', { name: '+ Add Credential' }).click();
+      await page.getByRole('button', { name: 'Add credential' }).click();
       await page.getByRole('dialog', { name: 'Add credential' }).waitFor();
       await page.screenshot({ path: path.join(output, `${name}-credential-dialog.png`), fullPage: true });
       await page.getByRole('button', { name: 'Cancel' }).click();
       await page.getByRole('button', { name: 'Archive' }).click();
       await page.getByRole('dialog', { name: 'Archive credential' }).waitFor();
-      await page.getByRole('button', { name: 'Archive', exact: true }).last().click();
+      await page.getByRole('button', { name: 'Archive credential', exact: true }).click();
       await page.getByRole('heading', { name: 'Archived' }).waitFor();
       await page.reload();
       await page.getByRole('heading', { name: 'Archived' }).waitFor();

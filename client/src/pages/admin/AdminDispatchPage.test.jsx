@@ -165,6 +165,28 @@ describe("AdminDispatchPage", () => {
     renderSchedule("/admin/dispatch?tab=schedule");
     expect(screen.getByRole("button", { name: "Schedule" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Reminder" })).toBeInTheDocument();
+  });
+
+  it("keeps a technician on the scoreboard while its check runs", () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    renderSchedule("/admin/dispatch?tab=scoreboard");
+    expect(screen.getByRole("button", { name: "Scoreboard" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText("Loading scoreboard…")).toBeInTheDocument();
+    expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
+  });
+
+  it("offers Fill Open Hours above the Schedule to an admin only", async () => {
+    renderSchedule("/admin/dispatch?tab=schedule");
+    expect(screen.getByRole("button", { name: "Fill Open Hours" })).toBeInTheDocument();
+    cleanup();
+    renderSchedule("/admin/dispatch?tab=board");
+    expect(screen.queryByRole("button", { name: "Fill Open Hours" })).not.toBeInTheDocument();
+    cleanup();
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    renderSchedule("/admin/dispatch?tab=schedule");
+    expect(await screen.findByText("Dispatch workspace: board")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Fill Open Hours" })).not.toBeInTheDocument();
   });
 
   it("exposes Board, Schedule, Protocols and Gate codes only for an admin", () => {

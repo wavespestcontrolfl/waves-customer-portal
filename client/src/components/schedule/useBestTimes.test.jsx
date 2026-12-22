@@ -307,7 +307,7 @@ it('estimated_arrival reaches the open-times box as estimatedArrival; an hour wi
   expect(out.days[0].hours[1]).not.toHaveProperty('estimatedArrival');
 });
 
-const LIMIT_NOTE = 'Google road times paused: daily limit reached. Times marked ~ use the estimate.';
+const LIMIT_NOTE = 'Google road times paused: daily limit reached. Times marked "about" use the estimate.';
 const road_limit = { reason: 'daily_cap', note: LIMIT_NOTE };
 
 it('road limit: the open-times list carries the line', async () => {

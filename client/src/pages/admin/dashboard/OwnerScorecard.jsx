@@ -10,13 +10,13 @@ const TrendLine = lazyPanel(() =>
   import("../../../components/dashboard/charts").then((module) => ({ default: module.TrendLine })),
 );
 
-const FEEDS = ["recurringPlansBridge", "capAlloc", "opsMetrics", "buyerView", "kpis"];
+const FEEDS = ["recurringPlansBridge", "capAlloc", "opsMetrics", "buyerView"];
 const TONE_CLASS = {
   good: "text-[var(--waves-ring-quality)]",
   bad: "text-[var(--waves-ring-alert)]",
   neutral: "text-[var(--text-secondary)]",
 };
-const PAIR_STATUS = { ...MISSING_SUB, none: "No paid customers" };
+const PAIR_STATUS = { ...MISSING_SUB, none: "No paid plan customers" };
 
 function Hero({ item }) {
   const change = heroChange(item);

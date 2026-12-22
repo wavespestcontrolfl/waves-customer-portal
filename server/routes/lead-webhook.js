@@ -51,7 +51,9 @@ const {
 const { checkWalkupScan, ringWalkupScanReview, stampWalkupScan, walkupScanNote } = require('../services/walkup-scan-credit');
 const {
   blockIfAutomatedEstimateDuplicate,
+  systemWriteFields,
   withAutomatedEstimatePhoneLock,
+  writeFormDraft,
 } = require('../services/estimate-automation-duplicates');
 const {
   automationNote,
@@ -77,7 +79,7 @@ const { determineLeadSource } = require('../services/lead-source-classify');
 const { printSourceByKey } = require('../services/print-lead-sources');
 const { sourceEvidenceFromAttribution } = require('../services/lead-source-evidence');
 const { GOOGLE_ADS_WEB_FORM_NAME } = require('../services/lead-source-resolver');
-const { sanitizeHeardAbout, sanitizeHeardAboutPrompt } = require('../services/heard-about');
+const { heardAboutFillIfEmpty, sanitizeHeardAbout, sanitizeHeardAboutPrompt } = require('../services/heard-about');
 
 function applyLeadEstimateAutomationGate(readiness = {}) {
   if (isEnabled('leadEstimateAutomation')) return readiness;
@@ -660,8 +662,8 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       // The visitor just submitted from a browser carrying this unit id — a
       // call-pipeline lead attaching to a web submission gains the join too.
       ...(anonId ? { anon_id: anonId } : {}),
-      ...(heardAbout ? { heard_about: heardAbout } : {}),
-      ...(heardAboutPrompt ? { heard_about_prompt: heardAboutPrompt } : {}),
+      // An answer already on the lead (staff, or the call) stays, and so does a cleared box.
+      ...heardAboutFillIfEmpty(db, { heardAbout, heardAboutPrompt }),
       // A commercial submission attaching to an open call lead promotes that
       // row too — the call pipeline leaves these columns at their defaults.
       ...commercialLeadFields(estimateAutomationReadiness),
@@ -2433,27 +2435,26 @@ async function refreshLeadTriageDraftEstimate({
     customer, body, readiness: triageReadiness,
     measurements: await pendingLeadMeasurements(createdEstimateId),
   });
-  const estimateUpdateQuery = scopeDraftServiceInterest(
-    db('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
-    createdEstimateServiceInterest,
-  );
   const totals = draftTotalsInsertFields(triageDraftEstimate);
-  const updated = await estimateUpdateQuery.update({
+  const written = await writeFormDraft(createdEstimateId, (dbi) => scopeDraftServiceInterest(
+    dbi('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
+    createdEstimateServiceInterest,
+  ).update({
     service_interest: triageServiceInterestUpdate,
     ...totals,
     pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
-    estimate_data: JSON.stringify(triageDraftEstimate?.estimateData || {
+    ...systemWriteFields(dbi, triageDraftEstimate?.estimateData || {
       automation: {
         leadEstimateAutomation: triageReadiness,
         draftEstimateAutomation: triageDraftEstimate?.automation || null,
       },
     }),
-    updated_at: new Date(),
-  });
+  }));
   // A scan credits the draft once it has a price, never the empty one: Sold by on an empty draft would stop the
-  // website price page from replacing it (untouchedWebFormShells).
+  // website price page from replacing it (untouchedWebFormShells). `written` is a row count, or an outcome object when a
+  // newer website quote kept this draft from being written.
   const priced = [totals.monthly_total, totals.annual_total, totals.onetime_total].some((amount) => amount > 0);
-  if (scan && updated && priced) {
+  if (scan && written === 1 && priced) {
     await require('../services/estimate-sold-by').autoFillSoldByBestEffort(createdEstimateId, 'lead-triage', { walkupScan: scan });
   }
 }

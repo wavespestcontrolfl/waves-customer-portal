@@ -25,7 +25,9 @@ import {
   UiSurface,
 } from "../../components/ui";
 import StatusStrip from "./agents/StatusStrip";
+import { matchesRecordQuery } from "@search-query";
 import { adminFetch } from "../../utils/admin-fetch";
+import useServerSearch from "../../hooks/useServerSearch";
 
 const VERDICT_TONES = {
   draft_better: { label: "Draft better" },
@@ -41,15 +43,13 @@ function intentLabel(intent) {
   return String(intent || "GENERAL").replace(/_/g, " ");
 }
 
-// Search covers the loaded drafts: who wrote, what was said and the verdict.
+// Loaded drafts match at once, also by verdict label; the server finds the rest.
 function matchesSearch(draft, query) {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const { verdict, humanReplyText, notes } = draft.judgment || {};
-  const hay = [
+  return matchesRecordQuery([
     draft.customerName, intentLabel(draft.intent), draft.inboundMessage, draft.draftResponse,
     VERDICT_TONES[verdict]?.label, humanReplyText, notes,
-  ].join(" ").toLowerCase();
-  return words.every((word) => hay.includes(word));
+  ], query);
 }
 
 function Chip({ children, tone }) {
@@ -141,7 +141,13 @@ function DraftCard({ draft }) {
   );
 }
 
-function DraftList({ loading, drafts, query }) {
+function DraftList({ loading, drafts, query, intent }) {
+  const searchDrafts = useCallback(async (text) => {
+    const params = new URLSearchParams({ search: text, limit: "200" });
+    if (intent) params.set("intent", intent);
+    return (await adminFetch(`/admin/agents/shadow-drafts?${params}`)).drafts || [];
+  }, [intent]);
+  const search = useServerSearch(query, searchDrafts);
   if (loading) return <ActionFeedback>Loading shadow drafts...</ActionFeedback>;
   if (!drafts.length) {
     return (
@@ -150,9 +156,16 @@ function DraftList({ loading, drafts, query }) {
       </ActionFeedback>
     );
   }
-  const visible = drafts.filter((draft) => matchesSearch(draft, query));
-  if (!visible.length) return <ActionFeedback>No loaded drafts match your search.</ActionFeedback>;
-  return <div className="space-y-3">{visible.map((draft) => <DraftCard key={draft.id} draft={draft} />)}</div>;
+  const found = [...drafts.filter((draft) => matchesSearch(draft, query)), ...(search.rows || [])];
+  const visible = [...new Map(found.map((draft) => [draft.id, draft])).values()];
+  return (
+    <div className="space-y-3">
+      {search.error && <ActionFeedback error onRetry={search.retry}>Older drafts could not be searched: {search.error}</ActionFeedback>}
+      {search.loading && <ActionFeedback>Searching all drafts…</ActionFeedback>}
+      {!visible.length && !search.loading && !search.error && <ActionFeedback>No drafts match your search.</ActionFeedback>}
+      {visible.map((draft) => <DraftCard key={draft.id} draft={draft} />)}
+    </div>
+  );
 }
 
 function IntentScoreCard({ row }) {
@@ -217,6 +230,44 @@ const isFixedCopy = row => autoSendUi(row) === AUTO_SEND_UI_BY_BASIS.fixed_copy_
 const modeToggleForRow = (row) => {
   if (!isFixedCopy(row)) return modeToggle(row.mode);
   return row.mode === "shadow" ? null : { next: "shadow", label: "Back to shadow" };
+};
+// What each review decision does, as its confirmation states it.
+const PROFILE_REVIEW = {
+  approve: {
+    verb: "Approve",
+    description: "It becomes the live voice guidance for the phone agent (and any future consumer). The previous approved version is superseded.",
+    confirmLabel: "Approve — make this the live voice",
+  },
+  revoke: {
+    verb: "Revoke",
+    description: "The phone agent goes back to its base voice until the next green profile auto-applies.",
+    confirmLabel: "Revoke — back to base voice",
+  },
+  reject: {
+    verb: "Reject",
+    description: "The phone agent keeps the voice it has now. A rejected profile cannot be approved later.",
+    confirmLabel: "Reject profile",
+  },
+};
+const PROPOSAL_REVIEW = {
+  accept: {
+    verb: "Accept",
+    description: "This records your go-ahead — the change itself still ships as a new prompt version you review as a PR. Nothing changes today.",
+    confirmLabel: "Accept — worth building",
+  },
+  dismiss: {
+    verb: "Dismiss",
+    description: "The proposal leaves this page and cannot be accepted later. Another one for this failure needs new evidence first.",
+    confirmLabel: "Dismiss proposal",
+  },
+};
+
+// What a switch does, by the mode it leaves and the mode it enters.
+const MODE_CHANGE_EFFECT = {
+  "shadow>suggest": "New drafts for this message type show up as review cards in Messages. Nothing is sent until a person sends it.",
+  "suggest>shadow": "New drafts for this message type are recorded for scoring only. Staff no longer get them as review cards.",
+  "auto_send>suggest": "Automatic sends stop for this message type and new drafts go to staff as review cards. Turning auto-send back on needs the readiness check to pass again.",
+  "auto_send>shadow": "Automatic replies stop for this message type. Turning auto-send back on needs the readiness check to pass again.",
 };
 const canPromoteToAutoSend = row => !row.locked
   && row.graduation?.eligibleFor === "auto_send"
@@ -324,7 +375,7 @@ function IntentModeCard({ row, busy, onToggle, onPromote, autoSendGateOff }) {
       <ActionSlider
         label={`${intentLabel(row.intent)} actions`}
         actions={[
-          showToggle && { key: "toggle", label: toggle.label, disabled: busy, loading: busy, onClick: () => onToggle(row) },
+          showToggle && { key: "toggle", label: toggle.label, disabled: busy, loading: busy, onClick: (event) => onToggle(row, event.currentTarget) },
           canPromote && { key: "promote", label: "Enable auto-send", disabled: busy, loading: busy, onClick: (event) => onPromote(row, event.currentTarget) },
         ]}
       />
@@ -499,13 +550,13 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
           label="Sealed exam actions"
           actions={[
             { key: "seal", label: "Top up", "aria-label": "Top up sealed items", disabled: busy || gateOff, onClick: onSeal },
-            inFlight && { key: "resume-stalled", label: "Resume stalled run", disabled: busy, onClick: () => onResume(inFlight) },
+            inFlight && { key: "resume-stalled", label: "Resume stalled run", disabled: busy, onClick: (event) => onResume(inFlight, event.currentTarget) },
             resumableFailure && {
               key: "resume-failed",
               label: "Resume failed run",
               "aria-label": `Resume failed run (${LEG_LABELS[resumableFailure.providerLeg] || resumableFailure.providerLeg})`,
               disabled: busy || gateOff,
-              onClick: () => onResume(resumableFailure),
+              onClick: (event) => onResume(resumableFailure, event.currentTarget),
             },
           ]}
         />
@@ -790,25 +841,12 @@ export default function AgentShadowDraftsPage() {
   }, [refreshAfterWrite]);
 
   const reviewProfile = useCallback((row, action, trigger) => {
-    if (action === "approve") {
-      requestConfirmation({
-        title: `Approve voice profile v${row.version}?`,
-        description: "It becomes the live voice guidance for the phone agent (and any future consumer). The previous approved version is superseded.",
-        confirmLabel: "Approve — make this the live voice",
-        run: () => applyProfileReview(row, action),
-      }, trigger);
-      return;
-    }
-    if (action === "revoke") {
-      requestConfirmation({
-        title: `Revoke voice profile v${row.version}?`,
-        description: "The phone agent goes back to its base voice until the next green profile auto-applies.",
-        confirmLabel: "Revoke — back to base voice",
-        run: () => applyProfileReview(row, action),
-      }, trigger);
-      return;
-    }
-    void applyProfileReview(row, action);
+    const { verb, ...copy } = PROFILE_REVIEW[action];
+    requestConfirmation({
+      ...copy,
+      title: `${verb} voice profile v${row.version}?`,
+      run: () => applyProfileReview(row, action),
+    }, trigger);
   }, [applyProfileReview, requestConfirmation]);
 
   useEffect(() => {
@@ -830,14 +868,6 @@ export default function AgentShadowDraftsPage() {
     }, 15000);
     return () => clearInterval(timer);
   }, [examRunning]);
-
-  const refreshExam = useCallback(async () => {
-    try {
-      setExam(await adminFetch("/admin/agents/sealed-eval"));
-    } catch {
-      /* section degrades to stale data; the next full load reconciles */
-    }
-  }, []);
 
   const sealItemsNow = useCallback(async () => {
     setExamBusy(true);
@@ -904,7 +934,7 @@ export default function AgentShadowDraftsPage() {
     }, trigger);
   }, [exam, requestConfirmation, runExamNow]);
 
-  const resumeExam = useCallback(async (run) => {
+  const resumeExamNow = useCallback(async (run) => {
     setExamBusy(true);
     setError("");
     setErrorRetry(null);
@@ -913,13 +943,29 @@ export default function AgentShadowDraftsPage() {
         method: "POST",
         body: JSON.stringify({ resumeRunId: run.id }),
       });
-      await refreshExam();
+      await refreshAfterWrite(
+        () => adminFetch("/admin/agents/sealed-eval"),
+        setExam,
+        "The exam run resumed, but the refreshed exam data could not be loaded. Try again to refresh it.",
+      );
+      return { ok: true };
     } catch (err) {
-      setError(err.message || "Failed to resume the exam run.");
+      const message = err.message || "Failed to resume the exam run.";
+      setError(message);
+      return { ok: false, error: message };
     } finally {
       setExamBusy(false);
     }
-  }, [refreshExam]);
+  }, [refreshAfterWrite]);
+
+  const resumeExam = useCallback((run, trigger) => {
+    requestConfirmation({
+      title: `Resume the ${LEG_LABELS[run.providerLeg] || run.providerLeg} exam run?`,
+      description: "Continues with the items this run has not judged yet, using AI calls for each one. It can take several minutes; progress shows here.",
+      confirmLabel: "Resume run",
+      run: () => resumeExamNow(run),
+    }, trigger);
+  }, [requestConfirmation, resumeExamNow]);
 
   const applyProposalReview = useCallback(async (proposal, action) => {
     setPathologyBusy(true);
@@ -946,30 +992,20 @@ export default function AgentShadowDraftsPage() {
   }, [refreshAfterWrite]);
 
   const reviewProposal = useCallback((proposal, action, trigger) => {
-    if (action === "accept") {
-      requestConfirmation({
-        title: `Accept this patch proposal (${cellLabel(proposal.surface, proposal.failure_mode)})?`,
-        description: "This records your go-ahead — the change itself still ships as a new prompt version you review as a PR. Nothing changes today.",
-        confirmLabel: "Accept — worth building",
-        run: () => applyProposalReview(proposal, action),
-      }, trigger);
-      return;
-    }
-    void applyProposalReview(proposal, action);
+    const { verb, ...copy } = PROPOSAL_REVIEW[action];
+    requestConfirmation({
+      ...copy,
+      title: `${verb} this patch proposal (${cellLabel(proposal.surface, proposal.failure_mode)})?`,
+      run: () => applyProposalReview(proposal, action),
+    }, trigger);
   }, [applyProposalReview, requestConfirmation]);
 
-  const toggleMode = useCallback(async (row) => {
-    // Step shadow⇄suggest for general intents. Fixed-copy gratitude has no
-    // review-card rung, so its active mode demotes directly to shadow.
-    const nextMode = modeToggleForRow(row).next;
+  const setIntentMode = useCallback(async (row, write, { failed, stale }) => {
     setModeBusy(row.intent);
     setError("");
     setErrorRetry(null);
     try {
-      const updated = await adminFetch(`/admin/agents/intent-modes/${encodeURIComponent(row.intent)}`, {
-        method: "PUT",
-        body: JSON.stringify({ mode: nextMode }),
-      });
+      const updated = await write();
       // Optimistic mode update. Drop the cached graduation: readiness depends
       // on mode (the next-rung target changes), and the PUT response carries
       // no recomputed graduation — keeping it would show a stale chip like
@@ -978,42 +1014,35 @@ export default function AgentShadowDraftsPage() {
         ? { ...current, intents: current.intents.map((r) => (r.intent === updated.intent ? { ...r, ...updated, graduation: null } : r)) }
         : current);
       // Reconcile readiness from the server (graduation isn't in the PUT body).
-      const fresh = await adminFetch("/admin/agents/intent-modes");
-      setModes(fresh);
-    } catch (err) {
-      setError(err.message || "Failed to update intent mode.");
-    } finally {
-      setModeBusy("");
-    }
-  }, []);
-
-  const promoteToAutoSendNow = useCallback(async (row) => {
-    setModeBusy(row.intent);
-    setError("");
-    setErrorRetry(null);
-    try {
-      const updated = await adminFetch(`/admin/agents/intent-modes/${encodeURIComponent(row.intent)}`, {
-        method: "PUT",
-        body: JSON.stringify({ mode: "auto_send", reason: "Promoted to auto-send from the readiness chip." }),
-      });
-      setModes((current) => current
-        ? { ...current, intents: current.intents.map((r) => (r.intent === updated.intent ? { ...r, ...updated, graduation: null } : r)) }
-        : current);
-      await refreshAfterWrite(
-        () => adminFetch("/admin/agents/intent-modes"),
-        setModes,
-        "Auto-send mode was enabled, but readiness could not be refreshed. Try again to refresh it.",
-      );
+      await refreshAfterWrite(() => adminFetch("/admin/agents/intent-modes"), setModes, stale);
       return { ok: true };
     } catch (err) {
-      // The server 409s if eligibility slipped between render and click.
-      const message = err.message || "Failed to enable auto-send.";
+      // The server 409s if auto-send eligibility slipped between render and click.
+      const message = err.message || failed;
       setError(message);
       return { ok: false, error: message };
     } finally {
       setModeBusy("");
     }
   }, [refreshAfterWrite]);
+
+  const toggleMode = useCallback((row, trigger) => {
+    // Step shadow⇄suggest for general intents. Fixed-copy gratitude has no
+    // review-card rung, so its active mode demotes directly to shadow.
+    const { next: nextMode, label } = modeToggleForRow(row);
+    requestConfirmation({
+      title: `${label} for "${intentLabel(row.intent)}"?`,
+      description: MODE_CHANGE_EFFECT[`${row.mode}>${nextMode}`],
+      confirmLabel: label,
+      run: () => setIntentMode(row, () => adminFetch(`/admin/agents/intent-modes/${encodeURIComponent(row.intent)}`, {
+        method: "PUT",
+        body: JSON.stringify({ mode: nextMode }),
+      }), {
+        failed: "Failed to update intent mode.",
+        stale: "The mode was changed, but readiness could not be refreshed. Try again to refresh it.",
+      }),
+    }, trigger);
+  }, [requestConfirmation, setIntentMode]);
 
   const promoteToAutoSend = useCallback((row, trigger) => {
     // Enabling autonomous customer sends — confirm deliberately.
@@ -1028,9 +1057,15 @@ export default function AgentShadowDraftsPage() {
           ? `\n\n${laneUi.confirmationGateOff}`
           : ``),
       confirmLabel: "Enable auto-send",
-      run: () => promoteToAutoSendNow(row),
+      run: () => setIntentMode(row, () => adminFetch(`/admin/agents/intent-modes/${encodeURIComponent(row.intent)}`, {
+        method: "PUT",
+        body: JSON.stringify({ mode: "auto_send", reason: "Promoted to auto-send from the readiness chip." }),
+      }), {
+        failed: "Failed to enable auto-send.",
+        stale: "Auto-send mode was enabled, but readiness could not be refreshed. Try again to refresh it.",
+      }),
     }, trigger);
-  }, [modes, promoteToAutoSendNow, requestConfirmation]);
+  }, [modes, requestConfirmation, setIntentMode]);
 
   const intents = useMemo(() => (scores?.intents || []).map((row) => row.intent), [scores]);
 
@@ -1083,7 +1118,7 @@ export default function AgentShadowDraftsPage() {
           chips={[{ key: "", label: "All intents" }, ...intents.map((intent) => ({ key: intent, label: intentLabel(intent) }))]}
           alertKeys={[]}
         />
-        <DraftList loading={loading && !data} drafts={data?.drafts || []} query={query} />
+        <DraftList loading={loading && !data} drafts={data?.drafts || []} query={query} intent={intentFilter} />
       </section>
 
       <ShadowConfirmationDialog

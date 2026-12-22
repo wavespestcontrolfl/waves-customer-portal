@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { ActionFeedback, Badge, Button, Card, CardBody, SearchInput, Textarea, UiSurface, cn } from "../../components/ui";
 import StatusStrip from "./agents/StatusStrip";
+import { matchesRecordQuery } from "@search-query";
 import { adminFetch } from "../../utils/admin-fetch";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 
@@ -63,12 +64,10 @@ function intentLabel(draft) {
 
 // Search covers the loaded drafts: who it goes to, what it says and its lane.
 function matchesSearch(draft, query) {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const hay = [
-    draft.customerName, draft.recipientPhone || draft.customerPhone, laneLabel(laneOf(draft)), intentLabel(draft),
+  return matchesRecordQuery([
+    draft.customerName, laneLabel(laneOf(draft)), intentLabel(draft),
     draft.inboundMessage, draft.draftResponse, draft.contextSummary,
-  ].join(" ").toLowerCase();
-  return words.every((word) => hay.includes(word));
+  ], query, { phones: [draft.recipientPhone || draft.customerPhone] });
 }
 
 // Deep link that keeps the composer on the draft's own thread: phone pins

@@ -181,8 +181,8 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
 
     // New Account dialog switches Account Subtype options to match selected Account Type using canonical statement subtypes
     fireEvent.click(screen.getByRole("button", { name: "New account" }));
-    const typeSelect = screen.getByLabelText("Account Type");
-    const subSelect = screen.getByLabelText("Account Subtype");
+    const typeSelect = screen.getByLabelText("Account type");
+    const subSelect = screen.getByLabelText("Account subtype");
     fireEvent.change(typeSelect, { target: { value: "asset" } });
     expect(subSelect.value).toBe("checking");
     const assetValues = Array.from(subSelect.options).map((o) => o.value);
@@ -270,7 +270,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
 
     // Switching immediately while Balance Sheet request is still pending must NOT pass P&L shape to the balance sheet.
     fireEvent.click(screen.getByRole("button", { name: "Balance sheet" }));
-    expect(await screen.findByText(/Loading financial statement/i)).toBeTruthy();
+    expect(await screen.findByText("Loading statement...")).toBeTruthy();
 
     resolveBalanceSheet({
       ok: true,
@@ -303,10 +303,10 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
       }),
     });
 
-    expect(await screen.findByText(/Balanced \(Assets = Liabilities \+ Equity\)/)).toBeTruthy();
+    expect(await screen.findByText("Assets equal liabilities plus equity")).toBeTruthy();
     expect(screen.getByText(/Capital One Operating Checking/)).toBeTruthy();
     expect(screen.getByText(/Security Deposit \(Warehouse\)/)).toBeTruthy();
-    expect(screen.getByText(/Total Other Assets/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Other assets/ }).textContent).toContain("$250.00");
   });
 
   it("keeps sections and statements in the address so Back returns to them", async () => {
@@ -364,9 +364,9 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     });
 
     render(<BrowserRouter><AccountingPage /></BrowserRouter>);
-    expect(await screen.findByText(/Monthly Close Packet — 2026-11/)).toBeTruthy();
+    expect((await screen.findByLabelText("Month")).value).toBe("2026-11");
     expect(await screen.findByText(/Florida sales tax payable shows a negative ending balance/)).toBeTruthy();
-    expect(screen.getByText(/FL DR-15 Ending Sales Tax Payable/)).toBeTruthy();
+    expect(screen.getByText("Florida sales tax owed at the end")).toBeTruthy();
 
     // Moving around keeps the linked month in the address, so a refresh or a shared link opens the same month.
     fireEvent.click(screen.getByRole("button", { name: "Trial balance" }));
@@ -375,7 +375,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     await waitFor(() => expect(window.location.search).toBe("?tab=journal&month=2026-11"));
     fireEvent.click(screen.getByRole("button", { name: "Statements" }));
     fireEvent.click(await screen.findByRole("button", { name: "Close packet" }));
-    expect(await screen.findByText(/Monthly Close Packet — 2026-11/)).toBeTruthy();
+    expect((await screen.findByLabelText("Month")).value).toBe("2026-11");
   });
 
   it("auto-fills live Plaid balances and supports Auto-Clear Plaid Lines on the Reconcile tab", async () => {

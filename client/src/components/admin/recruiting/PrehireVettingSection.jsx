@@ -98,7 +98,7 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
   };
 
   return (
-    <li className="border-hairline border border-zinc-200 rounded p-2.5 flex flex-col gap-1.5">
+    <li className="rounded-[14px] border border-solid border-zinc-200 p-2.5 flex flex-col gap-1.5">
       <div className="flex items-start justify-between gap-2 flex-wrap">
         <label className="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1">
           <Checkbox checked={Boolean(entry.done)} onChange={toggle} disabled={saving} aria-label={meta.label} className="mt-0.5 shrink-0" />
@@ -182,7 +182,7 @@ export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
   };
 
   return (
-    <div className="mb-4 border-hairline border border-zinc-200 rounded p-3" data-testid="prehire-vetting-section">
+    <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3" data-testid="prehire-vetting-section">
       <div className="text-ui-caption font-medium text-ink-secondary mb-2">Pre-hire verification ({doneCount}/{PREHIRE_CHECKLIST_META.length})</div>
       <div role="group" aria-label="Pre-hire tools" className="u-mobile-slider u-action-row flex items-center gap-2 mb-3">
         {applicantName && (
@@ -209,7 +209,7 @@ export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
         ))}
       </ul>
       <div className="text-14 text-zinc-500 mt-2">
-        Run paid checks ($25 FDLE + $10 FL MVR) on your top 1–2 finalists only. Store signed forms and PDFs in your locked Staff Documents folder — never enter SSNs, birth dates, or criminal details here.
+        Run paid checks ($25 FDLE + $10 FL MVR) on your top 1–2 finalists only. Store signed forms and PDFs in your locked Staff Documents folder. Never enter SSNs, birth dates, or criminal details here.
       </div>
     </div>
   );
