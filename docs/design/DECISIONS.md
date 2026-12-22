@@ -4,21 +4,7 @@ A running log of design and architectural decisions for the Waves Portal. Each e
 
 **Why this file exists:** six months from now, when someone asks "why are all our buttons uppercase?" or "why is there no dark mode?", this file is the answer. Without it, the decision gets re-litigated every time a new pair of eyes looks at the system.
 
-**Format:** append new entries at the bottom. Never edit or delete old entries — if a decision is reversed, add a new entry explaining the reversal. The log is immutable.
-
-**Entry template:**
-
-```
-## [Date] — [Short title of decision]
-
-**Decision:** [one-sentence statement of what was decided]
-
-**Context:** [what was the question or situation]
-
-**Reasoning:** [why this choice over alternatives]
-
-**Revisit if:** [what would prompt reconsideration]
-```
+**This file is closed.** It holds decisions through Dec 23, 2026. A new decision gets its own file in [`docs/design/decisions/`](decisions/README.md), which has the rule and the template. `npm run check:domain-rules` fails on an entry dated 2026-12-24 or later here. Never edit or delete the entries below; if one is reversed, add a new file that explains the reversal.
 
 ---
 
@@ -3741,6 +3727,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** One source: the sheet makes the PDF's request without `pdf=1`, and the section titles and notice come from the server's PDF labels. Lawn services still need a grass type, and General Appointment stays unavailable.
 **Revisit if** staff want the tank mix-safety check in this sheet, as the program card's Full SOP has.
 
+## 2026-12-22 — Next-visit notes: labeled rows
+
+**Decision** On the blue next-visit card and the route summary, each note is one row: a short label on the left, what to do on the right (`VisitNotes`). Sensitivity, do-not-spray and service opt-outs lead in amber. The call-date tag and exact repeats are not shown. The call extraction prompt (v39) now writes access and pet notes as "Label: short action".
+**Why** The owner found the notes too wordy: the tech should look for two seconds and know what to do. The owner picked labels over numbered steps and one large heads-up.
+**Retained** Every stored word: an older full-sentence note shows whole under a label for its kind. Stored notes, code redaction and the access-code line are unchanged.
+**Revisit if** the owner wants older notes shortened too; that needs a paid AI pass.
+
 ## 2026-12-22 — Agents Overview, Runs and Models: last phone-first gaps
 
 **Decision** An audit of every Agents tab at 390px and 1440px in light and dark found these gaps in the three menu tabs. The hub drops its own grey page background, and the tabs drop the 12px phone inset they added inside the shell's 16px. The attention stripe on a lane card is red again; the shared card border colour had been painting over it. The model picker uses `SearchInput` with no visible label, and its lists and the Move a model lists have 14px corners. These files join the admin standard and dark-mode guards. The contract's Agents entry names the current tabs.
@@ -3770,6 +3763,12 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** The Drafts tab moves from inline `D` styles to the shared admin components: search first, draft types in one swipe row, dot tags, 14px floor and 44px targets. Approve & send, Revise and Reject sit on one row at their natural widths, so all three fit a phone; the links to the thread and the assessment sit under them. Search covers the loaded drafts only and says so when nothing matches. It never hides a draft whose revision is open, because that would drop the typed text.
 **Retained** Endpoints, payloads, the 30-second refresh and its guards, the lock on every card while one action runs, paging, both links, and the confirmation before every send or reject.
 **Next** Shadow and Dispatch, one pull request each.
+
+## 2026-12-22 — Referrals: phone-first look
+
+**Decision** Referrals moves from its own inline `D` styles to the shared admin components (owner OK 2026-12-22). Submit referral and Enroll customer are the create actions above the sections; the submit form becomes a dialog, so the Queue opens on the work. Queue, promoter and payout rows are short lists instead of tables that became a tall stack on a phone. Statuses and labels are sentence case, form boxes have visible labels, and program amounts read and edit in dollars.
+**Retained** Endpoints, payloads (amounts still save as whole cents, and an untouched amount goes back as it was read), the inbound and thank-you-note rules, admin-only status buttons, and the page reload after each action.
+**Next** Behavior ships separately: a warning before Submit texts the friend, a customer search in place of the Promoter ID box, and a confirmation on Approve and Reject.
 
 ## 2026-12-22 — Agents Shadow: phone-first look
 

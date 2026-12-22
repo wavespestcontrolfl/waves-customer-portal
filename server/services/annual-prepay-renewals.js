@@ -10753,6 +10753,7 @@ function genericNoticeCandidates(daysOut, anchorWindow, excludeTermite30) {
   const range = [anchorWindow.from, anchorWindow.to];
   return db('annual_prepay_terms')
     .whereIn('status', ACTIVE_STATUSES)
+    .whereNotNull('annual_plan_version')
     .whereNull('renewal_decision')
     .whereNull(noticeCol)
     .where(function noticeClaimAvailable() {
@@ -10823,7 +10824,10 @@ async function checkAndSend({ today = etDateString() } = {}) {
   const termiteReady = termiteNoticeColumnsReady(termCols);
   const failedPasses = [];
   const termiteSent = termiteReady ? await runTermiteNoticePass(today, termCols, failedPasses) : 0;
-  const genericSent = await runGenericNoticeLadder(today, termiteReady);
+  // Owner ruling 2026-12-22: a non-termite prepaid plan gets no automated
+  // year-end text or email (renewal is handled in person). Only signed termite
+  // plans are noticed; without their marker column there are none to notice.
+  const genericSent = termCols.annual_plan_version ? await runGenericNoticeLadder(today, termiteReady) : 0;
   // The renewal-reminders workflow throws on `failedPasses` after its other
   // steps ran. The key exists only after a termite pass aborted.
   return failedPasses.length ? { sent: termiteSent + genericSent, failedPasses } : { sent: termiteSent + genericSent };

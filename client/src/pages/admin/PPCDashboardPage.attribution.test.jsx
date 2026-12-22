@@ -80,7 +80,7 @@ describe("PPC platform attribution", () => {
       expect(card("google_search").getByText(value, { exact: true })).toBeInTheDocument();
     }
     // An LSA campaign that is paused and spent nothing in the period gets no card.
-    expect(screen.queryByText("Local Service Ads")).not.toBeInTheDocument();
+    expect(screen.queryByText("Google LSA")).not.toBeInTheDocument();
   });
 });
 

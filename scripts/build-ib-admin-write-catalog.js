@@ -38,6 +38,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const read = require('./build-ib-admin-read-catalog');
+const { loadCapabilities } = require('./lib/ib-capabilities');
 const readRules = require('../server/utils/admin-read-rules');
 const writeRules = require('../server/utils/admin-write-rules');
 
@@ -205,7 +206,7 @@ function censusEdits(census) {
 }
 
 function buildCatalog({ census, reviewed = loadReviewed(), routes } = {}) {
-  const source = census || JSON.parse(fs.readFileSync(read.CENSUS_FILE, 'utf8'));
+  const source = census || loadCapabilities();
   const { table, opaqueMounts } = routes || read.routeTable(['put', 'patch', 'all']);
   const judged = new Map();
   const judgeOnce = (entry) => {

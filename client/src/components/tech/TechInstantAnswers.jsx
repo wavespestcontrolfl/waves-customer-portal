@@ -1,8 +1,9 @@
+// admin-ui-standard: v1
 /**
- * Tech instant answers — one-tap chips and an answer card for the tech
- * Intelligence Bar. Next stop, access notes and last treatment come from
- * GET /tech/answers (deterministic, no model call), never from the
- * Intelligence Bar query route. Renders nothing until the kinds list loads.
+ * Tech instant answers: one-tap buttons and an answer card about the current
+ * or next stop (Schedule > Resources). The answers come from GET /tech/answers
+ * (deterministic, no model call), never from the Intelligence Bar query route.
+ * Renders nothing until the kinds list loads.
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
@@ -12,10 +13,9 @@ import {
   stopGlassesSpeech,
   subscribeGlassesEvents,
 } from '../../native/wavesAdminGlasses';
+import ActionSlider from '../admin/ActionSlider';
+import { Button, Card } from '../ui';
 import { dispatchVoiceCommand, normalizeVoiceCommand, WAVES_VOICE_COMMANDS } from './wavesVoiceCommands';
-
-const D = { bg: '#fafaf9', border: '#d6d3d1', teal: '#1c1917', text: '#1c1917', muted: '#57534e', white: '#ffffff' };
-const FONT = "'Roboto', system-ui, sans-serif";
 
 function speechSupported() {
   if (isGlassesBridgeAvailable()) return true;
@@ -39,73 +39,34 @@ function spokenAnswerText(card) {
 }
 
 function InstantAnswerCard({ card, canReadAloud, speaking, onToggleReadAloud, onClose }) {
-  const readStyle = {
-    padding: '6px 10px',
-    background: speaking ? D.teal : 'transparent',
-    border: `1px solid ${speaking ? D.teal : D.border}`,
-    borderRadius: 4,
-    color: speaking ? D.white : D.text,
-    fontSize: 14,
-    fontWeight: 500,
-    cursor: 'pointer',
-    fontFamily: FONT,
-  };
   return (
-    <div style={{ padding: '0 12px 12px' }} aria-live="polite">
-      <div role={card.error ? 'alert' : undefined} style={{ border: `1px solid ${D.border}`, borderRadius: 4, background: D.bg, padding: '10px 12px', fontFamily: FONT }}>
-        <div style={{ fontSize: 14, fontWeight: 500, color: D.text, marginBottom: 6 }}>{card.title}</div>
-        {card.lines.map((line, i) => (
-          <div key={i} style={{ fontSize: 14, lineHeight: 1.6, color: D.text }}>{line}</div>
-        ))}
-        <div style={{ marginTop: 8, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+    <Card className="p-3" aria-live="polite">
+      <div role={card.error ? 'alert' : undefined} className="text-16 text-ink-primary">
+        <div className="mb-1 font-medium">{card.title}</div>
+        {card.lines.map((line, i) => <div key={i} className="break-words">{line}</div>)}
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           {canReadAloud && (
-            <button type="button" onClick={onToggleReadAloud} aria-pressed={speaking} style={readStyle}>
+            <Button variant="primary" density="touch" onClick={onToggleReadAloud}>
               {speaking ? 'Stop' : 'Read aloud'}
-            </button>
+            </Button>
           )}
-          <button type="button" onClick={onClose} aria-label="Close answer" style={{
-            padding: '6px 10px', background: 'transparent', border: `1px solid ${D.border}`,
-            borderRadius: 4, color: D.muted, fontSize: 14, fontWeight: 500, cursor: 'pointer', fontFamily: FONT,
-          }}>Close</button>
+          <Button variant="ghost" density="touch" onClick={onClose} aria-label="Close answer">Close</Button>
         </div>
       </div>
-    </div>
+    </Card>
   );
 }
 
-function InstantAnswerChips({ kinds, busy, onOpen, onVoiceCommand }) {
+function InstantAnswerChips({ kinds, commands, busy, onOpen, onVoiceCommand }) {
+  const shared = { density: 'touch', disabled: busy };
   return (
-    <div style={{ padding: '0 12px 10px' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-        {kinds.map(k => (
-          <button key={k.kind} type="button" onClick={() => onOpen(k.kind)} disabled={busy} style={{
-            display: 'flex', alignItems: 'center', gap: 6, padding: '10px 10px',
-            background: D.bg, border: `1px solid ${D.border}`, borderRadius: 4,
-            color: D.muted, fontSize: 14, fontWeight: 500, cursor: busy ? 'not-allowed' : 'pointer',
-            opacity: busy ? 0.6 : 1, fontFamily: FONT, textAlign: 'left',
-          }}>
-            <span>{k.label}</span>
-          </button>
-        ))}
-      </div>
-      <div aria-label="Waves Voice quick commands" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
-        {WAVES_VOICE_COMMANDS.filter((c) => !c.answerKind).map((cmd) => (
-          <button
-            key={cmd.id}
-            type="button"
-            disabled={busy}
-            onClick={() => onVoiceCommand(cmd.id, 'chip')}
-            style={{
-              padding: '8px 10px', background: D.white, border: `1px solid ${D.border}`,
-              borderRadius: 4, color: D.text, fontSize: 13, fontWeight: 500,
-              cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? 0.6 : 1, fontFamily: FONT,
-            }}
-          >
-            {cmd.label}
-          </button>
-        ))}
-      </div>
-    </div>
+    <ActionSlider
+      label="Quick answers"
+      actions={[
+        ...kinds.map((k) => ({ ...shared, key: k.kind, label: k.label, onClick: () => onOpen(k.kind) })),
+        ...commands.map((c) => ({ ...shared, key: c.id, label: c.label, onClick: () => onVoiceCommand(c.id, 'chip') })),
+      ]}
+    />
   );
 }
 
@@ -145,8 +106,11 @@ function speakNativeAnswer({ text, token, speechTokenRef, speakingRef, nativeCle
     .catch(done);
 }
 
-// techFetch is the bar's own fetch helper (bearer token, throws on non-2xx).
-export default function TechInstantAnswers({ techFetch, expanded, response, loading }) {
+const SHELL_COMMANDS = WAVES_VOICE_COMMANDS.filter((c) => !c.answerKind);
+
+// techFetch: bearer token, throws on non-2xx. The shell commands (Close stop, Need office help)
+// work only inside TechFieldShell, which listens for them; leave them out anywhere else.
+export default function TechInstantAnswers({ techFetch, expanded, response, loading, shellCommands = true }) {
   const [kinds, setKinds] = useState([]);
   const [card, setCard] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -274,8 +238,8 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
     );
   }
 
-  // Chips sit where the quick actions sit: open bar, no AI answer, not loading.
+  // Buttons show when open, with no AI answer and nothing loading.
   if (!expanded || response || loading) return null;
 
-  return <InstantAnswerChips kinds={kinds} busy={busy} onOpen={open} onVoiceCommand={runVoiceCommand} />;
+  return <InstantAnswerChips kinds={kinds} commands={shellCommands ? SHELL_COMMANDS : []} busy={busy} onOpen={open} onVoiceCommand={runVoiceCommand} />;
 }

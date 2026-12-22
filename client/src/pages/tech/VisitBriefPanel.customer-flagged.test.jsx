@@ -8,6 +8,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
 
+// The call-notes box makes its own read; these tests count and order the panel's other requests (BeforeYouGoBox.test.jsx covers it).
+vi.mock('../../components/schedule/BeforeYouGoBox', () => ({ default: () => null }));
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();

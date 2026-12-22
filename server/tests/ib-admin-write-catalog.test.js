@@ -16,7 +16,7 @@ const writeRules = require('../utils/admin-write-rules');
 jest.setTimeout(60000);
 
 const committed = JSON.parse(fs.readFileSync(OUT_FILE, 'utf8'));
-const census = JSON.parse(fs.readFileSync(read.CENSUS_FILE, 'utf8'));
+const census = require('../../scripts/lib/ib-capabilities').loadCapabilities();
 const reviewedFile = JSON.parse(fs.readFileSync(REVIEWED_FILE, 'utf8'));
 
 // The label an excluded endpoint carries: the census spelling, :param for every parameter.

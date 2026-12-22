@@ -2,7 +2,7 @@
 
 **Current standard • December 20, 2026**
 
-Use this guide for every new, refreshed or audited staff admin page, including its dialogs, sheets and drawers. It governs layout and appearance when older design notes, acceptance records or the original redesign spec disagree. Update the relevant section here when a shared pattern changes. Record the reason in [the decision log](DECISIONS.md).
+Use this guide for every new, refreshed or audited staff admin page, including its dialogs, sheets and drawers. It governs layout and appearance when older design notes, acceptance records or the original redesign spec disagree. Update the relevant section here when a shared pattern changes. Record the reason as a new file in [the decisions folder](decisions/README.md).
 
 Migrate one page or shared component at a time. Leave the surrounding style intact during unrelated fixes. Customer-facing pages keep their own design. Preserve Customers status colors and Autopilot green.
 
@@ -51,9 +51,10 @@ The following scopes use the full shared admin component foundation rather than 
 
 - `/admin/service-library`: one searchable catalog list and one service form at every width, Mixing, Mix safety, Truck cards, and Discounts.
 - `/admin/agents`: Overview, Runs and Models, plus the direct-link tabs Drafts, Shadow (including voice profiles, sealed exams and pathology review) and Dispatch.
+- `/admin/referrals`: Overview, Queue, Promoters, Payouts and Settings, with the Submit, Enroll and Convert dialogs.
 - `/admin/lawn-assessments?tab=field`: the assessment hub's field panel, photo/scoring review and turf-profile editor.
 
-These promotions cover presentation and component structure only. Existing data, fields, requests, actions, permissions and approval boundaries remain authoritative. They do not promote any customer-facing report or shared tech-app component. Blog, Reports and Referrals retain their existing scope until explicitly decided separately.
+These promotions cover presentation and component structure only. Existing data, fields, requests, actions, permissions and approval boundaries remain authoritative. They do not promote any customer-facing report or shared tech-app component. Blog and Reports retain their existing scope until explicitly decided separately.
 
 ## Safety rules
 

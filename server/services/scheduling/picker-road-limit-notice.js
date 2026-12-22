@@ -13,7 +13,7 @@
  *    hour, the best-times chips) without carrying a handle through them, and
  *    a reservation made by anything else (rain-out, the Intelligence Bar)
  *    finds no scope and records nothing. The route answers `road_limit`
- *    `{ reason, note }`; the pickers print the note beside the "~" legend.
+ *    `{ reason, note }`; the pickers print the note under the times.
  *
  * 2. When the month's spend first reaches 80% of the month limit, ONE admin
  *    notification for that month (dedupe key `picker-road-month-80:<YYYY-MM>`,
@@ -32,10 +32,10 @@ const CATEGORY = 'system';
 // The staff line for each refusal reason picker-road-spend.js returns; any
 // other reason (no staff user) is not a limit and gets no line.
 const NOTES = {
-  user_daily_cap: 'Google road times paused: your own daily limit reached. Times marked ~ use the estimate.',
-  daily_cap: 'Google road times paused: daily limit reached. Times marked ~ use the estimate.',
-  monthly_cap: 'Google road times paused: month limit reached. Times marked ~ use the estimate.',
-  counter_unavailable: 'Google road times paused: the spending counter is unavailable. Times marked ~ use the estimate.',
+  user_daily_cap: 'Google road times paused: your own daily limit reached. Times marked "about" use the estimate.',
+  daily_cap: 'Google road times paused: daily limit reached. Times marked "about" use the estimate.',
+  monthly_cap: 'Google road times paused: month limit reached. Times marked "about" use the estimate.',
+  counter_unavailable: 'Google road times paused: the spending counter is unavailable. Times marked "about" use the estimate.',
 };
 
 const scope = new AsyncLocalStorage();
@@ -97,7 +97,7 @@ async function noteMonthSpend({ day, monthMills, capMills }) {
       }, {
         bellDefault: true,
         dedupeKey: `picker-road-month-80:${month}`,
-        detail: `The staff pickers have used ${usd(monthMills)} of Google road times this month, against the ${usd(capMills)} month limit (Google's list price, before its free usage). At the limit the pickers stop buying Google road times and show the straight-line estimate, marked ~, until next month. To change the limit, set PICKER_ROAD_MONTHLY_CAP_CENTS in Railway. This notice comes once a month.`,
+        detail: `The staff pickers have used ${usd(monthMills)} of Google road times this month, against the ${usd(capMills)} month limit (Google's list price, before its free usage). At the limit the pickers stop buying Google road times and show the straight-line estimate, marked "about", until next month. To change the limit, set PICKER_ROAD_MONTHLY_CAP_CENTS in Railway. This notice comes once a month.`,
         metadata: { lane: 'picker_road_spend', month, spentMills: monthMills, capMills },
       });
       stored = Boolean(alert) && (alert.id != null || alert.suppressed === true || alert.deduped === true);
