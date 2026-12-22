@@ -114,8 +114,9 @@ describe("lead status 'handled'", () => {
     expect(ui).toMatch(/body: \{ status, seen_status: seenStatus, seen_updated_at: seenUpdatedAt \}/);
     expect(ui).toMatch(/updateLeadStatus\(lead\.id, stage, lead\.status, lead\.updated_at\)/);
     expect(ui).toMatch(/updateLeadStatus\(lead\.id, e\.target\.value, lead\.status, lead\.updated_at\)/);
-    expect(ui).toMatch(/openLostModal\(lead\.id, lead\.status, lead\.updated_at\)/);
-    expect(ui).toMatch(/leadId: lead\.id,\s*seen_status: lead\.status,\s*seen_updated_at: lead\.updated_at,\s*\}\);\s*setShowModal\("convert"\)/);
+    // Lost and Won open their popups from the stage dropdown, with what the page showed.
+    expect(ui).toMatch(/openLostModal\(leadId, seenStatus, seenUpdatedAt\)/);
+    expect(ui).toMatch(/leadId, seen_status: seenStatus, seen_updated_at: seenUpdatedAt \}\);\s*setShowModal\("convert"\)/);
     expect(route).toMatch(/if \(responseLead\.refusal\) return res\.status\(responseLead\.refusal\.code\)/);
     const { handledStatusRefusal } = require('../services/lead-statuses');
     expect(handledStatusRefusal('handled', 'new', 'new')).toMatchObject({ code: 400 }); // staff never set it
