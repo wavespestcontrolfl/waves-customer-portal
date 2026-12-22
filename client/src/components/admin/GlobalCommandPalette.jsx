@@ -33,12 +33,23 @@ import useDictationPending from "../../hooks/dictationPending";
 import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendToClaudeRow, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
 const IntelligenceTaskCardLazy = lazyPanel(() => import("./IntelligenceTaskCard"));
+const VoiceWaitingLazy = lazyPanel(() => import("./VoiceWaiting"));
 
 function PendingActionsCard(props) {
   if (!props.actions?.length) return null;
   return (
     <Suspense fallback={null}>
       <PendingActionsCardLazy {...props} />
+    </Suspense>
+  );
+}
+
+// Not shown while any of `off` is true (a technician, a running request, the history list).
+function VoiceWaiting({ off, ...props }) {
+  if (off.some(Boolean)) return null;
+  return (
+    <Suspense fallback={null}>
+      <VoiceWaitingLazy request={adminFetch} {...props} />
     </Suspense>
   );
 }
@@ -1180,6 +1191,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
     onAsk={() => { openerRef.current?.focus({ preventScroll: true }); onNavigate?.(); setNavigationOpen(false); setOpen(true); }} />;
   if (!open) return null;
 
+  const waitingList = <VoiceWaiting off={[isTechnician, loading, showThreads]} currentTask={activeTask} onResolved={onActionResolved} />;
   if (isMobile) {
     return (
       <MobileSheet
@@ -1203,6 +1215,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
         chooseAnswer={chooseAnswer}
         choicesDisabled={choicesDisabled}
         taskCard={taskCard}
+        waitingList={waitingList}
         activeTask={activeTask}
         onActionResolved={onActionResolved}
         taskHistory={taskHistory}
@@ -1241,7 +1254,6 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
   // ─── Desktop centered modal (unchanged from original) ─────────
   return (
     <>
-      {" "}
       <div
         onClick={close}
         style={{
@@ -1277,7 +1289,6 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
           animation: "paletteIn 0.15s ease",
         }}
       >
-        {" "}
         <div
           style={{
             padding: "14px 18px",
@@ -1287,9 +1298,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             borderBottom: `1px solid ${D.border}44`,
           }}
         >
-          {" "}
           <div style={{ flex: 1, position: "relative" }}>
-            {" "}
             <textarea
               data-own-mic="true"
               ref={inputRef}
@@ -1523,6 +1532,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             ))}
           </div>
         )}
+        <div style={{ maxHeight: "45vh", overflow: "auto", padding: "0 18px", flexShrink: 0 }}>{waitingList}</div>
         {showResponsePane && (
           <div style={{ flex: 1, overflow: "auto", padding: "14px 18px" }} aria-live="polite">
             {taskCard}
@@ -1678,6 +1688,7 @@ function MobileSheet({
   chooseAnswer,
   choicesDisabled,
   taskCard,
+  waitingList,
   activeTask,
   onActionResolved,
   taskHistory,
@@ -1777,9 +1788,7 @@ function MobileSheet({
             padding: "8px 16px 12px",
           }}
         >
-          {" "}
           <div>
-            {" "}
             <div
               style={{
                 fontSize: 18,
@@ -1931,16 +1940,17 @@ function MobileSheet({
           </div>}
           <SendToClaudeNote claude={claudeIdea} variant="mobile" showHelp={Boolean(prompt.trim())} />
         </div>
-        {/* Body: scrollable region below the input */}
+        {/* Body: scrollable region below the input; every button in it can scroll clear of the bottom 140 px */}
         <div
           style={{
             flex: 1,
             minHeight: 0,
             overflowY: "auto",
             WebkitOverflowScrolling: "touch",
-            padding: "0 16px 20px",
+            padding: "0 16px 140px",
           }}
         >
+          {waitingList}
           {loading && (
             <div style={{ padding: "8px 0" }}>
               {[90, 70, 85, 55].map((w, i) => (

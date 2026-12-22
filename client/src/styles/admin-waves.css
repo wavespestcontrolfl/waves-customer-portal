@@ -1039,9 +1039,9 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
 }
 .admin-shell-v2 .waves-cs-details { padding: 6px 12px; min-height: 44px; cursor: pointer; }
 
-/* Integrations hub: fixed white 40px logo tile in both light and dark themes, plus clickable card button. */
-.admin-shell-v2 .waves-integration-logo-tile,
-html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-integration-logo-tile {
+/* Brand logo tile (BrandLogo.jsx): white in both light and dark themes, so every logo stays legible. */
+.admin-shell-v2 .waves-brand-logo,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo {
   width: 40px;
   height: 40px;
   border-radius: 10px;
@@ -1051,16 +1051,28 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-integration-logo-tile {
   display: grid;
   place-items: center;
   flex: none;
+  overflow: hidden;
   font-size: 16px;
+  line-height: 1;
   font-weight: 600;
 }
-.admin-shell-v2 .waves-integration-logo-img,
-html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-integration-logo-img {
-  max-width: 26px;
-  max-height: 26px;
+.admin-shell-v2 .waves-brand-logo > img,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo > img {
+  width: 26px;
+  height: 26px;
   object-fit: contain;
   display: block;
 }
+.admin-shell-v2 .waves-brand-logo-md,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo-md { width: 28px; height: 28px; border-radius: 7px; font-size: 14px; }
+.admin-shell-v2 .waves-brand-logo-md > img,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo-md > img { width: 20px; height: 20px; }
+.admin-shell-v2 .waves-brand-logo-sm,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo-sm { width: 20px; height: 20px; border-radius: 5px; font-size: 14px; }
+.admin-shell-v2 .waves-brand-logo-sm > img,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-brand-logo-sm > img { width: 16px; height: 16px; }
+
+/* Integrations hub: clickable card button. */
 .admin-shell-v2 .waves-integration-card {
   background-color: var(--surface-primary);
   border: 1px solid var(--border-default);
