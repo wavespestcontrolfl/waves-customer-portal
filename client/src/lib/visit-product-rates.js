@@ -27,20 +27,29 @@ function shortDose({ row, procedure }, only) {
   return shortRate(guide?.summary, row.dose);
 }
 
+// A label's own spoon rate for a small sprayer (`smallSprayer`, tsp per gallon) reads better than grams there.
+function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
+  if (smallSprayer && gallons <= 4) return `${smallSprayer.tsp * gallons} – ${smallSprayer.tspMax * gallons} tsp`;
+  return formatMeasuredRange(amount * gallons, amountMax > amount ? amountMax * gallons : null, unit, { truckMeasures: true });
+}
+
 // A product the visit's plan has sized, or one with its own governed label rate, has its number already: no second one.
-export function visitProductRates(protocol, product) {
+// `gallons`: only that tank's amount, where the row allows it.
+export function visitProductRates(protocol, product, gallons = null) {
   if (product.planned?.amount != null || product.governed) return [];
   const found = rowsForProduct(protocol, product);
   return found.map((item) => {
     const { row } = item;
     const { amount, amountMax, unit } = row.perGallon || {};
-    const tanks = amount > 0 && unit ? (row.sprayers || []).filter((key) => TANK_GALLONS[key]).map((key) => {
-      const gallons = TANK_GALLONS[key];
-      return `${formatMeasuredRange(amount * gallons, amountMax > amount ? amountMax * gallons : null, unit, { truckMeasures: true })} in ${gallons} gal`;
-    }) : [];
+    const allowed = amount > 0 && unit ? (row.sprayers || []).map((key) => TANK_GALLONS[key]).filter(Boolean) : [];
+    const picked = allowed.includes(gallons) ? [gallons] : allowed;
+    const tanks = picked.map((size) => `${tankAmount(row, size)} in ${size} gal`);
     const amounts = tanks.length ? tanks : [shortDose(item, found.length === 1)].filter(Boolean);
     return {
       where: row.where || null,
+      condition: (row.condition || "").replace(/^(Routine when due|If you find): /, "") || null,
+      tank: tanks.length > 0,
+      dose: row.dose || null,
       amounts,
       detail: [row.dose, row.sprayVolume, row.note, row.limit].filter((text) => text && !amounts.includes(text)).join(" "),
       warning: row.labelRateMissing ? "Label rate not on file" : row.labelWarning || null,
@@ -52,6 +61,7 @@ export function visitProductRates(protocol, product) {
 // `pending`: the card is being read again, so its amounts belong to the old selection and none is sent.
 export function visitProtocolForAsk(card, pending = false) {
   if (pending || !card?.enabled) return null;
+  const today = (product) => (product.addOnKey ? null : card.treeShrubPlan?.doses.find((dose) => dose.productId === String(product.id)));
   return {
     program: card.protocol?.procedure?.name || card.strip?.program || null,
     month: card.visit?.month || null,
@@ -59,6 +69,8 @@ export function visitProtocolForAsk(card, pending = false) {
       product: product.name,
       if_needed: Boolean(product.conditional),
       planned_amount: product.planned ? formatMeasuredRange(product.planned.amount, null, product.planned.unit) : undefined,
+      put_down_lb: today(product)?.lb,
+      skip_today: today(product)?.skip || undefined,
       rates: visitProductRates(card.protocol, product),
       label_rate: product.governed?.rate,
       warnings: [product.amountNote, product.verdict !== "ok" && product.verdictReason].filter(Boolean),

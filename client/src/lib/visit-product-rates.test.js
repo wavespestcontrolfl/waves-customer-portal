@@ -14,6 +14,12 @@ it('gives a granular product its short dose and a sprayed one an amount for each
   expect(shrubs).toEqual(['0.2 to 0.7 oz of product per 1,000 sq ft treated']);
 });
 
+it('gives only the picked tank, in the label spoons for a small sprayer', () => {
+  const dipel = (gallons) => visitProductRates({ procedure, addons: [] }, { id: 'p-dipel' }, gallons)[0].amounts;
+  expect(dipel(4)).toEqual(['4 – 8 tsp in 4 gal']);
+  expect(dipel(110)).toEqual(['8.8 oz – 17.6 oz in 110 gal']);
+});
+
 it('never invents a rate: an unmatched product has none and one with no label rate says so', () => {
   expect(amounts('someone-else')).toEqual([]);
   expect(visitProductRates({ procedure, addons: [] }, { id: 'p-copper' })[0].warning).toBe('Label rate not on file');
