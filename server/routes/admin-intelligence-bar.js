@@ -3777,6 +3777,46 @@ function canReadOwnerAlerts(req, context) {
   return req.techRole === 'admin' && context !== 'agent_estimate' && context !== 'tech' && ibFullAccess(req);
 }
 
+// Words from the microphone, as one new request: never a resumed task, a photo, pasted text or a picked customer.
+function takesVoiceFastPath(req, images) {
+  return require('../config/feature-gates').ibVoiceFastLive() && req.body.dictation_used === true && req.body.pasted_text !== true
+    && !req.ibResumedTask && !images.length && !req.body.selected_target && !ibWritesDisabled();
+}
+
+// A spoken command on the short path (services/intelligence-bar/voice-fast.js). The card is made by proposePendingWrite,
+// like every other, and always as a card: the owner's no-card edits stay with typed words. Returns the saved task's
+// snapshot, or null when today's path must take the command (nothing was proposed then).
+async function answerSpokenCommand({ req, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
+  if (!takesVoiceFastPath(req, images)) return null;
+  const VoiceFast = require('../services/intelligence-bar/voice-fast');
+  const startedAt = Date.now();
+  const actorId = getAdminActorId(req);
+  const { prompt } = req.body;
+  const result = await VoiceFast.run({ words: prompt, pageData: req.body.pageData, taskId: activeTask.id });
+  let reply = result.kind === 'ask' ? { response: result.question, choices: result.choices, pendingActions: [], toolActivity: [] } : null;
+  let turn = [];
+  if (result.kind === 'action') {
+    const toolUse = { type: 'tool_use', id: `toolu_voice_${activeTask.id.replace(/-/g, '')}`, ...result.toolUse };
+    const refused = ActionRegistry.validateInput(toolUse.name, toolUse.input, { role: req.techRole, context, fullAccess: ibFullAccess(req) });
+    const proposed = refused ? { failed: true, modelResult: refused }
+      : await proposePendingWrite({ toolUse, req, context, task: activeTask, taskContext, requestStartedAt })
+        .catch((err) => ({ failed: true, modelResult: { code: err.code || 'proposal_error' } }));
+    if (!proposed.failed && proposed.clientPayload) {
+      reply = { response: VoiceFast.readBack(toolUse, proposed.modelResult, proposed.clientPayload), pendingActions: [proposed.clientPayload],
+        toolActivity: [{ tool: toolUse.name, label: AuthorizationContract.activityLabel(toolUse.name), status: 'proposed', durationMs: Date.now() - startedAt, round: 0 }] };
+      turn = [{ role: 'assistant', content: [toolUse] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUse.id, content: JSON.stringify(proposed.modelResult) }] }];
+    } else {
+      // The bar's own checks refused it (a grouped stop, two homes, a price to confirm): today's path explains or asks.
+      result.reason = `refused_${proposed.modelResult?.code || 'by_check'}`;
+    }
+  }
+  const outcome = !reply ? 'full_bar' : reply.pendingActions.length ? 'card' : 'asked';
+  await VoiceFast.record(result, { outcome, startedAt });
+  if (!reply) return null;
+  return require('../services/intelligence-bar/voice-reply').saveSpokenReply({ context, activeTask, actorId, reply, turn, historyBase, priorThread, prompt,
+    userText: appendTaintMarker(prompt, true, PII_TAINT_MARKER), assistantText: appendTaintMarker(reply.response, true, PII_TAINT_MARKER) });
+}
+
 async function runQuery(req, res, next) {
   // A resumed task keeps its original start, so a late card is not ordered as the newest.
   const requestStartedAt = IbTasks.requestStartedAt(req.ibResumedTask);
@@ -3907,6 +3947,10 @@ async function runQuery(req, res, next) {
         return res.json(await IbTasks.snapshot(savedTask, getAdminActorId(req)));
       }
       await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, target: taskContext });
+      // GATE_IB_VOICE_FAST: a spoken command first tries the short path. It answers with a card or one question;
+      // null = it did not take the command, and everything below runs exactly as for a typed one.
+      const spoken = await answerSpokenCommand({ req, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread });
+      if (spoken) return res.json(spoken);
     }
 
     if (!Anthropic || !process.env.ANTHROPIC_API_KEY) {
