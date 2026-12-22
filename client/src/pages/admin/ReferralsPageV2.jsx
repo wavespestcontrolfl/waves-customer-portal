@@ -8,8 +8,7 @@ import {
   Settings,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
-import { UiSurface } from "../../components/ui";
+import { PageFrame } from "./referrals/parts";
 import { getAdminUser } from "../../lib/adminAuth";
 import useIsMobile from "../../hooks/useIsMobile";
 import useModalFocus from "../../hooks/useModalFocus";
@@ -1263,8 +1262,7 @@ export default function ReferralsPageV2() {
     REFERRALS_TAB_GROUPS[0];
 
   return (
-    <UiSurface className="mx-auto max-w-[1300px] pb-6 text-14 text-zinc-800">
-      <MobileActionScope>
+    <PageFrame>
       <AdminCommandHeader
         title="Referrals"
         icon={Gift}
@@ -2569,7 +2567,6 @@ export default function ReferralsPageV2() {
         </div>,
         document.body,
       )}
-      </MobileActionScope>
-    </UiSurface>
+    </PageFrame>
   );
 }
