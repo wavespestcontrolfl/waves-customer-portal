@@ -24,10 +24,17 @@ const express = require('express');
 const router = express.Router();
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const serviceLibrary = require('../services/service-library');
+const { closeoutRulesInForce, shouldInferRequirements } = require('../services/service-closeout-requirements');
 const trackTransitions = require('../services/track-transitions');
 const { ipFromReq, uaFromReq } = require('../services/audit-log');
 
 router.use(adminAuthenticate, requireAdmin);
+
+// The Service Library shows the close-out rules a visit is held to now: a guessed row's
+// stored boxes can lag the guess (owner 2026-12-21).
+function withCloseoutInForce(service) {
+  return service && { ...service, closeout_in_force: { ...closeoutRulesInForce(service), guessed: shouldInferRequirements(service) } };
+}
 
 function auditFromReq(req) {
   return {
@@ -54,7 +61,7 @@ router.get('/', async (req, res, next) => {
       limit: limit ? parseInt(limit) : undefined,
       offset: offset ? parseInt(offset) : undefined,
     });
-    res.json(result);
+    res.json({ ...result, services: result.services.map(withCloseoutInForce) });
   } catch (err) { next(err); }
 });
 
@@ -80,7 +87,7 @@ router.get('/:id', async (req, res, next) => {
   try {
     const service = await serviceLibrary.getServiceById(req.params.id);
     if (!service) return res.status(404).json({ error: 'Service not found' });
-    res.json(service);
+    res.json(withCloseoutInForce(service));
   } catch (err) { next(err); }
 });
 
@@ -88,7 +95,7 @@ router.get('/:id', async (req, res, next) => {
 router.post('/', async (req, res, next) => {
   try {
     const service = await serviceLibrary.createService(req.body, { audit: auditFromReq(req) });
-    res.status(201).json(service);
+    res.status(201).json(withCloseoutInForce(service));
   } catch (err) {
     if (err.code === '23505') return res.status(409).json({ error: 'Service key already exists' });
     if (err.status === 400) return res.status(400).json({ error: err.message });
@@ -116,7 +123,7 @@ router.put('/:id', async (req, res, next) => {
   try {
     const service = await serviceLibrary.updateService(req.params.id, req.body, { audit: auditFromReq(req) });
     if (!service) return res.status(404).json({ error: 'Service not found' });
-    res.json(service);
+    res.json(withCloseoutInForce(service));
   } catch (err) {
     if (err.status === 400) return res.status(400).json({ error: err.message });
     if (err.status === 409) return res.status(409).json({ error: err.message, references: err.references, code: err.code });
@@ -130,7 +137,7 @@ router.delete('/:id', async (req, res, next) => {
   try {
     const service = await serviceLibrary.deactivateService(req.params.id, { opened: req.body?.expected_updated_at, audit: auditFromReq(req) });
     if (!service) return res.status(404).json({ error: 'Service not found' });
-    res.json({ success: true, service });
+    res.json({ success: true, service: withCloseoutInForce(service) });
   } catch (err) {
     if (err.status === 400 || err.status === 409) return res.status(err.status).json({ error: err.message, references: err.references, code: err.code });
     next(err);

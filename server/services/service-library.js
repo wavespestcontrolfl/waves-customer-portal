@@ -3,7 +3,7 @@
  */
 const db = require('../models/db');
 const { auditServiceCatalogChange, auditServicePackageChange } = require('./audit-log');
-const { inferCloseoutDefaults } = require('./service-closeout-requirements');
+const { closeoutRulesInForce, inferCloseoutDefaults } = require('./service-closeout-requirements');
 const { refreshCatalogNames } = require('./service-catalog-names');
 const { assertCurrentCopy, nextVersion, recordChanged } = require('../utils/record-version');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
@@ -833,7 +833,7 @@ async function updateService(id, data, { audit } = {}) {
   }
   const hasExplicitCloseout = CLOSEOUT_REQUIREMENT_COLS.some((key) => data[key] !== undefined);
   if (hasExplicitCloseout && !update.closeout_requirements_source) {
-    update.closeout_requirements_source = 'manual';
+    Object.assign(update, { ...closeoutRulesInForce(before), ...update, closeout_requirements_source: 'manual' });
   } else if (!hasExplicitCloseout && (data.name !== undefined || data.category !== undefined)) {
     const source = String(before.closeout_requirements_source || '').trim();
     if (!source || source === 'default' || source === 'inferred_v1') {
