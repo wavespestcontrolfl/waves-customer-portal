@@ -251,7 +251,7 @@ function ReferralSearch({ className = "", ...props }) {
   return (
     <span className={`relative block min-w-0 ${className}`}>
       <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-      <input {...props} type="search" enterKeyHint="search" autoComplete="off" style={{ ...inputSt, paddingLeft: 40, minHeight: 44, fontSize: 16 }} />
+      <input {...props} type="search" enterKeyHint="search" autoComplete="off" style={{ ...inputSt, paddingLeft: 40, paddingRight: 40, minHeight: 44, fontSize: 16 }} />
     </span>
   );
 }
@@ -464,21 +464,23 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
 
+  const searchSeq = useRef(0);
   const runSearch = async (q) => {
+    // Only the newest text's answer shows; the last search's rows never sit under new text.
+    const seq = ++searchSeq.current;
     setSearch(q);
-    if (q.trim().length < 2) {
-      setResults([]);
-      return;
-    }
+    setResults([]);
+    if (q.trim().length < 2) return;
     try {
       const r = await af(
         `/admin/customers?search=${encodeURIComponent(q.trim())}&limit=8`,
       );
+      if (seq !== searchSeq.current) return;
       setResults(
         (r.customers || []).filter((c) => c.id !== item.customerId),
       );
-    } catch {
-      setResults([]);
+    } catch (e) {
+      if (seq === searchSeq.current) flash("Error: " + e.message);
     }
   };
 

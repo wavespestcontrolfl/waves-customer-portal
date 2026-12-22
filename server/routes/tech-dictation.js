@@ -267,8 +267,15 @@ function suggestionsForChannel(channel, text, recordName, cleanupContext) {
   return buildDictationSuggestions(text, { recordName, customerNames: cleanupContext?.customerNames });
 }
 
+// A transcriber ends a spoken phrase like a sentence. A search matches the words as typed, so
+// "Miramar." would find nothing: the closing punctuation is dropped, the words stay as heard.
+function searchAnswer(heard) {
+  const text = String(heard || '').replace(/[\s.,!?;:\u2026]+$/u, '');
+  return dictationAnswer(text, { rawText: heard, cleaned: text !== heard });
+}
+
 async function finalizeDictationTranscript(heard, { channel = 'general', recordName = null, cleanupContext = null } = {}) {
-  if (channel === 'search') return dictationAnswer(heard, { rawText: heard, cleaned: false });
+  if (channel === 'search') return searchAnswer(heard);
   const rawMoney = normalizeSpokenMoney(heard);
   const { text: formatted } = formatDictationDeterministic(heard, { channel });
   const { text: respelled, fixes } = respellRecordName(formatted, recordName || {});

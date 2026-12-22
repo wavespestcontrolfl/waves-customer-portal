@@ -212,7 +212,8 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
   }, [open, allowLead]);
 
   useEffect(() => {
-    if (!open || query.trim().length < 2) { setFound(null); return undefined; }
+    setFound(null);
+    if (!open || query.trim().length < 2) return undefined;
     // A reply that lands after the tab or the text changed belongs to an
     // older search: drop it, so a late Lead reply never fills the Customer tab.
     let current = true;

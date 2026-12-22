@@ -15,6 +15,11 @@ function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Dictation ends a phrase like a sentence ("Smith."): drop that, but keep an initial ("J.").
+function stripSentenceEnd(word) {
+  return SINGLE_INITIAL_DOT_RE.test(word) ? word : word.replace(/[.!?\u2026]+$/u, '');
+}
+
 function extractListSearchUnits(rawSearch) {
   const cleaned = cleanSearchInput(rawSearch);
   if (!cleaned) return { cleaned: '', phoneOnlyDigits: '', units: [] };
@@ -39,7 +44,7 @@ function extractListSearchUnits(rawSearch) {
   });
 
   for (const rawWord of remaining.split(/\s+/)) {
-    const text = rawWord.replace(/^[,;:()]+|[,;:()]+$/g, '');
+    const text = stripSentenceEnd(rawWord.replace(/^[,;:()]+|[,;:()]+$/g, ''));
     if (!text) continue;
     const bareDigits = text.replace(/\D/g, '');
     const phoneDigits = /^\+?[\d\-().]+$/.test(text) && bareDigits.length >= 4

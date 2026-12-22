@@ -160,10 +160,10 @@ function InlineProductSearch({ line, products, waiting = NO_PRODUCTS, waitingNot
       <SearchIcon />
       <Input
         id={searchId}
-        type="text"
+        type="search"
         enterKeyHint="search"
         autoComplete="off"
-        className="tech-visit-control tech-product-search-input"
+        className="tech-visit-control tech-product-search-input !pr-10"
         disabled={locked}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
@@ -249,10 +249,10 @@ function ProductPickerDialog({ variant, line = 'pest', products, commonProducts,
         <Input
           ref={searchRef}
           id={searchId}
-          type="text"
+          type="search"
           enterKeyHint="search"
           autoComplete="off"
-          className="tech-visit-control tech-product-search-input"
+          className="tech-visit-control tech-product-search-input !pr-10"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />

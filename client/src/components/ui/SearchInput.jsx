@@ -5,6 +5,7 @@ import { Input } from './Input';
 
 // The one admin search bar: an icon, no placeholder and no visible label
 // (phone-first standard, rule 6). A placeholder passed by a caller is dropped.
+// The right padding keeps typed text clear of the mic FocusedBoxMic draws inside the bar.
 // Pass a more specific aria-label when a screen has more than one search.
 export const SearchInput = forwardRef(function SearchInput(
   { className, 'aria-label': ariaLabel = 'Search', ...rest },
@@ -26,7 +27,7 @@ export const SearchInput = forwardRef(function SearchInput(
         type="search"
         aria-label={ariaLabel}
         placeholder={undefined}
-        className="!pl-10"
+        className="!pl-10 !pr-10"
       />
     </span>
   );

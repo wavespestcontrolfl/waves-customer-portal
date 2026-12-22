@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { InlineSearchInput } from '../InlineSearchInput';
 import library from '../../../../shared/lawn-condition-findings.json';
 const { groups, locations, extents } = library;
 const quickLabels = ['Sedge — unidentified', 'Dollarweed', 'Gray leaf spot — suspected', 'Moisture stress', 'Improved color', 'Reduced weeds'];
@@ -11,7 +12,7 @@ export default function LawnFindingPicker({ disabled, onAdd }) {
   const [location, setLocation] = useState('');
   const [extent, setExtent] = useState('');
   const [added, setAdded] = useState(false);
-  const filtered = groups.map((group) => ({ ...group, findings: group.findings.filter((finding) => `${group.label} ${finding.label}`.toLowerCase().includes(query.toLowerCase())) }));
+  const filtered = groups.map((group) => ({ ...group, findings: group.findings.filter((finding) => `${group.label} ${finding.label}`.toLowerCase().includes(query.trim().toLowerCase())) }));
   const text = [statement, location && `Location: ${location}.`, extent && `Extent: ${extent}.`].filter(Boolean).join(' ');
   return (
     <details style={{ margin: '12px 0', padding: 14, border: '1px solid #d4d4d4', borderRadius: 12 }}>
@@ -22,9 +23,7 @@ export default function LawnFindingPicker({ disabled, onAdd }) {
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
         {quickLabels.map((label) => <button key={label} type="button" style={{ ...input, width: 'auto' }} onClick={() => { setStatement(groups.flatMap((group) => group.findings).find((finding) => finding.label === label).statement); setAdded(false); }}>{label}</button>)}
       </div>
-      <label style={{ display: 'grid', gap: 6, fontSize: 14 }}>Search conditions
-        <input style={input} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Sedge, leaf spot, irrigation…" />
-      </label>
+      <InlineSearchInput type="search" aria-label="Search conditions" style={{ ...input, fontSize: 16 }} value={query} onChange={(event) => setQuery(event.target.value)} />
       <label style={{ display: 'grid', gap: 6, marginTop: 10, fontSize: 14 }}>Finding
         <select aria-label="Finding" style={input} value={statement} onChange={(event) => { setStatement(event.target.value); setAdded(false); }}>
           <option value="">Choose a finding…</option>

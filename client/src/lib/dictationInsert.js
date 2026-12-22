@@ -30,6 +30,11 @@ export function isSingleLineInput(el) {
   return !EXCLUDED_INPUT_MODES.has(inputMode);
 }
 
+/** True for a search bar (a search input, or InlineSearchInput on a legacy screen): its mic always sits inside it. */
+export function isSearchBar(el) {
+  return el?.tagName === "INPUT" && (el.type === "search" || el.hasAttribute("data-search-bar"));
+}
+
 export function isBoxOpen(el) {
   if (!el || !el.isConnected) return false;
   if (el.closest("[hidden], [inert], [aria-hidden='true']")) return false;

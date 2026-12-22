@@ -1904,12 +1904,15 @@ function ReviewIncentivesPanel() {
                         {isOpen && (
                           <div className="mt-[12px] border-t border-hairline border-zinc-200 pt-[12px]">
                             <div className="flex gap-[8px] items-center flex-wrap mb-[10px]">
-                              <Input
+                              <SearchInput
+                                aria-label="Search customers to match"
                                 value={candidateSearch}
                                 onChange={(e) =>
                                   setCandidateSearch(e.target.value)
                                 }
-                                placeholder="Customer name, phone, address, or city"
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" && !candidateLoading) searchCandidates(review);
+                                }}
                                 className="flex-[1_1_280px] min-w-[0px]"
                               />
                               <Button
