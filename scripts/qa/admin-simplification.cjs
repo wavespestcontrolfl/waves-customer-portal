@@ -105,6 +105,8 @@ async function main() {
       else if (api === '/admin/call-recordings/live') body = { enabled: true, calls: [] };
       else if (api === '/admin/voicemail/summary' || api === '/admin/portal-inbox/summary') body = { count: 0 };
       else if (api === '/admin/messenger/summary') body = { unanswered: 0 };
+      // Technician threads in the text list (GATE_OFFICE_CHAT, off here).
+      else if (api === '/admin/staff-chat/threads') body = { enabled: false, threads: [] };
       else if (api === '/admin/communications/blocked-numbers') body = { numbers: [] };
       else if (api === '/tech/rewards-scoreboard/availability') body = { available: false };
       else if (api === '/admin/notification-events') body = { events: [{ event_key: 'fixture_automation', name: 'Synthetic automation', channels_expected: [], sms_templates: [] }], catalog: [] };

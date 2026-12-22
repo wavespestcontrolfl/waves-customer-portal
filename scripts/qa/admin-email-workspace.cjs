@@ -115,6 +115,8 @@ async function main() {
       else if (api === '/admin/portal-inbox/summary') body = { enabled: true, count: 0 };
       else if (api === '/admin/voicemail/summary') body = { count: 0 };
       else if (api === '/admin/messenger/summary') body = { enabled: true, unanswered: 0 };
+      // Technician threads in the text list (GATE_OFFICE_CHAT, off here).
+      else if (api === '/admin/staff-chat/threads') body = { enabled: false, threads: [] };
       // The live call panel polls for calls with live text (GATE_LIVE_CALL_TRANSCRIPTION, off here).
       else if (api === '/admin/call-recordings/live') body = { enabled: false, calls: [] };
       // The SMS composer's mic asks whether server dictation is on (GATE_SERVER_DICTATION, off here).
