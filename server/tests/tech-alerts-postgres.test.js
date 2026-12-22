@@ -50,17 +50,17 @@ describeDb('technician alerts on PostgreSQL', () => {
     return id;
   };
   const cards = (id) => db('tech_notifications').where({ technician_id: id }).select('type', 'message', 'payload');
-  const visit = (technicianId, status, startedAt = null, arrivedAt = null) => db('scheduled_services').insert({
-    id: randomUUID(), technician_id: technicianId, scheduled_date: DAY, service_type: 'Fixture Pest', status, en_route_at: startedAt, arrived_at: arrivedAt,
+  const visit = (technicianId, status, startedAt = null, arrivedAt = null, extra = {}) => db('scheduled_services').insert({
+    id: randomUUID(), technician_id: technicianId, scheduled_date: DAY, service_type: 'Fixture Pest', status, en_route_at: startedAt, arrived_at: arrivedAt, ...extra,
   });
   const truck = (technicianId, extra) => db('truck_clock_in_shadow').insert({
     technician_id: technicianId, work_date: DAY, trigger: 'first_arrival', event_at: at('07:42'), would_clock_in: true, ...extra,
   });
 
-  const truckMode = process.env.GATE_TRUCK_CLOCK_IN;
-  beforeEach(() => { jest.clearAllMocks(); process.env.GATE_TRUCK_CLOCK_IN = 'start'; });
+  const gates = { GATE_TRUCK_CLOCK_IN: process.env.GATE_TRUCK_CLOCK_IN, GATE_VISIT_HOLD: process.env.GATE_VISIT_HOLD };
+  beforeEach(() => { jest.clearAllMocks(); process.env.GATE_TRUCK_CLOCK_IN = 'start'; process.env.GATE_VISIT_HOLD = 'true'; });
   afterAll(async () => {
-    if (truckMode === undefined) delete process.env.GATE_TRUCK_CLOCK_IN; else process.env.GATE_TRUCK_CLOCK_IN = truckMode;
+    for (const [name, value] of Object.entries(gates)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
     for (const table of ['tech_notifications', 'truck_clock_in_shadow', 'payroll_time_off', 'technician_absences', 'time_entries', 'scheduled_services']) {
       await db(table).whereIn('technician_id', techIds).del();
     }
@@ -86,7 +86,7 @@ describeDb('technician alerts on PostgreSQL', () => {
     ['the first 10 minutes', {}, '08:05'],
     ['more than 70 minutes after the start', {}, '09:15'],
     ['a day they do not work', { work_days: [1, 3] }, '08:15'],
-    ['no work days set', { work_days: null }, '08:15'],
+    ['no shift start set', { shift_start: null, shift_end: null }, '08:15'],
     ['a login with no hire date (the test login)', { hire_date: null }, '08:15'],
     ['a hire date still ahead', { hire_date: '2019-05-06' }, '08:15'],
     ['the owner', { role: 'admin' }, '08:15'],
@@ -94,6 +94,18 @@ describeDb('technician alerts on PostgreSQL', () => {
     const id = await makeTech(extra);
     await sendClockNotices(at(time));
     expect(await cards(id)).toEqual([]);
+  });
+
+  test('what counts as a shift: one still running since last night does, a voided entry does not; no work-days list is every day', async () => {
+    const [overnight, voided, everyDay] = [await makeTech(), await makeTech(), await makeTech({ work_days: null })];
+    const shift = (technicianId, status, clockIn) => db('time_entries').insert({
+      technician_id: technicianId, entry_type: 'shift', status, clock_in: clockIn, source: 'app', staff_write_generation: ACTIVE_WRITE_GENERATION,
+    });
+    await shift(overnight, 'active', parseETDateTime('2019-04-01T22:00'));
+    await shift(voided, 'voided', at('07:55'));
+    await sendClockNotices(at('08:15'));
+    const sent = await Promise.all([overnight, voided, everyDay].map(async (id) => (await cards(id)).length));
+    expect(sent).toEqual([0, 1, 1]);
   });
 
   test('no reminder: a shift that day, a day off, or marked out in Dispatch; marked back in, it rings', async () => {
@@ -124,15 +136,16 @@ describeDb('technician alerts on PostgreSQL', () => {
   });
 
   test('a truck that starts the shift: quiet before the first stop, a reminder after 10 minutes there or on a day with no stop', async () => {
-    const [waiting, driving, justArrived, atStop, rideAlong] = [await makeDriver(), await makeDriver(), await makeDriver(), await makeDriver(), await makeDriver()];
+    const [waiting, driving, justArrived, atStop, rideAlong, onHold] = [await makeDriver(), await makeDriver(), await makeDriver(), await makeDriver(), await makeDriver(), await makeDriver()];
     await visit(waiting, 'confirmed');
     await visit(driving, 'en_route', at('07:50'));
     await visit(justArrived, 'on_site', at('07:40'), at('08:10'));
     await visit(atStop, 'on_site', at('07:40'), at('08:05'));
     await visit(rideAlong, 'cancelled');
+    await visit(onHold, 'confirmed', null, null, { held_at: at('07:00') });
     await sendClockNotices(at('08:15'));
-    const sent = await Promise.all([waiting, driving, justArrived, atStop, rideAlong].map(async (id) => (await cards(id)).length));
-    expect(sent).toEqual([0, 0, 0, 1, 1]);
+    const sent = await Promise.all([waiting, driving, justArrived, atStop, rideAlong, onHold].map(async (id) => (await cards(id)).length));
+    expect(sent).toEqual([0, 0, 0, 1, 1, 1]);
   });
 
   test('a truck start that was refused (agreement not signed) does not silence the reminder', async () => {
@@ -164,10 +177,10 @@ describeDb('technician alerts on PostgreSQL', () => {
   });
 
   test('a card that stopped being true goes by itself: the reminder once the shift starts, the truck start the next day', async () => {
-    const [late, driver, waiting] = [await makeTech(), await makeTech({ work_days: null }), await makeTech()];
+    const [late, driver, waiting] = [await makeTech(), await makeTech({ work_days: [5] }), await makeTech()];
     const open = (id) => db('tech_notifications').where({ technician_id: id }).whereNull('dismissed_at').then((rows) => rows.map((r) => r.payload.headline));
     // Only cards of an EARLIER day go: this run in 2019 must not close another suite's cards in a shared database.
-    const later = await makeTech({ work_days: null });
+    const later = await makeTech({ work_days: [5] });
     await db('tech_notifications').insert({
       technician_id: later, type: 'tech_clock_notice', dedupe_key: `tech_clock_in:${later}:2026-12-22`, message: 'QA', payload: { headline: 'A later day' },
     });
@@ -184,18 +197,19 @@ describeDb('technician alerts on PostgreSQL', () => {
 
   test.each([
     ['a visit today', 0, 'confirmed', true],
+    ['a visit today on hold', 0, 'confirmed', false, { held_at: new Date() }],
     ['a visit finished today', 0, 'completed', true],
     ['a visit tomorrow', 1, 'pending', true],
     ['a visit next week', 7, 'confirmed', false],
     ['a cancelled visit today', 0, 'cancelled', false],
-  ])('customer text banner, %s', async (_, days, status, rings) => {
+  ])('customer text banner, %s', async (_, days, status, rings, extra = {}) => {
     const { etDateString, addETDays } = require('../utils/datetime-et');
     const [technicianId, other, customerId] = [await makeTech(), await makeTech(), randomUUID()];
     customerIds.push(customerId);
     await db('customers').insert({ id: customerId, first_name: 'Test', last_name: 'Sample', phone: `+1941${String(Date.now()).slice(-7)}` });
     const now = new Date();
     await db('scheduled_services').insert({
-      id: randomUUID(), technician_id: technicianId, customer_id: customerId, scheduled_date: etDateString(addETDays(now, days)), service_type: 'Fixture Pest', status,
+      id: randomUUID(), technician_id: technicianId, customer_id: customerId, scheduled_date: etDateString(addETDays(now, days)), service_type: 'Fixture Pest', status, ...extra,
     });
     expect(await technicianHasVisitSoon(technicianId, customerId, now)).toBe(rings);
     expect(await technicianHasVisitSoon(other, customerId, now)).toBe(false);

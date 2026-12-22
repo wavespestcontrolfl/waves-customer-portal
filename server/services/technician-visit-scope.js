@@ -432,10 +432,10 @@ async function technicianServicesCustomer(req, customerId) {
 }
 
 // A visit of this customer today or tomorrow: when a customer TEXT rings the technician's phone (owner 2026-12-21). On the
-// wider rule above a plan's later visits would ring it for nearly every text.
+// wider rule above a plan's later visits would ring it for nearly every text. A visit on hold is off the route.
 async function technicianHasVisitSoon(technicianId, customerId, now = new Date()) {
   const { etDateString, addETDays } = require('../utils/datetime-et');
-  const visits = require('../models/db')('scheduled_services').where({ customer_id: customerId });
+  const visits = require('./visit-hold').excludeHeld(require('../models/db')('scheduled_services').where({ customer_id: customerId }));
   const visit = await technicianCurrentVisitFilter({ techRole: 'technician', technicianId }, visits)
     .whereIn('scheduled_services.scheduled_date', [etDateString(now), etDateString(addETDays(now, 1))]).first('id');
   return !!visit;

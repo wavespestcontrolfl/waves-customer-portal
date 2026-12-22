@@ -14,7 +14,7 @@ const {
 const { runExclusive } = require('../utils/cron-lock');
 const { shiftCloseReviewLive } = require('../config/feature-gates');
 const { usableCell } = require('./tech-line');
-const { etDateString, etParts, formatETTime } = require('../utils/datetime-et');
+const { endOfETDay, etDateString, etParts, formatETTime } = require('../utils/datetime-et');
 
 const REMINDER_CARD_TYPE = 'tech_clock_out_reminder';
 const CLOCK_CARD_TYPE = 'tech_clock_notice';
@@ -92,10 +92,14 @@ async function remindToClockOut(shift, hoursIn) {
   }
 }
 
+// A shift that counts today: one still running (also from before midnight), or one that ended today. A voided entry is none.
+const hasShiftSql = (technician) => `EXISTS (SELECT 1 FROM time_entries WHERE technician_id = ${technician} AND entry_type = 'shift'
+  AND (status = 'active' OR (status <> 'voided' AND ${STAFF_WORK_DATE_SQL} = ?)))`;
+
 // Technicians at work with no shift today (owner 2026-12-21): a stop of theirs has been under way for 10 minutes, or their
 // shift start on one of their own work days passed 10 to 70 minutes ago (a ride-along day has no stop of its own).
-// Employees only: the test login has no hire date. A day on the time-off list, a day the office marked them out (Dispatch)
-// and a day the company is closed are not work days.
+// Employees only: the test login has no hire date. No work-days list means every day (Team tab). A day on the time-off list,
+// a day the office marked them out (Dispatch) and a day the company is closed are not work days.
 function techniciansNotClockedIn(now, closedToday) {
   const today = etDateString(now);
   const { hour, minute, dayOfWeek } = etParts(now);
@@ -103,10 +107,10 @@ function techniciansNotClockedIn(now, closedToday) {
   return db('technicians as t')
     .where({ 't.role': 'technician', 't.active': true })
     .where('t.hire_date', '<=', today)
-    .whereRaw(`NOT EXISTS (SELECT 1 FROM time_entries WHERE technician_id = t.id AND entry_type = 'shift' AND ${STAFF_WORK_DATE_SQL} = ?)`, [today])
+    .whereRaw(`NOT ${hasShiftSql('t.id')}`, [today])
     .whereRaw(`(EXISTS (SELECT 1 FROM scheduled_services s WHERE s.technician_id = t.id AND s.scheduled_date = ?
         AND s.status IN ('en_route', 'on_site') AND COALESCE(s.en_route_at, s.arrived_at) <= ?)
-      OR (? = ANY(t.work_days) AND NOT ?::boolean AND ${sinceStart} BETWEEN ? AND ?
+      OR ((t.work_days IS NULL OR ? = ANY(t.work_days)) AND NOT ?::boolean AND ${sinceStart} BETWEEN ? AND ?
         AND NOT EXISTS (SELECT 1 FROM payroll_time_off o WHERE o.technician_id = t.id AND o.work_date = ?)
         AND NOT EXISTS (SELECT 1 FROM technician_absences a WHERE a.technician_id = t.id AND a.absence_date = ? AND a.cleared_at IS NULL)))`,
     [today, new Date(now.getTime() - CLOCK_IN_GRACE_MIN * 60000), dayOfWeek, closedToday, hour * 60 + minute, CLOCK_IN_GRACE_MIN, CLOCK_IN_GRACE_MIN + 60, today, today])
@@ -117,8 +121,8 @@ function techniciansNotClockedIn(now, closedToday) {
 // technician it tracks is reminded only after 10 minutes at a stop with no shift, or on a day with no stop of their own.
 async function truckWillStartShift(technicianId, now) {
   if (!await require('./truck-clock-in').truckStartsShiftFor(technicianId)) return false;
-  const stops = await db('scheduled_services').where({ technician_id: technicianId, scheduled_date: etDateString(now) })
-    .whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site']).select('status', 'arrived_at');
+  // All of today's open stops, without held visits, unconfirmed addresses and slot holds.
+  const stops = await require('./tech-open-visit-nudge').findOpenVisitsToday(endOfETDay(now), technicianId);
   const missed = (s) => s.status === 'on_site' && now - new Date(s.arrived_at) >= CLOCK_IN_GRACE_MIN * 60000;
   return stops.length > 0 && !stops.some(missed);
 }
@@ -135,8 +139,7 @@ function truckStartsToday(now) {
 // the key) is over.
 function clearOldClockCards(now, day) {
   return db('tech_notifications as n').where('n.type', CLOCK_CARD_TYPE).whereNull('n.dismissed_at')
-    .whereRaw(`(RIGHT(n.dedupe_key, 10) < ? OR (n.dedupe_key LIKE 'tech_clock_in:%' AND EXISTS (
-      SELECT 1 FROM time_entries WHERE technician_id = n.technician_id AND entry_type = 'shift' AND ${STAFF_WORK_DATE_SQL} = ?)))`, [day, day])
+    .whereRaw(`(RIGHT(n.dedupe_key, 10) < ? OR (n.dedupe_key LIKE 'tech_clock_in:%' AND ${hasShiftSql('n.technician_id')}))`, [day, day])
     .update({ dismissed_at: now });
 }
 
