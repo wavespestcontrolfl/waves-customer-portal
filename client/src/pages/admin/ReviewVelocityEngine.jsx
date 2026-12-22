@@ -1296,7 +1296,6 @@ function Dashboard({
               className="relative overflow-hidden px-[10px] py-3 sm:px-[18px] sm:py-4"
             >
               {" "}
-              <div className="absolute inset-x-0 top-0 h-[2px] bg-zinc-900" />{" "}
               <div className="text-[28px] font-medium mb-[2px]">{k.value}</div>{" "}
               <div className="text-ui-body font-medium text-zinc-900 mb-[4px]">
                 {k.label}
@@ -1339,7 +1338,7 @@ function Dashboard({
                     </span>
                   </div>
                   <progress
-                    className="h-2 w-full accent-zinc-900"
+                    className="h-2 w-full accent-[var(--waves-ocean)]"
                     value={pct}
                     max="100"
                     aria-label={`${s.label} conversion`}
@@ -1572,7 +1571,7 @@ function VelocityChart({ velocity }) {
                   width="28"
                   height={Math.max(h, 3)}
                   rx="3"
-                  className="fill-zinc-900"
+                  className="fill-[var(--waves-ocean)]"
                 />
               </svg>
               <div className="text-ui-body text-zinc-900 mt-[4px]">
@@ -1749,7 +1748,7 @@ function Pipeline({
           <span className="text-ui-body font-medium text-zinc-900">
             {selectedIds.size} selected
           </span>{" "}
-          <div className="w-[1px] h-[20px] bg-zinc-900" />{" "}
+          <div className="w-[1px] h-[20px] bg-[var(--border-strong)]" />{" "}
           <Btn variant="primary" onClick={() => setBatchModal(true)}>
             Batch Send
           </Btn>{" "}
@@ -1757,9 +1756,9 @@ function Pipeline({
         </Card>
       )}
       {/* Table */}
-      <div className="overflow-x-auto">
+      <div>
         {" "}
-        <Table className="w-full">
+        <Table layout="records" className="w-full">
           <THead>
             <TR>
               <TH>
@@ -1802,18 +1801,18 @@ function Pipeline({
                       onChange={() => toggleSel(c.id)}
                     />
                   </TD>
-                  <TD>
+                  <TD data-label="Customer">
                     <div className="font-medium text-ui-body text-zinc-900">
                       {c.name}
                     </div>
                   </TD>
-                  <TD>
-                    <Tag type="acc">{c.gbpName}</Tag>
+                  <TD data-label="Location / GBP">
+                    <div><Tag type="acc">{c.gbpName}</Tag></div>
                   </TD>
-                  <TD>
+                  <TD data-label="Score">
                     <div className="flex items-center gap-[6px]">
                       <progress
-                        className="h-2 w-20 accent-zinc-900"
+                        className="h-2 w-20 accent-[var(--waves-ocean)]"
                         value={c.score}
                         max="100"
                         aria-label={`${c.score} review score`}
@@ -1823,17 +1822,17 @@ function Pipeline({
                       </span>
                     </div>
                   </TD>
-                  <TD>
-                    <Tag type={SENTIMENT_TAGS[c.sentiment] || "acc"}>
+                  <TD data-label="Sentiment">
+                    <div><Tag type={SENTIMENT_TAGS[c.sentiment] || "acc"}>
                       {c.sentiment}
-                    </Tag>
+                    </Tag></div>
                   </TD>
-                  <TD>
-                    <Tag type={STAGES[c.stage]?.tag || "acc"}>
+                  <TD data-label="Stage">
+                    <div><Tag type={STAGES[c.stage]?.tag || "acc"}>
                       {STAGES[c.stage]?.label || c.stage}
-                    </Tag>
+                    </Tag></div>
                   </TD>
-                  <TD>
+                  <TD data-label="Last service">
                     <div className="text-ui-body text-zinc-900">
                       {c.lastSvc}
                     </div>
@@ -1841,7 +1840,7 @@ function Pipeline({
                       {c.lastDate} · {c.daysAgo}d ago
                     </div>
                   </TD>
-                  <TD>
+                  <TD data-label="Step">
                     {c.sequence ? (
                       <>
                         <Tag type="blu">
@@ -2184,7 +2183,7 @@ function CustomerDrawer({
             {" "}
             <div className="text-[32px] font-medium">{c.score}</div>{" "}
             <progress
-              className="h-2 flex-1 accent-zinc-900"
+              className="h-2 flex-1 accent-[var(--waves-ocean)]"
               value={c.score}
               max="100"
               aria-label="Review readiness score"
