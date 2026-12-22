@@ -388,6 +388,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
               matched: true,
               partial_feed: false,
               masks: ["3965", "3098"],
+              balance_as_of: "2026-11-30",
               as_of: "2026-12-01",
             },
           ],
@@ -435,11 +436,16 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     });
 
     render(<AccountingPage />);
+    const start = await screen.findByRole("button", { name: "Start reconciliation" });
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
     expect(await screen.findByText(/Live Plaid Balance \(••3965 \+ ••3098\)/)).toBeTruthy();
     expect(screen.getByText(/Matched \$0\.00/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Use Plaid Balance" }));
     expect(screen.getByLabelText("Statement Ending Balance ($)").value).toBe("16974.03");
+    // The balance carries the feed's own date, not the day the page was opened.
+    expect(screen.getByLabelText("Statement Ending Date").value).toBe("2026-11-30");
 
     // Open an existing in-progress workspace via fetch mock by switching reconciliations
     // Trigger Auto-Clear Plaid Lines directly after opening workspace
