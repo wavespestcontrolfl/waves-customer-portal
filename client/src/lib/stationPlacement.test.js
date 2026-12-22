@@ -28,6 +28,22 @@ describe('station placement plan', () => {
     plan.spots.forEach((spot) => expect(inside(feet(spot))).toBe(false));
   });
 
+  it('puts a station within about 5 ft of every damp spot and still keeps the gaps within 20 ft', () => {
+    const wallPoints = [[10, 0], [31, 0], [62, 9], [62, 25], [51, 34], [20, 42], [0, 30], [0, 1]];
+    const at = ([x, y]) => ({ x: (x + 80) / FX, y: (y + 40) / FY });
+    for (let mask = 1; mask < 2 ** wallPoints.length; mask += 1) {
+      const damp = wallPoints.filter((_, i) => mask & (1 << i));
+      const plan = buildStationPlan(outline(HOME), damp.map(at));
+      expect(longestGapFt(plan, plan.spots)).toBeLessThanOrEqual(20.001);
+      damp.forEach(([x, y]) => {
+        const nearest = Math.min(...plan.spots.map((s) => Math.hypot(feet(s)[0] - x, feet(s)[1] - y)));
+        expect(nearest).toBeLessThanOrEqual(5.2);
+      });
+    }
+    // One damp spot costs no extra station here.
+    expect(buildStationPlan(outline(HOME), [at([31, 0])]).spots).toHaveLength(12);
+  });
+
   it('gives the same plan whichever way the outline is drawn', () => {
     expect(buildStationPlan(outline([...HOME].reverse())).spots).toHaveLength(12);
   });

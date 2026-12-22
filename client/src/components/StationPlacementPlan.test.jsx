@@ -69,6 +69,29 @@ describe('termite station placement plan on the marking map', () => {
     expect(screen.getByText(new RegExp(`^1 of ${count} stations in`))).toBeInTheDocument();
   });
 
+  it('plans around damp spots the technician marks, and marks no station while doing so', async () => {
+    const onAdd = vi.fn();
+    const { container } = render(<Harness onAdd={onAdd} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark damp spots first' }));
+    const svg = container.querySelector('svg');
+    svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 640, height: 340 });
+    const tap = (x, y) => ['pointerdown', 'pointerup'].forEach((type) => fireEvent(svg, new MouseEvent(type, { bubbles: true, clientX: x, clientY: y })));
+    const xs = () => spots().map((s) => s.querySelector('circle').getAttribute('cx')).join();
+    const before = xs();
+    tap(270, 85);
+    expect(screen.getAllByTestId('moisture-mark')).toHaveLength(1);
+    expect(xs()).not.toBe(before);
+    tap(20, 20);
+    expect(screen.getByText(/too far from the house/)).toBeInTheDocument();
+    expect(screen.getAllByTestId('moisture-mark')).toHaveLength(1);
+    tap(270, 85);
+    expect(screen.queryAllByTestId('moisture-mark')).toHaveLength(0);
+    expect(xs()).toBe(before);
+    expect(onAdd).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /^Done, \d+ stations planned$/ }));
+    expect(screen.getByRole('button', { name: /^All \d+ are in where shown$/ })).toBeInTheDocument();
+  });
+
   it('suggests nothing for stations already on record, and warns on a gap over 20 ft', async () => {
     const at = (cx, cy, n) => ({ key: `s${n}`, id: `s${n}`, number: n, shape: { type: 'circle', cx, cy, r: 0.035 } });
     render(<Harness initial={[at(0.29, 0.24, 1), at(0.53, 0.56, 2)]} />);
