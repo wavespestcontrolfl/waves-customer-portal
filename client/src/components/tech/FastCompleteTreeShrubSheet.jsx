@@ -21,22 +21,22 @@
 //  2. photos: Front beds and Palm or feature plant (required), Problem spot
 //     (optional). They go in the body as completionPhotos, never through the
 //     staged photo manager. The read (assess-preview) runs by itself once both
-//     required photos are on; its suggested landscape condition is shown and
-//     sent, and the tech can change it. "Can’t take the photos?" opens the condition
-//     buttons when a photo can't be taken or the read fails, so a missing photo
-//     never strands a visit. The signed preview rides the completion only while
-//     it still describes the exact photos on the sheet;
+//     required photos are on, and shows what it flagged as tiles the tech may
+//     reject. The signed preview rides the completion only while it still
+//     describes the exact photos on the sheet; a read that fails or is still
+//     running never holds Complete (the server scores the photos itself).
+//     "Can’t take the photos?" lets a visit finish without them;
 //  3. products: this month's protocol, then anything added from the search;
 //  4. customer home, tip and wrap-up, as on lawn.
 //
-// Plant groups, areas treated, the palm block, the watch list, spray gallons,
+// Landscape condition, plant groups, areas treated, the palm block, the watch list, spray gallons,
 // the bee status, the IRAC / FRAC tap and the NutriRoot basis are no longer
 // asked. Nothing is sent in their place: irac_frac_logged goes as Yes only when
-// the app itself ran the rotation check, and the server records the rest as
-// not answered. The live-insect check shows only with an insect product on.
+// the app itself ran the rotation check, NutriRoot always goes as "already
+// applied" so the office still reviews it, and the rest stays not answered. The live-insect check shows only with an insect product on.
 //
-// Only data-integrity requirements (amounts, 13-0-13 bed area, landscape
-// condition, in-flight dictation/photo loading) hold Complete. The body never
+// Only the two photos (or the tech's word that they can't be taken) and
+// data-integrity requirements (amounts, 13-0-13 bed area, in-flight dictation/photo loading) hold Complete. The body never
 // carries treatments_completed (the server derives it from the products).
 //
 // Context, visit identity and the catalog come from GET
@@ -61,7 +61,7 @@ import { submittedAmount } from '../../lib/measure-units';
 import { customerMessagesFromContext } from './CustomerMessages';
 import { WarningIcon } from './FastCompleteProductPicker';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton, SavedView,
+  AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton, SavedView,
   SheetHeader, TimeOnSite, TipSection, VisitBody, VisitNote, methodLabel, techTipsOf, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker, useTipLibrary,
   visitChangedSinceSchedule, detailsHandler,
 } from './FastCompleteParts';
@@ -74,12 +74,10 @@ import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
 import { isGranularPalmFertilizer, suggestedTreeShrubDose } from '../../lib/fast-complete-dosage';
+import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
 
-// The typed form's option list (server/services/project-types.js tree_shrub
-// landscape_condition): the server rejects any value outside it.
-const CONDITION_OPTIONS = ['Excellent', 'Good', 'Fair', 'Poor', 'Declining', 'Recovering'];
 const NP_BLACKOUT_TEXT = 'N/P blackout warning (Jun 1–Sep 30) — recorded on visit';
 // The server's jointMosquitoAccount flag: this account also has mosquito service
 // (the T&S protocol asks for a scale / sooty mold / mite check at every visit).
@@ -458,7 +456,7 @@ function awayWatchPhotoMissingReason(awayWatch, photos) {
 
 const hasRequiredPhotos = (photos) => REQUIRED_SLOTS.every((slot) => photos.some((photo) => photo.slotKey === slot.key));
 
-function missingRequirement({ condition, rateByHand, reading, rows, photos, photoBusy, ctx, dictationPending }) {
+function missingRequirement({ skipPhotos, rows, photos, photoBusy, ctx, dictationPending }) {
   const active = rows.filter((row) => row.active);
   const outOfStock = stockState(rows, ctx).hold;
   const missingAmount = active.find((row) => !hasAmount(row));
@@ -472,17 +470,15 @@ function missingRequirement({ condition, rateByHand, reading, rows, photos, phot
     [outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory, then tap Check stock.`],
     [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
     [missingArea, missingArea && `Enter the treated square feet for ${missingArea.name}.`],
-    [!condition && !rateByHand && !hasRequiredPhotos(photos), ADD_PHOTOS],
-    [!condition && reading, 'Reading the photos…'],
-    [!condition, 'Select the overall landscape condition.'],
+    [!skipPhotos && !hasRequiredPhotos(photos), ADD_PHOTOS],
   ].find(([missing]) => missing) || [];
   return reason;
 }
 
-function closeoutWarnings({ ratingByHand, rows, photos, ctx, pestCheck, neonicCap }) {
+function closeoutWarnings({ skipPhotos, rows, photos, ctx, pestCheck, neonicCap }) {
   const warnings = [];
   const hasAwayWatch = (Number(ctx.awayWatch?.requiredPhotos) || 0) > 0;
-  if (ratingByHand && !hasAwayWatch && !hasRequiredPhotos(photos)) warnings.push('This visit has fewer than 2 photos.');
+  if (skipPhotos && !hasAwayWatch && !hasRequiredPhotos(photos)) warnings.push('This visit has fewer than 2 photos.');
   if (rows.some((row) => row.active && row.npBlackout)) warnings.push(NP_BLACKOUT_TEXT);
   if (pestCheck.evaluation.blockMessage) warnings.push(pestCheck.evaluation.blockMessage);
   warnings.push(...(neonicCap.holds || []).filter(Boolean));
@@ -499,18 +495,20 @@ function palmValues(form, active) {
   };
 }
 
-function structuredFindingsValues({ form, condition, active, ctx }) {
+function structuredFindingsValues({ form, active, ctx }) {
   const irac = active.some((row) => flagsOf(row.product).needsIracFrac);
   return {
-    landscape_condition: condition,
     // Yes only when the app ran the rotation check itself; a check it could not
     // run is left unanswered, never claimed.
     ...(irac && !needsManualIrac(active, ctx) ? { irac_frac_logged: 'Yes' } : {}),
+    // The tech is not asked for a basis: a recorded NutriRoot was applied, and
+    // this answer is the one that sends it to the office for review.
+    ...(active.some((row) => flagsOf(row.product).nutriRoot) ? { nutriroot_application_basis: FERTILIZER_EVIDENCE.nutriRoot.alreadyAppliedBasis } : {}),
     ...palmValues(form, active),
   };
 }
 
-function completionBody({ form, condition, rows, photos, preview, previewCurrent, ctx, tipsAvailable, customerText }) {
+function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipsAvailable, customerText }) {
   const active = rows.filter((row) => row.active);
   const result = previewCurrent ? preview.result : null;
   return {
@@ -523,7 +521,7 @@ function completionBody({ form, condition, rows, photos, preview, previewCurrent
     }),
     structuredFindings: {
       type: 'tree_shrub',
-      values: structuredFindingsValues({ form, condition, active, ctx }),
+      values: structuredFindingsValues({ form, active, ctx }),
     },
     completionPhotos: photos.map((photo, index) => ({
       data: photo.data,
@@ -668,24 +666,6 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
   );
 }
 
-// The landscape condition: what the photo read suggests, in one line the tech
-// can change; the buttons show only when the tech is rating it by hand.
-function LandscapeCondition({ condition, editing, locked, onEdit, onSelect }) {
-  if (!condition && !editing) return null;
-  return editing ? (
-    <ChoiceSection title="Overall landscape condition" columns={3}>
-      {CONDITION_OPTIONS.map((label) => (
-        <Chip disabled={locked} key={label} label={label} pressed={condition === label} onClick={() => onSelect(label)} />
-      ))}
-    </ChoiceSection>
-  ) : (
-    <div className="tech-ts-slot tech-ts-slot-row tech-ts-condition">
-      <p className="tech-ts-slot-label" role="status">{`Landscape condition: ${condition}`}</p>
-      <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={onEdit}>Change</Button>
-    </div>
-  );
-}
-
 function TreeShrubForm({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, onWrapChecking }) {
   const base = `/admin/dispatch/${service?.id}`;
   const phase1 = ctx.fastCompletePhase1 === true;
@@ -693,7 +673,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const { rows } = products;
   const [form, setForm] = useState(() => ({
     note: '',
-    condition: '', tipId: '', customTip: '',
+    tipId: '', customTip: '',
     // Typed only for a palm fertilizer's dose.
     palmCount: '', palmLarge: '',
     customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
@@ -707,7 +687,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const tips = useTipLibrary({ base, request });
   const tipsAvailable = !!tips;
   const photos = usePhotoSlots({ base, request });
-  const [rateByHand, setRateByHand] = useState(false);
+  const [skipPhotos, setSkipPhotos] = useState(false);
   const picker = useProductPicker({
     products: ctx.products,
     commonProducts: [],
@@ -728,14 +708,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const insect = rows.some((row) => row.active && flagsOf(row.product).insectFamily);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
-  const suggested = (previewCurrent && CONDITION_OPTIONS.find((option) => option === photos.preview.result?.suggestedCondition)) || '';
-  const condition = form.condition || suggested;
-  const reading = photos.analysis.busy;
-  // A read that finished without a suggestion leaves the rating to the tech.
-  const readFailed = !!photos.analysis.error || (previewCurrent && !suggested);
-  const ratingByHand = rateByHand || readFailed;
-  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ condition, rateByHand: ratingByHand, reading, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
-  const advisoryWarnings = closeoutWarnings({ ratingByHand, rows, photos: photoList, ctx, pestCheck, neonicCap });
+  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ skipPhotos, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
+  const advisoryWarnings = closeoutWarnings({ skipPhotos, rows, photos: photoList, ctx, pestCheck, neonicCap });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
   const { hold: stockRow, notices: stockNotices } = stockState(rows, ctx);
@@ -757,8 +731,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.filter((row) => row.active).map((row) => row.name).join(', ');
     submission.submit(
-      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), condition, rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipsAvailable, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() }),
-      `${names || 'Inspection'} · Landscape ${condition.toLowerCase()}`,
+      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipsAvailable, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() }),
+      names || 'Inspection',
     );
   };
 
@@ -778,9 +752,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <VisitPhotoReview visit={service} locked={locked} />
           <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />
-          <LandscapeCondition condition={condition} editing={ratingByHand} locked={locked} onEdit={() => setRateByHand(true)} onSelect={(label) => setField('condition', label)} />
-          {!condition && !ratingByHand && (
-            <button type="button" className="tech-visit-header-link tech-ts-skip" disabled={locked} onClick={() => setRateByHand(true)}>{reading ? 'Rate it without the photo read' : 'Can’t take the photos?'}</button>
+          {!skipPhotos && !hasRequiredPhotos(photoList) && (
+            <button type="button" className="tech-visit-header-link tech-ts-skip" disabled={locked} onClick={() => setSkipPhotos(true)}>Can’t take the photos?</button>
           )}
           <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
           {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
@@ -834,64 +807,15 @@ function parseDispatchServiceId(base) {
   return parts[1] === 'admin' && parts[2] === 'dispatch' && parts[3] && parts[3] !== 'undefined' ? parts[3] : '';
 }
 
-// The photo slots, the photo read, and what it flagged. `slots` is
-// slot key -> prepared photo; `list` is the photos in slot order, the order
-// the server scores and records them.
-function usePhotoSlots({ base, request }) {
-  const serviceId = parseDispatchServiceId(base);
-  const visitIdentity = useContext(VisitPhotoIdentityContext);
-  const [slots, setSlots] = useState({});
-  const [busyKeys, setBusyKeys] = useState(() => new Set());
-  const [errors, setErrors] = useState({});
+// The photo read. It runs by itself, once per photo set, when the required
+// photos are on and none is still loading. Any photo change drops the read and
+// its tiles: the signature pins the exact photo set.
+function usePhotoRead({ base, request, list, loading }) {
   const [preview, setPreview] = useState(null);
   const [analysis, setAnalysis] = useState({ busy: false, error: '' });
   // A read that comes back after the photos changed describes photos that are
   // no longer there; only the latest request may land.
   const readSequence = useRef(0);
-  const list = useMemo(
-    () => PHOTO_SLOTS.filter((slot) => slots[slot.key]).map((slot) => ({ ...slots[slot.key], slotKey: slot.key })),
-    [slots],
-  );
-
-  // Any photo change drops the read and its tiles: the signature pins the
-  // exact photo set.
-  const photosChanged = useCallback(() => {
-    readSequence.current += 1;
-    setPreview(null);
-    setAnalysis({ busy: false, error: '' });
-  }, []);
-  const setPhoto = useCallback((key, photo) => {
-    photosChanged();
-    setSlots((prev) => {
-      const next = { ...prev };
-      if (photo) next[key] = photo;
-      else delete next[key];
-      return next;
-    });
-  }, [photosChanged]);
-  const setSlotBusy = useCallback((key, isBusy) => {
-    setBusyKeys((prev) => {
-      const next = new Set(prev);
-      if (isBusy) next.add(key);
-      else next.delete(key);
-      return next;
-    });
-  }, []);
-  const addPhoto = useCallback(async (key, file) => {
-    setErrors((prev) => ({ ...prev, [key]: '' }));
-    setSlotBusy(key, true);
-    try {
-      const prepared = await prepareCompletionPhoto(file);
-      setPhoto(key, prepared);
-      if (serviceId) {
-        await saveGuidedPhoto(serviceId, { id: `${key}-${Date.now()}`, slot: key, data: prepared.data, name: prepared.name, capturedAt: prepared.capturedAt }, visitIdentity).catch(() => {});
-      }
-    } catch (err) {
-      setErrors((prev) => ({ ...prev, [key]: err?.message || 'Could not prepare that photo.' }));
-    }
-    setSlotBusy(key, false);
-  }, [setPhoto, setSlotBusy, serviceId, visitIdentity]);
-
   const analyze = useCallback(async () => {
     const analyzed = list.map((photo) => photo.data);
     const sequence = ++readSequence.current;
@@ -916,39 +840,95 @@ function usePhotoSlots({ base, request }) {
       setAnalysis({ busy: false, error: 'The photo read is unavailable right now. You can still complete; the photos are scored when the visit is saved.' });
     }
   }, [base, request, list]);
-  // The read runs by itself once the required photos are on, and again when any
-  // photo changes: `list` changes only with the photos.
   // Held in a ref so a parent's re-render never pays for a second read.
-  const loading = busyKeys.size > 0;
   const analyzeRef = useRef(analyze);
   analyzeRef.current = analyze;
+  const readList = useRef(null);
   useEffect(() => {
-    if (!loading && hasRequiredPhotos(list)) analyzeRef.current();
+    readSequence.current += 1;
+    setPreview(null);
+    setAnalysis({ busy: false, error: '' });
+  }, [list]);
+  useEffect(() => {
+    if (loading || !hasRequiredPhotos(list) || readList.current === list) return;
+    readList.current = list;
+    analyzeRef.current();
   }, [loading, list]);
+  const toggleRejected = useCallback((key) => {
+    setPreview((prev) => (prev ? { ...prev, rejected: toggleInSet(prev.rejected, key) } : prev));
+  }, []);
+  return { preview, analysis, analyze, toggleRejected };
+}
+
+// The photo slots, the photo read, and what it flagged. `slots` is
+// slot key -> prepared photo; `list` is the photos in slot order, the order
+// the server scores and records them.
+function usePhotoSlots({ base, request }) {
+  const serviceId = parseDispatchServiceId(base);
+  const visitIdentity = useContext(VisitPhotoIdentityContext);
+  const [slots, setSlots] = useState({});
+  const [busyKeys, setBusyKeys] = useState(() => new Set());
+  const [errors, setErrors] = useState({});
+  const list = useMemo(
+    () => PHOTO_SLOTS.filter((slot) => slots[slot.key]).map((slot) => ({ ...slots[slot.key], slotKey: slot.key })),
+    [slots],
+  );
+
+  const setPhoto = useCallback((key, photo) => {
+    setSlots((prev) => {
+      const next = { ...prev };
+      if (photo) next[key] = photo;
+      else delete next[key];
+      return next;
+    });
+  }, []);
+  const setSlotBusy = useCallback((key, isBusy) => {
+    setBusyKeys((prev) => {
+      const next = new Set(prev);
+      if (isBusy) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+  const addPhoto = useCallback(async (key, file) => {
+    setErrors((prev) => ({ ...prev, [key]: '' }));
+    setSlotBusy(key, true);
+    try {
+      const prepared = await prepareCompletionPhoto(file);
+      setPhoto(key, prepared);
+      if (serviceId) {
+        await saveGuidedPhoto(serviceId, { id: `${key}-${Date.now()}`, slot: key, data: prepared.data, name: prepared.name, capturedAt: prepared.capturedAt }, visitIdentity).catch(() => {});
+      }
+    } catch (err) {
+      setErrors((prev) => ({ ...prev, [key]: err?.message || 'Could not prepare that photo.' }));
+    }
+    setSlotBusy(key, false);
+  }, [setPhoto, setSlotBusy, serviceId, visitIdentity]);
+
+  const loading = busyKeys.size > 0;
   // Photos taken before the sheet was closed or the phone reloaded come back.
   useEffect(() => {
     let live = true;
     if (serviceId) {
       loadGuidedPhotoState(serviceId, visitIdentity).then(({ photos: saved }) => {
-        const known = saved.filter((photo) => SLOT_KEYS.has(photo.slot) && photo.data);
-        if (!live || !known.length) return;
-        setSlots((prev) => ({
-          ...Object.fromEntries(known.map((photo) => [photo.slot, { data: photo.data, name: photo.name || `${photo.slot}.jpg`, capturedAt: photo.capturedAt || null }])),
-          ...prev,
-        }));
+        if (!live) return;
+        setSlots((prev) => {
+          // Only empty slots fill: an unchanged set keeps its photo read.
+          const missing = saved.filter((photo) => SLOT_KEYS.has(photo.slot) && photo.data && !prev[photo.slot]);
+          if (!missing.length) return prev;
+          return { ...prev, ...Object.fromEntries(missing.map((photo) => [photo.slot, { data: photo.data, name: photo.name || `${photo.slot}.jpg`, capturedAt: photo.capturedAt || null }])) };
+        });
       }).catch(() => {});
     }
     return () => { live = false; };
   }, [serviceId, visitIdentity]);
 
-  const toggleRejected = useCallback((key) => {
-    setPreview((prev) => (prev ? { ...prev, rejected: toggleInSet(prev.rejected, key) } : prev));
-  }, []);
   const clearPhoto = useCallback((key) => {
     setPhoto(key, null);
     if (serviceId) removeGuidedSlot(serviceId, key, visitIdentity).catch(() => {});
   }, [setPhoto, serviceId, visitIdentity]);
-  return { slots, list, busy: loading, busyKeys, errors, preview, analysis, addPhoto, clearPhoto, analyze, toggleRejected };
+  const read = usePhotoRead({ base, request, list, loading });
+  return { slots, list, busy: loading, busyKeys, errors, addPhoto, clearPhoto, ...read };
 }
 
 function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {

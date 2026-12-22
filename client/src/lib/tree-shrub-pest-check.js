@@ -202,10 +202,9 @@ function evidenceBlock(answer, active) {
   if (answer?.found === false) {
     const liveOnly = liveFindLabels(insect);
     if (liveOnly.length) return `${liveOnly.join(', ')} ${liveOnly.length === 1 ? 'requires' : 'require'} a live target and stage. Remove the treatment or record what was found.`;
-    if (!String(answer.preventiveReason || '').trim()) return 'Enter the label-supported preventive reason before recording an insect treatment.';
     return '';
   }
-  return 'Record the live target and stage, or a label-supported preventive reason. A scout-only visit needs no insect treatment.';
+  return 'Answer “Live insects found?” for the insect treatment.';
 }
 
 // answer: { found: true | false | null, types: string[] }; rows: the sheet's
@@ -236,8 +235,7 @@ export function pestCheckPayload(answer) {
     };
   }
   if (answer?.found === false) {
-    const preventiveReason = String(answer.preventiveReason || '').trim().slice(0, 240);
-    return { liveInsectsFound: false, insectTypes: [], ...(preventiveReason ? { preventiveReason } : {}) };
+    return { liveInsectsFound: false, insectTypes: [] };
   }
   return null;
 }

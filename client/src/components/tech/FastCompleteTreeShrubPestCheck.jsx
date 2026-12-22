@@ -6,7 +6,7 @@
 // blocks Complete. The one block: Yes with armored scale and no soft scale or
 // whitefly, while Merit is on the visit. Rules live in lib/tree-shrub-pest-check.js.
 import React, { useCallback, useMemo, useState } from 'react';
-import { Button, Input } from '../ui';
+import { Button } from '../ui';
 import { Chip, ChoiceSection, toggleInSet } from './FastCompleteParts';
 import { INSECT_TYPES, LIFE_STAGES, evaluatePestCheck, pestCheckPayload } from '../../lib/tree-shrub-pest-check';
 
@@ -17,7 +17,6 @@ export function usePestCheck({ context, rows }) {
   const [found, setFoundState] = useState(null);
   const [picked, setPicked] = useState(() => new Set());
   const [lifeStage, setLifeStage] = useState('');
-  const [preventiveReason, setPreventiveReason] = useState('');
   const types = useMemo(() => {
     const sent = Array.isArray(context?.insectTypes) ? context.insectTypes : [];
     const known = new Map(INSECT_TYPES.map((type) => [type.key, type]));
@@ -28,15 +27,15 @@ export function usePestCheck({ context, rows }) {
     setFoundState((prev) => (prev === value ? null : value));
   }, []);
   const toggleType = useCallback((key) => setPicked((prev) => toggleInSet(prev, key)), []);
-  const answer = useMemo(() => ({ found, types: [...picked], lifeStage, preventiveReason }), [found, picked, lifeStage, preventiveReason]);
+  const answer = useMemo(() => ({ found, types: [...picked], lifeStage }), [found, picked, lifeStage]);
   const evaluation = useMemo(
     () => (enabled ? evaluatePestCheck(answer, rows) : { blockMessage: '', noteMessages: [], blockedRows: [], blockedLabel: '' }),
     [enabled, answer, rows],
   );
   const payload = enabled ? pestCheckPayload(answer) : null;
   return {
-    enabled, found, picked, types, lifeStage, preventiveReason, evaluation, payload,
-    setFound, toggleType, setLifeStage, setPreventiveReason,
+    enabled, found, picked, types, lifeStage, evaluation, payload,
+    setFound, toggleType, setLifeStage,
   };
 }
 
@@ -62,21 +61,6 @@ export function PestCheckSection({ state, locked, onRemoveBlocked }) {
             ))}
           </ChoiceSection>
         </>
-      )}
-      {found === false && (
-        <div className="tech-visit-choice-section">
-          <label className="tech-product-editor-label" htmlFor="tree-shrub-preventive-reason">Label-supported preventive reason</label>
-          <Input
-            id="tree-shrub-preventive-reason"
-            className="tech-visit-control"
-            value={state.preventiveReason}
-            maxLength={240}
-            disabled={locked}
-            placeholder="Label use and site/history reason"
-            onChange={(event) => state.setPreventiveReason(event.target.value)}
-          />
-          <p className="tech-visit-muted">Leave products off for a scout-only visit.</p>
-        </div>
       )}
       {evaluation.blockMessage && (
         <>

@@ -769,11 +769,10 @@ const REQUIRED_FINDINGS_FIELDS = {
   ],
   termite_bait_station: ['stations_checked', 'termite_activity', 'bait_consumption'],
   rodent_bait_station: ['stations_checked', 'bait_consumption'],
-  // Owner directive 2026-07-21 (closeout simplification): the tech types only
-  // scope + condition; treatments derive from the products applied and
-  // observed conditions come from the AI photo review, so neither is required
-  // input anymore. The detail modules (palm/shrub/bed) are optional.
-  tree_shrub: ['plant_groups', 'landscape_condition'],
+  // Owner 2026-12-22: the tech types no scope and no condition. Treatments
+  // derive from the products applied and conditions come from the AI photo
+  // review, so nothing on the primary form is required.
+  tree_shrub: [],
   // Owner spec §8 marks the full knockdown checklists required — all fast
   // taps (Y/N selects + chips). Exceeds the ≤4 budget by owner instruction;
   // followup_window (followup_required = Yes) and palmetto activity_locations
@@ -852,12 +851,14 @@ function customerLabelForValue(fieldKey, value) {
  *                                      client submitted typed findings)
  * @returns {{ ok: boolean, errors: string[], missing: string[] }}
  */
+// A combined visit runs no per-line photo review, so the companion section also
+// still needs its scope and condition typed.
 // COMPANION-context extras: on combined visits (e.g. lawn + T&S) the server
 // cannot derive T&S treatments from the ONE shared products list (no per-line
 // attribution), so the companion form must collect them — required there,
 // autoFilled/hidden on the primary form (codex P2, 2026-07-21).
 const COMPANION_REQUIRED_FINDINGS_FIELDS = {
-  tree_shrub: ['treatments_completed'],
+  tree_shrub: ['plant_groups', 'landscape_condition', 'treatments_completed'],
 };
 // Companion-context fields that stay tappable but optional: cockroach
 // work_completed is derived from products on the primary form only (the one
