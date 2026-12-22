@@ -87,6 +87,76 @@ function extractUnplannablePlans(allPlans = []) {
   ));
 }
 
+/** Accepted plans the writer refused to save. Double-booking repairs are listed in their own section. */
+function extractRefusedPlans(allPlans = []) {
+  return newestPlanByTechDate(allPlans).filter((p) => (
+    p.accepted === true && p.mode === 'apply' && p.reason !== 'overlap_cleared'
+      && !['applied', 'failed', 'rolled_back'].includes(p.apply_status)
+  ));
+}
+
+function fmtClockMin(min) {
+  const h = Math.floor(min / 60) % 24;
+  const mm = Math.round(min % 60);
+  return `${h % 12 || 12}${mm ? `:${String(mm).padStart(2, '0')}` : ''} ${h >= 12 ? 'PM' : 'AM'}`;
+}
+
+function refusedPlanFigures(p) {
+  const bits = [];
+  const [driveNow, drivePlan] = [finiteNum(p.current_drive_min), finiteNum(p.planned_drive_min)];
+  if (driveNow != null && drivePlan != null) bits.push(`~${Math.round(driveNow)} to ~${Math.round(drivePlan)} est. drive min`);
+  const [endNow, endPlan] = [finiteNum(p.current_end_min), finiteNum(p.planned_end_min)];
+  if (endNow != null && endPlan != null && endPlan < endNow) bits.push(`done by ${fmtClockMin(endPlan)} instead of ${fmtClockMin(endNow)}`);
+  return bits.length ? ` (${bits.join(', ')})` : '';
+}
+
+function buildRefusedPlanIssues(dayReplan, formatReason) {
+  return (dayReplan?.refusedPlans || []).map((p) => ({
+    severity: 'medium',
+    text: `${fmtShortDate(p.service_date)}: a ${p.reason === 'packed' ? 'tighter schedule' : 'shorter route'} was found but not saved${refusedPlanFigures(p)}. Reason: ${formatReason(p.apply_reason)}.`,
+  }));
+}
+
+/** ", 1 shorter route not saved" for the status line, or '' when every plan was saved. */
+function formatRefusedPlanTag(dayReplan) {
+  const refused = dayReplan?.refusedPlans || [];
+  if (!refused.length) return '';
+  const what = refused.every((p) => p.reason === 'packed') ? 'tighter schedule' : 'shorter route';
+  return `, ${refused.length} ${what}${refused.length === 1 ? '' : 's'} not saved`;
+}
+
+const timeMs = (val) => (val == null ? NaN : new Date(val).getTime());
+
+/**
+ * Splits the same-night hour changes written on a landing day: one for a visit this run moved there becomes that move's
+ * final hour; the rest are the other stops re-timed to fit, one entry per customer and span.
+ */
+function splitRepackMoves(moves = [], repackMoves = [], customerLabelFn = defaultLabel) {
+  const finalStarts = new Map();
+  const others = new Map();
+  const rows = [...repackMoves].sort((a, b) => timeMs(a.pre_move_at) - timeMs(b.pre_move_at));
+  for (const r of rows) {
+    const id = String(r.scheduled_service_id);
+    const date = fmtDate(r.new_scheduled_date);
+    const own = moves.filter((m) => String(m.scheduled_service_id) === id && fmtDate(m.new_scheduled_date) === date
+      && timeMs(m.created_at) <= timeMs(r.pre_move_at)).pop();
+    if (own) {
+      if (r.new_window_start) finalStarts.set(own, r.new_window_start);
+      continue;
+    }
+    const key = `${id}|${date}`;
+    others.set(key, { ...r, old_window_start: others.has(key) ? others.get(key).old_window_start : r.old_window_start });
+  }
+  const retimed = new Map();
+  for (const r of others.values()) {
+    if (r.old_window_start === r.new_window_start) continue;
+    const span = `${fmtDate(r.new_scheduled_date)}|${r.old_window_start}|${r.new_window_start}`;
+    const key = `${r.customer_id ?? r.scheduled_service_id}|${span}`;
+    if (!retimed.has(key)) retimed.set(key, { ...r, label: customerLabelFn(r) });
+  }
+  return { finalStarts, retimed: [...retimed.values()] };
+}
+
 function extractHighWasteDays(allPlans = []) {
   const rows = [];
   for (const p of newestPlanByTechDate(allPlans)) {
@@ -433,6 +503,28 @@ function groupMultiStopDays(scheduledStops, todayEt) {
   return [...byTechDate.values()].filter((d) => d.stops.length >= 2);
 }
 
+/** Late only because the stop has no route number on a numbered day: every list sorts such a stop last. */
+function splitUnnumberedLate(dayStops, late) {
+  if (!dayStops.some((s) => s.route_order != null)) return { late, unnumbered: [] };
+  const byId = new Map(dayStops.map((s) => [String(s.id), s]));
+  const unnumberedIds = new Set(late.map((x) => String(x.id)).filter((id) => byId.get(id)?.route_order == null));
+  const unnumbered = new Map();
+  for (const id of unnumberedIds) {
+    const s = byId.get(id);
+    unnumbered.set(`${s.customer_id ?? id}|${s.window_start}`, {
+      customer: s.customer_name || 'Unknown customer', city: s.customer_city || null, windowStart: s.window_start,
+    });
+  }
+  return { late: late.filter((x) => !unnumberedIds.has(String(x.id))), unnumbered: [...unnumbered.values()] };
+}
+
+function buildUnnumberedStopIssues(projectedLateDays = [], formatTime = String) {
+  return (projectedLateDays || []).flatMap((d) => (d.unnumberedStops || []).map((s) => ({
+    severity: 'medium',
+    text: `${fmtShortDate(d.date)} (${String(d.tech).split(' ')[0]}): the ${formatTime(s.windowStart)} stop for ${s.customer}${s.city ? ` (${s.city})` : ''} has no place in the route order, so the list shows it last.`,
+  })));
+}
+
 async function computeProjectedLateDays(conn, scheduledStops = [], todayEt = null) {
   if (!Array.isArray(scheduledStops) || scheduledStops.length < 2) return [];
   const multiStopDays = groupMultiStopDays(scheduledStops, todayEt);
@@ -451,14 +543,16 @@ async function computeProjectedLateDays(conn, scheduledStops = [], todayEt = nul
     for (const day of multiStopDays) {
       const origin = homeFromMap(techHomes, day.techId);
       const blockedIntervals = blocksForTechDate(blocks, day.techId, day.date).map(toSimBlock);
-      const late = findProjectedLateStops(day.stops, { origin, departureMin, blockedIntervals, role: day.role });
-      if (!late.length) continue;
+      const allLate = findProjectedLateStops(day.stops, { origin, departureMin, blockedIntervals, role: day.role });
+      if (!allLate.length) continue;
+      const { late, unnumbered } = splitUnnumberedLate(day.stops, allLate);
       out.push({
         date: day.date,
         techId: day.techId,
         tech: day.tech,
         lateCount: late.length,
-        maxLateMin: Math.max(...late.map((x) => x.lateMinutes)),
+        maxLateMin: Math.max(0, ...late.map((x) => x.lateMinutes)),
+        unnumberedStops: unnumbered,
       });
     }
     return out.sort((a, b) => a.date.localeCompare(b.date) || String(a.tech).localeCompare(String(b.tech)));
@@ -469,18 +563,20 @@ async function computeProjectedLateDays(conn, scheduledStops = [], todayEt = nul
 }
 
 function formatProjectedLateLine(projectedLateDays = []) {
-  if (!Array.isArray(projectedLateDays) || !projectedLateDays.length) return null;
-  const shown = projectedLateDays.slice(0, 5).map((d) => {
+  const lateDays = Array.isArray(projectedLateDays) ? projectedLateDays.filter((d) => d.lateCount > 0) : [];
+  if (!lateDays.length) return null;
+  const shown = lateDays.slice(0, 5).map((d) => {
     const stopWord = d.lateCount === 1 ? 'stop' : 'stops';
     return `${fmtShortDate(d.date)} (${d.tech}: ${d.lateCount} ${stopWord} late, up to ${d.maxLateMin}m)`;
   });
-  const extra = projectedLateDays.length > 5 ? ` · +${projectedLateDays.length - 5} more` : '';
-  return `Projected late days (${projectedLateDays.length}): ${shown.join(' · ')}${extra}.`;
+  const extra = lateDays.length > 5 ? ` · +${lateDays.length - 5} more` : '';
+  return `Projected late days (${lateDays.length}): ${shown.join(' · ')}${extra}.`;
 }
 
 module.exports = {
   fmtShortDate, formatPackGainTag, extractUnplannablePlans, extractHighWasteDays,
   buildUnplannableDayIssues, buildDoubleMoveIssues, buildUnsureHoldIssues,
   summarizePhysicalGpsRows, loadYesterdayGpsSummary, formatGpsRealityLine, formatHighWasteLines,
-  computeProjectedLateDays, formatProjectedLateLine,
+  computeProjectedLateDays, formatProjectedLateLine, buildUnnumberedStopIssues,
+  extractRefusedPlans, buildRefusedPlanIssues, formatRefusedPlanTag, splitRepackMoves,
 };
