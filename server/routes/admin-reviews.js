@@ -914,18 +914,15 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
     });
 
     const thirtyDaysAgo = Date.now() - 30 * 86400000;
-
     res.json({
-      // The worker's effective state rides with the rows it explains, so the
-      // page never renders a plan against an unknown gate (codex #4140 r15 P2).
+      // Rides with the rows it explains: the page never shows a plan against an unknown gate (codex #4140 r15 P2).
       reviewSequencesEnabled: isEnabled('reviewSequences') && isEnabled('cronJobs'),
       catchUpList: ibFullAccess(req),
       customers: customers.map(c => {
         // Email review requests are off (owner 2026-12-21): eligibility is SMS-only.
         const contact = smsRecipient(c);
         const phone = contact.phone || c.phone || null;
-        const emailContact = getServiceContact(c);
-        const email = emailContact.email || c.email || null;
+        const email = getServiceContact(c).email || c.email || null;
         const ls = lastSvcMap[c.id];
         const ask = askMap[c.id] || { askCount: 0, lastAsked: null };
         const prefs = prefsMap[c.id];

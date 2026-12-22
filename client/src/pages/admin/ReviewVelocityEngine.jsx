@@ -977,15 +977,8 @@ export default function ReviewVelocityEngine() {
   );
 
   const tabs = [
-    {
-      key: "dashboard",
-      label: "Dashboard",
-    },
-    {
-      key: "pipeline",
-      label: "Pipeline",
-      count: pipelineList.length,
-    },
+    { key: "dashboard", label: "Dashboard" },
+    { key: "pipeline", label: "Pipeline", count: pipelineList.length },
     ...(catchUpList ? [{ key: "never-asked", label: "Never asked" }] : []),
     {
       key: "log",

@@ -415,6 +415,7 @@ function SpotFlagReviewLink({ response }) {
 export function SavedView({ service, summary, notice, response, onCompleted, reviewCode = true, children }) {
   const advisories = completionAdvisoriesOf(response);
   const [texting, setTexting] = useState(false);
+  const nextStop = texting ? { variant: 'secondary' } : { className: 'tech-visit-complete' }; // Send is the solid button then
   return (
     <div className="tech-visit-body">
       <div className="tech-visit-card [&>p:last-child]:!mb-0">
@@ -432,7 +433,7 @@ export function SavedView({ service, summary, notice, response, onCompleted, rev
             {`Next: ${service.driveway.nextLabel} →`}
           </Button>
         )}
-        <Button variant={texting ? 'secondary' : 'primary'} className={cn('tech-visit-action tech-visit-wide', !texting && 'tech-visit-complete')} onClick={() => onCompleted?.()}>Next stop</Button>
+        <Button {...nextStop} className={cn('tech-visit-action tech-visit-wide', nextStop.className)} onClick={() => onCompleted?.()}>Next stop</Button>
       </div>
     </div>
   );
