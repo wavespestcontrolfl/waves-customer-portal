@@ -302,8 +302,11 @@ function formatSpecValue(value) {
       .filter(Boolean)
       .join(", ");
   }
+  if (typeof value === "boolean") return value ? "Yes" : "No";
   return String(value).trim();
 }
+// "current_price_url" reads "Current price link".
+const specLabel = key => { const words = key.replace(/_/g, " ").replace(/\burl\b/i, "link").replace(/\bpsi\b/i, "PSI"); return words.charAt(0).toUpperCase() + words.slice(1); };
 function parseSpecEntries(specs) {
   if (!specs) return [];
   let parsed = specs;
@@ -316,7 +319,7 @@ function parseSpecEntries(specs) {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
   return Object.entries(parsed)
-    .map(([k, v]) => [k, k.replace(/_/g, " "), formatSpecValue(v)])
+    .map(([k, v]) => [k, specLabel(k), formatSpecValue(v)])
     .filter(([, , text]) => text !== "");
 }
 function EquipmentTab({

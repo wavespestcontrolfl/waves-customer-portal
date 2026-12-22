@@ -12,13 +12,21 @@ const { isApproved } = require('./species-catalog-approval');
 const protocols = require('../config/protocols.json');
 const { lawnProtocols } = require('./lawn-program');
 const { technicianText } = require('./knowledge/technician-categories');
+const { fieldChecksForSpecies } = require('./species-field-checks');
 const { normalizeUploadedPhoto } = require('./estimate-walkthrough-photos');
 
 const VIEW_SECONDS = 60 * 60;
 const MAX_CAPTION = 200;
 const refuse = (statusCode, error) => ({ statusCode, error });
 const pictures = () => db('protocol_photos').where({ active: true }).whereNotNull('photo_key');
+// A picture may also belong to a lawn how-to guide (lawn-guides.js) instead of an entry. It shows there and nowhere else.
+const GUIDES = [
+  { slug: 'guide:spreader', common_name: 'Using the spreader', site_category: 'How-to guide', guide: true },
+  { slug: 'guide:spray', common_name: 'Spraying a lawn evenly', site_category: 'How-to guide', guide: true },
+];
 const approvedEntry = (slug) => {
+  const guide = GUIDES.find((item) => item.slug === slug);
+  if (guide) return guide;
   const entry = catalog.getEntry(String(slug || ''));
   return entry && isApproved(entry) ? entry : null;
 };
@@ -27,9 +35,19 @@ const approvedEntry = (slug) => {
 // same way here.
 const shownParts = ({ name, notes, safety_rules, visits }) => ({ name, notes, safety_rules, visits });
 const programs = (node) => (Array.isArray(node?.visits) ? [shownParts(node)] : Object.values(node && typeof node === 'object' ? node : {}).flatMap(programs));
-const protocolText = () => JSON.stringify(programs({ ...protocols, lawn: lawnProtocols() })).toLowerCase();
+// Only the programs of the entry's own service: iron on a lawn is not the shrub treatment.
+const LINE_PROGRAMS = {
+  lawn: ['lawn'], tree_shrub: ['tree_shrub', 'palm_injection'], mosquito: ['mosquito', 'mosquito_misting'], rodent: ['rodent'], termite: ['termite'],
+  pest: ['pest', 'assessment', 'cockroach', 'flea', 'bed_bug', 'bee_wasp', 'area_addon', 'field_nonchemical'],
+};
+function protocolText() {
+  const all = { ...protocols, lawn: lawnProtocols() };
+  return Object.fromEntries(Object.entries(LINE_PROGRAMS).map(([line, keys]) => [line, JSON.stringify(keys.flatMap((key) => programs(all[key]))).toLowerCase()]));
+}
 // The longest of the entry's names that our protocols use, or null when they do not cover it.
-function protocolTerm(entry, text) {
+function protocolTerm(entry, texts) {
+  // An entry of no service (palm diseases, wildlife) is looked up in every program.
+  const text = texts[entry.service?.line] ?? Object.values(texts).join(' ');
   const inProtocols = (name) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text);
   const names = [entry.common_name, ...(entry.aliases || [])].map((name) => name.toLowerCase()).filter((name) => name.length > 4);
   return names.sort((a, b) => b.length - a.length).find(inProtocols) || null;
@@ -44,22 +62,30 @@ const viewUrl = (row) => PhotoService.getViewUrl(row.photo_key, VIEW_SECONDS).ca
 async function shape(row, text = protocolText()) {
   const entry = approvedEntry(row.subject);
   if (!entry) return null;
+  const checks = fieldChecksForSpecies(row.subject).join(' ');
+  const notes = technicianText(entry.tech_notes) || null;
   return {
     id: row.id, subject: row.subject, name: entry.common_name, line: entry.service?.line || null, caption: row.description, approved: Boolean(row.approved_at),
     looksLike: entry.traits || [], confusedWith: catalog.lookAlikes(row.subject).filter((other) => other.node).map((other) => ({ subject: other.slug, name: other.node.common_name || other.node.label, difference: other.difference })),
-    handCheck: technicianText(entry.tech_notes) || null, protocolTerm: protocolTerm(entry, text), photoUrl: await viewUrl(row),
+    handCheck: checks || notes, fieldNotes: checks ? notes : null, protocolTerm: protocolTerm(entry, text), photoUrl: await viewUrl(row),
   };
 }
 const shapeAll = async (rows, text = protocolText()) => (await Promise.all(rows.map((row) => shape(row, text)))).filter(Boolean);
 
+const approvedCards = async () => (await shapeAll(await pictures().whereNotNull('approved_at').orderBy('name'))).filter((card) => card.photoUrl);
+const isGuide = (card) => card.subject.startsWith('guide:');
+
 /** The approved pictures, for one service line ('lawn', 'pest', ...) or all of them. */
 async function approvedPhotos(line = null) {
-  const cards = (await shapeAll(await pictures().whereNotNull('approved_at').orderBy('name'))).filter((card) => card.photoUrl);
+  const cards = await approvedCards();
   // A look-alike is often another line's, or needs no treatment at all, so its picture is attached before the line filter.
   const pictureOf = (subject) => { const { photoUrl, caption } = cards.find((card) => card.subject === subject) || {}; return { photoUrl, caption }; };
-  return cards.filter((card) => !line || card.line === line)
+  return cards.filter((card) => !isGuide(card) && (!line || card.line === line))
     .map((card) => ({ ...card, confusedWith: card.confusedWith.map((other) => ({ ...other, ...pictureOf(other.subject) })) }));
 }
+
+/** The approved pictures of one how-to guide. */
+const guidePhotos = async (subject) => (await approvedCards()).filter((card) => card.subject === subject);
 
 /** Every picture, the ones waiting first. */
 const allPhotos = async () => shapeAll(await pictures().orderByRaw('approved_at IS NOT NULL, name'));
@@ -68,7 +94,7 @@ const allPhotos = async () => shapeAll(await pictures().orderByRaw('approved_at 
 function subjects(name) {
   const node = name ? catalog.resolveName(String(name))?.node : null;
   return {
-    subjects: catalog.listEntries().filter(isApproved).map((entry) => ({ value: entry.slug, label: entry.common_name, group: entry.site_category })),
+    subjects: [...GUIDES, ...catalog.listEntries().filter(isApproved)].map((entry) => ({ value: entry.slug, label: entry.common_name, group: entry.site_category })),
     suggested: approvedEntry(node?.slug)?.slug || '',
   };
 }
@@ -101,8 +127,8 @@ async function removePhoto({ id }) {
   const [row] = await pictures().where({ id }).update({ approved_at: null, approved_by: null }).returning('photo_key');
   if (!row) return refuse(404, 'Photo not found');
   await PhotoService.deletePhoto(row.photo_key);
-  await db('protocol_photos').where({ id }).update({ active: false, photo_key: null });
+  await db('protocol_photos').where({ id }).update({ active: false, photo_key: null, approved_at: null, approved_by: null }); // also undoes an approval made meanwhile
   return { statusCode: 200, success: true };
 }
 
-module.exports = { approvedPhotos, allPhotos, subjects, addPhoto, approvePhoto, removePhoto };
+module.exports = { approvedPhotos, guidePhotos, allPhotos, subjects, addPhoto, approvePhoto, removePhoto };

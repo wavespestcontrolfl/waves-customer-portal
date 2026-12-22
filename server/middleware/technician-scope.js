@@ -81,6 +81,9 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/field-lead(\/.*)?$/ },
   // Field Tech Hub Emergency SOS office alert & 1-tap field tip flag (owner 2026-11-28).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/sos\/(alert|field-flag)$/ },
+  // Message office (GATE_OFFICE_CHAT): the technician's own thread with the owner; the router pins it to his login.
+  { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/office-chat$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/office-chat\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/got-it$/i },
   // Technician estimate tool (GATE_TECH_ESTIMATES + the technician's own switch; the router answers 404 otherwise):
   // the setup read, the list-price preview, saving a draft, and reading his OWN drafts (the router filters to the
   // caller's tool rows; any other id is a 404). It sends nothing; a customer is checked against his route.
@@ -189,10 +192,6 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/(log|unread-count|link-library|agent-draft)$/ },
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/blocked-numbers$/ },
-  // Facebook Messenger threads: the router scopes a
-  // technician to threads linked to a customer on their own route, like the SMS inbox.
-  { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/messenger\/(summary|threads|threads\/[^/]+)$/ },
-  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/messenger\/threads\/[^/]+\/(read|reply)$/ },
   // The line a text to this number leaves from (the composer's server-chosen
   // sender); it returns one of the business's own lines, never customer data.
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/sender$/ },

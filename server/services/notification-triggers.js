@@ -621,22 +621,6 @@ const TRIGGER_REGISTRY = {
       };
     },
   },
-  // Written directly by messenger-inbox.js ringBell (raiseAdminAlert with a per-thread dedupeKey and bell: true):
-  // one standing bell per Facebook thread. Registered so the row carries a known trigger key and the phone banner
-  // (bell-banners.js) has a type to send under. `build` takes the written row's own words as
-  // alertTitle/alertBody/alertLink. Admin-only (not techVisible), as the bell row already is.
-  messenger_reply: {
-    label: 'Facebook message',
-    category: 'alert',
-    priority: 'high',
-    group: 'Communication',
-    rule: { area: 'Comms', severity: 'needs-you', who: 'person', doneWhen: 'customer_answered', closedBy: 'server/services/messenger-inbox.js', contact: true },
-    build: (p) => ({
-      title: p.alertTitle || 'New Facebook message',
-      body: p.alertBody || 'Open the thread to read it and reply.',
-      link: p.alertLink || '/admin/communications#tab=messenger',
-    }),
-  },
   // The phone banner for a new-lead email (bell-banners.js kind new_lead_email, owner 2026-11-04
   // "ring new"). The bell row is the plain 'new_lead' category row email-actions.js already writes, which carries no
   // triggerKey of its own (the writer names this kind with notifyAdmin's bannerKind), so no sweep closes it and its

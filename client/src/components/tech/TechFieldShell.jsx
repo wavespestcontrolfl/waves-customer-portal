@@ -4,6 +4,7 @@ import { useTechNavigationLock } from './TechNavigationLock';
 import { useTechBasePath } from './techBasePath';
 import TechEmergencySosDrawer from './TechEmergencySosDrawer';
 import TechMixCalcDrawer from './TechMixCalcDrawer';
+import { MessageOfficeButton, MessageOfficeSheet, MessageOfficeStatus, useMessageOffice } from './MessageOffice';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { dispatchVoiceCommand, normalizeVoiceCommand, useGlassesVoiceCommands, WAVES_VOICE_COMMANDS, WAVES_VOICE_EVENT } from './wavesVoiceCommands';
 import './tech-field.css';
@@ -21,12 +22,12 @@ async function fetchVoiceAnswer(kind) {
   return res.json();
 }
 
-function useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, setSosOpen }) {
+function useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, openHelp }) {
   const [voiceCard, setVoiceCard] = useState(null);
   const handleCommand = useCallback((rawCommand, source = 'siriIntent') => {
     const cmd = normalizeVoiceCommand(rawCommand);
     if (!cmd) return;
-    if (cmd === 'need_office_help') { setSosOpen(true); return; }
+    if (cmd === 'need_office_help') { openHelp(); return; }
     const spec = WAVES_VOICE_COMMANDS.find((c) => c.id === cmd);
     const answerKind = spec?.answerKind || (cmd === 'what_did_we_promise' ? 'promises' : null);
     if (answerKind) {
@@ -41,7 +42,7 @@ function useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navig
       }
       if (source !== 'windowEvent') dispatchVoiceCommand('close_stop', source);
     }
-  }, [base, navigate, navigationBusy, pathname, setSosOpen, visitKey]);
+  }, [base, navigate, navigationBusy, pathname, openHelp, visitKey]);
   useGlassesVoiceCommands(handleCommand);
   useEffect(() => {
     const onVoiceCommand = (ev) => {
@@ -85,7 +86,11 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
   const visitKey = new URLSearchParams(search).get('visit');
   useEffect(() => { rootRef.current?.closest('.admin-main')?.scrollTo?.({ top: 0, behavior: 'instant' }); }, [pathname, visitKey]);
   const { navigationBusy, setNavigationBusy } = useTechNavigationLock();
-  const [voiceCard, setVoiceCard] = useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, setSosOpen });
+  const messageOffice = useMessageOffice({ active: techRole === 'technician' });
+  const { enabled: askEnabled, setOpen: setAskOpen } = messageOffice;
+  // "Need office help" or "Message office" by voice opens this chat once it is on. Until then it opens SOS, as before.
+  const openHelp = useCallback(() => (askEnabled ? setAskOpen(true) : setSosOpen(true)), [askEnabled, setAskOpen]);
+  const [voiceCard, setVoiceCard] = useShellVoiceCommands({ base, pathname, visitKey, navigationBusy, navigate, openHelp });
   const documentsRoute = Boolean(matchPath(`${base}/documents`, pathname));
   const todayRoute = Boolean(matchPath(base, pathname));
   const toolsRoute = Boolean(matchPath(`${base}/tools`, pathname));
@@ -97,6 +102,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
     : todayRoute ? 'today' : 'tools';
   return (
     <div className="tech-field" ref={rootRef}>
+      <MessageOfficeButton chat={messageOffice} />
       <div className="tf-top-strip">
         <nav className="tf-tabs" aria-label="Field sections">
           {[
@@ -116,6 +122,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
       </div>
       <div className="tf-main">
         <VoiceAnswerBanner card={voiceCard} onClose={() => setVoiceCard(null)} />
+        <MessageOfficeStatus chat={messageOffice} />
         {visit && !todayRoute && <Link className="tf-button tf-return-visit" data-tools={toolsRoute} to={`${base}${visitSearch}`} onClick={(event) => { if (navigationBusy) event.preventDefault(); }}>Return to visit</Link>}
         <div className={legacyTool ? 'tf-existing' : undefined}>
           {documentsRoute && !documentsAvailable
@@ -123,6 +130,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
             : <Outlet context={{ techRole, staffProfile, documentsAvailable, setNavigationBusy }} />}
         </div>
       </div>
+      <MessageOfficeSheet chat={messageOffice} stopKey={visitKey} />
       <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
       <TechEmergencySosDrawer open={sosOpen} onClose={() => setSosOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />
     </div>

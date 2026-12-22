@@ -66,6 +66,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/customers/:id/contact-notification-prefs` | admin-customers |
 | GET | `/api/admin/customers/:id/estimates-summary` | admin-customers |
 | GET | `/api/admin/customers/:id/latest-scheduled-service` | admin-customers |
+| POST | `/api/admin/customers/:id/refund` | admin-customers |
 | GET | `/api/admin/discounts` | admin-discounts |
 | GET | `/api/admin/discounts/stacking` | admin-discounts |
 | GET | `/api/admin/dispatch/:date?` | admin-dispatch |
@@ -200,11 +201,6 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/lawn-assessment/mowing-day` | admin-lawn-assessment |
 | POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/service/:serviceId` | admin-lawn-assessment |
-| GET | `/api/admin/messenger/summary` | admin-messenger |
-| GET | `/api/admin/messenger/threads` | admin-messenger |
-| GET | `/api/admin/messenger/threads/:id` | admin-messenger |
-| POST | `/api/admin/messenger/threads/:id/read` | admin-messenger |
-| POST | `/api/admin/messenger/threads/:id/reply` | admin-messenger |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries` | admin-neighborhood-access |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/wrong` | admin-neighborhood-access |
 | GET | `/api/admin/notifications` | admin-notifications |
@@ -364,6 +360,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/notifications/:id/read` | tech-notifications |
 | POST | `/api/tech/notifications/dismiss-batch` | tech-notifications |
 | GET | `/api/tech/notifications/schedule-changes` | tech-notifications |
+| GET | `/api/tech/office-chat` | tech-office-chat |
+| POST | `/api/tech/office-chat` | tech-office-chat |
+| POST | `/api/tech/office-chat/:id/got-it` | tech-office-chat |
 | GET | `/api/tech/payroll/checks` | tech-payroll |
 | GET | `/api/tech/payroll/checks/:id/stub` | tech-payroll |
 | POST | `/api/tech/pest-id` | tech-pest-id |

@@ -40,6 +40,7 @@ beforeEach(() => {
     const url = new URL(input, "https://fixture.invalid");
     const override = overrides.get(url.pathname);
     if (override) return override(url, options);
+    if (url.pathname.endsWith("/signature")) return response({ signature: "<div>Synthetic signature</div>" });
     if (url.pathname.endsWith("/oauth/status")) return response({ connected: true });
     if (url.pathname.endsWith("/inbox")) return response({ emails: [a, b], total: 2 });
     if (url.pathname.endsWith("/stats")) return response({ total: 2, unread: 0, today: 2, starred: 0, vendor: 0 });
@@ -557,7 +558,7 @@ describe("Email workspace feedback and request ownership", () => {
 
       await open(a);
       const frame = await screen.findByTitle("Email body");
-      expect(frame.getAttribute("srcdoc")).toContain("background: #FFFFFF");
+      expect(frame.getAttribute("srcdoc")).toContain("background: Canvas; color: CanvasText");
       expect(frame.getAttribute("srcdoc")).toContain("color-scheme: light");
     } finally {
       window.matchMedia = origMatchMedia;

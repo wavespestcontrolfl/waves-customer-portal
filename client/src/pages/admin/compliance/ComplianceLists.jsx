@@ -8,7 +8,7 @@ import { renderWithDidYouMean } from "../../../components/admin/DidYouMean";
 import { Badge, Card, CardBody, CardHeader, CardTitle, Field, Input, SearchInput, Select, Table, TBody, TD, TH, THead, TR } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { etDateString } from "../../../lib/timezone";
-import { StatusBadge } from "./complianceShared";
+import { StatusBadge, plainWords } from "./complianceShared";
 
 const capLabel = (row) => (row.applied > row.cap ? "Over the limit" : row.applied === row.cap ? "At the limit" : "One left");
 const warnedCustomers = (row) => (!row.customerName ? "—" : row.customerCount > 1 ? `${row.customerName} and ${row.customerCount - 1} more` : row.customerName);
@@ -91,10 +91,9 @@ const NEEDS_A_LOOK = ["exceeded", "blackout_active", "warning"];
 const plainNumber = (value) => (value == null || value === "" ? "—" : Number.isFinite(Number(value)) ? String(Number(value)) : String(value));
 const limitSubject = (limit) => limit.productName
   || (limit.matchType === "nitrogen" ? "Nitrogen fertilizer" : limit.matchType === "moa_group" ? `MOA group ${limit.matchValue || ""}`.trim() : limit.matchValue || "All products");
-const limitAmount = (limit) => (limit.limitValue == null ? "—" : `${plainNumber(limit.limitValue)} ${String(limit.limitUnit || "").replace(/_/g, " ")}`.trim());
-// Only hard_block is a genuine alert: every other severity is amber.
-const severityTone = (severity) => (!severity ? "neutral" : severity === "hard_block" ? "alert" : "warn");
-
+// "0.6250" and "fl_oz/gal" read "0.625 fl oz/gal".
+export const plainAmount = (value, unit) => `${plainNumber(value)} ${String(unit || "").replace(/_/g, " ")}`.trim();
+const limitAmount = (limit) => (limit.limitValue == null ? "—" : plainAmount(limit.limitValue, limit.limitUnit));
 function LimitTable({ limits }) {
   return <Table layout="records">
     <THead><TR>{["Product", "Rule", "Limit", "Used", "Status", "Severity", "Description"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
@@ -104,7 +103,8 @@ function LimitTable({ limits }) {
       <TD data-label="Limit" nums>{limitAmount(limit)}</TD>
       <TD data-label="Used" nums>{plainNumber(limit.currentUsage)}</TD>
       <TD data-label="Status"><StatusBadge status={limit.status} /></TD>
-      <TD data-label="Severity"><Badge tone={severityTone(limit.severity)}>{limit.severity?.replace(/_/g, " ")}</Badge></TD>
+      {/* Severity is the kind of rule, not where this lawn stands: plain words, so Status is the row's one coloured tag. */}
+      <TD data-label="Severity">{plainWords(limit.severity) || "—"}</TD>
       <TD data-label="Description" className="text-ink-secondary">{limit.description}</TD>
     </TR>)}</TBody>
   </Table>;

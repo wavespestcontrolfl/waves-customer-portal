@@ -79,7 +79,8 @@ describe('Admin Complete Service', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Email pat@example.com' }));
     expect(screen.getByRole('dialog', { name: 'New email' })).toBeTruthy();
     expect(screen.getByDisplayValue('pat@example.com').id).toBe('email-compose-to');
-    expect(fetch).not.toHaveBeenCalled();
+    // Opening sends nothing: the one request reads the signature to show.
+    expect(fetch.mock.calls.map(([url, options]) => [url, options?.method])).toEqual([['/api/admin/email/signature', undefined]]);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(loadEmailDrafts(staff.id).drafts.compose.to).toBe('');

@@ -36,7 +36,7 @@ function parseArgs(argv) {
 }
 
 async function loadBankContext({ requireBank = false, getBank } = {}) {
-  const loader = getBank || require('../services/dictation-word-bank').getDictationWordBank;
+  const loader = getBank || require('../services/dictation-word-bank').refreshDictationWordBank;
   const bank = await loader();
   const terms = (bank?.terms || []).map((t) => t?.term || t).filter(Boolean);
   if (requireBank && !terms.length) {

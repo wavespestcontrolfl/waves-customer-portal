@@ -35,7 +35,7 @@ describe('CredentialsPage', () => {
       'GET /admin/credentials': answer(200, { credentials: [] }),
       'POST /admin/credentials': answer(409, { error: 'A credential with that slug already exists' }),
     });
-    render(<CredentialsPage embedded />);
+    render(<CredentialsPage />);
     fireEvent.click(await screen.findByRole('button', { name: /Add Credential/i }));
     fireEvent.change(screen.getByLabelText(/Display name/), { target: { value: 'Sample Pest License!' } });
     expect(screen.getByLabelText(/Slug/)).toHaveValue('sample_pest_license');
@@ -58,7 +58,7 @@ describe('CredentialsPage', () => {
         credential({ id: 'd', displayName: 'No date' }),
       ] }),
     });
-    render(<CredentialsPage embedded />);
+    render(<CredentialsPage />);
     // Dates read as Eastern calendar days: the expiry day as stored, never the day before.
     expect(await screen.findByText(/Expires 1\/15\/2027/)).toBeInTheDocument();
     const tagOf = async (name) => within((await screen.findByText(name)).parentElement);
@@ -76,7 +76,7 @@ describe('CredentialsPage', () => {
     stubApi({
       'GET /admin/credentials': () => { attempt += 1; return attempt === 1 ? answer(503, { error: 'Database is restarting' }) : answer(200, { credentials: [credential()] }); },
     });
-    render(<CredentialsPage embedded />);
+    render(<CredentialsPage />);
     expect(await screen.findByText("Couldn't load credentials: Database is restarting")).toBeInTheDocument();
     expect(screen.queryByText('No credentials yet')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
@@ -92,7 +92,7 @@ describe('CredentialsPage', () => {
       'DELETE /admin/credentials/cred-1': () => { archived = true; return answer(200, { success: true }); },
       'POST /admin/credentials/cred-1/restore': () => { archived = false; return answer(200, { success: true }); },
     });
-    render(<CredentialsPage embedded />);
+    render(<CredentialsPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Archive' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/It is public: customers will no longer see it\. You can restore it later\./)).toBeInTheDocument();
@@ -115,7 +115,7 @@ describe('CredentialsPage', () => {
       'GET /admin/credentials': answer(200, { credentials: [credential()] }),
       'PATCH /admin/credentials/cred-1': answer(200, credential({ sortOrder: 0 })),
     });
-    render(<CredentialsPage embedded />);
+    render(<CredentialsPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByLabelText(/Slug/)).not.toBeInTheDocument();
