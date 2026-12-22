@@ -22,6 +22,7 @@ const {
 } = require('./lead-estimate-link');
 const { clearEstimatePricingCache } = require('./estimate-pricing-cache');
 const { nanpPhoneProblem } = require('../utils/phone');
+const { endOfETDayAfterDays } = require('../utils/datetime-et');
 const { resolveStoredPestPricingVersion } = require('./estimate-pricing-bundle-utils');
 const { recordPreSendRevision } = require('./estimate-learning');
 const { inferEstimateServiceInterest } = require('./estimate-service-lines');
@@ -684,9 +685,7 @@ async function staleCallLinkageReason(dbc, data, {
 function estimateExpiresAt(now = () => new Date(), estimate = null) {
   const fixed = require('./proposal-bid').proposalExpiry(estimate);
   if (fixed) return fixed;
-  const expiresAt = new Date(now().getTime());
-  expiresAt.setDate(expiresAt.getDate() + ESTIMATE_SEND_EXPIRY_DAYS);
-  return expiresAt;
+  return endOfETDayAfterDays(now(), ESTIMATE_SEND_EXPIRY_DAYS);
 }
 
 function roundMoney(value) {

@@ -61,19 +61,19 @@ const FUTURE = new Date(NOW.getTime() + 3 * DAY).toISOString();
 const PAST = new Date(NOW.getTime() - 3 * DAY).toISOString();
 
 describe('computeExtensionExpiry (shared by admin extend + public auto-grant)', () => {
-  it('extends an already-expired estimate from NOW, not from the lapsed expiry', () => {
+  it('extends an already-expired estimate from NOW through 23:59:59 ET, not from the lapsed expiry', () => {
     const result = computeExtensionExpiry({ expires_at: PAST }, 7, NOW);
-    expect(result.getTime()).toBe(NOW.getTime() + 7 * DAY);
+    expect(result.toISOString()).toBe('2026-07-18T03:59:59.000Z');
   });
 
-  it('pushes an active estimate out from its CURRENT expiry', () => {
+  it('pushes an active estimate out from its CURRENT expiry through 23:59:59 ET', () => {
     const result = computeExtensionExpiry({ expires_at: FUTURE }, 7, NOW);
-    expect(result.getTime()).toBe(new Date(FUTURE).getTime() + 7 * DAY);
+    expect(result.toISOString()).toBe('2026-07-21T03:59:59.000Z');
   });
 
-  it('treats a missing expiry as "now" (7d from today)', () => {
+  it('treats a missing expiry as "now" (7d from today through 23:59:59 ET)', () => {
     const result = computeExtensionExpiry({ expires_at: null }, 7, NOW);
-    expect(result.getTime()).toBe(NOW.getTime() + 7 * DAY);
+    expect(result.toISOString()).toBe('2026-07-18T03:59:59.000Z');
   });
 });
 
@@ -585,12 +585,12 @@ describe('extendEstimate Second-Look guards: refusePriceIncrease, refuseStaffLos
     expect(query.update).not.toHaveBeenCalled();
   });
 
-  it('anchorFromNow refreshes a partially-elapsed live quote to exactly now + days rather than stacking onto remaining days', async () => {
+  it('anchorFromNow refreshes a partially-elapsed live quote to end of ET day now + days rather than stacking onto remaining days', async () => {
     const eightDaysOut = new Date(NOW.getTime() + 8 * DAY).toISOString();
-    expect(computeExtensionExpiry({ expires_at: eightDaysOut }, 14, NOW, { anchorFromNow: true }).getTime())
-      .toBe(NOW.getTime() + 14 * DAY);
-    expect(computeExtensionExpiry({ expires_at: eightDaysOut }, 14, NOW).getTime())
-      .toBe(NOW.getTime() + 22 * DAY);
+    expect(computeExtensionExpiry({ expires_at: eightDaysOut }, 14, NOW, { anchorFromNow: true }).toISOString())
+      .toBe('2026-07-25T03:59:59.000Z');
+    expect(computeExtensionExpiry({ expires_at: eightDaysOut }, 14, NOW).toISOString())
+      .toBe('2026-08-02T03:59:59.000Z');
 
     const updates = [];
     const query = {
@@ -618,9 +618,9 @@ describe('extendEstimate Second-Look guards: refusePriceIncrease, refuseStaffLos
       anchorFromNow: true,
       now: NOW,
     });
-    expect(res.newExpiry.getTime()).toBe(NOW.getTime() + 14 * DAY);
+    expect(res.newExpiry.toISOString()).toBe('2026-07-25T03:59:59.000Z');
     expect(updates).toHaveLength(1);
-    expect(updates[0].expires_at.getTime()).toBe(NOW.getTime() + 14 * DAY);
+    expect(updates[0].expires_at.toISOString()).toBe('2026-07-25T03:59:59.000Z');
     expect(updates[0].followup_expiring_sent).toBe(true);
   });
 });
