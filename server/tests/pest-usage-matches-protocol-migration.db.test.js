@@ -1,4 +1,5 @@
 // Migration 20261222050000 on real Postgres. Runs inside a transaction that is always rolled back.
+// Audit rows are counted by this transaction's now(): a migrated database already holds the migration's own.
 const SKIP = !process.env.DATABASE_URL;
 
 (SKIP ? describe.skip : describe)('pest product usage matches the protocol (real PG)', () => {
@@ -45,7 +46,7 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await list(trx, 'General Pest Perimeter')).toEqual({});
     expect(await list(trx, 'Quarterly Pest Control')).toEqual(quarterly);
     await migration.up(trx);
-    expect(await trx('audit_log').where('action', 'migration:20261222050000:usage')).toHaveLength(3);
+    expect(await trx('audit_log').where('action', 'migration:20261222050000:usage').whereRaw('created_at = now()')).toHaveLength(3);
   }));
 
   test('a list the office changed is kept', () => rolledBack(async (trx) => {

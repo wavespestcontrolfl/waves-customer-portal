@@ -1,4 +1,5 @@
 // Migration 20261222060000 on real Postgres. Runs inside a transaction that is always rolled back.
+// Audit rows are counted by this transaction's now(): a migrated database already holds the migration's own.
 const SKIP = !process.env.DATABASE_URL;
 
 (SKIP ? describe.skip : describe)('mosquito, rodent and bed bug usage match the protocols (real PG)', () => {
@@ -44,7 +45,7 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await list(trx, 'Rodent Bait')).toEqual({ 'Tomcat Bait Chunx with Bromethalin': '6 blocks' });
     expect(await list(trx, 'Commercial Rodent Bait')).toEqual({ 'Contrac Blox': '8 blocks' });
     expect(await list(trx, 'Bed Bug Treatment')).toEqual({ 'MGK Crossfire Bed Bug Concentrate': '3.2 fl_oz', 'Atticus Antapex WSG': '5 g' });
-    expect(await trx('audit_log').where('action', 'migration:20261222060000:usage')).toHaveLength(5);
+    expect(await trx('audit_log').where('action', 'migration:20261222060000:usage').whereRaw('created_at = now()')).toHaveLength(5);
   }));
 
   test('a list the office changed, or whose product is missing, is kept', () => rolledBack(async (trx) => {
@@ -65,7 +66,7 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await trx('service_product_usage').where({ service_type: 'Rodent Bait' })).toEqual(before);
     expect(await list(trx, BARRIER)).toEqual({ 'Suspend Polyzone': '3.3 fl_oz' });
     expect(await list(trx, IGR)).toEqual({ 'Tekko Pro IGR': '3 fl_oz' });
-    expect(await trx('audit_log').where('action', 'migration:20261222070000:usage')).toHaveLength(1);
+    expect(await trx('audit_log').where('action', 'migration:20261222070000:usage').whereRaw('created_at = now()')).toHaveLength(1);
   }));
 
   test('a list the office changed after the update is left alone', () => rolledBack(async (trx) => {
