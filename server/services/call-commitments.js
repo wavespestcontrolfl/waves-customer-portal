@@ -1770,8 +1770,11 @@ function whereEstimateOnCustomerRecord(query, customer = {}) {
   return query.where(function onRecord() {
     this.where(function owned() { whereEstimateCustomerOwnership(this, customer.id); });
     if (phoneKey) {
+      // CASE fixes the order. The phone test is cheap; the owner lookup scans
+      // leads and unpacks estimate_data, so it runs only for an estimate whose
+      // phone already matches. Owner first made every record take 5-7 s.
       this.orWhereRaw(
-        `(${ESTIMATE_OWNER_SQL} IS NULL AND ${require("./sms-response-policy").phoneIdentitySql("BTRIM(COALESCE(estimates.customer_phone, ''))")} = ?)`,
+        `(CASE WHEN ${require("./sms-response-policy").phoneIdentitySql("BTRIM(COALESCE(estimates.customer_phone, ''))")} = ? THEN ${ESTIMATE_OWNER_SQL} IS NULL ELSE FALSE END)`,
         [phoneKey],
       );
     }
