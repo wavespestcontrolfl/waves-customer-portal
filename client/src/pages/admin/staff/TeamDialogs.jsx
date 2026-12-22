@@ -78,7 +78,7 @@ export function HireStaffDialog({ tech, error, submitting, onCancel, onConfirm }
           </Field>
           {problem && <p ref={problemRef} role="alert" className="m-0 text-ui-body text-alert-fg">{problem}</p>}
         </DialogBody>
-        <DialogFooter className="max-md:portrait:pb-[140px]">
+        <DialogFooter>
           <Button variant="ghost" onClick={close} disabled={submitting}>Cancel</Button>
           <Button onClick={submit} disabled={submitting} aria-busy={submitting || undefined}>
             {submitting ? "Hiring…" : "Hire"}
@@ -318,7 +318,7 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
             <CapabilityRow key={r.service_category} row={r} onChange={(patch) => setRows((prev) => prev.map((x) => (x.service_category === r.service_category ? { ...x, ...patch } : x)))} />
           ))}
         </DialogBody>
-        <DialogFooter className="max-md:portrait:pb-[140px]">
+        <DialogFooter>
           <Button variant="ghost" onClick={close} disabled={saving}>Cancel</Button>
           <Button onClick={save} disabled={saving || !rows} aria-busy={saving || undefined}>{saving ? "Saving…" : "Save"}</Button>
         </DialogFooter>

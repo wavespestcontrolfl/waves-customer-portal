@@ -551,7 +551,7 @@ export default function BatchRainOutSheet({ initialDate, todayDate, technicians 
         )}
       </DialogBody>
       {!loading && previewMatchesControls && (
-        <DialogFooter className="max-md:portrait:pb-[140px] max-md:!grid max-md:grid-cols-2">
+        <DialogFooter className="max-md:!grid max-md:grid-cols-2">
           <Button
             density="comfortable"
             disabled={submitting}

@@ -621,7 +621,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
       </SheetBody>
 
       {job && (canMarkEnRoute || canMarkOnSite) && (
-        <SheetFooter className="max-md:portrait:pb-[140px] max-md:[&>button]:w-full">
+        <SheetFooter className="max-md:[&>button]:w-full">
           {canMarkEnRoute && (
             <Button
               variant="primary"
