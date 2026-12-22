@@ -45,11 +45,11 @@ function InstantAnswerCard({ card, canReadAloud, speaking, onToggleReadAloud, on
         {card.lines.map((line, i) => <div key={i} className="break-words">{line}</div>)}
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {canReadAloud && (
-            <Button variant="primary" density="comfortable" className="min-h-12" onClick={onToggleReadAloud} aria-pressed={speaking}>
+            <Button variant="primary" density="touch" onClick={onToggleReadAloud}>
               {speaking ? 'Stop' : 'Read aloud'}
             </Button>
           )}
-          <Button variant="ghost" density="comfortable" className="min-h-12" onClick={onClose} aria-label="Close answer">Close</Button>
+          <Button variant="ghost" density="touch" onClick={onClose} aria-label="Close answer">Close</Button>
         </div>
       </div>
     </div>
@@ -62,9 +62,9 @@ function InstantAnswerChips({ kinds, commands, busy, onOpen, onVoiceCommand }) {
     ...commands.map((c) => ({ key: c.id, label: c.label, run: () => onVoiceCommand(c.id, 'chip') })),
   ];
   return (
-    <div className="grid grid-cols-2 gap-2 px-3 pb-3">
+    <div className="grid grid-cols-2 gap-2 px-3 pb-3 lg:grid-cols-4">
       {actions.map((a) => (
-        <Button key={a.key} variant="primary" density="comfortable" className="min-h-12" disabled={busy} onClick={a.run}>{a.label}</Button>
+        <Button key={a.key} variant="primary" density="touch" disabled={busy} onClick={a.run}>{a.label}</Button>
       ))}
     </div>
   );
@@ -238,7 +238,7 @@ export default function TechInstantAnswers({ techFetch, expanded, response, load
     );
   }
 
-  // Chips sit where the quick actions sit: open bar, no AI answer, not loading.
+  // Buttons show when open, with no AI answer and nothing loading.
   if (!expanded || response || loading) return null;
 
   return <InstantAnswerChips kinds={kinds} commands={shellCommands ? SHELL_COMMANDS : []} busy={busy} onOpen={open} onVoiceCommand={runVoiceCommand} />;
