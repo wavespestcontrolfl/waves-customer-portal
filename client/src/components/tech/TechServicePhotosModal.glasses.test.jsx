@@ -216,3 +216,17 @@ it('shows a photo held on the phone; only his tap adds it, and Delete removes it
   await waitFor(() => expect(queue).toEqual([]));
   expect(uploads).toHaveLength(1);
 });
+
+it('a full visit takes no more photos, but the ones on the phone can still be deleted', async () => {
+  installApp();
+  photos = Array.from({ length: 10 }, (_, id) => ({ id, photo_type: 'after', url: 'blob:y' }));
+  queue = [{ id: '1', kind: 'service_photo', stopId: 'visit-a', status: 'pending', createdAtISO: '2026-12-21T15:00:00Z' }];
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:x', revokeObjectURL: () => {} }));
+  render(<TechServicePhotosModal serviceId="visit-a" onClose={vi.fn()} />);
+  await screen.findByText('Still on this phone (1)');
+  expect(screen.getByRole('button', { name: 'Add glasses photo 1' })).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Delete glasses photo 1' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Delete glasses photo 1' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(queue).toEqual([]));
+});

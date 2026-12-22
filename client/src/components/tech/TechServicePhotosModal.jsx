@@ -156,7 +156,7 @@ function GlassesPhotoButton({ glasses, disabled }) {
 // Glasses photos that could not join the visit by themselves: it was already
 // completed, it is full, or the upload failed. Nothing is added without his tap.
 // `onAdd(file)` starts the window's own upload; it answers false when it did not start.
-function PhotosOnPhone({ serviceId, staffId, completed, disabled, onAdd }) {
+function PhotosOnPhone({ serviceId, staffId, completed, locked, addBlocked, onAdd }) {
   const { photos, reload } = useStopPhotosOnPhone(serviceId);
   const [confirmAndRun, dialog] = useLockedConfirm();
   if (!photos.length) return null;
@@ -179,8 +179,8 @@ function PhotosOnPhone({ serviceId, staffId, completed, disabled, onAdd }) {
     <div className="tech-visit-photo-grid">
       {photos.map((entry, index) => <article key={entry.item.id} className="tech-visit-photo">
         <img src={entry.url} alt={`Glasses photo ${index + 1}`} className="tech-visit-photo-image" />
-        <Button className="tech-visit-action" disabled={disabled} aria-label={`Add glasses photo ${index + 1}`} onClick={() => add(entry)}>Add</Button>
-        <Button variant="ghost" className="tech-visit-action" disabled={disabled} aria-label={`Delete glasses photo ${index + 1}`} onClick={() => remove(entry)}>Delete</Button>
+        <Button className="tech-visit-action" disabled={locked || addBlocked} aria-label={`Add glasses photo ${index + 1}`} onClick={() => add(entry)}>Add</Button>
+        <Button variant="ghost" className="tech-visit-action" disabled={locked} aria-label={`Delete glasses photo ${index + 1}`} onClick={() => remove(entry)}>Delete</Button>
       </article>)}
     </div>
     {dialog}
@@ -425,7 +425,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
           {errorMsg && <ActionFeedback error className="tech-visit-feedback">{errorMsg}</ActionFeedback>}
           {statusMsg && <p role="status" className="tech-visit-muted">{statusMsg}</p>}
           <AttachedPhotos photos={photos} loading={photoListLoading} loadError={loadError} onReload={load} marksSupported={marksSupported} onMark={setMarkTarget} serviceId={serviceId} locked={locked} onError={setErrorMsg} />
-          <PhotosOnPhone serviceId={serviceId} staffId={deviceIdentity.staffId} completed={completedVisit} disabled={glassesBlocked || glasses.capturing} onAdd={(file) => uploadSelectedPhoto(file, { photoType, caption })} />
+          <PhotosOnPhone serviceId={serviceId} staffId={deviceIdentity.staffId} completed={completedVisit} locked={locked} addBlocked={glassesBlocked} onAdd={(file) => uploadSelectedPhoto(file, { photoType, caption })} />
         </div>
       </section>
       {markTarget && <TechPhotoMarksModal serviceId={serviceId} photo={markTarget} darkSurface={darkSurface} onClose={() => setMarkTarget(null)} />}
