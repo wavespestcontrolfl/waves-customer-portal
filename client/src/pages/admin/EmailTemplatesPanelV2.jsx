@@ -21,6 +21,7 @@ import { EmailTemplateTabs, EmailWritePane, RenderedEmail, SampleDataCard, asArr
 import { EmailTemplateList, EmailTemplatePanes, showEmailTemplateRow } from "./EmailTemplateList";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { isEmailView } from "./messageTemplateViews";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
 const AUDIENCE_PREVIEW_TEMPLATE_KEYS = ["app_intro"];
@@ -265,15 +266,6 @@ function SendHistoryPanel({ messages, loading }) {
 }
 
 // The five views: the second row of the Messages header, plain words with the picked one underlined.
-// The row slides on a phone and keeps the picked view in sight when a link elsewhere switches it.
-const TEMPLATE_VIEWS = [
-  { key: "templates", label: "Templates" },
-  { key: "history", label: "Send History" },
-  { key: "issues", label: "Issues" },
-  { key: "suppressions", label: "Suppressions" },
-  { key: "deliverability", label: "Deliverability" },
-];
-
 function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
   return (
     <Card>
@@ -1128,7 +1120,9 @@ function useLinkedEmailTemplate({ templates, routeHash, openTemplate, setSelecte
 }
 
 export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
-  const [activeView, setActiveView] = useState("templates");
+  // The page owns the view: it is in the address, and Text and Automations sit in the same row.
+  const activeView = navigation.secondaryActiveKey;
+  const showTemplates = () => navigation.onSecondaryChange("email_templates");
   const [templates, setTemplates] = useState([]);
   const { ask, dialog } = useAdminDialogs(templates);
   const [groups, setGroups] = useState([]);
@@ -1758,9 +1752,8 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const header = (
     <AdminCommandHeader {...navigation}
       onSectionChange={(key) => leaveEdits(() => navigation.onSectionChange(key))}
-      secondarySections={TEMPLATE_VIEWS} secondaryActiveKey={activeView} onSecondaryChange={setActiveView}
-      secondaryAriaLabel="Email template views"
-      action={{ key: "new-template", label: "New Template", onClick: () => { setActiveView("templates"); setNewTemplateOpen(true); } }} />
+      onSecondaryChange={(key) => (isEmailView(key) ? navigation.onSecondaryChange(key) : leaveEdits(() => navigation.onSecondaryChange(key)))}
+      action={{ key: "new-template", label: "New Template", onClick: () => { showTemplates(); setNewTemplateOpen(true); } }} />
   );
 
   if (loading) {
@@ -1782,7 +1775,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         <TemplateIssuesPanel
           issues={templateIssues}
           loading={templateIssuesLoading}
-          onOpenTemplate={(key) => key && openTemplate(key, () => setActiveView("templates"))}
+          onOpenTemplate={(key) => key && openTemplate(key, showTemplates)}
         />
       ) : activeView === "suppressions" ? (
         <SuppressionsPanel
