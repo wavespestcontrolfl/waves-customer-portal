@@ -693,6 +693,9 @@ describe('handleLeadInquiry — lead-creation guards', () => {
       await handleLeadInquiry(makeEmail({ from_address }), classification());
       expect(insertsFor(state, 'leads')[0].row.heard_about).toBeNull();
     }
+    state = setupDb();
+    await handleLeadInquiry(makeEmail({ from_address: 'sam.homeowner@gmail.com', subject: 'Fwd: ants in the kitchen' }), classification());
+    expect(insertsFor(state, 'leads')[0].row.heard_about).toBeNull();
   });
 
   test('existing open lead still links instead of creating (unchanged behavior)', async () => {

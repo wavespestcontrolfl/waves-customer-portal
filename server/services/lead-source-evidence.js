@@ -486,7 +486,12 @@ function sourceStrengthForLead(lead = {}) {
   const said = answer && { who: whoSaid(lead), answer: HEARD_ABOUT_LABELS[answer] };
   // An email's saved evidence is the tag on the address it went to: a hint anyone can type.
   const hint = normalized(lead.first_contact_channel) === 'email' && hasPersistedSourceEvidence(lead.extracted_data);
-  if (!hint && !REACHED_US_KINDS.has(sourceEvidenceForLead(lead).kind)) return { strength: 'proven', said };
+  const { kind } = sourceEvidenceForLead(lead);
+  // On a call, "Referral" is recorded from what the caller told us.
+  if (kind === 'referral' && isCallOriginLead(lead)) {
+    return { strength: 'said', said: said || { who: 'caller', answer: HEARD_ABOUT_LABELS.friend_neighbor } };
+  }
+  if (!hint && !REACHED_US_KINDS.has(kind)) return { strength: 'proven', said };
   return { strength: said ? 'said' : 'unknown', said };
 }
 
