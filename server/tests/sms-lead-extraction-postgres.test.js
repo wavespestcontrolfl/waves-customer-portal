@@ -284,6 +284,36 @@ postgres('text-thread lead reader', () => {
     expect(lead.customer_id).toBeNull();
   });
 
+  test('how the texter found us is saved when they say it, and an answer staff cleared never comes back', async () => {
+    await text('My neighbor told me about you. Can you quote ants?', { minutesAgo: 20 });
+    modelSays(answer({ referral_source: 'my neighbor' }));
+    await sweep();
+    let [lead] = await leads();
+    expect(lead.heard_about).toBe('friend_neighbor');
+
+    await trx('leads').where({ id: lead.id }).update({ heard_about: 'yelp' });
+    await text('Any time this week works', { minutesAgo: 14 });
+    modelSays(answer({ referral_source: 'my neighbor' }));
+    await sweep();
+    [lead] = await leads();
+    expect(lead.heard_about).toBe('yelp');
+
+    await trx('leads').where({ id: lead.id }).update({ heard_about: '' });
+    await text('Mornings are best', { minutesAgo: 8 });
+    modelSays(answer({ referral_source: 'my neighbor' }));
+    await sweep();
+    expect(dispatchWithFallback).toHaveBeenCalledTimes(3);
+    [lead] = await leads();
+    expect(lead.heard_about).toBe('');
+  });
+
+  test('nothing said about how they found us stays empty', async () => {
+    await text('Need a quote for ants', { minutesAgo: 10 });
+    modelSays(answer({ referral_source: null }));
+    await sweep();
+    expect((await leads())[0].heard_about).toBeNull();
+  });
+
   test('texts to the tech line are not candidates, even when routed as an office line', async () => {
     await text('Running late to the next stop', { minutesAgo: 10, metadata: { source: 'tech_line' } });
     // GATE_TECH_LINES off: the webhook stores the tech line's texts with source 'location'.

@@ -1,4 +1,6 @@
+// admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
+import ActionSlider from "../../../../components/admin/ActionSlider";
 import { ActionFeedback, Button, Field, Input } from "../../../../components/ui";
 import { adminFetch } from "../../../../utils/admin-fetch";
 import FactChecks from "./FactChecks";
@@ -13,6 +15,7 @@ const send = (path, method, body) => adminFetch(`${BASE}${path}`, { method, ...(
 const reviewKey = (text, warnings) => `${text}\n${warnings.map((w) => `${w.code}:${(w.words || []).join(',')}`).join(';')}`;
 
 // Tells the tab while a card has its edit form open, so a late action elsewhere never navigates away from (or closes) it.
+// The form adds a third "true" once someone typed in it: the tab then asks before a move that would drop that typing.
 function useReportEditing(id, mode, onEditing) {
   const editing = mode === "edit";
   useEffect(() => {
@@ -102,6 +105,7 @@ export function DraftActions({ fact, ownerActions, onDone, onStale, onEditing })
         initial={fact}
         loadCurrent={() => send(`/${fact.id}`, "GET")}
         onStale={onStale}
+        onTyped={() => onEditing?.(fact.id, true, true)}
         onCancel={() => setMode("view")}
         onSubmit={async (values) => { await send(`/${fact.id}`, "PATCH", values); setMode("view"); onDone("Draft saved."); }}
       />
@@ -111,24 +115,32 @@ export function DraftActions({ fact, ownerActions, onDone, onStale, onEditing })
     <div className="space-y-3">
       <FactChecks factId={fact.id} check={fact.check_result} warnings={freshWarnings} canTick={ownerActions && !blocks.length} ticked={ticked} onTick={(on) => setTickedFor(on ? reviewKey(fact.fact_text, warnings) : null)} />
       {mode === "discard" && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-ui-body">Discard this draft for good?</span>
-          <Button loading={busy} onClick={() => {
-            const mine = discardDialog.current;
-            run(() => send(`/${fact.id}`, "DELETE", discardBase), "Draft discarded.", undefined, () => {
-              if (discardDialog.current === mine) setMode((now) => (now === "discard" ? "view" : now));
-            });
-          }}>Discard</Button>
-          <Button variant="ghost" onClick={() => { discardDialog.current += 1; setMode("view"); }}>Keep</Button>
+        <div className="space-y-2">
+          <p className="m-0 text-ui-body">Discard this draft for good?</p>
+          <ActionSlider
+            label="Discard this draft"
+            actions={[
+              { key: "discard", label: "Discard draft", loading: busy, onClick: () => {
+                const mine = discardDialog.current;
+                run(() => send(`/${fact.id}`, "DELETE", discardBase), "Draft discarded.", undefined, () => {
+                  if (discardDialog.current === mine) setMode((now) => (now === "discard" ? "view" : now));
+                });
+              } },
+              { key: "keep", label: "Keep", quiet: true, onClick: () => { discardDialog.current += 1; setMode("view"); } },
+            ]}
+          />
         </div>
       )}
       {mode === "view" && (
-        <div className="flex flex-wrap gap-2">
-          {ownerActions && <Button loading={busy} disabled={!canApprove} onClick={approve}>Approve</Button>}
-          <Button onClick={() => { discardDialog.current += 1; setMode("edit"); }}>Edit</Button>
-          <Button loading={busy} onClick={checkAgain}>Check again</Button>
-          <Button variant="ghost" onClick={() => { discardDialog.current += 1; setDiscardBase({ baseTextSha256: fact.text_sha256, baseUpdatedAt: fact.updated_at }); setMode("discard"); }}>Discard</Button>
-        </div>
+        <ActionSlider
+          label="Draft actions"
+          actions={[
+            ownerActions && { key: "approve", label: "Approve", loading: busy, disabled: !canApprove, onClick: approve },
+            { key: "edit", label: "Edit", onClick: () => { discardDialog.current += 1; setMode("edit"); } },
+            { key: "check", label: "Check again", loading: busy, onClick: checkAgain },
+            { key: "discard", label: "Discard", quiet: true, onClick: () => { discardDialog.current += 1; setDiscardBase({ baseTextSha256: fact.text_sha256, baseUpdatedAt: fact.updated_at }); setMode("discard"); } },
+          ]}
+        />
       )}
       {!ownerActions && <p className="text-ui-caption text-ink-secondary">Only the owner account can approve.</p>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
@@ -150,6 +162,7 @@ export function ApprovedActions({ fact, onDone, onStale, onEditing }) {
         initial={fact}
         loadCurrent={() => send(`/${fact.id}`, "GET")}
         onStale={onStale}
+        onTyped={() => onEditing?.(fact.id, true, true)}
         onCancel={() => setMode("view")}
         onSubmit={async (values) => {
           const saved = await send(`/${fact.id}`, "PATCH", values);
@@ -168,17 +181,23 @@ export function ApprovedActions({ fact, onDone, onStale, onEditing }) {
           <Field label="Why are you retiring it?" required help="Required. At least 3 letters. It is kept in the history.">
             <Input value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} />
           </Field>
-          <div className="flex flex-wrap gap-2">
-            <Button loading={busy} disabled={!reasonOk} onClick={() => run(() => send(`/${fact.id}/retire`, "POST", { reason: reason.trim() }), "Fact retired.", "retired")}>Retire fact</Button>
-            <Button variant="ghost" onClick={() => setMode("view")}>Keep it</Button>
-          </div>
+          <ActionSlider
+            label="Retire this fact"
+            actions={[
+              { key: "retire", label: "Retire fact", loading: busy, disabled: !reasonOk, onClick: () => run(() => send(`/${fact.id}/retire`, "POST", { reason: reason.trim() }), "Fact retired.", "retired") },
+              { key: "keep", label: "Keep it", quiet: true, onClick: () => setMode("view") },
+            ]}
+          />
         </div>
       )}
       {mode === "view" && (
-        <div className="flex flex-wrap gap-2">
-          <Button onClick={() => setMode("edit")}>Edit</Button>
-          <Button variant="ghost" onClick={() => setMode("retire")}>Retire</Button>
-        </div>
+        <ActionSlider
+          label="Approved fact actions"
+          actions={[
+            { key: "edit", label: "Edit", onClick: () => setMode("edit") },
+            { key: "retire", label: "Retire", quiet: true, onClick: () => setMode("retire") },
+          ]}
+        />
       )}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
     </div>

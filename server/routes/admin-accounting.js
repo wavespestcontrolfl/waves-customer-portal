@@ -112,6 +112,7 @@ router.get('/accounts/:id/register', async (req, res) => {
     const data = await ledger.getAccountRegister(req.params.id, {
       from: req.query.from || null,
       to: req.query.to || null,
+      statement: req.query.statement || null,
       limit: req.query.limit,
       offset: req.query.offset,
     });

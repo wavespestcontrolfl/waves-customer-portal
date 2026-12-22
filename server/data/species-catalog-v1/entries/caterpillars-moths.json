@@ -1596,5 +1596,231 @@
     "action": "monitor",
     "season_basis": "year_round",
     "verification": []
+  },
+  {
+    "slug": "cutworms",
+    "kind": "organism",
+    "common_name": "Cutworms",
+    "aka": [
+      "Granulate Cutworm",
+      "Black Cutworm"
+    ],
+    "aliases": [
+      "cutworm",
+      "cutworms",
+      "granulate cutworm",
+      "black cutworm",
+      "feltia subterranea",
+      "agrotis ipsilon"
+    ],
+    "scientific_name": "Feltia subterranea and others",
+    "rank": "group",
+    "group": "caterpillars-moths",
+    "subgroup": "lawn-caterpillars",
+    "site_category": "Lawn",
+    "stages": [
+      "larva",
+      "adult"
+    ],
+    "sign_of": [],
+    "traits": [
+      "Smooth, thick gray, brown or nearly black caterpillar, up to about 2 inches long",
+      "Hides under debris or in the top of the soil by day and feeds at night",
+      "Shoots or seedlings clipped off at the soil line",
+      "Granulate cutworm shows dull yellow slanted marks along its back; black cutworm looks plain and grainy"
+    ],
+    "look_alikes": [
+      {
+        "slug": "fall-armyworm",
+        "difference": "Armyworms feed in groups and carry a pale upside-down Y on the head; cutworms hide alone in the soil by day and have no Y mark.",
+        "next_photo": "A close-up of the front of the head, then a wide shot of the damage.",
+        "photo_can_confirm": true
+      },
+      {
+        "slug": "sod-webworm",
+        "difference": "Sod webworms are small, slim and cream-colored with brown spots and chew blades ragged; cutworms are thicker and darker and clip shoots at the soil.",
+        "next_photo": "The caterpillar next to a coin, and the cut end of a damaged shoot.",
+        "photo_can_confirm": true
+      }
+    ],
+    "size": "medium",
+    "where": [
+      "lawn-garden"
+    ],
+    "looks": [
+      "worm-caterpillar",
+      "lawn-damage"
+    ],
+    "verdict": "watch",
+    "role": "lawn_pest",
+    "risk": "low",
+    "action": "inspection",
+    "season_basis": "observed",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [
+      4,
+      5,
+      6
+    ],
+    "service": {
+      "line": "lawn",
+      "key": "lawnPestControl",
+      "label": "Lawn Pest Control",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "low",
+    "copy": {
+      "what_it_means": "A night-feeding caterpillar that clips shoots near the soil. Cutworms are found all year in Florida but are rarely numerous enough to be a major pest, so a technician looks for the caterpillar, and for sod webworms and armyworms, before blaming them for lawn damage.",
+      "fact": "The granulate cutworm is the most common cutworm in Florida. It often buries itself so shallowly that part of it still shows during the day."
+    },
+    "tech_notes": "Find the caterpillar before you name it: part the thatch and check the top of the soil beside clipped shoots, or use a soap flush. Rule out sod webworm and fall armyworm first, since both are more likely in a lawn. Per label if treated.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/IN997",
+      "https://ask.ifas.ufl.edu/publication/IN703"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). Peak months are when Florida adults are most often collected (IN997, April to June). UF/IFAS retired its turf insect sheet (IG001), so no claim here depends on it. The waiting photo shows an army cutworm, a relative, and is labeled that way.",
+      "approval_hash": "ecec25f3cd387abf455023e97dfd4798676cb4319c6913554669c22f197414d9"
+    }
+  },
+  {
+    "slug": "palm-leaf-skeletonizer",
+    "kind": "organism",
+    "common_name": "Palm Leaf Skeletonizer",
+    "aka": [],
+    "aliases": [
+      "palm leaf skeletonizer",
+      "palm skeletonizer",
+      "homaledra sabalella"
+    ],
+    "scientific_name": "Homaledra sabalella",
+    "rank": "species",
+    "group": "caterpillars-moths",
+    "subgroup": "garden-caterpillars",
+    "site_category": "Plant pests",
+    "stages": [
+      "larva",
+      "adult"
+    ],
+    "sign_of": [],
+    "traits": [
+      "Brown tubes and mats of sawdust-like droppings and silk under the frond",
+      "Frond tissue eaten between the veins, leaving a thin, see-through skeleton",
+      "Pale yellowish-white to green caterpillars, up to about 2/3 inch, feeding in groups inside the tubes",
+      "Mostly on older fronds, more often on fan-type palms"
+    ],
+    "look_alikes": [
+      {
+        "slug": "bagworm",
+        "difference": "Skeletonizers feed in fixed tubes and mats under the frond; a bagworm carries one spindle-shaped bag that hangs free.",
+        "next_photo": "The underside of the damaged frond, showing the brown tubes or bags.",
+        "photo_can_confirm": true
+      }
+    ],
+    "size": "small",
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "worm-caterpillar",
+      "plant-damage",
+      "palm"
+    ],
+    "verdict": "watch",
+    "role": "plant_pest",
+    "risk": "low",
+    "action": "monitor",
+    "season_basis": "year_round",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [],
+    "service": {
+      "line": "tree_shrub",
+      "key": null,
+      "label": "Tree & Shrub Care",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "low",
+    "copy": {
+      "what_it_means": "A native caterpillar that feeds only on palms and leaves brown, see-through patches and tubes of droppings under the fronds. A technician checks how many fronds are affected and rules out disease or a nutrient problem before recommending any pruning.",
+      "fact": "The caterpillars live in groups of about 35 to 100 and make their silk tubes longer as they eat across the frond."
+    },
+    "tech_notes": "Look under older fronds for tubes and droppings, usually the first sign. Rinsing with a strong hose stream helps early; droppings shield the caterpillars from sprays. Keep pruning light on a palm short of nutrients. Common on cabbage, Chinese fan, Washington, coconut and Canary Island date palms.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://blogs.ifas.ufl.edu/leeco/2023/11/02/palm-leaf-skeletonizer/"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). One live source, UF/IFAS Lee County. A Charlotte County page that called the damage mostly cosmetic is offline, so that claim is not made.",
+      "approval_hash": "f331a2e523408dc7df4af412d8889e6fcf1ed1866e9db3fb13a20cf856be0222"
+    }
   }
 ]

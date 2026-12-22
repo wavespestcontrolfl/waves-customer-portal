@@ -76,7 +76,7 @@ describeDb('compliance page: the yearly count window', () => {
     expect(await countRow(other, calendarProduct.id)).toMatchObject({ currentUsage: 0, status: 'ok' });
   });
 
-  test('a December Celsius pass viewed in January: the count row shows it (rolling), the annual-rate row does not (calendar year), the interval row is unaffected', async () => {
+  test('a December Celsius pass viewed in January: the count row shows it (rolling), the stored yearly-rate row is not judged on this page, the interval row is unaffected', async () => {
     const rowsOf = async (customerId) => {
       const { limits } = await ComplianceService.getProductLimits(customerId);
       return Object.fromEntries(limits.filter((limit) => limit.productId === celsius.id && limit.matchType === 'product').map((limit) => [limit.limitType, limit]));
@@ -84,13 +84,15 @@ describeDb('compliance page: the yearly count window', () => {
     const december = await lawnWith(celsius, ['2025-12-20']);
     const rows = await rowsOf(december);
     expect(rows.annual_max_apps).toMatchObject({ currentUsage: 1 }); // rolling 365 days
-    expect(rows.annual_max_rate).toMatchObject({ currentUsage: 0, status: 'ok' }); // calendar year: nothing in 2026
+    // The stored yearly-rate row is a plain product row, not a v13 amount cap: the page has no evaluator for it, so it shows no
+    // usage and never "ok" (it read the application count against a rate). The planning and closeout checks judge it.
+    expect(rows.annual_max_rate).toMatchObject({ currentUsage: null, status: 'not_evaluated' });
     expect(rows.min_interval_days).toMatchObject({ currentUsage: 23, status: 'exceeded' }); // 20 December to 12 January, from the ledger
-    // The same rows with an application in the new year: the rate row sees it (calendar), the interval row counts from it.
+    // The same rows with an application in the new year: the interval row counts from it, the rate row still makes no claim.
     const january = await lawnWith(celsius, ['2025-12-20', '2026-01-05']);
     const after = await rowsOf(january);
     expect(after.annual_max_apps).toMatchObject({ currentUsage: 2 });
-    expect(after.annual_max_rate).toMatchObject({ currentUsage: 1 });
+    expect(after.annual_max_rate).toMatchObject({ currentUsage: null, status: 'not_evaluated' });
     expect(after.min_interval_days).toMatchObject({ currentUsage: 7 });
   });
 

@@ -8,6 +8,7 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdsFunnelAttributionCard from "../../components/admin/AdsFunnelAttributionCard";
 import AdsNegativeKeywordsCard from "../../components/admin/AdsNegativeKeywordsCard";
 import AdsRouteFillTab from "../../components/admin/AdsRouteFillTab";
+import { SourceLabel } from "../../components/admin/brandMarks";
 import { ActionFeedback, Button, Card as UiCard, cn, UiSurface } from "../../components/ui";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -248,7 +249,7 @@ function CallBridgeRecentCallsCard({ data, targetNumber }) {
               <div className="text-right u-nums">
                 <div className="text-ink-primary">{secondsLabel(call.durationSeconds)}</div>
                 <div className={call.source === "google_ads" ? "text-green-700 font-medium" : "text-ink-secondary"}>
-                  {call.source || "unattributed"}
+                  <SourceLabel kind={call.source}>{call.source || "unattributed"}</SourceLabel>
                 </div>
               </div>
             </li>

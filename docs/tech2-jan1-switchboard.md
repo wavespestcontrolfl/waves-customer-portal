@@ -21,6 +21,7 @@ Flip routing, capacity, and multi-tech conflict switches together in one Railway
 - `GATE_TECH_SHIFT_HOURS=true` (enforces each tech's shift start/end once final schedule checks are verified).
 - **Hold until needed / approved:**
   - Keep `GATE_SHARED_ARRIVAL_WINDOWS=shadow` until weekly pest demand exceeds target solo-tech route fill (`38+ stops/wk`).
+  - `GATE_DYNAMIC_SALES_LADDER` (5–15% sales commission ladder, owner flip only): decide before Jan 1. While it is off, a checked sale accepted on or after Jan 1, 2027 locks a flat 5%, and existing sales never reprice. Flip it only after the shadow checks pass, the annual prepayment split is reconciled, and the written start date and notice reference are saved in `tech_rewards.sales_pilot` (see "Commission pilot" in `docs/gates-and-env.md`).
   - Keep `GATE_TECH_ESTIMATES` off until paid property-lookup spend is explicitly approved for Tech #2 field quoting.
 
 ## Stage C — Before Jan 15 (First Payday)
@@ -29,6 +30,7 @@ Verify payroll core prerequisites first (`GATE_PAYROLL=true` and `GATE_PAYROLL_P
 - `GATE_PAYROLL_PRODUCTION_SHARE=true` (hourly vs production-share weekly pay calculation).
 - `GATE_COMMISSION_SOLD_BY=true` and `GATE_PAYROLL_COMMISSION_LEDGER=true` (new-sale commission tracking on collected recurring accounts).
 - `GATE_PAYROLL_MERCURY_STATUS=true` and `GATE_PAYROLL_MERCURY_PAY=true` (after `MERCURY_API_KEY` is set and tested).
-- `GATE_TECH_REWARDS_SCOREBOARD=true`, `GATE_TECH_REWARDS_MONTHLY_BONUS=true`, `GATE_PAYROLL_REVIEW_BONUS_IMPORT=true`.
+- `GATE_TECH_REWARDS_SCOREBOARD=true` and `GATE_PAYROLL_REVIEW_BONUS_IMPORT=true`.
 - `GATE_PAYROLL_FAMILY_EMPLOYEE=true` (only if applicable for January payroll).
 - **Hold until pre-launch test approval:** `GATE_TECH_TRUCK_PHOTO_CHECK` (paid AI vision spend).
+- **Keep off (retired under Offer Letter v11/v12):** `GATE_TECH_REWARDS_MONTHLY_BONUS` and `GATE_TECH_REWARDS_STAY_BONUS`.

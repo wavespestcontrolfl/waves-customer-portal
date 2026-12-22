@@ -47,6 +47,12 @@ test('a technician is refused and nothing is read', async () => {
   expect(mockPaidCallbacks).not.toHaveBeenCalled();
 });
 
+// The inbox lists the latest texts of every customer; an unexpected table read would answer 500 here.
+test.each(['inbox', 'recent-photos', 'field-leads'])('a technician is refused %s too', async (path) => {
+  mockRole = 'technician';
+  expect((await fetch(`${base}/${path}`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(403);
+});
+
 test('a failed read is an error, never an empty list', async () => {
   mockPaidCallbacks.mockRejectedValue(new Error('fixture outage'));
   expect(await read('admin')).toEqual({ status: 500, body: { error: 'failed' } });

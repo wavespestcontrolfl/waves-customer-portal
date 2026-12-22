@@ -38,6 +38,7 @@ const routeOrNull = (route) => (typeof route === 'string' && ROUTE_RE.test(route
 const RECORD_KEYS = [
   ['customer_id', 'customerId'], ['property_id', 'propertyId'], ['estimate_id', 'estimateId'],
   ['appointment_id', 'appointmentId'], ['product_id', 'productId'],
+  ['invoice_id', 'invoiceId'], ['lead_id', 'leadId'],
 ];
 function cleanRecords(ids) {
   const source = ids && typeof ids === 'object' ? ids : {};

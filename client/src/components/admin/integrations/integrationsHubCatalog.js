@@ -155,7 +155,7 @@ const HUB_META = {
     usedBy: ["PPC"],
   },
   google_lsa: {
-    name: "Local Services Ads",
+    name: "Google LSA",
     category: "ads",
     logo: "/integrations/google-ads.svg",
     description: "Local Services lead sync (last sync status only).",

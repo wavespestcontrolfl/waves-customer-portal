@@ -102,7 +102,6 @@ const {
   buildInvoiceGlPayload,
   buildRefundedDepositRestorePayload,
   buildInvoiceDeltaEntry,
-  resolveBankTxnGlAccount,
   classifyTaxFilingSettlement,
   isBankCheckSupersededByMercury,
   matchesSettlementKeyBase,
@@ -113,6 +112,7 @@ const {
   buildMerchantRefundDeltaEntry,
   timestampToUtcDate,
 } = require('../services/accounting/sync-bridge');
+const { resolveBankTxnGlAccount } = require('../services/accounting/linked-accounts');
 const migrationGl = require('../models/migrations/20261127140000_accounting_gl_core');
 const { encryptTin, publicVendor } = require('../services/accounting/vendors');
 

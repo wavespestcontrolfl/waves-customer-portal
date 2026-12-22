@@ -83,8 +83,8 @@ async function remindToClockOut(shift, hoursIn) {
         type: REMINDER_CARD_TYPE,
         dedupeKey: `${REMINDER_CARD_TYPE}:${shift.technician_id}:${etDateString(new Date())}`,
         headline: 'Clock out when you are done',
-        message: `Hey ${shift.tech_name}, you've been clocked in for ${Math.round(hoursIn)} hours. ` +
-          `Don't forget to clock out when you're done! Your shift will auto-close at 11 PM if still active.`,
+        // The card drops the sentence that is its headline (TechNoticeCards.jsx); the owner's text has no headline.
+        message: `You have been clocked in for ${Math.round(hoursIn)} hours. Clock out when you are done. Your shift closes by itself at 11 PM.`,
       },
     );
     if (delivered) logger.info(`[time-tracking-cron] Sent clock-out reminder to technician ${shift.technician_id}`);
@@ -163,6 +163,7 @@ async function sendClockNotices(now = new Date()) {
       dedupeKey: `tech_truck_start:${tech.id}:${day}`,
       headline: tech.applied_action === 'clocked_in' ? `The truck clocked you in at ${at}` : `Your clock-in is now ${at}`,
       message: 'The time comes from the truck. Tell the office if it is wrong.',
+      payload: { kind: 'truck_start' },
       expiresAt,
     });
   }
@@ -176,6 +177,7 @@ async function sendClockNotices(now = new Date()) {
       dedupeKey: `tech_clock_in:${tech.id}:${day}`,
       headline: 'You are not clocked in',
       message: 'Tap Clock in to start your shift.',
+      payload: { kind: 'not_clocked_in' },
       expiresAt,
     });
   }

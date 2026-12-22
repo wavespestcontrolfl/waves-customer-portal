@@ -63,6 +63,7 @@ jest.mock('../services/sendgrid-mail', () => ({
 }));
 jest.mock('../services/automation-runner', () => ({ enrollCustomer: jest.fn() }));
 jest.mock('../services/estimate-photo-assessment', () => ({
+  ...jest.requireActual('../services/estimate-photo-assessment'),
   freezePhotoAssessmentForEstimate: jest.fn(async () => 'frozen'),
 }));
 
@@ -160,6 +161,15 @@ describe('sendEstimateNow: the photo assessment copy is taken at send', () => {
     expect(frozen()).toEqual([{ id: 'est-1', deliveredAt: stamped }]);
   });
 
+  test.each([
+    ['ticked', { type: 'lawn', id: '11111111-2222-4333-8444-555555555555', actorId: null }, { photoAssessment: 'frozen' }],
+    ['unticked', false, {}],
+  ])('the Send window\'s box, %s, reaches the freeze, and the result tells staff only about a ticked one', async (_name, choice, told) => {
+    const result = await router.sendEstimateNow(estimateRow(), 'email', { photoAssessment: choice });
+    expect(frozen()).toEqual([{ id: 'est-1', deliveredAt: stampedHandoff(), choice }]);
+    expect('photoAssessment' in result ? { photoAssessment: result.photoAssessment } : {}).toEqual(told);
+  });
+
   test('a send no provider took asks for no copy: the customer keeps the one they were last sent', async () => {
     EmailTemplateLibrary.sendTemplate.mockResolvedValue({ sent: false, providerAttempted: true, providerAccepted: false, error: 'rejected' });
     const result = await router.sendEstimateNow(estimateRow(), 'email');
@@ -177,6 +187,7 @@ describe('sendEstimateNow: the photo assessment copy is taken at send', () => {
   test('the real step never throws into the send: with its table unreachable the copy is skipped', async () => {
     const real = jest.requireActual('../services/estimate-photo-assessment');
     const down = jest.fn(() => { throw new Error('estimate_photo_assessment_links is unreachable'); });
+    down.transaction = (fn) => fn(down);
     process.env.GATE_ASSESSMENT_ESTIMATE_PAGE = 'true';
     try {
       const outcome = await real.freezePhotoAssessmentForEstimate(estimateRow(), { deliveredAt: '2026-12-20T15:00:00.000Z', knex: down });

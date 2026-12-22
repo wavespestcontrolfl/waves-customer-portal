@@ -1,0 +1,28 @@
+[
+  {
+    "id": "2f6e2efc129731f64f1559aa",
+    "module": "knowledge-base",
+    "ui": {
+      "file": "client/src/pages/admin/knowledge-base/BrowseTab.jsx",
+      "line": 156,
+      "handler": "useSelectedEntry"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/kb/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "IKhv6Sq7kKMtMn30YiSawgep9BJj6K-dghGVuE5u52Y",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/knowledge-base/KnowledgeBaseInteractions.test.jsx",
+      "client/src/pages/admin/KnowledgeHubPage.test.jsx",
+      "server/tests/technician-knowledge-routes.test.js"
+    ],
+    "exception": {
+      "review": "Admin audit program (owner 2026-12-19), Knowledge section: a Health issue now opens its article. Exact request reviewed with the tests listed as evidence.",
+      "reason": "Read of one knowledge article by id, asked for when an admin taps an issue on the Health tab. It changes nothing on the server. No Intelligence Bar tool opens an article on this screen; parity is unsupported and not claimed."
+    }
+  }
+]

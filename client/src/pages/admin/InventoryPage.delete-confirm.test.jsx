@@ -95,7 +95,8 @@ describe('deleting a product', () => {
 describe('a product usage line', () => {
   it('asks before it is removed, naming the product and the service', async () => {
     mount('protocols');
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove Synthetic Herbicide' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Synthetic Herbicide/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Synthetic Herbicide' }));
     const dialog = screen.getByRole('dialog', { name: 'Remove Synthetic Herbicide from Synthetic Lawn?' });
     expect(sent('DELETE')).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove product' }));
@@ -104,10 +105,12 @@ describe('a product usage line', () => {
 
   it('an edit to the amount saves the notes it was given, costing tag included', async () => {
     mount('protocols');
-    const row = (await screen.findByRole('button', { name: 'Remove Synthetic Herbicide' })).closest('tr');
-    expect(row).not.toHaveTextContent('null');
-    fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
-    fireEvent.change(screen.getByDisplayValue('0.5000'), { target: { value: '0.75' } });
+    const card = await screen.findByRole('group', { name: 'Synthetic Lawn' });
+    fireEvent.click(within(card).getByRole('button', { name: /^Synthetic Herbicide/ }));
+    expect(card).not.toHaveTextContent(/null|usage:/);
+    expect(card).toHaveTextContent('Spring only');
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByDisplayValue('0.5'), { target: { value: '0.75' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(sent('PUT')).toHaveLength(1));
     expect(JSON.parse(sent('PUT')[0][1].body)).toMatchObject({ usagePer1000sf: '0.75', notes: LINE.notes });
@@ -115,7 +118,7 @@ describe('a product usage line', () => {
 
   it('offers the whole catalog when a product is added, not the first 200 by name', async () => {
     mount('protocols');
-    await screen.findByRole('button', { name: 'Remove Synthetic Herbicide' });
+    await screen.findByRole('button', { name: /^Synthetic Herbicide/ });
     const limit = fetch.mock.calls.map(([url]) => /\/inventory\?limit=(\d+)/.exec(String(url))?.[1]).find(Boolean);
     expect(Number(limit)).toBeGreaterThanOrEqual(1000);
   });

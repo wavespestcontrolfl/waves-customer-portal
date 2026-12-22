@@ -19,6 +19,7 @@ jest.mock('../services/audit-log', () => ({
 const mockFilter = jest.fn((_req, q) => q);
 jest.mock('../services/technician-visit-scope', () => ({
   technicianCurrentVisitFilter: (...a) => mockFilter(...a),
+  isTechnicianRequest: (req) => req.techRole === 'technician',
 }));
 
 const { _test } = require('../routes/stripe-terminal');

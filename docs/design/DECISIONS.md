@@ -3727,6 +3727,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** One source: the sheet makes the PDF's request without `pdf=1`, and the section titles and notice come from the server's PDF labels. Lawn services still need a grass type, and General Appointment stays unavailable.
 **Revisit if** staff want the tank mix-safety check in this sheet, as the program card's Full SOP has.
 
+## 2026-12-22 — Next-visit notes: labeled rows
+
+**Decision** On the blue next-visit card and the route summary, each note is one row: a short label on the left, what to do on the right (`VisitNotes`). Sensitivity, do-not-spray and service opt-outs lead in amber. The call-date tag and exact repeats are not shown. The call extraction prompt (v39) now writes access and pet notes as "Label: short action".
+**Why** The owner found the notes too wordy: the tech should look for two seconds and know what to do. The owner picked labels over numbered steps and one large heads-up.
+**Retained** Every stored word: an older full-sentence note shows whole under a label for its kind. Stored notes, code redaction and the access-code line are unchanged.
+**Revisit if** the owner wants older notes shortened too; that needs a paid AI pass.
+
 ## 2026-12-22 — Agents Overview, Runs and Models: last phone-first gaps
 
 **Decision** An audit of every Agents tab at 390px and 1440px in light and dark found these gaps in the three menu tabs. The hub drops its own grey page background, and the tabs drop the 12px phone inset they added inside the shell's 16px. The attention stripe on a lane card is red again; the shared card border colour had been painting over it. The model picker uses `SearchInput` with no visible label, and its lists and the Move a model lists have 14px corners. These files join the admin standard and dark-mode guards. The contract's Agents entry names the current tabs.
@@ -3739,6 +3746,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner asked for the tiers section to go, fewer integration tabs, and accurate gates. A switch wrote `true` to `GATE_CARD_ASK_RETURNING_ONETIME`, which its reader ignores, and skipped the shadow or pilot step on the other three.
 **Retained** Endpoints, permissions, tier pricing, every settings URL, and Railway as the place to set a mode.
 **Revisit if** the owner wants to pick a gate's mode from Settings.
+
+## 2026-12-22 — Messenger tab removed from Communications
+
+**Decision** The Messenger tab, its API, the 3-minute Facebook poll and the Facebook message bell are removed. Portal and Queue now sit side by side.
+**Context** Owner 2026-12-22: nobody messages the Facebook page. The tab held two threads: the owner's own and a designer's sales pitch.
+**Retained** The stored Facebook conversations and messages, and the Facebook token (posting, engagement and token health use it).
+**Revisit if** customers start messaging the page; until then those messages are answered in Facebook.
 
 ## 2026-12-22 — Agents Auto-Dispatch: phone-first look
 
@@ -3757,6 +3771,12 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints, payloads, the 30-second refresh and its guards, the lock on every card while one action runs, paging, both links, and the confirmation before every send or reject.
 **Next** Shadow and Dispatch, one pull request each.
 
+## 2026-12-22 — Referrals: phone-first look
+
+**Decision** Referrals moves from its own inline `D` styles to the shared admin components (owner OK 2026-12-22). Submit referral and Enroll customer are the create actions above the sections; the submit form becomes a dialog, so the Queue opens on the work. Queue, promoter and payout rows are short lists instead of tables that became a tall stack on a phone. Statuses and labels are sentence case, form boxes have visible labels, and program amounts read and edit in dollars.
+**Retained** Endpoints, payloads (amounts still save as whole cents, and an untouched amount goes back as it was read), the inbound and thank-you-note rules, admin-only status buttons, and the page reload after each action.
+**Next** Behavior ships separately: a warning before Submit texts the friend, a customer search in place of the Promoter ID box, and a confirmation on Approve and Reject.
+
 ## 2026-12-22 — Agents Shadow: phone-first look
 
 **Decision** The six exam buttons, which wrapped onto eight rows with their neighbors on a phone, become one swipe row under "Run exam on". Card actions use `ActionSlider` with one-word labels where the confirmation already explains the effect. The four introductory paragraphs are gone. The intent filter is a chip row instead of yellow buttons, because it selects and does not act. "Escalation: always shadow" is a plain tag and pending reviews are amber, so red means a failure or a warning. A search box covers the loaded drafts. The score cards have a heading.
@@ -3774,9 +3794,34 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
 **Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.
 
+## 2026-12-22 — Email: a reply screen, the signature and talk to text
+
+**Decision** On a phone, Reply opens a full screen with Send at the top, a "Talk to text" mic beside AI draft and Quick Links, a tall text box, and the Gmail signature under it. A fixed Reply button stays above the tab bar while an email is open. Wider screens keep the reply under the email with the same controls. New email gets the same mic and signature.
+**Why** The owner found it very hard to respond to emails on a phone, asked whether a signature is included (it was added on send but never shown), and called talk to text extremely important (owner OK 2026-12-22).
+**Retained** Send, schedule, draft recovery and unknown-outcome rules. Send, Close, Discard and AI draft wait while spoken words are on their way. The signature is still edited in Gmail; `GET /api/admin/email/signature` only reads it. The email frame keeps its sandbox, so HTML emails get an estimated height and a long one scrolls inside its frame.
+**Next** Reply all, Cc, Bcc and forward; then attachments and undo send.
+
 ## 2026-12-22 — Vendor logos in Inventory
 
 **Decision** The Integrations logo tile becomes the shared `BrandLogo` (20, 28 and 40px), and `BrandName` puts it beside a written name. Inventory uses it for vendors, price sync, approvals, products, vendor prices, restock requests and vendor pickers. Price Match uses it beside each competitor. `client/src/lib/brandLogos.js` matches the vendor's own website first, then its exact name; anything else shows its first letter.
 **Why** The owner asked for logos wherever admin lists a brand, as Integrations does. Files ship in `client/public/brands`, so no logo service sees the vendor list.
 **Retained** Data, endpoints and accessible names. Browser menus show words only, so the picked vendor's logo sits beside the menu.
 **Next** Brands we already hold logos for (social, ads, AI engines, saved cards, lead sources), then money screens, then equipment and products.
+
+## 2026-12-22 — Dashboard numbers: cost to win and kept count plan customers only
+
+**Decision** The one cost to win a customer is now all paid marketing in the last 90 days over the plan customers it won, on the scorecard, the Leads page and the Intelligence Bar. The first-year profit beside it counts the same plan customers. The scorecard's kept row reads "Plan revenue kept": of what plans were worth a month 12 months ago, the share still on a plan.
+**Why** The owner is moving to a short dashboard of growth numbers (approved 2026-12-22). One-time customers made winning a customer look cheaper and keeping one look easier than they are.
+**Supersedes** The 2026-12-20 cost over every customer won.
+**Retained** The Retention section's tile still counts every customer over the chosen dates. Plan rates are today's or the one saved at cancellation, so price changes are not counted.
+**Revisit if** plan rates are stored by month far enough back to read 12 months of real history.
+
+## 2026-12-22: the dashboard opens on Key numbers
+
+Owner: the dashboard shows far too much; it should open on the few numbers that grow Waves, and stay interactive.
+
+- `/admin/dashboard` opens on **Key numbers**: today at a glance (revenue per technician, stops done, overdue visits, overdue invoices, leads waiting), then five numbers: recurring revenue this month, revenue per route day, cost to win a plan customer, plan revenue kept, and profit after the owner's pay. Picking a number fills one chart, which also shows as a table. On a phone the chart opens under its row.
+- The five earlier sections are unchanged under **All reports**. A `?tab=` link that names one still opens it; any other opens Key numbers.
+- Fill Open Hours moved from the dashboard to the Schedule tab, admins only, where the hours are.
+- A number that is loading, unavailable or empty says so and never shows zero. A profit month stored without the owner's pay is labelled that way. A paid source that won no plan customer leads the cost list with no bar.
+- "Where $100 went" shows the costs Waves stores by month. Marketing has no line of its own there, so it sits in "Everything else" with vehicles and insurance.

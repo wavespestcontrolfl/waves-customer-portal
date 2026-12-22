@@ -1410,5 +1410,547 @@
       "outcome": "manageable",
       "recovery_note": "The specks on existing fruit do not fade, but removing dead wood lowers pressure on new growth over the following season."
     }
+  },
+  {
+    "slug": "algal-leaf-spot",
+    "kind": "disease",
+    "common_name": "Algal Leaf Spot (Green Scurf)",
+    "aka": [
+      "Green Scurf"
+    ],
+    "aliases": [
+      "algal leaf spot",
+      "algal leaf spots",
+      "green scurf",
+      "cephaleuros virescens"
+    ],
+    "scientific_name": "Cephaleuros virescens",
+    "rank": "species",
+    "group": "ornamental-diseases",
+    "subgroup": null,
+    "site_category": "Plant & palm problems",
+    "stages": [],
+    "sign_of": [],
+    "traits": [
+      "Raised, rough or velvety round patches on the top of the leaf",
+      "Patches start gray-green and turn rusty reddish-brown with age",
+      "Mostly on thick-leaved plants such as magnolia, camellia, holly and cocoplum",
+      "Can also grow on twigs and stems"
+    ],
+    "look_alikes": [],
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "leaf-spots"
+    ],
+    "verdict": "watch",
+    "role": "plant_disease",
+    "risk": "low",
+    "action": "monitor",
+    "season_basis": "observed",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "peak_months": [
+      6,
+      7,
+      8,
+      9
+    ],
+    "service": {
+      "line": "tree_shrub",
+      "key": null,
+      "label": "Tree & Shrub Care",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "low",
+    "copy": {
+      "what_it_means": "Raised, velvety green-gray to rusty patches suggest algal leaf spot, a plant-feeding alga that likes wet, warm weather. It does the most harm to slow or already weak plants. Opening up airflow and keeping water off the leaves help; a technician looks closer if leaves are dropping or stems are affected.",
+      "fact": "It is not a fungus. It is an alga, a tiny green plant-like organism that lives on the leaf."
+    },
+    "tech_notes": "Feel the spot: it is raised and rough. When it is rust-colored it can pass for rust in humid weather. UF/IFAS pages disagree on copper: one county page recommends it, the camellia page says no fungicide is recommended. Start with airflow, less overhead water and removing the worst leaves, and ask the office before any treatment.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/EP553",
+      "https://gardeningsolutions.ifas.ufl.edu/care/pests-and-diseases/pests/camellia-pests-and-problems/",
+      "https://blogs.ifas.ufl.edu/hernandoco/2022/07/13/spots-on-your-plant-leaves-it-may-be-algae/"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). Months follow the pages’ warm, wet, summer wording.",
+      "approval_hash": "ae09e4c806828900932a9db37d8832367db6bccd0dec47f3f17ca52bc23369a9"
+    },
+    "condition": {
+      "hosts": [
+        "shrubs",
+        "trees"
+      ],
+      "signs": [
+        "Raised, rough or velvety round patches on the top of the leaf",
+        "Patches start gray-green and turn rusty reddish-brown with age"
+      ],
+      "symptoms": [
+        "Yellowing and early leaf drop on heavily spotted plants"
+      ],
+      "required_signature": {
+        "text": "A close-up from the side showing that the patches are raised and velvety, not flat or sunken.",
+        "elements": [
+          "Raised, rough or velvety round patches on the top of the leaf"
+        ],
+        "confirmable_by": "photo"
+      },
+      "field_tests": [],
+      "differentials": [
+        {
+          "slug": "bacterial-leaf-spot",
+          "difference": "Algal patches are raised and velvety; bacterial spots are flat, look water-soaked and are clearest from under the leaf.",
+          "next_observation": "A close-up of the spot from the side, then the same leaf held up to the light.",
+          "photo_can_confirm": true
+        },
+        {
+          "slug": "sooty-mold",
+          "difference": "Sooty mold is a black film that wipes off; algal patches are round, raised and firmly attached.",
+          "next_observation": "Wipe one patch with a damp finger and photograph the leaf again.",
+          "photo_can_confirm": true
+        }
+      ],
+      "site_factors": [
+        "warm_wet",
+        "frequent_irrigation"
+      ],
+      "outcome": "manageable",
+      "recovery_note": "Spotted leaves keep their marks; the plant looks better as new leaves replace them over the season."
+    }
+  },
+  {
+    "slug": "bacterial-leaf-spot",
+    "kind": "disease",
+    "common_name": "Bacterial Leaf Spot",
+    "aka": [],
+    "aliases": [
+      "bacterial leaf spot",
+      "bacterial leaf spots",
+      "bacterial blight",
+      "xanthomonas leaf spot",
+      "pseudomonas leaf spot"
+    ],
+    "scientific_name": "Xanthomonas campestris and others",
+    "rank": "group",
+    "group": "ornamental-diseases",
+    "subgroup": null,
+    "site_category": "Plant & palm problems",
+    "stages": [],
+    "sign_of": [],
+    "traits": [
+      "Small spots that look wet or greasy, clearest from under the leaf",
+      "Spots may be round or angular and can join into large dead areas",
+      "Older spots turn brown with a greenish-yellow border",
+      "Leaves drop early in warm, wet weather"
+    ],
+    "look_alikes": [],
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "leaf-spots",
+      "yellowing"
+    ],
+    "verdict": "watch",
+    "role": "plant_disease",
+    "risk": "low",
+    "action": "inspection",
+    "season_basis": "observed",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "peak_months": [
+      6,
+      7,
+      8,
+      9
+    ],
+    "service": {
+      "line": "tree_shrub",
+      "key": null,
+      "label": "Tree & Shrub Care",
+      "inspection_first": true,
+      "referral": null
+    },
+    "urgency": "moderate",
+    "copy": {
+      "what_it_means": "Wet-looking spots with a yellow-green border can suggest a bacterial leaf spot. A photo cannot confirm it, since fungal spots can look the same, and only a plant lab can. Keeping leaves dry and not working on wet plants help limit spread while a technician checks.",
+      "fact": "The bacteria enter through wounds and natural leaf openings, then travel in splashing water, on hands and on pruning tools."
+    },
+    "tech_notes": "Hold the leaf to the light and look underneath for a wet-looking edge. Send a sample before treating as bacterial: products for fungal spots may not help. Clean pruners between plants and leave wet plants alone.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/PP305",
+      "https://ask.ifas.ufl.edu/publication/PP308",
+      "https://ask.ifas.ufl.edu/publication/PP123"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). The described symptoms come from UF/IFAS pages on ficus; other ornamentals can carry other bacteria. Months follow their summer, warm and wet statement.",
+      "approval_hash": "b6dc2cd6478f6d15dd7d08bc046dfb59078b320c07a61596ba3e790828147d34"
+    },
+    "condition": {
+      "hosts": [
+        "shrubs",
+        "trees"
+      ],
+      "signs": [],
+      "symptoms": [
+        "Small water-soaked spots, clearest on the leaf underside",
+        "Spots join and turn brown with a greenish-yellow border",
+        "Early leaf drop"
+      ],
+      "required_signature": {
+        "text": "Water-soaked spots can raise suspicion, but only a plant disease lab confirms bacteria.",
+        "elements": [
+          "Small water-soaked spots, clearest on the leaf underside"
+        ],
+        "confirmable_by": "lab"
+      },
+      "field_tests": [],
+      "differentials": [
+        {
+          "slug": "algal-leaf-spot",
+          "difference": "Bacterial spots are flat and look water-soaked; algal patches are raised, rough and velvety.",
+          "next_observation": "A close-up of the spot from the side, then the same leaf held up to the light.",
+          "photo_can_confirm": true
+        }
+      ],
+      "site_factors": [
+        "warm_wet",
+        "frequent_irrigation",
+        "wounding"
+      ],
+      "outcome": "manageable",
+      "recovery_note": "Spotted leaves do not heal; watch whether new leaves stay clean over the following weeks."
+    }
+  },
+  {
+    "slug": "armillaria-root-rot",
+    "kind": "disease",
+    "common_name": "Armillaria Root Rot (Mushroom Root Rot)",
+    "aka": [
+      "Mushroom Root Rot",
+      "Honey Mushroom Rot"
+    ],
+    "aliases": [
+      "armillaria root rot",
+      "mushroom root rot",
+      "armillaria",
+      "armillaria tabescens",
+      "honey mushroom rot"
+    ],
+    "scientific_name": "Armillaria tabescens",
+    "rank": "species",
+    "group": "ornamental-diseases",
+    "subgroup": null,
+    "site_category": "Plant & palm problems",
+    "stages": [],
+    "sign_of": [],
+    "traits": [
+      "Clusters of yellow to honey-colored mushrooms at the base, usually in fall and winter",
+      "Flat white sheets of fungus under the bark at the base or on the roots",
+      "Thin, wilting canopy, dead branches, or a sudden browning with leaves still attached",
+      "Neighboring plants in a hedge may decline next"
+    ],
+    "look_alikes": [],
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "mushroom-conk",
+      "wilting-dieback"
+    ],
+    "verdict": "call",
+    "role": "plant_disease",
+    "risk": "low",
+    "action": "specialist",
+    "season_basis": "observed",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "occasional",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [
+      10,
+      11,
+      12,
+      1,
+      2
+    ],
+    "service": {
+      "line": "none",
+      "key": null,
+      "label": "Specialist Referral",
+      "inspection_first": true,
+      "referral": "arborist"
+    },
+    "urgency": "high",
+    "copy": {
+      "what_it_means": "Honey-colored mushroom clusters at the base of a declining tree or shrub can suggest Armillaria root rot, which cannot be cured. Weak roots can let a tree or limb fail, so keep people away from a leaning or badly thinned tree and have a licensed arborist look at it.",
+      "fact": "The fungus spreads underground through root-like cords and can live in old stumps and roots for years."
+    },
+    "tech_notes": "Look for white sheets of fungus under loose bark at the root collar. Mushrooms are not always present, and other mushrooms grow near trees, so do not name it from mushrooms alone. Symptoms can take one to three years to show. UF/IFAS says to remove the whole plant with its roots; ask an arborist about any large tree. Do not replant the same kind there.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://gardeningsolutions.ifas.ufl.edu/care/pests-and-diseases/diseases/armillaria-root-rot/"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). UF/IFAS retired its longer Armillaria sheet (EP478); this uses its current page. Whether these mushrooms are poisonous to pets was not on the page, so the entry does not say. Ask before adding it.",
+      "approval_hash": "20dead1a1c4b694a2d6f168660ab26b23745575f3dfeb481becaa17d6a02d4aa"
+    },
+    "condition": {
+      "hosts": [
+        "trees",
+        "shrubs"
+      ],
+      "signs": [
+        "Clusters of yellow to honey-colored mushrooms at the base",
+        "Flat white sheets of fungus under the bark at the base"
+      ],
+      "symptoms": [
+        "Thin, wilting canopy with dead branches",
+        "Sudden browning with the dead leaves still attached"
+      ],
+      "required_signature": {
+        "text": "White sheets of fungus under the bark at the base, found by a technician or arborist, along with a declining canopy.",
+        "elements": [
+          "Flat white sheets of fungus under the bark at the base"
+        ],
+        "confirmable_by": "technician"
+      },
+      "field_tests": [],
+      "differentials": [
+        {
+          "slug": "botryosphaeria-canker",
+          "difference": "Armillaria weakens the whole plant from the roots, with white fungus under the bark at the base; a branch canker kills single branches above a sunken spot.",
+          "next_observation": "A technician checks the bark at the base and follows one dead branch back to living wood.",
+          "photo_can_confirm": false
+        }
+      ],
+      "site_factors": [
+        "poor_drainage",
+        "infrequent_irrigation"
+      ],
+      "outcome": "no_cure",
+      "recovery_note": "An infected plant generally cannot be saved. Plan for removal, then choose a different, resistant plant for that spot."
+    }
+  },
+  {
+    "slug": "botryosphaeria-canker",
+    "kind": "disease",
+    "common_name": "Branch Canker and Dieback (Botryosphaeria)",
+    "aka": [
+      "Bot Rot",
+      "Botryosphaeria Canker"
+    ],
+    "aliases": [
+      "branch canker",
+      "branch dieback",
+      "bot rot",
+      "botryosphaeria canker",
+      "botryosphaeria dieback",
+      "botryosphaeriaceae"
+    ],
+    "scientific_name": "Botryosphaeriaceae",
+    "rank": "family",
+    "group": "ornamental-diseases",
+    "subgroup": null,
+    "site_category": "Plant & palm problems",
+    "stages": [],
+    "sign_of": [],
+    "traits": [
+      "Single branches die back while others stay green",
+      "Sunken, discolored or split bark below the dead part",
+      "Dead brown leaves stay on the branch",
+      "One plant or a few scattered plants in a hedge affected, not the whole row"
+    ],
+    "look_alikes": [],
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "wilting-dieback"
+    ],
+    "verdict": "call",
+    "role": "plant_disease",
+    "risk": "low",
+    "action": "inspection",
+    "season_basis": "year_round",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [],
+    "service": {
+      "line": "tree_shrub",
+      "key": null,
+      "label": "Tree & Shrub Care",
+      "inspection_first": true,
+      "referral": null
+    },
+    "urgency": "moderate",
+    "copy": {
+      "what_it_means": "Scattered dead branches with sunken or split bark can suggest a branch canker, a disease that takes hold when a plant is stressed or wounded. Drought and root problems can look alike. A technician follows the dead branch back to live wood and checks watering before advising on pruning.",
+      "fact": "A canker slowly circles the branch. Once it gets all the way around, everything above it dies."
+    },
+    "tech_notes": "Cut a dead branch back until the wood inside is clean, several inches below the damage. Disinfect tools between cuts and do not prune when bark is wet. Look for the stress behind it: dry root ball, trimmer wounds, deep planting. Leave a trunk canker to an arborist. A lab sample settles the cause.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/EP553",
+      "https://blogs.ifas.ufl.edu/orangeco/2018/10/19/why-do-some-plants-get-cankers/"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). Two county pages that report it in local hedges (Manatee and Charlotte, 2017) are offline, so they are not cited and the entry makes no local claim.",
+      "approval_hash": "58a64df3b4c736cb18323507a826826e22b2f63a72c9082222c542bced6ad740"
+    },
+    "condition": {
+      "hosts": [
+        "shrubs",
+        "trees"
+      ],
+      "signs": [
+        "Sunken, discolored or split bark below the dead part of a branch"
+      ],
+      "symptoms": [
+        "Single branches die back while others stay green",
+        "Dead brown leaves that stay on the branch"
+      ],
+      "required_signature": {
+        "text": "A technician traces a dead branch back to a sunken or split area of bark with discolored wood under it; a lab names the fungus.",
+        "elements": [
+          "Sunken, discolored or split bark below the dead part of a branch"
+        ],
+        "confirmable_by": "technician"
+      },
+      "field_tests": [],
+      "differentials": [
+        {
+          "slug": "armillaria-root-rot",
+          "difference": "A branch canker kills single branches above a sunken spot; Armillaria weakens the whole plant from the roots, with white fungus under the bark at the base.",
+          "next_observation": "A technician checks the bark at the base and follows one dead branch back to living wood.",
+          "photo_can_confirm": false
+        }
+      ],
+      "site_factors": [
+        "wounding",
+        "infrequent_irrigation"
+      ],
+      "outcome": "manageable",
+      "recovery_note": "Dead branches do not recover; new growth from healthy wood can fill in over months."
+    }
   }
 ]

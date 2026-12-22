@@ -8,7 +8,7 @@ import { SearchInput } from './SearchInput';
 afterEach(cleanup);
 
 describe('SearchInput', () => {
-  it('is a magnifier-only search box with accessible name, no placeholder, and no visible label', () => {
+  it('marks an empty search box with only the Waves face, accessible name, no placeholder, and no visible label', () => {
     const onChange = vi.fn();
     const { container } = render(
       <SearchInput value="" onChange={onChange} type="text" placeholder="Search invoices" />,
@@ -19,7 +19,7 @@ describe('SearchInput', () => {
     expect(box).not.toHaveAttribute('placeholder');
     expect(container.querySelector('label')).toBeNull();
     expect(container).toHaveTextContent('');
-    const icon = container.querySelector('svg');
+    const icon = container.querySelector('[data-icon="waves-face"]');
     expect(icon).toBeInTheDocument();
     expect(icon).toHaveAttribute('aria-hidden', 'true');
     fireEvent.change(box, { target: { value: 'overdue' } });
@@ -29,12 +29,5 @@ describe('SearchInput', () => {
   it('takes a specific name when a screen has more than one search', () => {
     render(<SearchInput aria-label="Customers search" value="" onChange={() => {}} />);
     expect(screen.getByRole('searchbox', { name: 'Customers search' })).toBeInTheDocument();
-  });
-
-  it('draws the microphone inside the search bar', () => {
-    render(<SearchInput mic={<button type="button">Dictate search</button>} />);
-    const box = screen.getByRole('searchbox', { name: 'Search' });
-    expect(box.parentElement).toContainElement(screen.getByRole('button', { name: 'Dictate search' }));
-    expect(box).toHaveClass('!pr-12');
   });
 });

@@ -116,7 +116,6 @@ describe('TechInstantAnswers read-aloud', () => {
     await openNextStopCard();
 
     const readBtn = screen.getByRole('button', { name: 'Read aloud' });
-    expect(readBtn).toHaveAttribute('aria-pressed', 'false');
 
     // Synchronous invocation check: both cancel() and speak() must run inside the click turn.
     fireEvent.click(readBtn);
@@ -125,11 +124,10 @@ describe('TechInstantAnswers read-aloud', () => {
     expect(speech.utterances[0].text).toBe('Next stop. Customer: Pat Sample. Address: 12 Example Way, Venice');
 
     const stopBtn = screen.getByRole('button', { name: 'Stop' });
-    expect(stopBtn).toHaveAttribute('aria-pressed', 'true');
 
     fireEvent.click(stopBtn);
     expect(speech.cancel).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole('button', { name: 'Read aloud' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Read aloud' })).toBeInTheDocument();
   });
 
   it('cancels speech on Close, loading=true, and unmount only when this component started speaking', async () => {

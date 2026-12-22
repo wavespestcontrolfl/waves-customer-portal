@@ -25,6 +25,11 @@ describe('textVerdict', () => {
     expect(textVerdict(outbound({ message_body: body }))).toBe('hidden');
   });
 
+  test.each(['I sent it on CashApp', 'It shows in QuickBooks', 'Do you take checks?', 'I gave him a check', 'Ya hice el pago'])('the visit list hides what Messages hides: %s', (body) => {
+    expect(textVerdict(inbound({ message_body: body }))).toBe('hidden');
+    expect(textVerdict(outbound({ message_body: body }))).toBe('hidden');
+  });
+
   test('visit words are not money words', () => {
     for (const body of ['please skip the back yard', 'the gate code is 4521', 'dog is out until noon', 'Thursday works']) {
       expect(hasMoneyWords(body)).toBe(false);

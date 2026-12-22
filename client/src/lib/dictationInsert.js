@@ -30,6 +30,11 @@ export function isSingleLineInput(el) {
   return !EXCLUDED_INPUT_MODES.has(inputMode);
 }
 
+/** True for a search bar (a search input, or InlineSearchInput on a legacy screen): its mic always sits inside it. */
+export function isSearchBar(el) {
+  return el?.tagName === "INPUT" && (el.type === "search" || el.hasAttribute("data-search-bar"));
+}
+
 export function isBoxOpen(el) {
   if (!el || !el.isConnected) return false;
   if (el.closest("[hidden], [inert], [aria-hidden='true']")) return false;
@@ -108,6 +113,9 @@ function nativeSet(el, value) {
   else el.value = value;
 }
 
+// Bubbles from a box once dictated words are in it, for a search that answers without a tap.
+export const DICTATED_EVENT = "waves:dictated";
+
 /**
  * Puts dictated `text` into `el` at the saved selection (`readSelection` at the tap). One space goes before
  * the words when the character before the caret is not whitespace and the caret
@@ -177,7 +185,7 @@ export function detectDictationChannel(el, pageData) {
   const explicit = String(el.getAttribute?.("data-dictation-channel") || "").trim();
   if (ALLOWED_CHANNELS.has(explicit)) return explicit;
   const hints = [el.getAttribute?.("name"), el.getAttribute?.("placeholder"), el.getAttribute?.("aria-label")].filter(Boolean).join(" ");
-  if (el.tagName === "INPUT" && (el.type === "search" || SEARCH_HINT_RE.test(hints))) return "search";
+  if (isSearchBar(el) || (el.tagName === "INPUT" && SEARCH_HINT_RE.test(hints))) return "search";
   if (SMS_HINT_RE.test(hints)) return "sms";
   if (pageData?.appointment_id || NOTE_HINT_RE.test(hints)) return "tech_note";
   return "general";

@@ -9,7 +9,61 @@ const {
   exitDateOf,
   monthKeysEndingAt,
   planRateOf,
+  planRevenueKept,
+  keptByJoinMonth,
+  reasonsLeft,
 } = require('../services/recurring-plans-bridge');
+
+describe('planRevenueKept', () => {
+  const live = { active: true, pipeline_stage: 'active_customer', monthly_rate: '50', waveguard_tier: 'Bronze', plan_start: '2025-06-01' };
+  const left = { active: false, pipeline_stage: 'churned', monthly_rate: null, churn_mrr: '30', plan_start: '2025-06-01' };
+
+  test('weighs who stayed by plan rate, among those on a plan 12 months ago', () => {
+    expect(planRevenueKept([
+      live,
+      { ...left, churned_at: '2026-03-10' },
+      { ...left, churned_at: '2025-11-01' }, // left before the window
+      { ...live, plan_start: '2026-02-01' }, // joined inside it
+      { ...live, monthly_rate: '0' }, // no plan price: a one-time customer
+      { ...left, pipeline_stage: 'active_customer', churned_at: null }, // exit day unknown
+    ], '2026-12-22')).toEqual({ since: '2025-12-22', customers: 2, monthly: 80, keptCustomers: 1, keptMonthly: 50, pct: 62.5 });
+  });
+
+  test('has no percentage when nobody was on a plan 12 months ago, and reads a leap day', () => {
+    expect(planRevenueKept([{ ...live, plan_start: '2026-02-01' }], '2026-12-22').pct).toBeNull();
+    expect(planRevenueKept([], '2028-02-29').since).toBe('2027-02-28');
+  });
+});
+
+describe('who stayed and why they left', () => {
+  const live = { active: true, pipeline_stage: 'active_customer', monthly_rate: '50', waveguard_tier: 'Bronze', plan_start: '2026-07-10' };
+  const left = { active: false, pipeline_stage: 'churned', monthly_rate: null, churn_mrr: '30', plan_start: '2026-07-10' };
+
+  test('a month joins the 90-day line only once every joiner has had 90 days', () => {
+    const rows = [
+      live,
+      { ...left, churned_at: '2026-10-07' }, // day 89: did not make it
+      { ...left, churned_at: '2026-10-08' }, // day 90: made it
+      { ...left, pipeline_stage: 'active_customer', churned_at: null }, // exit day unknown
+      { ...live, monthly_rate: '0' }, // one-time customer
+      { ...live, plan_start: '2026-09-02' },
+    ];
+    const keys = monthKeysEndingAt('2026-12-22', 6);
+    // 90 days before Dec 22 is Sep 23, so September still has joiners short of 90 days.
+    expect(keptByJoinMonth(rows, keys, '2026-12-22')).toEqual([{ month: '2026-07-01', joined: 3, kept: 2, pct: 66.7 }]);
+  });
+
+  test('counts why plan customers left, with no reason on file as its own row', () => {
+    expect(reasonsLeft([
+      live,
+      { ...left, churned_at: '2026-10-07', churn_reason_code: 'price' },
+      { ...left, churned_at: '2026-10-08', churn_reason_code: null },
+      { ...left, churned_at: '2026-10-09', churn_reason_code: 'unclassified' },
+      { ...left, churned_at: '2025-10-07', churn_reason_code: 'price' }, // before the window
+      { ...left, churn_mrr: '0', churned_at: '2026-10-07', churn_reason_code: 'price' }, // no plan price
+    ], '2025-12-22')).toEqual([{ label: 'No reason given', customers: 2 }, { label: 'Price', customers: 1 }]);
+  });
+});
 
 describe('recurring-plans-bridge pure reconstruction', () => {
   test('monthKeysEndingAt builds ascending YYYY-MM-01 keys ending at current month', () => {

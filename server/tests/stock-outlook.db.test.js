@@ -32,12 +32,15 @@ const SKIP = !process.env.DATABASE_URL;
       id: randomUUID(), product_id: used, movement_type: 'usage', quantity: -5, unit: 'gal', created_at: addETDays(new Date(), -days),
     })));
     const visit = (days) => ({ id: randomUUID(), service_type: 'Quarterly Pest Control', scheduled_date: etDateString(addETDays(new Date(), days)), status: 'confirmed', is_callback: false });
+    // CI's database is shared: other suites hold booked pest visits of their own inside the window, and the outlook counts
+    // every booked visit. So the need is measured as what this test's visits add to the need already there.
+    const others = (await buildStockOutlook({ knex: trx })).get(cross).need;
     // Two visits inside the window (2.5 fl oz each) and one on day 8, outside it.
     await trx('scheduled_services').insert([visit(0), visit(6), visit(7)]);
 
     const before = await buildStockOutlook({ knex: trx });
     expect(before.get(cross)).toMatchObject({ onHand: 0.03, onOrder: 0, lowAt: 1 });
-    expect(before.get(cross).need).toBeCloseTo(5 / 128, 4);
+    expect(before.get(cross).need - others).toBeCloseTo(5 / 128, 4);
     expect(lowReason(before.get(cross), 0.03, 'gal')).toBe('upcoming');
     expect(before.get(spot)).toMatchObject({ need: 0, lowAt: 2.5 });
     expect(lowReason(before.get(spot), 0.1086, 'oz')).toBe('level');

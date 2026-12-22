@@ -19,12 +19,13 @@ vi.mock("../hooks/useFeatureFlag", () => ({
 }));
 vi.mock("../utils/admin-fetch", async (importOriginal) => ({ ...(await importOriginal()), adminFetch: vi.fn() }));
 vi.mock("./NotificationBell", () => ({ default: () => null }));
+const askEnter = vi.hoisted(() => vi.fn());
 vi.mock("./admin/GlobalCommandPalette", async () => {
   const ReactModule = await import("react");
   return {
-    default: ReactModule.forwardRef(function PaletteMock(_props, ref) {
+    default: ReactModule.forwardRef(function PaletteMock({ hold }, ref) {
       ReactModule.useImperativeHandle(ref, () => ({ open: vi.fn() }));
-      return null;
+      return <section aria-label="Ask Waves" {...hold}><textarea aria-label="Ask box" onKeyDown={(event) => askEnter(event.key)} /></section>;
     }),
   };
 });
@@ -159,20 +160,20 @@ describe("AdminLayoutV2", () => {
     </Route></Routes></MemoryRouter>);
     await screen.findByText(path.startsWith("/admin/schedule") ? "Schedule content" : "Today content");
     // No menu button and no side menu on a phone: the Settings tab is the one
-    // full menu (owner 2026-10-29). The top bar keeps search, Quote and the bell.
+    // full menu (owner 2026-10-29). The top bar keeps search, the codes and the bell.
     expect(screen.queryByRole("button", { name: "Open menu" })).not.toBeInTheDocument();
     expect(document.getElementById("admin-sidebar")).toBeNull();
     expect(screen.getByRole("button", { name: "Search pages" })).toBeInTheDocument();
     const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").map((link) => link.textContent);
     expect(tabs).toEqual(["Schedule", "Messages", "Customers", "Inventory", "Menu"]);
-    // Ask is a bar under the header, Quote took its icon, and the trophy is gone (owner 2026-12-21).
+    // Ask is the box above the page, the codes took its icon, and the trophy is gone (owner 2026-12-21).
     const main = document.getElementById("admin-main");
-    expect(within(main).getByRole("button", { name: "Ask Waves" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Ask Waves" })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Quote" })).toBeInTheDocument();
+    expect(within(main).getByRole("region", { name: "Ask Waves" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask Waves" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show a code" })).toBeInTheDocument();
     expect(document.getElementById("tech-today-score")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Quote" }));
-    expect(await screen.findByRole("dialog", { name: "Quote" }, { timeout: 4000 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show a code" }));
+    expect(await screen.findByRole("dialog", { name: "Show a code" }, { timeout: 4000 })).toBeInTheDocument();
     const padding = document.getElementById("admin-main").style;
     expect(padding.paddingTop).toMatch(/68px/);
     expect(padding.paddingBottom).toMatch(/72px/);
@@ -223,14 +224,14 @@ describe("AdminLayoutV2", () => {
     }
   });
 
-  it.each(["technician", "admin"])("keeps the Quote code in the sidebar on a wider screen for a %s login", async (role) => {
+  it.each(["technician", "admin"])("keeps the codes in the sidebar on a wider screen for a %s login", async (role) => {
     adminFetch.mockResolvedValue({ id: 2, name: "Fixture staff", role });
     render(<MemoryRouter initialEntries={["/admin/customers"]}><Routes><Route element={<AdminLayoutV2 />}>
       <Route path="/admin/customers" element={<div>Customers content</div>} />
     </Route></Routes></MemoryRouter>);
     await screen.findByText("Customers content");
-    fireEvent.click(within(document.getElementById("admin-sidebar")).getByRole("button", { name: "Quote" }));
-    expect(await screen.findByRole("dialog", { name: "Quote" }, { timeout: 4000 })).toBeInTheDocument();
+    fireEvent.click(within(document.getElementById("admin-sidebar")).getByRole("button", { name: "Codes" }));
+    expect(await screen.findByRole("dialog", { name: "Show a code" }, { timeout: 4000 })).toBeInTheDocument();
   });
 
   it("gives an admin login the consolidated 5-group sidebar menu", async () => {
@@ -263,9 +264,9 @@ describe("AdminLayoutV2", () => {
       expect(labelSpan, link.textContent).toBeTruthy();
       expect(labelSpan.style.fontSize).toBe("14px");
     }
-    // The phone top bar always offers page search and the assistant.
+    // The phone top bar offers page search; Ask Waves is the box above the page.
     expect(screen.getAllByRole("button", { name: "Search pages" }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("button", { name: "Ask Waves" }).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("main")).getByRole("region", { name: "Ask Waves" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Intelligence Bar" })).not.toBeInTheDocument();
   });
 
@@ -471,7 +472,14 @@ describe("AdminLayoutV2", () => {
       </TechNavigationLock>,
     );
     await screen.findByRole("button", { name: "Start contact" });
+    const askBox = screen.getByLabelText("Ask box");
+    askEnter.mockClear();
+    fireEvent.keyDown(askBox, { key: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: "Start contact" }));
+    // Typing goes on, but Enter no longer reaches the box: it would send the question.
+    fireEvent.keyDown(askBox, { key: "a" });
+    fireEvent.keyDown(askBox, { key: "Enter" });
+    expect(askEnter.mock.calls).toEqual([["Enter"], ["a"]]);
     const sidebar = document.getElementById("admin-sidebar");
     expect(sidebar).toHaveAttribute("aria-busy", "true");
     const customersLink = within(sidebar).getAllByRole("link", { name: /Customers/ })[0];
