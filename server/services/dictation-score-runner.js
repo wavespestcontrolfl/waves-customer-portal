@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { transcribeGeminiClip } = require('./llm/gemini-transcribe');
+const { buildBankSpellingIndex, applyBankSpellingAndCasing } = require('../utils/dictation-bank-spelling');
 
 const MAX_APPROVED_SPEND_CAP_USD = 1.50;
 const MICRO = 1_000_000;
@@ -23,6 +24,8 @@ const ARM_PRICING_PER_MIN_USD = Object.freeze({
   elevenlabs_plain: 0.003333,
   elevenlabs_keyterms: 0.004,
 });
+// Owner 2026-12-21 ("skip elevn labs"): score OpenAI and Gemini only by default.
+const DEFAULT_SCORE_ARMS = Object.freeze(['openai_today', 'openai_bank', 'gemini_plain', 'gemini_bank']);
 
 const WORD_NUMS = Object.freeze({
   zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
@@ -291,7 +294,7 @@ function aggregateArmScores(arm, clipScores = []) {
 }
 
 function pickWinningArm(summaries = []) {
-  const valid = summaries.filter((s) => s.clips > 0);
+  const valid = summaries.filter((s) => s.clips > 0 && !s.blocked);
   if (!valid.length) return null;
   const ranked = [...valid].sort((a, b) => (
     (a.negationFails - b.negationFails)
@@ -363,9 +366,63 @@ async function transcribeElevenLabsClip({ buffer, mimeType = 'audio/webm', filen
   return { text: String(data.text || '').trim(), hasWordConfidence };
 }
 
+function hasExactPhrase(haystack, phrase, caseSensitive = false) {
+  if (!phrase) return false;
+  const flags = caseSensitive ? '' : 'i';
+  return new RegExp(`(?<![A-Za-z0-9])${escapeRe(phrase)}(?![A-Za-z0-9])`, flags).test(String(haystack || ''));
+}
+
+function classifyC2Fix(fix, expected, regressed) {
+  if (regressed) return 'wrong';
+  const caseStrict = fix.kind === 'casing';
+  const targetMatches = hasExactPhrase(expected, fix.spelled, caseStrict);
+  const heardMatched = hasExactPhrase(expected, fix.heard, caseStrict);
+  if (heardMatched && !targetMatches) return 'wrong';
+  return targetMatches ? 'right' : 'wrong';
+}
+
+function evaluateC2Clip({ line = {}, rawText = '', bankTerms = [], serviceNames = [], index = null }) {
+  const idx = index || buildBankSpellingIndex(bankTerms, { serviceNames });
+  const c2 = applyBankSpellingAndCasing(rawText, { index: idx });
+  const beforeScore = scoreClipResult({ line, actualText: rawText, bankTerms });
+  const afterScore = scoreClipResult({ line, actualText: c2.text, bankTerms });
+  const regressed = afterScore.errors > beforeScore.errors
+    || afterScore.keyHits < beforeScore.keyHits
+    || (beforeScore.negationOk && !afterScore.negationOk);
+  const expected = String(line.expect || '');
+  const fixAudit = c2.fixes.map((fix) => ({
+    lineNumber: line.n ?? null,
+    ...fix,
+    verdict: classifyC2Fix(fix, expected, regressed),
+  }));
+  const wrongSwaps = fixAudit.filter((f) => f.verdict === 'wrong').length;
+  return {
+    text: c2.text,
+    fixes: c2.fixes,
+    rightSwaps: fixAudit.length - wrongSwaps,
+    wrongSwaps,
+    fixAudit,
+  };
+}
+
+function formatC2AuditMarkdown(audits = []) {
+  if (!audits.length) return '';
+  const lines = ['', '### PR C2 Offline Spelling & Casing Gate', '| Arm | Clips | Fixes | Right | Wrong swaps | Gate |', '| --- | ---: | ---: | ---: | ---: | --- |'];
+  for (const a of audits) {
+    const gate = a.wrongSwaps === 0 ? 'PASS (0 wrong swaps)' : `BLOCKED (${a.wrongSwaps} wrong swap${a.wrongSwaps === 1 ? '' : 's'})`;
+    lines.push(`| ${a.arm} | ${a.clips} | ${a.totalFixes} | ${a.rightSwaps} | ${a.wrongSwaps} | ${gate} |`);
+  }
+  const allFixes = audits.flatMap((a) => a.fixAudit.map((f) => ({ arm: a.arm, ...f })));
+  if (allFixes.length) {
+    lines.push('', 'C2 fix log:');
+    for (const f of allFixes) lines.push(`- ${f.arm} line ${f.lineNumber}: "${f.heard}" -> "${f.spelled}" (${f.kind}, ${f.verdict})`);
+  }
+  return lines.join('\n');
+}
+
 module.exports = {
-  MAX_APPROVED_SPEND_CAP_USD, ARM_PRICING_PER_MIN_USD, estimateCallCostMicro, createSpendCapGuard,
+  MAX_APPROVED_SPEND_CAP_USD, ARM_PRICING_PER_MIN_USD, DEFAULT_SCORE_ARMS, estimateCallCostMicro, createSpendCapGuard,
   normalizeTokens, computeWordErrorRate, scoreClipResult, aggregateArmScores, pickWinningArm,
-  formatScoreTableMarkdown, loadElevenLabsApiKey, sanitizeElevenLabsKeyterms,
+  formatScoreTableMarkdown, evaluateC2Clip, formatC2AuditMarkdown, loadElevenLabsApiKey, sanitizeElevenLabsKeyterms,
   transcribeGeminiClip, transcribeElevenLabsClip,
 };
