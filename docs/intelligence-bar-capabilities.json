@@ -43631,7 +43631,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/visit/CustomerInfoCard.jsx",
-        "line": 310,
+        "line": 314,
         "handler": "CustomerInfoCard"
       },
       "operation": {
@@ -43651,7 +43651,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/visit/CustomerInfoCard.jsx",
-        "line": 298,
+        "line": 302,
         "handler": "CustomerInfoCard"
       },
       "operation": {
