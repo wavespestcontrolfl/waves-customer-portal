@@ -2781,8 +2781,6 @@ async function syncStripeFees(conn, from, to, ctx) {
   const rows = await conn('stripe_payout_transactions as spt')
     .leftJoin('payments as lp', 'lp.id', 'spt.payment_id')
     .leftJoin('customers as c', conn.raw('c.id = COALESCE(spt.customer_id, lp.customer_id)'))
-    .where((q) => q.where('spt.fee', '<>', 0)
-      .orWhereIn('spt.type', [...STRIPE_OWN_CHARGE_TYPES, 'refund', 'payment_refund']))
     .whereRaw(
       "DATE(spt.created_at_stripe AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date",
       [from, to],
@@ -3355,11 +3353,11 @@ async function reconcileRemovedOrExcludedExpenses(conn, from, to, ctx) {
 
 const EXPENSE_BOOKED_SQL = `EXISTS (SELECT 1 FROM gl_journal_entries ge WHERE ge.source_type = 'expense'
   AND ge.source_id = e.id::text AND ge.status = 'posted' AND ge.reversed_by_entry_id IS NULL)`;
-// Entered long after the purchase: never posted, however old, back to the opening balance.
-const LATE_EXPENSE_SQL = `(e.expense_date < ?::date
-  AND e.expense_date > (SELECT MAX(ob.entry_date) FROM gl_journal_entries ob
+// Entered long after the day it happened: never posted, however old, back to the opening balance.
+const neverPostedSql = (day, sourceType, id) => `(${day} < ?::date
+  AND ${day} > (SELECT MAX(ob.entry_date) FROM gl_journal_entries ob
     WHERE ob.source_type = 'opening_balance' AND ob.status = 'posted' AND ob.reversed_by_entry_id IS NULL)
-  AND NOT EXISTS (SELECT 1 FROM gl_journal_entries ge WHERE ge.source_type = 'expense' AND ge.source_id = e.id::text))`;
+  AND NOT EXISTS (SELECT 1 FROM gl_journal_entries ge WHERE ge.source_type = '${sourceType}' AND ge.source_id = ${id}::text))`;
 
 async function syncExpenses(conn, from, to, ctx, plaidGlLookup = null, bankCapsArg = null) {
   if (!(await conn.schema.hasTable('expenses'))) return;
@@ -3376,7 +3374,7 @@ async function syncExpenses(conn, from, to, ctx, plaidGlLookup = null, bankCapsA
     .leftJoin('expense_categories as c', 'c.id', 'e.category_id')
     .where((q) => {
       q.whereBetween('e.expense_date', [from, to])
-        .orWhereRaw(LATE_EXPENSE_SQL, [from])
+        .orWhereRaw(neverPostedSql('e.expense_date', 'expense', 'e.id'), [from])
         .orWhere((edited) => {
           edited.whereRaw("DATE(e.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to])
             .where((booked) => {
@@ -3624,6 +3622,7 @@ async function syncExpenseMerchantRefunds(conn, from, to, ctx, glByCatId, vendor
     })
     .where((win) => {
       win.whereBetween('bt.txn_date', [from, to])
+        .orWhereRaw(neverPostedSql('bt.txn_date', 'expense_refund', 'bt.id'), [from])
         .orWhereRaw("DATE(COALESCE(bt.matched_at, bt.updated_at) AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to])
         .orWhere((expEdited) => {
           expEdited.whereRaw("e.updated_at IS NOT NULL AND DATE(e.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to])

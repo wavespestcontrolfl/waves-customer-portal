@@ -59,8 +59,12 @@ postgres('costs the Ledger used to miss (real PostgreSQL)', () => {
   afterEach(async () => { if (trx) await trx.rollback(); });
   afterAll(async () => { if (database) await database.destroy(); });
 
-  test('a purchase typed in months late still posts once, but not one from before the opening balance or one already undone', async () => {
-    const late = await expense('2021-01-10', 40);
+  test('a purchase typed in months late still posts once with its refund, but not one from before the opening balance or one already undone', async () => {
+    const late = await expense('2021-01-10', 30);
+    const refund = await insert('bank_transactions', {
+      account_label: 'Synthetic Card', account_type: 'card', txn_date: '2021-02-20', description: 'SYNTHETIC STORE REFUND', amount: 10, direction: 'credit',
+      row_hash: randomUUID(), status: 'refund_applied', suggestion: JSON.stringify({ refundAppliedTo: late.id }), matched_at: NOON('2021-02-20'), updated_at: NOON('2021-02-20'),
+    });
     const beforeBooks = await expense('2020-11-10', 40);
     const undone = await expense('2021-01-12', 40);
     const { entry } = await postJournalEntry({
@@ -73,6 +77,7 @@ postgres('costs the Ledger used to miss (real PostgreSQL)', () => {
     await sync({ only: ['expenses'] });
 
     expect(await booked(late.id)).toEqual(['2021-01-10 5200 4000', '2021-01-10 2000 -4000']);
+    expect((await booked(refund.id)).sort()).toEqual(['2021-02-20 2000 1000', '2021-02-20 5200 -1000']);
     expect(await booked(beforeBooks.id)).toEqual([]);
     expect(await booked(undone.id)).toHaveLength(2);
   });
@@ -85,12 +90,16 @@ postgres('costs the Ledger used to miss (real PostgreSQL)', () => {
     const monthly = await stripe('monthly', 'stripe_fee', -1.5, 0);
     const climate = await stripe('climate', 'contribution', -0.25, 0);
     const own = await stripe('own', 'charge', 4.55, 0.43, { customer_id: tester.id });
+    const free = await stripe('free', 'payment', 4.55, 0, { customer_id: tester.id });
+    const sale = await stripe('sale', 'payment', 90, 0);
 
     await sync({ only: ['stripe_fees'] });
 
     expect(await booked(monthly.stripe_txn_id)).toEqual(['2021-03-09 5400 150', '2021-03-09 1050 -150']);
     expect(await booked(climate.stripe_txn_id)).toEqual(['2021-03-09 6010 25', '2021-03-09 1050 -25']);
     expect(await booked(own.stripe_txn_id)).toEqual(['2021-03-09 1050 412', '2021-03-09 5400 43', '2021-03-09 3000 -455']);
+    expect(await booked(free.stripe_txn_id)).toEqual(['2021-03-09 1050 455', '2021-03-09 3000 -455']);
+    expect(await booked(sale.stripe_txn_id)).toEqual([]);
   });
 
   test.each([
