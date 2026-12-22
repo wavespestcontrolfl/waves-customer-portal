@@ -1,49 +1,23 @@
+// admin-ui-standard: v1
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useSearchParams } from "react-router-dom";
-import { DashboardTab } from "./referrals/DashboardTab";
-import { PayoutsTab } from "./referrals/PayoutsTab";
-import { EMPTY_REFERRAL, QueueSection, SubmitAction, SubmitDialog } from "./referrals/ReferralQueue";
-import { Gift, Search } from "lucide-react";
-import { AnalyticsTab } from "./referrals/AnalyticsTab";
-import { PromotersTab } from "./referrals/PromotersTab";
+import { Link, useSearchParams } from "react-router-dom";
+import { Gift } from "lucide-react";
+import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { PageFrame } from "./referrals/parts";
+import { ActionFeedback, Button, SearchInput, cn } from "../../components/ui";
 import { getAdminUser } from "../../lib/adminAuth";
-import { SettingsTab } from "./referrals/SettingsTab";
-import useIsMobile from "../../hooks/useIsMobile";
-import { ConvertDialog, EnrollDialog, customerDisplayName } from "./referrals/CustomerDialogs";
 import { formatETDate } from "../../lib/timezone";
+import { AnalyticsTab } from "./referrals/AnalyticsTab";
+import { ConvertDialog, EnrollDialog, customerDisplayName } from "./referrals/CustomerDialogs";
+import { DashboardTab } from "./referrals/DashboardTab";
+import { ErrorRow, LINK, PageFrame, ROW, Section, fd } from "./referrals/parts";
+import { PayoutsTab } from "./referrals/PayoutsTab";
+import { PromotersTab } from "./referrals/PromotersTab";
+import { EMPTY_REFERRAL, QueueSection, SubmitAction, SubmitDialog } from "./referrals/ReferralQueue";
+import { SettingsTab } from "./referrals/SettingsTab";
 
 const API = import.meta.env.VITE_API_URL || "/api";
-const D = {
-  bg: "var(--surface-page, #f3f7fa)",
-  card: "var(--surface-primary, #ffffff)",
-  border: "var(--border-default, #d7e4ef)",
-  teal: "var(--waves-ocean, #065a8c)",
-  green: "var(--waves-ring-quality, #047857)",
-  amber: "var(--waves-ring-reports, #b45309)",
-  red: "var(--waves-ring-alert, #c8312f)",
-  redBg: "var(--waves-tint-alert-bg, #fef2f2)",
-  redBorder: "var(--waves-tint-alert-border, #fecaca)",
-  alertDot: "var(--waves-ring-alert, #c8312f)",
-  text: "var(--text-primary, #1b2c5b)",
-  muted: "var(--text-secondary, #475569)",
-  white: "var(--surface-primary, #ffffff)",
-  purple: "var(--waves-ocean, #065a8c)",
-  heading: "var(--waves-navy, #1b2c5b)",
-  inputBorder: "var(--border-strong, #bfd2e2)",
-  gold: "var(--waves-gold, #ffd700)",
-  goldBorder: "var(--waves-gold-border, #e0bd00)",
-  goldInk: "var(--waves-gold-ink, #04395e)",
-  ice: "var(--waves-ice, #e3f5fd)",
-  iceBorder: "var(--waves-ice-border, #b8e3fa)",
-};
-const selectedChoice = {
-  border: `1px solid ${D.iceBorder}`,
-  background: D.ice,
-  color: D.teal,
-  fontWeight: 600,
-};
+
 function af(path, opts = {}) {
   return fetch(`${API}${path}`, {
     headers: {
@@ -64,78 +38,6 @@ function af(path, opts = {}) {
     return r.json();
   });
 }
-
-const fd = (d) => "$" + parseFloat(d || 0).toFixed(2);
-
-const inputSt = {
-  width: "100%",
-  minHeight: 44,
-  padding: "8px 12px",
-  background: D.card,
-  border: `1px solid ${D.inputBorder}`,
-  borderRadius: 10,
-  color: D.text,
-  fontSize: 16,
-  outline: "none",
-  boxSizing: "border-box",
-};
-function ReferralSearch({ className = "", ...props }) {
-  return (
-    <span className={`relative block min-w-0 ${className}`}>
-      <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-      <input {...props} type="search" enterKeyHint="search" autoComplete="off" style={{ ...inputSt, paddingLeft: 40, paddingRight: 40, minHeight: 44, fontSize: 16 }} />
-    </span>
-  );
-}
-
-const btnPrimary = {
-  padding: "10px 18px",
-  minHeight: 44,
-  borderRadius: 10,
-  border: `1px solid ${D.goldBorder}`,
-  background: D.gold,
-  color: D.goldInk,
-  fontSize: 14,
-  fontWeight: 600,
-  cursor: "pointer",
-};
-const btnQuiet = {
-  padding: "8px 14px",
-  minHeight: 44,
-  borderRadius: 10,
-  border: "1px solid transparent",
-  background: "transparent",
-  color: D.muted,
-  fontSize: 14,
-  fontWeight: 500,
-  cursor: "pointer",
-};
-const btnSmall = (background, color = D.goldInk) => {
-  const isAction = background === D.teal || background === D.green || background === D.gold;
-  return {
-    padding: "6px 12px", minHeight: 44,
-    borderRadius: 10,
-    border: `1px solid ${isAction ? D.goldBorder : "transparent"}`,
-    background: isAction ? D.gold : "transparent",
-    color: isAction ? D.goldInk : color,
-    fontSize: 14,
-    fontWeight: isAction ? 600 : 500,
-    cursor: "pointer",
-  };
-};
-
-// 44px mobile touch target (CLAUDE.md). Spread into a button's style; desktop
-// density is unchanged because it returns nothing off mobile.
-const touch = (isMobile) =>
-  isMobile
-    ? {
-        minHeight: 44,
-        minWidth: 44,
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-      }
-    : null;
 
 // The flat 6-tab bar is grouped into parent sections, each revealing its leaf
 // tabs in a sub-row. `tab` still holds the LEAF key, so every {tab === "..."}
@@ -232,11 +134,12 @@ function inboundConfirmWords(item, step2, chosen, firstName) {
   return `${rule} ${when}.${own && item.terms.atCap ? "" : mail}`;
 }
 
+const SUGGESTION_HEADINGS = { link: "Owner of the link code", code: "Owner of the code" };
+
 // One plan customer who came in through a
 // referral link or named a referrer. The office picks the referrer (a
 // suggestion or a search result), then confirms; or marks "not a referral".
 function InboundReferralCard({ item, step2, onDone, flash }) {
-  const isMobile = useIsMobile();
   const [chosen, setChosen] = useState(null);
   const [search, setSearch] = useState(item.evidence.spokenName || "");
   const [results, setResults] = useState([]);
@@ -291,116 +194,52 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
 
   const firstName = item.name.split(" ")[0] || "the customer";
   const pickRow = (c, note) => (
-    <div
-      key={c.customerId}
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 8,
-        padding: "6px 0",
-        borderBottom: `1px solid ${D.border}`,
-        fontSize: 14,
-        color: D.text,
-      }}
-    >
-      <span>
+    <div key={c.customerId} className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline border-zinc-200 py-2">
+      <span className="min-w-0 text-zinc-900 [overflow-wrap:anywhere]">
         {c.name || "(no name)"}
-        <span style={{ color: D.muted }}>
+        <span className="text-ink-secondary">
           {c.city ? ` · ${c.city}` : ""}
           {c.phone ? ` · ${c.phone}` : ""}
           {note ? ` · ${note}` : ""}
         </span>
       </span>
-      <button
-        onClick={() => setChosen(c)}
-        disabled={busy}
-        style={{ ...btnSmall(D.card, D.teal), ...selectedChoice, ...touch(isMobile) }}
-      >
-        Choose
-      </button>
+      <Button onClick={() => setChosen(c)} disabled={busy}>Choose</Button>
     </div>
   );
 
   return (
-    <div
-      style={{
-        border: `1px solid ${D.border}`,
-        borderRadius: 10,
-        padding: 14,
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-      }}
-    >
-      <div style={{ fontSize: 14, color: D.heading, fontWeight: 500 }}>
-        <a
-          href={`/admin/customers?customerId=${item.customerId}`}
-          style={{ color: D.heading }}
-        >
+    <div className={cn(ROW, "space-y-2")}>
+      <div>
+        <Link to={`/admin/customers?customerId=${item.customerId}`} className={cn(LINK, "text-16")}>
           {item.name || "(no name)"}
-        </a>
-        <span style={{ color: D.muted, fontWeight: 400 }}>
-          {item.city ? ` · ${item.city}` : ""}
-          {` · ${item.plan.tier} ${fd(item.plan.monthlyRate)}/mo · `}
-          {item.creditsNow
-            ? "plan visit done"
-            : "no completed plan visit yet"}
-        </span>
-      </div>
-      <div style={{ fontSize: 14, color: D.text }}>
-        {inboundEvidenceLine(item.evidence)}
-      </div>
-      {item.selfReferral && (
-        <div style={{ fontSize: 14, color: D.muted }}>
-          The link code belongs to this customer's own household.
+        </Link>
+        <div className="text-ink-secondary">
+          {item.city ? `${item.city} · ` : ""}
+          {`${item.plan.tier} ${fd(item.plan.monthlyRate)}/mo · `}
+          {item.creditsNow ? "plan visit done" : "no completed plan visit yet"}
         </div>
+      </div>
+      <div>{inboundEvidenceLine(item.evidence)}</div>
+      {item.selfReferral && (
+        <div className="text-ink-secondary">The link code belongs to this customer's own household.</div>
       )}
       {chosen ? (
-        <div
-          style={{
-            background: D.bg,
-            borderRadius: 8,
-            padding: 10,
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-          }}
-        >
-          <div style={{ fontSize: 14, color: D.heading }}>
+        <div className="space-y-2 rounded-md bg-surface-hover p-3">
+          <div className="text-zinc-900">
             Confirm {chosen.name || "this customer"} as the referrer.{" "}
             {inboundConfirmWords(item, step2, chosen, firstName)}{" "}
             A referrer's 3rd, 5th or 10th referral also sends the usual milestone text.
           </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button
-              onClick={confirm}
-              disabled={busy}
-              style={{ ...btnPrimary, ...touch(isMobile) }}
-            >
-              {busy ? "..." : "Confirm"}
-            </button>
-            <button
-              onClick={() => setChosen(null)}
-              disabled={busy}
-              style={{ ...btnQuiet, ...touch(isMobile) }}
-            >
-              Cancel
-            </button>
-          </div>
+          <ActionSlider label="Confirm the referrer" actions={[
+            { key: "confirm", label: busy ? "Confirming…" : "Confirm", onClick: confirm, disabled: busy },
+            { key: "cancel", label: "Cancel", quiet: true, onClick: () => setChosen(null), disabled: busy },
+          ]} />
         </div>
       ) : (
         <>
           {item.suggestions.length > 0 && (
             <div>
-              <div style={{ fontSize: 14, color: D.muted }}>
-                {item.evidence.source === "link"
-                  ? "Owner of the link code"
-                  : item.evidence.source === "code"
-                    ? "Owner of the code"
-                    : "Likely referrers"}
-              </div>
+              <div className="text-ink-secondary">{SUGGESTION_HEADINGS[item.evidence.source] || "Likely referrers"}</div>
               {item.suggestions.map((c) =>
                 pickRow(
                   c,
@@ -414,11 +253,7 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
               )}
             </div>
           )}
-          <ReferralSearch
-            aria-label="Search referrers"
-            value={search}
-            onChange={(e) => runSearch(e.target.value)}
-          />
+          <SearchInput aria-label="Search referrers" value={search} onChange={(e) => runSearch(e.target.value)} />
           {results.map((c) =>
             pickRow({
               customerId: c.id,
@@ -428,33 +263,15 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
             }),
           )}
           {dismissing ? (
-            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8, fontSize: 14, color: D.text }}>
-              Remove {firstName} from this list for good?
-              <button
-                onClick={dismiss}
-                disabled={busy}
-                style={{ ...btnSmall(D.teal), ...touch(isMobile) }}
-              >
-                Yes, not a referral
-              </button>
-              <button
-                onClick={() => setDismissing(false)}
-                disabled={busy}
-                style={{ ...btnSmall(D.card, D.heading), ...touch(isMobile) }}
-              >
-                Cancel
-              </button>
+            <div className="space-y-2">
+              <div>Remove {firstName} from this list for good?</div>
+              <ActionSlider label="Remove from the list" actions={[
+                { key: "remove", label: "Yes, not a referral", onClick: dismiss, disabled: busy },
+                { key: "cancel", label: "Cancel", quiet: true, onClick: () => setDismissing(false), disabled: busy },
+              ]} />
             </div>
           ) : (
-            <div>
-              <button
-                onClick={() => setDismissing(true)}
-                disabled={busy}
-                style={{ ...btnQuiet, ...touch(isMobile) }}
-              >
-                Not a referral
-              </button>
-            </div>
+            <Button variant="ghost" onClick={() => setDismissing(true)} disabled={busy}>Not a referral</Button>
           )}
         </>
       )}
@@ -470,7 +287,6 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
 const thankYouNotesPage = (after) => af(`/admin/referrals/thank-you-notes?after=${encodeURIComponent(after)}`);
 
 function ThankYouNotes({ flash }) {
-  const isMobile = useIsMobile();
   // The card shows exactly one page, as the server last answered it: the rows, the count of every note owed and
   // the position of the next page come from one statement. Nothing is kept from an earlier read and nothing is
   // counted on this side, so two logins working the list cannot leave a written note or an old count on the card
@@ -541,125 +357,61 @@ function ThankYouNotes({ flash }) {
   }
   if (total === 0) return null;
   return (
-    <div
-      style={{
-        background: D.card,
-        borderRadius: 14,
-        padding: 20,
-        border: `1px solid ${D.border}`,
-        display: "flex",
-        flexDirection: "column",
-        gap: 12,
-      }}
-    >
-      <div>
-        <div style={{ fontSize: 16, fontWeight: 500, color: D.heading }}>
-          Thank-you notes to write ({total})
-        </div>
-        <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-          Write one note by hand to each member below. Each row is one friend who booked. Do not name the friend in
-          the note. Open the member to correct an address.
-        </div>
-      </div>
+    <Section title={`Thank-you notes to write (${total})`}>
+      <p className="m-0 px-4 pt-3 text-ink-secondary">
+        Write one note by hand to each member below. Each row is one friend who booked. Do not name the friend in
+        the note. Open the member to correct an address.
+      </p>
       {notes.map((note) => (
-        <div
-          key={note.referralId}
-          style={{
-            border: `1px solid ${D.border}`,
-            borderRadius: 10,
-            padding: 14,
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: 12,
-            fontSize: 14,
-            color: D.text,
-          }}
-        >
-          <div>
-            <a
-              href={`/admin/customers?customerId=${encodeURIComponent(note.memberCustomerId)}`}
-              style={{ color: D.heading, fontWeight: 500 }}
-            >
+        <div key={note.referralId} className={cn(ROW, "flex items-center justify-between gap-3")}>
+          <div className="min-w-0">
+            <Link to={`/admin/customers?customerId=${encodeURIComponent(note.memberCustomerId)}`} className={LINK}>
               {note.memberName || "(no name)"}
-            </a>
+            </Link>
             {note.addressLines.map((line, i) => (
               <div key={i}>{line}</div>
             ))}
             {!note.addressComplete && (
-              <div style={{ color: D.heading, fontWeight: 500 }}>
+              <div className="font-medium text-warn-fg">
                 {note.addressLines.length > 0 ? "Mailing address is not complete" : "No mailing address on file"}
               </div>
             )}
-            <div style={{ color: D.muted }}>
+            <div className="text-ink-secondary">
               Owed since {formatETDate(note.owedSince, { month: "short", day: "numeric", year: "numeric" })}
             </div>
           </div>
-          <button
-            onClick={() => markWritten(note)}
-            disabled={!idle}
-            style={{ ...btnSmall(D.gold), ...touch(isMobile) }}
-          >
+          <Button className="shrink-0" onClick={() => markWritten(note)} disabled={!idle}>
             {busyId === note.referralId ? "Saving..." : "Mark written"}
-          </button>
+          </Button>
         </div>
       ))}
       {(nextCursor || after) && (
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, fontSize: 14, color: D.text }}>
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
           <span>
             Showing {after ? "the next" : "the oldest"} {notes.length} of {total}.
           </span>
-          {after && (
-            <button
-              onClick={() => goTo("")}
-              disabled={!idle}
-              style={{ ...btnSmall(D.card, D.heading), ...touch(isMobile) }}
-            >
-              First page
-            </button>
-          )}
-          {nextCursor && (
-            <button
-              onClick={() => goTo(nextCursor)}
-              disabled={!idle}
-              style={{ ...btnSmall(D.card, D.heading), ...touch(isMobile) }}
-            >
-              Next page
-            </button>
-          )}
+          {after && <Button onClick={() => goTo("")} disabled={!idle}>First page</Button>}
+          {nextCursor && <Button onClick={() => goTo(nextCursor)} disabled={!idle}>Next page</Button>}
         </div>
       )}
-    </div>
+    </Section>
   );
 }
 
-function ErrorRow({ what, onRetry }) {
-  return (
-    <div
-      role="alert"
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 12,
-        flexWrap: "wrap",
-        padding: "10px 14px",
-        borderRadius: 10,
-        background: D.redBg,
-        border: `1px solid ${D.redBorder}`,
-        color: D.red,
-        fontSize: 14,
-      }}
-    >
-      <span>Could not load {what}. This is not an empty list.</span>
-      {onRetry && (
-        <button onClick={onRetry} style={btnSmall(D.gold)}>
-          Retry
-        </button>
-      )}
-    </div>
-  );
+function QueueTab({ inbound, queue, errors, isAdmin, onRetry, flash, onStatus, onConvert }) {
+  return <div className="space-y-4">
+    {errors.inbound && <ErrorRow what="inbound referrals needing confirmation" onRetry={onRetry} />}
+    {inbound.items.length > 0 && (
+      <Section title={`Needs confirmation (${inbound.items.length})`}>
+        <p className="m-0 px-4 pt-3 text-ink-secondary">{inboundIntro(inbound.step2)}</p>
+        {inbound.items.map((item) => (
+          <InboundReferralCard key={item.customerId} item={item} step2={inbound.step2} onDone={onRetry} flash={flash} />
+        ))}
+      </Section>
+    )}
+    <ThankYouNotes flash={flash} />
+    <QueueSection queue={queue} failed={errors.queue} isAdmin={isAdmin} onRetry={onRetry} onStatus={onStatus} onConvert={onConvert} />
+  </div>;
 }
 
 const PROMOTERS_PAGE_SIZE = 50;
@@ -906,16 +658,6 @@ export default function ReferralsPageV2() {
     }
   };
 
-  // Editing after a pick is handled in searchCustomers. The picked result unmounts, so focus moves to the next field.
-  const pickConvertCustomer = (c) => {
-    custReq.current += 1;
-    setConvertModal((m) => ({ ...m, customerId: c.id }));
-    setCustSearch(customerDisplayName(c));
-    setCustResults([]);
-    setConvertError("");
-    tierSelectRef.current?.focus();
-  };
-
   const handleConvert = async () => {
     if (!convertModal || inFlight.current.has("convert")) return;
     // Text in the search field means a customer link was intended; it is
@@ -1021,38 +763,36 @@ export default function ReferralsPageV2() {
     setSubmitting(false);
   };
 
+  // Editing after a pick is handled in searchCustomers. The picked result unmounts, so focus moves to the next field.
+  const pickConvertCustomer = (c) => {
+    custReq.current += 1;
+    setConvertModal((m) => ({ ...m, customerId: c.id }));
+    setCustSearch(customerDisplayName(c));
+    setCustResults([]);
+    setConvertError("");
+    tierSelectRef.current?.focus();
+  };
+
   if (loading) {
     return (
-      <div>
-        {" "}
-        <AdminCommandHeader title="Referrals" icon={Gift} />{" "}
-        <div style={{ color: D.muted, padding: 60, textAlign: "center" }}>
-          Loading referral program...
-        </div>{" "}
-      </div>
+      <PageFrame>
+        <AdminCommandHeader title="Referrals" icon={Gift} />
+        <ActionFeedback className="py-6">Loading referral program...</ActionFeedback>
+      </PageFrame>
     );
   }
 
   const activeGroup =
     REFERRALS_TAB_GROUPS.find((g) => g.tabs.includes(tab)) ||
     REFERRALS_TAB_GROUPS[0];
+  const queueLabel = loadErrors.queue || loadErrors.inbound ? "Queue" : `Queue (${queue.length + inbound.items.length})`;
 
   return (
     <PageFrame>
       <AdminCommandHeader
         title="Referrals"
         icon={Gift}
-        sections={REFERRALS_TAB_GROUPS.map((g) =>
-          g.key === "queue"
-            ? {
-                key: g.key,
-                label:
-                  loadErrors.queue || loadErrors.inbound
-                    ? g.label
-                    : `${g.label} (${queue.length + inbound.items.length})`,
-              }
-            : { key: g.key, label: g.label },
-        )}
+        sections={REFERRALS_TAB_GROUPS.map(({ key, label }) => ({ key, label: key === "queue" ? queueLabel : label }))}
         activeKey={activeGroup.key}
         onSectionChange={(key) => {
           const g = REFERRALS_TAB_GROUPS.find((x) => x.key === key);
@@ -1069,96 +809,33 @@ export default function ReferralsPageV2() {
         onSecondaryChange={setTab}
         secondaryAriaLabel="Referrals sub-section"
       />
-      {msg && (
-        <div
-          style={{
-            padding: "8px 14px",
-            borderRadius: 10,
-            background: msg.includes("Error") ? D.redBg : D.bg,
-            border: `1px solid ${msg.includes("Error") ? D.redBorder : D.border}`,
-            color: msg.includes("Error") ? D.red : D.heading,
-            fontSize: 14,
-            marginBottom: 16,
-          }}
-        >
-          {msg}
-        </div>
-      )}
-      {/* DASHBOARD */}
-      {tab === "dashboard" && (
-        <DashboardTab stats={stats} queue={queue} promoters={promoters} errors={loadErrors} onRetry={load} />
-      )}
-      {/* QUEUE */}
-      {tab === "queue" && (
-        <div className="space-y-4">
-          <SubmitAction onClick={() => setSubmitOpen(true)} />
-          {loadErrors.inbound && (
-            <ErrorRow what="inbound referrals needing confirmation" onRetry={load} />
-          )}
-          {inbound.items.length > 0 && (
-            <div
-              style={{
-                background: D.card,
-                borderRadius: 14,
-                padding: 20,
-                border: `1px solid ${D.border}`,
-                display: "flex",
-                flexDirection: "column",
-                gap: 12,
-              }}
-            >
-              <div>
-                <div style={{ fontSize: 16, fontWeight: 500, color: D.heading }}>
-                  Needs confirmation ({inbound.items.length})
-                </div>
-                <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-                  {inboundIntro(inbound.step2)}
-                </div>
-              </div>
-              {inbound.items.map((item) => (
-                <InboundReferralCard
-                  key={item.customerId}
-                  item={item}
-                  step2={inbound.step2}
-                  onDone={load}
-                  flash={flash}
-                />
-              ))}
-            </div>
-          )}
-          <ThankYouNotes flash={flash} />
-          <QueueSection queue={queue} failed={loadErrors.queue} isAdmin={isAdmin} onRetry={load} onStatus={handleStatusChange}
-            onConvert={(r) => setConvertModal({ id: r.id, name: r.referee_name || r.referral_first_name, customerId: "", tier: "", monthlyValue: "" })} />
-          {submitOpen && <SubmitDialog form={refForm} onChange={(change) => setRefForm((f) => ({ ...f, ...change }))}
-            submitting={submitting} error={submitError} onSubmit={handleSubmitRef} onClose={closeSubmit} />}
-        </div>
-      )}
-      {/* PROMOTERS */}
-      {tab === "promoters" && (
-        <PromotersTab rows={promoterRows} search={search} onSearch={setSearch} busy={promoterBusy} error={promoterError}
-          firstPageError={loadErrors.promotersTab} hasMore={promoterHasMore} onReload={load} onCopy={copyLink}
+      <div className="space-y-4">
+        {msg && <ActionFeedback error={msg.includes("Error")}>{msg}</ActionFeedback>}
+        {tab === "queue" && <SubmitAction onClick={() => setSubmitOpen(true)} />}
+        {{
+          dashboard: () => <DashboardTab stats={stats} queue={queue} promoters={promoters} errors={loadErrors} onRetry={load} />,
+          queue: () => <QueueTab inbound={inbound} queue={queue} errors={loadErrors} isAdmin={isAdmin} onRetry={load} flash={flash}
+            onStatus={handleStatusChange}
+            onConvert={(r) => setConvertModal({ id: r.id, name: r.referee_name || r.referral_first_name, customerId: "", tier: "", monthlyValue: "" })} />,
+          promoters: () => <PromotersTab rows={promoterRows} search={search} onSearch={setSearch} busy={promoterBusy} error={promoterError}
+            firstPageError={loadErrors.promotersTab} hasMore={promoterHasMore} onReload={load} onCopy={copyLink}
           onEnroll={() => setEnrollModal(true)}
-          onRetry={() => fetchPromoters(...promoterLast.current)}
-          onMore={() => fetchPromoters(search.trim(), promoterPage + 1)} />
-      )}
-      {/* PAYOUTS */}
-      {tab === "payouts" && (
-        <PayoutsTab payouts={payouts} failed={loadErrors.payouts} onRetry={load} approvingId={approvingId}
-          error={payoutError} onApprove={handleApprovePayout} />
-      )}
-      {/* SETTINGS */}
-      {tab === "settings" && (
-        <SettingsTab settings={settings} step2={settingsStep2} draft={settingsEditing} onDraft={setSettingsEditing}
-          onSave={handleSaveSettings} failed={settingsError} onRetry={loadSettings} />
-      )}
-      {/* ANALYTICS */}
-      {tab === "analytics" && <AnalyticsTab analytics={analytics} failed={analyticsError} onRetry={loadAnalytics} />}
-      {/* CONVERT MODAL */}
+            onRetry={() => fetchPromoters(...promoterLast.current)}
+            onMore={() => fetchPromoters(search.trim(), promoterPage + 1)} />,
+          payouts: () => <PayoutsTab payouts={payouts} failed={loadErrors.payouts} onRetry={load} approvingId={approvingId}
+            error={payoutError} onApprove={handleApprovePayout} />,
+          settings: () => <SettingsTab settings={settings} step2={settingsStep2} draft={settingsEditing} onDraft={setSettingsEditing}
+            onSave={handleSaveSettings} failed={settingsError} onRetry={loadSettings} />,
+          analytics: () => <AnalyticsTab analytics={analytics} failed={analyticsError} onRetry={loadAnalytics} />,
+        }[tab]()}
+      </div>
       {convertModal && <ConvertDialog draft={convertModal} onDraft={(change) => setConvertModal((m) => ({ ...m, ...change }))}
         search={custSearch} onSearch={searchCustomers} results={custResults} onPick={pickConvertCustomer} tierRef={tierSelectRef}
         pending={convertPending} error={convertError} onConvert={handleConvert} onClose={closeConvert} />}
       {enrollModal && <EnrollDialog search={custSearch} onSearch={searchCustomers} results={custResults} onPick={handleEnroll}
         pending={enrollPending} error={enrollError} onClose={closeEnroll} />}
+      {submitOpen && <SubmitDialog form={refForm} onChange={(change) => setRefForm((f) => ({ ...f, ...change }))}
+        submitting={submitting} error={submitError} onSubmit={handleSubmitRef} onClose={closeSubmit} />}
     </PageFrame>
   );
 }
