@@ -20,7 +20,7 @@ import MobileListFilters from "../../../components/admin/MobileListFilters";
 import SafeMarkdown from "../../../components/SafeMarkdown";
 import { useUnsavedLeaveGuard } from "../../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../../utils/admin-fetch";
-import { ADMIN_ARTICLE_TEXT, ADMIN_ARTICLE_THEME, confidenceLabel, formatDate, parseArray, plainLabel, withoutRepeatedTitle } from "./config";
+import { ADMIN_ARTICLE_TEXT, ADMIN_ARTICLE_THEME, LEAVE_UNSAVED, confidenceLabel, formatDate, parseArray, plainLabel, withoutRepeatedTitle } from "./config";
 
 const WRITTEN_EXCLUDE_SOURCES = "auto-sync,wiki-sync,wiki-import,email-division-fact-register,lawn-archive";
 
@@ -204,7 +204,7 @@ function useEntryEditor(selected, confirm) {
 
   // Makes the move at once when nothing is unsaved; otherwise asks first.
   const leaveThen = useCallback(async (move) => {
-    const stay = dirty && !(await confirm("Leave without saving your changes?", { confirmLabel: "Discard changes", cancelLabel: "Keep editing" }));
+    const stay = dirty && !(await confirm(...LEAVE_UNSAVED));
     if (!stay) move();
   }, [dirty, confirm]);
 

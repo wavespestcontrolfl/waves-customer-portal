@@ -15,6 +15,7 @@ const send = (path, method, body) => adminFetch(`${BASE}${path}`, { method, ...(
 const reviewKey = (text, warnings) => `${text}\n${warnings.map((w) => `${w.code}:${(w.words || []).join(',')}`).join(';')}`;
 
 // Tells the tab while a card has its edit form open, so a late action elsewhere never navigates away from (or closes) it.
+// The form adds a third "true" once someone typed in it: the tab then asks before a move that would drop that typing.
 function useReportEditing(id, mode, onEditing) {
   const editing = mode === "edit";
   useEffect(() => {
@@ -104,6 +105,7 @@ export function DraftActions({ fact, ownerActions, onDone, onStale, onEditing })
         initial={fact}
         loadCurrent={() => send(`/${fact.id}`, "GET")}
         onStale={onStale}
+        onTyped={() => onEditing?.(fact.id, true, true)}
         onCancel={() => setMode("view")}
         onSubmit={async (values) => { await send(`/${fact.id}`, "PATCH", values); setMode("view"); onDone("Draft saved."); }}
       />
@@ -160,6 +162,7 @@ export function ApprovedActions({ fact, onDone, onStale, onEditing }) {
         initial={fact}
         loadCurrent={() => send(`/${fact.id}`, "GET")}
         onStale={onStale}
+        onTyped={() => onEditing?.(fact.id, true, true)}
         onCancel={() => setMode("view")}
         onSubmit={async (values) => {
           const saved = await send(`/${fact.id}`, "PATCH", values);
