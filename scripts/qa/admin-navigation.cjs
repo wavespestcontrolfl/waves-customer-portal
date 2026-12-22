@@ -59,6 +59,7 @@ async function main() {
         '/admin/intelligence-bar/threads/latest': { thread: null },
         '/admin/claude-ideas/status': { enabled: false },
         '/admin/intelligence-bar/tasks': { tasks: [] },
+        '/admin/intelligence-bar/waiting': { waiting: [] },
       };
       if (!Object.hasOwn(fixtures, api)) {
         report.unmatched.push(api);

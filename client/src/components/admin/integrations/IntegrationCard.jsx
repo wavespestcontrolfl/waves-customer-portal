@@ -1,19 +1,7 @@
 // admin-ui-standard: v1
 import React from "react";
 import { Badge, cn } from "../../ui";
-
-export function IntegrationLogoTile({ logo, name }) {
-  const initial = (name || "?").trim().charAt(0).toUpperCase();
-  return (
-    <span className="waves-integration-logo-tile" aria-hidden="true">
-      {logo ? (
-        <img src={logo} alt="" className="waves-integration-logo-img" />
-      ) : (
-        <span>{initial}</span>
-      )}
-    </span>
-  );
-}
+import { BrandLogo } from "../BrandLogo";
 
 export default function IntegrationCard({ item, onOpen }) {
   const hasProblem = item.state === "needs_attention" || item.state === "expiring";
@@ -34,7 +22,7 @@ export default function IntegrationCard({ item, onOpen }) {
       )}
     >
       <div className="grid w-full grid-cols-[40px_minmax(0,1fr)_auto] items-center gap-2.5">
-        <IntegrationLogoTile logo={item.logo} name={item.name} />
+        <BrandLogo logo={item.logo} name={item.name} />
         <div className="min-w-0">
           <div className="truncate text-14 font-medium leading-[1.4] text-ink-primary">
             {item.name}

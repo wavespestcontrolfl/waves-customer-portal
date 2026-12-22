@@ -22,13 +22,13 @@ Codes assigned in original insertion order from `20260401000019_inventory.js:50-
 | 14   | SprinklerJet              | online                |
 | 15   | SeedBarn                  | online                |
 | 16   | Reinders                  | distributor           |
-| 17   | Sun Spot Supply           | regional              |
+| 17   | Sun Spot Supply           | removed 2026-12-22, do not reuse |
 | 18   | Golf Course Lawn Store    | online                |
 | 19   | Geoponics                 | manufacturer_direct   |
 | 20   | Target Specialty Products | distributor           |
 | 21   | BWI Companies             | distributor           |
 | 22   | Helena Agri-Enterprises   | distributor           |
-| 23   | TruGreen                  | competitor_reference  |
+| 23   | TruGreen                  | removed (a competitor), do not reuse |
 | 24   | Gemplers                  | online                |
 | 25   | Sticker Mule              | online                |
 | 26   | Walmart Business          | online                |
