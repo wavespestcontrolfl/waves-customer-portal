@@ -2598,7 +2598,7 @@ export default function ReferralsPageV2() {
                   onChange={(e) =>
                     setConvertModal((m) => ({ ...m, tier: e.target.value }))
                   }
-                  style={{ ...inputSt, appearance: "auto" }}
+                  style={{ ...inputSt, height: 44 }}
                 >
                   {" "}
                   <option value="">Select tier...</option>{" "}

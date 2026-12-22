@@ -99,7 +99,8 @@ const PROMPT_TAKES_WORDS = () => true;
 const D = {
   bg: "#F1F5F9",
   card: "#FFFFFF",
-  border: "#E2E8F0",
+  // Follows the admin theme: a typed light gray drew bright lines in dark mode.
+  border: "var(--border-default, #E2E8F0)",
   teal: "#0A7EC2",
   green: "#16A34A",
   amber: "#F0A500",
@@ -1284,7 +1285,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
             display: "flex",
             alignItems: "center",
             gap: 12,
-            borderBottom: `1px solid ${D.border}44`,
+            borderBottom: `1px solid ${D.border}`,
           }}
         >
           {" "}
@@ -1467,7 +1468,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
               display: "flex",
               flexWrap: "wrap",
               gap: 6,
-              borderBottom: `1px solid ${D.border}22`,
+              borderBottom: `1px solid ${D.border}`,
             }}
           >
             {quickActions.map((a) => (
@@ -1514,7 +1515,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
                   height: 13,
                   borderRadius: 6,
                   marginBottom: 6,
-                  background: `linear-gradient(90deg, ${D.border}44, ${D.border}88, ${D.border}44)`,
+                  background: `linear-gradient(90deg, ${D.border}, ${D.border}, ${D.border})`,
                   backgroundSize: "200% 100%",
                   animation: "shimmer 1.5s ease infinite",
                   width: `${w}%`,
@@ -1540,7 +1541,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
           <div
             style={{
               padding: "10px 18px",
-              borderTop: `1px solid ${D.border}33`,
+              borderTop: `1px solid ${D.border}`,
               display: "flex",
               gap: 8,
               alignItems: "flex-end",
@@ -1604,7 +1605,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
         <div
           style={{
             padding: "6px 18px",
-            borderTop: `1px solid ${D.border}22`,
+            borderTop: `1px solid ${D.border}`,
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
@@ -2300,7 +2301,7 @@ function ThreadList({ threads, loading, failed, openError, onRetry, onOpen, vari
           minHeight: light ? 52 : 0,
           background: light ? "#FFFFFF" : "transparent",
           border: "none",
-          borderBottom: light ? "0.5px solid #E4E4E7" : `1px solid ${D.border}22`,
+          borderBottom: light ? "0.5px solid #E4E4E7" : `1px solid ${D.border}`,
           borderRadius: light ? 0 : 6,
           cursor: "pointer",
           textAlign: "left",

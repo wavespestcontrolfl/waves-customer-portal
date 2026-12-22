@@ -674,7 +674,7 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
     <div className="flex min-h-14 flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
         <div className="break-all font-medium text-ink-primary u-nums">{g.name}</div>
-        {g.description && <div className="mt-1 text-ui-caption text-ink-secondary">{g.description}</div>}
+        {g.description && <div className="mt-1 text-ui-caption text-ink-secondary [overflow-wrap:anywhere]">{g.description}</div>}
         {!g.readByCode && <div className="mt-1 text-ui-caption text-ink-secondary">Set in Railway, but no code reads it.</div>}
         {g.value !== null && g.value !== g.value.trim() && (
           <div className="mt-1 text-ui-caption text-ink-secondary">The value has extra spaces. Some readers ignore them and some do not; remove them.</div>
