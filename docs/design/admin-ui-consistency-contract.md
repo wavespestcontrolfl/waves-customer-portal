@@ -2,7 +2,7 @@
 
 **Current standard • December 20, 2026**
 
-Use this guide for every new, refreshed or audited staff admin page, including its dialogs, sheets and drawers. It governs layout and appearance when older design notes, acceptance records or the original redesign spec disagree. Update the relevant section here when a shared pattern changes. Record the reason in [the decision log](DECISIONS.md).
+Use this guide for every new, refreshed or audited staff admin page, including its dialogs, sheets and drawers. It governs layout and appearance when older design notes, acceptance records or the original redesign spec disagree. Update the relevant section here when a shared pattern changes. Record the reason as a new file in [the decisions folder](decisions/README.md).
 
 Migrate one page or shared component at a time. Leave the surrounding style intact during unrelated fixes. Customer-facing pages keep their own design. Preserve Customers status colors and Autopilot green.
 

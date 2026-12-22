@@ -78,7 +78,7 @@ Coding: read `CLAUDE.md`, load only relevant skills. For staff admin layout and 
 
 ## Out of scope (do not flag)
 
-- `client/dist/**`, `waves-customer-portal.tar.gz`, `errors.log`, `docs/design/DECISIONS.md` (append-only), cross-timezone concerns (Eastern-only), unrequested inline-style-to-Tailwind rewrites.
+- `client/dist/**`, `waves-customer-portal.tar.gz`, `errors.log`, `docs/design/DECISIONS.md` (closed log), `docs/design/decisions/**`, cross-timezone concerns (Eastern-only), unrequested inline-style-to-Tailwind rewrites.
 - Settled rulings: one-time completion gate removed (#3013); `ESTIMATE_DEPOSIT_REQUIRED` stays off; lawn IS WaveGuard-tier-discountable; `deposit_credit` credits face value; missed surcharges are forward-only.
 
 ## Maintaining this file

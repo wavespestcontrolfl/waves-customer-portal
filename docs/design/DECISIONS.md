@@ -4,21 +4,7 @@ A running log of design and architectural decisions for the Waves Portal. Each e
 
 **Why this file exists:** six months from now, when someone asks "why are all our buttons uppercase?" or "why is there no dark mode?", this file is the answer. Without it, the decision gets re-litigated every time a new pair of eyes looks at the system.
 
-**Format:** append new entries at the bottom. Never edit or delete old entries — if a decision is reversed, add a new entry explaining the reversal. The log is immutable.
-
-**Entry template:**
-
-```
-## [Date] — [Short title of decision]
-
-**Decision:** [one-sentence statement of what was decided]
-
-**Context:** [what was the question or situation]
-
-**Reasoning:** [why this choice over alternatives]
-
-**Revisit if:** [what would prompt reconsideration]
-```
+**This file is closed.** It holds decisions through Dec 23, 2026. A new decision gets its own file in [`docs/design/decisions/`](decisions/README.md), which has the rule and the template. `npm run check:domain-rules` fails on an entry dated 2026-12-24 or later here. Never edit or delete the entries below; if one is reversed, add a new file that explains the reversal.
 
 ---
 
