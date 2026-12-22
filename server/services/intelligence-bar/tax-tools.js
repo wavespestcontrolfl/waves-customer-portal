@@ -349,7 +349,7 @@ async function getQuarterlyEstimate(quarter) {
     quarter: q,
     ...est,
     estimated_state: 0, // Florida has no state income tax
-    note: 'Same calculation as the Tax page quarterly estimate. Rough projection, not the IRS Form 2210 annualized-income worksheet. Assumes a flat 22% federal bracket (no standard deduction or QBI); SE tax is 15.3% on 92.35% of net earnings with 50% deducted before income tax; YTD net income (deductible expenses; sales tax excluded from revenue) is annualized over the elapsed months, and 1040-ES payments recorded as PAID (through the selected quarter) are credited. Deductions count expenses-table rows only — synced processing fees and equipment depreciation are NOT subtracted, so the figure errs toward overpayment. Florida has no state income tax. Consult your CPA for precise calculations.',
+    note: 'Same calculation as the Tax page quarterly estimate. Rough projection, not the IRS Form 2210 annualized-income worksheet. Assumes a flat 22% federal bracket (no standard deduction or QBI); SE tax is 15.3% on 92.35% of net earnings with 50% deducted before income tax; YTD net income (deductible expenses; sales tax excluded from revenue) is annualized over the elapsed months, and 1040-ES payments recorded as PAID (through the selected quarter) are credited. Synced processing fees and equipment depreciation are NOT subtracted, so the figure may overstate the payment. Florida has no state income tax. Consult your CPA for precise calculations.',
   };
 }
 
@@ -380,10 +380,6 @@ async function getPnl(period) {
     const revenue = await db('payments').where('status', 'paid').whereBetween('payment_date', [startDate, endDate])
       .sum('amount as total').count('* as count').first().catch(() => ({ total: 0, count: 0 }));
 
-    // COGS (product costs from service records)
-    const cogs = await db('service_records').whereBetween('service_date', [startDate, endDate]).where('status', 'completed')
-      .sum('product_cost as products').sum('total_job_cost as total').first().catch(() => ({ products: 0, total: 0 }));
-
     // Operating expenses
     const opex = await db('expenses').whereBetween('expense_date', [startDate, endDate])
       .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
@@ -391,17 +387,12 @@ async function getPnl(period) {
       .groupBy('expense_categories.name').orderByRaw('SUM(amount) DESC').catch(() => []);
 
     const totalRevenue = parseFloat(revenue?.total || 0);
-    const totalCogs = parseFloat(cogs?.total || 0);
-    const grossProfit = totalRevenue - totalCogs;
     const totalOpex = opex.reduce((s, e) => s + parseFloat(e.total || 0), 0);
-    const netIncome = grossProfit - totalOpex;
+    const netIncome = totalRevenue - totalOpex;
 
     return {
       period, date_range: { from: startDate, to: endDate },
       revenue: Math.round(totalRevenue),
-      cogs: Math.round(totalCogs),
-      gross_profit: Math.round(grossProfit),
-      gross_margin_pct: totalRevenue > 0 ? Math.round(grossProfit / totalRevenue * 100) : 0,
       operating_expenses: Math.round(totalOpex),
       opex_breakdown: opex.map(e => ({ category: e.name || 'Other', amount: Math.round(parseFloat(e.total || 0)) })),
       net_income: Math.round(netIncome),

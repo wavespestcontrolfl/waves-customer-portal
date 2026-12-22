@@ -172,7 +172,9 @@ describe('bank lines -> money out', () => {
     const { totals } = classifySpend([
       line({ account: 'card-f', amount: 120, category: 'Supplies' }),
       line({ account: 'checking-a', amount: 60, category: 'Vehicle Expenses' }),
-      line({ account: 'card-f', amount: 200, category: 'Software & Technology' }),
+      line({ account: 'card-f', amount: 170, category: 'Software & Technology' }),
+      line({ account: 'card-f', amount: 30, category: 'AI Tools' }),
+      line({ account: 'card-f', amount: 25, category: 'Tools & Equipment', description: 'SITEONE LANDSCAPE' }),
       line({ account: 'checking-b', amount: 10, description: 'ANTHROPIC API' }),
       line({ account: 'card-f', amount: 2675, description: 'RETURNED MOBILE ACH' }),
       line({ account: 'checking-a', amount: 800, description: 'MERCURY TRANSFER PAYROLL' }),
@@ -181,7 +183,7 @@ describe('bank lines -> money out', () => {
       line({ account: 'checking-a', amount: 5, day: '2026-11-02' }),
       line({ account: 'checking-a', amount: 7, direction: 'credit', description: 'ZELLE FROM SOMEONE' }),
     ], opts);
-    expect(totals).toEqual({ products_fuel: 180, ai_software: 210, card_payments_off_feed: 0, other_spending: 0 });
+    expect(totals).toEqual({ products_fuel: 180, ai_software: 210, card_payments_off_feed: 0, other_spending: 25 });
   });
 });
 

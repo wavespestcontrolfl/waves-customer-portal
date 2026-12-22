@@ -2,7 +2,7 @@ const db = require('../models/db');
 const { normalizePhone } = require('../utils/phone');
 const { samePremiseDisplay, parseDisplayAddress } = require('./lead-address-unverified');
 const { normalizeUnitLine, unitLineValueKey } = require('../utils/address-normalizer');
-const { DRAFT_ELIGIBLE_SQL } = require('./estimate-draft-retire');
+const { DRAFT_ELIGIBLE_SQL, DRAFT_UNUSED_SQL } = require('./estimate-draft-retire');
 
 const OPEN_ESTIMATE_STATUSES = ['draft', 'scheduled', 'sent', 'viewed'];
 const AUTOMATED_ESTIMATE_LOCK_NAMESPACE = 'estimate_automation_duplicate';
@@ -356,6 +356,13 @@ async function archiveSupersededDraftInTx(trx, stale, { reason } = {}) {
  * refreshes that draft like every wizard draft (routes/public-quote.js,
  * owner-hit 2026-06-12).
  *
+ * GATE_QUOTE_TOOL_TEXT_SINCE (owner 2026-12-21) adds one more kind of shell,
+ * for a form draft made after that time (freshFormShell): the form and the
+ * wizard minutes apart. The 30 minutes, "never written" and "no lead" are then
+ * replaced by proof that only the form's own automation was there. The caller
+ * locks those rows, and the form's later pricing and auto-send stand down once
+ * the wizard quote exists (writeFormDraft, newerWizardQuote).
+ *
  * No lock beyond the caller's phone lock (the web form creates its shell
  * under the same lock). A shell that changes after the read costs nothing
  * here: nothing is taken from it. An office estimate saved for the phone
@@ -367,17 +374,85 @@ const WEB_FORM_SHELL_SOURCE = 'lead_webhook';
 // counts as waiting for its answer for 7 days.
 const CLARIFY_WAIT_WINDOW_MS = 7 * 86400000;
 
-function untouchedWebFormShells(database, last10, { now = new Date() } = {}) {
-  return database('estimates')
+// The form's own automation stamps its write with the row's own updated_at, in
+// one UPDATE. Any later write by anyone moves updated_at, and the two differ. A
+// row someone else already wrote gets no stamp, so it stays touched for good.
+const ONLY_AUTOMATION_WROTE_SQL = `(updated_at = created_at
+    OR estimate_data->'automation'->>'systemWriteAt' = extract(epoch from updated_at)::text)`;
+function systemWriteFields(conn, estimateData) {
+  const data = JSON.stringify(estimateData);
+  return {
+    estimate_data: conn.raw(
+      `CASE WHEN ${ONLY_AUTOMATION_WROTE_SQL}
+        THEN jsonb_set(?::jsonb, '{automation,systemWriteAt}', to_jsonb(extract(epoch from now())::text))
+        ELSE ?::jsonb END`,
+      [data, data],
+    ),
+    updated_at: conn.fn.now(),
+  };
+}
+
+// Any lead, soft-deleted ones too (the #6394 rule): the sweep's own lead check
+// skips a soft-deleted lead.
+const UNTOUCHED_SHELL_SQL = `(${DRAFT_ELIGIBLE_SQL}
+  AND updated_at = created_at
+  AND NOT EXISTS (SELECT 1 FROM leads WHERE leads.estimate_id = estimates.id))`;
+// The form's own lead must be found and be unworked: still new, unassigned, no
+// activity by a person. An empty form draft is not linked to its lead (lead-webhook.js
+// linkableLeadEstimateId), so that one is found by customer, made with or after the
+// draft. No lead, or one with a missing customer or type, proves nothing: it blocks.
+const FRESH_FORM_SHELL_SQL = `(${DRAFT_UNUSED_SQL}
+  AND created_at >= ?
+  AND ${ONLY_AUTOMATION_WROTE_SQL}
+  AND COALESCE((
+    SELECT bool_and((l.lead_type = 'form_submission' AND l.status = 'new' AND l.deleted_at IS NULL
+        AND l.assigned_to IS NULL AND l.customer_id = estimates.customer_id
+        AND NOT EXISTS (SELECT 1 FROM lead_activities a
+          WHERE a.lead_id = l.id AND COALESCE(a.performed_by, '') <> 'system')) IS TRUE)
+      FROM leads l
+     WHERE l.estimate_id = estimates.id
+        OR (l.estimate_id IS NULL AND l.lead_type = 'form_submission'
+          AND l.customer_id = estimates.customer_id AND l.created_at >= estimates.created_at)
+  ), false))`;
+
+const phoneIs = (query, last10) => query.whereRaw(
+  "right(regexp_replace(coalesce(customer_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [last10],
+);
+
+// A wizard quote made for the phone after this form draft.
+async function newerWizardQuote(conn, draft) {
+  const { last10 } = phoneLookupValues(draft.customer_phone);
+  if (!last10 || !require('../config/feature-gates').quoteToolTextSinceDate?.()) return false;
+  return Boolean(await phoneIs(conn('estimates'), last10)
+    .where({ source: 'quote_wizard' })
+    .whereNull('archived_at')
+    .where('created_at', '>=', draft.created_at)
+    .first('id'));
+}
+
+// The form's background pricing of its own draft. It takes the phone lock the
+// wizard writes its quote under, then writes only while no wizard quote is
+// newer than the draft, so a phone never holds two live quotes.
+async function writeFormDraft(estimateId, write, { database = db } = {}) {
+  if (!require('../config/feature-gates').quoteToolTextSinceDate?.()) return write(database);
+  const draft = await database('estimates').where({ id: estimateId }).first('customer_phone', 'created_at');
+  if (!draft) return write(database);
+  return withAutomatedEstimatePhoneLock(
+    draft.customer_phone,
+    async (trx) => ((await newerWizardQuote(trx, draft)) ? { outcome: 'wizard_quoted' } : write(trx)),
+    { database },
+  );
+}
+
+function untouchedWebFormShells(database, last10, { now = new Date(), since = null } = {}) {
+  return phoneIs(database('estimates'), last10)
     .where({ source: WEB_FORM_SHELL_SOURCE, status: 'draft' })
     .whereRaw(
-      "right(regexp_replace(coalesce(customer_phone, ''), '[^0-9]', '', 'g'), 10) = ?",
-      [last10]
+      since ? `(${UNTOUCHED_SHELL_SQL} OR ${FRESH_FORM_SHELL_SQL})` : UNTOUCHED_SHELL_SQL,
+      since ? [since] : [],
     )
-    .whereRaw(DRAFT_ELIGIBLE_SQL)
     .whereNull('sent_at')
     .whereNull('viewed_at')
-    .whereRaw('updated_at = created_at')
     // Staff work that does not move updated_at: Sold by, a logged follow-up.
     .whereNull('sold_by_set_at')
     .whereRaw('COALESCE(follow_up_count, 0) = 0')
@@ -388,11 +463,6 @@ function untouchedWebFormShells(database, last10, { now = new Date() } = {}) {
     // one must not hide the other.
     .whereRaw("COALESCE(estimate_data->'automation'->'autoSend'->>'claimedAt', '') = ''")
     .whereRaw("COALESCE(estimate_data->'automation'->'autoSend'->>'claimed_at', '') = ''")
-    // Any lead, soft-deleted ones too (the #6394 rule): the sweep's own
-    // lead check skips a soft-deleted lead.
-    .whereNotExists(function linkedToLead() {
-      this.select(database.raw('1')).from('leads').whereRaw('leads.estimate_id = estimates.id');
-    })
     // By phone, and wider than the sweep's: a text sent in the last 7 days
     // with no answer still holds the draft.
     .whereNotExists(function clarifyAskWaiting() {
@@ -445,7 +515,7 @@ function sameContact(row, { customerId, email }) {
     && String(row.customer_email || '').trim().toLowerCase() === runEmail;
 }
 
-async function onlyUntouchedWebFormShellsOpen(database, { phone, address, customerId, email, now = new Date() } = {}) {
+async function onlyUntouchedWebFormShellsOpen(database, { phone, address, customerId, email, now = new Date(), since = null } = {}) {
   const values = phoneLookupValues(phone);
   if (!database || !values.last10) return false;
   // Wider than the duplicate block's own list: an estimate that is being
@@ -455,8 +525,10 @@ async function onlyUntouchedWebFormShellsOpen(database, { phone, address, custom
     statuses: [...OPEN_ESTIMATE_STATUSES, 'sending', 'send_failed'],
   });
   if (!open.length) return false;
-  const shells = await untouchedWebFormShells(database, values.last10, { now })
+  const shells = await untouchedWebFormShells(database, values.last10, { now, since })
     .whereIn('id', open.map((row) => row.id))
+    // Held until the run's own quote commits: nobody edits the draft in between.
+    .modify((query) => { if (since) query.forUpdate(); })
     .select('id', 'address', 'customer_id', 'customer_email');
   const shellKeys = new Set((Array.isArray(shells) ? shells : [])
     .filter((row) => sameContact(row, { customerId, email }) && sameDoor(row.address, address))
@@ -475,6 +547,9 @@ module.exports = {
   listOpenEstimatesByCustomerId,
   findDuplicateEstimateByPhone,
   listOpenEstimatesByPhone,
+  newerWizardQuote,
+  systemWriteFields,
+  writeFormDraft,
   OPEN_ESTIMATE_STATUSES,
   phoneLookupValues,
   withAutomatedEstimateDedupeLocks,

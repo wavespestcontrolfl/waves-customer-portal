@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 // A customer's visit-prep photo submission (customer_visit_photos —
-// visit-prep-tech-alert.js) renders as its own persistent card: stays
-// until "Got it" like a visit card, exact copy, no customer detail on the
-// card, and the visit's date instead of a tap-through (the tech app only
-// opens today's route; Codex #5303 r1 P1).
+// visit-prep-tech-alert.js) renders as its own persistent card with the
+// visit's date as it is now, and stays until the X like a visit card.
 import '@testing-library/jest-dom/vitest';
 import { act, waitFor, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechNoticeFeed from './TechNoticeFeed';
 
@@ -45,22 +44,9 @@ describe('TechNoticeFeed — visit-prep photo card', () => {
     vi.useRealTimers();
   });
 
-  it('renders the exact copy, no "Open visit" wording, and a "Got it" dismiss', async () => {
-    stubFeed([PHOTOS]);
-    render(<TechNoticeFeed />);
-    await act(async () => { await Promise.resolve(); });
-
-    const card = await screen.findByTestId('photo-notice');
-    expect(card).toHaveTextContent('A customer sent photos for a visit on your route');
-    // No customer name/address/note ever rides this card (owner ruling,
-    // scope doc §5.4 item 4) — nothing in the fixture's payload is a
-    // customer detail, and the card renders none of it besides the fixed copy.
-    expect(screen.getByRole('button', { name: 'Got it' })).toBeInTheDocument();
-  });
-
-  it('stays until "Got it" — the 5-minute reminder timer never marks it read', async () => {
+  it('stays until the X — the 5-minute reminder timer never marks it read', async () => {
     const calls = stubFeed([PHOTOS]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('photo-notice')).toBeInTheDocument();
 
@@ -68,40 +54,30 @@ describe('TechNoticeFeed — visit-prep photo card', () => {
     expect(screen.getByTestId('photo-notice')).toBeInTheDocument();
     expect(calls.some((c) => c.url.endsWith('/read'))).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByTestId('photo-notice')).not.toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith(`/${PHOTOS.id}/dismiss`))).toBe(true);
   });
 
-  it('names the visit date and has exactly one action, "Got it" (no dead-end tap-through)', async () => {
-    stubFeed([PHOTOS]);
-    render(<TechNoticeFeed />);
-    await act(async () => { await Promise.resolve(); });
-
-    const card = await screen.findByTestId('photo-notice');
-    expect(card).toHaveTextContent("Visit on Fri, Oct 2. The photos are in that stop's Visit Brief.");
-    expect(card.querySelectorAll('button')).toHaveLength(1);
-  });
-
   it('a card already on screen takes the new date when its visit moves (same tech)', async () => {
     const moved = { ...PHOTOS, payload: { ...PHOTOS.payload, scheduled_date: '2026-10-09' } };
     stubFeed((poll) => (poll === 1 ? [PHOTOS] : [moved]));
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
-    expect(await screen.findByTestId('photo-notice')).toHaveTextContent('Visit on Fri, Oct 2.');
+    expect(await screen.findByTestId('photo-notice')).toHaveTextContent('For the visit on Fri, Oct 2');
     await act(async () => { vi.advanceTimersByTime(10_000); await Promise.resolve(); });
-    await waitFor(() => expect(screen.getByTestId('photo-notice')).toHaveTextContent('Visit on Fri, Oct 9.'));
+    await waitFor(() => expect(screen.getByTestId('photo-notice')).toHaveTextContent('For the visit on Fri, Oct 9'));
   });
 
-  it('an older card with no date still renders the copy and "Got it"', async () => {
+  it('an older card with no date still renders the copy and the X', async () => {
     stubFeed([PHOTOS_UNGROUPED]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
 
     const card = await screen.findByTestId('photo-notice');
     expect(card).toHaveTextContent('A customer sent photos for a visit on your route');
-    expect(card).not.toHaveTextContent('Visit on');
+    expect(card).not.toHaveTextContent('For the visit');
   });
 
   it('shares the visit-card cap and slot: a photo card and a visit card together are capped at two, newest first', async () => {
@@ -109,7 +85,7 @@ describe('TechNoticeFeed — visit-prep photo card', () => {
     const older = { ...PHOTOS, created_at: '2026-09-28T10:00:00Z' };
     const newer = { ...assigned, created_at: '2026-09-28T20:00:00Z' };
     stubFeed([older, newer]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
 
     expect(await screen.findByTestId('photo-notice')).toBeInTheDocument();

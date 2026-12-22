@@ -566,8 +566,27 @@ html.admin-app .admin-auth-page {
 /* The auth pages style controls inline (adminAuthStyles.js), and inline
    styles cannot express focus. Keyboard focus gets the admin ring here. */
 .admin-auth-page :is(input, button, a):focus-visible {
-  outline: 2px solid #18181B;
+  outline: 2px solid var(--auth-ring, #065a8c);
   outline-offset: 2px;
+}
+/* Same dark values as the admin shell (admin-waves.css). */
+@media (prefers-color-scheme: dark) {
+  .admin-auth-page {
+    color-scheme: dark;
+    --auth-page: #111315;
+    --auth-card: #181b1f;
+    --auth-sunken: #22262c;
+    --auth-border: #2c313a;
+    --auth-control: #3d4450;
+    --auth-text: #f4f5f6;
+    --auth-muted: #b4bac4;
+    --auth-alert-bg: rgba(239, 68, 68, 0.16);
+    --auth-alert-text: #f87171;
+    --auth-ring: #7dd3fc;
+  }
+  .admin-auth-page input::placeholder { color: var(--auth-muted); }
+  html.admin-app:has(.admin-auth-page),
+  html.admin-app:has(.admin-auth-page) body { background: #111315; }
 }
 @media (max-width: 767px) {
   .admin-shell-v2 .admin-main {

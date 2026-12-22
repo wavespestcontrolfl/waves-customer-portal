@@ -111,6 +111,19 @@ describe('Automations panel editor', () => {
     expect(detailCalls(fetchMock)).toHaveLength(2);
   });
 
+  it('says a customer search failed instead of showing no customers', async () => {
+    const fetchMock = stubFetch([]);
+    const base = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((url, options) => (String(url).includes('/admin/customers?')
+      ? Promise.resolve(response({ error: 'down' }, false, 500))
+      : base(url, options)));
+    render(<EmailAutomationsPanelV2 />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Send/ }));
+    fireEvent.change(await screen.findByRole('searchbox', { name: 'Search customer by name' }), { target: { value: 'smith' } });
+    expect(await screen.findByText(/Customers could not be searched/)).toBeInTheDocument();
+    expect(screen.queryByText('No customers found.')).not.toBeInTheDocument();
+  });
+
   it('announces the editor as a named dialog, closes on Escape and restores focus', async () => {
     stubFetch([]);
     render(<EmailAutomationsPanelV2 />);

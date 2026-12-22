@@ -577,6 +577,7 @@ async function clearServiceMenuIntakeState(customerId, dbc = db) {
 }
 
 module.exports = {
+  claimSettlement,
   recipientStillCurrent,
   delayedLeadReplyStillEligible,
   clearServiceMenuIntakeState,

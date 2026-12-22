@@ -411,11 +411,11 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
           {quiet ? (
             <div className="ui-field tech-visit-field relative">
               <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />
-              <Input className="tech-visit-control !pl-10" type="search" aria-label="Search the Waves blog" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
+              <Input className="tech-visit-control !pl-10 !pr-10" type="search" aria-label="Search the Waves blog" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
             </div>
           ) : (
             <Field label="Search the Waves blog" className="tech-visit-field">
-              <Input className="tech-visit-control" type="search" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
+              <Input className="tech-visit-control !pr-10" type="search" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
             </Field>
           )}
           <div className="tech-visit-tip-list">

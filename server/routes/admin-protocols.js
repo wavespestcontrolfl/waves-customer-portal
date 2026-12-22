@@ -44,6 +44,9 @@ const { isLaterPackageVisit } = require('../services/protocol-package-stage');
 const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
+const { loadVisitSop } = require('../services/visit-sop');
+const stepReports = require('../services/sop-step-reports');
+const { currentStockOutlook } = require('../services/procurement/stock-outlook');
 const mixRules = require('../services/product-mix-rules');
 const logger = require('../services/logger');
 const featureGates = require('../config/feature-gates');
@@ -2257,11 +2260,12 @@ router.get('/job-card/readiness', async (req, res, next) => {
     const raw = req.query.serviceIds;
     const ids = typeof raw === 'string' ? raw.split(',') : [];
     if (!ids.length || ids.length > 6 || ids.some(id => !UUID_RE.test(id))) return res.status(400).json({ error: 'Provide 1 to 6 serviceIds' });
+    const stockOutlook = await currentStockOutlook();
     const visits = await Promise.all([...new Set(ids)].map(async serviceId => {
       const unavailable = { serviceId, checkedAt: null, issues: [{ kind: 'readiness', status: 'unknown', label: 'Check unavailable' }] };
       if (!(await techOwnsVisit(req, serviceId))) return unavailable;
       try {
-        const result = await jobCard.buildJobCard(serviceId, { readinessOnly: true });
+        const result = await jobCard.buildJobCard(serviceId, { readinessOnly: true, stockOutlook });
         return result && await techOwnsVisit(req, serviceId) ? result : unavailable;
       } catch {
         return unavailable;
@@ -2279,7 +2283,7 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
     const selectedConditionalProductIds = selectedConditionalIds(req.query.selectedConditionalProductIds);
     if (!selectedConditionalProductIds) return res.status(400).json({ error: 'Invalid selectedConditionalProductIds' });
     if (!(await techOwnsVisit(req, req.params.serviceId))) return res.status(404).json({ error: 'Service not found' });
-    const card = await jobCard.buildJobCard(req.params.serviceId, { includePricing: viewerSeesPricing(req), selectedConditionalProductIds });
+    const card = await jobCard.buildJobCard(req.params.serviceId, { includePricing: viewerSeesPricing(req), selectedConditionalProductIds, stockOutlook: await currentStockOutlook() });
     if (!card) return res.status(404).json({ error: 'Service not found' });
     if (!(await techOwnsVisit(req, req.params.serviceId))) return res.status(404).json({ error: 'Service not found' });
     res.json(card);
@@ -2289,6 +2293,49 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
     if (err.statusCode === 503) return res.status(503).json({ error: err.message });
     next(err);
   }
+});
+
+// GET /api/admin/protocols/visit-sop/:serviceId — the SOP for one booked visit; ?pdf=1 is the same SOP as a PDF.
+// A finished visit answers with the SOP saved that day.
+router.get('/visit-sop/:serviceId', async (req, res, next) => {
+  try {
+    const { serviceId } = req.params;
+    if (!UUID_RE.test(serviceId)) return res.status(400).json({ error: 'Invalid service id' });
+    const sop = await techOwnsVisit(req, serviceId) && await loadVisitSop(serviceId, db, { labelCheck: true });
+    // Again after the label check: the visit may have gone to another technician meanwhile (as on the job card).
+    if (!sop || !(await techOwnsVisit(req, serviceId))) return res.status(404).json({ error: 'Service not found' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (sop.available && req.query.pdf === '1') return await sendSopPdf(res, sop);
+    const service = sop.available && { ...sop.service, pdfUrl: `/api/admin/protocols/visit-sop/${serviceId}?pdf=1` };
+    res.json(protocolCatalogForViewer(req, service ? { ...sop, service } : sop));
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/protocols/visit-sop/:serviceId/reports — "this step is wrong"
+router.post('/visit-sop/:serviceId/reports', async (req, res, next) => {
+  try {
+    const { serviceId } = req.params;
+    if (!UUID_RE.test(serviceId)) return res.status(400).json({ error: 'Invalid service id' });
+    if (!(await techOwnsVisit(req, serviceId))) return res.status(404).json({ error: 'Service not found' });
+    const { revision, step, note } = req.body || {};
+    const { statusCode, ...body } = await stepReports.reportStep({ visitId: serviceId, technicianId: req.technicianId, revision, step, note });
+    res.status(statusCode).json(body);
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/protocols/step-reports — the open reports; POST .../:id/close closes one. Neither edits an SOP.
+router.get('/step-reports', requireAdmin, async (_req, res, next) => {
+  try {
+    res.json({ reports: await stepReports.openReports() });
+  } catch (err) { next(err); }
+});
+
+router.post('/step-reports/:id/close', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid report id' });
+    const { statusCode, ...body } = await stepReports.closeReport({ id: req.params.id, outcome: req.body?.outcome, closedBy: req.technicianId });
+    res.status(statusCode).json(body);
+  } catch (err) { next(err); }
 });
 
 // GET /api/admin/protocols/truck-cards — Live printable truck cards from catalog + spreader + protocols (zero pricing)
@@ -2358,6 +2405,14 @@ async function handleProductReference(req, res) {
   return true;
 }
 
+async function sendSopPdf(res, detail) {
+  const buffer = await renderServiceSopPdf(detail);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${pdfFilenameForService(detail)}"`);
+  res.setHeader('X-SOP-Service-Id', detail.service.id);
+  res.send(buffer);
+}
+
 async function handleServiceLibraryQuery(req, res, protocols) {
   if (req.query.productId != null) return handleProductReference(req, res);
   const { services, serviceId, pdf, month, visit, grass } = req.query;
@@ -2382,12 +2437,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
         res.status(404).json({ error: detail.unavailableReason || 'No published SOP available for this service.' });
         return true;
       }
-      const buffer = await renderServiceSopPdf(detail);
-      const filename = pdfFilenameForService(detail);
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.setHeader('X-SOP-Service-Id', detail.service.id);
-      res.send(buffer);
+      await sendSopPdf(res, detail);
       return true;
     }
     res.json(protocolCatalogForViewer(req, detail));

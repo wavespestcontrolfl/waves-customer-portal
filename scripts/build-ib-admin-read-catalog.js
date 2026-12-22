@@ -33,9 +33,9 @@ const rules = require('../server/utils/admin-read-rules');
 const { omitProblem, keepProblem } = require('../server/utils/response-projection');
 const { isFreeTextName } = require('../server/utils/signed-link-redaction');
 const { isCredentialName, isStrongCredentialName } = require('../server/utils/credential-fields');
+const { loadCapabilities } = require('./lib/ib-capabilities');
 
 const ROOT = path.resolve(__dirname, '..');
-const CENSUS_FILE = path.join(ROOT, 'docs/intelligence-bar-capabilities.json');
 const OUT_FILE = path.join(ROOT, 'server/services/intelligence-bar/admin-read-catalog.json');
 const REVIEWED_FILE = path.join(ROOT, 'server/services/intelligence-bar/admin-read-reviewed.json');
 const CATALOG_VERSION = 1;
@@ -1312,7 +1312,7 @@ function labelFor(pattern, handlers) {
 }
 
 function buildCatalog({ census, reviewed = loadReviewed(), routes } = {}) {
-  const source = census || JSON.parse(fs.readFileSync(CENSUS_FILE, 'utf8'));
+  const source = census || loadCapabilities();
   const { table, opaqueMounts } = routes || routeTable();
   const judged = new Map();
   const judgeOnce = (entry) => {
@@ -1471,4 +1471,4 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { followedSources, blockedFor, matchRoutes, nameParams, uniqueParamNames, censusGets, labelFor, validateReviewedRow, resetCaches, appLevelMiddleware, appLabel, origins, touchedFiles, buildCatalog, serialize, routeTable, routerRoutes, judgeRoute, endpointFingerprint, checkReview, routeKey, loadReviewed, CENSUS_FILE, OUT_FILE, REVIEWED_FILE };
+module.exports = { followedSources, blockedFor, matchRoutes, nameParams, uniqueParamNames, censusGets, labelFor, validateReviewedRow, resetCaches, appLevelMiddleware, appLabel, origins, touchedFiles, buildCatalog, serialize, routeTable, routerRoutes, judgeRoute, endpointFingerprint, checkReview, routeKey, loadReviewed, OUT_FILE, REVIEWED_FILE };

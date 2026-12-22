@@ -170,6 +170,17 @@ describe('GET /rv', () => {
     expect(resolveShortCode).not.toHaveBeenCalled();
   });
 
+  test('?office= from the staff app wins over the scanning phone\'s location and is what gets counted', async () => {
+    const res = await fetch(`${base}/rv?office=venice`, { redirect: 'manual', headers: { 'user-agent': HUMAN_UA, 'cf-ipcountry': 'US', 'cf-iplatitude': '27.5698', 'cf-iplongitude': '-82.4265' } });
+    expect(res.headers.get('location')).toBe(reviewUrl('venice'));
+    expect(resolveShortCode.mock.calls.map((c) => c[0])).toEqual(['review-venice']);
+  });
+
+  test.each(['office=tampa', 'office=https://evil.test', 'office=', 'office=venice&office=sarasota', 'office[id]=venice', 'office=__proto__'])('?%s is ignored', async (query) => {
+    const res = await fetch(`${base}/rv?${query}`, { redirect: 'manual', headers: { 'user-agent': HUMAN_UA, 'cf-ipcountry': 'US', 'cf-iplatitude': '27.5698', 'cf-iplongitude': '-82.4265' } });
+    expect(res.headers.get('location')).toBe(reviewUrl('parrish'));
+  });
+
   test('a rejecting counter still redirects to the right office', async () => {
     resolveShortCode.mockRejectedValue(new Error('db down'));
     const res = await hit({ 'cf-iplatitude': '27.0870', 'cf-iplongitude': '-82.4046' });

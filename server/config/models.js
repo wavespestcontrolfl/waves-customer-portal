@@ -188,6 +188,7 @@ const DEFAULTS = Object.freeze({
   LAWN_CHALLENGE: 'claude-opus-5-5',
   // Live-call upset-caller check (owner 2026-11-16 "use haiku"): a tiny classifier read, Haiku 5.5.
   LIVE_CALL: 'claude-haiku-5-5',
+  VOICE_COMMAND: 'claude-haiku-5-5',
   // SiteOne deals bell end-date read (owner 2026-11-19 "B"): one small extraction per deal email, Haiku 5.5.
   DEAL_END_DATE: 'claude-haiku-5-5',
   REVIEW_PRAISE_CLASSIFIER: 'claude-haiku-5-5',
@@ -380,6 +381,10 @@ const LAWN_CHALLENGE = process.env.MODEL_LAWN_CHALLENGE || process.env.LAWN_CHAL
 // Live-call upset-caller check (services/live-call-upset-alert.js, GATE_LIVE_CALL_UPSET_ALERT). Pinned here, not on a tier:
 // the owner chose Haiku 5.5 for it (2026-11-16). Override via MODEL_LIVE_CALL.
 const LIVE_CALL = process.env.MODEL_LIVE_CALL || DEFAULTS.LIVE_CALL;
+
+// Spoken Intelligence Bar commands, short path (services/intelligence-bar/voice-fast.js, GATE_IB_VOICE_FAST). Pinned here, not
+// on a tier: the cheapest model that passes its 100-command test (owner 2026-12-21). Override via MODEL_VOICE_COMMAND.
+const VOICE_COMMAND = process.env.MODEL_VOICE_COMMAND || DEFAULTS.VOICE_COMMAND;
 
 // SiteOne deals bell end-date read (services/procurement/siteone-deal-end-date.js, GATE_SITEONE_DEAL_AI_END_DATE).
 // Pinned here, not on a tier: the owner chose Haiku 5.5 for it on the 2026-11-19 scope page (FAST is Sonnet 5,
@@ -1044,6 +1049,7 @@ module.exports = {
   VISION,
   LAWN_CHALLENGE,
   LIVE_CALL,
+  VOICE_COMMAND,
   DEAL_END_DATE,
   ALERT_CLEAR,
   EMAIL_CLASSIFY,

@@ -13,10 +13,11 @@ jest.mock('../services/technician-training-reminders', () => ({ runTechnicianTra
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => {
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-    const users = { admin: { id: '99999999-9999-4999-8999-999999999999', role: 'admin' }, tech: { id: 'tech-1', role: 'technician' } };
+    const users = { admin: { id: '99999999-9999-4999-8999-999999999999', role: 'admin' }, owner: { id: '99999999-9999-4999-8999-999999999999', role: 'admin', email: 'contact@wavespestcontrol.com' }, tech: { id: 'tech-1', role: 'technician' } };
     const user = users[token];
     if (!user) return res.status(401).json({ error: 'Admin authentication required' });
     req.technicianId = user.id;
+    req.technician = user;
     req.techRole = user.role;
     return next();
   },
@@ -317,5 +318,27 @@ describe('license status on the ET calendar', () => {
     const select = calls.technicians.find(([name]) => name === 'select')[1];
     expect(select).toContainEqual({ raw: "to_char(license_expiry, 'YYYY-MM-DD') as license_expiry" });
     expect(select).not.toContain('license_expiry');
+  });
+});
+
+describe('cleared to work alone', () => {
+  const PATH = `/licenses/${TECH}/solo-clearances`;
+  const body = { service_family: 'pest', decision: 'cleared', note: 'Rode along on five visits' };
+
+  test('only the owner account may clear or undo; the office may read; a technician may do neither', async () => {
+    table('technicians', []); table('technician_training_days', []); table('technician_solo_clearances as d', []);
+    expect((await call('POST', PATH, body, 'admin')).status).toBe(403);
+    expect((await call('POST', PATH, body, 'tech')).status).toBe(403);
+    expect((await call('GET', '/solo-clearances', undefined, 'tech')).status).toBe(403);
+    expect((await call('GET', '/solo-clearances')).json).toEqual({ canDecide: false, people: [] });
+    expect((await call('GET', '/solo-clearances', undefined, 'owner')).json.canDecide).toBe(true);
+    expect(calls.technician_solo_clearances).toBeUndefined();
+  });
+
+  test('a bad service, decision or an empty note is refused before a write', async () => {
+    for (const bad of [{ service_family: 'pool' }, { decision: 'maybe' }, { note: ' ' }]) {
+      expect((await call('POST', PATH, { ...body, ...bad }, 'owner')).status).toBe(400);
+    }
+    expect(calls.technician_solo_clearances).toBeUndefined();
   });
 });

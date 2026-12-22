@@ -37,7 +37,7 @@ const CLOSED_STATUSES = ['won', 'lost', 'disqualified', 'duplicate', 'unresponsi
 const LEADS_TOOLS = [
   {
     name: 'get_lead_overview',
-    description: `Get lead pipeline overview: total leads, active/won/lost counts, conversion rate, avg response time, and the cost to win a customer (all paid marketing in the last 90 days over the customers it won).
+    description: `Get lead pipeline overview: total leads, active/won/lost counts, conversion rate, avg response time, and the cost to win a plan customer (all paid marketing in the last 90 days over the plan customers it won; one-time customers are left out).
 Use for: "how's the pipeline?", "lead conversion rate this month?", "how many active leads?"`,
     input_schema: {
       type: 'object',
@@ -220,15 +220,15 @@ async function getLeadOverview(days) {
   const revenue = leads.filter(l => l.status === 'won')
     .reduce((s, l) => s + parseFloat(l.initial_service_value || 0) + parseFloat(l.monthly_value || 0) * 12, 0);
 
-  // Cost to win a customer: the scorecard's one figure, all paid marketing in the last 90 days
-  // over the customers it won (owner 2026-12-20), whatever `days` asks. Null when unreadable.
+  // Cost to win a plan customer: the scorecard's one figure, all paid marketing in the last 90 days
+  // over the plan customers it won (owner 2026-12-22), whatever `days` asks. Null when unreadable.
   const costToWin = await require('../../routes/admin-ads').capitalAllocationFor('quarter')
     .then(({ headline: h }) => ({
       amount: h.blendedCac,
       paid_marketing_spend: h.paidSpend,
-      customers_won_by_paid_marketing: h.blendedCustomers,
+      plan_customers_won_by_paid_marketing: h.blendedPlanCustomers,
       lifetime_value_to_cost: h.blendedLtvCac,
-      basis: 'all paid marketing in the last 90 days, over the customers it won',
+      basis: 'all paid marketing in the last 90 days, over the plan customers it won; one-time customers are left out',
     }))
     .catch(() => null);
 

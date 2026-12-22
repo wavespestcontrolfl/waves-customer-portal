@@ -10,6 +10,7 @@ const { SYSTEM_CODES } = require('./coa-seed');
 const syncBridge = require('./sync-bridge');
 const statements = require('./statements');
 const plaidReconcile = require('./plaid-reconcile');
+const { getLedgerGaps, collectLedgerGapExceptions } = require('./ledger-gaps');
 const { raiseAdminAlert } = require('../admin-alert-compose');
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -87,11 +88,8 @@ function collectArIntegrityExceptions(arIntegrity) {
   return out;
 }
 
-function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax, plaidReconciliation = null, arIntegrity = null }) {
-  const exceptions = [];
-  if (!stripeClearing.cleared) {
-    exceptions.push(`Stripe Clearing (${stripeClearing.code}) has an open balance of $${(stripeClearing.balanceCents / 100).toFixed(2)}`);
-  }
+function collectCloseExceptions({ ledgerGaps, unreviewedBankCount, salesTax, plaidReconciliation = null, arIntegrity = null }) {
+  const exceptions = collectLedgerGapExceptions(ledgerGaps);
   if (unreviewedBankCount > 0) {
     exceptions.push(`${unreviewedBankCount} bank transaction${unreviewedBankCount === 1 ? '' : 's'} still unreviewed in Tax Inbox`);
   }
@@ -99,7 +97,11 @@ function collectCloseExceptions({ stripeClearing, unreviewedBankCount, salesTax,
     exceptions.push('Florida sales tax payable shows a negative ending balance');
   }
   for (const acct of plaidReconciliation?.accounts || []) {
-    if (acct.plaid_balance_cents == null || acct.partial_feed || acct.drift_cents === 0) continue;
+    if (acct.plaid_balance_cents == null || acct.drift_cents === 0) continue;
+    if (acct.partial_feed) {
+      exceptions.push(`${acct.name} (${acct.code}) cannot be compared with the bank: its bank account is not linked`);
+      continue;
+    }
     const absDollars = (Math.abs(acct.drift_cents) / 100).toFixed(2);
     exceptions.push(`${acct.name} (${acct.code}) differs from live Plaid balance by $${absDollars}`);
   }
@@ -178,12 +180,13 @@ async function runNightlyGlSync({ now = new Date(), days = 45, conn = db } = {})
  */
 async function buildMonthlyClosePacket({ month = null, now = new Date(), conn = db } = {}) {
   const range = month ? monthRange(month) : previousMonthRange(now);
-  const [pnlAccrual, pnlCash, salesTax, trialBalance, unreviewedBankCount, plaidReconciliation, arIntegrity] = await Promise.all([
+  const [pnlAccrual, pnlCash, salesTax, trialBalance, unreviewedBankCount, ledgerGaps, plaidReconciliation, arIntegrity] = await Promise.all([
     statements.getProfitAndLoss({ from: range.from, to: range.to, basis: 'accrual', conn }),
     statements.getProfitAndLoss({ from: range.from, to: range.to, basis: 'cash', conn }),
     statements.getSalesTaxLiabilitySummary({ from: range.from, to: range.to, conn }),
     statements.getTrialBalance({ asOf: range.to, conn }),
     countUnreviewedBankTxns(conn, range),
+    getLedgerGaps({ from: range.from, to: range.to, now, conn }).catch(() => null),
     Promise.resolve(plaidReconcile.getPlaidReconciliationSnapshots({ conn })).catch(() => ({ as_of: null, accounts: [], unavailable: [] })),
     Promise.resolve(statements.getArIntegritySummary({ asOf: range.to, conn })).catch((err) => ({
       unavailable: true,
@@ -196,7 +199,7 @@ async function buildMonthlyClosePacket({ month = null, now = new Date(), conn = 
   const currentMonth = etDateString(now).slice(0, 7);
   const includePlaidExceptions = range.month === previousMonthRange(now).month || range.month === currentMonth;
   const exceptions = collectCloseExceptions({
-    stripeClearing,
+    ledgerGaps,
     unreviewedBankCount,
     salesTax,
     plaidReconciliation: includePlaidExceptions ? plaidReconciliation : null,
@@ -212,6 +215,7 @@ async function buildMonthlyClosePacket({ month = null, now = new Date(), conn = 
     salesTax,
     stripeClearing,
     unreviewedBankCount,
+    ledgerGaps,
     plaidReconciliation,
     arIntegrity,
     exceptions,
@@ -229,7 +233,7 @@ async function runMonthlyClosePacket({ month = null, now = new Date(), conn = db
   const label = monthLabel(packet.month);
   const why = packet.exceptions.length
     ? `${packet.exceptions.length} close exception${packet.exceptions.length === 1 ? '' : 's'} to check before filing DR-15.`
-    : 'Profit and loss, DR-15 sales tax, and Stripe clearing are ready in Reports.';
+    : 'Profit and loss, DR-15 sales tax, and Stripe clearing are ready on the Close page.';
   // Category 'tax' keeps the monthly close packet in KEEP_UNTIL_SETTLED_CATEGORIES so it never
   // silently expires via quiet-72h before DR-15 filing; area 'Billing' matches admin-alert-compose AREAS.
   const alert = await raiseAdminAlert('tax', {
@@ -237,7 +241,7 @@ async function runMonthlyClosePacket({ month = null, now = new Date(), conn = db
     action: `review ${label} close packet`,
     why,
     severity: 'needs-you',
-    link: `/admin/accounting?tab=reports&report=monthly-packet&month=${encodeURIComponent(packet.month)}`,
+    link: `/admin/accounting?tab=close&month=${encodeURIComponent(packet.month)}`,
     subject: { type: 'check', id: dedupeKey },
     doneWhen: 'monthly_packet_reviewed',
     who: 'person',

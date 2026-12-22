@@ -28,7 +28,7 @@ async function currentPosition() {
   });
 }
 
-async function request(path, options = {}) {
+export async function timeClockRequest(path, options = {}) {
   const response = await fetch(`${API}/api/tech/timetracking${path}`, {
     ...options,
     headers: {
@@ -40,6 +40,17 @@ async function request(path, options = {}) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `Time tracking failed (${response.status})`);
   return data;
+}
+
+// One punch, from this card or from a clock alert (TechNoticeCards). The location can take up to 7 s before the request
+// starts, so no save is open yet: the punch holds an out-of-date tab's reload until it settles (lib/reloadHolds.js).
+export function punchClock(path, { location = false, after = null } = {}) {
+  return holdReloadWhileSending('time-clock', async () => {
+    const body = location ? await currentPosition() : {};
+    await timeClockRequest(path, { method: 'POST', body: JSON.stringify(body) });
+    await after?.();
+    window.dispatchEvent(new CustomEvent('waves:time-clock-changed'));
+  });
 }
 
 function customerLabel(service) {
@@ -164,7 +175,7 @@ export default function TechTimeTrackingCard({ nextStop, visitDone = false }) {
     const mine = latest.current + 1;
     latest.current = mine;
     try {
-      const next = await request('/status');
+      const next = await timeClockRequest('/status');
       if (latest.current !== mine) return;
       setStatus(next);
       setFeedback((value) => (value?.isError ? null : value));
@@ -179,33 +190,27 @@ export default function TechTimeTrackingCard({ nextStop, visitDone = false }) {
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     // Window focus: the clock is a long-lived card on the Today page.
+    // A clock alert above the page can punch too, so its change is read here.
     window.addEventListener('focus', load);
+    window.addEventListener('waves:time-clock-changed', load);
     return () => {
       window.removeEventListener('focus', load);
+      window.removeEventListener('waves:time-clock-changed', load);
     };
   }, [load]);
 
-  const sendPunch = async (key, path, { location = false } = {}) => {
+  const act = async (key, path, { location = false } = {}) => {
     if (busy) return;
     setBusy(key);
     setFeedback(null);
     try {
-      const body = location ? await currentPosition() : {};
-      await request(path, { method: 'POST', body: JSON.stringify(body) });
-      setFeedback({ text: `${key} recorded`, isError: false });
-      await load();
-      window.dispatchEvent(new CustomEvent('waves:time-clock-changed'));
+      await punchClock(path, { location, after: () => { setFeedback({ text: `${key} recorded`, isError: false }); return load(); } });
     } catch (error) {
       setFeedback({ text: error.message, isError: true });
     } finally {
       setBusy('');
     }
   };
-
-  // A punch with the location waits up to 7 s for it before its request
-  // starts, so no save is open yet: each punch holds an out-of-date tab's
-  // reload until it settles, at any page move (lib/reloadHolds.js).
-  const act = (...args) => holdReloadWhileSending('time-clock', () => sendPunch(...args));
 
   const byHand = status ? clockSteps(status, nextStop, visitDone).byHand : null;
   return (

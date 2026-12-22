@@ -199,7 +199,7 @@ const PAYROLL_FUNDING_RE = /\bMERCURY\b/;
 const TRANSFER_RE = /\bTRANSFER\b|\bXFER\b/i;
 const AI_RE = /ANTHROPIC|CLAUDE|OPENAI|CHATGPT/;
 const SUPPLY_FUEL_RE = /SITEONE|SITE ONE|LESCO|\bSHELL\b|CHEVRON|EXXON|MOBIL\b|MARATHON|RACETRAC|WAWA|SUNOCO|CIRCLE K|SPEEDWAY|MURPHY|CITGO|VALERO/;
-const CATEGORY_LINE = { Supplies: 'products_fuel', 'Vehicle Expenses': 'products_fuel', 'Software & Technology': 'ai_software' };
+const CATEGORY_LINE = { Supplies: 'products_fuel', 'Vehicle Expenses': 'products_fuel', 'Software & Technology': 'ai_software', 'AI Tools': 'ai_software', 'Tools & Equipment': 'other_spending', Uniforms: 'other_spending' };
 
 function namesTransferTo(line, other) {
   const text = String(line.description || '');
@@ -215,6 +215,7 @@ const SPEND_RULES = [
   [(l, d, k) => k.pooled && CARD_PAYMENT_RE.test(d), 'card_payments_off_feed'],
   [(l) => CATEGORY_LINE[l.category] === 'products_fuel', 'products_fuel'],
   [(l) => CATEGORY_LINE[l.category] === 'ai_software', 'ai_software'],
+  [(l) => CATEGORY_LINE[l.category] === 'other_spending', 'other_spending'], // before the shop names: a tool from SiteOne is no product
   [(l, d) => AI_RE.test(d), 'ai_software'],
   [(l, d) => SUPPLY_FUEL_RE.test(d), 'products_fuel'],
   [() => true, 'other_spending'],

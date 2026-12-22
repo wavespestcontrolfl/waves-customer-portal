@@ -5740,7 +5740,8 @@ router.post('/:serviceId/field-finding-photo', fieldFindingPhotoLimiter, voiceFi
 // multipart: audio (the recording), duration_seconds
 // The report flow's note mic (owner ruling 2026-10-03, "always our transcriber"):
 // the clip is transcribed with the sheet's own product names and the words come
-// back for the note box, where the tech reads and edits them. Nothing is stored;
+// back for the note box, where the tech reads and edits them. Nothing is stored (except an
+// ADMIN login's clip during the 7-day pilot: services/dictation-pilot-storage.js);
 // the audit line carries sizes only. Silence answers { text: '' }.
 router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceFillGate, voiceFillDictationLimiter, voiceFillClipOwner, voiceFillClipParse, async (req, res, next) => {
   try {
@@ -5757,9 +5758,13 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     const size = `bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds}`;
     const captureMeta = formatCaptureTelemetry(req);
     const timings = result.timings || { ctxMs: 0, transcribeMs: 0 };
+    const answer = (payload) => res.json(require('../services/dictation-pilot-storage').withPilotClip(req, payload, {
+      mimeType: baseType, ext: filename.split('.').pop(), durationSeconds, surface: 'visit_note', channel: 'tech_note', context: 'service',
+      captureMeta, heard: result.text, panCount: result.panCount,
+    }));
     if (!result.ok) {
       logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=false reason=${result.reason} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
-      if (result.reason === 'nothing_heard') return res.json({ text: '' });
+      if (result.reason === 'nothing_heard') return answer({ text: '' });
       if (VOICE_FILL_VISIT_REASONS.has(result.reason)) return voiceFillVisitRefusal(res, result.reason);
       return res.status(502).json({ error: 'Transcription unavailable. Type your notes instead.' });
     }
@@ -5768,7 +5773,7 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     const formatted = formatVisitNoteTranscript(result.text, { recordName });
     const formatMs = Date.now() - formatStart;
     logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=true chars=${formatted.payload.text.length} cleaned=${formatted.cleaned} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} formatMs=${formatMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
-    return res.json(formatted.payload);
+    return answer(formatted.payload);
   } catch (err) { next(err); }
 });
 
