@@ -93,7 +93,6 @@ import {
   SmsTriageActionButton,
   NewTextButton,
   SmsListControls,
-  SmsThreadSectionHeader,
   SmsThreadRowTriageButton,
   SmsWaitBadge,
   useSmsInboxTriage,
@@ -132,7 +131,7 @@ import { formatPhone } from "../../lib/formatPhone";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
-import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
+import SmsTemplatesScreen from "./SmsTemplatesScreen";
 import { LogCallApproval, callViaBridge } from "../../components/admin/CallBridgeLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
@@ -145,11 +144,10 @@ const WorkQueue = lazyPanel(() => import("./WorkQueue"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
 const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
-const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
 const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
 // These panels draw the Messages header themselves, with their sections as its second row.
-const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates", "owed"]);
+const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates", "owed", "templates"]);
 const NotificationEventsTabV2 = lazyPanel(() => import("./NotificationEventsTabV2"));
 const CallRoutingSettingsV2 = lazyPanel(() => import("../../components/admin/CallRoutingSettingsV2"));
 const Customer360ProfileV2 = lazyPanel(
@@ -182,6 +180,7 @@ import {
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
 import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
@@ -435,8 +434,6 @@ const TABS = [
   { key: "email", label: "Email" },
   // What customers asked for inside the customer portal and nobody answered.
   { key: "portal", label: "Portal", Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count" },
-  // The Facebook page's Messenger threads; the server scopes a technician to their own customers.
-  { key: "messenger", label: "Messenger", Component: MessengerTabV2, summary: "/admin/messenger/summary", countField: "unanswered" },
   { key: "queue", label: "Queue" },
   { key: "owed", label: "Promises" },
   // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
@@ -449,7 +446,7 @@ const TABS = [
   { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
 // Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too.
-const TECH_TABS = ["sms", "emergency", "messenger", "owed"].map((key) => TABS.find((tab) => tab.key === key));
+const TECH_TABS = ["sms", "emergency", "owed"].map((key) => TABS.find((tab) => tab.key === key));
 const INBOX_TABS = TABS.filter((tab) => tab.summary);
 
 function parseCommunicationsHashTab(hashValue, tabs) {
@@ -1853,6 +1850,7 @@ export function SmsTab({
   // PR 4 — status filter chips, reply-from lock.
   const initialStatusFilter = routeNeedsResponse ? "unanswered" : place?.options.statusFilter ?? "all";
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
+  const staffChat = useStaffChatInbox({ active, customer, isAdmin: smsIsAdminRole, hash: location.hash, pile: statusFilter, search: smsSearch });
   const statusFilterRef = useRef(initialStatusFilter);
   const routeLocationKeyRef = useRef(location.key);
   const [selected360Id, setSelected360Id] = useState(null);
@@ -3966,7 +3964,7 @@ export function SmsTab({
       } }} />
   );
   return (
-    <div className={customer ? undefined : "staff-inbox-sms"}>
+    <StaffInboxPane chat={staffChat} dictation={smsDict.dictation} className={customer ? undefined : "staff-inbox-sms"}>
       {spamDialog}
       {!customer && (
         <>
@@ -4615,9 +4613,7 @@ export function SmsTab({
           <ConversationReadError error={listReadError} />
           <div className="md:max-h-[600px] md:overflow-y-auto">
             {filteredThreads.length === 0 ? (
-              <div className="p-5 text-center text-14 text-ink-secondary">
-                {smsLoadError ? "Messages are unavailable. Try refreshing the inbox." : "No conversations found."}
-              </div>
+              <EmptyTextList chat={staffChat} loadError={smsLoadError} />
             ) : (
               filteredThreads.map((t, i) => {
                 const hasUnseen = t.unread;
@@ -4625,7 +4621,7 @@ export function SmsTab({
                 const initials = getInitials(displayName);
                 return (
                   <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
-                    <SmsThreadSectionHeader waiting={waiting} index={i} />
+                    <InboxSectionStart chat={staffChat} waiting={waiting} index={i} />
                     <div
                       data-place-id={t.messages.at(-1).id} data-place-name={t.customerName}
                       data-place-detail={timeAgo(t.lastTimestamp)}
@@ -4668,6 +4664,7 @@ export function SmsTab({
                 );
               })
             )}
+            <InboxListEnd chat={staffChat} waiting={waiting} count={filteredThreads.length} />
           </div>{" "}
           {renderLoadMore("Load older conversations")}
         </Card>
@@ -4720,7 +4717,7 @@ export function SmsTab({
         </Suspense>
       )}
       </>}
-    </div>
+    </StaffInboxPane>
   );
 }
 
@@ -4851,7 +4848,7 @@ export default function CommunicationsPageV2() {
         {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
-        {activeTab === "templates" && <SmsTemplatesTabV2 />}
+        {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}
         {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>

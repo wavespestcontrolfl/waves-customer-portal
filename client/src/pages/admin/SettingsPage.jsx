@@ -669,12 +669,31 @@ function filterFeatureGates(gates, query) {
   );
 }
 
+// One or two plain sentences, with the full note a tap away. The confirm
+// dialog always shows the full description (GateFlipDialog).
+function GateDescription({ gate: { name, description, summary } }) {
+  if (!description) return null;
+  return (
+    <>
+      <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>
+      {summary && summary !== description && (
+        <details>
+          <summary aria-label={`Details for ${name}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
+            Details
+          </summary>
+          <p className="break-words pb-1 text-ui-caption text-ink-secondary">{description}</p>
+        </details>
+      )}
+    </>
+  );
+}
+
 function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
   return (
     <div className="flex min-h-14 flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
         <div className="break-all font-medium text-ink-primary u-nums">{g.name}</div>
-        {g.description && <div className="mt-1 text-ui-caption text-ink-secondary">{g.description}</div>}
+        <GateDescription gate={g} />
         {!g.readByCode && <div className="mt-1 text-ui-caption text-ink-secondary">Set in Railway, but no code reads it.</div>}
         {g.value !== null && g.value !== g.value.trim() && (
           <div className="mt-1 text-ui-caption text-ink-secondary">The value has extra spaces. Some readers ignore them and some do not; remove them.</div>
@@ -776,11 +795,10 @@ function FeatureGatesTab() {
           />
         )}
         <p className="mt-4 rounded-md bg-[var(--surface-hover)] p-3 text-ui-body text-ink-secondary">
-          This shows each setting, not whether its feature runs: many features also need
-          other gates or checks. Look a gate up in docs/gates-and-env.md before you change it.
+          Shows each feature switch currently set in Railway.
           {flipAvailable
-            ? " Flip an on/off gate with its switch; anything else: Railway Dashboard → Variables. Every change restarts the server."
-            : " To change one: Railway Dashboard → Variables. A change restarts the server."}
+            ? " Use an on/off switch to change simple toggles, or Railway Variables for mode settings; every change restarts the server."
+            : " To change a switch, update it in Railway Variables; every change restarts the server."}
         </p>
         {flipRequest && (
         <GateFlipDialog
@@ -1395,7 +1413,7 @@ function KpiTargetsSettingsTab() {
 
       <Card>
         <CardBody className="p-0">
-          <Table className="min-w-[760px]" aria-label="KPI targets">
+          <Table layout="records" aria-label="KPI targets">
             <THead>
               <TR>
                 <TH>Metric</TH>
@@ -1412,11 +1430,11 @@ function KpiTargetsSettingsTab() {
                 const isDirty = !!dirty[metric];
                 return (
                   <TR key={metric}>
-                    <TD>
-                      {KPI_METRIC_LABELS[metric]}
-                      {isDirty && <Badge tone="neutral" className="ml-2">Unsaved</Badge>}
+                    <TD data-label="Metric">
+                      <span>{KPI_METRIC_LABELS[metric]}
+                      {isDirty && <Badge tone="neutral" className="ml-2">Unsaved</Badge>}</span>
                     </TD>
-                    <TD>
+                    <TD data-label="Target">
                       <Input
                         type="number"
                         step="any"
@@ -1427,7 +1445,7 @@ function KpiTargetsSettingsTab() {
                         className="w-28 u-nums"
                       />
                     </TD>
-                    <TD>
+                    <TD data-label="Direction">
                       <Select
                         value={e.lowerIsBetter ? "lower" : "higher"}
                         aria-label={`${KPI_METRIC_LABELS[metric]} direction`}
@@ -1438,7 +1456,7 @@ function KpiTargetsSettingsTab() {
                         <option value="lower">Lower is better</option>
                       </Select>
                     </TD>
-                    <TD>
+                    <TD data-label="Amber band %">
                       <Input
                         type="number"
                         min="0"
@@ -1450,7 +1468,7 @@ function KpiTargetsSettingsTab() {
                         className="w-28 u-nums"
                       />
                     </TD>
-                    <TD className="text-ink-secondary">
+                    <TD data-label="Last updated" className="text-ink-secondary">
                       {stored?.updatedAt
                         ? `${formatETDate(stored.updatedAt)}${stored.updatedBy ? ` · ${stored.updatedBy}` : ""}`
                         : stored ? "seeded" : "no target set"}

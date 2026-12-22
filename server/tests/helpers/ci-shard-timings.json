@@ -367,7 +367,6 @@
       "tests/manatee-permit-detail-postgres.test.js": 0.4,
       "tests/membership-dues-once-per-month-postgres.test.js": 59,
       "tests/messaging-suppression-phone-key-postgres.test.js": 0.2,
-      "tests/messenger-inbox-postgres.test.js": 0.4,
       "tests/migration-state-collision-archive-postgres.test.js": 0.1,
       "tests/missed-call-alert-gaps-postgres.test.js": 2.1,
       "tests/missed-call-contact-close-postgres.test.js": 3.4,

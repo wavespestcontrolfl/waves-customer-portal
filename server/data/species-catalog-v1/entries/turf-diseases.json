@@ -1338,5 +1338,139 @@
       "outcome": "no_cure",
       "recovery_note": "Mild streaking often persists year-round, and some recovery is possible in spring, but there is no recovery from the virus itself."
     }
+  },
+  {
+    "slug": "leaf-and-sheath-spot",
+    "kind": "disease",
+    "common_name": "Leaf and Sheath Spot",
+    "aka": [
+      "Rhizoctonia Leaf and Sheath Spot"
+    ],
+    "aliases": [
+      "leaf and sheath spot",
+      "rhizoctonia leaf and sheath spot",
+      "leaf and sheath blight",
+      "rhizoctonia zeae"
+    ],
+    "scientific_name": "Rhizoctonia zeae",
+    "rank": "species",
+    "group": "turf-diseases",
+    "subgroup": null,
+    "site_category": "Lawn problems",
+    "stages": [],
+    "sign_of": [],
+    "traits": [
+      "Patches can look like large patch, but in hot summer weather",
+      "Spots on the blade grow until the whole leaf turns yellow or reddish-yellow, then brown",
+      "Leaves stay attached when pulled; the base is not rotted",
+      "Roots look normal"
+    ],
+    "look_alikes": [],
+    "where": [
+      "lawn-garden"
+    ],
+    "looks": [
+      "lawn-damage",
+      "leaf-spots"
+    ],
+    "verdict": "watch",
+    "role": "plant_disease",
+    "risk": "low",
+    "action": "inspection",
+    "season_basis": "observed",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "occasional",
+    "active_months": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "peak_months": [
+      6,
+      7,
+      8,
+      9
+    ],
+    "service": {
+      "line": "lawn",
+      "key": null,
+      "label": "Lawn Care",
+      "inspection_first": true,
+      "referral": null
+    },
+    "urgency": "moderate",
+    "copy": {
+      "what_it_means": "Summer patches that look like large patch can be leaf and sheath spot, a less common lawn disease. A photo cannot confirm it. The two are handled very differently, so a technician checks the leaf bases first. Only a plant lab test can settle which one it is.",
+      "fact": "The weather is a clue: large patch is a cool-season disease, while leaf and sheath spot shows up when it is above 80°F."
+    },
+    "tech_notes": "Tug the blades. If they slide out with a dark, rotted base, think large patch. If they hold and the spots are on the blade in summer heat, sample for the lab. UF/IFAS says to confirm it at a plant disease clinic before any control, because the controls differ from large patch.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/LH044",
+      "https://ask.ifas.ufl.edu/publication/LH064"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). LH044 names both R. zeae and R. oryzae as the cause. Months follow its above-80°F statement. The entry compares it with large patch in the text only: a formal cross-link would change the approved large patch entry.",
+      "approval_hash": "baacd0c7c87790fc94a2fbc8866cf37bf334c7c6a44f3aa3baaada28cdcd341a"
+    },
+    "condition": {
+      "hosts": [
+        "turf"
+      ],
+      "signs": [],
+      "symptoms": [
+        "Spots on the blade that spread until the leaf turns yellow or reddish-yellow, then brown",
+        "Patches in hot weather with leaf bases that are not rotted"
+      ],
+      "required_signature": {
+        "text": "A photo can only suggest it. A plant lab confirms it from a sample cut at the edge of the damage.",
+        "elements": [
+          "Spots on the blade that spread until the leaf turns yellow or reddish-yellow, then brown"
+        ],
+        "confirmable_by": "lab"
+      },
+      "field_tests": [
+        {
+          "name": "Tug test",
+          "who": "customer",
+          "how": "Grab a handful of blades at the patch edge and pull gently.",
+          "reads_as": "Blades that hold, with no rot at the base, point away from large patch. A technician can check too."
+        }
+      ],
+      "differentials": [
+        {
+          "slug": "chinch-bug",
+          "difference": "Chinch bug damage sits in hot, sunny, dry spots with live bugs at the edge; leaf and sheath spot leaves spots on the blades and no bugs.",
+          "next_observation": "A technician counts chinch bugs at the edge and checks the blades for spots.",
+          "photo_can_confirm": false
+        }
+      ],
+      "site_factors": [
+        "warm_wet"
+      ],
+      "outcome": "manageable",
+      "recovery_note": "Brown blades do not turn green again; the lawn recovers as new leaves grow in, over weeks to months."
+    }
   }
 ]

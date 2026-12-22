@@ -18,11 +18,13 @@ import {
   SearchInput,
   Select,
   Textarea,
+  useConfirmDialog,
 } from "../../../components/ui";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
 import SafeMarkdown from "../../../components/SafeMarkdown";
+import { useUnsavedLeaveGuard } from "../../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../../utils/admin-fetch";
-import { CATEGORIES, formatDate, parseArray } from "./config";
+import { formatDate, parseArray } from "./config";
 
 const WRITTEN_EXCLUDE_SOURCES = "auto-sync,wiki-sync,wiki-import,email-division-fact-register,lawn-archive";
 
@@ -58,11 +60,11 @@ function errorForEntry(error, id) {
 }
 
 const PAGE_SIZE = 50;
+const SEARCH_PAUSE_MS = 250;
 
-function buildKbParams({ canEdit, view, filterCategory, filterStatus, page = 1 }) {
+function buildKbParams({ canEdit, view, filterStatus, page = 1 }) {
   const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
   if (page > 1) params.set("page", String(page));
-  if (filterCategory) params.set("category", filterCategory);
   if (filterStatus) params.set("status", filterStatus);
   if (canEdit) {
     const [key, value] = VIEW_PARAMS[view] || VIEW_PARAMS.written;
@@ -71,13 +73,141 @@ function buildKbParams({ canEdit, view, filterCategory, filterStatus, page = 1 }
   return params;
 }
 
-function filterLocalRules(rules, searchQuery, filterCategory) {
-  const q = searchQuery.trim().toLowerCase();
+// Every typed word must be somewhere in the rule: its title, file, category or text.
+function filterLocalRules(rules, searchQuery) {
+  const words = searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return rules.filter((rule) => {
-    if (filterCategory && rule.category !== filterCategory) return false;
-    if (!q) return true;
-    return [rule.title, rule.path, rule.content].some((text) => String(text || "").toLowerCase().includes(q));
+    const text = [rule.title, rule.path, rule.category, rule.content].join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
   });
+}
+
+// One page of the list and the count of all that match: the ops rules kept in
+// code, a search, or the plain list.
+async function fetchEntryPage({ canEdit, view, filterStatus, searchQuery, page }) {
+  if (canEdit && view === "ops-rules") {
+    const data = await adminFetch("/admin/knowledge/ops-rules");
+    const rules = filterLocalRules(data.rules || [], searchQuery);
+    return { entries: rules, total: rules.length };
+  }
+  const params = buildKbParams({ canEdit, view, filterStatus, page });
+  const words = searchQuery.trim();
+  const data = words
+    ? await adminFetch(`/admin/kb/search?q=${encodeURIComponent(words)}&${params}`)
+    : await adminFetch(`/admin/kb?${params}`);
+  return { entries: data.results || data.entries || [], total: data.total || 0 };
+}
+
+// The box shows every key at once; the list follows when typing pauses, so a
+// word is one request and not one per letter.
+function useSettledValue(value, pauseMs) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), pauseMs);
+    return () => clearTimeout(timer);
+  }, [value, pauseMs]);
+  return settled;
+}
+
+function useKnowledgeEntries({ canEdit, view, filterStatus, searchQuery, page, setPage, refreshToken }) {
+  const [entries, setEntries] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const requestSequence = useRef(0);
+
+  const load = useCallback(async () => {
+    const sequence = ++requestSequence.current;
+    setLoading(true);
+    setLoadError("");
+    try {
+      const found = await fetchEntryPage({ canEdit, view, filterStatus, searchQuery, page });
+      if (sequence !== requestSequence.current) return;
+      // A page a delete emptied: step back to the last page that has entries.
+      if (page > 1 && found.entries.length === 0 && found.total > 0) {
+        setPage((current) => Math.max(1, current - 1));
+        return;
+      }
+      setEntries(found.entries);
+      setTotal(found.total);
+    } catch {
+      if (sequence !== requestSequence.current) return;
+      setEntries([]);
+      setTotal(0);
+      setLoadError("Knowledge base entries could not be loaded.");
+    } finally {
+      if (sequence === requestSequence.current) setLoading(false);
+    }
+  }, [canEdit, view, filterStatus, searchQuery, page, setPage]);
+
+  useEffect(() => {
+    load();
+  }, [load, refreshToken]);
+
+  return { entries, total, loading, loadError, load };
+}
+
+const entryIdOf = (key) => key.split(":").slice(1).join(":");
+
+// One write per article at a time: a second press, on the same button or on
+// another, is refused until the first has answered, so two answers never
+// cross. A write resolves to the article as the server saved it.
+function useEntryWrites({ showFeedback, onWritten }) {
+  const writesRef = useRef(new Set());
+  const [writeKeys, setWriteKeys] = useState(new Set());
+  const [actionError, setActionError] = useState(null);
+
+  const runEntryWrite = async (key, request, successMessage) => {
+    const id = entryIdOf(key);
+    if ([...writesRef.current].some((held) => entryIdOf(held) === id)) return false;
+    writesRef.current.add(key);
+    setWriteKeys(new Set(writesRef.current));
+    setActionError(null);
+    try {
+      const saved = await request();
+      showFeedback?.(successMessage);
+      onWritten();
+      return saved && typeof saved === "object" ? saved : {};
+    } catch (error) {
+      const message = error.message || "The entry could not be updated.";
+      setActionError({ id, message });
+      showFeedback?.(message, true);
+      return false;
+    } finally {
+      writesRef.current.delete(key);
+      setWriteKeys(new Set(writesRef.current));
+    }
+  };
+
+  const busy = (key) => writeKeys.has(key);
+  const writing = (id) => [...writeKeys].some((key) => entryIdOf(key) === String(id));
+  return { runEntryWrite, busy, writing, actionError, setActionError };
+}
+
+// The editor belongs to one article, so an answer that comes late for another
+// article never opens or closes it. Unsaved typing is asked about on every way
+// out: `leaveThen` for moves inside the page, the leave guard for the rest.
+function useEntryEditor(selected, leaveGuardRef) {
+  const [editingId, setEditingId] = useState(null);
+  const [editContent, setEditContent] = useState("");
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const editing = Boolean(selected) && editingId === selected.id;
+  const dirty = editing && (editContent || "") !== (selected.content || "");
+  useUnsavedLeaveGuard(dirty);
+
+  // Makes the move at once when nothing is unsaved; otherwise asks first.
+  const leaveThen = useCallback((move) => {
+    if (!dirty) return move();
+    return confirm("Leave without saving your changes?", { confirmLabel: "Discard changes", cancelLabel: "Keep editing" })
+      .then((leave) => leave && move());
+  }, [dirty, confirm]);
+  useEffect(() => {
+    if (!leaveGuardRef) return undefined;
+    leaveGuardRef.current = leaveThen;
+    return () => { leaveGuardRef.current = null; };
+  }, [leaveGuardRef, leaveThen]);
+
+  return { editing, setEditingId, editContent, setEditContent, leaveThen, confirmDialog };
 }
 
 function EntryDetailMeta({ selected, readOnlyLabel }) {
@@ -108,18 +238,20 @@ const ADMIN_ARTICLE_THEME = {
   "--safe-md-link-rule": "var(--waves-ocean)",
 };
 
-function EntryBodySection({ editing, editable, selected, editContent, setEditContent, setEditing, onSave, busy, isMobile }) {
+function EntryBodySection({ editing, editable, selected, editContent, setEditContent, setEditing, onSave, busy, writing, isMobile }) {
   if (editing && editable) {
     return (
       <div className="space-y-3">
         <Textarea
           aria-label="Content"
           value={editContent}
+          // A save on its way took the text as it was: more typing would be dropped when it answers.
+          readOnly={busy(`save:${selected.id}`)}
           onChange={(event) => setEditContent(event.target.value)}
           rows={isMobile ? 14 : 20}
         />
         <div className="ui-record-actions">
-          <Button loading={busy(`save:${selected.id}`)} onClick={onSave}>Save</Button>
+          <Button loading={busy(`save:${selected.id}`)} disabled={writing} onClick={onSave}>Save</Button>
           <Button variant="ghost" disabled={busy(`save:${selected.id}`)} onClick={() => setEditing(false)}>
             Cancel
           </Button>
@@ -140,7 +272,7 @@ function KnowledgeEntryDetail({
   editContent,
   setEditing,
   setEditContent,
-  setSelected,
+  onClose,
   onVerify,
   onFlag,
   onToggleTech,
@@ -148,6 +280,7 @@ function KnowledgeEntryDetail({
   onSave,
   isMobile,
   busy,
+  writing,
   actionError,
   canEdit = true,
   readOnlyLabel = "",
@@ -169,7 +302,7 @@ function KnowledgeEntryDetail({
           <Button
             variant="ghost"
             aria-label="Close entry details"
-            onClick={() => setSelected(null)}
+            onClick={onClose}
             className="shrink-0 px-3"
           >
             <X size={17} aria-hidden />
@@ -193,6 +326,7 @@ function KnowledgeEntryDetail({
           setEditing={setEditing}
           onSave={onSave}
           busy={busy}
+          writing={writing}
           isMobile={isMobile}
         />
 
@@ -213,27 +347,51 @@ function KnowledgeEntryDetail({
       </CardBody>
 
       {editable && (
-        <CardFooter className="ui-record-actions flex-wrap">
-          <Button onClick={() => { setEditing(true); setEditContent(selected.content); }}>Edit</Button>
-          <Button
-            aria-pressed={Boolean(selected.visible_to_techs)}
-            loading={busy(`tech:${selected.id}`)}
-            onClick={() => onToggleTech(selected)}
-          >
-            {selected.visible_to_techs ? "Hide from techs" : "Visible to techs"}
-          </Button>
-          <Button loading={busy(`verify:${selected.id}`)} onClick={() => onVerify(selected.id)}>
-            Verify
-          </Button>
-          <Button loading={busy(`flag:${selected.id}`)} onClick={() => onFlag(selected.id)}>
-            Flag
-          </Button>
-          <Button variant="ghost" onClick={(event) => onDelete(event, selected)}>
-            Delete
-          </Button>
-        </CardFooter>
+        <EntryActions
+          selected={selected}
+          busy={busy}
+          writing={writing}
+          editing={editing}
+          onEdit={() => { setEditing(true); setEditContent(selected.content); }}
+          onVerify={onVerify}
+          onFlag={onFlag}
+          onToggleTech={onToggleTech}
+          onDelete={onDelete}
+        />
       )}
     </Card>
+  );
+}
+
+// The saved article's actions. While one write is on its way the other buttons
+// wait. A flagged article has no Flag: it is flagged already, Verify clears it.
+// Edit also waits while the editor is open: it would start the typing over.
+function EntryActions({ selected, busy, writing, editing, onEdit, onVerify, onFlag, onToggleTech, onDelete }) {
+  const key = (action) => `${action}:${selected.id}`;
+  const waits = (action) => writing && !busy(key(action));
+  return (
+    <CardFooter className="ui-record-actions flex-wrap">
+      <Button disabled={writing || editing} onClick={onEdit}>Edit</Button>
+      <Button
+        aria-pressed={Boolean(selected.visible_to_techs)}
+        loading={busy(key("tech"))}
+        disabled={waits("tech")}
+        onClick={() => onToggleTech(selected)}
+      >
+        {selected.visible_to_techs ? "Hide from techs" : "Visible to techs"}
+      </Button>
+      <Button loading={busy(key("verify"))} disabled={waits("verify")} onClick={() => onVerify(selected.id)}>
+        Verify
+      </Button>
+      {selected.status !== "flagged" && (
+        <Button loading={busy(key("flag"))} disabled={waits("flag")} onClick={() => onFlag(selected.id)}>
+          Flag
+        </Button>
+      )}
+      <Button variant="ghost" disabled={waits("delete")} onClick={(event) => onDelete(event, selected)}>
+        Delete
+      </Button>
+    </CardFooter>
   );
 }
 
@@ -321,22 +479,11 @@ function BrowseToolbar({ view, isMobile, onSwitchView, onOpenCreate }) {
   );
 }
 
-function BrowseFilters({ isMobile, view, searchQuery, setSearchQuery, filterCategory, setFilterCategory, filterStatus, setFilterStatus }) {
+// Search first: it reaches the category and the tags too. Status is the one
+// thing typing cannot answer, and only where the list holds more than one: a
+// technician is sent active articles alone, and ops rules have no status.
+function BrowseFilters({ isMobile, showStatus, searchQuery, setSearchQuery, filterStatus, setFilterStatus }) {
   const controlDensity = isMobile ? "touch" : undefined;
-  const showStatus = view !== "ops-rules";
-  const categorySelect = (
-    <Select
-      aria-label="Category"
-      density={controlDensity}
-      value={filterCategory}
-      onChange={(event) => setFilterCategory(event.target.value)}
-    >
-      <option value="">All Categories</option>
-      {CATEGORIES.map((category) => (
-        <option key={category} value={category}>{category}</option>
-      ))}
-    </Select>
-  );
   const statusSelect = showStatus ? (
     <Select
       aria-label="Status"
@@ -350,35 +497,28 @@ function BrowseFilters({ isMobile, view, searchQuery, setSearchQuery, filterCate
       <option value="archived">Archived</option>
     </Select>
   ) : null;
-  if (isMobile) {
-    const activeFilterCount = Number(Boolean(filterCategory)) + Number(Boolean(showStatus && filterStatus));
+  if (isMobile && showStatus) {
     return (
       <MobileListFilters
         className="mb-3"
         search={searchQuery}
         onSearchChange={setSearchQuery}
         searchLabel="Search knowledge base"
-        activeFilterCount={activeFilterCount}
-        onClearFilters={() => {
-          setFilterCategory("");
-          if (showStatus) setFilterStatus("");
-        }}
+        activeFilterCount={Number(Boolean(filterStatus))}
+        onClearFilters={() => setFilterStatus("")}
       >
-        <Field label="Category">{categorySelect}</Field>
-        {statusSelect && <Field label="Status">{statusSelect}</Field>}
+        <Field label="Status">{statusSelect}</Field>
       </MobileListFilters>
     );
   }
   return (
-    <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,180px)_minmax(0,160px)]">
+    <div className={`mb-3 grid gap-3 ${showStatus ? "grid-cols-[minmax(0,1fr)_minmax(0,160px)]" : "grid-cols-1"}`}>
       <SearchInput
         aria-label="Search knowledge base"
         density={controlDensity}
-        className="col-span-2 md:col-span-1"
         value={searchQuery}
         onChange={(event) => setSearchQuery(event.target.value)}
       />
-      {categorySelect}
       {statusSelect}
     </div>
   );
@@ -443,31 +583,25 @@ function BrowsePagination({ page, total, loading, hidden, onPageChange }) {
 
 export default function BrowseTab({
   showFeedback,
-  onRefresh,
   isMobile,
   canEdit = true,
   initialView = "written",
   onOpenCreate,
   refreshToken = 0,
-  statsNode,
+  leaveGuardRef,
 }) {
   const [view, setView] = useState(canEdit ? initialView : "written");
   const [page, setPage] = useState(1);
-  const [entries, setEntries] = useState([]);
-  const [total, setTotal] = useState(0);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [filterCategory, setFilterCategory] = useState("");
+  const [query, setQuery] = useState("");
+  const searchQuery = useSettledValue(query, SEARCH_PAUSE_MS);
   const [filterStatus, setFilterStatus] = useState("");
+  const { entries, total, loading, loadError, load } = useKnowledgeEntries({
+    canEdit, view, filterStatus, searchQuery, page, setPage, refreshToken,
+  });
   const [selected, setSelected] = useState(null);
-  const [editing, setEditing] = useState(false);
-  const [editContent, setEditContent] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [actionError, setActionError] = useState(null);
   const [pendingDelete, setPendingDelete] = useState(null);
-  const writesRef = useRef(new Set());
-  const [writeKeys, setWriteKeys] = useState(new Set());
-  const requestSequence = useRef(0);
+  const { runEntryWrite, busy, writing, actionError, setActionError } = useEntryWrites({ showFeedback, onWritten: load });
+  const { editing, setEditingId, editContent, setEditContent, leaveThen, confirmDialog } = useEntryEditor(selected, leaveGuardRef);
 
   useEffect(() => {
     if (!canEdit && view !== "written") setView("written");
@@ -475,102 +609,29 @@ export default function BrowseTab({
 
   useEffect(() => {
     setPage(1);
-  }, [view, searchQuery, filterCategory, filterStatus]);
+  }, [view, searchQuery, filterStatus]);
 
-  const beginWrite = (key) => {
-    if (writesRef.current.has(key)) return false;
-    writesRef.current.add(key);
-    setWriteKeys(new Set(writesRef.current));
-    return true;
-  };
+  // A write answers with the article as saved (status, confidence, dates,
+  // audience, text). The open article shows that, if it is still the one open.
+  const showSaved = (id, saved) => saved && setSelected((current) => (current?.id === id ? { ...current, ...saved } : current));
 
-  const finishWrite = (key) => {
-    writesRef.current.delete(key);
-    setWriteKeys(new Set(writesRef.current));
-  };
-
-  const busy = (key) => writeKeys.has(key);
-
-  const load = useCallback(async () => {
-    const sequence = ++requestSequence.current;
-    setLoading(true);
-    setLoadError("");
-
-    try {
-      if (canEdit && view === "ops-rules") {
-        const data = await adminFetch("/admin/knowledge/ops-rules");
-        if (sequence !== requestSequence.current) return;
-        const filtered = filterLocalRules(data.rules || [], searchQuery, filterCategory);
-        setEntries(filtered);
-        setTotal(filtered.length);
-        return;
-      }
-
-      const params = buildKbParams({ canEdit, view, filterCategory, filterStatus, page });
-      const data = searchQuery.trim()
-        ? await adminFetch(
-          `/admin/kb/search?q=${encodeURIComponent(searchQuery)}&${params}`,
-        )
-        : await adminFetch(`/admin/kb?${params}`);
-      if (sequence !== requestSequence.current) return;
-      const list = searchQuery.trim() ? (data.results || []) : (data.entries || []);
-      const nextTotal = searchQuery.trim() ? list.length : (data.total || 0);
-      if (page > 1 && list.length === 0 && nextTotal > 0) {
-        setPage((current) => Math.max(1, current - 1));
-        return;
-      }
-      setEntries(list);
-      setTotal(nextTotal);
-    } catch {
-      if (sequence !== requestSequence.current) return;
-      setEntries([]);
-      setTotal(0);
-      setLoadError("Knowledge base entries could not be loaded.");
-    } finally {
-      if (sequence === requestSequence.current) setLoading(false);
-    }
-  }, [canEdit, view, filterCategory, filterStatus, searchQuery, page]);
-
-  useEffect(() => {
-    load();
-  }, [load, refreshToken]);
-
-  const runEntryWrite = async (key, request, successMessage) => {
-    if (!beginWrite(key)) return false;
-    setActionError(null);
-    try {
-      await request();
-      showFeedback?.(successMessage);
-      load();
-      onRefresh?.();
-      return true;
-    } catch (error) {
-      const message = error.message || "The entry could not be updated.";
-      setActionError({ id: key.split(":").slice(1).join(":"), message });
-      showFeedback?.(message, true);
-      return false;
-    } finally {
-      finishWrite(key);
-    }
-  };
-
-  const handleVerify = (id) => runEntryWrite(
+  const handleVerify = async (id) => showSaved(id, await runEntryWrite(
     `verify:${id}`,
     () => adminFetch(`/admin/kb/${id}/verify`, {
       method: "POST",
       body: JSON.stringify({}),
     }),
     "Marked as verified",
-  );
+  ));
 
-  const handleFlag = (id) => runEntryWrite(
+  const handleFlag = async (id) => showSaved(id, await runEntryWrite(
     `flag:${id}`,
     () => adminFetch(`/admin/kb/${id}/flag`, {
       method: "POST",
       body: JSON.stringify({ reason: "Flagged from admin UI" }),
     }),
     "Entry flagged for review",
-  );
+  ));
 
   const handleToggleTech = async (entry) => {
     const nextValue = !entry.visible_to_techs;
@@ -582,15 +643,12 @@ export default function BrowseTab({
       }),
       nextValue ? "Visible to technicians" : "Hidden from technicians (office only)",
     );
-    if (saved) {
-      setSelected((current) => (current?.id === entry.id
-        ? { ...current, visible_to_techs: nextValue }
-        : current));
-    }
+    showSaved(entry.id, saved && { visible_to_techs: nextValue, ...saved });
   };
 
   const handleSaveEdit = async () => {
     if (!selected) return;
+    const { id } = selected;
     const saved = await runEntryWrite(
       `save:${selected.id}`,
       () => adminFetch(`/admin/kb/${selected.id}`, {
@@ -599,12 +657,9 @@ export default function BrowseTab({
       }),
       "Entry updated",
     );
-    if (saved) {
-      setEditing(false);
-      setSelected((current) => (current?.id === selected.id
-        ? { ...current, content: editContent }
-        : current));
-    }
+    if (!saved) return;
+    setEditingId((open) => (open === id ? null : open));
+    showSaved(id, { content: editContent, ...saved });
   };
 
   const confirmDelete = async () => {
@@ -617,30 +672,27 @@ export default function BrowseTab({
     );
     if (deleted) {
       setPendingDelete(null);
-      setSelected(null);
+      setSelected((current) => (current?.id === entry.id ? null : current));
     }
   };
 
-  const switchView = (nextView) => {
-    setView(nextView);
-    setSelected(null);
-    setEditing(false);
-    setActionError(null);
-  };
-
-  const selectEntry = (entry) => {
+  // Every move away from the open article: another row, the list, another collection.
+  const openEntry = (entry, nextView) => leaveThen(() => {
+    if (nextView) setView(nextView);
     setSelected(entry);
-    setEditing(false);
+    setEditingId(null);
     setActionError(null);
-  };
+  });
+  const switchView = (nextView) => openEntry(null, nextView);
+  const closeEntry = () => openEntry(null);
 
   const detailProps = selected ? {
     selected,
     editing,
     editContent,
-    setEditing,
+    setEditing: (open) => setEditingId(open ? selected.id : null),
     setEditContent,
-    setSelected,
+    onClose: closeEntry,
     onVerify: handleVerify,
     onFlag: handleFlag,
     onToggleTech: handleToggleTech,
@@ -652,25 +704,33 @@ export default function BrowseTab({
     onSave: handleSaveEdit,
     isMobile,
     busy,
+    writing: writing(selected.id),
     actionError: errorForEntry(actionError, selected.id),
     canEdit,
     readOnlyLabel: readOnlyNotice(view),
   } : null;
 
+  const dialogs = (
+    <>
+      {confirmDialog}
+      <DeleteEntryDialog
+        entry={pendingDelete}
+        busy={pendingDelete ? busy(`delete:${pendingDelete.id}`) : false}
+        error={errorForEntry(actionError, pendingDelete?.id)}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={confirmDelete}
+      />
+    </>
+  );
+
   if (isMobile && selected) {
     return (
       <div>
-        <Button variant="ghost" className="mb-3" onClick={() => setSelected(null)}>
+        <Button variant="ghost" className="mb-3" onClick={closeEntry}>
           ← Back to list
         </Button>
         <KnowledgeEntryDetail {...detailProps} />
-        <DeleteEntryDialog
-          entry={pendingDelete}
-          busy={pendingDelete ? busy(`delete:${pendingDelete.id}`) : false}
-          error={errorForEntry(actionError, pendingDelete?.id)}
-          onClose={() => setPendingDelete(null)}
-          onConfirm={confirmDelete}
-        />
+        {dialogs}
       </div>
     );
   }
@@ -680,13 +740,10 @@ export default function BrowseTab({
   return (
     <>
       <BrowseFilters
-        isMobile={isMobile} view={view}
-        searchQuery={searchQuery} setSearchQuery={setSearchQuery}
-        filterCategory={filterCategory} setFilterCategory={setFilterCategory}
+        isMobile={isMobile} showStatus={canEdit && view !== "ops-rules"}
+        searchQuery={query} setSearchQuery={setQuery}
         filterStatus={filterStatus} setFilterStatus={setFilterStatus}
       />
-
-      {statsNode}
 
       {canEdit && (
         <BrowseToolbar view={view} isMobile={isMobile} onSwitchView={switchView} onOpenCreate={onOpenCreate} />
@@ -709,31 +766,25 @@ export default function BrowseTab({
             selectedId={selected?.id}
             canEdit={canEdit}
             readOnly={readOnly}
-            onSelect={selectEntry}
+            onSelect={openEntry}
           />
           <BrowsePagination
             page={page}
             total={total}
             loading={loading}
-            hidden={Boolean(searchQuery.trim()) || view === "ops-rules"}
+            hidden={view === "ops-rules"}
             onPageChange={setPage}
           />
         </div>
 
         {selected && (
-          <div className="min-w-0 self-start">
+          // Beside the list and in view wherever the list is scrolled: a row low in the list opens here, not off screen.
+          <div className="min-w-0 self-start md:sticky md:top-40 md:max-h-[calc(100dvh-11rem)] md:overflow-y-auto">
             <KnowledgeEntryDetail {...detailProps} />
           </div>
         )}
       </div>
-
-      <DeleteEntryDialog
-        entry={pendingDelete}
-        busy={pendingDelete ? busy(`delete:${pendingDelete.id}`) : false}
-        error={errorForEntry(actionError, pendingDelete?.id)}
-        onClose={() => setPendingDelete(null)}
-        onConfirm={confirmDelete}
-      />
+      {dialogs}
     </>
   );
 }

@@ -95,14 +95,12 @@ import {
 } from "../../components/ui";
 import {
   Flag,
-  Globe,
   Users,
   Bot,
   Phone,
   MessageSquare,
   Send,
   FilePlus2,
-  SlidersHorizontal,
   Check,
   X,
   ArrowLeft,
@@ -121,11 +119,16 @@ import {
   Pencil,
   AlertTriangle,
 } from "lucide-react";
-const CreateAppointmentModal = lazyPanel(
-  () => import("../../components/schedule/CreateAppointmentModal"),
-  { dialog: "New appointment" },
-);
+import { GmailMark, WavesMark } from "../../components/admin/brandMarks";
 import EstimateSoldByRow from "../../components/admin/EstimateSoldByRow";
+import {
+  ScheduleEstimateDialog,
+  canScheduleEstimate,
+  estimateDocumentMenuItems,
+  isOpenPlanStartQuote,
+  markLostMenuItem,
+  scheduleMenuItem,
+} from "./estimateRowActions";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -1601,8 +1604,32 @@ function LawnOutlineQuickButton({ estimate, onClick }) {
 }
 const SOURCE_ICON = {
   lead_webhook: {
-    Icon: Globe,
+    Icon: WavesMark,
     title: "Website lead",
+  },
+  quote_wizard: {
+    Icon: WavesMark,
+    title: "Website quote",
+  },
+  email_inquiry: {
+    Icon: GmailMark,
+    title: "Email inquiry",
+  },
+  sms_intake: {
+    Icon: MessageSquare,
+    title: "Text message",
+  },
+  booking_assessment: {
+    Icon: CalendarCheck,
+    title: "Assessment booking",
+  },
+  service_report_cta: {
+    Icon: FileText,
+    title: "Service report tap",
+  },
+  lead_agent: {
+    Icon: Bot,
+    title: "Lead agent draft",
   },
   referral: {
     Icon: Users,
@@ -1621,6 +1648,17 @@ const SOURCE_ICON = {
     title: "Estimator engine draft — review before sending",
   },
 };
+
+function EstimateSourceIcon({ source, className }) {
+  const entry = SOURCE_ICON[source];
+  if (!entry) return null;
+  return (
+    <span title={entry.title} className={cn("inline-flex shrink-0 text-ink-tertiary", className)}>
+      <entry.Icon size={20} strokeWidth={1.75} aria-hidden />
+      <span className="sr-only">{entry.title}</span>
+    </span>
+  );
+}
 
 // Estimator-engine and ai_agent drafts carry their operator review material
 // (lane + reasons, or reasoning/assumptions/uncertainty) in the list payload —
@@ -2185,22 +2223,7 @@ function EstimatePipelineViewV2({
     },
     [actionLocks, confirm, refreshEstimates],
   );
-  const unarchiveEstimate = useCallback(
-    async (e) => {
-      if (!actionLocks.enter(`unarchive:${e.id}`)) return;
-      try {
-        await adminFetch(`/admin/estimates/${e.id}/unarchive`, {
-          method: "POST",
-        });
-        refreshEstimates();
-      } catch (err) {
-        setNotice({ error: true, text: "Unarchive failed: " + err.message });
-      } finally {
-        actionLocks.leave(`unarchive:${e.id}`);
-      }
-    },
-    [actionLocks, refreshEstimates],
-  );
+  const unarchiveEstimate = useUnarchiveEstimate(actionLocks, refreshEstimates, setNotice);
   const deleteDraftDesktop = useCallback(
     (e) =>
       deleteDraftEstimate({
@@ -2522,30 +2545,11 @@ function EstimatePipelineViewV2({
         />
       )}
 
-      {scheduleEstimate && (
-        <Suspense fallback={null}>
-          <CreateAppointmentModal
-            open
-            onClose={() => setScheduleEstimate(null)}
-            onChange={(appointment, outcome = {}) => {
-              if (!outcome.background) setScheduleEstimate(null);
-              refreshEstimates({ silent: !!outcome.background });
-            }}
-            defaultCustomer={{
-              id: scheduleEstimate.customerId,
-              first_name:
-                (scheduleEstimate.customerName || "").split(" ")[0],
-              last_name: (scheduleEstimate.customerName || "")
-                .split(" ")
-                .slice(1)
-                .join(" "),
-              phone: scheduleEstimate.customerPhone || "",
-              email: scheduleEstimate.customerEmail || "",
-            }}
-            defaultEstimateId={scheduleEstimate.id}
-          />
-        </Suspense>
-      )}
+      <ScheduleEstimateDialog
+        estimate={scheduleEstimate}
+        onClose={() => setScheduleEstimate(null)}
+        refreshEstimates={refreshEstimates}
+      />
 
       <div className="grid gap-4 items-start grid-cols-1">
         <div className="min-w-0">
@@ -2631,7 +2635,6 @@ function EstimatePipelineViewV2({
               {paging.displayedRows.map((e) => {
                 const urgency = getUrgencyIndicator(e);
                 const competitor = detectCompetitor(e.notes || e.description);
-                const source = SOURCE_ICON[e.source];
                 const amount = estimatePriceDisplay(e);
                 const canSend = canSendEstimate(e);
                 return (
@@ -2669,19 +2672,7 @@ function EstimatePipelineViewV2({
                           </span>
                         )}
                         {e.isPriority && <Badge tone="alert">Urgent</Badge>}
-                        {source && (
-                          <span
-                            title={source.title}
-                            className="inline-flex text-ink-tertiary"
-                          >
-                            {" "}
-                            <source.Icon
-                              size={14}
-                              strokeWidth={1.75}
-                              aria-hidden
-                            />{" "}
-                          </span>
-                        )}
+                        <EstimateSourceIcon source={e.source} />
                         <UrgencyBadge urgency={urgency} />
                         {competitor && (
                           <Badge
@@ -3043,28 +3034,21 @@ function EstimatePipelineViewV2({
                             </Button>
                           )}
 
-                        {/* Schedule a verbal "yes" before formal acceptance: books
-                            the visit and records the win on book (POST /admin/schedule
-                            accept-on-book). For a lead's quote (no customer yet) the
-                            modal stages the customer from the quote's contact and the
-                            estimate is attached to them on book. */}
-                        {(e.status === "sent" || e.status === "viewed") &&
-                          !e.archivedAt &&
-                          !isOpenPlanStartQuote(e) && (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              className="w-full sm:w-auto whitespace-nowrap"
-                              onClick={() => setScheduleEstimate(e)}
-                            >
-                              <CalendarPlus
-                                size={14}
-                                strokeWidth={1.75}
-                                className="mr-1"
-                              />
-                              Schedule
-                            </Button>
-                          )}
+                        {canScheduleEstimate(e) && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            className="w-full sm:w-auto whitespace-nowrap"
+                            onClick={() => setScheduleEstimate(e)}
+                          >
+                            <CalendarPlus
+                              size={14}
+                              strokeWidth={1.75}
+                              className="mr-1"
+                            />
+                            Schedule
+                          </Button>
+                        )}
 
                         {canMarkEstimateWon(e) && (
                           <Button
@@ -3090,40 +3074,23 @@ function EstimatePipelineViewV2({
                           </Button>
                         )}
 
-                        {e.status === "accepted" && !e.archivedAt && (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              className="w-full sm:w-auto whitespace-nowrap"
-                              onClick={() => setScheduleEstimate(e)}
-                            >
-                              <CalendarPlus
-                                size={14}
-                                strokeWidth={1.75}
-                                className="mr-1"
-                              />
-                              Schedule
-                            </Button>
-                            {/* The server's verdict: recurring-only and invoice-mode
-                                offers never take a booking link. */}
-                            {e.bookingLinkEligible === true && (
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                className="w-full sm:w-auto whitespace-nowrap"
-                                onClick={() => sendBookingLink(e)}
-                                disabled={!e.customerPhone}
-                                title={
-                                  e.customerPhone
-                                    ? "Text the customer a link to self-schedule"
-                                    : "No phone on file"
-                                }
-                              >
-                                Send Booking
-                              </Button>
-                            )}
-                          </>
+                        {/* The server's verdict: recurring-only and invoice-mode
+                            offers never take a booking link. */}
+                        {e.status === "accepted" && !e.archivedAt && e.bookingLinkEligible === true && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            className="w-full sm:w-auto whitespace-nowrap"
+                            onClick={() => sendBookingLink(e)}
+                            disabled={!e.customerPhone}
+                            title={
+                              e.customerPhone
+                                ? "Text the customer a link to self-schedule"
+                                : "No phone on file"
+                            }
+                          >
+                            Send Booking
+                          </Button>
                         )}
 
                         {e.archivedAt && (
@@ -3248,77 +3215,12 @@ function EstimatePipelineViewV2({
                                 icon: <LinkIcon size={16} strokeWidth={1.75} />,
                                 onClick: () => copyEstimateLink(e, setNotice),
                               },
-                            estimateHasLawnLine(e) && {
-                              key: "lawn-outline",
-                              label: "Lawn service outline",
-                              icon: (
-                                <ClipboardList size={16} strokeWidth={1.75} />
-                              ),
-                              onClick: () => setOutlineTarget(e),
-                            },
-                            // GATE_TS_OUTLINE: the server marks an estimate with a Tree & Shrub line.
-                            e.treeShrubOutlineAvailable && {
-                              key: "tree-shrub-outline",
-                              label: "Tree & Shrub service outline",
-                              icon: (
-                                <ClipboardList size={16} strokeWidth={1.75} />
-                              ),
-                              onClick: () =>
-                                setOutlineTarget({
-                                  ...e,
-                                  outlineServiceLine: "tree_shrub",
-                                }),
-                            },
-                            // GATE_PEST_OUTLINE: the server marks an estimate with a recurring pest line.
-                            e.pestOutlineAvailable && {
-                              key: "pest-outline",
-                              label: "Pest service outline",
-                              icon: (
-                                <ClipboardList size={16} strokeWidth={1.75} />
-                              ),
-                              onClick: () =>
-                                setOutlineTarget({
-                                  ...e,
-                                  outlineServiceLine: "pest_control",
-                                }),
-                            },
-                            // GATE_MOSQUITO_OUTLINE: the server marks an estimate with a recurring mosquito program row.
-                            e.mosquitoOutlineAvailable && {
-                              key: "mosquito-outline",
-                              label: "Mosquito service outline",
-                              icon: (
-                                <ClipboardList size={16} strokeWidth={1.75} />
-                              ),
-                              onClick: () =>
-                                setOutlineTarget({
-                                  ...e,
-                                  outlineServiceLine: "mosquito",
-                                }),
-                            },
-                            {
-                              key: "proposal",
-                              label: "Commercial proposal",
-                              icon: <FileText size={16} strokeWidth={1.75} />,
-                              title:
-                                "Build a multi-building line-item proposal PDF",
-                              onClick: () =>
-                                navigate(`/admin/estimates/${e.id}/proposal`),
-                            },
-                            {
-                              key: "audit",
-                              label: "Audit pricing",
-                              icon: (
-                                <SlidersHorizontal
-                                  size={16}
-                                  strokeWidth={1.75}
-                                />
-                              ),
-                              onClick: () =>
-                                setAuditTarget({
-                                  estimate: e,
-                                  focus: "all",
-                                }),
-                            },
+                            ...estimateDocumentMenuItems(e, {
+                              hasLawnLine: estimateHasLawnLine(e),
+                              onOutline: setOutlineTarget,
+                              onAudit: (estimate, focus) => setAuditTarget({ estimate, focus }),
+                              navigate,
+                            }),
                             ...estimateViewMenuItems(e, {
                               onPdfError: (message) =>
                                 setViewErrors((prev) => ({
@@ -3327,12 +3229,7 @@ function EstimatePipelineViewV2({
                                 })),
                               onViewAcceptance: setAcceptanceTarget,
                             }),
-                            canMarkEstimateLost(e) && {
-                              key: "mark-lost",
-                              label: "Mark lost",
-                              icon: <X size={16} strokeWidth={1.75} />,
-                              onClick: () => setDeclineTarget(e),
-                            },
+                            markLostMenuItem(e, setDeclineTarget),
                             !e.archivedAt &&
                               [
                                 "sent",
@@ -3656,14 +3553,6 @@ function canEditEstimateInPlace(estimate) {
     !estimate.archivedAt
   );
 }
-// An open portal plan-start quote is the customer's own booking: the server
-// refuses a staff accept and an accept-on-book on it (409
-// plan_start_self_serve), so its row offers neither Schedule nor Mark Won nor
-// Annual Prepay. Once the customer accepts it, it books like any accepted
-// estimate.
-function isOpenPlanStartQuote(estimate) {
-  return estimate.source === "plan_start" && estimate.status !== "accepted";
-}
 function canMarkEstimateWon(estimate) {
   if (estimate.archivedAt) return false;
   if (!["sent", "viewed"].includes(estimate.status)) return false;
@@ -3710,13 +3599,6 @@ function canToggleEstimateOptions(estimate) {
     !estimate.archivedAt &&
     ["draft", "sent", "viewed"].includes(estimate.status) &&
     !EDIT_REFUSED_SOURCES.includes(estimate.source)
-  );
-}
-function canMarkEstimateLost(estimate) {
-  return (
-    !estimate.archivedAt &&
-    !estimate.repricePending &&
-    ["sent", "viewed", "scheduled", "send_failed"].includes(estimate.status)
   );
 }
 function canMarkEstimateAnnualPrepay(estimate) {
@@ -3789,6 +3671,8 @@ export function MobileEstimateRow({
   onLawnOutline,
   onEngineReview,
   onViewAcceptance,
+  onSchedule,
+  onMarkLost,
   highlighted = false,
   onPickReason,
   onCalled,
@@ -3828,7 +3712,6 @@ export function MobileEstimateRow({
         )}
       >
         <div className="flex items-center gap-1.5">
-        {" "}
         <div className="flex-1 min-w-0 flex flex-col gap-0.5">
           {hasCustomer ? (
             <Button
@@ -3851,6 +3734,7 @@ export function MobileEstimateRow({
           {/* The status keeps its full width. The price shortens first (the
               full text is in its title), and the details get the width left. */}
           <div className="flex min-w-0 items-center overflow-hidden whitespace-nowrap text-ui-body text-ink-tertiary">
+              <EstimateSourceIcon source={estimate.source} className="mr-2" />
               <MobilePriceText text={amountInline} />
               <span
                 className={cn(
@@ -4045,6 +3929,7 @@ export function MobileEstimateRow({
         <RowActionsMenu
           label={`Actions for ${customerName}`}
           items={[
+            scheduleMenuItem(estimate, onSchedule),
             canEditEstimateInPlace(estimate) && {
               key: "edit",
               label: "Edit estimate",
@@ -4114,42 +3999,12 @@ export function MobileEstimateRow({
                 icon: <LinkIcon size={16} strokeWidth={1.75} />,
                 onClick: () => onCopyLink?.(estimate),
               },
-            estimateHasLawnLine(estimate) && {
-              key: "lawn-outline",
-              label: "Lawn service outline",
-              icon: <ClipboardList size={16} strokeWidth={1.75} />,
-              onClick: () => onLawnOutline?.(estimate),
-            },
-            // GATE_TS_OUTLINE: the same composer, opened on the Tree & Shrub outline.
-            estimate.treeShrubOutlineAvailable && {
-              key: "tree-shrub-outline",
-              label: "Tree & Shrub service outline",
-              icon: <ClipboardList size={16} strokeWidth={1.75} />,
-              onClick: () =>
-                onLawnOutline?.({ ...estimate, outlineServiceLine: "tree_shrub" }),
-            },
-            // GATE_PEST_OUTLINE: the same composer, opened on the Pest Control outline.
-            estimate.pestOutlineAvailable && {
-              key: "pest-outline",
-              label: "Pest service outline",
-              icon: <ClipboardList size={16} strokeWidth={1.75} />,
-              onClick: () =>
-                onLawnOutline?.({ ...estimate, outlineServiceLine: "pest_control" }),
-            },
-            // GATE_MOSQUITO_OUTLINE: the same composer, opened on the Mosquito outline.
-            estimate.mosquitoOutlineAvailable && {
-              key: "mosquito-outline",
-              label: "Mosquito service outline",
-              icon: <ClipboardList size={16} strokeWidth={1.75} />,
-              onClick: () =>
-                onLawnOutline?.({ ...estimate, outlineServiceLine: "mosquito" }),
-            },
-            {
-              key: "audit",
-              label: "Audit pricing",
-              icon: <SlidersHorizontal size={16} strokeWidth={1.75} />,
-              onClick: () => onAudit?.(estimate, "all"),
-            },
+            ...estimateDocumentMenuItems(estimate, {
+              hasLawnLine: estimateHasLawnLine(estimate),
+              onOutline: onLawnOutline,
+              onAudit,
+              navigate,
+            }),
             ...estimateViewMenuItems(estimate, {
               onPdfError: setViewError,
               onViewAcceptance,
@@ -4177,6 +4032,7 @@ export function MobileEstimateRow({
                 navigate(`/admin/estimates?${params.toString()}`);
               },
             },
+            markLostMenuItem(estimate, onMarkLost),
             !estimate.archivedAt &&
               ["sent", "viewed", "declined", "expired", "accepted"].includes(
                 estimate.status,
@@ -4285,6 +4141,7 @@ function EstimatesMobileListView({
   const [engineReviewTarget, setEngineReviewTarget] = useState(null);
   const [extendTarget, setExtendTarget] = useState(null);
   const [outlineTarget, setOutlineTarget] = useState(null);
+  const [scheduleEstimate, setScheduleEstimate] = useState(null);
   const [sort, setSort] = useState("newest");
   const { lastMutation } = useIntelligenceBarActions();
   const estimatesRefresh =
@@ -4435,22 +4292,7 @@ function EstimatesMobileListView({
     },
     [actionLocks, confirm, refreshEstimates],
   );
-  const unarchiveEstimateMobile = useCallback(
-    async (e) => {
-      if (!actionLocks.enter(`unarchive:${e.id}`)) return;
-      try {
-        await adminFetch(`/admin/estimates/${e.id}/unarchive`, {
-          method: "POST",
-        });
-        refreshEstimates();
-      } catch (err) {
-        setNotice({ error: true, text: "Unarchive failed: " + err.message });
-      } finally {
-        actionLocks.leave(`unarchive:${e.id}`);
-      }
-    },
-    [actionLocks, refreshEstimates],
-  );
+  const unarchiveEstimateMobile = useUnarchiveEstimate(actionLocks, refreshEstimates, setNotice);
   const deleteDraftMobile = useCallback(
     (e) =>
       deleteDraftEstimate({
@@ -4716,6 +4558,8 @@ function EstimatesMobileListView({
               onLawnOutline={setOutlineTarget}
               onEngineReview={setEngineReviewTarget}
               onViewAcceptance={setAcceptanceTarget}
+              onSchedule={setScheduleEstimate}
+              onMarkLost={setDeclineTarget}
               onPickReason={setReasonTarget}
               onCalled={(row) => {
                 if (filter === "call_today" && isCallTodayEstimate(row))
@@ -4805,7 +4649,12 @@ function EstimatesMobileListView({
           }}
         />
       )}
-      {/* Opened by a Call today row's "Not interested" tap (useCallOutcomes). */}
+      <ScheduleEstimateDialog
+        estimate={scheduleEstimate}
+        onClose={() => setScheduleEstimate(null)}
+        refreshEstimates={refreshEstimates}
+      />
+      {/* Opened by a Call today row's "Not interested" tap (useCallOutcomes) or a menu's Mark lost. */}
       {declineTarget && (
         <DeclineModalV2
           estimate={declineTarget}
@@ -4841,6 +4690,25 @@ function useActionLocks() {
   }, []);
   const isBusy = useCallback((key) => keys.has(key), [keys]);
   return useMemo(() => ({ enter, leave, isBusy }), [enter, leave, isBusy]);
+}
+
+function useUnarchiveEstimate(actionLocks, refreshEstimates, notify) {
+  return useCallback(
+    async (e) => {
+      if (!actionLocks.enter(`unarchive:${e.id}`)) return;
+      try {
+        await adminFetch(`/admin/estimates/${e.id}/unarchive`, {
+          method: "POST",
+        });
+        refreshEstimates();
+      } catch (err) {
+        notify({ error: true, text: "Unarchive failed: " + err.message });
+      } finally {
+        actionLocks.leave(`unarchive:${e.id}`);
+      }
+    },
+    [actionLocks, notify, refreshEstimates],
+  );
 }
 
 function useReturnPipelineTab(activeTab, initialTab, editEstimateId) {

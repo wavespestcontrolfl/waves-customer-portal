@@ -277,17 +277,15 @@ function buildOnSiteCardMeta(match) {
   const roleLabel = formatRoleLabel(match.role);
   return {
     headline: 'On-site contact text', customerId: null, senderName: roleLabel ? `${safeName} · ${roleLabel}` : safeName,
-    replyVisitId: match.visit_id, replyTarget: 'onsite', onSiteRoleLabel: roleLabel, pushTag: `tech-line-onsite-${match.visit_id}`,
+    replyVisitId: match.visit_id, replyTarget: 'onsite', onSiteRoleLabel: roleLabel,
   };
 }
 
-function buildOpaquePrivacyCard({ from, standaloneReply }) {
-  const { _internals: { sha256 } } = require('./messaging/audit');
-  const hash = sha256(String(from || '')).slice(0, 12);
+function buildOpaquePrivacyCard({ standaloneReply }) {
   return {
     headline: standaloneReply ? 'On-site contact text' : 'Text on your line', customerId: null,
     senderName: standaloneReply ? 'On-site contact' : 'Unknown sender', replyVisitId: null,
-    replyTarget: standaloneReply ? 'onsite' : null, onSiteRoleLabel: null, pushTag: `tech-line-opaque-${hash}`,
+    replyTarget: standaloneReply ? 'onsite' : null, onSiteRoleLabel: null,
   };
 }
 
@@ -312,7 +310,6 @@ function fallbackCustomerCard({ customer, from, customerReplyVisitId }) {
   return {
     headline: 'Text on your line', customerId: customer?.id || null, senderName: name || displayPhone(from),
     replyVisitId: customerReplyVisitId, replyTarget: null, onSiteRoleLabel: null,
-    pushTag: `tech-line-${String(from || '').replace(/\D/g, '')}`,
   };
 }
 
@@ -324,7 +321,7 @@ async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from
   if (onSiteCard) return onSiteCard;
   const ambiguousOnSite = onSiteMatches.length > 1 && !customerReplyVisitId;
   if (standaloneReply || ambiguousOnSite || (onSiteLookupFailed && !customer)) {
-    return buildOpaquePrivacyCard({ from, standaloneReply: standaloneReply || (ambiguousOnSite ? { standalone: true } : null) });
+    return buildOpaquePrivacyCard({ standaloneReply: standaloneReply || (ambiguousOnSite ? { standalone: true } : null) });
   }
   return fallbackCustomerCard({ customer, from, customerReplyVisitId });
 }
@@ -337,7 +334,7 @@ function textForTechnician(body) {
 
 // One tech_notifications card (kept until the tech taps "Got it") + one
 // best-effort push. Returns true when the card was written.
-async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0, standaloneReply = null }) {
+async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0, standaloneReply = null, messageSid }) {
   const tech = await technicianForLine(lineNumber);
   if (!tech) return false;
   const card = await resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from, standaloneReply });
@@ -375,7 +372,8 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
       title: `Text from ${card.senderName}`,
       body: snippet.slice(0, PUSH_SNIPPET_CHARS),
       url: '/tech',
-      tag: card.pushTag,
+      // One banner a text: a second text rings too, and the general banner for this text (sms_reply) shares the tag.
+      tag: `waves-sms_reply-${messageSid}`,
       priority: 'high',
     });
   } catch (pushErr) {

@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 // A text to the tech's own Twilio line (tech-line.js → tech_line_sms) renders
-// as a kept card: sender, body, "Got it" dismiss — never the 5-minute timer.
+// as a kept card: sender, body, an X to dismiss — never the 5-minute timer.
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechNoticeFeed from './TechNoticeFeed';
 
@@ -39,7 +40,7 @@ describe('TechNoticeFeed — tech line text card', () => {
 
   it('shows who texted and what they said; a photos-only text names the media', async () => {
     stubFeed([TEXT, PHOTOS]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     const cards = await screen.findAllByTestId('tech-line-text');
     expect(cards).toHaveLength(2);
@@ -54,14 +55,15 @@ describe('TechNoticeFeed — tech line text card', () => {
   // Reply (C17): the server names the visit (reply_visit_id) only for the tech's own visit when
   // the phone on file texted; Reply sends from the tech's own line through POST /tech/line/sms.
   const LINE = { line: { number: '+19413529161', formatted: '(941) 352-9161', label: 'Tech line' } };
-  const REPLYABLE = { ...TEXT, payload: { ...TEXT.payload, reply_visit_id: 'svc-1' } };
+  const VISIT = { id: 'svc-1', date: '2026-09-08', status: 'confirmed', customerName: 'Maria Ruiz' };
+  const REPLYABLE = { ...TEXT, payload: { ...TEXT.payload, reply_visit_id: 'svc-1' }, visits: [VISIT] };
 
-  it('Reply texts back from the tech\'s line through the visit the card names; Got it and the page wait for the send', async () => {
+  it('Reply texts back from the tech\'s line through the visit the card names; the X and the page wait for the send', async () => {
     stubFeed([REPLYABLE]);
     let finishSend;
     const request = vi.fn(() => new Promise((resolve) => { finishSend = resolve; }));
     const onReplySending = vi.fn();
-    render(<TechNoticeFeed techLine={LINE} request={request} onReplySending={onReplySending} />);
+    render(<TechNoticeFeed techLine={LINE} request={request} onReplySending={onReplySending} />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     fireEvent.click(await screen.findByRole('button', { name: 'Reply' }));
     expect(screen.getByTestId('line-text-compose')).toHaveTextContent('Text from your line (941) 352-9161');
@@ -70,11 +72,11 @@ describe('TechNoticeFeed — tech line text card', () => {
     expect(request).toHaveBeenCalledWith('/tech/line/sms', {
       method: 'POST', body: JSON.stringify({ scheduledServiceId: 'svc-1', body: 'Be there in 10', replyToNoticeId: 'n-text' }),
     });
-    expect(screen.getByRole('button', { name: 'Got it' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
     expect(onReplySending).toHaveBeenLastCalledWith(true);
     await act(async () => { finishSend({ ok: true }); });
     expect(await screen.findByText('Sent.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Got it' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).not.toBeDisabled();
     // An open compose with no send in flight does not hold the page.
     expect(onReplySending).toHaveBeenLastCalledWith(false);
   });
@@ -87,7 +89,7 @@ describe('TechNoticeFeed — tech line text card', () => {
       : { ok: true, json: async () => ({ notifications: feed }) })));
     let finishSend;
     const request = vi.fn(() => new Promise((resolve) => { finishSend = resolve; }));
-    render(<TechNoticeFeed techLine={LINE} request={request} />);
+    render(<TechNoticeFeed techLine={LINE} request={request} />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     fireEvent.click(await screen.findByRole('button', { name: 'Reply' }));
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Draft reply' } });
@@ -114,7 +116,7 @@ describe('TechNoticeFeed — tech line text card', () => {
     vi.stubGlobal('fetch', vi.fn(async (_url, init = {}) => (init.method
       ? { ok: true, json: async () => ({}) }
       : { ok: true, json: async () => ({ notifications: feed }) })));
-    render(<TechNoticeFeed techLine={LINE} request={vi.fn()} />);
+    render(<TechNoticeFeed techLine={LINE} request={vi.fn()} />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     fireEvent.click(await screen.findByRole('button', { name: 'Reply' }));
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Draft reply' } });
@@ -135,17 +137,18 @@ describe('TechNoticeFeed — tech line text card', () => {
     ['the tech holds no line', REPLYABLE, null],
     ['the line could not be checked', REPLYABLE, { unknown: true }],
     ['the card names no visit', TEXT, LINE],
+    ['the visit is no longer this technician\'s', { ...REPLYABLE, visits: undefined }, LINE],
   ])('no Reply when %s', async (_label, card, techLine) => {
     stubFeed([card]);
-    render(<TechNoticeFeed techLine={techLine} request={vi.fn()} />);
+    render(<TechNoticeFeed techLine={techLine} request={vi.fn()} />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('tech-line-text')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reply' })).not.toBeInTheDocument();
   });
 
-  it('stays until "Got it" (dismiss); the reminder timer never marks it read', async () => {
+  it('stays until the X (dismiss); the reminder timer never marks it read', async () => {
     const calls = stubFeed([TEXT]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('tech-line-text')).toBeInTheDocument();
 
@@ -153,7 +156,7 @@ describe('TechNoticeFeed — tech line text card', () => {
     expect(screen.getByTestId('tech-line-text')).toBeInTheDocument();
     expect(calls.some((c) => c.url.endsWith('/read'))).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByTestId('tech-line-text')).not.toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/n-text/dismiss'))).toBe(true);
@@ -166,10 +169,11 @@ describe('TechNoticeFeed — tech line text card', () => {
         headline: 'On-site contact text', customer_name: 'Sarah Agent · Listing agent',
         body: 'Gate is open', media_count: 0, reply_visit_id: 'svc-onsite', reply_target: 'onsite',
       },
+      visits: [{ ...VISIT, id: 'svc-onsite' }],
     };
     stubFeed([onsiteCard]);
     const request = vi.fn(async () => ({ success: true }));
-    render(<TechNoticeFeed techLine={LINE} request={request} />);
+    render(<TechNoticeFeed techLine={LINE} request={request} />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     const card = await screen.findByTestId('tech-line-text');
     expect(card).toHaveTextContent('On-site contact text');

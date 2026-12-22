@@ -292,7 +292,7 @@ async function main() {
       await page
         .getByRole("button", { name: "Add Photo", exact: true })
         .waitFor();
-      await page.locator('input[type="file"]').setInputFiles({
+      await page.locator('input[type="file"]:not(.ask-bar input)').setInputFiles({
         name: "synthetic-lawn.png",
         mimeType: "image/png",
         buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB", "base64"),

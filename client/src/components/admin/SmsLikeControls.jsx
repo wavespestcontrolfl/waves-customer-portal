@@ -122,7 +122,7 @@ export function CustomerReactionLines({ badges }) {
   return (
     <>
       {badges.map((b) => (
-        <span key={b.id} className="block w-full basis-full text-ui-body text-white/70" title="The customer reacted to this text">
+        <span key={b.id} className="block w-full basis-full text-ui-body text-current opacity-80" title="The customer reacted to this text">
           {[`${b.emoji} ${reactionVerb(b.emoji)}`, b.createdAt ? formatETTime(b.createdAt) : null].filter(Boolean).join(" · ")}
         </span>
       ))}

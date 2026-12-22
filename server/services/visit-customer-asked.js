@@ -471,4 +471,4 @@ async function customerAskedFacts(svc, dbh) {
   return picked.length ? { items: picked } : null;
 }
 
-module.exports = { customerAskedFacts, MAX_ITEMS, MAX_TEXT_CHARS, _test: { rescheduleRowsQuery, moneyFree, requestRowText, portalMessageItems, safeMessage, messageWindow, portalRowsQuery, rescheduleNote, visitPropertyIds, storedAddressMatches, pickItems } };
+module.exports = { customerAskedFacts, moneyFree, MAX_ITEMS, MAX_TEXT_CHARS, _test: { rescheduleRowsQuery, moneyFree, requestRowText, portalMessageItems, safeMessage, messageWindow, portalRowsQuery, rescheduleNote, visitPropertyIds, storedAddressMatches, pickItems } };

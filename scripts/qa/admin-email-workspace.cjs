@@ -59,6 +59,7 @@ async function main() {
       else if (api === '/admin/communications/unread-count') body = { conversations: 0 };
       else if (api === '/admin/usage/track') body = {};
       else if (api === '/admin/email/oauth/status') { await state.statusHold; body = { connected: state.connected }; }
+      else if (api === '/admin/email/signature') body = { signature: '<div><b>Waves Pest Control</b><br>(941) 555-0100<br>www.wavespestcontrol.com</div>' };
       else if (api === '/admin/email/reclassify-options') body = { categories: [] };
       else if (api === '/admin/email/oauth/auth-url') body = { url: `${server.baseUrl}/synthetic-oauth` };
       else if (api === '/admin/email/inbox') {
@@ -111,10 +112,10 @@ async function main() {
       ] };
       else if (api === '/admin/communications/blocked-numbers') body = { blocked: [] };
       else if (api === '/admin/communications/agent-draft') body = { draft: null };
-      // The Communications page reads the Portal and Messenger tab counts.
+      // The Communications page reads the Portal and Voicemail tab counts.
       else if (api === '/admin/portal-inbox/summary') body = { enabled: true, count: 0 };
       else if (api === '/admin/voicemail/summary') body = { count: 0 };
-      else if (api === '/admin/messenger/summary') body = { enabled: true, unanswered: 0 };
+      else if (api === '/admin/staff-chat/threads') body = { enabled: false, threads: [] };
       // The live call panel polls for calls with live text (GATE_LIVE_CALL_TRANSCRIPTION, off here).
       else if (api === '/admin/call-recordings/live') body = { enabled: false, calls: [] };
       // The SMS composer's mic asks whether server dictation is on (GATE_SERVER_DICTATION, off here).
@@ -142,6 +143,17 @@ async function main() {
     await row(page, mail).click();
     await page.getByRole('heading', { name: mail.subject, exact: true }).waitFor();
     await page.getByText(mail.body_text, { exact: true }).waitFor();
+  }
+  // A phone opens the reply as its own screen; wider screens keep it under the email.
+  const phone = (page) => page.viewportSize().width < 768;
+  async function openReply(page) {
+    if (phone(page)) await page.getByRole('button', { name: /^(Reply|Resume reply)$/ }).click();
+    const box = page.getByRole('textbox', { name: 'Reply', exact: true });
+    await box.waitFor();
+    return box;
+  }
+  async function closeReply(page) {
+    if (phone(page)) await page.getByRole('button', { name: 'Close reply', exact: true }).click();
   }
   async function geometry(page, label) {
     const measurements = await page.locator('[data-ui-density="comfortable"] button, [data-ui-density="comfortable"] input:not([type="radio"]):not([type="checkbox"]), [data-ui-density="comfortable"] textarea, [data-ui-density="comfortable"] select').evaluateAll((nodes) => nodes.filter((node) => node.getClientRects().length).map((node) => ({ tag: node.tagName, name: node.getAttribute('aria-label') || node.textContent.trim() || node.id, height: node.getBoundingClientRect().height, fontSize: parseFloat(getComputedStyle(node).fontSize) })));
@@ -258,27 +270,28 @@ async function main() {
         await page.getByText(a.subject, { exact: false }).first().waitFor();
         if (!baseline) {
           const activity = page.locator('details').filter({ hasText: 'Email activity' });
-          assert.equal(await activity.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('[aria-label="Email inbox"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
-          if (width < 768) {
-            assert.equal(await activity.getAttribute('open'), null);
-            await activity.locator('summary').click();
-          }
+          assert.equal(await activity.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('[aria-label="Email inbox"]')) & Node.DOCUMENT_POSITION_PRECEDING)), true);
+          assert.equal(await activity.getAttribute('open'), null);
+          await activity.locator('summary').click();
           assert.equal(await activity.getAttribute('open'), '');
           assert.equal(await activity.getByText('Unread', { exact: true }).isVisible(), true);
           await page.locator('dl dd').first().waitFor();
           assert.equal(await page.locator('dl').evaluate((node) => [...node.children].every((card) =>
             Math.abs(card.querySelector('dt').getBoundingClientRect().left - card.querySelector('dd').getBoundingClientRect().left) < 1)),
           true, 'Summary values must align with their labels');
-          if (width < 768) {
-            await activity.locator('summary').click();
-            assert.equal(await activity.getAttribute('open'), null);
-          }
+          await activity.locator('summary').click();
+          assert.equal(await activity.getAttribute('open'), null);
+          await page.evaluate(() => window.scrollTo(0, 0));
         }
         await shot(page, `inbox-${width}`);
         await page.getByText(a.subject, { exact: false }).first().click();
-        await page.getByRole('textbox', { name: 'Reply', exact: true }).waitFor();
         await page.getByText(a.body_text, { exact: true }).waitFor();
         await shot(page, `conversation-${width}`);
+        if (!baseline) {
+          await openReply(page);
+          await shot(page, `reply-${width}`);
+          await closeReply(page);
+        }
         await page.getByRole('button', { name: /New email/i, exact: true }).click();
         await page.getByRole('dialog', { name: 'New email', exact: true }).waitFor();
         await shot(page, `compose-${width}`);
@@ -289,7 +302,7 @@ async function main() {
       const { page, state } = await openPage(390);
       await page.goto(`${server.baseUrl}/admin/communications#tab=email`);
       await page.getByRole('button', { name: /^Open email:/ }).filter({ hasText: a.subject }).click();
-      await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Retain this reactivation draft');
+      await (await openReply(page)).fill('Retain this reactivation draft'); await closeReply(page);
       await channel(page, 'SMS').click();
       state.fail.add(`/admin/email/message/${a.id}`);
       await channel(page, 'Email').click();
@@ -297,14 +310,14 @@ async function main() {
       state.fail.delete(`/admin/email/message/${a.id}`);
       await page.getByRole('button', { name: 'Try again', exact: true }).click();
       await page.getByText(a.body_text, { exact: true }).waitFor();
-      assert.equal(await page.getByRole('textbox', { name: 'Reply', exact: true }).inputValue(), 'Retain this reactivation draft');
+      assert.equal(await (await openReply(page)).inputValue(), 'Retain this reactivation draft');
       await shot(page, 'reactivation-retry-390');
       await page.close();
     });
     if (!baseline) await scenario('Mobile inbox escape after a retained message refresh fails', async () => {
       const { page, state } = await openPage(390);
       await inbox(page); await openMail(page);
-      await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Keep this reply after returning');
+      await (await openReply(page)).fill('Keep this reply after returning'); await closeReply(page);
       await channel(page, 'SMS').click();
       state.fail.add(`/admin/email/message/${a.id}`);
       await channel(page, 'Email').click();
@@ -314,7 +327,7 @@ async function main() {
       await openMail(page, b);
       await page.getByRole('button', { name: 'Back to inbox', exact: true }).click();
       await openMail(page);
-      assert.equal(await page.getByRole('textbox', { name: 'Reply', exact: true }).inputValue(), 'Keep this reply after returning');
+      assert.equal(await (await openReply(page)).inputValue(), 'Keep this reply after returning');
       await shot(page, 'retained-message-error-return-390');
       await page.close();
     });
@@ -357,7 +370,7 @@ async function main() {
         await scenario(`Reply failure, pending guard and confirmed send at ${width}`, async () => {
           const { page, state } = await openPage(width);
           await inbox(page); await openMail(page);
-          const reply = page.getByRole('textbox', { name: 'Reply', exact: true });
+          const reply = await openReply(page);
           const send = page.getByRole('button', { name: 'Send reply', exact: true });
           await reply.fill('Fixture reply with a clear recipient');
           state.fail.add('/admin/email/send');
@@ -380,7 +393,8 @@ async function main() {
           assert.deepEqual(sentPayload, { to: a.from_address, subject: `Re: ${a.subject}`, body: 'Fixture reply with a clear recipient', threadId: a.gmail_thread_id, replyEmailId: a.id });
           state.releaseSend();
           await page.getByText('Reply sent.', { exact: true }).waitFor();
-          assert.equal(await reply.inputValue(), '');
+          if (width === 390) assert.equal(await reply.count(), 0, 'A sent reply closes its screen');
+          else assert.equal(await reply.inputValue(), '');
           await shot(page, `sent-reply-${width}`);
           await page.close();
         });
@@ -390,9 +404,9 @@ async function main() {
           const opener = page.getByRole('button', { name: 'New email', exact: true });
           await opener.click();
           const dialog = page.getByRole('dialog', { name: 'New email', exact: true });
-          await dialog.getByLabel('To', { exact: false }).fill('Avery');
+          await dialog.getByLabel(/^To\b/).fill('Avery');
           await dialog.getByRole('button', { name: /Avery Sample/ }).click();
-          assert.equal(await dialog.getByLabel('To', { exact: false }).inputValue(), a.from_address);
+          assert.equal(await dialog.getByLabel(/^To\b/).inputValue(), a.from_address);
           await dialog.getByLabel('Subject', { exact: true }).fill('Fixture subject');
           await dialog.getByLabel('Message', { exact: false }).fill('Fixture draft for recovery');
           const links = dialog.getByRole('button', { name: 'Quick Links', exact: true });
@@ -410,7 +424,7 @@ async function main() {
           assert.equal(await page.getByRole('button', { name: 'Resume draft', exact: true }).evaluate((element) => element === document.activeElement), true);
           await page.reload();
           await page.getByRole('button', { name: 'Resume draft', exact: true }).click();
-          assert.equal(await dialog.getByLabel('To', { exact: false }).inputValue(), a.from_address);
+          assert.equal(await dialog.getByLabel(/^To\b/).inputValue(), a.from_address);
           assert.equal(await dialog.getByLabel('Subject', { exact: true }).inputValue(), 'Fixture subject');
           await shot(page, `recovered-compose-${width}`);
           await geometry(page, `Compose ${width}`);
@@ -552,22 +566,42 @@ async function main() {
         await shot(page, 'html-email-1440');
         await page.close();
       });
-      await scenario('Long conversations follow new mail while preserving an older reading position', async () => {
+      await scenario('Long conversations fold older mail and keep it open across a send', async () => {
         const { page, state } = await openPage(1440);
         state.history = Array.from({ length: 18 }, (_, index) => ({ ...a, id: `history-${index}`, has_attachments: false, attachments: [], body_text: `Fixture history message ${index + 1}.\n\nA longer update about the appointment and access notes.`, received_at: stamp(36 - index) }));
         await inbox(page); await row(page).click();
         const history = page.getByRole('region', { name: 'Email history', exact: true });
         await history.getByText(state.history.at(-1).body_text, { exact: true }).waitFor();
-        assert.ok(await history.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop < 64));
+        assert.equal(await history.getByRole('article').count(), 1);
         await shot(page, 'long-history-1440');
-        await history.evaluate((node) => { node.scrollTop = 0; node.dispatchEvent(new Event('scroll', { bubbles: true })); });
+        await history.getByRole('button', { name: '17 earlier messages', exact: true }).click();
+        assert.equal(await history.getByRole('article').count(), 18);
+        const top = await page.evaluate(() => scrollY);
         const reply = page.getByRole('textbox', { name: 'Reply', exact: true });
         await reply.fill('Fixture refresh while reading older mail');
         await page.getByRole('button', { name: 'Send reply', exact: true }).click();
         await page.getByText('Reply sent.', { exact: true }).waitFor();
-        assert.equal(await history.evaluate((node) => node.scrollTop), 0);
+        assert.ok(await history.getByRole('article').count() >= 18, 'Opened older mail stays open after a send');
+        assert.ok(await page.evaluate(() => scrollY) >= top);
         await page.close();
       });
+      for (const theme of ['light', 'dark']) {
+        for (const width of [390, 1440]) {
+          await scenario(`Email screens at ${width} in ${theme}`, async () => {
+            const { page, state } = await openPage(width, { theme });
+            state.history = [{ ...a, id: 'earlier-1', body_text: 'An earlier note.' }, a];
+            await inbox(page);
+            await shot(page, `theme-inbox-${width}-${theme}`);
+            await openMail(page);
+            await shot(page, `theme-email-${width}-${theme}`);
+            await (await openReply(page)).fill('Hi Avery, no need to move the furniture.');
+            await page.getByTitle('Signature preview').first().waitFor();
+            await geometry(page, `reply ${width} ${theme}`);
+            await shot(page, `theme-reply-${width}-${theme}`);
+            await page.close();
+          });
+        }
+      }
       for (const role of ['csr', 'technician']) {
         await scenario(`${role} cannot open office tabs or request their records`, async () => {
           for (const tab of ['email', 'email_templates', 'queue']) {
@@ -589,13 +623,14 @@ async function main() {
           await inbox(page); await geometry(page, label);
           await shot(page, `inbox-${label.replaceAll(' ', '-')}`);
           await openMail(page);
-          await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Fixture responsive reply');
+          await (await openReply(page)).fill('Fixture responsive reply');
           await geometry(page, `${label} reply`);
           if (width < 1280) {
+            await closeReply(page);
             assert.equal(await row(page).isVisible(), false);
             await page.getByRole('button', { name: 'Back to inbox', exact: true }).click();
             await row(page).waitFor(); await openMail(page);
-            assert.equal(await page.getByRole('textbox', { name: 'Reply', exact: true }).inputValue(), 'Fixture responsive reply');
+            assert.equal(await (await openReply(page)).inputValue(), 'Fixture responsive reply');
           }
           await shot(page, `reply-${label.replaceAll(' ', '-')}`);
           await page.close();

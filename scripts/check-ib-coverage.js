@@ -11,8 +11,9 @@ const path = require('path');
 const crypto = require('crypto');
 const parser = require('@babel/parser');
 const { execFileSync } = require('child_process');
+const { BASE, ROWS_DIR, loadCapabilities } = require('./lib/ib-capabilities');
 const ROOT = path.resolve(__dirname, '..');
-const MANIFEST = path.join(ROOT, 'docs/intelligence-bar-capabilities.json');
+const MANIFEST = path.join(ROOT, BASE);
 const WALK_SKIP = new Set(['loc', 'start', 'end', 'comments', 'tokens']);
 const CACHE_MAX_ENTRIES = 4000;
 const SCRIPT_HASH = crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex').slice(0, 16);
@@ -322,14 +323,20 @@ function main() {
     saveCensusCache(cache);
     return;
   }
-  const manifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
+  const manifest = loadCapabilities();
   const policy = JSON.parse(fs.readFileSync(path.join(ROOT, 'server/services/intelligence-bar/action-policy.json'), 'utf8'));
   const errors = checkCoverage(current, manifest, policy, verifiedBaselineProof(current, manifest, cache));
   saveCensusCache(cache);
   const { recorded, unsupported } = coverageCounts(manifest.actions);
   console.log(`IB coverage: ${recorded} recorded UI sites; ${unsupported} unsupported/unverified. ${errors.length} new/changed unmapped sites.`);
-  errors.forEach(error => console.error(error));
+  withRowHint(errors).forEach(error => console.error(error));
   process.exitCode = errors.length ? 1 : 0;
+}
+
+// Says where a new row goes, right under the errors that ask for one.
+function withRowHint(errors) {
+  if (!errors.some(error => error.startsWith('New unmapped UI action'))) return errors;
+  return [...errors, `Add rows for new UI actions in a new file, ${ROWS_DIR}/YYYY-MM-DD-short-title.json (a JSON array), not in ${BASE}.`];
 }
 
 function coverageCounts(actions) {
@@ -356,6 +363,7 @@ module.exports = {
   backendCensus,
   checkCoverage,
   coverageCounts,
+  withRowHint,
   verifiedBaselineProof,
   normalizedEndpoint,
   compactManifest,

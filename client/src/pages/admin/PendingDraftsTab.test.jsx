@@ -403,7 +403,7 @@ describe("PendingDraftsTab", () => {
     expect(screen.getByText("Approve & send")).toBeInTheDocument();
   });
 
-  it.each(["pat", "0100", "click follow", "clicking through"])("search finds a loaded draft by %s", async (query) => {
+  it.each(["pat", "0100", "(941) 555-0100", "click follow", "clicking through"])("search finds a loaded draft by %s", async (query) => {
     render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
     fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: query } });

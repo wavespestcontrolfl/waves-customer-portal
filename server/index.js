@@ -1151,6 +1151,7 @@ app.use('/api/admin/schedule/find-time', require('./routes/admin-schedule-find-t
 app.use('/api/admin/schedule/new-caller', require('./routes/admin-schedule-new-caller'));
 app.use('/api/admin/schedule/reminders', require('./routes/admin-calendar-reminders'));
 app.use('/api/admin/schedule/blocks', require('./routes/admin-schedule-blocks'));
+app.use('/api/admin/schedule/:visitId/visit-notes', require('./routes/admin-visit-notes'));
 app.use('/api/admin/schedule', require('./routes/admin-schedule'));
 // Standalone technicians list — used by CreateAppointmentModal and other components.
 // Assignable rows only: the modal's picker feeds the save-time eligibility
@@ -1249,7 +1250,7 @@ app.use('/api/admin/review-requests', adminReviewRequestRoutes);
 app.use('/api/admin/requests', require('./routes/admin-requests'));
 app.use('/api/admin/portal-inbox', require('./routes/admin-portal-inbox'));
 app.use('/api/admin/voicemail', require('./routes/admin-voicemail'));
-app.use('/api/admin/messenger', require('./routes/admin-messenger'));
+app.use('/api/admin/staff-chat', require('./routes/admin-staff-chat'));
 app.use('/api/admin/wiki', require('./routes/admin-wiki'));
 app.use('/api/admin/health', require('./routes/admin-health'));
 app.use('/api/admin/timetracking', require('./routes/admin-timetracking'));
@@ -1303,6 +1304,7 @@ app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
 app.use('/api/tech/sos', require('./routes/tech-sos'));
+app.use('/api/tech/office-chat', require('./routes/tech-office-chat'));
 app.use('/api/tech/spot-mix', require('./routes/tech-spot-mix'));
 const adminVehiclesRouter = require('./routes/admin-vehicles');
 app.use('/api/admin/vehicles', adminVehiclesRouter);

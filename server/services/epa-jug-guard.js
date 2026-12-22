@@ -17,7 +17,9 @@ const SERVICE_KEYS = [
   ['termite', 'termite'], ['rodent', 'rodent'], ['tree', 'tree_shrub'], ['shrub', 'tree_shrub'], ['mosquito', 'mosquito'],
 ];
 
-const SPEEDZONE_RE = /speedzone\s*southern|2217-835|2217-1031/i;
+const SPEEDZONE_SOUTHERN_RE = /speedzone\s*southern|2217-835|2217-1031/i;
+// Any spelling a jug photo or a product name gives ("Speed Zone", "SpeedZone®"): the St. Augustine ban covers them all.
+const SPEEDZONE_RE = /speed[\s-]*zone|2217-835|2217-1031/i;
 const CONDITIONAL_TREATMENT_RE = /\b(?:only\s+(?:for|when|on|if|where)|if\s+justified|documented\s+\w+|under\s+\d+°?f)\b/i;
 
 const DETERMINISTIC_LABEL_WARNINGS = Object.freeze([
@@ -35,9 +37,15 @@ const DETERMINISTIC_LABEL_WARNINGS = Object.freeze([
   },
   {
     match: SPEEDZONE_RE,
-    when: ({ serviceType, grassType }) => String(serviceType || '').toLowerCase().includes('lawn') || String(grassType || '').toLowerCase().includes('augustine'),
+    when: ({ grassType }) => String(grassType || '').toLowerCase().includes('augustine'),
+    severity: 'mismatch',
+    warning: 'Waves rule: SpeedZone does not go on any St. Augustine lawn, whatever the variety. Do not mix it for this stop.',
+  },
+  {
+    match: SPEEDZONE_SOUTHERN_RE,
+    when: ({ serviceType, grassType }) => String(serviceType || '').toLowerCase().includes('lawn') && !String(grassType || '').toLowerCase().includes('augustine'),
     severity: 'caution',
-    warning: 'Lawn label check: SpeedZone Southern is restricted to 50-85 F (and prohibited on St. Augustine during spring green-up or fall transition). Use Celsius WG in heat where labeled.',
+    warning: 'Lawn label check: SpeedZone Southern is restricted to 50-85 F and never goes on St. Augustine (Waves rule). Use Celsius WG in heat where labeled.',
   },
   {
     match: /2,4-d|trimec|weed\s*b\s*gon|quicksilver|msma/i,

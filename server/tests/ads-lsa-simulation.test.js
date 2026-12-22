@@ -64,7 +64,7 @@ describe('lsa simulation: the lines of the morning email', () => {
   test('says when the ad no longer runs as planned', () => {
     const lines = formatLsaSimulationLines({ ...base, ad: practice, otherBudget: 500, performanceMax: true });
     expect(lines[4]).toBe("Google's budget is now $500 a week. The simulation still follows $300");
-    expect(lines[5]).toMatch(/^Google moved this ad to Performance Max/);
+    expect(lines[5]).toBe('There is a Performance Max campaign in the account. Its calls and cost may not be in these numbers');
   });
 
   test('from Jan 4 it names the limit that Google has now, and an own week of Matt is no ride-along', () => {

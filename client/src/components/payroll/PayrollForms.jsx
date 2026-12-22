@@ -50,7 +50,7 @@ function Amount({ label, kind, value }) {
       setState('selected');
     }
   }
-  return <span className="inline-flex items-center justify-end gap-2">
+  return <span className="inline-flex flex-wrap items-center gap-2 min-[1101px]:justify-end">
     <span ref={textRef} className="tabular-nums">{shown(kind, value)}</span>
     <Button size="sm" aria-label={`Copy ${label}`} onClick={copy}>
       {state === 'copied' ? 'Copied' : state === 'selected' ? 'Selected' : 'Copy'}
@@ -61,26 +61,27 @@ function Amount({ label, kind, value }) {
 
 function LineTable({ name, rows }) {
   const twoColumns = rows.some(row => row.value2 !== undefined);
-  return <Table aria-label={name}>
+  return <Table layout="records" aria-label={name}>
     <THead><TR>
       <TH>Line</TH><TH>Description</TH><TH align="right">{twoColumns ? 'Amount or wages' : 'Amount'}</TH>
       {twoColumns && <TH align="right">Tax</TH>}
     </TR></THead>
     <TBody>
       {rows.map((row, index) => <TR key={`${row.line}-${index}`}>
-        <TD nums>{row.line}</TD>
-        <TD>
+        <TD data-label="Line" nums>{row.line}</TD>
+        <TD data-label="Description">
           {row.label}
           {row.rate && <span className="block text-ui-caption text-ink-secondary">Rate {row.rate}</span>}
           {row.note && <span className="block text-ui-caption text-ink-secondary">{row.note}</span>}
         </TD>
-        <TD align="right" nums>
+        <TD data-label={twoColumns ? 'Amount or wages' : 'Amount'} align="right" nums>
           {row.kind === 'text'
             ? row.value
             : <Amount label={`${name} line ${row.line} ${row.kind === 'count' ? 'count' : 'amount'}`} kind={row.kind} value={row.value} />}
         </TD>
-        {twoColumns && <TD align="right" nums>
-          {row.value2 !== undefined && <Amount label={`${name} line ${row.line} tax`} kind="cents" value={row.value2} />}
+        {twoColumns && row.value2 === undefined && <TD align="right" className="max-[1100px]:!hidden" />}
+        {twoColumns && row.value2 !== undefined && <TD data-label="Tax" align="right" nums>
+          <Amount label={`${name} line ${row.line} tax`} kind="cents" value={row.value2} />
         </TD>}
       </TR>)}
     </TBody>

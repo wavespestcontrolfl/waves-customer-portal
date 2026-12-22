@@ -23,12 +23,16 @@ For example, Today appears under Field for an office admin. In Field view, Today
 
 Settings opens directly at `/admin/settings`. Menu also holds the device preferences for dark mode and, for admins, Field view.
 
+## Ask Waves
+
+The Ask Waves box sits at the top of every admin page, for every login, so the sidebar and the phone top bar have no Ask button. Its plus (photos) and mic buttons show only while the box is in use. The answer opens under the box and pushes the page down.
+
 ## Search and pins
 
 Search pages or Cmd/Ctrl+K opens [Search Waves](../client/src/components/admin/AdminPageFinder.jsx). Match permitted page names and aliases locally. Record searches can query the API for people, visits or quotes according to access. Opening search or typing a query must never submit a question to Ask Waves.
 
 - Arrow Down enters the results. Arrows, Home and End move between links. Enter in the search field opens the first matching page. Preserve normal modified link clicks.
-- Keep the focused result above the phone keyboard. Escape dismisses the top layer. Return focus to the original opener, including after switching to Ask Waves. Preserve the unsent question when switching modes.
+- Keep the focused result above the phone keyboard. Escape dismisses the top layer. Return focus to the original opener. Ask Waves in the finder closes it and puts the cursor in the Ask Waves box, which keeps an unsent question.
 - Allow up to three pins per verified account on this browser. Show them in the sidebar, Menu and unfiltered page search. Recheck access when reading saved IDs. Unpinning frees a slot.
 - Use the shared navigation preference helpers. Version 2 discards obsolete expansion state and retains valid pins. Handle blocked or corrupt storage without exposing another account's preferences.
 

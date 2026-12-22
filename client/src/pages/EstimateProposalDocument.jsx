@@ -872,7 +872,7 @@ export default function EstimateProposalDocument({ data, token }) {
                 ))}
               </div>
             )}
-            <div style={{ marginTop: 8 }}><SetupFeeBlock proposal={proposal} />
+            <div style={{ marginTop: 8 }}>
               {monthlyAverage ? (
                 <div data-monthly-average="" style={{ padding: '3px 0 6px', fontSize: 11.5, lineHeight: 1.5 }}>
                   {monthlyAverage.model.credit ? (
@@ -910,7 +910,7 @@ export default function EstimateProposalDocument({ data, token }) {
                     {monthlyAverage.oneTime ? ' One-time charges are not in the average.' : ''}
                   </div>
                 </div>
-              ) : null}
+              ) : null}<SetupFeeBlock proposal={proposal} />
               {showRecurringTotals ? (
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', fontSize: 11.5 }}>
                   <span style={{ color: MUTED }}>Recurring service (per year)</span>

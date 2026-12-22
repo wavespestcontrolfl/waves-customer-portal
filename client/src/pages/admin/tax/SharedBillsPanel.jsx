@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
@@ -5,6 +6,7 @@ import {
   Card,
   CardBody,
   Checkbox,
+  Field,
   Input,
   Select,
   Table,
@@ -14,6 +16,7 @@ import {
   TH,
   TD,
 } from "../../../components/ui";
+import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
 import { etParts } from "../../../lib/timezone";
 
 // Shared bills + home office. A shared bill is a
@@ -152,7 +155,7 @@ function BillsTable({ bills, categories, busy, onChange, onDelete }) {
                 onChange={() => onChange(b, { enabled: !b.enabled })}
               />
             </TD>
-            <TD data-label="Remove">
+            <TD>
               <Button variant="ghost" aria-label={`Remove ${b.label}`} disabled={busy} onClick={() => onDelete(b)}>
                 Remove
               </Button>
@@ -164,7 +167,7 @@ function BillsTable({ bills, categories, busy, onChange, onDelete }) {
   );
 }
 
-function BillsBox({ categories }) {
+function BillsBox({ categories, ask }) {
   const [bills, setBills] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -191,7 +194,11 @@ function BillsBox({ categories }) {
   };
 
   const change = (bill, patch) => run(() => put(`${T}/shared-bills/${bill.id}`, patch));
-  const remove = (bill) => run(() => del(`${T}/shared-bills/${bill.id}`));
+  // The share stops applying once the bill is gone: ask first.
+  const remove = async (bill) => {
+    const yes = await ask(`Remove the shared bill "${bill.label}"? Its business share (${Number(bill.business_pct)}%) is no longer applied to expenses made from its bank rows.`, { confirmLabel: "Remove bill" });
+    if (yes) run(() => del(`${T}/shared-bills/${bill.id}`));
+  };
 
   const add = async (e) => {
     e.preventDefault();
@@ -212,31 +219,29 @@ function BillsBox({ categories }) {
     <Card>
       <CardBody className="flex flex-col gap-3 min-w-0">
         <strong>Shared bills</strong>
-        <div className="text-sm text-ink-secondary">
-          A bill that is part business. When you book its bank row as an expense, only the business share counts as a deduction.
-        </div>
         <BillsTable bills={bills} categories={categories} busy={busy} onChange={change} onDelete={remove} />
         <form onSubmit={add} className="flex flex-col gap-2">
           <strong>Add shared bill</strong>
-          <Input aria-label="Bill name" placeholder="Name (for example, Phone plan)" value={form.label} onChange={set("label")} />
-          <Input aria-label="Bank text" placeholder="Text on the bank line (for example, VERIZON)" value={form.pattern} onChange={set("pattern")} />
-          <div className="text-sm text-ink-secondary">
-            Capital letters, spaces and symbols do not matter. The text must match whole words: VERIZON finds
-            &quot;VERIZON WIRELESS&quot; but not &quot;VERIZONWRLS&quot;. Use 3 to 60 letters or digits.
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              aria-label="Business percent"
-              placeholder="Business % (0 to 100)"
-              inputMode="decimal"
-              className="flex-1 min-w-[140px]"
-              value={form.business_pct}
-              onChange={set("business_pct")}
-            />
-            <Select aria-label="New bill category" className="flex-1 min-w-[160px]" value={form.category_id} onChange={set("category_id")}>
-              <option value="">No category</option>
-              {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </Select>
+          <Field label="Bill name" className="min-w-0">
+            <Input value={form.label} onChange={set("label")} />
+          </Field>
+          <Field
+            label="Bank text"
+            className="min-w-0"
+            help={'Capital letters, spaces and symbols do not matter. The text must match whole words: VERIZON finds "VERIZON WIRELESS" but not "VERIZONWRLS". Use 3 to 60 letters or digits.'}
+          >
+            <Input value={form.pattern} onChange={set("pattern")} />
+          </Field>
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Business %" className="flex-1 min-w-[140px]">
+              <Input placeholder="0 to 100" inputMode="decimal" value={form.business_pct} onChange={set("business_pct")} />
+            </Field>
+            <Field label="Category" className="flex-1 min-w-[160px]">
+              <Select value={form.category_id} onChange={set("category_id")}>
+                <option value="">No category</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </Select>
+            </Field>
           </div>
           <div>
             <Button type="submit" variant="primary" disabled={busy}>Add shared bill</Button>
@@ -248,7 +253,7 @@ function BillsBox({ categories }) {
   );
 }
 
-function HomeOfficeBox() {
+function HomeOfficeBox({ ask }) {
   const thisYear = etParts().year;
   const [year, setYear] = useState(thisYear);
   const [form, setForm] = useState(EMPTY_HOME);
@@ -294,8 +299,9 @@ function HomeOfficeBox() {
     }
   };
 
+  // The year's figures are deleted, and its deduction with them: ask first.
   const remove = async () => {
-    if (busy || loading) return;
+    if (busy || loading || !(await ask(`Remove the ${year} home office? Its saved figures are deleted, and ${year} has no home office deduction until you save one again.`, { confirmLabel: `Remove ${year}` }))) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -323,64 +329,48 @@ function HomeOfficeBox() {
           {form.method === "actual"
             ? "Actual method (Form 8829): the year's rent, utilities, insurance and other home costs × office square feet ÷ home square feet. No square foot limit."
             : `Simplified method: $${RATE} × square feet × months ÷ 12, up to ${MAX_SQ_FT} square feet ($1,500 a year at most).`}
-          {" "}The tax package lists it in home-office.csv.
         </div>
         <div className="text-sm text-ink-secondary">
           The simplified method is only valid on a timely original return (Rev. Proc. 2013-13, section 4.03). A late return needs the actual method.
         </div>
         <form onSubmit={save} className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Select aria-label="Home office year" className="flex-1 min-w-[120px]" value={String(year)} disabled={busy} onChange={(e) => setYear(Number(e.target.value))}>
-              {years.map((y) => <option key={y} value={y}>{y}</option>)}
-            </Select>
-            <Select aria-label="Home office method" className="flex-1 min-w-[140px]" value={form.method} onChange={set("method")}>
-              <option value="simplified">Simplified</option>
-              <option value="actual">Actual</option>
-            </Select>
-            <Input
-              aria-label="Square feet"
-              placeholder={form.method === "actual" ? "Office square feet" : `Square feet (up to ${MAX_SQ_FT})`}
-              inputMode="numeric"
-              className="flex-1 min-w-[140px]"
-              value={form.sq_ft}
-              onChange={set("sq_ft")}
-            />
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Tax year" className="flex-1 min-w-[120px]">
+              <Select value={String(year)} disabled={busy} onChange={(e) => setYear(Number(e.target.value))}>
+                {years.map((y) => <option key={y} value={y}>{y}</option>)}
+              </Select>
+            </Field>
+            <Field label="Method" className="flex-1 min-w-[140px]">
+              <Select value={form.method} onChange={set("method")}>
+                <option value="simplified">Simplified</option>
+                <option value="actual">Actual</option>
+              </Select>
+            </Field>
+            <Field label="Office square feet" className="flex-1 min-w-[140px]">
+              <Input placeholder={form.method === "actual" ? undefined : `Up to ${MAX_SQ_FT}`} inputMode="numeric" value={form.sq_ft} onChange={set("sq_ft")} />
+            </Field>
             {form.method === "actual" ? (
-              <Input
-                aria-label="Home square feet"
-                placeholder="Whole home square feet"
-                inputMode="numeric"
-                className="flex-1 min-w-[140px]"
-                value={form.home_sq_ft}
-                onChange={set("home_sq_ft")}
-              />
+              <Field label="Home square feet" className="flex-1 min-w-[140px]">
+                <Input inputMode="numeric" value={form.home_sq_ft} onChange={set("home_sq_ft")} />
+              </Field>
             ) : (
-              <Input
-                aria-label="Months used"
-                placeholder="Months (1 to 12)"
-                inputMode="numeric"
-                className="flex-1 min-w-[120px]"
-                value={form.months}
-                onChange={set("months")}
-              />
+              <Field label="Months used" className="flex-1 min-w-[120px]">
+                <Input placeholder="1 to 12" inputMode="numeric" value={form.months} onChange={set("months")} />
+              </Field>
             )}
           </div>
           {form.method === "actual" && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-end gap-2">
               {[["rent", "Rent for the year"], ["utilities", "Utilities for the year"], ["insurance", "Insurance for the year"], ["other", "Other home costs for the year"]].map(([k, label]) => (
-                <Input
-                  key={k}
-                  aria-label={label}
-                  placeholder={label}
-                  inputMode="decimal"
-                  className="flex-1 min-w-[160px]"
-                  value={form[k]}
-                  onChange={set(k)}
-                />
+                <Field key={k} label={label} className="flex-1 min-w-[160px]">
+                  <Input inputMode="decimal" value={form[k]} onChange={set(k)} />
+                </Field>
               ))}
             </div>
           )}
-          <Input aria-label="Home office notes" placeholder="Notes (optional)" value={form.notes} onChange={set("notes")} />
+          <Field label="Notes (optional)" className="min-w-0">
+            <Input value={form.notes} onChange={set("notes")} />
+          </Field>
           <div className="text-sm" data-testid="home-office-deduction">
             Deduction for {year}: <strong>{money(previewDeduction(form))}</strong>
           </div>
@@ -399,6 +389,7 @@ function HomeOfficeBox() {
 
 export default function SharedBillsPanel() {
   const [categories, setCategories] = useState([]);
+  const { ask, dialog } = useAdminDialogs();
 
   useEffect(() => {
     adminFetch(`${T}/expense-categories`)
@@ -408,8 +399,9 @@ export default function SharedBillsPanel() {
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <BillsBox categories={categories} />
-      <HomeOfficeBox />
+      <BillsBox categories={categories} ask={ask} />
+      <HomeOfficeBox ask={ask} />
+      {dialog}
     </div>
   );
 }

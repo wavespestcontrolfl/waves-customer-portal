@@ -1,0 +1,122 @@
+// admin-ui-standard: v1
+import { useState } from "react";
+import { Mic } from "lucide-react";
+import useModalFocus from "../../hooks/useModalFocus";
+import { adminFetch } from "../../utils/admin-fetch";
+import { StaffChatComposer, StaffChatPhotos, staffChatTime, useStaffChatRead, useVisiblePoll } from "../admin/StaffChat";
+
+// Message office on Scoreboard, Schedule and Today (GATE_OFFICE_CHAT, owner 2026-12-22): one button, which opens already listening. For now the
+// question goes to the owner only, and the answer shows here until the technician taps Got it.
+
+const REFRESH_MS = 20 * 1000;
+// A question settled some other way (a call, in person) stops showing as sent after this.
+const SENT_NOTE_MS = 12 * 60 * 60 * 1000;
+
+// The state behind the button, the sheet and the answer card. `enabled` stays false for any login the server refuses.
+export function useMessageOffice({ active }) {
+  const [open, setOpen] = useState(false);
+  const { data, load } = useStaffChatRead(active ? "/tech/office-chat" : null);
+  useVisiblePoll(load, REFRESH_MS, active && data?.enabled !== false);
+  // The button takes focus before the sheet opens, so closing returns there: Safari does not focus a tapped button.
+  const openFrom = (event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); };
+  return { enabled: Boolean(active && data?.enabled), messages: data?.messages || [], open, setOpen, openFrom, load };
+}
+
+// The newest question, while nothing has answered it yet.
+function SentNote({ messages }) {
+  const last = messages.at(-1);
+  if (last?.sender !== "technician" || Date.now() - new Date(last.createdAt) >= SENT_NOTE_MS) return null;
+  return <p role="status" className="tf-ask-sent">Sent to the office at {staffChatTime(last.createdAt)}: {last.body || "Photo"}</p>;
+}
+
+// The answers still waiting for Got it, each under the question it came after: a newer question is not answered by them.
+function openAnswers(messages) {
+  let question = null;
+  let shown = null;
+  return messages.flatMap((message) => {
+    if (message.sender === "technician") { question = message; return []; }
+    if (message.gotItAt) return [];
+    const asked = question === shown ? null : question;
+    shown = question;
+    return [{ answer: message, asked }];
+  });
+}
+
+export function MessageOfficeStatus({ chat }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { messages, load, openFrom } = chat;
+  const answers = openAnswers(messages);
+  if (!chat.enabled) return null;
+  if (!answers.length) return <SentNote messages={messages} />;
+  const gotIt = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await adminFetch(`/tech/office-chat/${answers.at(-1).answer.id}/got-it`, { method: "POST" });
+      await load();
+    } catch {
+      setError("That did not save. Tap Got it again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <>
+    <SentNote messages={messages} />
+    <section className="tf-card tf-card-main tf-ask-answer" aria-label="Office answered">
+      <h2>Office answered</h2>
+      {answers.map(({ answer, asked }) => (
+        <div key={answer.id}>
+          {asked && <p className="tf-muted">You asked: {asked.body || "Photo"}</p>}
+          {answer.body && <p className="tf-ask-words">{answer.body}</p>}
+          <StaffChatPhotos photos={answer.photos} />
+        </div>
+      ))}
+      {error && <p role="alert" className="tf-alert tf-error">{error}</p>}
+      <div className="tf-actions tf-actions-pair">
+        <button type="button" className="tf-button tf-primary" disabled={busy} onClick={gotIt}>Got it</button>
+        <button type="button" className="tf-button tf-btn-outline" onClick={openFrom}><Mic aria-hidden="true" />Talk back</button>
+      </div>
+    </section>
+  </>;
+}
+
+export function MessageOfficeButton({ chat }) {
+  if (!chat.enabled) return null;
+  return (
+    <div className="tf-ask-bar">
+      <button type="button" className="tf-button tf-primary" onClick={chat.openFrom}><Mic aria-hidden="true" />Message office</button>
+    </div>
+  );
+}
+
+// stopKey: the open stop's key ("visit:<id>" or "row:<id>"). The server attaches it only when it is this technician's.
+export function MessageOfficeSheet({ chat, stopKey }) {
+  const [sending, setSending] = useState(false);
+  const close = () => chat.setOpen(false);
+  const dialogRef = useModalFocus(chat.open, () => { if (!sending) close(); });
+  if (!chat.open) return null;
+  return (
+    <div ref={dialogRef} className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Message office">
+      <div className="tf-drawer tf-ask-drawer">
+        <div className="tf-drawer-head">
+          <strong>Office</strong>
+          <button type="button" className="tf-button" disabled={sending} onClick={close}>Cancel</button>
+        </div>
+        <div className="tf-drawer-body">
+          <StaffChatComposer path="/tech/office-chat" fields={{ stopKey }} autoListen onSending={setSending} onSent={() => { close(); chat.load(); }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// All of it for a page outside the field shell, where no stop is open. Draws nothing while the gate is off.
+export function MessageOffice() {
+  const chat = useMessageOffice({ active: true });
+  return <>
+    <MessageOfficeButton chat={chat} />
+    <MessageOfficeStatus chat={chat} />
+    <MessageOfficeSheet chat={chat} stopKey={null} />
+  </>;
+}

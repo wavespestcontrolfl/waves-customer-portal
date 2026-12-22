@@ -177,7 +177,8 @@ function pathUnderMount(originalUrl) {
 router.get(/.*/, (req, res) => {
   let officeId = REVIEW_GEO_FALLBACK_OFFICE_ID;
   try {
-    officeId = pickReviewOfficeId({
+    // ?office= comes from the staff app's own code: the office nearest the technician's phone. Any other value is ignored.
+    officeId = OFFICE_BY_ID.has(req.query.office) ? req.query.office : pickReviewOfficeId({
       country: req.get('cf-ipcountry'),
       latitude: req.get('cf-iplatitude'),
       longitude: req.get('cf-iplongitude'),

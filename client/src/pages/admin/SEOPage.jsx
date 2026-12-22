@@ -1136,7 +1136,7 @@ function RankingsTab() {
       </div>{" "}
       <UiCard className="p-6">
         <div className="overflow-x-auto">
-          <Table className="[width:100%] [border-collapse:collapse]">
+          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
             <THead>
               <TR>
                 <TH>Keyword</TH>
@@ -1150,10 +1150,10 @@ function RankingsTab() {
               {data.rankings.map((r, i) => (
                 <TR key={i}>
                   <TD className="font-medium">{r.keyword}</TD>
-                  <TD className="text-ink-secondary">
+                  <TD data-label="City" className="text-ink-secondary">
                     {r.primary_city || "—"}
                   </TD>
-                  <TD
+                  <TD data-label="Position"
                     style={{
                       color: posColor(r.currentPosition),
                     }}
@@ -1161,7 +1161,7 @@ function RankingsTab() {
                   >
                     {r.currentPosition || "—"}
                   </TD>
-                  <TD
+                  <TD data-label="Change"
                     style={{
                       color:
                         r.delta > 0
@@ -1174,7 +1174,7 @@ function RankingsTab() {
                   >
                     {r.delta > 0 ? `+${r.delta}` : r.delta || "—"}
                   </TD>
-                  <TD className="text-center">
+                  <TD data-label="AIO" className="text-center">
                     {r.aiOverviewCited ? "Yes" : "—"}
                   </TD>
                 </TR>
@@ -1273,7 +1273,7 @@ function MonitorTable({ title, rows, accent }) {
         {title} ({rows.length})
       </div>
       <div className="overflow-x-auto">
-        <Table className="[width:100%] [border-collapse:collapse]">
+        <Table layout="records" className="[width:100%] [border-collapse:collapse]">
           <THead>
             <TR>
               <TH>Page</TH>
@@ -1311,11 +1311,11 @@ function MonitorTable({ title, rows, accent }) {
                       </div>
                     )}
                   </TD>
-                  <TD className="text-right u-nums">{p.pos_before ?? "—"}</TD>
-                  <TD className="text-right u-nums text-zinc-900">
+                  <TD data-label="Pos Before" className="text-right u-nums">{p.pos_before ?? "—"}</TD>
+                  <TD data-label="Pos Now" className="text-right u-nums text-zinc-900">
                     {p.pos_now ?? "—"}
                   </TD>
-                  <TD
+                  <TD data-label="Change"
                     style={{
                       color:
                         p.movement === "lost"
@@ -1338,10 +1338,10 @@ function MonitorTable({ title, rows, accent }) {
                           ? `+${p.change}`
                           : p.change}
                   </TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Clicks" className="text-right u-nums">
                     {beforeAfter(p.clicks_before, p.clicks_now)}
                   </TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Imp" className="text-right u-nums">
                     {beforeAfter(
                       p.impressions_before == null
                         ? null
@@ -1349,7 +1349,7 @@ function MonitorTable({ title, rows, accent }) {
                       p.impressions_now.toLocaleString(),
                     )}
                   </TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="CTR" className="text-right u-nums">
                     {beforeAfter(p.ctr_before, p.ctr_now, "%")}
                   </TD>
                 </TR>
@@ -1711,7 +1711,7 @@ function BacklinkOverviewPanel({ data, sevColor }) {
             Recently Lost Links
           </div>
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
                   <TH>Source Domain</TH>
@@ -1731,22 +1731,22 @@ function BacklinkOverviewPanel({ data, sevColor }) {
                     }
                   >
                     <TD className="u-nums">{l.source_domain}</TD>
-                    <TD className="text-right u-nums">
+                    <TD data-label="DR" className="text-right u-nums">
                       {l.domain_rating || "—"}
                     </TD>
-                    <TD className="[max-width:160px] overflow-hidden text-ellipsis whitespace-nowrap">
+                    <TD data-label="Anchor" className="[max-width:160px] overflow-hidden text-ellipsis whitespace-nowrap">
                       {l.anchor_text || "—"}
                     </TD>
-                    <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                    <TD data-label="Target" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                       {l.target_url || "—"}
                     </TD>
-                    <TD className="u-nums">
+                    <TD data-label="Reason" className="u-nums">
                       {LOST_REASON_LABEL[l.lost_reason] ||
                         (l.lost_reason
                           ? l.lost_reason
                           : "unverified (legacy)")}
                     </TD>
-                    <TD className="u-nums">
+                    <TD data-label="Lost" className="u-nums">
                       {l.lost_at || l.updated_at
                         ? formatETDate(l.lost_at || l.updated_at)
                         : "—"}
@@ -2662,7 +2662,7 @@ function EntityFactsTable({ label, rows, first = "Group" }) {
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <Table
+          <Table layout="records"
             aria-label={label}
             className="[width:100%] [min-width:520px] [border-collapse:collapse] text-ui-body text-zinc-900"
           >
@@ -2688,14 +2688,14 @@ function EntityFactsTable({ label, rows, first = "Group" }) {
               {scored.map((row) => (
                 <TR key={row.key}>
                   <TD className="[padding:8px] break-words">{row.key}</TD>
-                  <TD className="[padding:8px] whitespace-nowrap">
+                  <TD data-label="Facts right" className="[padding:8px] whitespace-nowrap">
                     {aeoRate(row.factAccuracy)}
                   </TD>
-                  <TD className="[padding:8px] whitespace-nowrap">
+                  <TD data-label="Wrong claims" className="[padding:8px] whitespace-nowrap">
                     {row.wrongClaims} of {row.observed}
                   </TD>
-                  <TD className="[padding:8px]">{row.observed}</TD>
-                  <TD className="[padding:8px] text-ink-secondary">
+                  <TD data-label="Answers" className="[padding:8px]">{row.observed}</TD>
+                  <TD data-label="Missing most often" className="[padding:8px] text-ink-secondary">
                     {(row.missingMostOften || [])
                       .map((f) => f.label)
                       .join(", ") || "None"}
@@ -2727,7 +2727,7 @@ function AeoRateTable({ label, rows }) {
         <p className="text-ui-body text-ink-secondary">No observations yet.</p>
       ) : (
         <div className="overflow-x-auto">
-          <Table
+          <Table layout="records"
             aria-label={label}
             className="[width:100%] [min-width:440px] [border-collapse:collapse] text-ui-body text-zinc-900"
           >
@@ -2749,14 +2749,14 @@ function AeoRateTable({ label, rows }) {
               {rows.map((row) => (
                 <TR key={row.key}>
                   <TD className="[padding:8px] break-words">{row.key}</TD>
-                  <TD className="[padding:8px] whitespace-nowrap">
+                  <TD data-label="Linked" className="[padding:8px] whitespace-nowrap">
                     {aeoRate(row.citationRate)}
                   </TD>
-                  <TD className="[padding:8px] whitespace-nowrap">
+                  <TD data-label="Mentioned" className="[padding:8px] whitespace-nowrap">
                     {aeoRate(row.mentionRate)}
                   </TD>
-                  <TD className="[padding:8px]">{row.measured}</TD>
-                  <TD className="[padding:8px]">{row.total - row.measured}</TD>
+                  <TD data-label="Answers" className="[padding:8px]">{row.measured}</TD>
+                  <TD data-label="Excluded" className="[padding:8px]">{row.total - row.measured}</TD>
                 </TR>
               ))}
             </TBody>
@@ -3072,7 +3072,7 @@ function LinkBuildingBoard({ canRun }) {
           </UiCard>
         ) : (
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse] text-ui-body">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
               <THead>
                 <TR className="text-left text-ink-secondary border-b border-hairline border-zinc-200">
                   {[
@@ -3115,20 +3115,20 @@ function LinkBuildingBoard({ canRun }) {
                         p.target_domain
                       )}
                     </TD>
-                    <TD className="[padding:8px_10px] [max-width:180px] overflow-hidden text-ellipsis text-ink-secondary">
+                    <TD data-label="Our page" className="[padding:8px_10px] [max-width:180px] overflow-hidden text-ellipsis text-ink-secondary">
                       {(p.target_page || "").replace(/^https?:\/\/[^/]+/, "")}
                     </TD>
-                    <TD className="[padding:8px_10px]">
+                    <TD data-label="Anchor" className="[padding:8px_10px]">
                       {p.anchor_text || (
                         <span className="text-ink-secondary">
                           {p.anchor_planned || "—"}
                         </span>
                       )}
                     </TD>
-                    <TD className="[padding:8px_10px] text-ink-secondary">
+                    <TD data-label="Type" className="[padding:8px_10px] text-ink-secondary">
                       {p.link_type || "—"}
                     </TD>
-                    <TD className="[padding:8px_10px]">
+                    <TD data-label="Follow" className="[padding:8px_10px]">
                       {p.is_dofollow == null ? (
                         "—"
                       ) : p.is_dofollow ? (
@@ -3137,7 +3137,7 @@ function LinkBuildingBoard({ canRun }) {
                         <span className="text-zinc-700">nofollow</span>
                       )}
                     </TD>
-                    <TD className="[padding:8px_10px]">
+                    <TD data-label="Indexed" className="[padding:8px_10px]">
                       <span
                         style={{
                           color:
@@ -3153,7 +3153,7 @@ function LinkBuildingBoard({ canRun }) {
                           : p.indexing_status}
                       </span>
                     </TD>
-                    <TD className="[padding:8px_10px]">
+                    <TD data-label="Status" className="[padding:8px_10px]">
                       <span
                         style={{
                           color: PROSPECT_STATUS_COLOR[p.status] || "var(--text-secondary)",
@@ -3163,7 +3163,7 @@ function LinkBuildingBoard({ canRun }) {
                         {p.status}
                       </span>
                     </TD>
-                    <TD className="[padding:8px_10px] text-ink-secondary">
+                    <TD data-label="DR" className="[padding:8px_10px] text-ink-secondary">
                       {p.domain_rating ?? "—"}
                     </TD>
                     <TD className="[padding:8px_10px] whitespace-nowrap">
@@ -3970,7 +3970,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
         </div>
       )}
       <div className="overflow-x-auto">
-        <Table className="[width:100%] [border-collapse:collapse]">
+        <Table layout="records" className="[width:100%] [border-collapse:collapse]">
           <THead>
             <TR>
               <TH>Domain</TH>
@@ -4000,25 +4000,25 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
                   className="cursor-pointer"
                 >
                   <TD className="u-nums">{d.domain}</TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="DR" className="text-right u-nums">
                     {d.domain_rating ?? "—"}
                   </TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Traffic" className="text-right u-nums">
                     {d.organic_traffic != null
                       ? Number(d.organic_traffic).toLocaleString()
                       : "—"}
                   </TD>
-                  <TD className="text-right u-nums">{d.spam_score ?? "—"}</TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Spam" className="text-right u-nums">{d.spam_score ?? "—"}</TD>
+                  <TD data-label="Comp." className="text-right u-nums">
                     {d.competitors_linked ?? 0}
                   </TD>
-                  <TD>{bestPathLabel(d)}</TD>
-                  <TD className="text-right u-nums">{d.score ?? "—"}</TD>
-                  <TD>
+                  <TD data-label="Best path">{bestPathLabel(d)}</TD>
+                  <TD data-label="Score" className="text-right u-nums">{d.score ?? "—"}</TD>
+                  <TD data-label="State">
                     {d.agent_state.replace(/_/g, " ")}
                     {d.discovery_priority === "owner_seed" ? " ★" : ""}
                   </TD>
-                  <TD>{d.source}</TD>
+                  <TD data-label="Source">{d.source}</TD>
                   <TD className="whitespace-nowrap">
                     {!LANE_OWNED_STATES.includes(d.agent_state) && (
                       <span
@@ -4806,7 +4806,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
               </div>
             )}
             <div className="overflow-x-auto [margin-top:10px]">
-              <Table className="[width:100%] [border-collapse:collapse]">
+              <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                 <THead>
                   <TR>
                     <TH>Step</TH>
@@ -4823,17 +4823,17 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                       r.approved && r.approval ? r.approval : null;
                     return (
                       <TR key={r.id}>
-                        <TD>
+                        <TD data-label="Step">
                           {DIMENSION_LABELS[r.dimension] || r.dimension}
                           <div className="text-ink-secondary">
                             {ACTION_LABELS[r.action] || r.action}
                           </div>
                         </TD>
-                        <TD className="u-nums">{r.level}</TD>
-                        <TD className="text-ink-secondary">
+                        <TD data-label="Level" className="u-nums">{r.level}</TD>
+                        <TD data-label="Why" className="text-ink-secondary">
                           {r.reason || "—"}
                         </TD>
-                        <TD>
+                        <TD data-label="Decision">
                           {approvedBy ? (
                             <span
                               style={{
@@ -5264,7 +5264,7 @@ function LinkPolicyPanel() {
                 Recent changes
               </div>
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                   <THead>
                     <TR>
                       <TH>When</TH>
@@ -5277,13 +5277,13 @@ function LinkPolicyPanel() {
                   <TBody>
                     {data.audit.map((a) => (
                       <TR key={a.id}>
-                        <TD className="u-nums">
+                        <TD data-label="When" className="u-nums">
                           {formatETDateTime(a.changed_at)}
                         </TD>
-                        <TD>{a.changed_by || "—"}</TD>
-                        <TD className="u-nums">{a.field}</TD>
-                        <TD className="u-nums">{a.old_value ?? "null"}</TD>
-                        <TD className="u-nums">{a.new_value ?? "null"}</TD>
+                        <TD data-label="Who">{a.changed_by || "—"}</TD>
+                        <TD data-label="Field" className="u-nums">{a.field}</TD>
+                        <TD data-label="From" className="u-nums">{a.old_value ?? "null"}</TD>
+                        <TD data-label="To" className="u-nums">{a.new_value ?? "null"}</TD>
                       </TR>
                     ))}
                   </TBody>
@@ -5668,7 +5668,7 @@ function BacklinkAgentPanel() {
                 No URLs in queue. Add some above or poll X feeds.
               </div>
             ) : (
-              <Table className="[width:100%] [border-collapse:collapse] text-ui-body">
+              <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
                 <THead>
                   <TR className="border-b border-hairline border-zinc-200">
                     <TH className="[padding:8px_10px] text-left text-ink-secondary text-ui-body">
@@ -5701,10 +5701,10 @@ function BacklinkAgentPanel() {
                           {item.domain}
                         </a>
                       </TD>
-                      <TD className="[padding:8px_10px] text-ink-secondary">
+                      <TD data-label="Source" className="[padding:8px_10px] text-ink-secondary">
                         {item.source}
                       </TD>
-                      <TD className="[padding:8px_10px]">
+                      <TD data-label="Status" className="[padding:8px_10px]">
                         {" "}
                         <span
                           style={{
@@ -5844,11 +5844,11 @@ function ContentQATab() {
   const scores = data.scores || [];
   const fixFirst = data.fixFirst || [];
   const gc = {
-    A: "#15803D",
-    B: "#18181B",
-    C: "#A16207",
-    D: "#18181B",
-    F: "#991B1B",
+    A: "var(--waves-ring-quality)",
+    B: "var(--text-primary)",
+    C: "var(--waves-ring-gold)",
+    D: "var(--text-primary)",
+    F: "var(--waves-ring-alert)",
   };
   const avgScore = scores.length
     ? Math.round(
@@ -5864,7 +5864,7 @@ function ContentQATab() {
           label="Avg Latest 50"
           value={avgScore}
           color={
-            avgScore >= 38 ? "#15803D" : avgScore >= 30 ? "#A16207" : "#991B1B"
+            avgScore >= 38 ? "var(--waves-ring-quality)" : avgScore >= 30 ? "var(--waves-ring-gold)" : "var(--waves-ring-alert)"
           }
         />
         <KpiCard
@@ -5872,12 +5872,12 @@ function ContentQATab() {
           value={
             (data.gradeDistribution?.A || 0) + (data.gradeDistribution?.B || 0)
           }
-          color={"#15803D"}
+          color={"var(--waves-ring-quality)"}
         />
         <KpiCard
           label="Top Fixes"
           value={fixFirst.length}
-          color={fixFirst.length ? "#991B1B" : "#15803D"}
+          color={fixFirst.length ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
         />
       </div>
 
@@ -5893,7 +5893,7 @@ function ContentQATab() {
             Top Fixes
           </div>
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
                   <TH>URL</TH>
@@ -5911,16 +5911,16 @@ function ContentQATab() {
                     >
                       {row.url || `Blog post ${row.blog_post_id}`}
                     </TD>
-                    <TD
+                    <TD data-label="Score"
                       style={{
-                        color: gc[row.grade] || "#27272A",
+                        color: gc[row.grade] || "var(--text-primary)",
                       }}
                       className="text-right u-nums"
                     >
                       {row.total_score}/50
                     </TD>
-                    <TD className="u-nums">{row.grade || "—"}</TD>
-                    <TD>{row.recommendation || "—"}</TD>
+                    <TD data-label="Grade" className="u-nums">{row.grade || "—"}</TD>
+                    <TD data-label="Recommendation">{row.recommendation || "—"}</TD>
                   </TR>
                 ))}
               </TBody>
@@ -5935,7 +5935,7 @@ function ContentQATab() {
             Latest Scores
           </div>
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
                   <TH>URL</TH>
@@ -5955,19 +5955,19 @@ function ContentQATab() {
                     >
                       {row.url || `Blog post ${row.blog_post_id}`}
                     </TD>
-                    <TD className="text-right u-nums">{row.total_score}/50</TD>
-                    <TD className="text-right u-nums">
+                    <TD data-label="Total" className="text-right u-nums">{row.total_score}/50</TD>
+                    <TD data-label="Technical" className="text-right u-nums">
                       {row.technical_score ?? "—"}
                     </TD>
-                    <TD className="text-right u-nums">
+                    <TD data-label="On Page" className="text-right u-nums">
                       {row.onpage_score ?? "—"}
                     </TD>
-                    <TD className="text-right u-nums">
+                    <TD data-label="Local" className="text-right u-nums">
                       {row.local_score ?? "—"}
                     </TD>
-                    <TD
+                    <TD data-label="Grade"
                       style={{
-                        color: gc[row.grade] || "#27272A",
+                        color: gc[row.grade] || "var(--text-primary)",
                       }}
                     >
                       {row.grade || "—"}
@@ -5987,10 +5987,10 @@ function ContentQATab() {
 // gap + decay) and queues a chosen page into the existing autonomous refresh
 // engine (opportunity_queue). Reuses content-qa + content-decay signals.
 function priorityColor(p) {
-  if (p >= 60) return "#991B1B";
-  if (p >= 40) return "#A16207";
-  if (p >= 20) return "#18181B";
-  return "#71717A";
+  if (p >= 60) return "var(--waves-ring-alert)";
+  if (p >= 40) return "var(--waves-ring-gold)";
+  if (p >= 20) return "var(--text-primary)";
+  return "var(--text-secondary)";
 }
 function RefreshAuditTab() {
   const [data, setData] = useState(null);
@@ -6090,11 +6090,11 @@ function RefreshAuditTab() {
   const s = data.summary;
   const candidates = data.candidates || [];
   const gradeColor = {
-    A: "#15803D",
-    B: "#18181B",
-    C: "#A16207",
-    D: "#18181B",
-    F: "#991B1B",
+    A: "var(--waves-ring-quality)",
+    B: "var(--text-primary)",
+    C: "var(--waves-ring-gold)",
+    D: "var(--text-primary)",
+    F: "var(--waves-ring-alert)",
   };
   return (
     <div className="flex flex-col [gap:16px]">
@@ -6121,22 +6121,22 @@ function RefreshAuditTab() {
         <KpiCard
           label="High priority"
           value={fmt(s.highPriority)}
-          color={s.highPriority ? "#991B1B" : "#15803D"}
+          color={s.highPriority ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
         />
         <KpiCard
           label="Stale 180d+"
           value={fmt(s.stale)}
-          color={s.stale ? "#A16207" : "#15803D"}
+          color={s.stale ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)"}
         />
         <KpiCard
           label="Traffic decay"
           value={fmt(s.withDecay)}
-          color={s.withDecay ? "#991B1B" : "#15803D"}
+          color={s.withDecay ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
         />
         <KpiCard
           label="Not QA-scored"
           value={fmt(s.unscored)}
-          color={s.unscored ? "#A16207" : "#15803D"}
+          color={s.unscored ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)"}
         />
       </div>
 
@@ -6150,7 +6150,7 @@ function RefreshAuditTab() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
                   <TH className="text-right u-nums">Priority</TH>
@@ -6167,7 +6167,7 @@ function RefreshAuditTab() {
                   const st = enq[c.blogPostId];
                   return (
                     <TR key={c.blogPostId}>
-                      <TD
+                      <TD data-label="Priority"
                         style={{
                           color: priorityColor(c.priority),
                         }}
@@ -6175,35 +6175,35 @@ function RefreshAuditTab() {
                       >
                         {c.priority}
                       </TD>
-                      <TD
+                      <TD data-label="Page"
                         title={c.url || c.title}
                         className="[max-width:360px] overflow-hidden text-ellipsis whitespace-nowrap"
                       >
                         {c.title || c.url || c.slug}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="Age" className="text-right u-nums">
                         {c.ageDays != null ? `${c.ageDays}d` : "—"}
                       </TD>
-                      <TD
+                      <TD data-label="QA"
                         style={{
-                          color: gradeColor[c.qaGrade] || "#71717A",
+                          color: gradeColor[c.qaGrade] || "var(--text-secondary)",
                         }}
                       >
                         {c.qaGrade ? `${c.qaGrade} (${c.qaScore})` : "—"}
                       </TD>
-                      <TD
+                      <TD data-label="Decay"
                         style={{
-                          color: c.decayPct != null ? "#991B1B" : "#71717A",
+                          color: c.decayPct != null ? "var(--waves-ring-alert)" : "var(--text-secondary)",
                         }}
                         className="text-right u-nums"
                       >
                         {c.decayPct != null ? `${c.decayPct}%` : "—"}
                       </TD>
-                      <TD className="text-ui-body text-ink-secondary [max-width:240px]">
+                      <TD data-label="Why" className="text-ui-body text-ink-secondary [max-width:240px]">
                         {(c.reasons || []).join(" · ") || "—"}
                       </TD>
                       {isAdmin && (
-                        <TD className="u-nums">
+                        <TD data-label="Action" className="u-nums">
                           <Button
                             onClick={() => queueRefresh(c)}
                             disabled={[
@@ -6282,16 +6282,16 @@ function AIOverviewTab() {
     <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
       {" "}
       <KpiCard label="Tracked" value={data.total || 0} />{" "}
-      <KpiCard label="With AIO" value={data.withAIO || 0} color={"#18181B"} />{" "}
+      <KpiCard label="With AIO" value={data.withAIO || 0} color={"var(--text-primary)"} />{" "}
       <KpiCard
         label="Waves Cited"
         value={data.wavesCited || 0}
-        color={"#15803D"}
+        color={"var(--waves-ring-quality)"}
       />{" "}
       <KpiCard
         label="GEO Score"
         value={`${data.geoScore || 0}%`}
-        color={data.geoScore >= 30 ? "#15803D" : "#A16207"}
+        color={data.geoScore >= 30 ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}
       />{" "}
     </div>
   );
@@ -6349,12 +6349,12 @@ function FunnelTab() {
       <KpiCard
         label="Sitewide Booked"
         value={data.estimates?.booked || 0}
-        color={"#15803D"}
+        color={"var(--waves-ring-quality)"}
       />{" "}
       <KpiCard
         label="Sitewide Revenue"
         value={fmtMoney(data.revenue || 0)}
-        color={"#15803D"}
+        color={"var(--waves-ring-quality)"}
         sub={{
           text: "correlated, not attributed",
         }}
@@ -6410,7 +6410,7 @@ function BySiteTab() {
   const hubChip = (
     <span
       style={{
-        background: "#18181B" + "22",
+        background: "var(--surface-hover)",
       }}
       className="text-ui-body [padding:1px_5px] rounded-xs text-zinc-900 [margin-left:6px]"
     >
@@ -6435,7 +6435,7 @@ function BySiteTab() {
           value={num(t.calls)}
           sub={{
             text: `${num(t.missedCalls)} missed`,
-            color: t.missedCalls > 0 ? "#A16207" : undefined,
+            color: t.missedCalls > 0 ? "var(--waves-ring-gold)" : undefined,
           }}
         />
         <KpiCard
@@ -6443,7 +6443,7 @@ function BySiteTab() {
           value={num(t.leads)}
           sub={{
             text: `${num(t.won)} won`,
-            color: "#15803D",
+            color: "var(--waves-ring-quality)",
           }}
         />
         <KpiCard
@@ -6466,7 +6466,7 @@ function BySiteTab() {
           Calls + Leads by Site
         </div>
         <div className="overflow-x-auto">
-          <Table className="[width:100%] [border-collapse:collapse]">
+          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
             <THead>
               <TR>
                 <TH>Site</TH>
@@ -6486,22 +6486,22 @@ function BySiteTab() {
                     {s.domain}
                     {s.kind === "hub" && hubChip}
                   </TD>
-                  <TD className="text-ink-secondary">{s.lane}</TD>
-                  <TD className="text-right u-nums">{cell(s.calls)}</TD>
-                  <TD
+                  <TD data-label="Lane" className="text-ink-secondary">{s.lane}</TD>
+                  <TD data-label="Calls" className="text-right u-nums">{cell(s.calls)}</TD>
+                  <TD data-label="Missed"
                     style={{
-                      color: s.missedCalls ? "#A16207" : "#27272A",
+                      color: s.missedCalls ? "var(--waves-ring-gold)" : "var(--text-primary)",
                     }}
                     className="text-right u-nums"
                   >
                     {cell(s.missedCalls)}
                   </TD>
-                  <TD className="text-right u-nums">{cell(s.formLeads)}</TD>
-                  <TD className="text-right u-nums">{cell(s.callLeads)}</TD>
-                  <TD className="text-right u-nums">{cell(s.leads)}</TD>
-                  <TD
+                  <TD data-label="Form Leads" className="text-right u-nums">{cell(s.formLeads)}</TD>
+                  <TD data-label="Call Leads" className="text-right u-nums">{cell(s.callLeads)}</TD>
+                  <TD data-label="Leads" className="text-right u-nums">{cell(s.leads)}</TD>
+                  <TD data-label="Won"
                     style={{
-                      color: s.won ? "#15803D" : "#27272A",
+                      color: s.won ? "var(--waves-ring-quality)" : "var(--text-primary)",
                     }}
                     className="text-right u-nums"
                   >
@@ -6540,7 +6540,7 @@ function BySiteTab() {
                         <TD className="text-right u-nums">{cell(l.calls)}</TD>
                         <TD
                           style={{
-                            color: l.missedCalls ? "#A16207" : "#27272A",
+                            color: l.missedCalls ? "var(--waves-ring-gold)" : "var(--text-primary)",
                           }}
                           className="text-right u-nums"
                         >
@@ -6574,7 +6574,7 @@ function BySiteTab() {
                         <TD className="text-right u-nums">{cell(s.leads)}</TD>
                         <TD
                           style={{
-                            color: s.won ? "#15803D" : "#27272A",
+                            color: s.won ? "var(--waves-ring-quality)" : "var(--text-primary)",
                           }}
                           className="text-right u-nums"
                         >
@@ -6590,7 +6590,7 @@ function BySiteTab() {
                         <TD className="text-right u-nums">{cell(un.leads)}</TD>
                         <TD
                           style={{
-                            color: un.won ? "#15803D" : "#27272A",
+                            color: un.won ? "var(--waves-ring-quality)" : "var(--text-primary)",
                           }}
                           className="text-right u-nums"
                         >
@@ -6757,7 +6757,7 @@ function AnalyticsTab() {
     if (config?.missing?.length) return "Needs config";
     return "Checking";
   };
-  const dmTone = (config) => (config?.configured ? "#15803D" : "#A16207");
+  const dmTone = (config) => (config?.configured ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)");
   const dmMetric = (config, key) => fmt(config?.candidates?.[key] || 0);
   const dmResultText = dataManagerResult
     ? `${dataManagerResult.conversionType === "qualified_lead" ? "Qualified Lead" : "Completed Revenue"}: ${dataManagerResult.synced ? `${fmt(dataManagerResult.sent || 0)} event${Number(dataManagerResult.sent || 0) === 1 ? "" : "s"} validated` : dataManagerResult.error || "Validation failed"}`
@@ -6842,7 +6842,7 @@ function AnalyticsTab() {
               </div>
             </div>
             <div className="overflow-x-auto">
-              <Table className="[width:100%] [border-collapse:collapse] [min-width:860px]">
+              <Table layout="records" className="[width:100%] [border-collapse:collapse] [min-width:860px]">
                 <THead>
                   <TR>
                     <TH>Profile</TH>
@@ -6870,22 +6870,22 @@ function AnalyticsTab() {
                           {profile.trackingUrl}
                         </a>
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="GBP Clicks" className="text-right u-nums">
                         {fmt(profile.gbp?.websiteClicks)}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="GA4 Sessions" className="text-right u-nums">
                         {fmt(profile.ga4?.sessions)}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="Leads" className="text-right u-nums">
                         {fmt(profile.crm?.leads)}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="Booked" className="text-right u-nums">
                         {fmt(profile.crm?.bookedJobs)}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="Revenue" className="text-right u-nums">
                         {money(profile.crm?.acceptedEstimateRevenue)}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="Upload Ready" className="text-right u-nums">
                         {fmt(profile.crm?.dataManagerEligible)}
                       </TD>
                     </TR>
@@ -6984,7 +6984,7 @@ function AnalyticsTab() {
             {dmResultText && (
               <div
                 style={{
-                  color: dataManagerResult?.synced ? "#15803D" : "#991B1B",
+                  color: dataManagerResult?.synced ? "var(--waves-ring-quality)" : "var(--waves-ring-alert)",
                 }}
                 className="[margin-top:12px] text-ui-body font-medium"
               >
@@ -7020,10 +7020,10 @@ function AnalyticsTab() {
             value: pct(data.bounceRate),
             color:
               data.bounceRate > 0.6
-                ? "#991B1B"
+                ? "var(--waves-ring-alert)"
                 : data.bounceRate > 0.4
-                  ? "#A16207"
-                  : "#15803D",
+                  ? "var(--waves-ring-gold)"
+                  : "var(--waves-ring-quality)",
           },
           {
             label: "Avg Session",
@@ -7064,12 +7064,12 @@ function AnalyticsTab() {
                 : 0;
               const srcColor =
                 {
-                  organic: "#15803D",
-                  paid: "#A16207",
-                  direct: "#18181B",
-                  referral: "#18181B",
-                  social: "#ec4899",
-                }[s.source?.toLowerCase()] || "#71717A";
+                  organic: "var(--waves-ring-quality)",
+                  paid: "var(--waves-ring-gold)",
+                  direct: "var(--text-primary)",
+                  referral: "var(--text-primary)",
+                  social: "var(--waves-ocean)",
+                }[s.source?.toLowerCase()] || "var(--text-secondary)";
               return (
                 <div
                   key={i}
@@ -7122,7 +7122,7 @@ function AnalyticsTab() {
                 key={i}
                 className="seo-top-pages-row flex max-sm:flex-wrap max-sm:gap-1 max-sm:[&>div:first-child]:w-full max-sm:[&>div:first-child]:flex-none items-center [padding:8px_12px] rounded-sm"
                 style={{
-                  background: i % 2 === 0 ? "#F4F4F5" : "transparent",
+                  background: i % 2 === 0 ? "var(--surface-hover)" : "transparent",
                 }}
               >
                 {" "}
@@ -7134,7 +7134,7 @@ function AnalyticsTab() {
                 </div>{" "}
                 <div
                   style={{
-                    color: p.bounceRate > 0.6 ? "#991B1B" : "#71717A",
+                    color: p.bounceRate > 0.6 ? "var(--waves-ring-alert)" : "var(--text-secondary)",
                   }}
                   className="[width:70px] text-right text-ui-body shrink-0"
                 >
@@ -7215,12 +7215,12 @@ function SiteAuditTab() {
   const issues = data.issues || [];
   const history = data.history || [];
   const scoreColor = (s) =>
-    s >= 80 ? "#15803D" : s >= 50 ? "#A16207" : "#991B1B";
+    s >= 80 ? "var(--waves-ring-quality)" : s >= 50 ? "var(--waves-ring-gold)" : "var(--waves-ring-alert)";
   const severityColor = {
-    critical: "#991B1B",
-    warning: "#A16207",
-    info: "#71717A",
-    healthy: "#15803D",
+    critical: "var(--waves-ring-alert)",
+    warning: "var(--waves-ring-gold)",
+    info: "var(--text-secondary)",
+    healthy: "var(--waves-ring-quality)",
   };
   const getPageStatus = (p) => {
     if (p.issue_count_critical > 0) return "critical";
@@ -7275,19 +7275,19 @@ function SiteAuditTab() {
             label: "Healthy",
             key: "healthy",
             count: run.pages_healthy || 0,
-            color: "#15803D",
+            color: "var(--waves-ring-quality)",
           },
           {
             label: "Warning",
             key: "warning",
             count: run.pages_warning || 0,
-            color: "#A16207",
+            color: "var(--waves-ring-gold)",
           },
           {
             label: "Critical",
             key: "critical",
             count: run.pages_critical || 0,
-            color: "#991B1B",
+            color: "var(--waves-ring-alert)",
           },
         ].map((s) => (
           <UiCard
@@ -7295,7 +7295,7 @@ function SiteAuditTab() {
             onClick={() => setFilter(filter === s.key ? "all" : s.key)}
             style={{
               border:
-                filter === s.key ? `2px solid ${s.color}` : "1px solid #E4E4E7",
+                filter === s.key ? `2px solid ${s.color}` : "1px solid var(--border-default)",
             }}
             className="[padding:16px] text-center cursor-pointer"
           >
@@ -7343,7 +7343,7 @@ function SiteAuditTab() {
                 {" "}
                 <span
                   style={{
-                    background: severityColor[iss.severity] || "#71717A",
+                    background: severityColor[iss.severity] || "var(--text-secondary)",
                   }}
                   className="[width:8px] [height:8px] rounded-xs shrink-0"
                 />{" "}
@@ -7360,7 +7360,7 @@ function SiteAuditTab() {
                 </div>{" "}
                 <div
                   style={{
-                    color: severityColor[iss.severity] || "#71717A",
+                    color: severityColor[iss.severity] || "var(--text-secondary)",
                   }}
                   className="text-ui-body font-medium shrink-0"
                 >
@@ -7400,7 +7400,7 @@ function SiteAuditTab() {
                 {" "}
                 <div
                   onClick={() => setExpandedPage(isExpanded ? null : i)}
-                  className="flex items-center [gap:10px] [padding:10px_12px] bg-zinc-100 rounded-md cursor-pointer border-hairline border-zinc-200"
+                  className="flex items-center max-sm:flex-wrap [gap:10px] [padding:10px_12px] bg-zinc-100 rounded-md cursor-pointer border-hairline border-zinc-200"
                 >
                   {/* Score circle */}
                   <div
@@ -7434,12 +7434,12 @@ function SiteAuditTab() {
                       )}
                     </div>{" "}
                   </div>
-                  {/* Issue counts */}
-                  <div className="flex [gap:6px] shrink-0">
+                  {/* Issue counts: their own line on a phone */}
+                  <div className="flex [gap:6px] shrink-0 empty:hidden max-sm:order-last max-sm:w-full max-sm:pl-[46px]">
                     {p.issue_count_critical > 0 && (
                       <span
                         style={{
-                          background: "#991B1B" + "18",
+                          background: "var(--waves-tint-alert-bg)",
                         }}
                         className="text-ui-body font-medium text-alert-fg [padding:2px_6px] rounded-sm"
                       >
@@ -7449,7 +7449,7 @@ function SiteAuditTab() {
                     {p.issue_count_warning > 0 && (
                       <span
                         style={{
-                          background: "#A16207" + "18",
+                          background: "var(--waves-tint-warn-bg)",
                         }}
                         className="text-ui-body font-medium text-zinc-700 [padding:2px_6px] rounded-sm"
                       >
@@ -7459,7 +7459,7 @@ function SiteAuditTab() {
                     {status === "healthy" && (
                       <span
                         style={{
-                          background: "#15803D" + "18",
+                          background: "var(--waves-tint-success-bg)",
                         }}
                         className="text-ui-body font-medium text-zinc-900 [padding:2px_6px] rounded-sm"
                       >
@@ -7560,8 +7560,8 @@ function SiteAuditTab() {
                           <div
                             style={{
                               color: p.canonical_mismatch
-                                ? "#991B1B"
-                                : "#15803D",
+                                ? "var(--waves-ring-alert)"
+                                : "var(--waves-ring-quality)",
                             }}
                             className="text-ui-body [margin-top:2px]"
                           >
@@ -7585,7 +7585,7 @@ function SiteAuditTab() {
                             style={{
                               borderBottom:
                                 j < pageIssues.length - 1
-                                  ? "1px solid #E4E4E7"
+                                  ? "1px solid var(--border-default)"
                                   : "none",
                             }}
                             className="flex items-start [gap:8px] [padding:6px_0]"
@@ -7594,7 +7594,7 @@ function SiteAuditTab() {
                             <span
                               style={{
                                 background:
-                                  severityColor[iss.severity] || "#71717A",
+                                  severityColor[iss.severity] || "var(--text-secondary)",
                               }}
                               className="[width:6px] [height:6px] rounded-xs [margin-top:5px] shrink-0"
                             />{" "}
@@ -7642,7 +7642,7 @@ function SiteAuditTab() {
               <div
                 key={i}
                 style={{
-                  border: i === 0 ? "2px solid #18181B" : "1px solid #E4E4E7",
+                  border: i === 0 ? "2px solid var(--text-primary)" : "1px solid var(--border-default)",
                 }}
                 className="text-center [padding:12px] bg-zinc-100 rounded-md"
               >
@@ -7777,14 +7777,14 @@ function UrlIntelTab({ domain }) {
     unknown: "Unknown",
   };
   const statusColors = {
-    healthy: "#15803D",
-    needs_technical_fix: "#991B1B",
-    needs_canonical_fix: "#A16207",
-    needs_content_refresh: "#A16207",
-    needs_indexation_fix: "#991B1B",
-    low_priority: "#71717A",
-    review_required: "#A16207",
-    unknown: "#71717A",
+    healthy: "var(--waves-ring-quality)",
+    needs_technical_fix: "var(--waves-ring-alert)",
+    needs_canonical_fix: "var(--waves-ring-gold)",
+    needs_content_refresh: "var(--waves-ring-gold)",
+    needs_indexation_fix: "var(--waves-ring-alert)",
+    low_priority: "var(--text-secondary)",
+    review_required: "var(--waves-ring-gold)",
+    unknown: "var(--text-secondary)",
   };
   return (
     <div className="[padding:24px] flex flex-col [gap:20px]">
@@ -7816,17 +7816,17 @@ function UrlIntelTab({ domain }) {
             <KpiCard
               label="Healthy"
               value={`${data.by_status.find((s) => s.status === "healthy")?.count || 0}`}
-              color={"#15803D"}
+              color={"var(--waves-ring-quality)"}
             />
             <KpiCard
               label="Needs Fix"
               value={`${data.total_urls - (data.by_status.find((s) => s.status === "healthy")?.count || 0) - (data.by_status.find((s) => s.status === "unknown")?.count || 0)}`}
-              color={"#991B1B"}
+              color={"var(--waves-ring-alert)"}
             />
             <KpiCard
               label="Indexation Gap"
               value={`${data.indexation_gap?.gap_pct || 0}%`}
-              color={data.indexation_gap?.gap_pct > 20 ? "#991B1B" : "#15803D"}
+              color={data.indexation_gap?.gap_pct > 20 ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
             />
           </div>
 
@@ -7864,7 +7864,7 @@ function UrlIntelTab({ domain }) {
                 Top Priority Issues
               </div>
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                   <THead>
                     <TR>
                       <TH>URL</TH>
@@ -7879,14 +7879,13 @@ function UrlIntelTab({ domain }) {
                         <TD className="[max-width:300px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.url}
                         </TD>
-                        <TD className="u-nums">
+                        <TD data-label="Diagnosis" className="u-nums">
                           <span
                             style={{
                               background: statusColors[row.primary_status]
-                                ? `${statusColors[row.primary_status]}18`
-                                : "#71717A18",
-                              color:
-                                statusColors[row.primary_status] || "#71717A",
+                                ? `color-mix(in srgb, ${statusColors[row.primary_status]} 18%, transparent)`
+                                : "var(--surface-hover)",
+                              color: "var(--text-primary)",
                             }}
                             className="[padding:2px_8px] rounded-sm text-ui-body font-medium"
                           >
@@ -7894,10 +7893,10 @@ function UrlIntelTab({ domain }) {
                               row.primary_diagnosis}
                           </span>
                         </TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Priority" className="text-right u-nums">
                           {row.priority_score}
                         </TD>
-                        <TD className="text-ui-body [max-width:300px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Action" className="text-ui-body [max-width:300px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.recommended_action}
                         </TD>
                       </TR>
@@ -7954,7 +7953,7 @@ function UrlIntelTab({ domain }) {
           {scanData?.urls?.length > 0 ? (
             <>
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                   <THead>
                     <TR>
                       <TH>URL</TH>
@@ -7972,37 +7971,36 @@ function UrlIntelTab({ domain }) {
                         <TD className="[max-width:260px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.url}
                         </TD>
-                        <TD className="u-nums">
+                        <TD data-label="Status" className="u-nums">
                           <span
                             style={{
                               background: statusColors[row.primary_status]
-                                ? `${statusColors[row.primary_status]}18`
-                                : "#71717A18",
-                              color:
-                                statusColors[row.primary_status] || "#71717A",
+                                ? `color-mix(in srgb, ${statusColors[row.primary_status]} 18%, transparent)`
+                                : "var(--surface-hover)",
+                              color: "var(--text-primary)",
                             }}
                             className="[padding:2px_8px] rounded-sm text-ui-body"
                           >
                             {row.primary_status}
                           </span>
                         </TD>
-                        <TD className="u-nums">
+                        <TD data-label="Diagnosis" className="u-nums">
                           {diagnosisLabels[row.primary_diagnosis] ||
                             row.primary_diagnosis}
                         </TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Priority" className="text-right u-nums">
                           {row.priority_score}
                         </TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Clicks 28d" className="text-right u-nums">
                           {fmt(row.gsc_clicks_28d)}
                         </TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Position" className="text-right u-nums">
                           {row.gsc_avg_position_28d
                             ? parseFloat(row.gsc_avg_position_28d).toFixed(1)
                             : "—"}
                         </TD>
                         {subTab === "priority" && (
-                          <TD className="text-ui-body [max-width:260px] overflow-hidden text-ellipsis whitespace-nowrap">
+                          <TD data-label="Recommended Action" className="text-ui-body [max-width:260px] overflow-hidden text-ellipsis whitespace-nowrap">
                             {row.recommended_action}
                           </TD>
                         )}
@@ -8069,7 +8067,7 @@ function DuplicatesSubTab({ domain }) {
       </div>
       {data && data.length > 0 ? (
         <div className="overflow-x-auto">
-          <Table className="[width:100%] [border-collapse:collapse]">
+          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
             <THead>
               <TR>
                 <TH>URL</TH>
@@ -8086,15 +8084,15 @@ function DuplicatesSubTab({ domain }) {
                   <TD className="[max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
                     {row.url}
                   </TD>
-                  <TD className="u-nums">{row.domain}</TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Domain" className="u-nums">{row.domain}</TD>
+                  <TD data-label="Similarity" className="text-right u-nums">
                     {row.body_similarity_max != null
                       ? `${row.body_similarity_max}%`
                       : "—"}
                   </TD>
-                  <TD className="u-nums">{row.city || "—"}</TD>
-                  <TD className="u-nums">{row.service || "—"}</TD>
-                  <TD className="u-nums">{row.page_type || "—"}</TD>
+                  <TD data-label="City" className="u-nums">{row.city || "—"}</TD>
+                  <TD data-label="Service" className="u-nums">{row.service || "—"}</TD>
+                  <TD data-label="Page Type" className="u-nums">{row.page_type || "—"}</TD>
                 </TR>
               ))}
             </TBody>
@@ -8120,10 +8118,10 @@ function IntentSubTab({ domain }) {
       .finally(() => setLoading(false));
   }, [domain, severityFilter]);
   const severityColors = {
-    severe: "#991B1B",
-    moderate: "#A16207",
-    mild: "#71717A",
-    none: "#15803D",
+    severe: "var(--waves-ring-alert)",
+    moderate: "var(--waves-ring-gold)",
+    mild: "var(--text-secondary)",
+    none: "var(--waves-ring-quality)",
   };
   if (loading)
     return (
@@ -8150,7 +8148,7 @@ function IntentSubTab({ domain }) {
       </div>
       {data && data.length > 0 ? (
         <div className="overflow-x-auto">
-          <Table className="[width:100%] [border-collapse:collapse]">
+          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
             <THead>
               <TR>
                 <TH>Query Cluster</TH>
@@ -8168,21 +8166,19 @@ function IntentSubTab({ domain }) {
                   <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                     {row.query_cluster}
                   </TD>
-                  <TD className="u-nums">{row.intent_type}</TD>
-                  <TD className="u-nums">{row.expected_page_type}</TD>
-                  <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                  <TD data-label="Intent" className="u-nums">{row.intent_type}</TD>
+                  <TD data-label="Expected" className="u-nums">{row.expected_page_type}</TD>
+                  <TD data-label="Actual Winner" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                     {row.actual_winner_url}
                   </TD>
-                  <TD className="u-nums">{row.misroute_type}</TD>
-                  <TD className="u-nums">
+                  <TD data-label="Misroute" className="u-nums">{row.misroute_type}</TD>
+                  <TD data-label="Severity" className="u-nums">
                     {row.misroute_severity &&
                       row.misroute_severity !== "none" && (
                         <span
                           style={{
-                            background: `${severityColors[row.misroute_severity] || "#71717A"}18`,
-                            color:
-                              severityColors[row.misroute_severity] ||
-                              "#71717A",
+                            background: `color-mix(in srgb, ${severityColors[row.misroute_severity] || "var(--text-secondary)"} 18%, transparent)`,
+                            color: "var(--text-primary)",
                           }}
                           className="[padding:2px_8px] rounded-sm text-ui-body"
                         >
@@ -8190,7 +8186,7 @@ function IntentSubTab({ domain }) {
                         </span>
                       )}
                   </TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Impressions" className="text-right u-nums">
                     {fmt(row.impressions_total)}
                   </TD>
                 </TR>
@@ -8368,10 +8364,10 @@ function ActionsTab({ domain }) {
     ),
   };
   const tierColors = {
-    auto: "#15803D",
-    editor: "#71717A",
-    seo: "#A16207",
-    owner: "#991B1B",
+    auto: "var(--waves-ring-quality)",
+    editor: "var(--text-secondary)",
+    seo: "var(--waves-ring-gold)",
+    owner: "var(--waves-ring-alert)",
   };
   return (
     <div className="[padding:24px] flex flex-col [gap:20px]">
@@ -8398,7 +8394,7 @@ function ActionsTab({ domain }) {
           <KpiCard
             label="Pending Auto"
             value={fmt(summary.pending_by_tier?.auto)}
-            color={"#15803D"}
+            color={"var(--waves-ring-quality)"}
           />
           <KpiCard
             label="Pending Editor"
@@ -8407,9 +8403,9 @@ function ActionsTab({ domain }) {
           <KpiCard
             label="Pending SEO"
             value={fmt(summary.pending_by_tier?.seo)}
-            color={"#A16207"}
+            color={"var(--waves-ring-gold)"}
           />
-          <KpiCard label="Done" value={fmt(summary.done)} color={"#15803D"} />
+          <KpiCard label="Done" value={fmt(summary.done)} color={"var(--waves-ring-quality)"} />
         </div>
       )}
 
@@ -8422,7 +8418,7 @@ function ActionsTab({ domain }) {
               </div>
               {actions.length > 0 ? (
                 <div className="overflow-x-auto">
-                  <Table className="[width:100%] [border-collapse:collapse]">
+                  <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                     <THead>
                       <TR>
                         <TH>URL</TH>
@@ -8439,18 +8435,18 @@ function ActionsTab({ domain }) {
                           <TD className="[max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
                             {a.url}
                           </TD>
-                          <TD className="u-nums">{a.issue_type}</TD>
-                          <TD className="u-nums">
+                          <TD data-label="Issue" className="u-nums">{a.issue_type}</TD>
+                          <TD data-label="Action" className="u-nums">
                             {a.action_type.replace(/_/g, " ")}
                           </TD>
-                          <TD className="text-right u-nums">
+                          <TD data-label="Priority" className="text-right u-nums">
                             {a.priority_score}
                           </TD>
-                          <TD className="u-nums">
+                          <TD data-label="Tier" className="u-nums">
                             <span
                               style={{
-                                background: `${tierColors[a.approval_tier] || "#71717A"}18`,
-                                color: tierColors[a.approval_tier] || "#71717A",
+                                background: `color-mix(in srgb, ${tierColors[a.approval_tier] || "var(--text-secondary)"} 18%, transparent)`,
+                                color: "var(--text-primary)",
                               }}
                               className="[padding:2px_8px] rounded-sm text-ui-body"
                             >
@@ -8462,7 +8458,6 @@ function ActionsTab({ domain }) {
                               <div className="flex [gap:4px]">
                                 <Button
                                   onClick={() => handleAction(a.id, "approve")}
-                                  className="[background:#15803D18]"
                                 >
                                   Approve
                                 </Button>
@@ -8592,7 +8587,7 @@ function ActionsTab({ domain }) {
               </div>
               {actions.length > 0 ? (
                 <div className="overflow-x-auto">
-                  <Table className="[width:100%] [border-collapse:collapse]">
+                  <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                     <THead>
                       <TR>
                         <TH>URL</TH>
@@ -8610,33 +8605,33 @@ function ActionsTab({ domain }) {
                           <TD className="[max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
                             {a.url}
                           </TD>
-                          <TD className="u-nums">
+                          <TD data-label="Action" className="u-nums">
                             {a.action_type.replace(/_/g, " ")}
                           </TD>
-                          <TD className="u-nums">
+                          <TD data-label="Status" className="u-nums">
                             <span
                               style={{
                                 background:
                                   a.execution_status === "done"
-                                    ? "#15803D18"
-                                    : "#A1620718",
+                                    ? "var(--waves-tint-success-bg)"
+                                    : "var(--waves-tint-warn-bg)",
                                 color:
                                   a.execution_status === "done"
-                                    ? "#15803D"
-                                    : "#A16207",
+                                    ? "var(--waves-ring-quality)"
+                                    : "var(--waves-ring-gold)",
                               }}
                               className="[padding:2px_8px] rounded-sm text-ui-body"
                             >
                               {a.execution_status.replace(/_/g, " ")}
                             </span>
                           </TD>
-                          <TD className="u-nums">{a.executor || "—"}</TD>
-                          <TD className="u-nums">
+                          <TD data-label="Executor" className="u-nums">{a.executor || "—"}</TD>
+                          <TD data-label="Completed" className="u-nums">
                             {a.completed_at
                               ? new Date(a.completed_at).toLocaleDateString()
                               : "—"}
                           </TD>
-                          <TD className="text-ui-body [max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                          <TD data-label="Notes" className="text-ui-body [max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                             {a.execution_notes || "—"}
                           </TD>
                           {canAdmin && (
@@ -8674,7 +8669,7 @@ function ActionsTab({ domain }) {
               </div>
               {actions.length > 0 ? (
                 <div className="overflow-x-auto">
-                  <Table className="[width:100%] [border-collapse:collapse]">
+                  <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                     <THead>
                       <TR>
                         <TH>URL</TH>
@@ -8693,43 +8688,43 @@ function ActionsTab({ domain }) {
                           <TD className="[max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
                             {e.url}
                           </TD>
-                          <TD className="u-nums">
+                          <TD data-label="Action" className="u-nums">
                             {e.action_type.replace(/_/g, " ")}
                           </TD>
-                          <TD className="u-nums">{e.publish_date || "—"}</TD>
-                          <TD className="text-right u-nums">
+                          <TD data-label="Published" className="u-nums">{e.publish_date || "—"}</TD>
+                          <TD data-label="Pre Clicks" className="text-right u-nums">
                             {fmt(e.pre_28d_clicks)}
                           </TD>
-                          <TD className="text-right u-nums">
+                          <TD data-label="Post Clicks" className="text-right u-nums">
                             {e.post_28d_clicks != null
                               ? fmt(e.post_28d_clicks)
                               : "—"}
                           </TD>
-                          <TD className="text-right u-nums">
+                          <TD data-label="Pre Pos" className="text-right u-nums">
                             {e.pre_28d_position
                               ? parseFloat(e.pre_28d_position).toFixed(1)
                               : "—"}
                           </TD>
-                          <TD className="text-right u-nums">
+                          <TD data-label="Post Pos" className="text-right u-nums">
                             {e.post_28d_position
                               ? parseFloat(e.post_28d_position).toFixed(1)
                               : "—"}
                           </TD>
-                          <TD className="u-nums">
+                          <TD data-label="Status" className="u-nums">
                             <span
                               style={{
                                 background:
                                   e.status === "accepted"
-                                    ? "#15803D18"
+                                    ? "var(--waves-tint-success-bg)"
                                     : e.status === "rejected"
-                                      ? "#991B1B18"
-                                      : "#A1620718",
+                                      ? "var(--waves-tint-alert-bg)"
+                                      : "var(--waves-tint-warn-bg)",
                                 color:
                                   e.status === "accepted"
-                                    ? "#15803D"
+                                    ? "var(--waves-ring-quality)"
                                     : e.status === "rejected"
-                                      ? "#991B1B"
-                                      : "#A16207",
+                                      ? "var(--waves-ring-alert)"
+                                      : "var(--waves-ring-gold)",
                               }}
                               className="[padding:2px_8px] rounded-sm text-ui-body"
                             >
@@ -8869,22 +8864,22 @@ function IndexationTab({ domain }) {
                 <KpiCard
                   label="Indexed"
                   value={fmt(gapData.indexed)}
-                  color={"#15803D"}
+                  color={"var(--waves-ring-quality)"}
                 />
                 <KpiCard
                   label="Gap"
                   value={fmt(gapData.gap)}
-                  color={gapData.gap > 0 ? "#991B1B" : "#15803D"}
+                  color={gapData.gap > 0 ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
                 />
                 <KpiCard
                   label="Gap %"
                   value={`${gapData.gap_pct}%`}
                   color={
                     gapData.gap_pct > 20
-                      ? "#991B1B"
+                      ? "var(--waves-ring-alert)"
                       : gapData.gap_pct > 10
-                        ? "#A16207"
-                        : "#15803D"
+                        ? "var(--waves-ring-gold)"
+                        : "var(--waves-ring-quality)"
                   }
                 />
               </div>
@@ -8934,7 +8929,7 @@ function IndexationTab({ domain }) {
             </div>
             {conflictsData?.length > 0 ? (
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                   <THead>
                     <TR>
                       <TH>Spoke URL</TH>
@@ -8948,36 +8943,36 @@ function IndexationTab({ domain }) {
                   <TBody>
                     {conflictsData.map((row) => (
                       <TR key={row.id}>
-                        <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Spoke URL" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.spoke_url}
                         </TD>
-                        <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Hub URL" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.hub_url}
                         </TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Body Sim %" className="text-right u-nums">
                           {row.body_similarity_pct != null
                             ? `${row.body_similarity_pct}%`
                             : "—"}
                         </TD>
-                        <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Google Canonical" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.google_selected_canonical || "—"}
                         </TD>
-                        <TD className="u-nums">
+                        <TD data-label="Status" className="u-nums">
                           <span
                             style={{
                               background:
                                 row.status === "open"
-                                  ? "#A1620718"
-                                  : "#15803D18",
+                                  ? "var(--waves-tint-warn-bg)"
+                                  : "var(--waves-tint-success-bg)",
                               color:
-                                row.status === "open" ? "#A16207" : "#15803D",
+                                row.status === "open" ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)",
                             }}
                             className="[padding:2px_8px] rounded-sm text-ui-body"
                           >
                             {row.status}
                           </span>
                         </TD>
-                        <TD className="text-ui-body [max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Fix" className="text-ui-body [max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.recommended_fix}
                         </TD>
                       </TR>
@@ -9003,7 +8998,7 @@ function IndexationTab({ domain }) {
             </div>
             {crawledNotIndexed?.urls?.length > 0 ? (
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                   <THead>
                     <TR>
                       <TH>URL</TH>
@@ -9019,14 +9014,14 @@ function IndexationTab({ domain }) {
                         <TD className="[max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.url}
                         </TD>
-                        <TD className="u-nums">{row.coverage_state || "—"}</TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Coverage State" className="u-nums">{row.coverage_state || "—"}</TD>
+                        <TD data-label="Priority" className="text-right u-nums">
                           {row.priority_score}
                         </TD>
-                        <TD className="u-nums">
+                        <TD data-label="In Sitemap" className="u-nums">
                           {row.in_sitemap ? "Yes" : "No"}
                         </TD>
-                        <TD className="text-ui-body [max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Action" className="text-ui-body [max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.recommended_action}
                         </TD>
                       </TR>
@@ -9071,9 +9066,9 @@ function IndexationTab({ domain }) {
                 style={{
                   background:
                     inspectData.primary_status === "healthy"
-                      ? "#15803D0A"
-                      : "#A162070A",
-                  border: `1px solid ${inspectData.primary_status === "healthy" ? "#15803D30" : "#A1620730"}`,
+                      ? "var(--waves-tint-success-bg)"
+                      : "var(--waves-tint-warn-bg)",
+                  border: `1px solid ${inspectData.primary_status === "healthy" ? "var(--waves-tint-success-border)" : "var(--waves-tint-warn-border)"}`,
                 }}
                 className="[padding:16px] rounded-md"
               >
@@ -9188,7 +9183,7 @@ function IndexationTab({ domain }) {
 
               {/* Recommended action */}
               {inspectData.recommended_action && (
-                <div className="[padding:16px] rounded-md [background:#09090B08] border-hairline border-zinc-200">
+                <div className="[padding:16px] rounded-md [background:var(--surface-hover)] border-hairline border-zinc-200">
                   <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:6px]">
                     RECOMMENDED ACTION
                   </div>
@@ -9282,8 +9277,8 @@ function SitemapIssuesSubTab({ domain }) {
       </div>
     );
   const severityColor = {
-    critical: "#991B1B",
-    warning: "#A16207",
+    critical: "var(--waves-ring-alert)",
+    warning: "var(--waves-ring-gold)",
   };
   return (
     <div className="flex flex-col [gap:20px]">
@@ -9291,7 +9286,7 @@ function SitemapIssuesSubTab({ domain }) {
         <KpiCard
           label="Total Issues"
           value={fmt(data.total_issues)}
-          color={data.total_issues > 0 ? "#991B1B" : "#15803D"}
+          color={data.total_issues > 0 ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)"}
         />
         <KpiCard
           label="Critical"
@@ -9299,14 +9294,14 @@ function SitemapIssuesSubTab({ domain }) {
             data.by_severity?.find((s) => s.severity === "critical")?.count ||
               0,
           )}
-          color={"#991B1B"}
+          color={"var(--waves-ring-alert)"}
         />
         <KpiCard
           label="Warning"
           value={fmt(
             data.by_severity?.find((s) => s.severity === "warning")?.count || 0,
           )}
-          color={"#A16207"}
+          color={"var(--waves-ring-gold)"}
         />
         <KpiCard label="Issue Types" value={fmt(data.by_type?.length || 0)} />
       </div>
@@ -9317,7 +9312,7 @@ function SitemapIssuesSubTab({ domain }) {
             Sitemap Issues — {data.domain}
           </div>
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
                   <TH>URL</TH>
@@ -9332,21 +9327,21 @@ function SitemapIssuesSubTab({ domain }) {
                     <TD className="[max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
                       {row.page_url}
                     </TD>
-                    <TD className="u-nums">
+                    <TD data-label="Issue" className="u-nums">
                       {row.issue_type.replace(/_/g, " ")}
                     </TD>
-                    <TD className="u-nums">
+                    <TD data-label="Severity" className="u-nums">
                       <span
                         style={{
-                          background: `${severityColor[row.severity] || "#71717A"}18`,
-                          color: severityColor[row.severity] || "#71717A",
+                          background: `color-mix(in srgb, ${severityColor[row.severity] || "var(--text-secondary)"} 18%, transparent)`,
+                          color: "var(--text-primary)",
                         }}
                         className="[padding:2px_8px] rounded-sm text-ui-body"
                       >
                         {row.severity}
                       </span>
                     </TD>
-                    <TD className="text-ui-body [max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
+                    <TD data-label="Detail" className="text-ui-body [max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
                       {row.detail}
                     </TD>
                   </TR>
@@ -9434,7 +9429,7 @@ export default function SEOPage() {
   return (
     <UiSurface
       density="comfortable"
-      className="seo-page mx-auto w-full max-w-[1400px] [&_.text-zinc-900]:text-[var(--text-primary)] [&_.bg-zinc-100]:bg-[var(--surface-hover)] [&_a[href]]:inline-flex [&_a[href]]:min-h-11 [&_a[href]]:items-center"
+      className="seo-page mx-auto w-full max-w-[1400px] [&_.text-zinc-900]:text-[var(--text-primary)] [&_.bg-zinc-100]:bg-[var(--surface-hover)] [&_.text-ink-primary]:text-[var(--text-primary)] [&_a[href]]:inline-flex [&_a[href]]:min-h-11 [&_a[href]]:items-center"
     >
       <MobileActionScope>
       <AdminCommandHeader

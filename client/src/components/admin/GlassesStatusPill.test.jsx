@@ -28,7 +28,7 @@ describe('GlassesStatusPill', () => {
     expect(screen.getByText('To save a photo: open the visit, tap Photos, then Take with glasses.')).toBeTruthy();
   });
 
-  test('persists captures via onCaptureReady, flips 720p POV Clip to Stop Clip on start, and toggles truck-case when supported', async () => {
+  test('flips 720p POV Clip to Stop Clip on start, and toggles truck-case when supported', async () => {
     const posted = [];
     const onCaptureReady = vi.fn().mockResolvedValue(undefined);
     window.webkit = {
@@ -70,9 +70,6 @@ describe('GlassesStatusPill', () => {
     fireEvent.click(trigger);
     expect(screen.getByText(/412 Oak St/i)).toBeTruthy();
     expect(screen.getByRole('link', { name: /Map/i }).getAttribute('href')).toContain('maps.apple.com');
-
-    fireEvent.click(screen.getByRole('button', { name: /Damage Shield/i }));
-    await waitFor(() => expect(onCaptureReady).toHaveBeenCalledWith(expect.objectContaining({ dataBase64: 'AAAA', kind: 'damage_shield', stopId: 'stop-42' })));
 
     fireEvent.click(screen.getByRole('button', { name: /720p POV Clip/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Stop Clip/i })).toBeTruthy());

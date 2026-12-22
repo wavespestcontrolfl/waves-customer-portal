@@ -18,6 +18,19 @@ describe('extractCodes (conservative keyword+digits only)', () => {
     expect(extractCodes('community entrance code is 1234')).toMatchObject({ neighborhood_gate_code: '1234' });
   });
 
+  test('reads every code label the extraction prompt asks for, from one short note line', () => {
+    const line = 'Gate code: 4545 | Community gate code: 1234 | Garage code: 8899 | Lockbox code: 6214 | Access: tenant John';
+    const { buildExtractionPrompt } = require('../services/prompts/call-extraction-v1');
+    const prompt = buildExtractionPrompt('Agent: hi', '+19415550100', '2026-12-22', {});
+    for (const label of ['Gate code: 4545', 'Community gate code: 1234', 'Garage code: 8899', 'Lockbox code: 6214']) {
+      expect(prompt).toContain(`"${label}"`);
+    }
+    expect(extractCodes(line)).toEqual({
+      property_gate_code: '4545', neighborhood_gate_code: '1234', garage_code: '8899', lockbox_code: '6214',
+    });
+    expect(extractCodes('Community gate code: 1234').property_gate_code).toBeNull();
+  });
+
   test('never invents codes from bare numbers', () => {
     const out = extractCodes('house number 4545 on Main St, call me at 941-555-0100');
     expect(Object.values(out).every((v) => v === null)).toBe(true);
@@ -46,6 +59,8 @@ describe('enrichFromCall', () => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
+        limit: () => builder,
+        select: async () => [],
         first: async () => (table === 'property_preferences'
           ? { customer_id: 'c1', property_gate_code: '9999', lockbox_code: null, access_notes: null, pet_details: null }
           : { internal_notes: null, phone: '+19415550100' }),
@@ -72,6 +87,8 @@ describe('enrichFromCall', () => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
+        limit: () => builder,
+        select: async () => [],
         first: async () => (table === 'customers' ? { id: 'c1', phone: '+19415550100' } : null),
         insert: async (row) => { inserts.push({ table, row }); },
         update: async () => 1,
@@ -104,6 +121,8 @@ describe('caller-ID primary-phone verification', () => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
+        limit: () => builder,
+        select: async () => [],
         first: async () => (table === 'customers'
           ? { id: 'c1', internal_notes: null, phone: '+19415550100', ...phones }
           : { customer_id: 'c1', property_gate_code: null, access_notes: null, pet_details: null }),
@@ -155,6 +174,8 @@ describe('provider note on internal_notes', () => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
+        limit: () => builder,
+        select: async () => [],
         first: async () => ({ internal_notes: existing }),
         update: async (u) => { updates.push({ table, u }); return 1; },
         insert: async () => {},
@@ -280,6 +301,8 @@ describe('household safety facts', () => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
+        limit: () => builder,
+        select: async () => [],
         first: async () => {
           if (table === 'property_preferences') return row;
           return table === 'customers' && phone ? { phone } : null;

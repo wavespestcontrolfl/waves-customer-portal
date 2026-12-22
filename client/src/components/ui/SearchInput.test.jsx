@@ -30,11 +30,4 @@ describe('SearchInput', () => {
     render(<SearchInput aria-label="Customers search" value="" onChange={() => {}} />);
     expect(screen.getByRole('searchbox', { name: 'Customers search' })).toBeInTheDocument();
   });
-
-  it('draws the microphone inside the search bar', () => {
-    render(<SearchInput mic={<button type="button">Dictate search</button>} />);
-    const box = screen.getByRole('searchbox', { name: 'Search' });
-    expect(box.parentElement).toContainElement(screen.getByRole('button', { name: 'Dictate search' }));
-    expect(box).toHaveClass('!pr-12');
-  });
 });

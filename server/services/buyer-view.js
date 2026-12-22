@@ -182,6 +182,21 @@ function officeCostMetric({ window }, rates = {}) {
 }
 
 /**
+ * Where a month's revenue went, in dollars that add up to it, from the stored columns: the owner's two pay allowances, job
+ * costs (cost-of-goods and pay-run wages), office costs, profit, and `other` for the rest (vehicles, insurance, marketing).
+ * Null when a column is missing, or when a part is below zero because the books put a cost in two places.
+ */
+function monthSpend(row) {
+  const columns = ['cash_revenue', 'book_gross_profit', 'owner_field_allowance', 'owner_allowance', 'office_cost', 'owner_paid_profit'];
+  if (columns.some((column) => row[column] == null)) return null;
+  const [revenue, gross, fieldPay, officePay, office, profit] = columns.map((column) => num(row[column]));
+  const spend = {
+    fieldPay, jobs: round2(revenue - gross - fieldPay), officePay, office: round2(office - officePay), other: round2(gross - office - profit),
+  };
+  return Object.values(spend).some((amount) => amount < 0) ? null : { ...spend, profit };
+}
+
+/**
  * One row per stored month of the window, oldest first, for the scorecard trend lines. Each figure is that single month's
  * own, on the same columns and formula as the 12-month metric above it; a month that did not store a column is null there.
  */
@@ -193,6 +208,8 @@ function monthlySeries({ window }) {
       ? null : pctOf(num(r.recurring_revenue), num(r.eligible_job_revenue)),
     grossMarginPct: r.book_gross_profit == null ? null : pctOf(num(r.book_gross_profit), num(r.cash_revenue)),
     ownerProfitPct: r.owner_paid_profit == null ? null : pctOf(num(r.owner_paid_profit), num(r.cash_revenue)),
+    ownerPayCounted: num(r.owner_allowance) > 0 && num(r.owner_field_allowance) > 0,
+    spend: monthSpend(r),
   }));
 }
 
@@ -320,6 +337,7 @@ module.exports = {
   ownerProfitMetric,
   officeCostMetric,
   monthlySeries,
+  monthSpend,
   timeCounted,
   currentRateNote,
   keptWindows,
