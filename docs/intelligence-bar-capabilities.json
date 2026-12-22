@@ -13,6 +13,7 @@
   "upstreamBaselineCommit": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
+    {"id":"560a2fba52d1af907aa022eb","module":"shared admin","ui":{"file":"client/src/lib/quickLinkCodes.js","line":28,"handler":"customerLinkForCode"},"operation":{"method":"POST","endpoint":"/admin/communications/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"x5YnYpSPKKfYstBW_7CTSdFUI2XDdgD7C0L1V2Xkvig","exception":{"review":"Quick Links for technicians and codes (owner 2026-12-21, \"ok go, build\"): exact request reviewed with server/services/tech-quick-links.js and server/tests/tech-quick-links.test.js.","reason":"Shows one customer link as a QR code on the staff phone, on a tap. The server answers with the link alone and sends nothing. A code needs a person holding the screen, so the Intelligence Bar has no equivalent; its create_customer_link tool covers making the link."}},
     {"id":"ff21277316ddd3e63145d807","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":100,"handler":"OrderAddCard"},"operation":{"method":"GET","endpoint":"/admin/inventory/order-catalog","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"rsBuhHYCxOnuUgjs2rGrbHW_xkS_NX8jGeY08aKlAcE","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"The Order screen's product search for a person picking by eye (no prices, vendors or SKUs); the office assistant already searches products and stock with its own tools."}},
     {"id":"30700789c954d5a2f3ba869c","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":52,"handler":"send"},"operation":{"method":"POST","endpoint":"/admin/inventory/restock-requests","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WUix7YpIrQIQE8ooHufVtImHRQKkdjny8TPKTvzz8Yg","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"The Order screen's Add (office) and Ask (technician); the office assistant already has create_restock_request, which writes to the same list."}},
     {"id":"de17960ce7ff585d4ebf642a","module":"shared admin","ui":{"file":"client/src/pages/tech/TechHomePage.jsx","line":1259,"handler":"TechHomePage"},"operation":{"method":"GET","endpoint":"/admin/inventory","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"K9Bk8eu6qMGD-RFRujsue8ijLor9JaVUbgk6IYmJJlA","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"Client-side navigation from the field Tools page to the Order tab; not a server action."}},
@@ -15488,7 +15489,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 3339,
+        "line": 3372,
         "handler": "handleInsertCustomerLink"
       },
       "operation": {
@@ -15500,11 +15501,11 @@
       "status": "partially_verified",
       "previousBaselineFingerprint": "BV6pKwsUYXbTO9mkNL8nVgoFCmQJ2B-yCGwgujy1qSU",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "-04spXohkL0lro7inpp5kvOM3shFM3d-vAeGfxQjoZ4",
+      "reviewedFingerprint": "f2477m59q-t2J_jy0WLWQVKGuTM83_FkTq-W3JSGSMo",
       "tools": [
         "create_customer_link"
       ],
-      "permission": "admin; the IB executor refuses technician tokens, and the exported handler applies the route's own recipient resolution and owner rules.",
+      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS, pages with prices are refused). The IB executor refuses technician tokens.",
       "approval": "Portal inserts on tap (no send). IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
       "inputsAndEffects": "Customer UUID and kind; the executor supplies the customer's own phone. Effects are the per-kind builder's (a tracked short link, a referral code, a card request row, a prepared contract link); no messages or money movement.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
@@ -15559,7 +15560,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/useStopQuickLinks.js",
-        "line": 30,
+        "line": 31,
         "handler": "useStopQuickLinks"
       },
       "operation": {
@@ -15568,11 +15569,11 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "IGoRG6yvbq7FlN1xC8sz7_sSgRPLApIOxtQTnEVHH14",
+      "reviewedFingerprint": "E76Velzgb_p-cToGQgEtHG6td9wp6FDrJ60TFUBbB2g",
       "tools": [
         "create_customer_link"
       ],
-      "permission": "admin; the schedule stop menu shows Quick links only to a verified admin login, the route is requireAdmin, and the IB executor refuses technician tokens.",
+      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS, pages with prices are refused). The IB executor refuses technician tokens.",
       "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send (email review requests were turned off by owner ruling 2026-12-21, so review_request is 1-tap SMS only). IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
       "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, review_request, service_report or prep_guide), channel sms for review_request, and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write. Effects are the per-kind builder, as in Communications: review_request mints or reuses the inline review row for SMS only.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
@@ -16451,7 +16452,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1480,
+        "line": 2908,
         "handler": "handleInsertRescheduleLink"
       },
       "operation": {
@@ -16460,7 +16461,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "0KQMCDbWuSRsIRSqAcEl3sDkUqcattWtyoVeG_rodWc",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "VlXG0IK9mlghPHv7GJFLU8APSen8Q9XGR8bJN9UP1Iw",
+      "exception": {
+        "review": "Quick Links for technicians and codes (owner 2026-12-21, \"ok go, build\"): exact request reviewed with server/services/tech-quick-links.js and server/tests/tech-quick-links.test.js.",
+        "reason": "The Messages composer puts the customer's own reschedule link in the draft on a staff tap; nothing is sent. The Intelligence Bar has its own reschedule link tool through rescheduleLinkInsert."
+      }
     },
     {
       "id": "619d66b240c4b0d4adb3b305",
@@ -18804,7 +18810,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 1614,
+        "line": 3040,
         "handler": "handleInsertReserviceLink"
       },
       "operation": {
@@ -18813,7 +18819,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "ppNe8fRZte8m6YiEXPTfucpWuToet3ZHPumTS3qvKD4",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "wLKPu84zro6aFrLH9Fw_xw0hI00uu4v8n6cqRPSrTkY",
+      "exception": {
+        "review": "Quick Links for technicians and codes (owner 2026-12-21, \"ok go, build\"): exact request reviewed with server/services/tech-quick-links.js and server/tests/tech-quick-links.test.js.",
+        "reason": "The Messages composer puts the customer's own re-service link in the draft on a staff tap; nothing is sent. The Intelligence Bar has its own re-service link tool through reserviceLinkInsert."
+      }
     },
     {
       "id": "70a91abae0ba247e0c6ea715",
@@ -28652,7 +28663,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 2576,
+        "line": 3156,
         "handler": "handleInsertMovingLink"
       },
       "operation": {
@@ -28661,9 +28672,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_exception",
-      "reviewedFingerprint": "Oer5Dtl_KNM2aojuJWXAl1WlNP-_Dj5NWmGK2fUNWcU",
+      "reviewedFingerprint": "zoU3jKJvprT_giBm14_SpDoIn4mgjIPpRZeiSdze9s4",
       "exception": {
-        "review": "Moving link (GATE_MOVING_FLOW, owner 2026-11-02, \"a moving email where they can do it\"): exact request reviewed with the admin-customer-moves and moving-link routes and their tests.",
+        "review": "Moving link (GATE_MOVING_FLOW, owner 2026-11-02, \"a moving email where they can do it\"): exact request reviewed with the admin-customer-moves and moving-link routes and their tests. Quick Links for technicians and codes (owner 2026-12-21, \"ok go, build\"): exact request reviewed with server/services/tech-quick-links.js and server/tests/tech-quick-links.test.js.",
         "reason": "Human-clicked in Customer 360 or the Communications composer, dark behind GATE_MOVING_FLOW. It opens the customer's move and makes or emails its link on a staff click only; it changes no visit, price or property, and nothing is sent by itself. No Intelligence Bar tool sends moving links; a model-proposed customer email or text is outside this feature."
       }
     },

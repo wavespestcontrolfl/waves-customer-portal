@@ -9,7 +9,8 @@ const IDLE = { pending: null, error: '', notice: '' };
 // closing) aborts it and drops a late answer. A link that comes back for another customer record is refused. A
 // newer link of the same kind carries the one it replaces (address and line), so the sheet swaps it in place.
 // Review requests send by SMS only (owner ruling 2026-12-21).
-export default function useStopQuickLinks(onLink) {
+// textUse: a technician's request says the link is for a text (the server allows that only while the switch is on).
+export default function useStopQuickLinks(onLink, textUse = null) {
   const inFlight = useRef(null);
   const minted = useRef(new Map());
   const [state, setState] = useState(IDLE);
@@ -29,7 +30,7 @@ export default function useStopQuickLinks(onLink) {
     try {
       const d = await adminFetch('/admin/communications/customer-link', {
         method: 'POST',
-        body: JSON.stringify({ phone: target.customer.phone, customerId: target.customer.id, kind, serviceId, channel: resolvedChannel }),
+        body: JSON.stringify({ phone: target.customer.phone, customerId: target.customer.id, kind, serviceId, channel: resolvedChannel, ...(textUse ? { use: 'text' } : {}) }),
         signal: request.signal,
       });
       if (inFlight.current !== request) return;
@@ -52,7 +53,7 @@ export default function useStopQuickLinks(onLink) {
       inFlight.current = null;
       setState({ pending: null, error: err?.message || 'That link could not be made. Try again.' });
     }
-  }, [onLink]);
+  }, [onLink, textUse]);
 
   return { ...state, mint, reset };
 }

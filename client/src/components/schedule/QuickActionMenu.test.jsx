@@ -26,7 +26,7 @@ const STOP = {
 let now;
 
 function renderMenu(props = {}) {
-  const handlers = { onMessage: vi.fn(), onQuickLink: vi.fn(), onReschedule: vi.fn(), onCancel: vi.fn(), onClose: vi.fn() };
+  const handlers = { onMessage: vi.fn(), onQuickLink: vi.fn(), onLinkCode: vi.fn(async () => 'example.test/l/code1'), onReschedule: vi.fn(), onCancel: vi.fn(), onClose: vi.fn() };
   const parentClick = vi.fn();
   const menu = (more = {}) => (
     <MemoryRouter>
@@ -45,8 +45,11 @@ function tap(element) {
   fireEvent.click(element, { detail: 1 });
 }
 
-// The office Quick links rows, in menu order (owner 2026-12-03).
-const QUICK = ['Pay balance link', 'Review request', 'Service report link', 'Visit prep guide', 'All quick links in Communications'];
+// The Quick links rows, in menu order (owner 2026-12-03; Code and technicians 2026-12-21).
+const KINDS = ['Pay balance link', 'Review request', 'Service report link', 'Visit prep guide'];
+const ALL = 'All quick links in Messages';
+const QUICK = [...KINDS.flatMap(() => ['Text', 'Code']), ALL];
+const CODES = [...KINDS.map(() => 'Code'), ALL];
 
 function rowNames() {
   const dialog = screen.getByRole('dialog', { name: 'Actions for Avery Sample' });
@@ -76,9 +79,9 @@ describe('QuickActionMenu rows', () => {
     expect(screen.queryByText(/mark prepaid/i)).not.toBeInTheDocument();
   });
 
-  it('technician login: Message and a dialer Call only, never the Waves-line bridge', () => {
+  it('technician login: Message, a dialer Call (never the Waves-line bridge) and Quick links as codes', () => {
     renderMenu({ office: false });
-    expect(rowNames()).toEqual(['Message', 'Call', 'Close']);
+    expect(rowNames()).toEqual(['Message', 'Call', ...CODES, 'Close']);
     expect(screen.getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+19415550101');
     expect(screen.queryByRole('button', { name: 'Call' })).not.toBeInTheDocument();
   });
@@ -116,11 +119,45 @@ describe('QuickActionMenu rows', () => {
   });
 });
 
-describe('QuickActionMenu Quick links (office only)', () => {
-  it('a technician never sees Quick links: the link route is office-only', () => {
-    renderMenu({ office: false });
-    expect(screen.queryByRole('group', { name: 'Quick links' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Pay balance link' })).not.toBeInTheDocument();
+describe('QuickActionMenu Quick links', () => {
+  it('a technician with texting off has no Text, and Code shows the link', async () => {
+    const h = renderMenu({ office: false });
+    now += MENU_SETTLE_MS;
+    expect(screen.queryByRole('button', { name: /^Text/ })).not.toBeInTheDocument();
+    tap(screen.getByRole('button', { name: 'Code Pay balance link' }));
+    expect(await screen.findByRole('img', { name: 'QR code: Pay your balance' })).toBeInTheDocument();
+    expect(h.onLinkCode).toHaveBeenCalledTimes(1);
+    expect(h.onLinkCode).toHaveBeenCalledWith(STOP, 'pay_balance');
+    expect(h.onQuickLink).not.toHaveBeenCalled();
+  });
+
+  it('a technician with texting on: the row texts the link, Code still shows it', () => {
+    const h = renderMenu({ office: false, linkTexts: true });
+    now += MENU_SETTLE_MS;
+    tap(screen.getByRole('button', { name: 'Text Pay balance link' }));
+    expect(h.onQuickLink).toHaveBeenCalledWith(STOP, 'pay_balance', undefined);
+    expect(h.onLinkCode).not.toHaveBeenCalled();
+  });
+
+  it('the code screen shows the customer nothing about the visit, and Back returns to the menu', async () => {
+    renderMenu();
+    now += MENU_SETTLE_MS;
+    tap(screen.getByRole('button', { name: 'Code Review request' }));
+    await screen.findByRole('img', { name: 'QR code: Leave a Google review' });
+    expect(rowNames()).toEqual(['Back']);
+    expect(screen.queryByText(/Avery|Palm Ave/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('button', { name: 'Text Pay balance link' })).toBeInTheDocument();
+  });
+
+  it('a code that cannot be made says why and can be tried again', async () => {
+    const onLinkCode = vi.fn().mockRejectedValueOnce(new Error('Nothing is owed.')).mockResolvedValue('example.test/pay/1');
+    renderMenu({ onLinkCode });
+    now += MENU_SETTLE_MS;
+    tap(screen.getByRole('button', { name: 'Code Pay balance link' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing is owed.');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('img', { name: 'QR code: Pay your balance' })).toBeInTheDocument();
   });
 
   it('an office stop with no customer record gets no Quick links', () => {
@@ -131,14 +168,14 @@ describe('QuickActionMenu Quick links (office only)', () => {
   it('a Quick link asks the page for that link and keeps the menu open', () => {
     const h = renderMenu();
     now += MENU_SETTLE_MS;
-    tap(screen.getByRole('button', { name: 'Service report link' }));
+    tap(screen.getByRole('button', { name: 'Text Service report link' }));
     expect(h.onQuickLink).toHaveBeenCalledWith(STOP, 'service_report', undefined);
     expect(h.onClose).not.toHaveBeenCalled();
   });
 
   it('a Quick link pressed before the menu settles does nothing', () => {
     const h = renderMenu();
-    tap(screen.getByRole('button', { name: 'Pay balance link' }));
+    tap(screen.getByRole('button', { name: 'Text Pay balance link' }));
     expect(h.onQuickLink).not.toHaveBeenCalled();
   });
 
@@ -146,9 +183,9 @@ describe('QuickActionMenu Quick links (office only)', () => {
     const h = renderMenu({ linkPending: 'prep_guide' });
     const group = screen.getByRole('group', { name: 'Quick links' });
     expect(within(group).getByRole('button', { name: 'Getting visit prep guide…' })).toBeDisabled();
-    expect(within(group).getByRole('button', { name: 'Pay balance link' })).toBeDisabled();
-    expect(within(group).getByRole('button', { name: 'Service report link' })).toBeDisabled();
-    fireEvent.click(within(group).getByRole('button', { name: 'Pay balance link' }));
+    expect(within(group).getByRole('button', { name: 'Text Pay balance link' })).toBeDisabled();
+    expect(within(group).getByRole('button', { name: 'Text Service report link' })).toBeDisabled();
+    fireEvent.click(within(group).getByRole('button', { name: 'Text Pay balance link' }));
     expect(h.onQuickLink).not.toHaveBeenCalled();
   });
 
@@ -159,7 +196,7 @@ describe('QuickActionMenu Quick links (office only)', () => {
 
   it('All quick links opens Communications for this customer and closes the menu', () => {
     const h = renderMenu();
-    const all = screen.getByRole('link', { name: 'All quick links in Communications' });
+    const all = screen.getByRole('link', { name: 'All quick links in Messages' });
     expect(all).toHaveAttribute('href', `/admin/communications?phone=%2B19415550101&customerId=${STOP.customerId}`);
     fireEvent.click(all);
     expect(h.onClose).toHaveBeenCalledTimes(1);
@@ -169,7 +206,7 @@ describe('QuickActionMenu Quick links (office only)', () => {
   it('Review request mints an SMS review link in one tap with no Email or Both sub-chooser', () => {
     const h = renderMenu();
     now += MENU_SETTLE_MS;
-    const review = screen.getByRole('button', { name: 'Review request' });
+    const review = screen.getByRole('button', { name: 'Text Review request' });
     expect(review).not.toHaveAttribute('aria-expanded');
     tap(review);
     expect(h.onQuickLink).toHaveBeenCalledWith(STOP, 'review_request', 'sms');
@@ -181,7 +218,7 @@ describe('QuickActionMenu Quick links (office only)', () => {
   it('while the review link is being fetched the row says so and locks all Quick links', () => {
     const h = renderMenu({ linkPending: 'review_request' });
     expect(screen.getByRole('button', { name: 'Getting review link…' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Pay balance link' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Text Pay balance link' })).toBeDisabled();
 
     h.rerender({ linkPending: null, linkNotice: 'Review request added — personal link for Avery.' });
     expect(within(screen.getByRole('group', { name: 'Quick links' })).getByRole('status')).toHaveTextContent('Review request added — personal link for Avery.');
