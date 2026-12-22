@@ -405,16 +405,6 @@ router.post('/trigger-upsell/:customerId', async (req, res, next) => {
       await db('upsell_rules').where('id', upsell.rule.id).increment('times_triggered', 1);
     }
 
-    // Log to communications
-    await db('communications').insert({
-      customer_id: customer.id,
-      direction: 'outbound',
-      channel: 'sms',
-      message,
-      status: 'sent',
-      metadata: JSON.stringify({ type: 'upsell', upsell }),
-    }).catch(() => {}); // non-critical
-
     res.json({ success: true, upsell, messageSent: message });
   } catch (err) { next(err); }
 });

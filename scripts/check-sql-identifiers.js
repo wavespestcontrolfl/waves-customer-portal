@@ -1,16 +1,28 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Pre-push SQL identifier check (Codex lessons Nov 30 Draft #6).
+ * SQL identifier check (Codex lessons Nov 30 Draft #6; column names without an alias, and CI, 2026-12-21).
  *
- * Reads `information_schema.columns` from local waves_test (or explicit
- * SQL_IDENTIFIER_DATABASE_URL — never reads production DATABASE_URL) and checks
- * changed server/ JS files' literal Knex query chains (`db('t')`, `trx('t')`,
- * `knex('t')`, `conn('t')`) for unknown tables or unknown `alias.col` refs.
+ * Reads the table columns from local waves_test (or explicit SQL_IDENTIFIER_DATABASE_URL — never reads production
+ * DATABASE_URL) and checks server/ JS files' literal Knex query chains (`db('t')`, `trx('t')`, ...) for:
+ *   - unknown tables,
+ *   - unknown `alias.col` refs,
+ *   - unknown bare columns, and unknown keys of where / insert / update objects, when the chain reads exactly one table.
  *
- * Fail-open if Postgres is unreachable or behind migrations.
- * Bypass: SKIP_SQL_IDENTIFIER_CHECK=1 git push
+ * Two modes:
+ *   pre-push (default)  changed files only; skips with a note when Postgres is unreachable or behind migrations.
+ *                       Bypass: SKIP_SQL_IDENTIFIER_CHECK=1 git push
+ *   CI (--ci)           every server file of the working tree; a missing schema, a missing migration, a file that does
+ *                       not parse or an empty file list FAILS. It never skips.
+ *
+ * NOT seen, by design (add a real-database test for these): chains built over several statements, columns inside a callback
+ * (`.where((q) => q.where('x'))`), objects held in a variable, raw SQL text, and bare columns of a chain with a join.
+ *
+ * Read as correct: Postgres system columns, a table the same file asks `hasTable('t')` about, a column the same file asks
+ * `hasColumn('t', 'c')` about, and a name the same file declares with `.with('name', ...)`. For anything else that is
+ * right on purpose, put `// sql-identifiers-allow: <reason>` on the line or the line above, with a reason of ALLOW_REASONS.
  */
+const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const acorn = require('acorn');
@@ -18,14 +30,37 @@ const acorn = require('acorn');
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_PG_URL = 'postgresql://localhost/waves_test';
 const MIGRATIONS_REL = 'server/models/migrations';
+// 20260415000019 deletes this one's knex_migrations row, so a fully migrated database never lists it. Counting it as missing made
+// the check skip itself on every up-to-date database.
+const UNRECORDED_MIGRATIONS = new Set(['20260415000018_pest_service_cost_truing.js']);
 const TARGET_FILE_RE = /^server\/(?!tests\/|__tests__\/|models\/migrations\/|models\/seeds\/).*\.(?:js|cjs|mjs)$/;
 
-const KNEX_ROOTS = new Set(['db', 'trx', 'knex', 'conn']);
+const KNEX_ROOTS = new Set(['db', 'trx', 'knex', 'conn', 'client', 'executor', 'tx', 'dbh', 'database']);
 const JOIN_METHODS = new Set(['join', 'leftJoin', 'rightJoin', 'innerJoin', 'fullOuterJoin', 'crossJoin', 'from']);
-const ALL_ARG_COL_METHODS = new Set(['select', 'groupBy', 'first', 'pluck', 'returning', 'count', 'min', 'max']);
+const ALL_ARG_COL_METHODS = new Set(['select', 'groupBy', 'first', 'pluck', 'returning', 'count', 'min', 'max', 'columns']);
 const FIRST_ARG_COL_METHODS = new Set([
-  'where', 'andWhere', 'orWhere', 'whereNot',
+  'where', 'andWhere', 'orWhere', 'whereNot', 'orWhereNot',
   'whereIn', 'whereNotIn', 'whereNull', 'whereNotNull', 'orderBy',
+  'whereBetween', 'whereNotBetween', 'whereILike', 'whereLike', 'orWhereNull', 'orWhereNotNull', 'orWhereIn', 'orWhereNotIn',
+  'sum', 'avg', 'countDistinct', 'increment', 'decrement', 'onConflict',
+]);
+const QUERY_METHODS = new Set([...ALL_ARG_COL_METHODS, ...FIRST_ARG_COL_METHODS, ...JOIN_METHODS, 'insert', 'update', 'whereRaw']);
+// Methods whose object argument (or array of objects) is keyed by column name.
+const OBJECT_KEY_METHODS = new Set(['where', 'andWhere', 'orWhere', 'whereNot', 'orWhereNot', 'insert', 'update', 'merge']);
+// A chain that calls one of these reads more than its first table, so a bare column cannot be pinned to it.
+const MULTI_SOURCE_METHOD_RE = /join|^from$|^with|union|^as$|^using$|^modify$/i;
+const PG_SYSTEM_COLUMNS = new Set(['ctid', 'xmin', 'xmax', 'cmin', 'cmax', 'tableoid']);
+// Built by the migrations but absent from production (compared column by column 2026-12-21, read-only): a read of one passes on
+// a migrated database and fails live, so the check treats them as missing.
+const NOT_IN_PRODUCTION = { tables: ['customer_subscriptions', 'email_automation_sends'], columns: { customers: ['stage', 'last_payment_at', 'total_revenue'] } };
+const ALLOW_RE = /sql-identifiers-allow:\s*(.*?)\s*$/;
+const ALLOW_REASONS = new Set([
+  // The code runs only where the column or table exists, by a check this script cannot read (a computed name, columnInfo()).
+  'guarded-by-schema-check',
+  // The table exists in no database; the read is caught and its caller treats it as empty.
+  'absent-table-caught',
+  // The name belongs to a subquery or CTE declared in another function or file.
+  'declared-elsewhere',
 ]);
 const JOIN_ON_METHODS = new Set(['join', 'leftJoin', 'rightJoin', 'innerJoin', 'fullOuterJoin']);
 const CTE_METHODS = new Set(['with', 'withRecursive', 'withMaterialized', 'withNotMaterialized']);
@@ -38,6 +73,7 @@ function parseArgs(argv) {
     else if (a.startsWith('--base=')) opts.base = a.slice(7);
     else if (a === '--head') opts.head = argv[++i];
     else if (a.startsWith('--head=')) opts.head = a.slice(7);
+    else if (a === '--ci') opts.ci = true;
     else throw new Error(`unknown argument: ${a}`);
   }
   return opts;
@@ -143,7 +179,7 @@ function bindChainTables(calls, tables, aliasTables, ctes) {
   };
   for (const c of calls) {
     const line = c.loc ? c.loc.start.line : 1;
-    if (c.callee.type === 'Identifier' && KNEX_ROOTS.has(c.callee.name)) {
+    if (c.callee.type === 'Identifier') {
       const specs = extractTableSpecs(c.arguments[0]);
       if (specs === null) { hasDynamicTable = true; continue; }
       for (const spec of specs) bind(spec, line);
@@ -195,15 +231,90 @@ function collectChainColumns(calls) {
   return refs;
 }
 
-function validateChain(chain, schemaMap, file) {
-  const ctes = new Set();
+// The bare columns a chain names, with the line of each: string arguments and the keys of literal where/insert/update objects.
+function collectBareColumns(calls) {
+  const refs = [];
+  const addName = (value, line) => {
+    const m = /^([a-z_][a-z0-9_]*)(?:\s+(?:as\s+[a-z_][a-z0-9_]*|asc|desc))?$/i.exec(value.trim());
+    if (m) refs.push({ col: m[1], line });
+  };
+  const addKeys = (node) => {
+    if (node?.type === 'ArrayExpression') { node.elements.forEach(addKeys); return; }
+    if (node?.type !== 'ObjectExpression') return;
+    for (const prop of node.properties) {
+      if (prop.type !== 'Property' || prop.computed) continue;
+      addName(String(prop.key.name ?? prop.key.value), prop.loc.start.line);
+    }
+  };
+  for (const c of calls) {
+    const method = methodName(c);
+    if (!method) continue;
+    if (OBJECT_KEY_METHODS.has(method)) addKeys(c.arguments[0]);
+    for (const arg of columnArgNodes(method, c.arguments)) {
+      for (const lit of collectStringLiterals(arg)) addName(lit.value, lit.line);
+    }
+  }
+  return refs;
+}
+
+function methodName(call) {
+  const { callee } = call;
+  return callee.type === 'MemberExpression' && !callee.computed && callee.property.type === 'Identifier' ? callee.property.name : null;
+}
+
+// The one real table a chain reads, or null when bare columns cannot be pinned to a single one.
+function singleTableOf(chain, tables, hasDynamicTable, ctes) {
+  if (hasDynamicTable || tables.length !== 1 || ctes.has(tables[0].table)) return null;
+  return chain.calls.some((c) => MULTI_SOURCE_METHOD_RE.test(methodName(c) || '')) ? null : tables[0].table;
+}
+
+function bareColumnFindings(chain, table, facts, schemaMap, file) {
+  const cols = schemaMap.get(table);
+  if (!cols) return [];
+  // `orderBy('total')` may name a select alias, not a column.
+  const source = facts.text.slice(chain.calls[0].start, chain.calls[chain.calls.length - 1].end);
+  const aliases = new Set([...source.matchAll(/\bas\s+"?([a-z_][a-z0-9_]*)/gi)].map((m) => m[1]));
+  return collectBareColumns(chain.calls)
+    .filter(({ col }) => !cols.has(col) && !aliases.has(col) && !PG_SYSTEM_COLUMNS.has(col) && !facts.guardedColumns.has(`${table}.${col}`))
+    .map(({ col, line }) => ({ file, line, kind: 'unknown-column', message: `unknown column '${table}.${col}'` }));
+}
+
+// What the file itself says about names: tables and columns it checks for before use, and `.with('name')` declarations.
+function fileFacts(text, calls) {
+  const facts = { text, guardedTables: new Set(), guardedColumns: new Set(), ctes: new Set() };
+  for (const c of calls) {
+    const method = methodName(c);
+    const first = stringLiteral(c.arguments[0]);
+    if (!method || !first) continue;
+    if (method === 'hasTable') facts.guardedTables.add(first);
+    else if (method === 'hasColumn') facts.guardedColumns.add(`${first}.${stringLiteral(c.arguments[1])}`);
+    else if (CTE_METHODS.has(method)) facts.ctes.add(first);
+  }
+  return facts;
+}
+
+// Findings minus the allowed ones, plus a finding for an allow comment whose reason is not on the list.
+function applyAllowComments(file, text, findings) {
+  const reasons = new Map();
+  const bad = [];
+  text.split('\n').forEach((lineText, i) => {
+    const m = ALLOW_RE.exec(lineText);
+    if (!m) return;
+    if (ALLOW_REASONS.has(m[1])) reasons.set(i + 1, m[1]);
+    else bad.push({ file, line: i + 1, kind: 'bad-allow', message: `allow comment needs one of: ${[...ALLOW_REASONS].join(', ')}` });
+  });
+  return [...findings.filter((f) => !reasons.has(f.line) && !reasons.has(f.line - 1)), ...bad];
+}
+
+function validateChain(chain, schemaMap, file, facts) {
+  const ctes = new Set(facts.ctes);
   const tables = [];
   const aliasTables = new Map();
   const hasDynamicTable = bindChainTables(chain.calls, tables, aliasTables, ctes);
 
   const findings = [];
   for (const t of tables) {
-    if (!ctes.has(t.table) && !schemaMap.has(t.table)) {
+    if (!ctes.has(t.table) && !schemaMap.has(t.table) && !facts.guardedTables.has(t.table)) {
       findings.push({ file, line: t.line, kind: 'unknown-table', message: `unknown table '${t.table}'` });
     }
   }
@@ -230,7 +341,14 @@ function validateChain(chain, schemaMap, file) {
       });
     }
   }
-  return findings;
+  const only = singleTableOf(chain, tables, hasDynamicTable, ctes);
+  return only ? [...findings, ...bareColumnFindings(chain, only, facts, schemaMap, file)] : findings;
+}
+
+// A handle under any other name (`k('customers').where(...)`) counts when its first argument is a real table and a query method follows.
+function readsKnownTable({ calls }, schemaMap) {
+  const spec = calls[0].callee.type === 'Identifier' && parseTableSpec(stringLiteral(calls[0].arguments[0]));
+  return Boolean(spec) && schemaMap.has(spec.table) && calls.length > 1 && QUERY_METHODS.has(methodName(calls[1]));
 }
 
 function isOutermostCall(node, parentCallSet) {
@@ -241,8 +359,8 @@ function checkSqlIdentifiersInSource(file, text, schemaMap) {
   let ast;
   try {
     ast = parseAst(text);
-  } catch {
-    return [];
+  } catch (e) {
+    return [{ file, line: e.loc ? e.loc.line : 1, kind: 'unparsed', message: `file does not parse: ${e.message}` }];
   }
 
   const innerCalls = new Set();
@@ -256,14 +374,15 @@ function checkSqlIdentifiersInSource(file, text, schemaMap) {
     }
   });
 
+  const facts = fileFacts(text, allCalls);
   const findings = [];
   for (const call of allCalls) {
     if (!isOutermostCall(call, innerCalls)) continue;
     const chain = unwrapChain(call);
-    if (!KNEX_ROOTS.has(chain.rootName)) continue;
-    findings.push(...validateChain(chain, schemaMap, file));
+    if (!KNEX_ROOTS.has(chain.rootName) && !readsKnownTable(chain, schemaMap)) continue;
+    findings.push(...validateChain(chain, schemaMap, file, facts));
   }
-  return findings;
+  return applyAllowComments(file, text, findings);
 }
 
 function isLocalPgUrl(urlStr) {
@@ -273,6 +392,34 @@ function isLocalPgUrl(urlStr) {
   } catch {
     return false;
   }
+}
+
+function readFindings(files, readText, schema) {
+  return files.flatMap((file) => checkSqlIdentifiersInSource(file, readText(file), schema));
+}
+
+function printFindings(findings, hint) {
+  console.error(`[sql-identifiers] BLOCKED: ${findings.length} unknown table/column reference(s):`);
+  for (const f of findings) console.error(`[sql-identifiers]   ${f.file}:${f.line}  ${f.message}`);
+  console.error(`[sql-identifiers] ${hint}`);
+}
+
+// Every server file of the working tree against the migrated database. Anything that would keep the check from running is a failure.
+async function runCi(opts) {
+  const files = execFileSync('git', ['ls-files', 'server'], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    .split('\n').filter((f) => TARGET_FILE_RE.test(f) && fs.existsSync(path.join(REPO_ROOT, f)));
+  const { schema, reason } = await loadSchemaFromPostgres(process.env.SQL_IDENTIFIER_DATABASE_URL || DEFAULT_PG_URL, opts.head, { strict: true });
+  if (!files.length || !schema || !schema.size) {
+    console.error(`[sql-identifiers] FAILED: the check could not run (${reason || (files.length ? 'empty schema' : 'no server files found')}).`);
+    return 1;
+  }
+  const findings = readFindings(files, (f) => fs.readFileSync(path.join(REPO_ROOT, f), 'utf8'), schema);
+  if (findings.length) {
+    printFindings(findings, 'Fix the table or column name. If it is right on purpose, see the allow comment in scripts/check-sql-identifiers.js.');
+    return 1;
+  }
+  console.error(`[sql-identifiers] OK: ${files.length} server file(s) match ${schema.size} tables.`);
+  return 0;
 }
 
 function listMigrationsAtRev(rev) {
@@ -288,10 +435,17 @@ function listMigrationsAtRev(rev) {
 
 function findMissingMigrations(requiredNames, appliedNames) {
   const applied = new Set((appliedNames || []).map((n) => path.posix.basename(String(n || '').trim())));
-  return (requiredNames || []).filter((name) => !applied.has(name));
+  return (requiredNames || []).filter((name) => !applied.has(name) && !UNRECORDED_MIGRATIONS.has(name));
 }
 
-async function loadSchemaFromPostgres(connectionString, headRev) {
+function dropNotInProduction(schema) {
+  for (const table of NOT_IN_PRODUCTION.tables) schema.delete(table);
+  for (const [table, cols] of Object.entries(NOT_IN_PRODUCTION.columns)) {
+    for (const col of cols) schema.get(table)?.delete(col);
+  }
+}
+
+async function loadSchemaFromPostgres(connectionString, headRev, { strict = false } = {}) {
   if (!connectionString || (!process.env.SQL_IDENTIFIER_DATABASE_URL && !isLocalPgUrl(connectionString))) {
     return { schema: null, reason: 'non-local database URL refused without SQL_IDENTIFIER_DATABASE_URL' };
   }
@@ -311,17 +465,21 @@ async function loadSchemaFromPostgres(connectionString, headRev) {
     const requiredMigs = listMigrationsAtRev(headRev);
     const migRes = await client.query('SELECT name FROM knex_migrations');
     const missing = findMissingMigrations(requiredMigs, migRes.rows.map((r) => r.name));
-    if (!process.env.SQL_IDENTIFIER_CHECK_STRICT && missing.length > 0) {
+    if ((strict || !process.env.SQL_IDENTIFIER_CHECK_STRICT) && missing.length > 0) {
       return { schema: null, reason: `local DB missing ${missing.length} migration(s) (e.g. ${missing[0]})` };
     }
+    // pg_attribute, not information_schema: the latter leaves out materialized views.
     const cols = await client.query(
-      "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'",
+      `SELECT c.relname AS table_name, a.attname AS column_name
+         FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f') AND a.attnum > 0 AND NOT a.attisdropped`,
     );
     const schema = new Map();
     for (const row of cols.rows) {
       if (!schema.has(row.table_name)) schema.set(row.table_name, new Set());
       schema.get(row.table_name).add(row.column_name);
     }
+    dropNotInProduction(schema);
     return { schema, reason: '' };
   } catch (e) {
     return { schema: null, reason: String(e.message || e).split('\n')[0] };
@@ -336,8 +494,9 @@ async function main() {
     opts = parseArgs(process.argv.slice(2));
   } catch (e) {
     console.error(`[sql-identifiers] note: ${e.message} — skipping.`);
-    return 0;
+    return process.argv.includes('--ci') ? 1 : 0;
   }
+  if (opts.ci) return runCi(opts);
 
   let changed;
   try {
@@ -364,34 +523,24 @@ async function main() {
     return 0;
   }
 
-  const findings = [];
-  for (const file of changed) {
-    let text;
-    try {
-      text = execFileSync('git', ['show', `${opts.head}:${file}`], {
-        cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    } catch {
-      continue;
-    }
-    findings.push(...checkSqlIdentifiersInSource(file, text, schema));
-  }
+  const findings = readFindings(changed, (file) => execFileSync('git', ['show', `${opts.head}:${file}`], {
+    cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+  }), schema);
 
   if (findings.length === 0) {
     console.error(`[sql-identifiers] OK: ${changed.length} changed server file(s) match Postgres schema.`);
     return 0;
   }
 
-  console.error(`[sql-identifiers] BLOCKED: ${findings.length} unknown table/column reference(s):`);
-  for (const f of findings) console.error(`[sql-identifiers]   ${f.file}:${f.line}  ${f.message}`);
-  console.error('[sql-identifiers] Fix the table/column name or bypass with SKIP_SQL_IDENTIFIER_CHECK=1.');
+  printFindings(findings, 'Fix the table/column name or bypass with SKIP_SQL_IDENTIFIER_CHECK=1.');
   return 1;
 }
 
 if (require.main === module) {
   main().then((code) => process.exit(code), (e) => {
-    console.error(`[sql-identifiers] note: unexpected error (${e.message}) — carrying on.`);
-    process.exit(0);
+    const ci = process.argv.includes('--ci');
+    console.error(`[sql-identifiers] ${ci ? 'FAILED' : 'note'}: unexpected error (${e.message})${ci ? '' : ' — carrying on'}.`);
+    process.exit(ci ? 1 : 0);
   });
 }
 
@@ -401,5 +550,6 @@ module.exports = {
   extractCteNames,
   findMissingMigrations,
   isLocalPgUrl,
+  ALLOW_REASONS,
   checkSqlIdentifiersInSource,
 };

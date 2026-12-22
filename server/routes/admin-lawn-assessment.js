@@ -1890,13 +1890,6 @@ router.post('/reset-baseline/:customerId', requireAdmin, async (req, res, next) 
     const adminName = req.technician?.name || req.technician?.email || 'Unknown';
     const result = await lawnAssessment.resetBaseline(req.params.customerId, adminName, reason, { propertyId, propertyHistoryEnabled });
 
-    // Flag that next visit needs fresh baseline photos
-    try {
-      await LawnIntel.flagBaselineRecapture(req.params.customerId, result.newBaselineId);
-    } catch (flagErr) {
-      logger.error(`[lawn-assessment] flagBaselineRecapture failed (non-blocking): ${flagErr.message}`);
-    }
-
     res.json({ success: true, ...result });
   } catch (err) {
     next(err);
