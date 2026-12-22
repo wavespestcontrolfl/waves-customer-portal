@@ -15,6 +15,7 @@ import { captureNativeBadgeUpdate } from '../native/nativeBadge';
 import { UNREAD_CHANGED_EVENT } from '../hooks/useUnreadConversations';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import AdminBellPanel from './admin/AdminBellPanel';
+import { ACTIVITY_FEED_LINK_RE, areaChipLabel, customerNameFor, displayTitle, linkFor, parsedMetadata } from '../lib/adminAlertRow';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const PUSH_RECEIVED_MESSAGE = 'waves:push-received';
@@ -91,25 +92,6 @@ async function syncAppBadge(count, at) {
   } catch { /* badge sync must never surface to the bell */ }
 }
 
-// ops_digest legacy prefix (pre admin-alerts-brevity scope, 2026-09-28): a
-// row written before that scope still carries ACT:/FIX:/FIRST:/FYI:/OK:/
-// [Review] on its title. A new row never does — the same grammar rides in
-// metadata.kind instead (digestKindChip below), so this is display-only
-// cleanup for old rows, never something a new row needs stripped.
-const LEGACY_DIGEST_PREFIX = /^(ACT:|FIX:|FIRST:|FYI:|OK:|\[Review\])\s*/i;
-function displayTitle(n) {
-  return n && n.category === 'ops_digest' && n.title ? n.title.replace(LEGACY_DIGEST_PREFIX, '') : (n && n.title) || '';
-}
-
-function parsedMetadata(n) {
-  if (!n) return null;
-  if (n.metadata && typeof n.metadata === 'object') return n.metadata;
-  if (typeof n.metadata === 'string') {
-    try { return JSON.parse(n.metadata); } catch { return null; }
-  }
-  return null;
-}
-
 // Small chip for an ops_digest row's action grammar — 'Needs you' for
 // ACT/REVIEW, 'Broken' for FIX. No chip for FYI or a non-digest row (the
 // title carried the same grammar as a prefix before this scope; the chip
@@ -121,29 +103,6 @@ function digestKindChip(n) {
   if (kind === 'ACT' || kind === 'REVIEW') return { label: 'Needs you' };
   if (kind === 'FIX') return { label: 'Broken' };
   return null;
-}
-
-// The server names a row's Area (`areaChip`, one of the nine Areas) only on the admin list, which it ranks.
-// One small neutral chip, so it never competes with the Needs you / Broken chip beside it.
-function areaChipLabel(n) {
-  return n && typeof n.areaChip === 'string' && n.areaChip ? n.areaChip : null;
-}
-
-// An ops_digest row whose link is the shared Activity feed gets `&focus=<id>`
-// appended on click, so AgentActivityTab can expand and scroll straight to
-// this row's item instead of landing on the top of a long feed.
-const ACTIVITY_FEED_LINK_RE = /^\/admin\/agents\?tab=activity\b/;
-function linkFor(n) {
-  const link = n && n.link;
-  if (!link) return link;
-  // Older daily bells still point at the day board.
-  if (n.category === 'billing' && parsedMetadata(n)?.subject?.id === 'forgotten-money-daily') {
-    return '/admin/dispatch?tab=schedule&view=follow-ups';
-  }
-  if (n.category === 'ops_digest' && ACTIVITY_FEED_LINK_RE.test(link)) {
-    return `${link}${link.includes('?') ? '&' : '?'}focus=${encodeURIComponent(n.id)}`;
-  }
-  return link;
 }
 
 // An ops_digest row's full report lives only in the Agents → Activity feed
@@ -284,14 +243,6 @@ function linkOpensBell(url) {
 function actionsFor(n, type) {
   if (!isPersistedAdminRow(n, type) || staffRoleFromToken() === 'technician' || !Array.isArray(n.actions)) return [];
   return n.actions.filter((a) => a && typeof a.id === 'string' && a.id && typeof a.label === 'string' && a.label);
-}
-
-// The customer an admin row is about (the server reads it from the record behind the alert).
-// Shown under the title unless the title already carries the whole name.
-function customerNameFor(n, type) {
-  const name = type === 'admin' && typeof n?.customer?.name === 'string' ? n.customer.name.trim() : '';
-  if (!name) return null;
-  return String(n.title || '').toLowerCase().includes(name.toLowerCase()) ? null : name;
 }
 
 const SENT_NOTE = 'Sent to Claude.';
