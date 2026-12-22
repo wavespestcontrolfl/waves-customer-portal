@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechFieldReferencePage from './TechFieldReferencePage';
@@ -493,5 +493,63 @@ describe('TechFieldReferencePage', () => {
     expect(container.querySelector('li > ul > li')).toHaveTextContent('Check utility lines');
     expect(container.querySelector('table tbody td:nth-child(2) br')).toBeInTheDocument();
     expect(container).not.toHaveTextContent('## Inspection Steps');
+  });
+
+  describe('Pest ID pictures', () => {
+    const PHOTO = {
+      id: 'german-cockroach-1', caption: 'Two dark stripes', closeRelative: null, author: 'Pat Sample, Bugwood.org',
+      license: 'CC BY 3.0 US', licenseUrl: 'https://creativecommons.org/licenses/by/3.0/us/', source: 'https://example.org/photo/1',
+    };
+    const withPhotos = (photos) => ({ ...SAMPLE_PAYLOAD, species: [{ ...SAMPLE_PAYLOAD.species[0], libraryPhotos: photos }] });
+    const servePhotos = (photos, photoResponse) => fetch.mockImplementation(async (url, options) => (
+      String(url).includes('/species-photos/') ? photoResponse(url, options) : referenceFetchImpl(withPhotos(photos))(url, options)));
+    const okPhoto = async () => ({ ok: true, blob: async () => new Blob(['x']) });
+
+    beforeEach(() => {
+      vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: vi.fn(() => 'blob:photo'), revokeObjectURL: vi.fn() }));
+      window.scrollTo = vi.fn();
+    });
+
+    it('shows a list picture, then the credited photo, and enlarges it on tap', async () => {
+      servePhotos([PHOTO], okPhoto);
+      renderPage();
+      const row = await screen.findByRole('button', { name: /German Cockroach/ });
+      await waitFor(() => expect(within(row).getByTestId('pest-photo-thumb').querySelector('img')).toHaveAttribute('src', 'blob:photo'));
+      expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/species-photos/german-cockroach-1?size=small'),
+        expect.objectContaining({ headers: { Authorization: 'Bearer tech-token' } }));
+
+      fireEvent.click(row);
+      expect(screen.getByText('Photo: Pat Sample, Bugwood.org. Resized.')).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'CC BY 3.0 US' })).toHaveAttribute('href', PHOTO.licenseUrl);
+      expect(screen.getByRole('link', { name: 'Source' })).toHaveAttribute('href', PHOTO.source);
+      expect(screen.queryByText(/Close relative/)).not.toBeInTheDocument();
+
+      const enlarge = screen.getByRole('button', { name: /Enlarge photo/ });
+      await waitFor(() => expect(enlarge).toBeEnabled());
+      fireEvent.click(enlarge);
+      const viewer = screen.getByRole('dialog', { name: /Two dark stripes/ });
+      fireEvent.click(within(viewer).getByRole('button', { name: 'Close' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('labels a close relative and offers another try when a photo fails', async () => {
+      let fail = true;
+      servePhotos([{ ...PHOTO, closeRelative: 'Western drywood termite' }], async () => (fail ? { ok: false, status: 503 } : okPhoto()));
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: /German Cockroach/ }));
+      expect(screen.getByText('Close relative shown: Western drywood termite')).toBeInTheDocument();
+      const retry = await screen.findByRole('button', { name: /did not load/ });
+      fail = false;
+      fireEvent.click(retry);
+      expect(await screen.findByRole('button', { name: /Enlarge photo/ })).toBeInTheDocument();
+    });
+
+    it('keeps the plain row and entry when there is no picture', async () => {
+      servePhotos([], okPhoto);
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: /German Cockroach/ }));
+      expect(screen.queryByTestId('pest-photo-thumb')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Photo:/)).not.toBeInTheDocument();
+    });
   });
 });

@@ -7,6 +7,7 @@ import { formatGenericTag } from '../../lib/approved-product-generics';
 import TechMixSafetySection from '../../components/tech/TechMixSafetySection';
 import ProtocolGlancePanel from '../../components/protocols/ProtocolGlancePanel';
 import SafeMarkdown from '../../components/SafeMarkdown';
+import { PestPhotoStrip, PestPhotoThumb } from '../../components/tech/PestPhotos';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -288,6 +289,7 @@ function SpeciesBody({ item }) {
       {item.safetyLine && (
         <div className="tf-alert" style={{ padding: '8px 10px' }}>{item.safetyLine}</div>
       )}
+      <PestPhotoStrip photos={item.libraryPhotos} name={item.title} />
       {item.whatItMeans && <div>{item.whatItMeans}</div>}
       {item.traits?.length > 0 && (
         <div><strong>How to recognize:</strong> {item.traits.join('; ')}</div>
@@ -340,6 +342,7 @@ function ReferenceItemCard({ item, expanded, onToggle }) {
           minHeight: 48,
         }}
       >
+        {item.data.libraryPhotos?.length > 0 && <PestPhotoThumb photo={item.data.libraryPhotos[0]} />}
         <span style={{ minWidth: 0, flex: 1 }}>
           <strong style={{ display: 'block', fontSize: 16 }}>{item.title}</strong>
           <span className="tf-muted" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4, fontSize: 14 }}>
