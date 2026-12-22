@@ -1,5 +1,5 @@
 // Availability picker wrapper under an admin date/time picker (useBestTimes).
-// Draws the open-times box (layout A: only open times, no verdict). Warn-only:
+// Draws the open-times box (only open times, no verdict). Warn-only:
 // picking a row only fills fields (onPick), never submits, and no consumer
 // disables a save on this data. Renders nothing without an availability answer.
 
@@ -38,7 +38,7 @@ export const noticeCardStyle = {
 };
 export const noticeDotStyle = { flex: '0 0 auto', width: 6, height: 6, marginTop: 8, borderRadius: '50%' };
 
-export default function AvailabilityStrip({ availability, currentDate, currentStart, currentTechnicianId, onPick, style, techPick = false }) {
+export default function AvailabilityStrip({ availability, currentDate, currentStart, currentTechnicianId, onPick, style, techPick = false, visit }) {
   if (!availability?.openTimes) return null;
   return (
     <OpenTimesBox
@@ -48,21 +48,8 @@ export default function AvailabilityStrip({ availability, currentDate, currentSt
       currentTechnicianId={currentTechnicianId}
       onPick={onPick}
       techPick={techPick}
+      visit={visit}
       style={style}
     />
-  );
-}
-
-// The "~" legend. When Google road times are stopped by a spending limit the
-// server says so (`roadLimit`), and the one line sits under the legend. No
-// line = the legend alone.
-export function EstimateLegend({ roadLimit }) {
-  const legend = <div style={{ color: 'var(--text-secondary, #475569)' }}>~ = straight-line estimate, not a road time.</div>;
-  if (!roadLimit) return legend;
-  return (
-    <div>
-      {legend}
-      <div data-testid="road-limit-note" style={{ color: 'var(--text-secondary, #475569)' }}>{roadLimit}</div>
-    </div>
   );
 }
