@@ -126,6 +126,21 @@ jest.setTimeout(30000);
     expect(override.overrides).toEqual({ irrigation_zones: 2, watering_days: ['Mon'], irrigation_system: true });
   });
 
+  test("the Visit Brief shows the pets of the visit's own home, not the main home's", async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, pet_count: 2, pet_details: 'Two dogs', pets_secured_plan: 'Dogs in the garage', property_gate_code: '4821' });
+    const secondHome = await addHome({ address_line1: '99 Other Ave', is_primary: false });
+    const secondVisit = await addVisit({ property_id: secondHome, service_address_line1: '99 Other Ave', service_address_city: 'Bradenton', service_address_zip: '34205' });
+    const brief = async (id) => {
+      const svc = await trx('scheduled_services').where({ id }).first();
+      return (await require('../services/previsit-brief').deterministicVisitFacts(svc, trx)).access;
+    };
+    await save('pets', { pets: [{ from: null, name: 'Mochi', type: 'Cat' }] }, { id: secondVisit });
+    expect(await brief(secondVisit)).toMatchObject({ pets: '1 pet(s)', petsSecuredPlan: null });
+    expect(await brief(visitId)).toMatchObject({ pets: 'Two dogs', petsSecuredPlan: 'Dogs in the garage' });
+    await save('pets', {}, { id: secondVisit, clear: ['pets'] });
+    expect(await brief(secondVisit)).toMatchObject({ pets: null, petsSecuredPlan: null });
+  });
+
   test('a visit that matches no home shows no facts and takes no save, for a technician or an admin', async () => {
     await save('sprinklers', { irrigationZones: '6' });
     const info = await read();
@@ -203,6 +218,11 @@ jest.setTimeout(30000);
     await trx('property_preferences').where({ customer_id: customerId }).update({ pets_structured: JSON.stringify([{ name: 'Biscuit', type: 'dog', breed: 'Beagle' }]) });
     await save('pets', { pets: [{ from: 0, type: 'Dog' }] });
     expect((await prefs()).pets_structured).toEqual([{ name: 'Biscuit', type: 'Dog', breed: 'Beagle' }]);
+    // A kind filled in for the first time takes nothing away.
+    await trx('property_preferences').where({ customer_id: customerId }).update({ pets_structured: JSON.stringify([{ name: 'Biscuit', type: '', breed: 'Beagle' }]) });
+    await save('pets', { pets: [{ from: 0, type: 'Dog' }] });
+    expect((await prefs()).pets_structured).toEqual([{ name: 'Biscuit', type: 'Dog', breed: 'Beagle' }]);
+    expect(await refused(save('pets', { petsSecuredPlan: ['x'] }))).toMatchObject({ status: 400 });
   });
 
   test('pets: a count with no names opens as blank rows, and "no pets" empties the list, the count, the note and the plan', async () => {

@@ -75,14 +75,22 @@ describe('CustomerInfoCard', () => {
     expect(puts()[0].body).toMatchObject({ changes: { irrigationControllerBrand: 'rachio' }, clear: ['irrigationControllerModel'] });
   });
 
-  it('numbers from the last home are sent again so the server can confirm them', async () => {
+  it('numbers from the last home are confirmed only when the person says they checked them', async () => {
     info.sprinklers.fromLastHome = true;
     await show();
     expect(screen.getByText(/old home/)).toBeTruthy();
     click('Edit sprinklers');
+    type('Zones', '7');
     click('Save sprinklers');
     await waitFor(() => expect(puts()).toHaveLength(1));
-    expect(puts()[0].body.changes).toMatchObject({ irrigationRunMinutes: '20', irrigationInchesPerWeek: '0.75', wateringDays: ['Tue', 'Sat'] });
+    expect(puts()[0].body.changes).toEqual({ irrigationZones: '7' });
+    await screen.findByText('Saved.');
+    click('Edit sprinklers');
+    fireEvent.click(screen.getByRole('checkbox', { name: /I checked the timer here/ }));
+    click('Save sprinklers');
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    expect(puts()[1].body.changes).not.toHaveProperty('checkedHere');
+    expect(puts()[1].body.changes).toMatchObject({ irrigationRunMinutes: '20', irrigationInchesPerWeek: '0.75', wateringDays: ['Tue', 'Sat'] });
   });
 
   it('hides weekly inches when the server says it does not apply', async () => {
@@ -117,6 +125,29 @@ describe('CustomerInfoCard', () => {
     click('Remove and save');
     await screen.findByText('Saved.');
     expect(puts()[0].body.changes.pets).toEqual([{ from: 0, name: ' ', type: 'Dog', clear: ['name'] }, { from: 1, name: 'Mochi', type: 'Cat' }]);
+  });
+
+  it('a pet note with no pets listed can be removed, and asks first', async () => {
+    info.pets = { pets: [], petsSecuredPlan: '', petDetails: 'Animal on property', version: 'p1' };
+    await show();
+    click('Edit pets');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'No pets here' }));
+    click('Save pets');
+    expect(screen.getByText('This removes all pets and the note “Animal on property” from the file.')).toBeTruthy();
+    click('Remove and save');
+    await screen.findByText('Saved.');
+    expect(puts()[0].body).toMatchObject({ changes: {}, clear: ['pets'] });
+  });
+
+  it('a form that locks while a removal is being confirmed sends nothing', async () => {
+    const { rerender } = render(<CustomerInfoCard request={request} serviceId="svc-1" />);
+    await screen.findByText('Sprinklers');
+    click('Edit pets');
+    click('Remove pet 1');
+    click('Save pets');
+    rerender(<CustomerInfoCard request={request} serviceId="svc-1" locked />);
+    expect(screen.getByRole('button', { name: 'Remove and save' }).disabled).toBe(true);
+    expect(puts()).toEqual([]);
   });
 
   it('removing every pet asks first', async () => {
