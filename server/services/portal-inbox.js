@@ -460,17 +460,18 @@ const callRequestClosed = (conn, note) => ({
 const CALL_BELL_CLOSE_NOTE = 'Closed with its admin notification.';
 
 // The call requests behind these admin bells, closed once their bell is done. No customer email. Never throws:
-// the bell's close stands whatever happens here. Returns the number of requests closed.
+// the bell's close stands whatever happens here. In its own (nested) transaction, because on Postgres a failed
+// statement caught inside the caller's would still roll back everything the caller saved. Returns the number closed.
 async function closeCallRequestsOfDoneAlerts(alertIds, conn = db) {
   try {
-    return await conn('service_requests')
+    return await conn.transaction((trx) => trx('service_requests')
       .where({ requested_service: CALL_REQUEST_SERVICE })
       .whereRaw("coalesce(status, 'new') not in (?, ?, ?)", TERMINAL_REQUEST_STATUSES)
       .whereRaw(`id::text IN (
         SELECT n.metadata->>'requestId' FROM notifications n
         WHERE n.recipient_type = 'admin' AND n.category = 'estimate_change_request'
           AND n.done_at IS NOT NULL AND n.id::text = ANY(?::text[]))`, [alertIds.map(String)])
-      .update(callRequestClosed(conn, CALL_BELL_CLOSE_NOTE));
+      .update(callRequestClosed(trx, CALL_BELL_CLOSE_NOTE)));
   } catch (err) {
     logger.warn(`[portal-inbox] could not close the call requests of done alerts: ${err.message}`);
     return 0;

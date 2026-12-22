@@ -313,6 +313,18 @@ maybeDescribe('portal inbox (live Postgres)', () => {
     }
   });
 
+  test('a failure closing the call request leaves the caller\'s own transaction usable', async () => {
+    const asked = await callRequest();
+    const undo = new Error('roll the rename back');
+    await expect(db.transaction(async (trx) => {
+      await trx('notifications').where({ id: asked.bellId }).update({ done_at: new Date(), done_by: 'relevance' });
+      await trx.raw('ALTER TABLE service_requests RENAME TO service_requests_away');
+      expect(await portalInbox.closeCallRequestsOfDoneAlerts([asked.bellId], trx)).toBe(0);
+      expect((await trx('notifications').where({ id: asked.bellId }).first('done_by')).done_by).toBe('relevance');
+      throw undo;
+    })).rejects.toBe(undo);
+  });
+
   test('the relevance sweep putting the bell back opens its call request again', async () => {
     const asked = await callRequest();
     const at = new Date();
