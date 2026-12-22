@@ -100,6 +100,38 @@ describe('gate-index lifecycle classification (owner ruling 2026-12-06 relabel g
     }
   });
 
+  test('a disclaimer about texts, prices or spend does not make a gate permanent', () => {
+    for (const desc of [
+      'Never sends texts. Shows a card on the Team tab',
+      'Sends no emails, no texts and no calls',
+      'read-only list, $0 spend, zero customer comms',
+      'reorders the sheet; no price change',
+      'zero customer SMS or emails, $0/mo API spend',
+    ]) {
+      expect({ desc, tag: gateLifecycleTag('GATE_SYNTHETIC_PANEL', desc) }).toEqual({ desc, tag: 'rollout' });
+    }
+  });
+
+  test('a real effect, or a named kill switch, keeps the tag beside a disclaimer', () => {
+    for (const desc of [
+      'emails the customer; sends no texts',
+      'no longer skips those emails',
+      'not only texts but books the visit',
+      'zero customer texts. Named instant kill switch',
+      'est. ~$0.07-$0.13/mo Twilio SMS, no price change',
+      'no price change, but each read is paid API spend',
+    ]) {
+      expect({ desc, tag: gateLifecycleTag('GATE_SYNTHETIC_PANEL', desc) }).toEqual({ desc, tag: 'permanent' });
+    }
+  });
+
+  test('gates that pay, price, notify or spend stay permanent when their notes also carry a disclaimer', () => {
+    for (const suffix of ['DYNAMIC_SALES_LADDER', 'MEMBER_FREE_TIER1_WASP', 'TERMITE_TREATMENT_RENEWAL_249',
+      'MANUAL_ACCEPT_CONSUMER_NOTICE_RECONCILE', 'AUTO_DISPATCH_CO_VISIT_PAIRING', 'AUTO_DISPATCH_NEARBY_MULTI_PROPERTY']) {
+      expect(currentIndex()).toMatch(new RegExp(`^- \`GATE_${suffix}\` .* — \\[permanent\\]`, 'm'));
+    }
+  });
+
   test('handles missing or nullish gate names and descriptions safely', () => {
     expect(gateLifecycleTag(null, null)).toBe('rollout');
     expect(gateLifecycleTag(undefined, undefined)).toBe('rollout');

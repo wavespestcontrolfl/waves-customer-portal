@@ -8,10 +8,8 @@ import {
   buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
-import {
-  clearCachedProjectsList, getAdminReadCacheContext, readCachedProjectsList,
-  readCachedProjectTypes, writeCachedProjectsList, writeCachedProjectTypes,
-} from "../../lib/projectsReadCache";
+import { clearCachedProjectsList, getAdminReadCacheContext, readCachedProjectsList, writeCachedProjectsList } from "../../lib/projectsReadCache";
+import { ReportFieldsFailed, useReportFields } from "../../hooks/useReportFields";
 import { isOverdueWdoDraft, reportDay, reportMatches, reportSearchTokens, wdoDraftOverdueAt } from "../../lib/reportSearch";
 import { IssueWarrantyAction } from "../../components/admin/IssueWarrantyDialog";
 import WdoIntelligenceBar from "../../components/tech/WdoIntelligenceBar";
@@ -1289,8 +1287,8 @@ export default function ProjectsPage() {
   // ProjectDetail's onDirtyChange: the open report holds unsaved field or
   // photo caption edits.
   const [editorDirty, setEditorDirty] = useState(false);
-  const [typesRegistry, setTypesRegistry] = useState(() => readCachedProjectTypes());
-  const [typesFailed, setTypesFailed] = useState(false);
+  const reportFields = useReportFields();
+  const typesRegistry = reportFields.registry;
   const [error, setError] = useState("");
   const [confirmAsk, confirmDialog] = useConfirmDialog();
   const loadSeqRef = useRef(0);
@@ -1351,22 +1349,6 @@ export default function ProjectsPage() {
     samePageKeepsWork: (url) => url.searchParams.get("projectId") === String(selectedId),
   });
 
-  const loadTypes = useCallback(async () => {
-    const cacheCtx = getAdminReadCacheContext();
-    setTypesFailed(false);
-    try {
-      const data = await readJsonResponse(await adminFetch("/admin/projects/types"), "Could not load the report fields.");
-      writeCachedProjectTypes(data.types, cacheCtx);
-      setTypesRegistry(data.types);
-    } catch {
-      setTypesFailed(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadTypes();
-  }, [loadTypes]);
-
   const showDirectory = !(isMobile && selectedId);
 
   return (
@@ -1376,9 +1358,7 @@ export default function ProjectsPage() {
         icon={ClipboardList}
       />}
       {showDirectory && <SearchInput density="touch" className="mb-3" value={query} onChange={(e) => setQuery(e.target.value)} />}
-      {typesFailed && !typesRegistry && (
-        <ActionFeedback error onRetry={loadTypes} className="mb-3">Could not load the report fields.</ActionFeedback>
-      )}
+      <ReportFieldsFailed fields={reportFields} className="mb-3" />
       {error && <ActionFeedback error onRetry={loadProjects} className="mb-3">{error}</ActionFeedback>}
       <div
         style={{

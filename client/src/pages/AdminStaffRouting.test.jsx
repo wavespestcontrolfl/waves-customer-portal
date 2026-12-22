@@ -13,6 +13,7 @@ import { refetchFlags } from '../hooks/useFeatureFlag';
 import AdminChangePasswordPage from './AdminChangePasswordPage';
 import AdminForgotPasswordPage from './AdminForgotPasswordPage';
 import AdminLoginPage from './AdminLoginPage';
+import { TECHNICIAN_HOME } from '../lib/fieldView';
 
 function CurrentPath() { const location = useLocation(); return <output>{location.pathname}{location.search}</output>; }
 
@@ -24,7 +25,7 @@ function renderRoutes(initialPath, page) {
         <Route path="/admin/login" element={page} />
         <Route path="/admin/change-password" element={page} />
         <Route path="/admin/forgot-password" element={<AdminForgotPasswordPage />} />
-        <Route path="/admin/today" element={<div>Field tools home</div>} />
+        <Route path="/admin/dispatch" element={<div>Technician home</div>} />
         <Route path="/admin/today/*" element={<div>Field tools destination</div>} />
         <Route path="/admin" element={<div>Admin home</div>} />
         <Route path="/admin/settings" element={<div>Admin settings</div>} />
@@ -55,7 +56,7 @@ describe('staff authentication destinations', () => {
     vi.unstubAllGlobals();
   });
 
-  it('sends a technician to the Today workspace after an ordinary staff login', async () => {
+  it('sends a technician to the Scoreboard tab after an ordinary staff login (owner 2026-12-21)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
       json: async () => ({
@@ -67,7 +68,8 @@ describe('staff authentication destinations', () => {
     renderRoutes('/admin/login', <AdminLoginPage />);
     fillLogin();
 
-    expect(await screen.findByText('Field tools home')).toBeInTheDocument();
+    expect(await screen.findByText('Technician home')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('/admin/dispatch?tab=scoreboard');
     expect(localStorage.getItem('waves_admin_token')).toBe('tech-jwt');
   });
 
@@ -77,11 +79,11 @@ describe('staff authentication destinations', () => {
     ['/TECH/?visit=row%3Atwo', '/admin/today?visit=row%3Atwo'],
     ['/TECH/TOOLS/?visit=row%3Atwo', '/admin/today/TOOLS/?visit=row%3Atwo'],
     ['/admin/today/tools?visit=row%3Atwo', '/admin/today/tools?visit=row%3Atwo'],
-    ['/TECHNOLOGY?visit=row%3Atwo', '/admin/today'],
-    ['/technology?visit=row%3Atwo', '/admin/today'],
-    ['//example.com/tech?visit=row%3Atwo', '/admin/today'],
-    ['/\\example.com/tech', '/admin/today'],
-    ['https://example.com/tech', '/admin/today'],
+    ['/TECHNOLOGY?visit=row%3Atwo', TECHNICIAN_HOME],
+    ['/technology?visit=row%3Atwo', TECHNICIAN_HOME],
+    ['//example.com/tech?visit=row%3Atwo', TECHNICIAN_HOME],
+    ['/\\example.com/tech', TECHNICIAN_HOME],
+    ['https://example.com/tech', TECHNICIAN_HOME],
   ])('maps technician return target %s to %s', async (next, expected) => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ token: 'fixture-only', user: { id: 'tech-fixture', role: 'technician' } }) })));
     renderRoutes(`/admin/login?next=${encodeURIComponent(next)}`, <AdminLoginPage />);
@@ -103,7 +105,7 @@ describe('staff authentication destinations', () => {
     renderRoutes('/admin/login', <AdminLoginPage />);
     fillLogin();
 
-    expect(await screen.findByText('Field tools home')).toBeInTheDocument();
+    expect(await screen.findByText('Technician home')).toBeInTheDocument();
     expect(localStorage.getItem('waves_admin_token')).toBe('tech-jwt');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
@@ -121,7 +123,7 @@ describe('staff authentication destinations', () => {
     fillLogin();
 
     expect(await screen.findByText('Admin settings')).toBeInTheDocument();
-    expect(screen.queryByText('Field tools home')).not.toBeInTheDocument();
+    expect(screen.queryByText('Technician home')).not.toBeInTheDocument();
   });
 
   it('routes a required rotation to the reset request without retaining a session', async () => {
@@ -170,7 +172,7 @@ describe('staff authentication destinations', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('sends a technician to Field Tools after changing a password', async () => {
+  it('sends a technician to the Scoreboard tab after changing a password', async () => {
     localStorage.setItem('waves_admin_token', 'old-tech-jwt');
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
@@ -192,7 +194,7 @@ describe('staff authentication destinations', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Update password' }));
 
-    await waitFor(() => expect(screen.getByText('Field tools home')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Technician home')).toBeInTheDocument());
     expect(localStorage.getItem('waves_admin_token')).toBe('new-tech-jwt');
   });
 
@@ -219,7 +221,7 @@ describe('staff authentication destinations', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Update password' }));
 
-    expect(await screen.findByText('Field tools home')).toBeInTheDocument();
+    expect(await screen.findByText('Technician home')).toBeInTheDocument();
     expect(localStorage.getItem('waves_admin_token')).toBe('new-tech-jwt');
   });
 });

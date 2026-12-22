@@ -674,6 +674,10 @@ export function bookingPropertyTarget(property) {
   };
 }
 
+function bestTimesPropertyId(addressOnly, property) {
+  return addressOnly ? undefined : (property?.id || undefined);
+}
+
 export function formatBookingPropertyAddress(property) {
   if (!property) return '';
   const street = [property.address_line1, property.address_line2].filter(Boolean).join(', ');
@@ -4715,7 +4719,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // One search answers the open-times box.
   const { availability } = useBestTimes({
     date: apptDate ? String(apptDate).split('T')[0] : null,
-    customerId: selectedCustomer?.id,
+    customerId: selectedCustomer?.id, propertyId: bestTimesPropertyId(addressOnlyTimes, selectedBookingProperty),
     addressOnly: addressOnlyTimes,
     // Rank at the CHOSEN property, not the customer's primary.
     address: bestTimesTarget.address,

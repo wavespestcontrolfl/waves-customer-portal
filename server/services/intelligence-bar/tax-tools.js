@@ -380,10 +380,6 @@ async function getPnl(period) {
     const revenue = await db('payments').where('status', 'paid').whereBetween('payment_date', [startDate, endDate])
       .sum('amount as total').count('* as count').first().catch(() => ({ total: 0, count: 0 }));
 
-    // COGS (product costs from service records)
-    const cogs = await db('service_records').whereBetween('service_date', [startDate, endDate]).where('status', 'completed')
-      .sum('product_cost as products').sum('total_job_cost as total').first().catch(() => ({ products: 0, total: 0 }));
-
     // Operating expenses
     const opex = await db('expenses').whereBetween('expense_date', [startDate, endDate])
       .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
@@ -391,17 +387,12 @@ async function getPnl(period) {
       .groupBy('expense_categories.name').orderByRaw('SUM(amount) DESC').catch(() => []);
 
     const totalRevenue = parseFloat(revenue?.total || 0);
-    const totalCogs = parseFloat(cogs?.total || 0);
-    const grossProfit = totalRevenue - totalCogs;
     const totalOpex = opex.reduce((s, e) => s + parseFloat(e.total || 0), 0);
-    const netIncome = grossProfit - totalOpex;
+    const netIncome = totalRevenue - totalOpex;
 
     return {
       period, date_range: { from: startDate, to: endDate },
       revenue: Math.round(totalRevenue),
-      cogs: Math.round(totalCogs),
-      gross_profit: Math.round(grossProfit),
-      gross_margin_pct: totalRevenue > 0 ? Math.round(grossProfit / totalRevenue * 100) : 0,
       operating_expenses: Math.round(totalOpex),
       opex_breakdown: opex.map(e => ({ category: e.name || 'Other', amount: Math.round(parseFloat(e.total || 0)) })),
       net_income: Math.round(netIncome),
