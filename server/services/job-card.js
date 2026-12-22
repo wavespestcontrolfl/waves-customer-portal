@@ -55,6 +55,7 @@ const { stampedDivergesSql } = require('./stamped-address');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { isSmsReaction } = require('./sms-intent');
 const { excludeRecruitingSmsLog } = require('../utils/recruiting-thread-scope');
+const { convertInventoryQuantity, normalizeInventoryUnit } = require('./inventory-units');
 const { buildOrderSize, parsePackIntoUnit } = require('./inventory-order-sizes');
 const { isServingProtocol } = require('./lawn-program');
 const { getAreaRainfall } = require('./lawn-water-area');
@@ -64,6 +65,8 @@ const { resolveProductIn, noProductSentence, governedRateFor, addOnKeyOfVisit } 
 const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normalizeEpa } = require('../utils/protocol-label-rate');
 const { previewText } = require('../utils/visit-notes');
 const { isConsultation } = require('./truck-kit');
+const { ACTIVE_SPRAYER_PRESETS } = require('./product-use-rates');
+const { loadLawnGrass } = require('./job-card-lawn-grass');
 const spreaderSettings = require('./spreader-settings');
 
 // Office fallback when a property has no coordinates — the same point the
@@ -1563,6 +1566,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
     } : null;
     return {
       visit: gate.month ? { month: gate.month, visit: gate.visit || null } : null, lines, blocks, procedure,
+      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, serviceKey: facts.serviceKey, lawnSqft: gate.profileLawnSqft }, dbh),
       carrierGalPer1000: planProtocolDefaultCarrier(plan),
       mixingOrder: plan.mixingOrder || [], bermudaMixingOrder: plan.bermudaMixingOrder || [],
       mixRequired: requiredNotes(planned.filter((item) => !item.bermudaStep)),
@@ -2001,11 +2005,29 @@ function describeLine(raw) {
     .trim();
 }
 
+// A pest or mosquito visit plans no amount, so its least use is one full 4-gallon backpack at the card's own per-gallon mix
+// (the smallest, when rows differ), in the stock unit. Null for an unticked line, one with a planned amount, one no row mixes
+// in that sprayer, or a unit that does not convert: only the low and out marks speak then.
+const BACKPACK = ACTIVE_SPRAYER_PRESETS.find((preset) => preset.id === 'flowzone_4_gal');
+function backpackNeed(line, entries) {
+  if (line.selected === false || line.planMix?.amount > 0) return null;
+  const unit = line.product.inventory_unit;
+  const amounts = entryMixRateRows(entryForLine(line, entries))
+    .filter((row) => String(row.productId) === String(line.product.id) && row.perGallon && row.sprayers?.some((key) => normalizeSprayerKey(key) === BACKPACK.id))
+    .map((row) => convertInventoryQuantity(row.perGallon.amount * BACKPACK.gallons, row.perGallon.unit, unit))
+    .filter(Boolean);
+  return amounts.length ? { amount: Math.min(...amounts), unit } : null;
+}
+
+// need: what the visit takes, in the stock unit: the plan's amount, else one backpack. shortBy: the planned amount still to
+// order; a line short of a backpack orders no more than usual, since nothing is planned for it.
 function stockForLine(line) {
   const demandMix = line.selected !== false && line.planMix?.amount > 0 ? line.planMix : null;
   const inventory = buildProductInventorySnapshot(line.product, demandMix);
-  const short = Boolean(inventory && inventory.plannedAmountInventoryUnit != null && inventory.onHand != null && inventory.plannedAmountInventoryUnit > inventory.onHand);
-  return { demandMix, inventory, short };
+  const onHand = inventory?.onHand ?? null;
+  const need = inventory?.plannedAmountInventoryUnit ?? line.tankNeed?.amount ?? null;
+  const short = need != null && onHand != null && need > onHand;
+  return { demandMix, inventory, need, short, shortBy: short && demandMix ? need - onHand : null, tankNeed: short ? line.tankNeed : null };
 }
 
 // The identity of a card: the product AND, for a chemical area add-on riding a host visit, the add-on. It is the identity the
@@ -2112,7 +2134,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
     // plan block, no usable rig or a spray-check hold no longer hide the planned amount; each becomes a warning
     // (amountNote) beside it. Only a plan that states no amount at all (demandMix null) shows none.
     const unverified = line.planMix?.amount > 0 && !p.label_verified_at;
-    const { demandMix, inventory, short } = stockForLine(line);
+    const { demandMix, inventory, short, shortBy, tankNeed } = stockForLine(line);
     const held = verdict.verdict === 'hold';
     const plannedMix = demandMix;
     // Unrounded: the client converts small doses to g / mL and rounds once.
@@ -2150,6 +2172,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       demand: demandMix ? { amount: Number(demandMix.amount), unit: demandMix.amountUnit || p.rate_unit || null } : null,
       amountNote: cardAmountWarning({ unverified, blocked, tankReason, held, reason: verdict.reason, hasAmount: Boolean(demandMix) }),
       short,
+      tankNeed,
       stockNote,
       onHand,
       onHandUnit: inventory?.unit || null,
@@ -2160,7 +2183,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       sdsUrl: p.sds_url || null,
       rotation,
       spreader: spreaderForCard(facts, line, p, { governed }),
-      order: packSizes ? orderFor(p, packSizes[p.id], short ? inventory.plannedAmountInventoryUnit - onHand : null, { includePricing }) : null,
+      order: packSizes ? orderFor(p, packSizes[p.id], shortBy, { includePricing }) : null,
     });
   }
   return cards;
@@ -2224,8 +2247,9 @@ async function forecastAt({ coords, scheduledDate, now = new Date(), deps = {} }
   return { isToday, hourly };
 }
 
-// A schedule strip reports exceptions from the card's existing evidence. No
-// amounts, access information, customer text, or vendor prices leave this view.
+// A schedule strip reports exceptions from the card's existing evidence. The only
+// amounts are company stock (owner 2026-12-21); no dose, access information,
+// customer text, or vendor price leaves this view.
 // The strip's one weather chip. Nothing holds (owner 2026-10-29), so the chip is never red: it names the caution that fired,
 // ahead of "Weather unknown" (a missing forecast), so one product without a forecast cannot hide another's rain.
 // Step 2: the chip names the product, and a label's start-hour rain its hour; the source is on the card.
@@ -2238,36 +2262,65 @@ function cautionChipLabel(verdict, name) {
   return `Rain ${strong ? 'warning' : 'caution'}${who}`;
 }
 
-// names: product id -> name, for the chip (empty: the chip has no product).
+// names: product id -> name, for the chip (empty: the chip has no product). The check is a same-day call, so another
+// day has nothing to say (owner 2026-12-21).
 function weatherIssue(sprayCheck, isToday, names = new Map()) {
   const caution = sprayCheck.verdicts.find((v) => v.verdict === 'caution' && v.level === 'warning') || sprayCheck.verdicts.find((v) => v.verdict === 'caution');
   if (caution) return { kind: 'weather', status: 'caution', label: cautionChipLabel(caution, names.get(caution.productId)) };
-  if (!isToday) return { kind: 'weather', status: 'unknown', label: 'Weather on visit day' };
+  if (!isToday) return null;
   if (sprayCheck.verdicts.some((v) => v.verdict === 'unknown')) return { kind: 'weather', status: 'unknown', label: 'Weather unknown' };
   return null;
 }
 
-function dispatchReadiness({ facts, lines, products = [], blocks, sprayCheck, tank, isToday, now }) {
+// The strip names what is out, short or low (owner 2026-12-21): one product with its amounts, else the first two names.
+const stockAmount = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const amountLeft = ({ inventory }) => [stockAmount(inventory.onHand), normalizeInventoryUnit(inventory.unit) === 'each' ? '' : String(inventory.unit || '').replace(/_/g, ' '), 'left'].filter(Boolean).join(' ');
+function stockLabel(word, items, detail = null) {
+  const names = [...new Set(items.map((item) => item.name))];
+  if (names.length === 1) return [`${word}: ${names[0]}`, detail?.(items[0])].filter(Boolean).join(', ');
+  return `${word}: ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` and ${names.length - 2} more` : ''}`;
+}
+
+// Out and short need a look before the visit (red). Low is a reminder to order, said only when nothing is red.
+function stockIssues(lines) {
+  const stock = lines.map((line) => ({ name: line.product.name, ...stockForLine(line) }));
+  const issue = (status, label) => ({ kind: 'stock', status, label });
+  const out = stock.filter((item) => item.inventory?.status === 'depleted');
+  const short = stock.filter((item) => item.short && !out.includes(item));
+  const held = [
+    out.length && issue('hold', stockLabel('Out of stock', out)),
+    short.length && issue('hold', stockLabel('Short', short, (item) => `${amountLeft(item)}, needs ${stockAmount(item.need)}`)),
+  ].filter(Boolean);
+  if (held.length) return held;
+  const low = stock.filter((item) => item.inventory?.status === 'low');
+  if (low.length) return [issue('low', stockLabel('Low stock', low, amountLeft))];
+  // Only a product with no stock count (owner 2026-11-19: "no stock count, that is a part of that protocol").
+  // A missing planned amount, or a planned unit that does not convert to the stock unit, is the protocol's
+  // to state: the product card still shows the on-hand figure and the unit note (buildProductCards stockNote).
+  return stock.some((item) => item.inventory?.onHand == null) ? [issue('unknown', 'Stock unverified')] : [];
+}
+
+// The plan's stock blocks repeat what a red stock issue already names.
+const STOCK_BLOCKS = new Set(['inventory_depleted', 'inventory_insufficient_stock']);
+function planIssues({ blocks, lawnGrass, planReason, stockHeld }) {
+  const label = planReason || (blocks.some((block) => !(stockHeld && STOCK_BLOCKS.has(block.code))) ? 'Plan blocked' : null);
+  return [
+    label && { kind: 'plan', status: 'hold', label },
+    lawnGrass?.state === 'confirm' && { kind: 'grass', status: 'unknown', label: `Confirm grass type: ${lawnGrass.grassLabel}` },
+  ].filter(Boolean);
+}
+
+function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = null, sprayCheck, tank, isToday, now }) {
   const issues = [];
+  // Why a lawn plan lists nothing, when it is known: said in place of "No products resolved" and "Plan blocked".
+  const planReason = lawnGrass?.title || (blocks.some((block) => block.code === ALTERNATE_ADDRESS_BLOCK.code) ? 'Visit is at another address' : null);
   const weatherProducts = products.length ? products : lines.map((l) => l.product);
-  if (!weatherProducts.length) issues.push({ kind: 'protocol', status: 'unknown', label: 'No products resolved' });
-  else {
-    const weather = weatherIssue(sprayCheck, isToday, new Map(weatherProducts.map((p) => [p.id, p.name])));
-    if (weather) issues.push(weather);
-  }
+  if (weatherProducts.length) issues.push(weatherIssue(sprayCheck, isToday, new Map(weatherProducts.map((p) => [p.id, p.name]))));
+  else if (!planReason) issues.push({ kind: 'protocol', status: 'unknown', label: 'No products resolved' });
 
   const selected = mergeProductLines(lines).filter(line => line.selected !== false);
-  const stock = selected.map(stockForLine);
-  if (stock.some(item => item.short || item.inventory?.status === 'depleted')) {
-    issues.push({ kind: 'stock', status: 'hold', label: 'Company stock short' });
-  } else if (stock.some(item => item.inventory?.status === 'low')) {
-    issues.push({ kind: 'stock', status: 'hold', label: 'Company stock low' });
-  } else if (stock.some(item => item.inventory?.onHand == null)) {
-    // Only a product with no stock count (owner 2026-11-19: "no stock count, that is a part of that protocol").
-    // A missing planned amount, or a planned unit that does not convert to the stock unit, is the protocol's
-    // to state: the product card still shows the on-hand figure and the unit note (buildProductCards stockNote).
-    issues.push({ kind: 'stock', status: 'unknown', label: 'Stock unverified' });
-  }
+  const stock = stockIssues(selected);
+  issues.push(...stock);
   // Not a rig requirement: only when neither a rig nor the protocol window
   // supplies a carrier does the card withhold tank amounts, and the strip
   // says so rather than reading clean.
@@ -2278,8 +2331,8 @@ function dispatchReadiness({ facts, lines, products = [], blocks, sprayCheck, ta
     return areaRate != null || !perGallonRate(line.product);
   });
   if (!tank.calibrated && needsCarrier) issues.push({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
-  if (blocks.length) issues.push({ kind: 'plan', status: 'hold', label: 'Plan blocked' });
-  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues };
+  issues.push(...planIssues({ blocks, lawnGrass, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
+  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean) };
 }
 
 // The warnings beside a month-reference mix (owner 2026-11-26: warned, never blocked), every check that used to withhold it
@@ -2353,7 +2406,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     loadRigSystems(dbh),
     forecastAt({ coords: facts.coords, scheduledDate: facts.scheduledDate, now, deps }),
   ]);
-  const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
+  const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
   const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000, facts.serviceLine);
   const procedureEntries = [
     { name: facts.serviceType, serviceKey: facts.serviceKey, isAddon: false, procedure, lines: lines.filter((l) => !l.source) },
@@ -2372,7 +2425,8 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const rainRules = rainRulesFor(products, (p) => sprayServicesForProduct(p, lines, procedureEntries, facts));
   const sprayCheck = buildSprayCheck({ products, hourly, now: serviceInstant, labelSources, rainRules });
   attachMixSprayVerdicts(procedureEntries, sprayCheck.verdicts);
-  const cardLines = [...reconcileMixRowLines(lines, procedureEntries), ...requiredMixRateLines(procedureEntries, catalog)];
+  const cardLines = [...reconcileMixRowLines(lines, procedureEntries), ...requiredMixRateLines(procedureEntries, catalog)]
+    .map((line) => ({ ...line, tankNeed: backpackNeed(line, procedureEntries) }));
   if (isToday && products.length) {
     const shadow = sprayCheck;
     const names = new Map(products.map((p) => [p.id, p.name]));
@@ -2385,7 +2439,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
       .catch((err) => logger.warn(`[job-card] rain rule shadow not recorded: ${err.message}`));
   }
   if (readinessOnly) {
-    const readiness = dispatchReadiness({ facts, lines: cardLines, products, blocks, sprayCheck, tank, isToday, now });
+    const readiness = dispatchReadiness({ facts, lines: cardLines, products, blocks, lawnGrass, sprayCheck, tank, isToday, now });
     // Truck kit (docs/tool-inventory-tracker-scope.md PR 2): a required tool
     // the assigned truck lacks is a hold like stock or weather (add-ons and
     // the never-fatal read live in truck-kit.js).
@@ -2434,6 +2488,8 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     mixRequired,
     bermudaRequired,
     planBlocks: blocks,
+    // A lawn visit at the primary home: the grass type and size box at the top of the Job tab.
+    lawnGrass,
     ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure }),
   };
 }

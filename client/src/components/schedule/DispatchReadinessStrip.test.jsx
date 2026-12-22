@@ -23,8 +23,8 @@ describe('dispatch readiness', () => {
   });
 
   it('preserves the full accessible warning on a short appointment', () => {
-    render(<DispatchReadinessStrip readiness={{ issues: [{ status: 'hold', label: 'Company stock short' }] }} onOpen={() => {}} compact iconOnly />);
-    const button = screen.getByRole('button', { name: 'Company stock short. Open Job Card' });
+    render(<DispatchReadinessStrip readiness={{ issues: [{ kind: 'stock', status: 'hold', label: 'Out of stock: Taurus SC' }] }} onOpen={() => {}} compact iconOnly />);
+    const button = screen.getByRole('button', { name: 'Out of stock: Taurus SC. Open Job Card' });
     expect(button.title).toContain('Company stock is not a truck count');
   });
 
@@ -48,6 +48,25 @@ describe('dispatch readiness', () => {
     const button = screen.getByRole('button', { name: 'Rain likely 2 pm · label: no spraying in rain. Open Job Card' });
     expect(button.className).not.toContain('text-alert-fg');
     expect(button.querySelector('svg').getAttribute('class')).toContain('cloud-rain');
+  });
+
+  // Low is a reminder to order (owner 2026-12-21), not something to check before the visit.
+  it('renders low stock neutral, with a package icon, and red as soon as another issue is a hold', () => {
+    const low = { kind: 'stock', status: 'low', label: 'Low stock: LESCO Crosscheck Plus, 128 fl oz left' };
+    const { rerender } = render(<DispatchReadinessStrip readiness={{ issues: [low] }} onOpen={() => {}} />);
+    const button = screen.getByRole('button', { name: `${low.label}. Open Job Card` });
+    expect(button.className).not.toContain('text-alert-fg');
+    expect(button.querySelector('svg').getAttribute('class')).toContain('lucide-package');
+    rerender(<DispatchReadinessStrip readiness={{ issues: [low, { kind: 'plan', status: 'hold', label: 'No grass type on file' }] }} onOpen={() => {}} />);
+    expect(screen.getByRole('button').className).toContain('text-alert-fg');
+    expect(screen.getByRole('button').querySelector('svg').getAttribute('class')).toContain('alert-triangle');
+  });
+
+  it('says what makes it red first, and keeps the order of the rest', () => {
+    const issues = [{ status: 'unknown', label: 'Stock unverified' }, { status: 'unknown', label: 'No carrier rate' }, { status: 'hold', label: 'No lawn size on file' }, { status: 'hold', label: 'Truck lacks Soil probe' }];
+    render(<DispatchReadinessStrip readiness={{ issues }} onOpen={() => {}} compact />);
+    expect(screen.getByRole('button').textContent).toBe('No lawn size on file · Truck lacks Soil probe · Stock unverified · No carrier rate');
+    expect(issues[0].label).toBe('Stock unverified');
   });
 
   it('renders missing evidence as a neutral unknown', () => {

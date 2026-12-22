@@ -1942,6 +1942,29 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  // Owner 2026-12-21: a jug that cannot fill one 4-gallon tank is short, read from the visit's own mix rows.
+  test('a quarterly pest visit is short of the first tank, on the strip and on the card, and still orders a pack', async () => {
+    const crosscheck = { id: 'cc', name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', category: 'insecticide', active: true, label_verified_at: '2026-07-12', default_rate: '0.33-1', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz', low_stock_threshold: 128 };
+    const read = (onHand, options = {}, stock = {}) => {
+      const base = factsDb({ 'scheduled_services as ss': { ...visit(false), scheduled_date: '2026-09-05', service_key: 'pest_general_quarterly', service_category: 'pest_control' }, property_preferences: prefs, products_catalog: [{ ...crosscheck, ...stock, inventory_on_hand: onHand }], product_aliases: [] });
+      const dbh = Object.assign((table) => Object.assign(base(table), { update: () => ({ catch: async () => null }) }), { raw: base.raw });
+      return jobCard.buildJobCard('svc1', { dbh, deps: { getRecentCalls: async () => [], getHourly: async () => null }, now: new Date('2026-09-04T12:00:00Z'), ...options });
+    };
+    const strip = async (onHand, stock) => (await read(onHand, { readinessOnly: true }, stock)).issues;
+    expect(await strip(1)).toEqual([{ kind: 'stock', status: 'hold', label: 'Short: LESCO Crosscheck Plus, 1 fl oz left, needs 2.5' }]);
+    expect(await strip(128)).toEqual([{ kind: 'stock', status: 'low', label: 'Low stock: LESCO Crosscheck Plus, 128 fl oz left' }]);
+    // Stock kept by weight does not compare with a mix by volume: only the low mark speaks.
+    expect(await strip(1, { inventory_unit: 'lb' })).toEqual([{ kind: 'stock', status: 'low', label: 'Low stock: LESCO Crosscheck Plus, 1 lb left' }]);
+    const row = async (onHand) => (await read(onHand)).products.find((p) => p.id === 'cc');
+    const short = await row(1);
+    expect(short).toMatchObject({ short: true, tankNeed: { amount: 2.5, unit: 'fl_oz' }, demand: null, planned: null, stockNote: null });
+    // The order is the pack rule's, as for any product with no planned amount: never the few ounces the tank misses.
+    const low = await row(128);
+    expect(low).toMatchObject({ short: false, lowStock: true });
+    expect(low.tankNeed).toBeNull();
+    expect(short.order).toEqual(low.order);
+  });
+
   // Spray rain rules (owner 2026-10-26, plan page "Visit-Day Rain Rule"): the strip shows the rain-rule verdict
   // and records it. Owner 2026-10-29: the rain rules warn and never hold.
   describe('rain rules on the readiness poll', () => {
@@ -4485,7 +4508,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     expect(readiness.issues.some((i) => i.kind === 'protocol')).toBe(false);
     expect(readiness.issues).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'weather', status: 'caution', label: 'Wind caution · Taurus SC' }),
-      expect.objectContaining({ kind: 'stock', status: 'hold', label: 'Company stock short' }),
+      expect.objectContaining({ kind: 'stock', status: 'hold', label: 'Out of stock: Taurus SC' }),
     ]));
 
     // Optional mixRates-only products (work-order-only Taurus SC on termite trench) do not trigger a stock hold when zero on hand.
@@ -4551,7 +4574,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       now: new Date('2028-03-10T15:00:00Z'),
     });
     expect(optPlusReqReadiness.issues).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: 'stock', status: 'hold', label: 'Company stock short' }),
+      expect.objectContaining({ kind: 'stock', status: 'hold', label: 'Out of stock: Taurus SC' }),
     ]));
     const optPlusReqCard = await jobCard.buildJobCard('svc24', {
       dbh: optPlusReqDb,

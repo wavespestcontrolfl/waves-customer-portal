@@ -131,14 +131,20 @@ function findGrassTypeDeep(node, depth = 6) {
   return null;
 }
 
+// A lawn this estimate sells: a recurring lawn service, or a one-time lawn
+// treatment (owner 2026-12-21) on its mapped one-time row or its engine line.
+const sellsLawnPlan = (services) => (Array.isArray(services) ? services : []).some((svc) => recurringServiceKey(svc) === 'lawn_care');
+function sellsLawn(recurringServices, estimateData) {
+  return sellsLawnPlan(recurringServices)
+    || [...estimateOneTimeItemsFromData(estimateData), ...estimateLineItemsFromData(estimateData)].some((row) => row?.service === 'one_time_lawn');
+}
+
 // Grass type to persist on estimate acceptance, or null. Gated on a LAWN service
 // being present: the admin estimate form always saves grassType (defaulting to
 // st_augustine even for pest-only accepts), so an ungated write would stamp a
 // fake default turf profile on non-lawn customers.
 function grassTypeToPersist(recurringServices, estimateData) {
-  const hasLawn = (Array.isArray(recurringServices) ? recurringServices : [])
-    .some((svc) => recurringServiceKey(svc) === 'lawn_care');
-  return hasLawn ? normalizeGrassType(findGrassTypeDeep(estimateData)) : null;
+  return sellsLawn(recurringServices, estimateData) ? normalizeGrassType(findGrassTypeDeep(estimateData)) : null;
 }
 
 const RecurringAppointmentSeeder = require('./recurring-appointment-seeder');
@@ -1863,17 +1869,16 @@ async function otherPlanRowsPin(conn, { customerId, estimateId }) {
     .join(',');
 }
 
-// The lawn profile writes an accept makes (convertEstimate 1b/1c): the grass
-// type to fill (COALESCE — only when the profile has none) and whether the
-// estimate's confirmed lawn size is applied (a recurring lawn service;
+// The lawn profile writes an accept makes (saveLawnProfileFromEstimate): the
+// grass type to fill (COALESCE — only when the profile has none) and whether
+// the estimate's lawn size is applied (an estimate that sells a lawn;
 // lawn-size-sync applyEstimateLawnSqft then decides the target). Pure.
 function lawnProfileWrites(recurringServices, estimateData) {
-  const services = Array.isArray(recurringServices) ? recurringServices : [];
   // Fail-soft like both writes: a bad payload means no write, never a broken accept.
   try {
     return {
-      grass: grassTypeToPersist(services, estimateData),
-      writesLawnSize: services.some((svc) => recurringServiceKey(svc) === 'lawn_care'),
+      grass: grassTypeToPersist(recurringServices, estimateData),
+      writesLawnSize: sellsLawn(recurringServices, estimateData),
     };
   } catch (err) {
     logger.warn?.(`[estimate-converter] lawn profile writes skipped: ${err.message}`);
@@ -5723,7 +5728,49 @@ async function applyPlanRateLedgerForAccept(database, {
   return { ledgerScalar, ledgerAdvisoryScalar, planRateReviewNeeded };
 }
 
-// 1c of the accept: the estimate's confirmed lawn size wins over a stored one,
+// The lawn facts an accept saves on the customer's turf profile, so the visit's
+// plan has them: the grass type, then the lawn size. Called by convertEstimate
+// and by the two one-time accepts that never convert (owner 2026-12-21): the
+// customer's (estimate-public.js) and the office's (estimate-manual-acceptance.js).
+// Both writes are fail-soft: a skipped or failed one never breaks the accept.
+async function saveLawnProfileFromEstimate(database, {
+  customerId, estimate, estimateData, recurringServices = [],
+}) {
+  if (!customerId) return;
+  const { grass, writesLawnSize } = lawnProfileWrites(recurringServices, estimateData);
+  // Grass: fill-only (COALESCE), never over an admin-set value, so lawn reports
+  // use the real turf instead of the St. Augustine default.
+  try {
+    if (grass) {
+      // Customer-lock fence (#3391): a first-profile insert must not race
+      // the click-to-estimate mint's turf revalidation. `database` may
+      // already be the acceptance transaction — the fence then runs as a
+      // savepoint and the re-lock is a no-op.
+      const { withTurfProfileFence } = require('./customer-pricing-ai');
+      await withTurfProfileFence(database, customerId, async (trx) => {
+        // The profile is the customer's own lawn: a one-time job at another address leaves it alone, like its size.
+        if (!sellsLawnPlan(recurringServices) && !(await require('./lawn-size-sync').readEstimateTarget(trx, customerId, estimate)).match) return;
+        await trx('customer_turf_profiles')
+          .insert({ customer_id: customerId, grass_type: grass, grass_type_source: GRASS_SOURCE.ESTIMATE })
+          .onConflict('customer_id')
+          .merge({
+            grass_type: trx.raw('COALESCE(customer_turf_profiles.grass_type, ?)', [grass]),
+            // The source follows the value: stamped only when this fill set it.
+            grass_type_source: trx.raw('CASE WHEN customer_turf_profiles.grass_type IS NULL THEN ? ELSE customer_turf_profiles.grass_type_source END', [GRASS_SOURCE.ESTIMATE]),
+            updated_at: new Date(),
+          });
+      });
+    }
+  } catch (grassErr) {
+    logger.warn?.(`[estimate-converter] grass-type persist skipped for customer ${customerId}: ${grassErr.message}`);
+  }
+  // Size: the estimate is the source of the customer's treatable lawn size
+  // (owner ruling 2026-10-04), on the customer's PRIMARY property only. It
+  // reprices no one: it writes the size plus an audit row and nothing else.
+  await syncLawnSizeFromEstimate(database, { writesLawnSize, customerId, estimate, estimateData, estimateId: estimate.id });
+}
+
+// The size half: the estimate's confirmed lawn size wins over a stored one,
 // and an in-bounds (500..20,000 sq ft) AI/satellite estimate fills an EMPTY
 // profile so new lawn customers never start without a lawn size (owner
 // 2026-12-03; lawn-size-sync decides and refuses to overwrite any stored size
@@ -6787,48 +6834,8 @@ const EstimateConverter = {
         .update({ property_type: 'commercial' });
     }
 
-    // 1b. Persist grass type captured during the estimate so lawn reports use
-    //     the real turf instead of the St. Augustine default. ONLY for estimates
-    //     with a lawn service — the admin estimate form always saves grassType
-    //     (defaulting to st_augustine even for pest-only accepts), so an
-    //     ungated write would stamp a fake default on non-lawn customers.
-    //     Fail-soft + COALESCE — never clobber an admin-set value, never break
-    //     acceptance.
-    const lawnWrites = lawnProfileWrites(recurringServices, estimateData);
-    try {
-      const grass = lawnWrites.grass;
-      if (grass) {
-        // Customer-lock fence (#3391): a first-profile insert must not race
-        // the click-to-estimate mint's turf revalidation. `database` may
-        // already be the acceptance transaction — the fence then runs as a
-        // savepoint and the re-lock is a no-op.
-        const { withTurfProfileFence } = require('./customer-pricing-ai');
-        await withTurfProfileFence(database, customerId, (trx) => trx('customer_turf_profiles')
-          .insert({ customer_id: customerId, grass_type: grass, grass_type_source: GRASS_SOURCE.ESTIMATE })
-          .onConflict('customer_id')
-          .merge({
-            grass_type: trx.raw('COALESCE(customer_turf_profiles.grass_type, ?)', [grass]),
-            // The source follows the value: stamped only when this fill set it.
-            grass_type_source: trx.raw('CASE WHEN customer_turf_profiles.grass_type IS NULL THEN ? ELSE customer_turf_profiles.grass_type_source END', [GRASS_SOURCE.ESTIMATE]),
-            updated_at: new Date(),
-          }));
-      }
-    } catch (grassErr) {
-      logger.warn?.(`[estimate-converter] grass-type persist skipped for customer ${customerId}: ${grassErr.message}`);
-    }
-
-    // 1c. The estimate is the source of the customer's treatable lawn size
-    //     (owner ruling 2026-10-04): the size the office confirmed on this
-    //     estimate WINS over a stored value. Same gate as the grass write (an
-    //     estimate with a recurring lawn service), same customer fence, same
-    //     fail-soft contract — a skipped or failed write never breaks
-    //     acceptance. Only a CONFIRMED size on the customer's PRIMARY
-    //     property is written (lawn-size-sync.js decides; an AI/lot estimate
-    //     or another property writes nothing). It reprices no one: it writes
-    //     the size plus an audit row and nothing else.
-    await syncLawnSizeFromEstimate(database, {
-      writesLawnSize: lawnWrites.writesLawnSize, customerId, estimate, estimateData, estimateId,
-    });
+    // 1b. The grass type and lawn size this estimate was priced on.
+    await saveLawnProfileFromEstimate(database, { customerId, estimate, estimateData, recurringServices });
 
     // 2. Create scheduled_services for recurring services — but ONLY if
     //    the accept path didn't already create one via slot reservation
@@ -10027,3 +10034,4 @@ module.exports.mistingInstallSchedulePayload = mistingInstallSchedulePayload;
 module.exports.raiseMistingInstallBell = raiseMistingInstallBell;
 module.exports.moveFirstServiceDate = moveFirstServiceDate;
 module.exports.syncLawnSizeFromEstimate = syncLawnSizeFromEstimate;
+module.exports.saveLawnProfileFromEstimate = saveLawnProfileFromEstimate;

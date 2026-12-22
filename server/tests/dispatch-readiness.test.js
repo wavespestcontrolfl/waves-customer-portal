@@ -10,7 +10,7 @@ test('a weather caution and a stock shortage survive missing readings and a bloc
   const result = dispatchReadiness({ ...base, sprayCheck: buildSprayCheck({ products: [product], hourly, now }), blocks: [{ code: 'inventory_shortage' }] });
   expect(result.issues).toEqual(expect.arrayContaining([
     { kind: 'weather', status: 'caution', label: 'Wind caution · Synthetic liquid' },
-    { kind: 'stock', status: 'hold', label: 'Company stock short' },
+    { kind: 'stock', status: 'hold', label: 'Short: Synthetic liquid, 1 gal left, needs 2' },
     { kind: 'plan', status: 'hold', label: 'Plan blocked' },
   ]));
 });
@@ -46,17 +46,86 @@ test('a counted product with no planned amount or an unconvertible unit raises n
   expect(stockIssues({ ...line, product: { ...product, inventory_unit: null } })).toEqual([]);
 });
 
-test('a count at or under zero, or at the low mark, still holds without a planned amount', () => {
+test('without a planned amount, a count at or under zero is red and the low mark is not (owner 2026-12-21)', () => {
   const stockIssues = (change) => dispatchReadiness({ ...base, lines: [{ ...line, planMix: null, product: { ...product, ...change } }] })
     .issues.filter((issue) => issue.kind === 'stock');
-  expect(stockIssues({ inventory_on_hand: 0 })).toEqual([{ kind: 'stock', status: 'hold', label: 'Company stock short' }]);
-  expect(stockIssues({ inventory_on_hand: -38.25 })).toEqual([{ kind: 'stock', status: 'hold', label: 'Company stock short' }]);
-  expect(stockIssues({ inventory_on_hand: 1, low_stock_threshold: 2 })).toEqual([{ kind: 'stock', status: 'hold', label: 'Company stock low' }]);
+  expect(stockIssues({ inventory_on_hand: 0 })).toEqual([{ kind: 'stock', status: 'hold', label: 'Out of stock: Synthetic liquid' }]);
+  expect(stockIssues({ inventory_on_hand: -38.25 })).toEqual([{ kind: 'stock', status: 'hold', label: 'Out of stock: Synthetic liquid' }]);
+  expect(stockIssues({ inventory_on_hand: 1, low_stock_threshold: 2 })).toEqual([{ kind: 'stock', status: 'low', label: 'Low stock: Synthetic liquid, 1 gal left' }]);
 });
 
-test('future weather stays on the visit day', () => {
-  const result = dispatchReadiness({ ...base, isToday: false });
-  expect(result.issues).toContainEqual({ kind: 'weather', status: 'unknown', label: 'Weather on visit day' });
+describe('the stock label names the products (owner 2026-12-21)', () => {
+  const jug = (name, onHand, change = {}) => ({ selected: true, planMix: null, product: { ...product, id: name, name, inventory_on_hand: onHand, inventory_unit: 'fl_oz', low_stock_threshold: 128, ...change } });
+  const labels = (...lines) => dispatchReadiness({ ...base, lines }).issues.map((issue) => [issue.status, issue.label]);
+
+  test('one low product carries what is left; a second shares the line; more are counted', () => {
+    expect(labels(jug('Crosscheck', 128))).toEqual([['low', 'Low stock: Crosscheck, 128 fl oz left']]);
+    expect(labels(jug('Crosscheck', 128), jug('Taurus', 20))).toEqual([['low', 'Low stock: Crosscheck, Taurus']]);
+    expect(labels(jug('Crosscheck', 128), jug('Taurus', 20), jug('Tekko', 3), jug('Antapex', 1))).toEqual([['low', 'Low stock: Crosscheck, Taurus and 2 more']]);
+    // A counted item has no unit word.
+    expect(labels(jug('Bait gel', 3, { inventory_unit: 'each' }))).toEqual([['low', 'Low stock: Bait gel, 3 left']]);
+  });
+
+  test('out and short each get their line, and low stays quiet beside them', () => {
+    const short = { ...jug('Celsius', 10), planMix: { amount: 25.25, amountUnit: 'fl_oz' } };
+    expect(labels(jug('Taurus', 0), short, jug('Crosscheck', 128))).toEqual([
+      ['hold', 'Out of stock: Taurus'],
+      ['hold', 'Short: Celsius, 10 fl oz left, needs 25.25'],
+    ]);
+  });
+
+  test('a product on two cards of one visit (a host line and an add-on) is named once', () => {
+    expect(labels(jug('Snapshot', 0), { ...jug('Snapshot', 0), hosted: true, addOnKey: 'area_addon_bed' })).toEqual([['hold', 'Out of stock: Snapshot']]);
+  });
+
+  test('a visit with no planned amount is short when the jug cannot fill one 4-gallon tank', () => {
+    const tank = (onHand, change) => ({ ...jug('Crosscheck', onHand), tankNeed: { amount: 2.5, unit: 'fl_oz' }, ...change });
+    expect(labels(tank(1))).toEqual([['hold', 'Short: Crosscheck, 1 fl oz left, needs 2.5']]);
+    // Exactly one tank is enough: low, not short.
+    expect(labels(tank(2.5))).toEqual([['low', 'Low stock: Crosscheck, 2.5 fl oz left']]);
+    expect(labels(tank(0))).toEqual([['hold', 'Out of stock: Crosscheck']]);
+    // The plan's own amount decides when there is one, and an "if needed" product never does.
+    expect(labels(tank(2, { planMix: { amount: 1.5, amountUnit: 'fl_oz' } }))).toEqual([['low', 'Low stock: Crosscheck, 2 fl oz left']]);
+    expect(labels(tank(1, { selected: false }))).toEqual([]);
+  });
+});
+
+test('another day says nothing about weather (owner 2026-12-21)', () => {
+  const enough = { ...line, planMix: { amount: 64, amountUnit: 'fl_oz' } };
+  const sprayCheck = { hold: false, verdicts: [{ verdict: 'unknown' }] };
+  expect(dispatchReadiness({ ...base, lines: [enough], sprayCheck, isToday: false }).issues).toEqual([]);
+  expect(dispatchReadiness({ ...base, lines: [enough], sprayCheck }).issues).toEqual([{ kind: 'weather', status: 'unknown', label: 'Weather unknown' }]);
+});
+
+describe('a lawn plan says why it lists nothing (owner 2026-12-21)', () => {
+  const enough = { ...line, planMix: { amount: 64, amountUnit: 'fl_oz' } };
+  const issues = (change) => dispatchReadiness({ ...base, lines: [], ...change }).issues;
+  const blocks = [{ code: 'missing_turf_profile' }, { code: 'missing_protocol_visit' }];
+
+  test('the reason stands alone, in place of "No products resolved" and "Plan blocked"', () => {
+    expect(issues({ blocks, lawnGrass: { state: 'missing', title: 'No grass type or lawn size on file' } }))
+      .toEqual([{ kind: 'plan', status: 'hold', label: 'No grass type or lawn size on file' }]);
+    expect(issues({ blocks: [{ code: 'alternate_address' }] })).toEqual([{ kind: 'plan', status: 'hold', label: 'Visit is at another address' }]);
+  });
+
+  test('a block with no known reason keeps today\'s wording', () => {
+    expect(issues({ blocks: [{ code: 'plan_unavailable' }] }).map((issue) => issue.label)).toEqual(['No products resolved', 'Plan blocked']);
+    expect(issues({ lines: [enough], blocks: [{ code: 'nitrogen_blackout' }], lawnGrass: { state: 'saved', title: null } }))
+      .toEqual([{ kind: 'plan', status: 'hold', label: 'Plan blocked' }]);
+  });
+
+  test('the plan\'s own stock block is not said twice', () => {
+    const empty = { ...enough, product: { ...product, inventory_on_hand: 0 } };
+    expect(issues({ lines: [empty], blocks: [{ code: 'inventory_depleted' }] })).toEqual([{ kind: 'stock', status: 'hold', label: 'Out of stock: Synthetic liquid' }]);
+    expect(issues({ lines: [empty], blocks: [{ code: 'inventory_depleted' }, { code: 'nitrogen_blackout' }] }).map((issue) => issue.label)).toEqual(['Out of stock: Synthetic liquid', 'Plan blocked']);
+    // A stock block for a product the card does not carry still shows.
+    expect(issues({ lines: [enough], blocks: [{ code: 'inventory_depleted' }] })).toEqual([{ kind: 'plan', status: 'hold', label: 'Plan blocked' }]);
+  });
+
+  test('a grass type from the estimate asks for a check, in grey', () => {
+    expect(issues({ lines: [enough], lawnGrass: { state: 'confirm', title: null, grassLabel: 'St. Augustine' } }))
+      .toEqual([{ kind: 'grass', status: 'unknown', label: 'Confirm grass type: St. Augustine' }]);
+  });
 });
 
 test('the rig is never a readiness issue; only a missing carrier from BOTH sources is, and only for an area-rate tank mix (owner ruling 2026-09-07)', () => {
