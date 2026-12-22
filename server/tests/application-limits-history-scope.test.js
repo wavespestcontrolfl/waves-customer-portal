@@ -181,3 +181,15 @@ describe('auditAnnualCount counts a visit\'s second row of the product as anothe
     expect(completion).toContain('excludeScheduledServiceId: svc.id, addOnRows,');
   });
 });
+
+// A weed spot measured in gallons has an amount but no area and no rate (owner 2026-12-21). The yearly label amount counts it at the cap
+// row's own fallback rate, marked estimated: never its ounces over the whole lawn, and never as a full year by accident.
+describe('the yearly label amount with no area on the row', () => {
+  const CAP = { limit_value: '0.17', limit_unit: 'oz/1000sf', fallback_rate: '0.085' };
+  const ROW = { application_rate: null, rate_unit: null, quantity_applied: '3.615', quantity_unit: 'g', area_treated_sqft: null };
+  test('counts the fallback rate, estimated, whatever the amount', async () => {
+    for (const quantity_applied of ['0.301', '3.615', '40']) {
+      expect(await applicationLimits.lawnAmountShare(db, [{ ...ROW, quantity_applied }], CAP, { propertyId: 'prop-A' })).toEqual({ share: 0.5, estimated: 1 });
+    }
+  });
+});

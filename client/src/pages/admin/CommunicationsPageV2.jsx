@@ -4828,7 +4828,7 @@ export default function CommunicationsPageV2() {
       </div>}
       {!TABS_WITH_OWN_HEADER.has(activeTab) && <AdminCommandHeader {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
-        {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
+        {activeTab === "events" && <NotificationEventsTabV2 />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
         <CallsPanelMount isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
         {SimpleTab && <SimpleTab navigation={navigation} />}

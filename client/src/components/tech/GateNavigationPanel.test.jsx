@@ -53,11 +53,22 @@ describe('GateNavigationPanel', () => {
     expect(screen.getByRole('img', { name: /Recorded path from South Visitor Guardhouse to house/i })).toBeInTheDocument();
   });
 
+  it('leads with the visitor gate and keeps the straight-to-house link last and quiet when a gate is known', () => {
+    render(<GateNavigationPanel service={GATED_SERVICE} />);
+    const gate = screen.getByRole('link', { name: /Drive to Visitor Gate/i });
+    const guide = screen.getByRole('button', { name: /Guide inside \(offline\)/i });
+    const house = screen.getByRole('link', { name: 'Direct to house' });
+    expect(gate.compareDocumentPosition(guide) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(guide.compareDocumentPosition(house) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(gate).toHaveClass('ui-btn-primary');
+    expect(house).not.toHaveClass('ui-btn-primary');
+  });
+
   it('shows same-community banner and routes directly to house when consecutive stops share a community', () => {
     render(<GateNavigationPanel service={GATED_SERVICE} sameCommunity />);
     expect(screen.getByText(/Same community — stay inside, 0 gates/i)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Drive to Visitor Gate/i })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Drive to house' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Drive to house' })).toHaveClass('ui-btn-primary');
   });
 
   it('submits a parked gate issue report to POST /admin/community-gates/visits/:id/report', async () => {

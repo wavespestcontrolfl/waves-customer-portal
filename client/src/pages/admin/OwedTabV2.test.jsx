@@ -135,6 +135,50 @@ describe("OwedTabV2", () => {
     expect(screen.getByText(/101\+ open · 5 overdue/)).toBeInTheDocument();
   });
 
+  it("searches the whole queue once typing pauses, listing callbacks itself, and Clear search brings the cards back", async () => {
+    cards.summary = { enabled: true, open: 3, overdue: 0, hasMore: false };
+    globalThis.fetch.mockImplementation(async (url, options = {}) => {
+      calls.push({ url: String(url), method: options.method || "GET" });
+      if (isAutoClosed(url)) return { ok: true, status: 200, json: async () => ({ commitments: [{ ...rows()[1], id: "k1", description: "Closed by itself" }] }) };
+      const none = String(url).includes("q=nobody");
+      const more = String(url).includes("q=pat") && !String(url).includes("offset=");
+      return { ok: true, status: 200, json: async () => ({ commitments: none ? [] : rows(), has_more: more, next_offset: more ? 200 : null, overdue_implicit_days: 3 }) };
+    });
+    render(<OwedTabV2 />);
+    await waitFor(() => expect(screen.getByText(/4 open/)).toBeInTheDocument());
+    expect(screen.queryByText(/Call the caller back/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("Closed by itself")).toBeInTheDocument());
+
+    const box = screen.getByRole("searchbox", { name: "Search promises" });
+    for (const typed of ["p", "pa", "pat o'neil "]) fireEvent.change(box, { target: { value: typed } });
+    await waitFor(() => expect(screen.getByText(/Call the caller back/)).toBeInTheDocument());
+    expect(screen.queryByText("Closed by itself")).not.toBeInTheDocument();
+    const searches = () => calls.map((c) => new URL(c.url, "http://x").searchParams).filter((q) => q.get("q"));
+    expect(searches().map((q) => [q.get("q"), q.get("party")])).toEqual([["pat o'neil", "waves"]]);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(searches().some((q) => q.get("offset") === "200" && q.get("q") === "pat o'neil")).toBe(true));
+
+    fireEvent.change(box, { target: { value: "nobody" } });
+    await waitFor(() => expect(screen.getByText("No open promise matches this search.")).toBeInTheDocument());
+    expect(screen.queryByText("Nothing owed.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(box).toHaveValue("");
+    await waitFor(() => expect(screen.getByText(/4 open/)).toBeInTheDocument());
+    expect(screen.queryByText(/Call the caller back/)).not.toBeInTheDocument();
+  });
+
+  it("refreshes the hidden cards when a callback is marked done from search results", async () => {
+    cards.summary = { enabled: true, open: 1, overdue: 0, hasMore: false };
+    render(<OwedTabV2 />);
+    await waitFor(() => expect(screen.getByText(/2 open/)).toBeInTheDocument());
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search promises" }), { target: { value: "caller" } });
+    const row = (await screen.findByText(/Call the caller back/)).closest("li");
+    const before = cards.refreshKey;
+    fireEvent.click(within(row).getByRole("button", { name: "Mark done" }));
+    await waitFor(() => expect(cards.refreshKey).not.toBe(before));
+    expect(calls.filter((c) => c.method === "PATCH").map((c) => c.body.action)).toEqual(["fulfill"]);
+  });
+
   it("walks a queue longer than one page with Load more, appending rows at the server's next offset", async () => {
     globalThis.fetch.mockImplementation(async (url, options = {}) => {
       calls.push({ url: String(url), method: options.method || "GET", body: null });
