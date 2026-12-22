@@ -184,7 +184,7 @@ describe('GET /:token rings the office when no list of times could be built', ()
   const stuck = () => mockDeliver.mock.calls.filter(([d]) => d.metadata.ownerAlert === 'booking-stuck');
 
   test.each([
-    ['the visit has no map location', () => booking.resolveBookingCoords.mockResolvedValueOnce(null)],
+    ['the visit has no map location', () => booking.resolveBookingCoords.mockResolvedValueOnce({ lat: null, lng: null })],
     ['the build fails', () => mockBuildAvailability.mockRejectedValueOnce(new Error('down'))],
   ])('%s', async (_label, arrange) => {
     arrange();
