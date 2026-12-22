@@ -335,10 +335,14 @@ export default function CustomerInfoCard({ request, serviceId, sections = ALL_SE
           Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...primaryBtn, marginLeft: 8 }}>Load again</button>
         </p>
       )}
-      {status === 'ready' && info.reason && <p style={mutedStyle}>{info.reason}</p>}
-      {status === 'ready' && info.secondHome && <p style={mutedStyle}>Sprinklers and pets here are for this home only, not the customer&apos;s main home.{sections.includes('contact') && ' The second contact is for the whole account.'}</p>}
-      {status === 'ready' && sections.filter((name) => info[name]).map((name) => <InfoSection key={name} name={name} info={info} locked={locked} save={save} />)}
-      {status === 'ready' && sections.includes('contact') && <SecondContactSection request={request} serviceId={serviceId} />}
+      {status === 'ready' && (
+        <>
+          {info.reason && <p style={mutedStyle}>{info.reason}</p>}
+          {info.secondHome && <p style={mutedStyle}>Sprinklers and pets here are for this home only, not the customer&apos;s main home.{sections.includes('contact') && ' The second contact is for the whole account.'}</p>}
+          {sections.filter((name) => info[name]).map((name) => <InfoSection key={name} name={name} info={info} locked={locked} save={save} />)}
+          {sections.includes('contact') && <SecondContactSection request={request} serviceId={serviceId} />}
+        </>
+      )}
     </div>
   );
 }
