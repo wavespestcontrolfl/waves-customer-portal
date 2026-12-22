@@ -250,8 +250,10 @@ is retired and redirects there. What the role may reach is an allow-list in
 `server/middleware/technician-scope.js`: their own schedule and visits,
 timesheet and mileage, texts with customers on their own visits, promises,
 protocols, the knowledge base, equipment and inventory stock reads, and the
-job-card restock request. Vendor prices, job costs, invoices (beyond the
-pay-at-the-visit calls), pricing, revenue, marketing, settings and the
+job-card restock request. With **Can handle billing** ticked on the Team tab
+(and `GATE_TECH_BILLING` on) they may also switch a customer on their route to
+annual prepay, record a cash or check payment and void an invoice; the admins
+get a Billing bell each time. Vendor prices, job costs, other invoice work, pricing, revenue, marketing, settings and the
 estimates pipeline are admin-only. The allow-list is enforced when
 `GATE_STAFF_DEFAULT_DENY` is on (a technician gets a 403 off the list); with
 it off the same list only drives a "would-deny" log. The full rendered list

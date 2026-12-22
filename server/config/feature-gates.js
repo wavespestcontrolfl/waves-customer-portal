@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_TECH_BILLING=true (owner 2026-12-22, a technician handles billing for customers on their own route and the admins get a Billing bell each time, $0/mo, dark by default because it records money: with it on, a technician whose Team tab switch Can handle billing (technicians.can_manage_billing, off for everyone) is on may switch a visit to annual prepay, collect that prepay by Tap to Pay, record a cash or check payment and void an invoice. Off = those routes stay admin only. Read at call time via techBillingLive(), strict 'true'. Owner-flip only. Kill = unset.)
  *   GATE_ASSESSMENT_ESTIMATE_PAGE=true (owner 2026-12-20 "go ahead and build", dark by default: the one switch for every customer-facing part of the photo assessment with built-in estimate build. On: Send report in /admin/lawn-assessments can text the report link as well as email it [sms_templates assessment_report_link, sent through send-customer-message.js, so the STOP list, sms_enabled and consent apply], and the build's later pieces read this same switch as they land [the assessment section above the price on the estimate page, the combined assessment and estimate send, Send assessment on the Complete assessment sheet]. Off = Send report emails only, as it does today, and a text request is refused 403 GATE_DARK; estimates, booking, payment, reminders and the assessment's own report link are unchanged. A text costs about $0.0083 a segment at 1 or 2 segments, under 10 cents/mo at about four sends a month; free option = email or copy link. Read at call time via assessmentEstimatePageLive(). Customer-comms gate — owner flips. Kill = unset.)
  *   GATE_CONTRACT_THIRD_PARTY_SEND=true (owner 2026-12-19 "do what you rec" -> email first, Fable 5.2 + Astra 6.3 advised, $0/mo, dark by default: enables sending eligible contracts [prep, WDO notice, treatment outlines, Bora-Care, residential pest, lawn & ornamental, rodent exclusion guarantee — excluding FDACS-13692, commercial Net-30, termite annual/bond/builder/warranty, and marketing] by email only to an explicit third-party recipient [property manager, landlord, spouse, authorized agent, or other] with zero customer-contact fallback, customer contact-fanout isolation, disabled third-party SMS and auto-reminders, closeout/composer isolation, mandatory signing-authority attestation on public signing, and "on behalf of" executed PDF stamping. Read at call time via contractThirdPartySendLive(), strict 'true'. Off = UI hidden, API refuses third-party issue/send with 403, and existing customer contract paths stay byte-identical. Customer-comms gate — owner-flip only. Kill = unset.)
  *   GATE_CLOSEOUT_SKIP_CARD_CHARGE=true (owner 2026-12-19 "ok do your picks", Fable 5.2 advised, <$1/mo occasional unpaid-invoice reminder SMS, dark by default: enables the per-visit "Don't charge saved card" 3-way closeout choice [Check / Cash (admin-only) / Zelle later] in Fast Complete & SchedulePage and records structured_notes.cardChargeSkippedAtCloseout so completion rails, completion-balance-sweep, and stripe.js chargeInvoiceWithSavedCard never auto-charge that visit's saved card while preserving admin operatorOverride undo; active estimate_card_holds hide the option and refuse 409; Checkout -> Send Invoice also marks invoice_already_sent so follow-up saves/sweeps never surprise-charge. Readers always honor already-stored skip facts even if the gate is flipped off. Read at call time via closeoutSkipCardChargeLive(), strict 'true'. Off = UI hidden, API refuses skipCardCharge 400, zero extra schedule queries. Owner-flip only. Kill = unset.)
@@ -8658,6 +8659,14 @@ function techEstimatesLive() {
 }
 // GATE_TECH_ESTIMATES reader, on its own line so gate PRs never conflict.
 module.exports.techEstimatesLive = techEstimatesLive;
+
+// GATE_TECH_BILLING read at CALL time, strict `=== 'true'`, dark (owner 2026-12-22): it records money. Off = the billing
+// routes in services/tech-billing.js stay admin only. Kill = unset.
+function techBillingLive() {
+  return process.env.GATE_TECH_BILLING === 'true';
+}
+// GATE_TECH_BILLING reader, on its own line so gate PRs never conflict.
+module.exports.techBillingLive = techBillingLive;
 
 // GATE_ROOF_ENTRY_READ read at CALL time, strict `=== 'true'`, dark (owner 2026-11-19). It has a gate because each
 // roof read is a paid vision-model call. Off = both /api/admin/roof-entry-read routes answer 404 {enabled:false} from the

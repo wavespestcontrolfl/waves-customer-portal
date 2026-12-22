@@ -48,6 +48,7 @@ import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
 import { cancelPermissionsFor } from './visitActions';
 import PrepaySwitchSheet from './PrepaySwitchSheet';
+import { useCanHandleBilling } from '../../hooks/useStaffRole';
 import { useCustomerCards } from '../../hooks/useCustomerCards';
 import { attachedVisitInvoice, visitInvoiceStatusNote } from './visitInvoice';
 import { describeCardRequestState, describeCardRequestResult, canSendCardRequest } from './cardLinkStatus';
@@ -386,8 +387,9 @@ export default function MobileAppointmentDetailSheet({
     }
   };
 
+  const billingActions = useCanHandleBilling();
   useEffect(() => {
-    if (!adminActions) {
+    if (!billingActions) {
       setPrepaySwitchEnabled(false);
       return undefined;
     }
@@ -396,7 +398,7 @@ export default function MobileAppointmentDetailSheet({
       .then((d) => { if (!cancelled) setPrepaySwitchEnabled(!!d?.switchEnabled); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [adminActions]);
+  }, [billingActions]);
 
   useEffect(() => {
     setShowPrepaySwitch(false);
@@ -613,8 +615,7 @@ export default function MobileAppointmentDetailSheet({
   // passes this filter and fails there gets the server's blockReason instead
   // of a hidden button nobody can explain.
   const prepayIneligibleLane = ['monthly_membership', 'annual_prepay'].includes(service.billingLane?.mode);
-  const prepaySwitchOffered = adminActions
-    && prepaySwitchEnabled
+  const prepaySwitchOffered = prepaySwitchEnabled
     && !!service.customerId
     && !!service.isRecurring
     && !prepayIneligibleLane

@@ -27,6 +27,7 @@ vi.mock('../../lib/tapToPay', () => ({
 
 vi.mock('../../hooks/useStaffRole', () => ({
   useIsStaffAdmin: () => true,
+  useCanHandleBilling: () => true,
 }));
 
 function setNavigatorOnline(value) {
