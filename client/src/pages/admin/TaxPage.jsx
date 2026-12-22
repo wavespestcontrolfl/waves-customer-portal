@@ -190,6 +190,7 @@ const daysUntil = (due) => {
       86400000,
   );
 };
+const dayCount = (n) => `${n} day${n === 1 ? "" : "s"}`;
 const PRIORITY_COLORS = {
   high: "var(--waves-ring-alert)",
   medium: "var(--text-secondary)",
@@ -1117,7 +1118,7 @@ export function EquipmentTab() {
                 flexWrap: "wrap",
               }}
             >
-              {e.makeModel && <span>{e.makeModel}</span>}
+              {e.makeModel && !String(e.name).includes(e.makeModel) && <span>{e.makeModel}</span>}
               <span>
                 Cost:{" "}
                 <span className="u-nums"
@@ -1859,10 +1860,10 @@ export function FilingCalendarTab() {
                 }}
               >
                 {du > 0
-                  ? `${du}d`
+                  ? `In ${dayCount(du)}`
                   : du === 0
                     ? "Today"
-                    : `${Math.abs(du)}d overdue`}
+                    : `${dayCount(-du)} overdue`}
               </span>{" "}
             </div>{" "}
             <div

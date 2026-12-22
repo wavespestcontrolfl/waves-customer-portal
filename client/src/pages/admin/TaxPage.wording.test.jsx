@@ -15,8 +15,8 @@ const ANSWERS = {
     { id: 'f2', title: 'Example return Q4', dueDate: '2026-01-20', status: 'filed', filedDate: '2026-01-10' },
   ] },
   '/admin/tax/equipment': { equipment: [
-    { id: 'e1', name: 'Example sprayer', assetCategory: 'equipment', depreciationMethod: 'section_179', purchaseCost: 1200, currentBookValue: 0, accumulatedDepreciation: 1200, purchaseDate: '2026-01-05', active: true },
-    { id: 'e2', name: 'Example trailer', assetCategory: 'vehicle', depreciationMethod: 'SL', purchaseCost: 3000, currentBookValue: 3000, accumulatedDepreciation: 0, purchaseDate: '2026-02-01', active: true },
+    { id: 'e1', name: 'Example sprayer 200', makeModel: 'Example sprayer', assetCategory: 'equipment', depreciationMethod: 'section_179', purchaseCost: 1200, currentBookValue: 0, accumulatedDepreciation: 1200, purchaseDate: '2026-01-05', active: true },
+    { id: 'e2', name: 'Example trailer', makeModel: 'Sample 6x10', assetCategory: 'vehicle', depreciationMethod: 'SL', purchaseCost: 3000, currentBookValue: 3000, accumulatedDepreciation: 0, purchaseDate: '2026-02-01', active: true },
   ] },
   '/admin/tax/exemptions': { exemptions: [{ id: 'x1', customerName: 'Example Property Group LLC', exemptionType: 'nonprofit', certificateNumber: '85-0000000000C-1', expiryDate: '2099-02-01', verified: false }] },
   '/admin/tax/service-taxability': { services: [
@@ -47,8 +47,10 @@ it('an open filing shows its status once, in words, and only a late one carries 
   // the picked option of the status box, and no badge repeating it
   expect(within(upcomingRow).getAllByText('Upcoming')).toHaveLength(1);
   expect(within(upcomingRow).getAllByText('Late')).toHaveLength(1);
+  expect(within(upcomingRow).getByText(/^In \d+ days$/)).toBeInTheDocument();
   // a late filing: the option, plus the mark
   expect(within(cardOf('Example return Q2')).getAllByText('Late')).toHaveLength(2);
+  expect(within(cardOf('Example return Q2')).getByText(/^\d+ days overdue$/)).toBeInTheDocument();
   expect(within(cardOf('Example return Q4')).getByText('Filed')).toBeInTheDocument();
   expect(screen.queryByText('upcoming')).not.toBeInTheDocument();
   expect(screen.queryByText('filed')).not.toBeInTheDocument();
@@ -56,13 +58,16 @@ it('an open filing shows its status once, in words, and only a late one carries 
 
 it('equipment names its category and its depreciation method in words', async () => {
   render(<EquipmentTab />);
-  const sprayer = (await screen.findByText('Example sprayer')).closest('.ui-card');
+  const sprayer = (await screen.findByText('Example sprayer 200')).closest('.ui-card');
   expect(within(sprayer).getByText('Equipment')).toBeInTheDocument();
   expect(within(sprayer).getByText('Section 179')).toBeInTheDocument();
   const trailer = cardOf('Example trailer');
   expect(within(trailer).getByText('Vehicle')).toBeInTheDocument();
   expect(within(trailer).getByText('Straight line')).toBeInTheDocument();
   expect(screen.queryByText('section_179')).not.toBeInTheDocument();
+  // a make and model the name already carries is not printed again; another one is
+  expect(within(sprayer).queryByText('Example sprayer')).not.toBeInTheDocument();
+  expect(within(trailer).getByText('Sample 6x10')).toBeInTheDocument();
 });
 
 it('an exemption shows its type in words', async () => {
