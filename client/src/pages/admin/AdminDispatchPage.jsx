@@ -27,6 +27,7 @@ import {
   CalendarDays,
   CalendarPlus,
 } from "lucide-react";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
@@ -38,6 +39,7 @@ import FillOpenHoursPanel from "../../components/admin/FillOpenHoursPanel";
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
 const SopStepReports = lazyPanel(() => import("../../components/protocols/SopStepReports"));
+const PestPhotoLibrary = lazyPanel(() => import("../../components/protocols/PestPhotoLibrary"));
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
 const Scoreboard = lazyPanel(() => import("../../components/techRewards/Scoreboard"));
 const FieldResourcesPanel = lazyPanel(() => import("./FieldResourcesPanel"));
@@ -99,6 +101,7 @@ function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOp
       <div className="p-3 sm:p-4">
         {isAdmin && <SopStepReports />}
         <ProtocolGlancePanel searchParams={searchParams} />
+        {isAdmin && <PestPhotoLibrary />}
       </div>
     );
   }
@@ -215,7 +218,7 @@ export default function AdminDispatchPage() {
   return (
     <div
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
-    >
+    ><MobileActionScope>
       {ownsHeader && renderHeader()}{" "}
       <AboveTab role={verifiedRole} tab={tab} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
       <div
@@ -243,6 +246,6 @@ export default function AdminDispatchPage() {
           />
         </Suspense>
       </div>{" "}
-    </div>
+    </MobileActionScope></div>
   );
 }
