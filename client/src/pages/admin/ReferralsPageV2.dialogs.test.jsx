@@ -125,6 +125,35 @@ describe('Referrals dialogs and payout feedback', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
+  it('Submit referral: needs a name and phone, keeps the draft and the reason on a refusal, closes on success', async () => {
+    const bodies = [];
+    let status = 400;
+    routes['POST /admin/referrals/submit'] = (opts) => {
+      bodies.push(JSON.parse(opts.body));
+      return json(status, status === 400 ? { error: 'promoterId or customerId required' } : { referral: {} });
+    };
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: /^Queue/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit referral' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Submit referral' });
+    const submit = within(dialog).getByRole('button', { name: 'Submit' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText(/^Friend's name/), { target: { value: 'Pat Friend' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Phone/), { target: { value: '555-0199' } });
+    fireEvent.click(submit);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('promoterId or customerId required');
+    expect(within(dialog).getByLabelText(/^Friend's name/)).toHaveValue('Pat Friend');
+    status = 200;
+    fireEvent.change(within(dialog).getByLabelText('Promoter ID'), { target: { value: 'pr1' } });
+    fireEvent.click(submit);
+    expect(await screen.findByText('Referral submitted')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bodies).toEqual([
+      { promoterId: '', name: 'Pat Friend', phone: '555-0199', email: '', address: '', notes: '' },
+      { promoterId: 'pr1', name: 'Pat Friend', phone: '555-0199', email: '', address: '', notes: '' },
+    ]);
+  });
+
   it('Payout approval: shows the server message and blocks a second click while pending', async () => {
     let release;
     routes['POST /admin/referrals/payouts/p1/approve'] = () =>
