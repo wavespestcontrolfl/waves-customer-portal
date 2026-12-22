@@ -184,6 +184,15 @@ describeDb('Technician training dates (PostgreSQL)', () => {
       const listed = (await call('GET', '/licenses')).body.technicians.find((t) => t.id === id);
       expect(listed.certificates).toHaveLength(3);
 
+      // The proof counts only while the file is still this person's own.
+      const [own] = await mockPg('company_documents').insert({ title: 'Own proof', file_name: 'o.pdf', s3_key: 'k2', technician_id: id }).returning('id');
+      const proofs = async () => { const { body: b } = await call('GET', `${url}/certificates`); return [b.certificates[0].proofDocumentId, b.courses.find((c) => c.credit === 'L&O').proofDocumentId]; };
+      expect((await call('PUT', `${url}/certificates`, operator({ expires_on: '2027-06-30', proof_document_id: own.id }))).status).toBe(200);
+      expect((await call('POST', `${url}/courses`, course({ credit: 'L&O', proof_document_id: own.id }))).status).toBe(201);
+      expect(await proofs()).toEqual([own.id, own.id]);
+      await mockPg('company_documents').where({ id: own.id }).update({ technician_id: other });
+      expect(await proofs()).toEqual([null, null]);
+
       expect((await call('DELETE', `/licenses/${other}/certificates/${body.certificates[0].id}`)).status).toBe(404);
       expect((await call('DELETE', `${url}/certificates/${body.certificates[0].id}`)).status).toBe(200);
       expect((await call('DELETE', `${url}/courses/${body.courses[0].id}`)).status).toBe(200);
@@ -198,6 +207,23 @@ describeDb('Technician training dates (PostgreSQL)', () => {
       expect((await bells(id)).map((b) => [b.metadata.deadline, b.metadata.stage, b.done_at])).toEqual([['certified_operator', 'd30', null]]);
       await call('PUT', `/licenses/${id}/certificates`, operator({ expires_on: '2099-11-30' }));
       expect((await bells(id)).every((b) => b.done_at)).toBe(true);
+    });
+
+    test('hours logged after the bell rang change its words, and it stays one bell that does not ring again', async () => {
+      const id = await employee({ hire_date: null });
+      await call('PUT', `/licenses/${id}/certificates`, operator({ categories: ['GHP'] }));
+      const run = (extra = {}) => reminders.runTechnicianTrainingReminders({ today: '2026-11-10', ...extra });
+      expect(await run()).toMatchObject({ raised: 1 });
+      expect((await bells(id))[0].body).toContain('4 course hours are still missing');
+      await mockPg('notifications').whereRaw("metadata->>'technicianId' = ?", [id]).update({ read_at: new Date() });
+      for (const credit of ['Core', 'GHP']) {
+        await mockPg('technician_course_hours').insert({ technician_id: id, course_date: '2026-10-02', provider: 'Fixture provider', subject: 'Label law', credit, hours: 2 });
+      }
+      expect(await run({ technicianId: id, closeOnly: true })).toMatchObject({ raised: 0, closed: 0 });
+      const after = await bells(id);
+      expect(after).toHaveLength(1);
+      expect(after[0].body).toContain('the course hours are logged');
+      expect(after[0].read_at).not.toBeNull();
     });
   });
 

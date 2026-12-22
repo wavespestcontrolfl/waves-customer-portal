@@ -100,11 +100,14 @@ const courseView = (course) => ({
 async function certificateRecords(conn, technicianIds) {
   if (!technicianIds.length) return () => ({ certificates: [], courses: [] });
   const day = (column) => conn.raw(`to_char(${column}, 'YYYY-MM-DD') as ${column}`);
+  // Read back under the rule it was saved with: a file later moved to another person or archived is no longer this one's proof.
+  const ownProof = (table) => conn.raw(`(SELECT d.id FROM company_documents d WHERE d.id = ${table}.proof_document_id
+    AND d.technician_id = ${table}.technician_id AND d.is_archived = false) AS proof_document_id`);
   const certificates = await conn('technician_certificates').whereIn('technician_id', technicianIds)
-    .select('id', 'technician_id', 'kind', 'county', 'categories', 'proof_document_id', day('issued_on'), day('expires_on'))
+    .select('id', 'technician_id', 'kind', 'county', 'categories', ownProof('technician_certificates'), day('issued_on'), day('expires_on'))
     .orderBy([{ column: 'kind' }, { column: 'county' }]);
   const courses = await conn('technician_course_hours').whereIn('technician_id', technicianIds)
-    .select('id', 'technician_id', 'provider', 'subject', 'credit', 'hours', 'proof_document_id', day('course_date'))
+    .select('id', 'technician_id', 'provider', 'subject', 'credit', 'hours', ownProof('technician_course_hours'), day('course_date'))
     .orderBy([{ column: 'course_date', order: 'desc' }, { column: 'credit' }]);
   const of = (rows, id) => rows.filter((row) => row.technician_id === id);
   return (id) => ({ certificates: of(certificates, id), courses: of(courses, id) });

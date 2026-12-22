@@ -159,8 +159,7 @@ function candidates(conn, technicianId) {
 }
 
 // Close every open reminder (all technicians, or one) that is no longer in `wanted`.
-async function closeStale(conn, wanted, technicianId) {
-  const open = await openAdminAlertKeys(conn, KEY_PREFIX);
+async function closeStale(conn, open, wanted, technicianId) {
   const stale = open.filter((key) => !wanted.has(key) && (!technicianId || key.split(':')[2] === String(technicianId)));
   if (!stale.length) return 0;
   return closeAdminAlertKeys(conn, stale, 'training_date_entered', {
@@ -168,7 +167,8 @@ async function closeStale(conn, wanted, technicianId) {
   });
 }
 
-// closeOnly (used right after a save on the Licenses tab): close what the entered dates settled, raise nothing.
+// closeOnly (used right after a save on the Licenses tab): close what the entered dates settled, bring the bells that stay open
+// up to date (the hours still missing), ring nothing.
 async function runTechnicianTrainingReminders({ conn = db, today = etDateString(), technicianId = null, closeOnly = false } = {}) {
   const techs = await candidates(conn, technicianId);
   const recordsOf = await certificateRecords(conn, techs.map((tech) => tech.id));
@@ -180,22 +180,24 @@ async function runTechnicianTrainingReminders({ conn = db, today = etDateString(
       reminders.push({ tech, reminder });
     }
   }
-  const closed = await closeStale(conn, wanted, technicianId);
+  const open = await openAdminAlertKeys(conn, KEY_PREFIX);
+  const closed = await closeStale(conn, open, wanted, technicianId);
   let raised = 0;
-  if (!closeOnly) {
-    for (const { tech, reminder } of reminders) {
-      // With reopen: a reminder that closed because a date was entered rings again if that date is
-      // later cleared (closeAdminAlertKeys marks the row auto-cleared; a plain notifyAdmin would
-      // dedupe onto that closed row forever).
-      const composed = composeAdminAlert(alertSpec(tech, reminder, today));
-      const posted = await raiseAdminAlertWithReopen(CATEGORY, composed.headline, composed.why, {
-        bell: true,
-        dedupeKey: reminder.key,
-        link: composed.link,
-        metadata: { technicianId: tech.id, deadline: reminder.deadline, stage: reminder.stage, dueOn: reminder.dueOn, ...composed.metadata },
-      });
-      if (posted?.rang) raised += 1;
-    }
+  for (const { tech, reminder } of reminders.filter(({ reminder: r }) => !closeOnly || open.includes(r.key))) {
+    // With reopen: a reminder that closed because a date was entered rings again if that date is
+    // later cleared (closeAdminAlertKeys marks the row auto-cleared; a plain notifyAdmin would
+    // dedupe onto that closed row forever).
+    const composed = composeAdminAlert(alertSpec(tech, reminder, today));
+    const posted = await raiseAdminAlertWithReopen(CATEGORY, composed.headline, composed.why, {
+      bell: true,
+      dedupeKey: reminder.key,
+      // Same bell, newer words: the text follows the records without ringing again.
+      refreshOnDedupe: true,
+      ringOnRefresh: () => false,
+      link: composed.link,
+      metadata: { technicianId: tech.id, deadline: reminder.deadline, stage: reminder.stage, dueOn: reminder.dueOn, ...composed.metadata },
+    });
+    if (posted?.rang) raised += 1;
   }
   if (raised || closed) logger.info(`${LOG} raised=${raised} closed=${closed}`);
   return { scanned: techs.length, raised, closed };
