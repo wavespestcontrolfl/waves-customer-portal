@@ -43,6 +43,7 @@ const MAX_PETS = 20;
 // The line the dog flag's "Right, save to file" tap writes (visit-access-flags.js): a real list replaces it.
 const TAP_PET_LINE = /^Animal on property \(tech confirmed \d{1,2}\/\d{1,2}\)$/;
 const NO_HOME = "This visit isn't matched to one of the customer's homes, so there is nothing to show or change here. Ask the office to fix the visit's address.";
+const HIDDEN_PART = 'Part of this is hidden from you, so only the office can change or remove it.';
 const HIDDEN_MARK = /\[(?:redacted|code)\]/i;
 const CODE_IN_TEXT = 'Leave gate and door codes out of this. If a code is already in it, ask the office to change it.';
 
@@ -228,6 +229,7 @@ function mergedPet(row, rows, redact) {
   const type = petChange(row, 'type', redact(petKind(before)));
   const next = !Object.keys(before).length ? { name: '', type: '', breed: '', indoor: '', temperament: '' } : { ...before };
   if (name.changed) {
+    keepHidden([before.name], redact);
     if (name.next.length > 60) throw refuse(400, 'A pet name can be at most 60 characters.');
     if (redact(name.next) !== name.next || HIDDEN_MARK.test(name.next)) throw refuse(400, CODE_IN_TEXT);
     next.name = name.next;
@@ -242,11 +244,18 @@ function mergedPet(row, rows, redact) {
   return next;
 }
 
+// Saved text with a part this person cannot see is the office's to change or remove.
+function keepHidden(values, redact) {
+  if (values.map(textOf).some((value) => redact(value) !== value)) throw refuse(400, HIDDEN_PART);
+}
+const petText = (pet) => Object.values(pet);
+
 function petListColumns(list, rows, stored, redact) {
   if (!Array.isArray(list) || list.length > MAX_PETS) throw refuse(400, `Save at most ${MAX_PETS} pets.`);
   const kept = list.map((row) => row?.from).filter((from) => from !== null && from !== undefined);
   if (new Set(kept).size !== kept.length) throw refuse(400, RELOAD_PETS);
   const merged = list.map((row) => mergedPet(row, rows, redact));
+  keepHidden(rows.filter((_, from) => !kept.includes(from)).flatMap(petText), redact);
   // A count on file can be higher than the rows this card shows: those pets are still there.
   const notShown = Math.max(0, (Number(stored?.pet_count) || 0) - rows.length);
   return {
@@ -257,6 +266,11 @@ function petListColumns(list, rows, stored, redact) {
 }
 
 function petColumns({ changes, clear, stored, redact }) {
+  if (clear.includes('pets')) {
+    // "No pets here" empties every pet fact the technician's brief reads: the list, the count, the note and the plan.
+    keepHidden([stored?.pet_details, stored?.pets_secured_plan, ...storedPets(stored).flatMap(petText)], redact);
+    return { pets_structured: [], pet_count: 0, pet_details: null, pets_secured_plan: null };
+  }
   const columns = {};
   const plan = textOf(changes.petsSecuredPlan);
   if (plan && plan !== redact(textOf(stored?.pets_secured_plan))) {
@@ -265,8 +279,7 @@ function petColumns({ changes, clear, stored, redact }) {
     columns.pets_secured_plan = plan;
   }
   if (clear.includes('petsSecuredPlan')) columns.pets_secured_plan = null;
-  // "No pets here" empties every pet fact the technician's brief reads: the list, the count, the note and the plan.
-  if (clear.includes('pets')) return { pets_structured: [], pet_count: 0, pet_details: null, pets_secured_plan: null };
+  if ('pets_secured_plan' in columns) keepHidden([stored?.pets_secured_plan], redact);
   if (!isBlank(changes.pets)) Object.assign(columns, petListColumns(changes.pets, storedPets(stored), stored, redact));
   return columns;
 }

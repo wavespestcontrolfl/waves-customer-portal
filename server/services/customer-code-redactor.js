@@ -7,7 +7,8 @@
  * state (a found, dismissed or retired code is still a code):
  *   - customers.gate_code, and the profile's four code fields for the main home and for each other home;
  *   - the access codes section (customer_access_codes), including one waiting to be linked to this customer;
- *   - the gate directory of the neighborhood of each of the customer's homes (neighborhood_access).
+ *   - the gate directory of the neighborhood of each of the customer's homes (neighborhood_access), and the visitor pass
+ *     links its other customers share there.
  * A field can hold words beside its code ("gate 1234, door 5678#"), so each run with a figure in it is a code too. A
  * word beside a code is not: "gate" must stay readable in a pet note, and so must plain directions. A read that fails throws: nothing is shown.
  */
@@ -29,11 +30,10 @@ const keyedFigures = (value) => [
   ...[...value.matchAll(/\b(?:code|pin|press|enter|dial|punch|push|key|use)\s+(?:in\s+|is\s+)?([#*]?\p{Nd}+[#*]?)/giu)].map(([, figure]) => figure),
   ...(value.match(/[#*]\p{Nd}+|\p{Nd}+[#*]/gu) || []),
 ];
-// Directions are sentences ("Use side gate, press 12-34"): only their figures and links are codes. One word alone is a
-// code too, because the directory files a word code ("bluebird") that way.
-const directionCodes = (value) => (/\s/.test(value.trim())
-  ? [...linksIn(value), ...keyedFigures(value), ...[...wordsWithFigure(value), ...spacedFigures(value)].filter((part) => squeezed(part).length >= 3)]
-  : [value, ...linksIn(value)]);
+// Directions are sentences ("Use side gate, press 12-34"): their figures and links are codes, and so are the directions
+// as a whole, because a pass phrase ("Blue Heron") is filed that way. No other word of them is.
+const directionCodes = (value) => [value, ...linksIn(value), ...keyedFigures(value),
+  ...[...wordsWithFigure(value), ...spacedFigures(value)].filter((part) => squeezed(part).length >= 3)];
 
 async function filedCodes(conn, customerId) {
   const customer = await conn('customers').where({ id: customerId }).first('gate_code');
@@ -43,10 +43,15 @@ async function filedCodes(conn, customerId) {
   const gates = await conn('neighborhood_access as gate')
     .join('customer_properties as home', 'home.neighborhood_id', 'gate.neighborhood_id')
     .where('home.customer_id', customerId).select('gate.code', 'gate.instructions');
+  const passes = await conn('customer_access_codes as pass')
+    .join('customer_properties as theirs', 'theirs.id', 'pass.property_id')
+    .join('customer_properties as home', 'home.neighborhood_id', 'theirs.neighborhood_id')
+    .where({ 'home.customer_id': customerId, 'pass.kind': 'pass' }).select('pass.instructions');
   return [
     customer?.gate_code,
     ...homes.flatMap((home) => HOME_CODE_FIELDS.map((field) => home?.[field])),
     ...[...section, ...gates].flatMap((row) => [row.code, ...directionCodes(String(row.instructions || ''))]),
+    ...passes.flatMap((row) => linksIn(String(row.instructions || ''))),
   ].map((value) => String(value || '').trim()).filter(Boolean);
 }
 

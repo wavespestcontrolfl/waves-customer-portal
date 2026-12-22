@@ -321,6 +321,13 @@ jest.setTimeout(30000);
     expect(await shown('Dog stays behind the side gate, door closed')).toBe('Dog stays behind the side gate, door closed');
     expect(await shown('Cat in, dial 5 out front')).toBe('Cat in, dial [redacted] out front');
     expect(await shown('Cat in, pass.example/v/kxw')).not.toMatch(/kxw/);
+    await file({ code: null, instructions: 'Blue Heron', kind: 'other' });
+    expect(await shown('Cat in, tell them blue heron')).not.toMatch(/heron/i);
+    // A neighbor's visitor pass opens the same gate.
+    const [{ id: neighbor }] = await trx('customers').insert({ first_name: 'Kim', last_name: 'Sample', phone: '+15555550111' }).returning('id');
+    const [{ id: theirHome }] = await trx('customer_properties').insert({ customer_id: neighbor, address_line1: '12 Sample St', city: 'Bradenton', state: 'FL', zip: '34205', active: true, is_primary: true, neighborhood_id: hood }).returning('id');
+    await trx('customer_access_codes').insert({ customer_id: neighbor, property_id: theirHome, kind: 'pass', life: 'standing', status: 'active', source_type: 'staff', value_hash: randomUUID(), instructions: 'https://pass.example/n/qrs' });
+    expect(await shown('Cat in, https://pass.example/n/qrs')).not.toMatch(/qrs/);
     expect(await shown('Two dogs. Use the side gate.')).toBe('Two dogs. Use the side gate.');
     await save('pets', { petsSecuredPlan: 'Use the side gate, dogs are inside' });
   });
@@ -355,6 +362,19 @@ jest.setTimeout(30000);
     expect(await refused(save('pets', { pets: [{ from: 0, name: 'Biscotti [redacted]' }] }))).toMatchObject({ status: 400 });
     await save('pets', { pets: [{ from: 0, name, type: 'Cat' }] });
     expect((await prefs()).pets_structured[0]).toMatchObject({ name: 'Biscuit 4821', type: 'Cat' });
+  });
+
+  test('pet text with a hidden part is not the technician\'s to change or remove; the office can', async () => {
+    const pets = [{ name: 'Biscuit 4821', type: 'Dog' }, { name: 'Mochi', type: 'Cat' }];
+    await trx('property_preferences').insert({ customer_id: customerId, property_gate_code: '4821', pet_count: 2, pets_secured_plan: 'Inside, 4821', pets_structured: JSON.stringify(pets) });
+    const rows = [{ from: 0, name: 'Biscotti' }, { from: 1 }];
+    for (const [changes, clear] of [[{ pets: rows }, []], [{ pets: [{ from: 1 }] }, []], [{ petsSecuredPlan: 'Outside' }, []], [{}, ['petsSecuredPlan']], [{}, ['pets']]]) {
+      expect(await refused(save('pets', changes, { clear }))).toMatchObject({ status: 400, body: { error: expect.stringContaining('hidden') } });
+    }
+    await save('pets', { pets: [{ from: 0 }] });
+    expect((await prefs()).pets_structured).toEqual([pets[0]]);
+    await save('pets', {}, { clear: ['pets'], req: admin() });
+    expect(await prefs()).toMatchObject({ pet_count: 0, pets_secured_plan: null });
   });
 
   test('the old-home warning is only about numbers the card shows', async () => {
