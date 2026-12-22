@@ -10,7 +10,7 @@ A route being listed as reachable means a technician may call it; routers still 
 
 Routers marked "router exemption gate" (admin-inventory, admin-estimates, admin-invoices, admin-drafts, admin-review-requests, …) run a router-level function that admits a technician only on the router's own named exemptions and otherwise requires admin; the static census cannot evaluate that condition, so their routes are listed with the flag and the allow-list match, not as open or closed.
 
-Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promises, documents, pay-growth, knowledge-read, equipment-read, own-truck.
+Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-texts, promises, documents, pay-growth, knowledge-read, equipment-read, own-truck.
 
 ## Reachable by a technician after the flip
 
@@ -251,6 +251,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/push/subscription-status` | admin-push |
 | POST | `/api/admin/push/test` | admin-push |
 | POST | `/api/admin/push/unsubscribe` | admin-push |
+| GET | `/api/admin/report-archive` | admin-report-archive |
 | POST | `/api/admin/review-requests/tech-trigger` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/review-requests/trigger` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/reviews/send-time-preview` | admin-reviews |
@@ -564,7 +565,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/lookup/property` | admin-property-lookup |
 | GET | `/api/admin/needs-me` | admin-needs-me |
 | GET | `/api/admin/notification-events` | admin-notification-events |
-| GET | `/api/admin/report-archive` | admin-report-archive |
 | GET | `/api/admin/review-requests` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/review-requests/stats` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/review-requests/tech-voice-drafts` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |

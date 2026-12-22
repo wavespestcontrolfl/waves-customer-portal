@@ -294,8 +294,19 @@ async function customerHasAnyRecurringRow(customerId, dbh = db) {
     .first('s.id');
   return Boolean(row);
 }
+// The covered lanes. A failed read (non-strict) lists no lane and says so, so the page never tells a plan customer they
+// have no plan.
+async function readCoveredLanes(customer, dbh, strict) {
+  if (!customer || customer.active === false) return { eligible: [], coverageReadFailed: false };
+  try {
+    return { eligible: await reserviceLanesForCustomer(customer, dbh, { strict: true }), coverageReadFailed: false };
+  } catch (err) {
+    if (strict) throw err;
+    return { eligible: [], coverageReadFailed: true };
+  }
+}
 async function reserviceLaneAvailability(customer, dbh = db, { strict = false } = {}) {
-  const eligible = !customer || customer.active === false ? [] : await reserviceLanesForCustomer(customer, dbh, { strict });
+  const { eligible, coverageReadFailed } = await readCoveredLanes(customer, dbh, strict);
   // Codex round-32 P2: open callbacks are loaded INDEPENDENTLY of current eligibility — a callback booked while the plan
   // covered the lane is still an appointment on the schedule after coverage changes. Eligibility is intersected only for
   // "newly bookable".
@@ -328,8 +339,28 @@ async function reserviceLaneAvailability(customer, dbh = db, { strict = false } 
       hasRecurringPlan = null;
     }
   }
-  if (callbackReadFailed) return { eligible: [], open, bookable: [], hasRecurringPlan, callbackReadFailed: true };
-  return { eligible, open, bookable: eligible.filter((lane) => !open[lane]), hasRecurringPlan };
+  if (callbackReadFailed) return { eligible: [], open, bookable: [], hasRecurringPlan, callbackReadFailed: true, checkFailed: true };
+  return { eligible, open, bookable: eligible.filter((lane) => !open[lane]), hasRecurringPlan, ...(coverageReadFailed ? { checkFailed: true } : {}) };
+}
+
+/**
+ * The lanes among `lanes` whose plan coverage sits only at another address. The /reservice page books at the address
+ * on the customer's account, so such a visit would go to the wrong home. Coverage linked to a second property row
+ * with the account's own street is the same home. Throws on a lookup error (the caller chooses how to fail).
+ */
+async function lanesCoveredElsewhere(customer, lanes, dbh = db) {
+  if (!lanes.length) return [];
+  const { streetKey } = require('./customer-properties');
+  const home = streetKey(customer.address_line1);
+  const properties = await dbh('customer_properties').where({ customer_id: customer.id, active: true }).select('id', 'is_primary', 'address_line1');
+  const atHome = properties.filter((p) => p.is_primary || (home && streetKey(p.address_line1) === home));
+  if (!atHome.length || atHome.length === properties.length) return [];
+  const covered = new Set();
+  for (const { id } of atHome) {
+    const here = await reserviceLanesForCustomer(customer, dbh, { coverageScope: { propertyId: id, includeUnlinked: true }, strict: true });
+    here.forEach((lane) => covered.add(lane));
+  }
+  return lanes.filter((lane) => !covered.has(lane));
 }
 
 /**
@@ -966,6 +997,7 @@ module.exports = {
   loadEligibleReserviceLanes,
   loadEligibleReserviceLanesStrict,
   reserviceLaneAvailability,
+  lanesCoveredElsewhere,
   loadReserviceLaneAvailability,
   RESERVICE_LANE_WORD_PATTERNS,
   RESERVICE_LAWN_SERVICE_WORDS,

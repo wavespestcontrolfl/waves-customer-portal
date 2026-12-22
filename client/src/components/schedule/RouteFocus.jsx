@@ -60,7 +60,7 @@ export function selectRouteFocus(params) {
 // Never replace the summary when an earlier service or a closeout needs attention.
 export function selectRouteLayout(params) {
   const focus = selectRouteFocus(params);
-  if (!params.compactDay || params.verifiedRole !== 'admin' || focus?.kind !== 'next' || !focus.firstInList) return { focus };
+  if (!params.compactDay || focus?.kind !== 'next' || !focus.firstInList) return { focus };
   const { stop } = focus;
   if (!compactDayStop(stop, params.date) || !stop.address || (params.owesCompletion && params.services.some(params.owesCompletion))) return { focus };
   return { focus, inlineVisit: { stop, notes: accessNotesOf(stop) } };

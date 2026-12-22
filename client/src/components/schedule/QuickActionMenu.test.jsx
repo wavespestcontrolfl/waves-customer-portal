@@ -83,6 +83,13 @@ describe('QuickActionMenu rows', () => {
     expect(screen.queryByRole('button', { name: 'Call' })).not.toBeInTheDocument();
   });
 
+  it('technician login: Protocol and En route from the compact card, with no reassignment', () => {
+    const dayActions = { visit: { ...STOP, technicianName: 'Taylor Sample' }, technicians: [], onProtocol: vi.fn(), onEnRoute: vi.fn(), onRefresh: vi.fn() };
+    renderMenu({ office: false, dayActions });
+    const tools = within(screen.getByRole('group', { name: 'Visit tools' }));
+    expect(tools.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Protocol', 'En route']);
+  });
+
   it('technician login on a stop with no customer id: no Message row, as on the card', () => {
     renderMenu({ office: false, service: { ...STOP, customerId: '' } });
     expect(rowNames()).toEqual(['Call', 'Close']);

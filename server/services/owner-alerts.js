@@ -30,6 +30,8 @@ const OWNER_ALERT_KINDS = Object.freeze({
   'self-rescheduled': Object.freeze({ area: 'Schedule', severity: 'fyi', doneWhen: 'visit_reviewed' }),
   // A customer's Confirm on the reschedule page failed on our side (owner 2026-12-21, "do the page fix").
   'reschedule-failed': Object.freeze({ area: 'Schedule', severity: 'needs-you', doneWhen: 'visit_moved' }),
+  // A customer who could not book or see times on a public booking page (owner 2026-12-21, "ok build").
+  'booking-stuck': Object.freeze({ area: 'Schedule', severity: 'needs-you', doneWhen: 'customer_helped' }),
   'ads-daily-report': Object.freeze({ area: 'Leads', severity: 'fyi', doneWhen: 'report_read' }),
   'csr-weekly-tip': Object.freeze({ area: 'Comms', severity: 'fyi', doneWhen: 'report_read' }),
   'seo-rank-drops': Object.freeze({ area: 'Content', severity: 'fyi', doneWhen: 'report_read' }),
@@ -65,11 +67,11 @@ const OWNER_ALERT_KINDS = Object.freeze({
 // The kinds the owner chose to ring (owner 2026-11-02): the three money alerts (a charge Stripe took that our
 // records miss, a retry that will charge again, an autopay result nobody knows), and the customer contacts the
 // 08-28 ruling rings (a low satisfaction rating, a web lead whose own new-lead bell failed, a promotion tap),
-// and a customer's failed Confirm on the reschedule page (owner 2026-12-21).
+// and a customer stuck on a public booking page, the reschedule page's failed Confirm included (owner 2026-12-21).
 // Every other kind is quiet.
 const RINGING_KINDS = new Set([
   'charge-unrecorded', 'charge-will-repeat', 'autopay-outcome-unknown', 'low-rating', 'web-lead', 'promotion-interest', 'tech-sos', 'tech-saw-something',
-  'reschedule-failed',
+  'reschedule-failed', 'booking-stuck',
 ]);
 
 // deliverOpsDigest falls back to email when the in-app row cannot be written. These alerts never had an

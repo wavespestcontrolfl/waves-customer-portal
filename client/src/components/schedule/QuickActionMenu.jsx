@@ -61,10 +61,10 @@ function QuickLinksGroup({ service, href, settled, onQuickLink, linkPending, lin
 }
 
 // The two choices that can change a stop require a separate, deliberate press.
-function DayStopActions({ office, actions, rowAction, settled, settledSince, onClose }) {
+function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) {
   const [panel, setPanel] = useState(null);
   const revealedAt = useRef(0);
-  if (!office || !actions) return null;
+  if (!actions) return null;
   const { visit, technicians, onEnRoute, onProtocol, onRefresh } = actions;
   const toggle = (key) => (event) => {
     if (!settled(event)) return;
@@ -108,7 +108,8 @@ function DayStopActions({ office, actions, rowAction, settled, settledSince, onC
   );
 }
 
-// The phone stop menu is open while service is set. Only verified office staff see day actions and quick links.
+// The phone stop menu is open while service is set. Quick links are office-only. A technician's
+// day actions carry no technician list, so the page offers them no reassignment.
 // Review email, reassignment and en route each require a separate choice. The page closes the menu after a link is made.
 export default function QuickActionMenu({ service, office, dayActions, onMessage, onQuickLink, linkPending, linkError, linkNotice, onReschedule, onCancel, onClose }) {
   const openedAt = useRef(0);
@@ -183,7 +184,7 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
             </a>
           ))}
         </div>
-        <DayStopActions key={dayActions?.visit.id} office={office} actions={dayActions} onClose={onClose}
+        <DayStopActions key={dayActions?.visit.id} actions={dayActions} onClose={onClose}
           rowAction={rowAction} settled={settled} settledSince={settledSince} />
         {allLinksHref && (
           <QuickLinksGroup

@@ -296,7 +296,7 @@ const SERVER_SORT_KEYS = {
 function customerTableMode(searchParams, { view, isAdmin, isMobile }) {
   const directory = view === "directory";
   return {
-    compactDirectory: directory && isMobile && isAdmin,
+    compactDirectory: directory && isMobile,
     showSections: isAdmin,
     linkedSection: isAdmin ? customerSectionFromLink(searchParams) : null,
   };

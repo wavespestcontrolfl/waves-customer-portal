@@ -204,13 +204,16 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     }));
   });
 
-  it('keeps technician visits on the original layout and omits the office choices', async () => {
+  it('gives a technician the compact card and its Protocol row, and omits the office choices', async () => {
     assignedDay();
     renderDispatch('technician');
-    expect(await screen.findByRole('button', { name: 'Protocol' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Day tools' })).toBeNull();
+    const row = within((await screen.findByRole('button', { name: 'More actions for Avery Sample' })).closest('[data-place-id]'));
+    expect(row.queryByRole('button', { name: 'Protocol' })).toBeNull();
+    expect(row.queryByRole('button', { name: 'Reschedule Avery Sample' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Block Time' })).toBeNull();
     const menu = within(await openMenu());
-    expect(menu.queryByRole('group', { name: 'Visit tools' })).toBeNull();
+    expect(menu.getByRole('button', { name: 'Protocol' })).toBeVisible();
+    for (const name of [/Technician/, 'Reschedule', 'Cancel appointment']) expect(menu.queryByRole('button', { name })).toBeNull();
     expect(writes()).toEqual([]);
   });
 

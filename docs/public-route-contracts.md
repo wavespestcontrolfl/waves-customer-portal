@@ -1392,6 +1392,20 @@ worded for staff keeps its status and `code`, and its `error` is fixed customer 
 shows its own fixed words for any 5xx. Each records one in-app office alert per visit per ET day, after the answer. No
 new field, no new route.
 
+A customer stuck on a booking page (owner 2026-12-21; no gate): `services/booking-page-alert.js` records one ringing
+in-app office alert (`booking-stuck`) per page and person per ET day, after the answer, with no text and no email. It
+covers a failed Confirm on `/reservice`, `/inspection` and the estimate assessment page, and a page open on those pages
+or `/reschedule` that could not load times (the first three also when the list is empty). Bots, link previews and staff
+browsers never trigger it on a page open. Answers that changed:
+- `POST /api/public/estimate-assessment/:token` keeps `409 { error, code: 'ADDRESS_UNVERIFIED' }` (it was answered as
+  `SLOT_TAKEN`). Its `error`, and the inspection page's, ends with the support phone number.
+- `GET /api/public/reservice/:token` adds `check_failed: true` to `not_eligible` when the plan could not be read; Confirm
+  then answers `500` instead of `409 NOT_ELIGIBLE`.
+- `/api/public/reservice/:token` answers its existing address-review state (`location_review_required`,
+  `409 LOCATION_REVIEW_REQUIRED`) when the plan covers only a home other than the account's address.
+- The free assessment answers `gone`, and the estimate page and gone-quiet email omit it, when the estimate is for
+  rodent work only and the customer is not an active WaveGuard member (owner 2026-12-02: the $75 inspection applies).
+
 Reschedule GET `nextVisit` (owner 2026-10-09; `GATE_RESCHEDULE_NEXT_VISIT_DATE`,
 dark, read at call time in `routes/reschedule-public.js`): `GET
 /api/public/reschedule/:token` may carry `nextVisit: { currentDate, byDate }`.

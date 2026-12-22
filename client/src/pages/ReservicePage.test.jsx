@@ -106,6 +106,28 @@ describe('ReservicePage states', () => {
     expect(screen.getByText(/active recurring plan/)).toBeInTheDocument();
   });
 
+  it('a plan we could not check never says there is no plan', async () => {
+    stubFetch({ get: jsonResponse({ state: 'not_eligible', check_failed: true, customerFirstName: 'Pat', lanes: [] }) });
+    renderPage();
+    expect(await screen.findByText(/couldn't check your plan just now/)).toBeInTheDocument();
+    expect(screen.queryByText(/active recurring plan/)).toBeNull();
+  });
+
+  it('a lawn-only customer reads about lawns, not pests', async () => {
+    stubFetch({ get: jsonResponse(bookablePayload({ lanes: [{ key: 'lawn', label: 'Lawn Care Re-Service', alreadyBooked: null }] })) });
+    renderPage();
+    expect(await screen.findByRole('heading', { level: 1, name: /lawn trouble between visits/ })).toBeInTheDocument();
+    expect(screen.queryByText(/pests back/)).toBeNull();
+    expect(screen.queryByPlaceholderText(/Ants/)).toBeNull();
+  });
+
+  it('a page that will not load offers Try again and our phone', async () => {
+    stubFetch({ get: jsonResponse({ error: 'x' }, 500) });
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Call Waves' })).toBeInTheDocument();
+  });
+
   it('an already-booked lane pivots to the existing visit + its reschedule link instead of double-booking', async () => {
     stubFetch({
       get: jsonResponse({

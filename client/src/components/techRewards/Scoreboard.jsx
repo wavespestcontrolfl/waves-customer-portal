@@ -143,7 +143,9 @@ function InstantReviewNotice({ reviews, monthLabel }) {
 }
 
 function partStatusBadge(part) {
-  if (part.status === 'owner_missing') return <Badge>Full points (waiting on office)</Badge>;
+  if (part.status === 'owner_missing') {
+    return <Badge>{part.key === 'productUse' ? 'Full points for now' : 'Full points (waiting on office)'}</Badge>;
+  }
   if (part.status === 'low_volume') return <Badge>Re-weighted (low volume)</Badge>;
   return null;
 }

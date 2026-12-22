@@ -270,6 +270,8 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-sos-drawer .tf-drawer-body a[href^="tel:"].flex-1 { flex-basis: 142px; }
 .tf-sos-drawer .tf-drawer-body .flex-wrap > a { flex-grow: 1; }
 .tf-sos-drawer .tf-drawer-body .shrink-0 { max-width: 100%; }
+/* The dark selector is needed: without it the dark primary-button rule makes Call 911 48 px, shorter than the others. */
+html.admin-app[data-admin-theme="dark"] .tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a[href^="tel:"],
 .tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a[href^="tel:"] { min-height: 68px; border-radius: 10px; font-size: 16px; font-weight: 700; }
 .tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a.bg-zinc-900 { background: var(--tf-ocean); border-color: var(--tf-ocean); color: var(--tf-on-ocean); }
 .tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a:not(.bg-zinc-900) { background: var(--tf-ice); border-color: var(--tf-ice-border); color: var(--tf-ocean); }
@@ -505,6 +507,8 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tf-docs-error { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 0; }
 .tf-docs-filter-grid { --ui-control-height: 48px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
 .tf-docs-label { font-weight: 600; color: var(--tf-ink); }
+/* A native select ignores min-height in WebKit: draw it like the search box beside it. */
+.tf-docs-filter-grid select.tf-input { appearance: none; -webkit-appearance: none; padding-right: 36px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236b8296' stroke-width='2'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; }
 .tf-docs-row { text-align: left; width: 100%; min-width: 0; cursor: pointer; border-left: 4px solid var(--tf-ocean); }
 .tf-docs-row:hover { background: var(--tf-subtle); }
 .tf-docs-row-title { font-size: 16px; line-height: 1.35; font-weight: 700; color: var(--tf-ink); overflow-wrap: anywhere; }

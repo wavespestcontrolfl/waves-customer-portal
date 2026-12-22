@@ -37,6 +37,7 @@ const logger = require('../services/logger');
 const { noStore } = require('../middleware/no-store');
 const { hadCompletedAssessmentLook } = require('../services/assessment-booking');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
+const { alertStuck, emptyTimesReason, failedStatusReason } = require('../services/booking-page-alert');
 
 const router = express.Router();
 router.use(noStore);
@@ -123,8 +124,14 @@ async function assessmentEligibility(estimate, data, conn = db) {
   // own check, inspection-public.js).
   const visit = await inspection().findOpenVisit(conn, customer.id, { assessmentOnly: true });
   if (visit) return { state: 'already_booked', customer, visit };
-  if (await suppressedByFirstVisitTreats(estimate, data, conn)) return { state: 'gone' };
-  if (await hadCompletedAssessmentLook(conn, estimate)) return { state: 'gone' };
+  const { rodentInspectionFeeApplies } = require('../services/estimate-consultation-offer');
+  for (const refuses of [
+    () => suppressedByFirstVisitTreats(estimate, data, conn),
+    () => hadCompletedAssessmentLook(conn, estimate),
+    () => rodentInspectionFeeApplies(conn, estimate, data),
+  ]) {
+    if (await refuses()) return { state: 'gone' };
+  }
   return { state: 'ok', customer };
 }
 
@@ -208,6 +215,14 @@ function sendBlocked(res, blocked) {
   return res.status(503).json({ error: blocked.booking_unavailable ? 'booking_unavailable' : 'service_area_unavailable' });
 }
 
+function alertStuckOn(resolved, reason, { req = null, pick = null } = {}) {
+  const { estimate, customer } = resolved || {};
+  alertStuck({ req, page: 'assessment', reason, subject: { type: 'estimate', id: customer && estimate?.id }, customerId: customer?.id, person: customer || {}, pick });
+}
+
+// `blocked` holds the times (no answer yet), or is the terminal `gone`, which is not a failure.
+const blockedReason = (blocked, reason) => (blocked.state === 'gone' ? null : reason);
+
 function send(res, resolved) {
   return resolved.status ? res.status(resolved.status).json(resolved.body) : res.json(resolved.body);
 }
@@ -225,7 +240,10 @@ router.get('/:token', readLimiter, async (req, res, next) => {
     const resolved = await resolveRequest(req.params.token);
     if (resolved.body) return send(res, resolved);
     const setup = await bookingSetup(resolved.customer, resolved.lead, resolved.leadId);
-    if (setup.blocked) return res.json(setup.blocked);
+    if (setup.blocked) {
+      alertStuckOn(resolved, blockedReason(setup.blocked, 'times_failed'), { req });
+      return res.json(setup.blocked);
+    }
     let availability = null;
     try {
       const built = await inspection().buildAvailabilityForLead(setup.location, {
@@ -236,6 +254,7 @@ router.get('/:token', readLimiter, async (req, res, next) => {
     } catch (err) {
       logger.error(`[estimate-assessment] availability failed for estimate ${resolved.estimate.id}: ${err.code || err.name || 'error'}`);
     }
+    alertStuckOn(resolved, emptyTimesReason(availability), { req });
     return res.json({
       state: 'ok',
       lead: resolved.lead,
@@ -366,11 +385,16 @@ function officeNote(estimate, customerNote) {
 router.post('/:token', commitLimiter, async (req, res, next) => {
   const { date, time, notes, invalid } = inspection().parseCommitBody(req.body);
   if (invalid) return res.status(400).json({ error: 'date (YYYY-MM-DD) and time (HH:00) required' });
+  const pick = { date, startTime: time };
+  let resolved = null;
   try {
-    const resolved = await resolveRequest(req.params.token);
+    resolved = await resolveRequest(req.params.token);
     if (resolved.body) return send(res, resolved);
     const setup = await bookingSetup(resolved.customer, resolved.lead, resolved.leadId);
-    if (setup.blocked) return sendBlocked(res, setup.blocked);
+    if (setup.blocked) {
+      alertStuckOn(resolved, blockedReason(setup.blocked, 'confirm_failed'), { pick });
+      return sendBlocked(res, setup.blocked);
+    }
     const windowFailure = inspection().commitWindowFailure(date, setup.range, setup.catalog);
     if (windowFailure) return res.status(windowFailure.status).json({ error: windowFailure.error });
 
@@ -417,16 +441,23 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
         const visit = await inspection().findOpenVisit(db, resolved.customer.id, { assessmentOnly: true });
         if (visit) return res.json(await alreadyBookedBody(visit, resolved.lead));
       }
+      // The county-roll address refusal: every other time would be refused too, so it is never a taken slot.
+      if (result.code === 'ADDRESS_UNVERIFIED') {
+        alertStuckOn(resolved, 'address_unverified', { pick });
+        return res.status(409).json(inspection().addressUnverifiedBody(result.error));
+      }
       // A slot race, the customer's pin moved under the booking fence, or the line changed (a relink, a changed
       // service interest): fresh times at the current pin, for the estimate and its linked lead as they are NOW.
       if (result.status === 409) return sendSlotTakenNow(req.params.token, res, result.error);
-      return res.status(result.status || 500).json({ error: result.error || 'Booking is temporarily unavailable — please text or call us.' });
+      alertStuckOn(resolved, failedStatusReason(result.status), { pick });
+      return res.status(result.status || 500).json({ error: result.error });
     }
     return res.json(await inspection().finishCommittedBooking({
       result, notes: officeNote(resolved.estimate, notes), date, bookingSlot: slot,
     }));
   } catch (err) {
     next(err);
+    alertStuckOn(resolved, 'confirm_failed', { pick });
   }
 });
 

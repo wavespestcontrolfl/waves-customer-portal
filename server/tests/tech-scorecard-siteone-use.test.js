@@ -87,6 +87,24 @@ describe('tech-scorecard-siteone-use', () => {
       expect(res.totals.actualCost).toBe(1160);
     });
 
+    test('prices a product from its vendor package when no unit cost is stored, as job costing does', () => {
+      const res = evaluateProductUse([
+        {
+          productId: 'p1', name: 'Boxed trap', unit: 'each', costPerUnit: 2, costUnit: 'each',
+          expectedQty: 10, actualQty: 0, serviceCount: 5, buyCount: 0,
+        },
+        {
+          productId: 'p2', name: 'Bottled spray', unit: 'fl_oz', costPerUnit: null, costUnit: null,
+          bestPrice: '78.00', unitSizeOz: '78', containerSize: '78 oz', // $1 a fl oz
+          expectedQty: 100, actualQty: 100, serviceCount: 50, buyCount: 2,
+        },
+      ]);
+      // $20 of traps not bought and $100 of spray bought in line: $100 of $120. Without the vendor price only
+      // the $20 of traps would count, and the score would be 0.
+      expect(res.totals).toMatchObject({ expectedCost: 120, actualCost: 100 });
+      expect(res.score).toBe(93.33);
+    });
+
     test('penalizes under-spraying (splash-and-dash) when SiteOne buys fall well below protocol', () => {
       const res = evaluateProductUse([
         {
@@ -341,8 +359,11 @@ describe('tech-scorecard-siteone-use', () => {
                 product_id: 'prod-igr',
                 product_name: 'Tekko Pro',
                 inventory_unit: 'fl_oz',
-                cost_per_unit: '3.00',
-                cost_unit: 'fl_oz',
+                cost_per_unit: null, // no stored unit cost: priced from the vendor package, $3 a fl oz
+                cost_unit: null,
+                best_price: '96.00',
+                unit_size_oz: '32',
+                container_size: '32 oz',
                 usage_amount: '1',
                 usage_unit: 'fl_oz',
                 usage_per_1000sf: '0.2', // 2 fl_oz on 10,000 sq ft lot
@@ -363,7 +384,8 @@ describe('tech-scorecard-siteone-use', () => {
       expect(res.score).toBe(100);
       expect(res.products.find((p) => p.productId === 'prod-bif')).toBeUndefined();
       expect(res.products.find((p) => p.productId === 'prod-scion').expectedQty).toBe(3);
-      expect(res.products.find((p) => p.productId === 'prod-igr').expectedQty).toBe(2);
+      expect(res.products.find((p) => p.productId === 'prod-igr')).toMatchObject({ expectedQty: 2, expectedCost: 6 });
+      expect(mockConn.raw.mock.calls[1][0]).toMatch(/pc\.best_price,\s+pc\.unit_size_oz,\s+pc\.container_size/);
     });
 
     test('rejects invalid technicianId or inverted window', async () => {

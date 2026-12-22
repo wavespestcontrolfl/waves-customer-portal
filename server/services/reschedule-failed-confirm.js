@@ -70,4 +70,4 @@ function answerRefusal(res, err, pick) {
   alertOffice(err, pick);
 }
 
-module.exports = { FAILED_CONFIRM_MESSAGE, answerRefusal, alertOffice };
+module.exports = { FAILED_CONFIRM_MESSAGE, answerRefusal, alertOffice, dayAndTime };
