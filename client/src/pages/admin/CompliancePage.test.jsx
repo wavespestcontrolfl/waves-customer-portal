@@ -142,7 +142,7 @@ describe('CompliancePage Staff authentication', () => {
     renderCompliance();
 
     fireEvent.click(screen.getByRole('button', { name: 'Applications' }));
-    fireEvent.change(screen.getByLabelText('Product name'), { target: { value: 'Synthetic product' } });
+    fireEvent.change(screen.getByLabelText('Search applications by product'), { target: { value: 'Synthetic product' } });
 
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => (
       String(url).includes('/api/admin/compliance-v2/applications?')
@@ -170,11 +170,51 @@ describe('CompliancePage Staff authentication', () => {
     expect(readBlob).not.toHaveBeenCalled();
     expect(click).not.toHaveBeenCalled();
     fail = false;
+    const timers = vi.spyOn(globalThis, 'setTimeout');
     fireEvent.click(screen.getByRole('button', { name: 'Export for DACS' }));
     await waitFor(() => expect(click).toHaveBeenCalledOnce());
     expect(createObjectURL).toHaveBeenCalledWith(blob);
+    // The download is still reading the file when the click returns: it is let go of later.
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    timers.mock.calls.find(([, delay]) => delay === 40000)[0]();
     expect(revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-export');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('exports the dates the list shows, and pages the list from its total', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:synthetic-export'), revokeObjectURL: vi.fn() }));
+    const downloads = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function click() { downloads.push(this.download); });
+    const urls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      urls.push(String(url));
+      return String(url).includes('/report/export')
+        ? { ok: true, status: 200, blob: async () => new Blob(['Date,Product'], { type: 'text/csv' }) }
+        : { ok: true, json: async () => ({ applications: [], total: 60 }) };
+    }));
+    renderCompliance('/admin/compliance?tab=applications');
+    fireEvent.click(screen.getByRole('button', { name: 'Applications' }));
+    const exported = () => urls.filter((url) => url.includes('/report/export'));
+
+    // All dates: the list sends no date; the export is asked for every date, not the server's "this year" default.
+    expect(await screen.findByText('1–25 of 60 applications')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Export for DACS' }));
+    await waitFor(() => expect(downloads).toEqual(['dacs-report-all-dates.csv']));
+    expect(exported()[0]).toContain('startDate=2000-01-01&endDate=2999-12-31');
+
+    const year = new Date().getFullYear();
+    fireEvent.change(screen.getByLabelText('Dates'), { target: { value: 'last_year' } });
+    await waitFor(() => expect(urls.some((url) => url.includes(`/applications?startDate=${year - 1}-01-01&endDate=${year - 1}-12-31`))).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Export for DACS' }));
+    await waitFor(() => expect(downloads[1]).toBe(`dacs-report-${year - 1}-01-01-to-${year - 1}-12-31.csv`));
+    expect(exported()[1]).toContain(`startDate=${year - 1}-01-01&endDate=${year - 1}-12-31`);
+
+    // 60 rows are three pages: the last page is reachable and the next one is not offered past it.
+    fireEvent.click(await screen.findByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(urls.some((url) => url.includes('offset=25'))).toBe(true));
+    fireEvent.click(await screen.findByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Page 3 of 3')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
   });
 
   it('edits a license in the shared dialog with the existing payload', async () => {
@@ -218,6 +258,20 @@ describe('CompliancePage Staff authentication', () => {
     expect(screen.queryByText('ID card and training')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Training log' })).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.every(([url]) => !String(url).includes('training'))).toBe(true);
+  });
+
+  it('shows why the server refused a license save, and keeps the dialog open', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    const technician = { id: '11111111-1111-4111-8111-111111111111', name: 'Fixture technician', license: 'OLD-1', licenseExpiry: '2027-02-01', licenseCategories: [], licenseStatus: 'active' };
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => (init?.method === 'PUT'
+      ? { ok: false, status: 400, json: async () => ({ error: 'fl_applicator_license must be 50 characters or fewer' }) }
+      : { ok: true, json: async () => (String(url).endsWith('/licenses') ? { technicians: [technician] } : {}) })));
+    renderCompliance('/admin/compliance?tab=licenses');
+    await screen.findByText('Fixture technician');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit license' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save the license — fl_applicator_license must be 50 characters or fewer");
+    expect(screen.getByRole('dialog', { name: 'Edit license' })).toBeInTheDocument();
   });
 
   // The server adds the blocks only for a technician with a hire date.
@@ -302,7 +356,15 @@ describe('CompliancePage Staff authentication', () => {
         }),
       ));
 
+      // A logged day is part of the legal record: removing one asks first, and the way out removes nothing.
+      const deletes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE').length;
       fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+      expect(await screen.findByText('Remove the GHP training day of 10/2/2026 (8 hours)?')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove day' })).not.toBeInTheDocument());
+      expect(deletes()).toBe(0);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Remove day' }));
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
         `/api/admin/compliance-v2/licenses/${ID}/training-days/d1`,
         expect.objectContaining({ method: 'DELETE' }),
@@ -338,6 +400,16 @@ describe('CompliancePage Staff authentication', () => {
       expect(html).toContain('Syllabus &lt;script&gt;x&lt;/script&gt;');
       expect(html).toContain('Certified operator in charge');
       expect(html).not.toContain('<script>');
+
+      // A print page that did not open says so, and the message clears once it does open.
+      const opened = window.open;
+      vi.stubGlobal('open', vi.fn(() => null));
+      fireEvent.click(screen.getByRole('button', { name: 'Print' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('The print page did not open.');
+      vi.stubGlobal('open', opened);
+      fireEvent.click(screen.getByRole('button', { name: 'Print' }));
+      await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+      expect(print).toHaveBeenCalledTimes(2);
     });
   });
 });
@@ -506,43 +578,93 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     expect(screen.queryByText('No lawn customers found')).not.toBeInTheDocument();
   });
 
-  it('runs the limits check for the customer tapped in the list', async () => {
+  const lawnCustomer = {
+    customerId: 'cust-np', customerName: 'Pat Example', city: 'North Port', jurisdictions: ['north_port', 'sarasota_county'],
+    lawnType: 'St. Augustine', nitrogenAppsYTD: 1, blackoutActive: true,
+  };
+  const limitRows = [
+    { limitId: 'l1', productName: 'Sample Herbicide', limitType: 'annual_max_apps', limitValue: 2, limitUnit: 'applications', currentUsage: 1, status: 'warning', severity: 'hard_block', description: 'Example cap' },
+    { limitId: 'l2', productName: 'Sample Fungicide', limitType: 'min_interval_days', limitValue: '14.0000', limitUnit: 'days', currentUsage: null, status: 'ok', severity: 'warning', description: 'Example interval' },
+    { limitId: 'l3', matchType: 'moa_group', matchValue: '3A', limitType: 'moa_rotation_max', limitValue: 2, currentUsage: null, status: 'not_evaluated', severity: 'warning', description: 'Example rotation' },
+  ];
+
+  it('runs the limits check for the customer tapped in the list: what needs a look first, the rest folded', async () => {
     const urls = [];
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       urls.push(String(url));
-      if (String(url).includes('/nitrogen-status')) {
-        return ok({ activeBlackoutCount: 1, blackoutPeriods: [], customers: [{
-          customerId: 'cust-np', customerName: 'Pat Example', city: 'North Port', jurisdictions: ['north_port', 'sarasota_county'],
-          lawnType: 'St. Augustine', nitrogenAppsYTD: 1, blackoutActive: true,
-        }] });
-      }
-      return ok({ customerName: 'Pat Example', limits: [{ limitType: 'annual_max_apps', limitValue: 3, currentUsage: 1, status: 'ok', severity: 'info', description: 'Example' }] });
+      if (String(url).includes('/nitrogen-status')) return ok({ activeBlackoutCount: 1, blackoutPeriods: [], customers: [lawnCustomer] });
+      return ok({ customerName: 'Pat Example', limits: limitRows });
     }));
     renderCompliance('/admin/compliance?tab=limits');
     expect(await screen.findByText('North Port, Sarasota County')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Check limits for Pat Example' }));
-    expect(await screen.findByText('annual max apps')).toBeInTheDocument();
+    expect(await screen.findByText('Sample Herbicide')).toBeInTheDocument();
     expect(urls.some((url) => url.endsWith('/product-limits?customer_id=cust-np'))).toBe(true);
+    // The row names its product, rule and unit; the two rules that need no look sit in the folded part.
+    expect(screen.getByText('Yearly applications')).toBeInTheDocument();
+    expect(screen.getByText('2 applications')).toBeInTheDocument();
+    const folded = screen.getByText('Other rules (2)').closest('details');
+    expect(folded).not.toHaveAttribute('open');
+    expect(folded).not.toContainElement(screen.getByText('Sample Herbicide'));
+    expect(folded).toContainElement(screen.getByText('Sample Fungicide'));
+    expect(folded).toContainElement(screen.getByText('14 days'));
+    // A rule this page does not judge never reads "ok".
+    expect(folded).toContainElement(screen.getByText('not checked here'));
+    expect(folded).toContainElement(screen.getByText('MOA group 3A'));
   });
 
-  it('shows a failed Check Limits for the submitted customer and clears the old result', async () => {
+  it('one search box narrows the lawn list and finds any other customer; a failed check names the customer and can be retried', async () => {
     let limitsFail = false;
+    const urls = [];
     vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (String(url).includes('/product-limits')) {
-        return limitsFail ? fail(503) : ok({ customerName: 'Synthetic Customer', limits: [{ limitType: 'annual_max_apps', limitValue: 4, currentUsage: 1, status: 'ok' }] });
+      urls.push(String(url));
+      if (String(url).includes('/product-limits')) return limitsFail ? fail(503) : ok({ customerName: 'Synthetic Customer', limits: [] });
+      if (String(url).includes('/admin/customers?search=')) {
+        return ok({ customers: [
+          { id: 'cust-1', firstName: 'Synthetic', lastName: 'Customer', city: 'Fixture City' },
+          { id: 'cust-2', firstName: 'Second', lastName: 'Sample', city: 'Fixture City' },
+          { id: 'cust-np', firstName: 'Pat', lastName: 'Example', city: 'North Port' },
+        ] });
       }
-      return ok({ customers: [] });
+      return ok({ customers: [lawnCustomer] });
     }));
     renderCompliance('/admin/compliance?tab=limits');
-    fireEvent.change(screen.getByPlaceholderText('Customer ID…'), { target: { value: 'cust-1' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Check Limits' }));
-    expect(await screen.findByText('Synthetic Customer')).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Check limits for Pat Example' });
+
+    fireEvent.change(screen.getByLabelText('Search customers'), { target: { value: 'Fixture' } });
+    // The lawn list holds only open lawn visits: nobody there matches, and the other customers are offered.
+    expect(await screen.findByText('No lawn customers match the search')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Check limits for Synthetic Customer' }));
+    expect(await screen.findByRole('heading', { name: 'Synthetic Customer' })).toBeInTheDocument();
+    expect(screen.getByText('Nothing at or near a limit')).toBeInTheDocument();
+    expect(urls.some((url) => url.endsWith('/product-limits?customer_id=cust-1'))).toBe(true);
+    // A customer already in the lawn list is not offered a second time.
+    expect(screen.queryByRole('button', { name: 'Check limits for Pat Example' })).not.toBeInTheDocument();
 
     limitsFail = true;
-    fireEvent.change(screen.getByPlaceholderText('Customer ID…'), { target: { value: 'cust-2' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Check Limits' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check limits for customer cust-2 — HTTP 503");
-    expect(screen.queryByText('Synthetic Customer')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Check limits for Second Sample' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check limits for Second Sample — HTTP 503");
+    expect(screen.queryByRole('heading', { name: 'Synthetic Customer' })).not.toBeInTheDocument();
     expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
+    limitsFail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { name: 'Synthetic Customer' })).toBeInTheDocument();
+    expect(urls.filter((url) => url.endsWith('/product-limits?customer_id=cust-2'))).toHaveLength(2);
+  });
+
+  it('lists the products behind the dashboard warning number', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).includes('/nitrogen-status') ? ok({ activeBlackoutCount: 0, blackoutPeriods: [] }) : ok({
+      warningCount: 2, recentApplications: [], warnings: [
+        { productId: 'p1', productName: 'Sample Herbicide', applied: 2, cap: 2, rollingYear: false, customerName: 'Alex Sample', customerCount: 4 },
+        { productId: 'p2', productName: 'Sample Growth Regulator', applied: 1, cap: 2, rollingYear: true, customerName: 'Pat Example', customerCount: 1 },
+      ],
+    }))));
+    renderCompliance();
+    expect(await screen.findByText('At or near a yearly limit')).toBeInTheDocument();
+    expect(screen.getByText('2 of 2 this year')).toBeInTheDocument();
+    expect(screen.getByText('Alex Sample and 3 more')).toBeInTheDocument();
+    expect(screen.getByText('At the limit')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 in 365 days')).toBeInTheDocument();
+    expect(screen.getByText('One left')).toBeInTheDocument();
   });
 });
