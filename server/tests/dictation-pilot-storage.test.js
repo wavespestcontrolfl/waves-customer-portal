@@ -61,6 +61,16 @@ describe('dictation pilot storage', () => {
     for (const text of [meta.heard, saved.finalText]) expect(text.replace(/\D/g, '')).not.toContain('41111111');
   });
 
+  test.each([
+    ['a word in the middle', 'four one one one one one one one then one one one one one one one one'],
+    ['digit groups and words', 'four one one one and 1111 then 1111 and after that 1111'],
+    ['part of a number beside card talk', 'her visa starts 4111 and then 11 and then 1111'],
+  ])('a card readback with %s drops the whole text and the recording', async (_name, words) => {
+    const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
+    expect(meta).toMatchObject({ audioKey: null, audioWithheld: 'card_number', heard: '[removed: possible card number]' });
+    expect((await savePilotEdit(edit({ finalText: words }), deps)).finalText).toBe('[removed: possible card number]');
+  });
+
   test('card numbers are scrubbed from every edit field', async () => {
     await savePilotEdit(edit({ editPairs: [{ before: `x ${CARD}`, after: `y ${CARD}` }], finalText: `z ${CARD}` }), deps);
     expect([...s3.store.values()][0]).toMatchObject({ ServerSideEncryption: 'AES256' });
@@ -81,7 +91,7 @@ describe('dictation pilot storage', () => {
 
   test.each([
     ['a phone number', 'call 941-555-0100'], ['a number with slashes', 'call 941/555/0100'], ['a number read with pauses', 'call 941, 555, 0100'], ['a local number', 'call 555-0100'], ['a local number run together', 'call 5550100'], ['a local number with a pause', 'call 555, 0100'],
-    ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'], ['a half-spoken email', 'write jane at example.com'], ['a spoken dot co email', 'write jane at example dot co'], ['an email with spaces', 'write jane @ example.com'],
+    ['a mixed local number', 'call five five five 0100'], ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'], ['a half-spoken email', 'write jane at example.com'], ['a spoken dot co email', 'write jane at example dot co'], ['another email ending', 'write jane at example.io'], ['an email with spaces', 'write jane @ example.com'],
     ['a private link', 'pay portal.wavespestcontrol.com/l/Ab12'],
   ])('%s is taken out of the words and keeps the recording out', async (_name, words) => {
     const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
@@ -95,8 +105,11 @@ describe('dictation pilot storage', () => {
     expect((await savePilotEdit(edit({ finalText: 'call 555-0100, 2 pm' }), deps)).finalText).toBe('call [redacted-phone], 2 pm');
   });
 
-  test('ordinary visit words with numbers keep their text and audio', async () => {
-    const words = 'Used 6 ounces of Talstar on 12/22/2026 at 2:30, 1,200 square feet, two or three spots, gate code 7731, one two three';
+  test.each([
+    ['Used 6 ounces of Talstar on 12/22/2026 at 2:30, 1,200 square feet, two or three spots, gate code 7731, one two three'],
+    ['Treated 3,500 sq ft with 24 oz in 12 gallons, front 2500 back 3100 side 1200, 3 spots'],
+    ['the card on file is fine, see you at 2:30 on 12/22/2026'],
+  ])('ordinary words with numbers keep their text and audio: %s', async (words) => {
     expect(await savePilotClip(clip({ heard: words, formattedText: words }), deps)).toMatchObject({ heard: words, formattedText: words, audioWithheld: null });
   });
 

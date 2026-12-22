@@ -42,12 +42,13 @@ const EDIT_ACTIONS = new Set(['submitted', 'discarded']);
 // time or in groups with pauses ("941, 555, 0100", "nine four one five five five ..."), a 7-digit local
 // number, and "name at gmail dot com" or "name at gmail.com".
 const SAID_NUMBER_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7})(?:[\s,.()-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7}))*\b/gi;
-const SAID_EMAIL_RE = /\b[\w.+-]+(?:\s+at\s+|\s*@\s*)[\w-]+(?:\s+dot\s+[a-z]{2,}|\.(?:com|co|net|org|edu|gov|us))\b/gi;
+const SAID_EMAIL_RE = /\b[\w.+-]+(?:\s+at\s+|\s*@\s*)[\w-]+(?:\s+dot\s+|\.)[a-z]{2,}\b/gi;
 const LOCAL_PHONE_RE = /(?<!\d[,.]?)\b(?:\d{3}[\s.,/-]+)?\d{3}[\s.,/-]*\d{4}\b/g;
 function maskSaidNumber(run) {
   const parts = run.match(/[a-z]+|\d+/gi).map((p) => (/\d/.test(p) ? p : '0'));
   const digits = parts.join('').length;
-  const isPhone = digits >= 10 || (digits >= 7 && parts.every((p) => p.length === 1));
+  // Seven digits: all said singly, or three said singly and then the last four together.
+  const isPhone = digits >= 10 || (digits >= 7 && /^1+4?$/.test(parts.map((p) => p.length).join('')));
   return isPhone ? '[redacted-phone]' : run;
 }
 
@@ -56,10 +57,33 @@ function maskSaidNumber(run) {
 const plainCharacters = (text) => String(text || '').normalize('NFKC')
   .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\p{Pd}\u2212]/gu, '-').replace(/\p{Zs}/gu, ' ');
 
+// Fail closed where the card scrubber needs a clean run: 8+ digits in words that talk about a card, or 15+
+// digits said singly or in groups of 4 or more with at most 3 words between them, lose the whole text, not one
+// span. Dates, clock times and amounts like 1,200 are not card digits.
+const CARD_WORDS_RE = /\b(?:card|credit|debit|visa|mastercard|amex|discover|cvv|cvc|security code|expir\w*)\b/i;
+const NOT_CARD_DIGITS_RE = /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}:\d{2}\b|\b\d{1,3}(?:,\d{3})+\b/g;
+const DIGIT_TOKEN_RE = /^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d+)$/i;
+function looksLikeCardReadback(text) {
+  const digitsOf = (w) => (DIGIT_TOKEN_RE.test(w) ? w.replace(/[a-z]+/i, '0').length : 0);
+  const sizes = (text.replace(NOT_CARD_DIGITS_RE, ' ').match(/[a-z]+|\d+/gi) || []).map(digitsOf);
+  let run = 0;
+  let gap = 0;
+  let longest = 0;
+  for (const n of sizes) {
+    const counts = n === 1 || n >= 4;
+    gap = counts ? 0 : gap + 1;
+    if (gap > 3) run = 0;
+    if (counts) run += n;
+    longest = Math.max(longest, run);
+  }
+  return longest >= 15 || (CARD_WORDS_RE.test(text) && sizes.reduce((sum, n) => sum + n, 0) >= 8);
+}
+
 /** Every word this pilot keeps or compares goes through here: links first, while their digits are still whole. */
 function cleanPilotText(text) {
   const links = newState();
   const { text: noCards, count } = scrubPansDetailed(redactString(plainCharacters(text), links));
+  if (looksLikeCardReadback(noCards)) return { text: '[removed: possible card number]', cards: count + 1, contacts: false };
   const clean = redactContact(noCards).replace(SAID_NUMBER_RE, maskSaidNumber)
     .replace(LOCAL_PHONE_RE, '[redacted-phone]').replace(SAID_EMAIL_RE, '[redacted-email]');
   return { text: clean, cards: count, contacts: links.links + links.privateLinks > 0 || clean !== noCards };
