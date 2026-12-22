@@ -41,6 +41,15 @@ function entryNames(entry) {
     .filter((name) => name.length);
 }
 
+// The catalog is fixed while the server runs, so the names are worked out once.
+let named = null;
+function namedEntries() {
+  named ||= catalog.listEntries().map((entry) => ({
+    entry, names: entryNames(entry), not: (entry.not_matches || []).map(words), host: HOST_KINDS.has(entry.kind),
+  }));
+  return named;
+}
+
 function speciesSnippet(entry) {
   const checks = fieldChecksForSpecies(entry.slug);
   return [
@@ -53,17 +62,20 @@ function speciesSnippet(entry) {
 }
 
 // Entries with a name whose every word is in the question, the fullest name first,
-// so "whitefly on ficus" finds Ficus Whitefly and not every whitefly.
+// so "whitefly on ficus" finds Ficus Whitefly and not every whitefly. Drafts take
+// part in the match and are dropped last: a question that names a draft gets no
+// entry, never a different approved one with a shorter name.
 function searchApprovedSpecies(query) {
   const asked = words(query);
-  const hits = catalog.listEntries().filter(isApproved).flatMap((entry) => {
+  const hits = namedEntries().flatMap(({ entry, names, not, host }) => {
     // "Plaster bagworm" is an indoor casebearer, not the outdoor bagworm.
-    if ((entry.not_matches || []).some((phrase) => within(words(phrase), asked))) return [];
-    const [matched] = entryNames(entry).filter((name) => within(name, asked)).sort((a, b) => b.length - a.length);
-    return matched ? [{ entry, matched, host: HOST_KINDS.has(entry.kind) }] : [];
+    if (not.some((phrase) => within(phrase, asked))) return [];
+    const [matched] = names.filter((name) => within(name, asked)).sort((a, b) => b.length - a.length);
+    return matched ? [{ entry, matched, host }] : [];
   });
   return hits
     .filter(({ matched }) => !hits.some((other) => other.matched.length > matched.length && within(matched, other.matched)))
+    .filter(({ entry }) => isApproved(entry))
     .sort((a, b) => Number(a.host) - Number(b.host) || b.matched.length - a.matched.length)
     .slice(0, MAX_SPECIES)
     .map(({ entry }) => ({ title: speciesTitle(entry), category: 'pest_id', snippet: speciesSnippet(entry) }));

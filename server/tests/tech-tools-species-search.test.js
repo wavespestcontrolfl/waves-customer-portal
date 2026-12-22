@@ -55,6 +55,22 @@ describe('search_knowledge_base and the approved Pest ID entries', () => {
     }
   });
 
+  test('across every name in the catalog, no name brings up a different species', () => {
+    const title = (e) => (e.scientific_name ? `${e.common_name} (${e.scientific_name})` : e.common_name);
+    const owners = new Map();
+    for (const e of catalog.listEntries()) {
+      for (const name of [e.common_name, e.common_name.split('(')[0].trim(), ...(e.aka || []), ...e.aliases]) {
+        const key = name.toLowerCase();
+        owners.set(key, (owners.get(key) || new Set()).add(title(e)));
+      }
+    }
+    const wrong = [...owners].filter(([name, own]) => titles(name).some((t) => !own.has(t))).map(([name]) => name);
+    // "Leaf spots" shows the shrub and the palm entry: both are leaf spots.
+    expect(wrong).toEqual(['leaf spots']);
+    const unfound = catalog.listEntries().filter(catalog.isApproved).filter((e) => !titles(e.common_name).includes(title(e)));
+    expect(unfound.map((e) => e.slug)).toEqual([]);
+  });
+
   test('names match whole words, singular or plural, most specific first, two at most', () => {
     expect(titles('aphids on my hibiscus').some((t) => t.startsWith('Aphid'))).toBe(true);
     expect(titles('pink hibiscus mealybug')[0]).toMatch(/^Pink Hibiscus Mealybug/);
@@ -64,7 +80,7 @@ describe('search_knowledge_base and the approved Pest ID entries', () => {
     expect(titles('ants, roaches, ticks, fleas, wasps and spiders').length).toBeLessThanOrEqual(2);
     expect(titles('what is my schedule today')).toEqual([]);
     // A host named in a common name's parentheses is not a name on its own.
-    expect(titles('aphids on palms')[0]).toMatch(/^Aphid/);
+    expect(titles('mealybugs on a palm')).toEqual([expect.stringMatching(/^Mealybug/)]);
     expect(titles('brown grass in the lawn')).toEqual([]);
     expect(titles('magnesium deficiency on a palm')).toEqual([expect.stringMatching(/^Magnesium Deficiency \(palm\)/)]);
     // A group's name picks no single species; a nickname of one thing still does.
