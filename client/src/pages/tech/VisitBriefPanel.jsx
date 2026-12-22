@@ -258,8 +258,8 @@ const alertRowStyle = (a, split) => {
 const FLAG_AMBER = { border: '#fcd34d', title: '#854d0e', badge: '#fef3c7' };
 const flagButtonStyle = (filled, busy) => ({
   minHeight: 44, flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: busy ? 'default' : 'pointer',
-  border: `1px solid ${filled ? DARK.teal : DARK.border}`, background: filled ? DARK.teal : 'transparent',
-  color: filled ? DARK.onAccent : DARK.text, opacity: busy ? 0.6 : 1,
+  border: `1px solid ${filled ? 'var(--waves-gold-border, #e0bd00)' : DARK.border}`, background: filled ? 'var(--waves-gold, #ffd700)' : 'transparent',
+  color: filled ? 'var(--waves-gold-ink, #04395e)' : DARK.text, opacity: busy ? 0.6 : 1,
 });
 
 function flagLine(status, saved) {

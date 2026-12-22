@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { visitMoneySummary } from "../../pages/tech/visitBrief";
+import { useAdminPortalShellClass } from "../tech/fieldPortal";
 
-const ink = "#18181b";
-const muted = "#71717a";
-const border = "#e4e4e7";
+const ink = "var(--cp-text, #18181b)";
+const muted = "var(--cp-muted, #71717a)";
+const border = "var(--cp-border, #e4e4e7)";
 const rowStyle = { display: "flex", justifyContent: "space-between", gap: 12, padding: "9px 0", alignItems: "flex-start" };
 const moneyStyle = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 const buttonStyle = { background: "transparent", border: 0, color: ink, minHeight: 44, padding: "8px 0", cursor: "pointer", font: "inherit", textDecoration: "underline", textUnderlineOffset: 3 };
@@ -95,7 +96,7 @@ export default function CompletionPricingCard({ service, adminFetch, onReviewCha
 
 
   if (!loading && !error && !data) return null; // Gate off.
-  return <section aria-label="Estimate and pricing for this service" style={{ fontFamily: "Roboto, Arial, sans-serif", fontSize: 14, lineHeight: 1.45, color: ink, background: "#fff", border: `1px solid ${border}`, borderRadius: 12, overflow: "hidden", marginBottom: 20 }}>
+  return <section aria-label="Estimate and pricing for this service" style={{ fontFamily: "Roboto, Arial, sans-serif", fontSize: 14, lineHeight: 1.45, color: ink, background: "var(--cp-card, #fff)", border: `1px solid ${border}`, borderRadius: 12, overflow: "hidden", marginBottom: 20 }}>
     <div style={{ ...rowStyle, padding: "14px 16px" }}><span style={{ fontWeight: 500, fontSize: 16 }}>Estimate & pricing</span></div>
     {loading && <div role="status" style={{ padding: "0 16px 14px", color: muted }}>Loading this service’s price…</div>}
     {error && <div role="status" style={{ padding: "0 16px 14px" }}>{error}<br /><button type="button" style={buttonStyle} onClick={() => setRetry((n) => n + 1)} disabled={disabled}>Retry pricing</button></div>}
@@ -107,7 +108,7 @@ export default function CompletionPricingCard({ service, adminFetch, onReviewCha
       {data.lines.map((line) => <ServicePrice key={line.jobLineId} line={line} apply={apply} />)}
       {data.appointmentDiscount && <div style={{ padding: "0 16px", borderTop: `1px solid ${border}` }}><DiscountRow discount={(apply && data.proposedAppointmentDiscount) || data.appointmentDiscount} note="Entire appointment · Already recorded" /></div>}
       {data.canApply && <label style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "12px 16px", borderTop: `1px solid ${border}`, cursor: disabled ? "default" : "pointer" }}>
-        <input type="checkbox" checked={apply} disabled={disabled} onChange={(event) => setApply(event.target.checked)} style={{ width: 20, height: 20, accentColor: ink, flexShrink: 0 }} />
+        <input type="checkbox" checked={apply} disabled={disabled} onChange={(event) => setApply(event.target.checked)} style={{ width: 20, height: 20, accentColor: "var(--cp-accent, #18181b)", flexShrink: 0 }} />
         <span>Apply eligible discounts when completing<div style={{ color: muted, marginTop: 3 }}>This application only. Nothing is saved yet.</div></span>
       </label>}
       <JobCharge service={service} data={data} apply={apply} />
@@ -119,6 +120,8 @@ export default function CompletionPricingCard({ service, adminFetch, onReviewCha
 
 function EstimateSourceDialog({ data, onClose, returnFocusRef }) {
   const sourceDialogRef = useRef(null);
+  // Drawn on the body, outside the finish form: it takes the same classes to keep the colors.
+  const portalClass = [useAdminPortalShellClass(), "waves-complete-panel"].filter(Boolean).join(" ");
   useEffect(() => {
     const close = (event) => {
       if (event.key === "Escape") { event.stopPropagation(); onClose(); }
@@ -133,8 +136,8 @@ function EstimateSourceDialog({ data, onClose, returnFocusRef }) {
     return () => { document.removeEventListener("keydown", close, true); returnFocusRef.current?.focus(); };
   }, [onClose, returnFocusRef]);
 
-  return createPortal(<div role="presentation" style={{ position: "fixed", inset: 0, zIndex: 1200, background: "#0007", display: "flex", alignItems: "center", justifyContent: "center", padding: "calc(16px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px))" }} onClick={() => onClose()}>
-      <div ref={sourceDialogRef} role="dialog" aria-modal="true" aria-label="Linked estimate for this job" style={{ fontFamily: "Roboto, Arial, sans-serif", lineHeight: 1.45, background: "white", color: ink, borderRadius: 10, width: "100%", maxWidth: 580, maxHeight: "100%", overflow: "auto", fontSize: 14 }} onClick={(event) => event.stopPropagation()}>
+  return createPortal(<div role="presentation" className={portalClass} style={{ position: "fixed", inset: 0, zIndex: 1200, background: "#0007", display: "flex", alignItems: "center", justifyContent: "center", padding: "calc(16px + env(safe-area-inset-top, 0px)) 16px calc(16px + env(safe-area-inset-bottom, 0px))" }} onClick={() => onClose()}>
+      <div ref={sourceDialogRef} role="dialog" aria-modal="true" aria-label="Linked estimate for this job" style={{ fontFamily: "Roboto, Arial, sans-serif", lineHeight: 1.45, background: "var(--cp-card, #fff)", color: ink, borderRadius: 10, width: "100%", maxWidth: 580, maxHeight: "100%", overflow: "auto", fontSize: 14 }} onClick={(event) => event.stopPropagation()}>
         <div style={{ ...rowStyle, padding: 16 }}><h2 style={{ fontSize: 18, fontWeight: 500, margin: 0 }}>Linked estimate · {data.estimate.reference || "Accepted"}</h2><button type="button" autoFocus aria-label="Close estimate" onClick={() => onClose()} style={{ ...buttonStyle, minWidth: 44, textDecoration: "none" }}>×</button></div>
         {data.lines.map((line) => <ServicePrice key={line.jobLineId} line={line} apply={false} />)}
         <div style={{ padding: 16, borderTop: `1px solid ${border}` }}>
@@ -177,8 +180,8 @@ function JobCharge({ service, data, apply }) {
   const label = data.alreadyInvoiced ? "Recorded service price" : data.completedPrice ? "Completed application price" : siblingNeedsReview ? "Needs review before charging" : siblingCollectible ? "Combined trip invoice due" : noCharge ? "No charge for this application" : covered ? "Covered application" : "Charge for this application";
   const note = data.alreadyInvoiced ? "Already invoiced · Check job billing" : siblingNeedsReview ? "Combined-trip invoice needs review — resolve on Customer 360" : covered || noCharge || siblingCollectible ? billing.headline : "Before applicable tax or payment fees";
   const paymentNotes = { payer: "Billed to the payer", auto_charge: "Invoice then Auto Pay · Nothing charged yet" };
-  return <div style={{ ...rowStyle, padding: "14px 16px", background: "#f4f4f5", alignItems: "center" }}>
-    <div><span style={{ fontWeight: 500, color: flagged ? "#92400E" : ink }}>{label}</span><div style={{ color: flagged ? "#92400E" : muted, marginTop: 3 }}>{note}</div>
+  return <div style={{ ...rowStyle, padding: "14px 16px", background: "var(--cp-subtle, #f4f4f5)", alignItems: "center" }}>
+    <div><span style={{ fontWeight: 500, color: flagged ? "var(--cp-warn, #92400E)" : ink }}>{label}</span><div style={{ color: flagged ? "var(--cp-warn, #92400E)" : muted, marginTop: 3 }}>{note}</div>
       {paymentNotes[billing.kind] && <div style={{ color: muted, marginTop: 3 }}>{paymentNotes[billing.kind]}</div>}
     </div>
     <span style={{ ...moneyStyle, fontSize: 26, fontWeight: 500 }}>{fmt(amount)}</span>
