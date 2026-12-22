@@ -148,6 +148,44 @@ describe('token-health-ops ($0 active integration checks)', () => {
     expect((await checkOpsPlatform('sentry', upsert)).status).toBe('expired');
   });
 
+  describe('Cloudflare Browser asks the account address, then the user address', () => {
+    const ACCOUNT_URL = 'https://api.cloudflare.com/client/v4/accounts/acct%2F1/tokens/verify';
+    const USER_URL = 'https://api.cloudflare.com/client/v4/user/tokens/verify';
+    const active = () => okJson({ success: true, result: { status: 'active' } });
+    const refused = (status = 401) => okJson({ success: false, errors: [{ code: 1000, message: 'Invalid API Token' }] }, status);
+    const calledUrls = () => global.fetch.mock.calls.map(([url]) => url);
+
+    beforeEach(() => {
+      process.env.CF_ACCOUNT_ID = 'acct/1';
+      process.env.CF_BROWSER_RENDERING_TOKEN = 'cf-tok';
+    });
+
+    test('a company key passes on the account address alone', async () => {
+      global.fetch.mockImplementation(async (url) => (url === ACCOUNT_URL ? active() : refused()));
+      expect((await checkOpsPlatform('cloudflare_browser', upsert)).status).toBe('healthy');
+      expect(calledUrls()).toEqual([ACCOUNT_URL]);
+    });
+
+    test('a personal key passes on the user address', async () => {
+      global.fetch.mockImplementation(async (url) => (url === USER_URL ? active() : refused()));
+      expect((await checkOpsPlatform('cloudflare_browser', upsert)).status).toBe('healthy');
+      expect(calledUrls()).toEqual([ACCOUNT_URL, USER_URL]);
+    });
+
+    test('expired only when both addresses refuse the key', async () => {
+      global.fetch.mockResolvedValueOnce(refused(401)).mockResolvedValueOnce(refused(403));
+      expect(await checkOpsPlatform('cloudflare_browser', upsert)).toMatchObject({ status: 'expired', lastError: 'Invalid API Token' });
+    });
+
+    test('an outage on either address is error, not expired', async () => {
+      global.fetch.mockResolvedValueOnce(okJson({}, 503)).mockResolvedValueOnce(refused());
+      expect(await checkOpsPlatform('cloudflare_browser', upsert)).toMatchObject({ status: 'error', lastError: 'HTTP 503' });
+
+      global.fetch.mockResolvedValueOnce(refused()).mockRejectedValueOnce(new Error('The operation was aborted due to timeout'));
+      expect(await checkOpsPlatform('cloudflare_browser', upsert)).toMatchObject({ status: 'error', lastError: 'The operation was aborted due to timeout' });
+    });
+  });
+
   test('Cloudflare Turnstile checks every configured widget secret and catches a bad second widget', async () => {
     process.env.TURNSTILE_SECRET_KEY = JSON.stringify([
       { hostname: 'wavespestcontrol.com', secret: 'ts-secret-1' },
