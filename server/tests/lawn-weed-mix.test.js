@@ -10,7 +10,7 @@ jest.mock('../services/fawn-weather', () => ({ getCurrent: jest.fn() }));
 const engine = require('../services/waveguard-plan-engine');
 const { resolvePropertyCoordinates } = require('../services/property-coordinates');
 const { getCurrent } = require('../services/fawn-weather');
-const { SURFACTANT_MAX_TEMP_F, weedMixGroup, buildWeedMix, sprayedGallonsFreeze, sprayedGallonsOf } = require('../services/lawn-weed-mix');
+const { SURFACTANT_MAX_TEMP_F, weedMixGroup, buildWeedMix, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf } = require('../services/lawn-weed-mix');
 
 const LEAD = 'p-lead';
 const CERT = 'p-member';
@@ -349,5 +349,51 @@ describe('the gallons sprayed on the visit record', () => {
     expect(sprayedGallonsFreeze(undefined)).toEqual({});
     expect(sprayedGallonsOf(JSON.stringify(notes), 'P-LEAD')).toBe(1.5);
     expect([sprayedGallonsOf(notes, CERT), sprayedGallonsOf('not json', LEAD), sprayedGallonsOf(null, LEAD)]).toEqual([null, null, null]);
+  });
+});
+
+describe('reserviceWeedMix: the month\'s mix for a sheet with no plan', () => {
+  const gates = require('../config/feature-gates');
+  const grass = require('../services/lawn-product-grass-warnings');
+  const protocols = require('../services/lawn-protocol-operating-layer');
+  const lead = { productId: LEAD, ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2 };
+  const read = () => reserviceWeedMix(svc, {});
+  beforeEach(() => {
+    jest.spyOn(gates, 'lawnSpotRulesLive').mockReturnValue(true);
+    jest.spyOn(gates, 'lawnV13Live').mockReturnValue(true);
+    jest.spyOn(grass, 'loadVisitGrassProfile').mockResolvedValue({ grassType: 'st_augustine' });
+    jest.spyOn(protocols, 'getProtocolWindowContext').mockResolvedValue({});
+    jest.spyOn(protocols, 'summarizeProtocolContext').mockReturnValue({ products: addOns().map(({ product, gates: rowGates }) => ({ productId: product.id, productName: product.name, applicationMode: 'spot', gates: rowGates })) });
+    engine.v13ProtocolRows.mockReturnValue(new Map([
+      [LEAD, { ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2, gates: {} }],
+      [REPL, { ratePer1000: 0.149, rateUnit: 'oz', carrierGalPer1000: 1, gates: {} }],
+    ]));
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  test('the lead mix with the program\'s rates and water, read for the visit\'s own month', async () => {
+    const { mixes } = await read();
+    expect(mixes).toHaveLength(1);
+    expect(mixes[0].items.map((i) => i.productId)).toEqual([LEAD, CERT, SURF]);
+    expect(mixes[0].items[0]).toMatchObject(lead);
+    expect(protocols.getProtocolWindowContext.mock.calls[0][1]).toMatchObject({ grassTrack: 'st_augustine', serviceDate: new Date('2026-10-05T16:00:00.000Z') });
+  });
+  test('at a yearly limit nothing is taken away: the replacement first, then the lead with the limit\'s own words', async () => {
+    capped(LEAD);
+    const { mixes } = await read();
+    expect(mixes.map((mix) => mix.items.map((i) => i.productId))).toEqual([[REPL], [LEAD, CERT, SURF]]);
+    expect(mixes[1].note).toBe('limit');
+    capped(LEAD, REPL);
+    expect((await read()).mixes.map((mix) => mix.items[0].productId)).toEqual([LEAD]);
+  });
+  test('no mix (the sheet keeps its product boxes): a gate off, no grass on file, no staged weed rows, a failed read', async () => {
+    gates.lawnSpotRulesLive.mockReturnValueOnce(false);
+    expect(await read()).toBeNull();
+    grass.loadVisitGrassProfile.mockResolvedValueOnce({ grassType: null });
+    expect(await read()).toBeNull();
+    protocols.summarizeProtocolContext.mockReturnValueOnce({ products: [] });
+    expect(await read()).toBeNull();
+    protocols.getProtocolWindowContext.mockRejectedValueOnce(new Error('down'));
+    expect(await read()).toBeNull();
   });
 });

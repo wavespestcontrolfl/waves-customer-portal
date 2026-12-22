@@ -8,6 +8,7 @@ import { formatETTime } from '../../lib/timezone';
 import { interleaveWithReminders, techStopMinutes } from '../../components/schedule/inlineReminders';
 import EmailBouncedNote from '../../components/schedule/EmailBouncedNote';
 import { TechRouteReminderCard } from '../../components/schedule/InlineReminderCard';
+import { UnfinishedPriorVisitsStrip } from '../../components/tech/UnfinishedVisits';
 import { TechFieldWinCardSlot } from '../../components/techRewards/TechLeanScoreboardCards';
 
 // Today's tool gaps (/api/tech/truck-check `gaps`) by the
@@ -204,41 +205,6 @@ function SideColumn({ handoffCards, scheduleChanges, truckCheck, timeClock, hide
       {!hideTimeClock && timeClock && <div className="tf-area-clock">{timeClock}</div>}
       <div className="tf-area-follow">{followThrough}</div>
     </div>
-  );
-}
-
-function UnfinishedPriorVisitsStrip({ visits = [] }) {
-  if (!Array.isArray(visits) || !visits.length) return null;
-  const onSite = visits.filter((v) => v.status === 'on_site');
-  const enRoute = visits.filter((v) => v.status === 'en_route');
-  const ordered = [...onSite, ...enRoute];
-  return (
-    <section className="tf-card" aria-label="Unfinished visits from prior days">
-      <div className="tf-card-top">
-        <strong>Unfinished visits ({ordered.length})</strong>
-        <span className="tf-muted">
-          {[onSite.length ? `${onSite.length} on site` : '', enRoute.length ? `${enRoute.length} en route` : ''].filter(Boolean).join(' · ')}
-        </span>
-      </div>
-      <div className="tf-list">
-        {ordered.map((visit) => {
-          const href = `/admin/dispatch?tab=schedule&date=${encodeURIComponent(visit.scheduledDate)}&completeService=${encodeURIComponent(visit.id)}&completeSheet=1`;
-          const badge = visit.status === 'on_site' ? 'On site' : 'En route';
-          return (
-            <div key={visit.id} className="tf-stop" style={{ cursor: 'default' }}>
-              <span className="tf-stop-copy">
-                <span className="tf-muted">
-                  <strong>{badge}</strong> · {visit.scheduledDate}{visit.windowStart ? ` · ${visit.windowStart}` : ''}
-                </span>
-                <strong>{visit.customerName}</strong>
-                <span className="tf-muted">{visit.serviceType}{visit.addressLine1 ? ` · ${visit.addressLine1}` : ''}</span>
-              </span>
-              <a className="tf-button tf-button-primary" href={href}>Finish</a>
-            </div>
-          );
-        })}
-      </div>
-    </section>
   );
 }
 

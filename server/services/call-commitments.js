@@ -1972,9 +1972,11 @@ async function bookedVisit(conn, { after, until, customerId }) {
   return row ? { id: row.id, at: row.created_at } : null;
 }
 
-async function completedVisit(conn, { after, until, customerId }) {
+// A finished visit keeps a promise to schedule one only when it was created, or moved, after the promise
+// (`promisedFrom`): the next visit of a running plan was coming anyway.
+async function completedVisit(conn, { after, until, customerId, promisedFrom }) {
   if (!customerId) return null;
-  const row = await conn("scheduled_services")
+  const row = await require("./schedule-visit-proof").whereMadeSince(conn("scheduled_services"), conn, promisedFrom)
     .where({ customer_id: customerId, status: "completed" })
     .where("completed_at", ">", after)
     .where("completed_at", "<=", until)
@@ -3156,7 +3158,7 @@ async function resolveScheduleVisit(ctx) {
   const direct = await conn("scheduled_services")
     .where("source_call_log_id", call.id)
     .where("created_at", ">", after)
-    .whereNotIn("status", ["cancelled", "canceled"])
+    .whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
     .orderBy("created_at", "asc")
     .first("id", "created_at", "scheduled_date", "status");
   if (direct) return { kind: "appointment_booked", record_type: "scheduled_service", record_id: direct.id, matched_at: direct.created_at, strength: "direct", basis: "visit_booked_from_this_call" };
@@ -3170,7 +3172,7 @@ async function resolveScheduleVisit(ctx) {
     const noteCandidates = await conn("scheduled_services")
       .where("customer_id", customerId)
       .where("created_at", ">", after)
-      .whereNotIn("status", ["cancelled", "canceled"])
+      .whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
       .where(function matchCallIdNotes() {
         this.whereRaw("internal_notes ILIKE ? ESCAPE '\\'", [notePattern])
           .orWhereRaw("notes ILIKE ? ESCAPE '\\'", [notePattern]);
@@ -3308,7 +3310,9 @@ async function resolveFulfillment(conn, commitment, call) {
   // Evidence counts from the end of the call — or, for a callback card whose
   // obligation was RENEWED (reopened by staff, or edited into a new
   // promise), from that renewal (evidenceBoundary).
-  const after = await evidenceBoundary(conn, commitment, call);
+  // A visit staff booked while the caller was still on the line keeps a
+  // promise to schedule one, so that kind counts from the call's start.
+  const after = await evidenceBoundary(conn, commitment, call, commitment.kind === "schedule_visit" ? { endOf: () => started } : {});
   if (!started || Number.isNaN(started.getTime()) || !after) return null;
   const resolver = RESOLVERS[commitment.kind];
   if (!resolver) return null;
@@ -3319,7 +3323,7 @@ async function resolveFulfillment(conn, commitment, call) {
   // where an association that could close the promise starts to count, up to
   // the SAME window end: a later start never buys a new 14 days (a start past
   // the end leaves no association at all).
-  const evidence = { callId: call.id, phone, customerId, after, until };
+  const evidence = { callId: call.id, phone, customerId, after, until, promisedFrom: after };
   const from = associationCloses(commitment) ? associationFrom(commitment, after) : after;
   const associated = from === after ? evidence : { ...evidence, after: from };
   return resolver({ conn, commitment, call, after, until, phone, customerId, leadIds: leadIdsOf(call), evidence, associated });
@@ -3739,13 +3743,8 @@ async function listSlotKeptCallIds(conn) {
           OR ss.customer_id IS DISTINCT FROM cl.customer_id
           OR cc.due_at IS NULL
           OR ss.created_at >= cc.due_at
-          -- The call's end as callEndedAt reads it now: a booking made while
-          -- the call was still going (its duration posted after the proof)
-          -- is not evidence of the promise (codex #5081 r8 P2).
-          OR ss.created_at <= CASE
-               WHEN cl.bridged_at IS NOT NULL THEN cl.bridged_at + make_interval(secs => GREATEST(COALESCE(cl.duration_seconds, 0), 0))
-               WHEN cl.direction = 'inbound' THEN cl.created_at + make_interval(secs => GREATEST(COALESCE(cl.duration_seconds, 0), 0))
-               ELSE cl.created_at END
+          -- The call's start, as resolveFulfillment counts a schedule_visit.
+          OR ss.created_at <= cl.created_at
           OR to_char(ss.scheduled_date, 'YYYY-MM-DD') IS DISTINCT FROM to_char(cc.due_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD')
           OR to_char(ss.window_start, 'HH24:MI') IS DISTINCT FROM to_char(cc.due_at AT TIME ZONE 'America/New_York', 'HH24:MI')
           OR cc.kind IS DISTINCT FROM 'schedule_visit'

@@ -128,7 +128,7 @@ describe('TechNoticeFeed placement', () => {
     expect(screen.getByTestId('visit-notice')).toBeInTheDocument();
     expect(screen.queryByText('Estimate accepted')).toBeNull();
     fireEvent.click(within(screen.getByTestId('visit-notice')).getByRole('button', { name: 'Got it' }));
-    expect(await screen.findByRole('link', { name: 'View scoreboard' })).toHaveAttribute('href', '/admin/timetracking?tab=scoreboard');
+    expect(await screen.findByRole('link', { name: 'View scoreboard' })).toHaveAttribute('href', '/admin/dispatch?tab=scoreboard');
   });
 
   it('Today overview: every card renders in the page flow (no overlay), with the caps and summary lines', async () => {
