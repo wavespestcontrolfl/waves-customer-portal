@@ -84,7 +84,7 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 }
 
 /* Ask Waves: one bar under the phone header on every screen (owner 2026-12-21) */
-.admin-ask-bar {
+.admin-shell-v2 .admin-ask-bar {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; margin: 0 0 12px; padding: 0 14px;
   border: 1px solid var(--waves-ocean); border-radius: 10px; background: var(--waves-ice); color: var(--waves-ocean);
   font-family: inherit; font-size: 16px; font-weight: 500; text-align: left; cursor: pointer;

@@ -148,7 +148,7 @@ describe("Phone navigation during staff checks", () => {
     await act(async () => resolveOld(admin));
     expect(screen.queryByText("Inbox content")).toBeNull();
     await act(async () => verify(tech));
-    expect(labels()).toEqual(field);
+    expect(labels()).toEqual(technician);
     expect(counts()).toBe(2);
   });
 });
