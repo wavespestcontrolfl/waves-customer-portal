@@ -4,6 +4,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
+const { rescheduleRequestBoxLive } = require('../config/feature-gates');
 const { cutAtWord } = require('./admin-alert-compose');
 const { recordOwnerAlert } = require('./owner-alerts');
 const { dayAndTime } = require('./reschedule-failed-confirm');
@@ -82,7 +83,8 @@ async function runRescheduleLeftSweep() {
 }
 
 // A visit the customer can still ask about: one the page can move, or one only the office can.
-const canAsk = (elig) => Boolean(elig?.ok) || ['past', 'not_available', 'self_serve_notice', 'move_limit'].includes(elig?.reason);
+const canAsk = (elig) => rescheduleRequestBoxLive()
+  && (Boolean(elig?.ok) || ['past', 'not_available', 'self_serve_notice', 'move_limit'].includes(elig?.reason));
 
 // { ok } | { ok: false, status, error }. The office must have the words before the customer reads "sent".
 async function recordRequest(svc, message) {

@@ -59,6 +59,7 @@ const { recordPageView } = require('../services/customer-page-views');
 const failedConfirm = require('../services/reschedule-failed-confirm');
 const { alertStuck } = require('../services/booking-page-alert');
 const followUp = require('../services/reschedule-follow-up');
+const { rescheduleRequestBoxLive } = require('../config/feature-gates');
 
 // Token-keyed appointment data (address, visit window) — never cacheable.
 router.use(noStore);
@@ -1085,7 +1086,7 @@ router.get('/:token', async (req, res, next) => {
 
 // "None of these work": the customer's own words to the office, as one in-app alert. It never changes the visit.
 router.post('/:token/request', commitLimiter, async (req, res, next) => {
-  if (!TOKEN_RE.test(req.params.token || '')) return res.status(404).json({ error: 'Not found' });
+  if (!rescheduleRequestBoxLive() || !TOKEN_RE.test(req.params.token || '')) return res.status(404).json({ error: 'Not found' });
   const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
   if (!message || message.length > followUp.MAX_MESSAGE) {
     return res.status(400).json({ error: `Tell us what you need in ${followUp.MAX_MESSAGE} characters or less.` });

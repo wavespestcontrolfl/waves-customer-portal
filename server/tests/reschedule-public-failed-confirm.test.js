@@ -211,7 +211,9 @@ describe('POST /:token/request ("None of these work", owner 2026-12-21)', () => 
     });
     return { status: res.status, body: await res.json() };
   };
+  afterEach(() => { delete process.env.GATE_RESCHEDULE_REQUEST_BOX; });
   beforeEach(() => {
+    process.env.GATE_RESCHEDULE_REQUEST_BOX = 'true';
     const real = mockDb.getMockImplementation();
     mockDb.mockImplementation((table) => (table === 'notifications'
       ? { whereRaw: () => ({ count: async () => [{ count: '0' }] }) } : real(table)));
@@ -223,6 +225,12 @@ describe('POST /:token/request ("None of these work", owner 2026-12-21)', () => 
     expect(digest).toMatchObject({ audience: 'owner', metadata: { ownerAlert: 'reschedule-request' } });
     expect(digest.text).toContain('"Can we skip January?"');
     expect(mockReschedule).not.toHaveBeenCalled();
+  });
+
+  test('gate off: no route', async () => {
+    delete process.env.GATE_RESCHEDULE_REQUEST_BOX;
+    expect((await ask('hello')).status).toBe(404);
+    expect(mockDeliver).not.toHaveBeenCalled();
   });
 
   test('refuses empty or long words, a finished visit, and says so when the alert fails', async () => {

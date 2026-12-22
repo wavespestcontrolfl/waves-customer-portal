@@ -41,6 +41,7 @@ import { useGlassSurface } from '../glass/glass-engine';
 import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import SchedulePicker, { sameSlot, rankBestTimes, SchedulePickerStyles } from '../components/booking/SchedulePicker';
 import { etParts } from '../lib/timezone';
+import RescheduleRequestCard from '../components/booking/RescheduleRequestCard';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
 import {
   WAVES_SUPPORT_PHONE_DISPLAY,
@@ -781,65 +782,6 @@ const INELIGIBLE_COPY = {
 // First visit, third online move (owner 2026-10-09, GATE_RESCHEDULE_MOVE_LIMITS):
 // the office sets the time. Its own title and body: nothing went wrong.
 const MOVE_LIMIT_COPY = 'This visit has been moved a couple of times online, so our team will set the next time with you. Text or call and we\'ll get it sorted.';
-
-// "None of these work": the customer's words go to the office. It never changes the visit.
-const REQUEST_FAILED = `We couldn't send that just now. Please text or call us at ${WAVES_SUPPORT_PHONE_DISPLAY} and we'll help.`;
-function RequestCard({ token }) {
-  const [message, setMessage] = useState('');
-  const [status, setStatus] = useState('idle');
-  const [error, setError] = useState(null);
-  const send = async () => {
-    setStatus('sending');
-    setError(null);
-    try {
-      const res = await fetch(`${API_BASE}/public/reschedule/${token}/request`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: message.trim() }),
-      });
-      if (res.ok) { setStatus('sent'); return; }
-      const body = await res.json().catch(() => ({}));
-      setError(res.status >= 500 || res.status === 404 ? REQUEST_FAILED : body.error || REQUEST_FAILED);
-    } catch {
-      setError(REQUEST_FAILED);
-    }
-    setStatus('idle');
-  };
-  if (status === 'sent') {
-    return (
-      <Card>
-        <div role="status" style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>
-          <strong style={{ color: S.text }}>We got your message.</strong> Our team will call or text you. Your visit has not changed.
-        </div>
-      </Card>
-    );
-  }
-  return (
-    <Card>
-      <label htmlFor="reschedule-request" style={{ display: 'block', fontSize: 18, fontWeight: 600, color: S.text, marginBottom: 6 }}>None of these work?</label>
-      <div id="reschedule-request-help" style={{ fontSize: 16, color: S.body, lineHeight: 1.55, marginBottom: 12 }}>
-        Tell us what you need, such as a later week or a pause. Our team will call or text you. This does not change your visit.
-      </div>
-      <textarea
-        id="reschedule-request"
-        aria-describedby="reschedule-request-help"
-        value={message}
-        onChange={(e) => setMessage(e.target.value)}
-        maxLength={500}
-        rows={3}
-        style={{ width: '100%', boxSizing: 'border-box', resize: 'vertical', border: '1px solid #E7E2D7', borderRadius: 10, padding: '10px 12px', font: 'inherit', fontSize: 16, color: S.text, background: '#fff' }}
-      />
-      {error ? <div role="alert" style={{ marginTop: 8, fontSize: 16, color: '#B42318', lineHeight: 1.5 }}>{error}</div> : null}
-      <button
-        type="button"
-        data-glass="chip"
-        onClick={send}
-        disabled={!message.trim() || status === 'sending'}
-        style={{ ...PRIMARY_CTA, background: COLORS.white, color: COLORS.glassNavy, border: '1px solid #E7E2D7', width: 'auto', padding: '0 20px', marginTop: 12 }}
-      >
-        {status === 'sending' ? 'Sending…' : 'Send to our team'}
-      </button>
-    </Card>
-  );
-}
 
 function IneligibleCard({ data }) {
   const reasonCopy = INELIGIBLE_COPY[data?.reason] || INELIGIBLE_COPY.not_available;
@@ -1868,7 +1810,7 @@ const FLOWS = {
     loadErrorTitle: "We couldn't load that appointment",
     // A card when the loaded state cannot proceed to the picker, else null.
     blocked: (data, { token }) => (data?.state !== 'reschedulable'
-      ? <><IneligibleCard data={data} />{data?.canAsk ? <RequestCard token={token} /> : null}</>
+      ? <><IneligibleCard data={data} /><RescheduleRequestCard token={token} data={data} /></>
       : null),
     Hero: RescheduleHero,
     Success: ({ result, data }) => <RescheduleSuccessCard result={result} service={data?.service} waitingPick={!!data?.customerPick} />,
@@ -2759,10 +2701,9 @@ function ScheduleFlowPage({ flow }) {
         />
       </>)}
       </CustomerPickGate>
-      {data?.canAsk ? <RequestCard token={token} /> : null}
-      {flow === 'reservice' && data?.location_review_required
-        ? null
-        : <HelpCard>Don&apos;t see a time that works? Text or call {WAVES_SUPPORT_PHONE_DISPLAY} and our team will fit you in.</HelpCard>}
+      <RescheduleRequestCard token={token} data={data} />
+      {!(flow === 'reservice' && data?.location_review_required)
+        && <HelpCard>Don&apos;t see a time that works? Text or call {WAVES_SUPPORT_PHONE_DISPLAY} and our team will fit you in.</HelpCard>}
     </Page>
   );
 }
