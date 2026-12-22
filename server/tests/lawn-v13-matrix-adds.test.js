@@ -28,7 +28,10 @@ describe('the three tracks carry the same adds', () => {
       const withoutAddOns = (visits) => visits.map(({ addOns, ...visit }) => visit);
       expect(withoutAddOns(v13[track].visits)).toEqual(withoutAddOns(v13.st_augustine.visits));
       expect(v13[track].notes).toEqual(v13.st_augustine.notes);
-      expect(v13[track].safety_rules).toEqual(v13.st_augustine.safety_rules);
+      // The SpeedZone ban is St. Augustine only (owner 2026-12-22).
+      const withoutBan = (rules) => rules.filter((line) => !line.startsWith('SpeedZone Southern:'));
+      expect(v13[track].safety_rules.length - withoutBan(v13[track].safety_rules).length).toBe(track === 'st_augustine' ? 1 : 0);
+      expect(withoutBan(v13[track].safety_rules)).toEqual(withoutBan(v13.st_augustine.safety_rules));
     }
   });
 

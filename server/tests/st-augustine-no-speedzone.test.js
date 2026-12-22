@@ -22,6 +22,13 @@ describe('no SpeedZone on St. Augustine', () => {
     for (const text of mentions) expect(text).toMatch(/^(⚠ )?No SpeedZone on any variety of this grass/);
   });
 
+  // The protocol page and the tank sheet print the live plan's own safety_rules, not the static list, when the plan has them.
+  test('the live v13 plan states the ban in its safety rules, for St. Augustine only', () => {
+    const ban = 'SpeedZone Southern: never on any St. Augustine lawn, whatever the variety (Waves rule).';
+    expect(v13.st_augustine.safety_rules).toContain(ban);
+    for (const track of ['bermuda', 'zoysia']) expect(JSON.stringify(v13[track])).not.toMatch(SPEEDZONE);
+  });
+
   // 2 x 0.085 oz per 1,000 sq ft is the label's yearly 0.17 oz, and both months carry K-Flow (Celsius never mixes with fertilizer).
   test('April and September name no replacement, so scheduled Celsius stays at January and July', () => {
     const scheduled = lawn.st_augustine.visits.filter((visit) => /celsius/i.test(visit.primary)).map((visit) => visit.month);
