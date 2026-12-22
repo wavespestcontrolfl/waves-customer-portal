@@ -168,7 +168,7 @@ export function mrrBridgeVerdict(m) {
   const drags = (m.contraction?.mrr || 0) + (m.churned?.mrr || 0);
   if (adds === 0 && drags === 0) {
     return {
-      happened: `${m.label}: recurring revenue held flat at ${usd(m.endMrr)} — no adds, no losses.`,
+      happened: `${m.label}: monthly dues held flat at ${usd(m.endMrr)} — no adds, no losses.`,
       action: "Flat MRR only compounds if you add to it — check Growth for the channel to feed.",
       tone: "neutral",
     };

@@ -13,7 +13,6 @@ import {
   RevenueTrendArea,
   fmtInt,
   fmtMoney,
-  fmtMoneyCompact,
 } from "../../../../components/dashboard/charts";
 import { formatETDate } from "../../../../lib/timezone";
 import DashboardSection from "../DashboardSection";
@@ -42,17 +41,9 @@ function googleReviewsHero(k) {
   };
 }
 
-function heroTiles(data, compare) {
-  const { kpis: k, mrr, recurringPlans: plans } = data;
-  const { atRisk, committed } = data.mrrBreakdown || {};
+function heroTiles(data) {
+  const { kpis: k, recurringPlans: plans } = data;
   return [
-    {
-      label: "Revenue this month",
-      value: fmtMoney(k.revenueMTD),
-      delta: compare?.deltas?.revenue ?? k.revenueChangePercent,
-      deltaSuffix: "% vs same days last month",
-      series: (data.revenueChart?.daily || []).map((d) => d.total),
-    },
     {
       label: "Active Customers",
       value: fmtInt(k.activeCustomers),
@@ -63,15 +54,6 @@ function heroTiles(data, compare) {
       label: "Recurring revenue a month",
       value: plans ? fmtMoney(plans.monthly) : "—",
       sub: plans ? `${fmtInt(plans.customers)} plan customers` : undefined,
-    },
-    {
-      // The monthly-dues billing lane only (#3669). Paused-autopay and overdue accounts will not bill,
-      // so name the part at risk.
-      label: "Monthly dues",
-      value: fmtMoney(mrr),
-      sub: atRisk > 0
-        ? `${fmtMoneyCompact(committed)} committed · ${fmtMoneyCompact(atRisk)} at risk`
-        : `${fmtMoneyCompact(mrr * 12)} a year`,
     },
     googleReviewsHero(k),
   ];
@@ -120,10 +102,11 @@ function LeadTiles({ kpis, kpiTargets, kpiHistory }) {
 function RevenueCard({ data, compare }) {
   const { deltas, period, against } = compare || {};
   const delta = deltas?.revenue;
+  const change = delta != null ? `${delta >= 0 ? "↑" : "↓"} ${Math.abs(delta)}% vs ${against.label.toLowerCase()}` : "vs same days last month";
   return (
     <ChartCard
       title={`Revenue — ${formatETDate(new Date(), { month: "long", year: "numeric" })}`}
-      sub={delta != null ? `${delta >= 0 ? "↑" : "↓"} ${Math.abs(delta)}% vs ${against.label.toLowerCase()}` : "vs same days last month"}
+      sub={`${fmtMoney(data.kpis.revenueMTD)} · ${change}`}
     >
       <RevenueTrendArea current={period?.series || data.revenueChart?.daily} prior={against?.series} />
     </ChartCard>
@@ -191,8 +174,8 @@ export default function GrowthSection({
 
       {/* Column steps follow the pane, not the viewport: the fixed sidebar takes 220-240px from md up. */}
       {loaded && (
-        <div className="mb-4 grid grid-cols-2 gap-3 md:mb-5 lg:grid-cols-3 xl:grid-cols-5 max-lg:[&>:last-child:nth-child(odd)]:col-span-2">
-          {heroTiles(data, compare).map((h) => <KpiSparklineTile key={h.label} {...h} />)}
+        <div className="mb-4 grid grid-cols-2 gap-3 md:mb-5 lg:grid-cols-3 max-lg:[&>:last-child:nth-child(odd)]:col-span-2">
+          {heroTiles(data).map((h) => <KpiSparklineTile key={h.label} {...h} />)}
         </div>
       )}
 

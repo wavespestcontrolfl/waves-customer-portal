@@ -1,6 +1,7 @@
 /**
  * Work and routes: four operating numbers a buyer of the business asks about, read live (no stored snapshot).
- * GET /api/admin/dashboard/ops-buyer-metrics returns them; the dashboard's "Work and routes" card shows them.
+ * GET /api/admin/dashboard/ops-buyer-metrics returns them: the Today scorecard shows 2 and 3,
+ * the Profit tab's "Owner reliance" card shows 1. No screen shows 4: the Callback Rate tile is the one callback number.
  * Read-only: it sends nothing, charges nothing and writes nothing.
  *
  *  1. Owner reliance
