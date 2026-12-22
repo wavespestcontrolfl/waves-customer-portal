@@ -429,7 +429,7 @@ export default function GBPManagement() {
         </Card>
       )}
       {/* Sub-tabs: parent groups + leaf sub-row */}
-      <div className="mb-2 u-mobile-slider flex flex-wrap justify-center max-md:justify-start gap-1">
+      <div className="mb-2 u-mobile-slider flex flex-wrap justify-center gap-1">
         {GBP_TAB_GROUPS.map((g) => {
           const badge = g.tabs.reduce(
             (s, k) => s + (subTabByKey[k]?.badge || 0),
@@ -448,7 +448,7 @@ export default function GBPManagement() {
         })}
       </div>
       {activeGroup.tabs.length > 1 && (
-        <div className="mb-4 u-mobile-slider flex flex-wrap justify-center max-md:justify-start gap-1">
+        <div className="mb-4 u-mobile-slider flex flex-wrap justify-center gap-1">
           {activeGroup.tabs.map((k) => {
             const t = subTabByKey[k];
             const isActive = subTab === k;

@@ -119,6 +119,9 @@
     padding-top: 2px;
     padding-bottom: 4px;
   }
+  /* Doubled class: outranks a flex-wrap or ui-record-actions on the same row,
+     which otherwise come later in the built CSS and stack it. */
+  .u-mobile-slider.u-mobile-slider { flex-wrap: nowrap; }
   .u-mobile-slider::-webkit-scrollbar {
     display: none;
   }
@@ -128,6 +131,11 @@
     scroll-snap-align: start;
   }
 }
+
+/* Plain end or center alignment pushes the first button of an overflowing row
+   out of reach; safe alignment falls back to the start. */
+.u-mobile-slider.justify-end { justify-content: flex-start; justify-content: safe flex-end; }
+.u-mobile-slider.justify-center { justify-content: flex-start; justify-content: safe center; }
 
 /* Fade the side that still has buttons, so a cut-off one reads as "swipe", not
    as a broken screen (owner 2026-12-22). A row that fits has no scroll range,
