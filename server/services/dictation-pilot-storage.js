@@ -15,7 +15,7 @@ const { PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
 const config = require('../config');
 const featureGates = require('../config/feature-gates');
 const logger = require('./logger');
-const { scrubPansDetailed } = require('../utils/pan-scrub');
+const { scrubPansDetailed, CARD_CONTEXT_RE, CVV_KEYWORD } = require('../utils/pan-scrub');
 const { redactContact } = require('../utils/redact-contact');
 const { redactString, newState } = require('../utils/signed-link-redaction');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -42,7 +42,7 @@ const EDIT_ACTIONS = new Set(['submitted', 'discarded']);
 // time or in groups with pauses ("941, 555, 0100", "nine four one five five five ..."), a 7-digit local
 // number, and "name at gmail dot com" or "name at gmail.com".
 const SAID_NUMBER_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7})(?:[\s,.()-]+(?:(?:um+|uh+|then|and|dash)[\s,.-]+)?(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7}))*\b/gi;
-const SAID_EMAIL_RE = /\b[\w.+-]+(?:\s+at\s+|\s*@\s*)[\w-]+(?:\s+dot\s+|\.)[a-z]{2,}\b/gi;
+const SAID_EMAIL_RE = /\b[\w.+-]+(?:\s+at\s+[\w-]+(?:\s+dot\s+|\.)|\s*@\s*[\w-]+(?:\s+dot\s+|\s*\.\s*))[a-z]{2,}\b/gi;
 const LOCAL_PHONE_RE = /(?<!\d[,.]?)\b(?:\d{3}[\s.,/-]+)?\d{3}[\s.,/-]*\d{4}\b/g;
 function maskSaidNumber(run) {
   const parts = run.match(/[a-z]+|\d+/gi).filter((p) => !FILLER_RE.test(p)).map((p) => (/\d/.test(p) ? p : '0'));
@@ -62,7 +62,7 @@ const plainCharacters = (text) => String(text || '').normalize('NFKC')
 // words that talk about a card or its code; 13+ digits in any grouping with only filler words between; or 15+
 // digits said singly or in groups of 4 or more with at most 3 words between. Spoken tens count as two digits.
 // Away from card talk, dates, clock times and 1,200 do not count.
-const CARD_WORDS_RE = /\b(?:cards?|credit|debit|visa|mastercard|amex|discover|cvv|cvc|security code|expir\w*)\b/i;
+const CARD_WORDS_RE = new RegExp(`${CARD_CONTEXT_RE.source}|\\b(?:${CVV_KEYWORD}|security\\s+code)`, 'i');
 const NOT_CARD_DIGITS_RE = /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}:\d{2}\b|\b\d{1,3}(?:,\d{3})+\b/g;
 const ONE_DIGIT_RE = /^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)$/i;
 const TWO_DIGIT_RE = /^(?:ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|double|triple)$/i;
