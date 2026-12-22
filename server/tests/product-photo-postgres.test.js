@@ -16,7 +16,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/photos', () => ({ putPhotoBuffer: jest.fn(), deletePhoto: jest.fn(), getViewUrl: jest.fn() }));
 
 const photos = require('../services/photos');
-const migration = require('../models/migrations/20261222170000_product_photo');
+const migration = require('../models/migrations/20261222180000_product_photo');
 const { setProductPhoto, productPhotoUrl } = require('../services/product-photos');
 
 jest.setTimeout(30000);
