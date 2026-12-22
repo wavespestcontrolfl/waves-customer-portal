@@ -34,6 +34,7 @@ import useDictationPending from "../../hooks/dictationPending";
 import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import DictationButton from "../tech/DictationButton";
 import AskBarTools from "./AskBarTools";
+import { WavesFace } from "../WavesIcons";
 import { Button, cn } from "../ui";
 import { useAdminPortalShellClass, useFieldPortalClass } from "../tech/fieldPortal";
 import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
@@ -217,6 +218,7 @@ export default function IntelligenceBarShell({
       )}
     >
       <div className="ask-bar__line">
+        <WavesFace className="ask-bar__face" />
         <textarea
           data-own-mic="true"
           ref={inputRef}
