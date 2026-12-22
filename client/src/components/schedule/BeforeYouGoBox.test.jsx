@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import BeforeYouGoBox from './BeforeYouGoBox';
 import { OnSiteContactSection } from './OnSiteContactRow';
@@ -28,6 +28,32 @@ describe('BeforeYouGoBox', () => {
   it('says so when the notes could not be read', async () => {
     render(<BeforeYouGoBox visitId="v1" request={vi.fn().mockRejectedValue(new Error('offline'))} />);
     expect(await screen.findByText("Couldn't load notes from calls.")).toBeInTheDocument();
+    cleanup();
+    const request = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(box({ lines: [line] }));
+    render(<BeforeYouGoBox visitId="v1" request={request} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Getting in:')).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't load notes from calls.")).not.toBeInTheDocument();
+  });
+
+  it('reads again on a refresh, keeps the old notes if that fails, and never lets a slow refresh undo a tap', async () => {
+    let answerSlow;
+    const request = vi.fn()
+      .mockResolvedValueOnce(box({ lines: [line] }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(() => new Promise((resolve) => { answerSlow = resolve; }))
+      .mockResolvedValueOnce(box({ lines: [{ ...line, state: 'done' }] }));
+    const { rerender } = render(<BeforeYouGoBox visitId="v1" request={request} refreshKey="a" />);
+    await screen.findByText('Getting in:');
+    rerender(<BeforeYouGoBox visitId="v1" request={request} refreshKey="b" />);
+    await screen.findByText("Couldn't load notes from calls.");
+    expect(screen.getByText('Getting in:')).toBeInTheDocument();
+    rerender(<BeforeYouGoBox visitId="v1" request={request} refreshKey="c" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark a note done or wrong' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done: Getting in' }));
+    await screen.findByText('Getting in (done):');
+    await act(async () => { answerSlow(box({ lines: [line] })); });
+    expect(screen.getByText('Getting in (done):')).toBeInTheDocument();
   });
 
   it('shows who said it and the calendar day, and keeps Done and Wrong away until asked for', async () => {

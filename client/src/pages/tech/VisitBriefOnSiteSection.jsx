@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MessageSquare, Phone } from 'lucide-react';
 import BeforeYouGoBox from '../../components/schedule/BeforeYouGoBox';
 import { resolveOnSiteContact } from '../../components/schedule/OnSiteContactRow';
@@ -294,11 +294,19 @@ function OnSiteContactCard({ service, services, line, lineUnknown, request, onBu
 
 /** Who is on site, then what callers said about getting in, for each visit still open at the stop. */
 export default function VisitBriefOnSiteSection(props) {
-  const { services, request } = props;
+  const { request, service } = props;
+  // A contact the office just added from the box shows at once; the next route refresh brings it on the row itself.
+  const [saved, setSaved] = useState({});
+  const onContact = useCallback((id, contact) => setSaved((was) => (was[id] === contact || (!was[id] && !contact) ? was : { ...was, [id]: contact })), []);
+  const withSaved = (m) => (m && !resolveOnSiteContact(m) && saved[m.id] ? { ...m, onSiteContact: saved[m.id] } : m);
+  const services = Array.isArray(props.services) ? props.services : [service].filter(Boolean);
+  const shown = services.map(withSaved);
   return (
     <>
-      <OnSiteContactCard {...props} />
-      {request && services.filter((m) => m.id && isActiveMember(m)).map((m) => <BeforeYouGoBox key={m.id} visitId={m.id} request={request} nameShown={Boolean(resolveOnSiteContact(m)?.name)} />)}
+      <OnSiteContactCard {...props} service={withSaved(service)} services={shown} />
+      {request && services.filter((m) => m?.id && isActiveMember(m)).map((m) => (
+        <BeforeYouGoBox key={m.id} visitId={m.id} request={request} refreshKey={m} onContact={onContact} nameShown={Boolean(resolveOnSiteContact(withSaved(m))?.name)} />
+      ))}
     </>
   );
 }

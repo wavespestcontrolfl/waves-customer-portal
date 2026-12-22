@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -28,6 +29,30 @@ describe('VisitBriefPanel — On-site contact display', () => {
     render(<VisitBriefPanel stop={{ ...stopOf(open), services: [open, done], liveCount: 2 }} detail={{ status: 'ready', byService: {} }} request={request} />);
     expect(await screen.findByText('Key is under the blue pot.')).toBeInTheDocument();
     await waitFor(() => expect(request.mock.calls.map(([path]) => path).filter((path) => path.endsWith('/visit-notes'))).toEqual(['/admin/schedule/svc-open/visit-notes']));
+  });
+
+  it('shows the contact the office just added, and reads the notes again when the route refreshes', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    const visit = { id: 'svc-open', status: 'confirmed', serviceType: 'Pest Control' };
+    const offer = { callId: 'c1', key: 'contact:ab', label: 'Call to get in', text: '', saidBy: 'Dana', saidOn: '2026-12-12', person: { name: 'Terry Sample', roleLabel: 'Tenant', phone: '(941) 555-0142' } };
+    const added = { lines: [], offers: [], contact: null, onSiteContact: { name: 'Terry Sample', role: 'tenant', roleLabel: 'Tenant', phone: '+19415550142' } };
+    let tapped = false;
+    const request = vi.fn(async (path, options) => {
+      if (!path.endsWith('/visit-notes')) return {};
+      if (options?.method === 'POST') tapped = true;
+      return tapped ? added : { lines: [], contact: null, offers: [offer] };
+    });
+    const panel = (service) => <VisitBriefPanel stop={stopOf(service)} detail={{ status: 'ready', byService: {} }} request={request} />;
+    const { rerender } = render(panel(visit));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to visit: Terry Sample' }));
+    expect(await screen.findByTestId('visit-brief-onsite-contact')).toHaveTextContent('Terry Sample');
+    expect(screen.getByTestId('visit-brief-onsite-contact').textContent).not.toContain('0142');
+    const reads = () => request.mock.calls.filter(([path, options]) => path.endsWith('/visit-notes') && !options).length;
+    expect(reads()).toBe(1);
+    rerender(panel(visit));
+    expect(reads()).toBe(1);
+    rerender(panel({ ...visit }));
+    await waitFor(() => expect(reads()).toBe(2));
   });
 
   it('shows on-site contact name and role FIRST and NEVER renders raw phone digits even if present on payload', () => {

@@ -40,22 +40,34 @@ function dayLabel(day) {
 }
 const source = (item) => [item.saidBy, dayLabel(item.saidOn)].filter(Boolean).join(', ');
 
-function useVisitNotes(visitId, request) {
+// refreshKey: a new value reads again (Today hands over its route row, which is replaced on every refresh).
+function useVisitNotes(visitId, request, refreshKey) {
   const [state, setState] = useState({ id: null, box: null, failed: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const current = useRef(visitId);
   current.current = visitId;
+  const [tries, setTries] = useState(0);
+  const taps = useRef(0);
   useEffect(() => {
     if (!visitId) return undefined;
     let live = true;
+    const before = taps.current;
+    // A read that began before a tap would put the old answer back.
+    const usable = () => live && before === taps.current;
     setError('');
     Promise.resolve(request(`/admin/schedule/${visitId}/visit-notes`))
-      .then((box) => { if (live) setState({ id: visitId, box, failed: false }); })
-      .catch((err) => { if (live) setState({ id: visitId, box: null, failed: err?.status !== 404 }); });
+      .then((box) => { if (usable()) setState({ id: visitId, box, failed: false }); })
+      .catch((err) => {
+        if (!usable()) return;
+        // A refresh that fails keeps what was read before, and says so.
+        const gone = err?.status === 404;
+        setState((was) => ({ id: visitId, box: gone || was.id !== visitId ? null : was.box, failed: !gone }));
+      });
     return () => { live = false; };
-  }, [visitId, request]);
+  }, [visitId, request, refreshKey, tries]);
   const tap = useCallback(async (item, action) => {
+    taps.current += 1;
     setBusy(true);
     setError('');
     try {
@@ -65,7 +77,7 @@ function useVisitNotes(visitId, request) {
       if (current.current === visitId) setError(err.message || 'That did not save. Try again.');
     } finally { setBusy(false); }
   }, [visitId, request]);
-  return { ...(state.id === visitId ? state : { box: null, failed: false }), busy, error, tap };
+  return { ...(state.id === visitId ? state : { box: null, failed: false }), busy, error, tap, retry: () => setTries((n) => n + 1) };
 }
 
 // The app's own button, at the field size (48 px) on every screen.
@@ -168,16 +180,18 @@ function BoxCard({ box, office, nameShown, className, error, ...taps }) {
   );
 }
 
-// children(contact) lets the office rail show the contact a tap just saved, without waiting for the schedule to reload.
-export default function BeforeYouGoBox({ visitId, request = staffRequest, className = '', nameShown = false, children = null }) {
+// children(contact) and onContact(contact) let the screen show the contact a tap just saved, without waiting for the schedule to reload.
+export default function BeforeYouGoBox({ visitId, request = staffRequest, className = '', nameShown = false, refreshKey = null, onContact = null, children = null }) {
   // The signed-in role, never the screen: a technician opens the same visit Details as the office.
   const office = useIsStaffAdmin();
-  const { box, failed, ...rest } = useVisitNotes(visitId, request);
+  const { box, failed, ...rest } = useVisitNotes(visitId, request, refreshKey);
+  const saved = box?.onSiteContact || null;
+  useEffect(() => { onContact?.(visitId, saved); }, [onContact, visitId, saved]);
   return (
     <>
-      {failed && <p style={{ ...S.muted, fontSize: 14, marginBottom: 10 }}>Couldn't load notes from calls.</p>}
+      {failed && <div style={{ ...S.foot, fontSize: 14 }}><p style={{ ...S.muted, flex: 1 }}>Couldn't load notes from calls.</p><Tap onClick={rest.retry}>Try again</Tap></div>}
       {box && <BoxCard key={visitId} box={box} office={office} nameShown={nameShown || typeof children === 'function'} className={className} busy={rest.busy} tap={rest.tap} error={rest.error} />}
-      {typeof children === 'function' ? children(box?.onSiteContact || null) : null}
+      {typeof children === 'function' ? children(saved) : null}
     </>
   );
 }
