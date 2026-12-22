@@ -663,13 +663,27 @@ async function checkSpendAndCrons(conn, nowDate) {
        OR (last_status = 'deploy_interrupted' AND updated_at >= NOW() - INTERVAL '24 hours')
     ORDER BY consecutive_failures DESC, job_name ASC LIMIT 10
   `);
-  const failedJobs = jobRes?.rows || [];
+  const jobs = jobRes?.rows || [];
+  const failedJobs = jobs.filter((j) => num(j.consecutive_failures) > 0);
+  const cutOffJobs = jobs.filter((j) => num(j.consecutive_failures) === 0);
   if (failedJobs.length > 0) {
     items.push({
       key: `failed-jobs:${failedJobs.map((j) => `${j.job_name}:${j.consecutive_failures}`).join(',')}`,
       bucket: 'adam',
       title: `${failedJobs.length} background cron${failedJobs.length === 1 ? '' : 's'} failing`,
-      detail: failedJobs.slice(0, 3).map((j) => `${j.job_name} (${j.consecutive_failures || j.last_status})`).join(', '),
+      detail: failedJobs.slice(0, 3).map((j) => `${j.job_name} (${j.consecutive_failures})`).join(', '),
+      dollarImpact: 0,
+      urgent48h: true,
+      link: '/admin/agents',
+    });
+  }
+  // A restart stopped these mid-run; the job itself did not fail.
+  if (cutOffJobs.length > 0) {
+    items.push({
+      key: `cut-off-jobs:${cutOffJobs.map((j) => j.job_name).join(',')}`,
+      bucket: 'adam',
+      title: `${cutOffJobs.length} background job${cutOffJobs.length === 1 ? '' : 's'} cut off by a code update`,
+      detail: cutOffJobs.slice(0, 3).map((j) => j.job_name).join(', '),
       dollarImpact: 0,
       urgent48h: true,
       link: '/admin/agents',
@@ -921,6 +935,7 @@ module.exports = {
     checkParkedZelleNotices,
     checkUnreadCriticalBells,
     checkPaymentsAndQuotes,
+    checkSpendAndCrons,
     checkHoldsPromisesComms,
     mapBriefHoldsAndPromises,
     dedupeUrgentCalls,
