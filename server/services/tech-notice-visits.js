@@ -1,6 +1,6 @@
 'use strict';
 const { UUID_PATTERN } = require('./tech-notice-scope');
-const { TECH_DEAD_ASSIGNMENT_STATUSES, techAccessCutoff } = require('./technician-visit-scope');
+const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
 const { excludeHeld } = require('./visit-hold');
 const { stampedLine2Sql } = require('./stamped-address');
 
@@ -42,22 +42,20 @@ async function attachCardVisits(cards, technicianId, conn) {
   const idsByCard = cards.map(cardVisitIds);
   const ids = [...new Set(idsByCard.flat())];
   if (!ids.length) return cards;
-  const rows = await excludeHeld(conn('scheduled_services as s'), 's')
-    .leftJoin('customers as c', 'c.id', 's.customer_id')
-    .whereIn('s.id', ids)
-    .where('s.technician_id', technicianId)
-    .whereNotIn('s.status', TECH_DEAD_ASSIGNMENT_STATUSES)
-    .where('s.scheduled_date', '>=', techAccessCutoff())
-    .whereRaw('NOT (s.customer_pick_by IS NOT NULL AND s.window_start IS NULL)')
+  const rows = await excludeHeld(technicianCurrentVisitFilter({ techRole: 'technician', technicianId }, conn('scheduled_services')))
+    .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
+    .whereIn('scheduled_services.id', ids)
+    .whereRaw('NOT (scheduled_services.customer_pick_by IS NOT NULL AND scheduled_services.window_start IS NULL)')
     .select(
-      's.id', 's.status', 's.customer_id', 's.service_type', 's.window_start', 's.window_end',
+      'scheduled_services.id', 'scheduled_services.status', 'scheduled_services.customer_id',
+      'scheduled_services.service_type', 'scheduled_services.window_start', 'scheduled_services.window_end',
       'c.first_name', 'c.last_name', 'c.phone',
-      conn.raw("to_char(s.scheduled_date, 'YYYY-MM-DD') as date"),
-      conn.raw('COALESCE(s.service_address_line1, c.address_line1) as line1'),
-      conn.raw(`${stampedLine2Sql('s', 'c')} as line2`),
-      conn.raw('COALESCE(s.service_address_city, c.city) as city'),
-      conn.raw('COALESCE(s.service_address_state, c.state) as state'),
-      conn.raw('COALESCE(s.service_address_zip, c.zip) as zip'),
+      conn.raw("to_char(scheduled_services.scheduled_date, 'YYYY-MM-DD') as date"),
+      conn.raw('COALESCE(scheduled_services.service_address_line1, c.address_line1) as line1'),
+      conn.raw(`${stampedLine2Sql('scheduled_services', 'c')} as line2`),
+      conn.raw('COALESCE(scheduled_services.service_address_city, c.city) as city'),
+      conn.raw('COALESCE(scheduled_services.service_address_state, c.state) as state'),
+      conn.raw('COALESCE(scheduled_services.service_address_zip, c.zip) as zip'),
     );
   const byId = new Map(rows.map((row) => [row.id, visitFacts(row)]));
   return cards.map((card, i) => {

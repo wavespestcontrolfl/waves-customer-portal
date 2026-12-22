@@ -407,8 +407,9 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     // Overwrite limit() to return rows directly (routes/tech-notifications awaits .limit(20))
     db.mockImplementation(() => {
       const chain = {};
-      for (const m of ['where', 'whereNull', 'whereNot', 'whereRaw', 'orderByRaw', 'orderBy']) chain[m] = jest.fn(() => chain);
+      for (const m of ['where', 'whereIn', 'whereNotIn', 'whereNull', 'whereNot', 'whereRaw', 'leftJoin', 'orderByRaw', 'orderBy']) chain[m] = jest.fn(() => chain);
       chain.limit = jest.fn(async () => [dbRow]);
+      chain.select = jest.fn(async () => []); // the card's visit: none in reach
       return chain;
     });
 
