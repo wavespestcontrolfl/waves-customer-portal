@@ -107,6 +107,8 @@ async function main() {
       else if (api === '/admin/messenger/summary') body = { unanswered: 0 };
       else if (api === '/admin/communications/blocked-numbers') body = { numbers: [] };
       else if (api === '/tech/rewards-scoreboard/availability') body = { available: false };
+      else if (api === '/admin/sms-templates') body = { templates: [] };
+      else if (api === '/admin/sms-templates/issues') body = { issues: [] };
       else if (api === '/admin/notification-events') body = { events: [{ event_key: 'fixture_automation', name: 'Synthetic automation', channels_expected: [], sms_templates: [] }], catalog: [] };
       else { status = 404; body = { error: 'Unmatched synthetic fixture' }; report.unmatched.push({ stage, method: request.method(), path: api, search: url.search }); }
       await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
@@ -196,9 +198,10 @@ async function main() {
       await page.getByRole('searchbox', { name: 'Customers search' }).waitFor();
       await shot(page, 'customers-desktop-1440');
       await page.goto(`${server.baseUrl}/admin/communications`);
-      await page.getByRole('button', { name: 'Automations', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Templates', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Promises', exact: true }).waitFor();
       await shot(page, 'communications-desktop-1440');
+      await page.getByRole('button', { name: 'Templates', exact: true }).click();
       await page.getByRole('button', { name: 'Automations', exact: true }).click();
       await page.getByRole('heading', { name: 'Synthetic automation', exact: true }).waitFor();
       await page.goto(`${server.baseUrl}/admin/communications#tab=events`);

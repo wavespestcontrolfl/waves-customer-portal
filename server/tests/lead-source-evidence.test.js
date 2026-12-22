@@ -1,5 +1,7 @@
 const {
+  EVIDENCE_KINDS,
   sourceEvidenceFromAttribution,
+  shownSourceForLead,
   sourceEvidenceForLead,
   sourceEvidenceLabelSql,
   withSourceEvidence,
@@ -240,13 +242,17 @@ describe('sourceEvidenceForLead', () => {
     })).toMatchObject({ kind: 'meta_ads', label: 'Meta Ads' });
   });
 
-  test('self-reported-only history stays unknown and says why', () => {
-    expect(sourceEvidenceForLead({ heard_about: 'google' })).toEqual({
-      kind: 'unknown',
-      label: 'Source unknown',
-      detail: 'Self-reported only',
-      basis: 'A self-reported answer exists, but no technical source evidence was captured.',
+  test('without proof, the caller’s own answer is shown as a self-report', () => {
+    expect(shownSourceForLead({ first_contact_channel: 'call', heard_about: 'google_search' })).toMatchObject({
+      kind: 'self_reported', label: 'Google search (caller said)', detail: 'Not verified',
     });
+    expect(EVIDENCE_KINDS.has('self_reported')).toBe(false);
+    expect(shownSourceForLead({ heard_about: 'not an allowed answer' })).toMatchObject({ kind: 'unknown', label: 'Source unknown' });
+  });
+
+  test('proof wins over the caller’s own answer', () => {
+    expect(shownSourceForLead({ first_contact_channel: 'call', source_type: 'gbp', heard_about: 'yelp' }).label).toBe('Google Business Profile');
+    expect(shownSourceForLead({ heard_about: 'yelp', extracted_data: { source_evidence: { kind: 'direct', label: 'Direct', basis: 'x' } } }).label).toBe('Direct');
   });
 
   test('known website and email placement retain useful historical labels', () => {
@@ -266,7 +272,7 @@ describe('sourceEvidenceForLead', () => {
 describe('call leads on website sources: only a call that dialed a website-only line proves a website visit', () => {
   const callLead = (dialed, extra = {}) => ({
     source_type: 'main_site', source_name: 'Main Site web-only line', source_channel: 'organic',
-    first_contact_channel: 'call', lead_type: 'inbound_call', call_dialed_phone: dialed, ...extra,
+    first_contact_channel: 'call', lead_type: 'inbound_call', dialed_phone: dialed, ...extra,
   });
 
   test('a call that dialed a website-only line proves a website visit, and the line names the site', () => {
@@ -343,7 +349,7 @@ describe('call leads on website sources: only a call that dialed a website-only 
   test('withSourceEvidence uses the dialed number but does not return it', () => {
     const [row] = withSourceEvidence([{ id: 1, ...callLead('+19412542617') }]);
     expect(row.source_evidence).toMatchObject({ label: 'Website' });
-    expect(row).not.toHaveProperty('call_dialed_phone');
+    expect(row).not.toHaveProperty('dialed_phone');
   });
 
   test('the sort SQL reads the dialed number and carries the website-only lines as bindings, after the evidence kinds', () => {
@@ -355,6 +361,29 @@ describe('call leads on website sources: only a call that dialed a website-only 
     expect(raw.bindings.slice(-websiteOnly.length)).toEqual(websiteOnly);
     expect(websiteOnly).toContain('9412542617');
     expect(websiteOnly).not.toContain('9412975749');
+  });
+});
+
+describe('text leads: the line that got the text decides', () => {
+  const textLead = (dialed, extra = {}) => ({
+    source_type: 'main_site', source_name: 'Main Site', source_channel: 'organic',
+    first_contact_channel: 'sms', lead_type: 'inbound_sms', dialed_phone: dialed, ...extra,
+  });
+
+  test('a text to a shared line is not a website visit', () => {
+    for (const number of ['+19412975749', '+19413187612', '+19412972817', null]) {
+      expect(sourceEvidenceForLead(textLead(number))).toMatchObject({ kind: 'unknown', label: 'Source unknown' });
+    }
+    expect(shownSourceForLead(textLead('+19412975749', { heard_about: 'yelp' })).label).toBe('Yelp (caller said)');
+    // A later quote's click id does not describe the text.
+    expect(sourceEvidenceForLead(textLead('+19412975749', { gclid: 'later' })).label).toBe('Source unknown');
+  });
+
+  test('a text to a website-only or Google profile line is proof, and an office-set source stays', () => {
+    expect(sourceEvidenceForLead(textLead('+19412542617')).label).toBe('Website');
+    expect(sourceEvidenceForLead(textLead('+19412535279', { source_type: 'spoke_site' })).label).toBe('Website');
+    expect(sourceEvidenceForLead(textLead('+19413521572')).label).toBe('Google Business Profile');
+    expect(sourceEvidenceForLead(textLead('+19412975749', { source_type: 'referral', source_channel: null })).label).toBe('Referral');
   });
 });
 
@@ -377,7 +406,7 @@ describe('persistence and sorting helpers', () => {
     expect(raw.sql).toContain("COALESCE(leads.lead_type, '')");
     expect(raw.sql).toContain('NULLIF(BTRIM(leads.twilio_call_sid)');
     expect(raw.sql).toContain('WHEN NOT');
-    expect(raw.sql).toContain("THEN 'Source unknown'");
+    expect(raw.sql).toContain("'Source unknown')");
     expect(raw.bindings.length).toBeGreaterThan(5);
   });
 

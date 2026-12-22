@@ -146,6 +146,7 @@ async function voiceKnownCallerPhoneExists(dbLike, phone, timeoutMs) {
 
 module.exports = {
   KNOWN_CALLER_PHONE_COLS,
+  canonPhoneExprSql,
   customerPhoneLookupKey,
   voiceKnownCallerPhoneClause,
   knownCallerCustomers,

@@ -1,3 +1,6 @@
+// email_template_keys: the emails the sending code sends for the event, traced from
+// the sendTemplate calls (tests/notification-events-emails.test.js holds each to its
+// sender). The email_template_automations table is not the source: nothing fires it.
 module.exports = [
   {
     event_key: 'estimate.sent',
@@ -7,6 +10,13 @@ module.exports = [
     fires_when: 'Immediately on estimate send',
     source: 'server/routes/admin-estimates.js',
     channels_expected: ['email', 'sms'],
+    email_template_keys: [
+      'estimate.delivery',
+      'estimate.updated_delivery',
+      'estimate.proposal_delivery',
+      'estimate.yard_finding_delivery',
+      'estimate.unviewed_followup',
+    ],
   },
   {
     event_key: 'estimate.viewed',
@@ -16,6 +26,7 @@ module.exports = [
     fires_when: 'When the public estimate view is first tracked',
     source: 'server/routes/estimate-public.js',
     channels_expected: ['email', 'sms'],
+    email_template_keys: ['estimate.viewed_followup'],
   },
   {
     event_key: 'estimate.expiring_soon',
@@ -25,6 +36,7 @@ module.exports = [
     fires_when: 'During the estimate follow-up scan',
     source: 'server/services/estimate-follow-up.js',
     channels_expected: ['email', 'sms'],
+    email_template_keys: ['estimate.expiring_notice'],
   },
   {
     event_key: 'estimate.followup_final',
@@ -33,7 +45,8 @@ module.exports = [
     description: 'A viewed estimate has not been accepted after the final follow-up window.',
     fires_when: 'After a viewed estimate remains unaccepted for 5 days',
     source: 'server/services/estimate-follow-up.js',
-    channels_expected: ['sms'],
+    channels_expected: ['email', 'sms'],
+    email_template_keys: ['estimate.followup_final'],
   },
   {
     event_key: 'invoice.sent',
@@ -43,6 +56,7 @@ module.exports = [
     fires_when: 'Immediately on invoice send',
     source: 'server/services/invoice.js',
     channels_expected: ['email', 'sms'],
+    email_template_keys: ['invoice.sent'],
   },
   {
     event_key: 'invoice.paid',
@@ -52,6 +66,7 @@ module.exports = [
     fires_when: 'Immediately after payment is recorded',
     source: 'server/routes/admin-invoices.js',
     channels_expected: ['email', 'sms'],
+    email_template_keys: ['invoice.receipt'],
   },
   {
     event_key: 'payment.failed',
@@ -61,6 +76,7 @@ module.exports = [
     fires_when: 'When Stripe reports payment_intent.payment_failed',
     source: 'server/routes/stripe-webhook.js',
     channels_expected: ['email', 'sms'],
+    email_template_keys: ['payment.failed'],
   },
   {
     event_key: 'payment.ach_processing',
@@ -70,6 +86,7 @@ module.exports = [
     fires_when: 'When Stripe reports payment_intent.processing for an ACH payment',
     source: 'server/routes/stripe-webhook.js',
     channels_expected: ['email', 'sms'],
+    email_template_keys: ['payment.ach_processing'],
   },
   {
     event_key: 'service_report.ready',
@@ -79,6 +96,7 @@ module.exports = [
     fires_when: 'After a service visit is marked complete',
     source: 'server/routes/admin-dispatch.js',
     channels_expected: ['email', 'sms'],
+    email_template_keys: ['service.report_ready', 'service.visit_summary'],
   },
   {
     event_key: 'project_report.ready',
@@ -88,6 +106,7 @@ module.exports = [
     fires_when: 'After a project report is published',
     source: 'server/routes/admin-projects.js',
     channels_expected: ['email'],
+    email_template_keys: ['project.report_ready', 'project.report_with_invoice'],
   },
   {
     event_key: 'appointment.booked',
@@ -97,6 +116,7 @@ module.exports = [
     fires_when: 'Immediately after booking confirmation',
     source: 'server/services/appointment-reminders.js',
     channels_expected: ['email', 'sms'],
+    email_template_keys: ['appointment.confirmation', 'appointment.confirmation_day'],
   },
   {
     event_key: 'customer.recurring_created',
@@ -106,5 +126,6 @@ module.exports = [
     fires_when: 'Immediately after recurring customer setup',
     source: 'server/routes/booking.js',
     channels_expected: ['email', 'sms'],
+    email_template_keys: ['welcome.new_recurring', 'membership.started'],
   },
 ];

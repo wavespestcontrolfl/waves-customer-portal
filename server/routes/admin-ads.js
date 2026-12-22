@@ -67,7 +67,7 @@ const LSA_SYNCED_STATUS_REFUSAL = "A synced Local Services campaign's status com
 // The sync writes its row's type once, at insert, and the Ads page puts a row on
 // the "Local Service Ads" card by that type. A changed type would take the
 // row's cost off the card for good.
-const LSA_SYNCED_TYPE_REFUSAL = "The synced Local Services row's type is set by the daily Local Services sync. It keeps the row on the Local Service Ads card.";
+const LSA_SYNCED_TYPE_REFUSAL = "The synced Local Services row's type is set by the daily Local Services sync. It keeps the row on the Google LSA card.";
 function ownedByLsaSync(campaign) {
   return campaign.platform === 'google_lsa' && require('../services/ads/google-lsa').ownsCampaign(campaign);
 }
