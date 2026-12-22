@@ -16,34 +16,28 @@
 // as an N/P fertilizer in the summer blackout shows a warning and remains
 // selectable so the tech is never blocked from recording what was applied.
 //
-// Since 2026-10-05 the screen follows the lawn sheet's rulings (#5951): the
-// mic sits inside the note box, a Customer row (who was home, the shared
-// preset) is sent as customerInteraction, and no hint text ("Optional",
-// "Tap what you applied", the tip search label). Each photo slot keeps one
-// short line.
+// The screen mirrors the lawn sheet (owner 2026-12-22: "way too many fields"):
+//  1. the note, with the mic inside the box;
+//  2. photos: Front beds and Palm or feature plant (required), Problem spot
+//     (optional). They go in the body as completionPhotos, never through the
+//     staged photo manager. "Analyze photos" is an optional, paid read
+//     (assess-preview): it runs only on a tap, and shows what it flagged as
+//     tiles the tech may reject. The signed preview rides the completion only while it still
+//     describes the exact photos on the sheet; no read, or one that failed,
+//     never holds Complete (the server scores the photos itself).
+//     "Can’t take the photos?" lets a visit finish without them;
+//  3. products: this month's protocol, then anything added from the search;
+//  4. customer home, tip and wrap-up, as on lawn.
 //
-// The photos are five slots (the approved shot guide), sent as the body's
-// completionPhotos, never through the staged photo manager: staged photos
-// satisfy neither the server's 2-photo rule nor the scorer. "Analyze" reads
-// the current photos through assess-preview and shows what the read flagged
-// as tiles the tech may reject; the signed preview rides the completion only
-// while it still describes the exact photos on the sheet. A failed read never
-// blocks Complete: the server scores the photos itself.
+// Landscape condition, plant groups, areas treated, the palm block, the watch list, spray gallons,
+// the bee status, the IRAC / FRAC tap and the NutriRoot basis are no longer
+// asked. Nothing is sent in their place: irac_frac_logged goes as Yes only when
+// the app itself ran the rotation check, NutriRoot always goes as "already
+// applied" so the office still reviews it, and the rest stays not answered. The live-insect check shows only with an insect product on.
 //
-// Compliance and safety checks (N/P blackout, pollinator status, manual
-// IRAC / FRAC, NutriRoot basis, 2-photo floor, pest check, yearly neonicotinoid
-// cap) surface as visible warnings without disabling Complete (owner ruling
-// 2026-11-26), matching the non-blocking server closeout. Only data-integrity
-// requirements (amounts, 13-0-13 bed area, plant groups, landscape condition,
-// in-flight dictation/photo loading) hold Complete. The body never carries
-// treatments_completed (the server derives it from the products).
-//
-// GATE_TS_WATCH_LIST: when the context carries `watchList`, a "This month's
-// watch list" block follows the photo read's finding tiles. Items the read
-// flagged take Seen / Not seen; "Add from watch list" marks any other item
-// seen; a seen item takes an optional extent. All optional: nothing there ever
-// blocks Complete, and a refer-only item takes no extent. The choices ride the
-// body as treeShrubReview.watchItems (tech-facing storage only).
+// Only the two photos (or the tech's word that they can't be taken) and
+// data-integrity requirements (amounts, 13-0-13 bed area, in-flight dictation/photo loading) hold Complete. The body never
+// carries treatments_completed (the server derives it from the products).
 //
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/tree-shrub/fast-context (404 {enabled:false} when the
@@ -58,8 +52,7 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
 import VisitPhotoReview from './VisitPhotoReview';
-import { clearGuidedPhotoQueue, removeGuidedSlot, saveGuidedPhoto } from '../../lib/photo-local-queue';
-import GuidedPhotoCapture from './GuidedPhotoCapture';
+import { clearGuidedPhotoQueue, loadGuidedPhotoState, removeGuidedSlot, saveGuidedPhoto } from '../../lib/photo-local-queue';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
 import {
   UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
@@ -68,8 +61,8 @@ import { submittedAmount } from '../../lib/measure-units';
 import { customerMessagesFromContext } from './CustomerMessages';
 import { WarningIcon } from './FastCompleteProductPicker';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton, SavedView,
-  SheetHeader, TimeOnSite, TipSection, VisitNote, methodLabel, techTipsOf, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker, useTipLibrary,
+  AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton, SavedView,
+  SheetHeader, TimeOnSite, TipSection, VisitBody, VisitNote, methodLabel, techTipsOf, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker, useTipLibrary,
   visitChangedSinceSchedule, detailsHandler,
 } from './FastCompleteParts';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
@@ -85,84 +78,13 @@ import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-eviden
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
 
-// The typed form's option lists (server/services/project-types.js tree_shrub
-// findingsFields): the server rejects any value outside them.
-const PLANT_GROUP_OPTIONS = ['Palms', 'Shrubs', 'Ornamentals', 'Hedges', 'Small trees', 'Flowering plants', 'Groundcover beds', 'Other'];
-const AREA_OPTIONS = [
-  'Front landscape', 'Back landscape', 'Side landscapes', 'Entry landscape', 'Foundation beds',
-  'Pool / lanai landscape', 'Driveway beds', 'Hedges / screening plants', 'Individual tagged plants', 'Other',
-];
-// Optional "Palms" block (owner 2026-10-23): the same keys and option lists as
-// the typed form (project-types.js tree_shrub palm_* fields; the server rejects
-// any value outside them, and a test pins the two lists together). Nothing here
-// is required, and a blank entry is simply left out of the body.
-const PALM_TYPE_OPTIONS = [
-  'Sabal / cabbage palm', 'Queen palm', 'Royal palm', 'Foxtail palm', 'Christmas / Adonidia palm', 'Pygmy date palm',
-  'Canary Island date palm', 'Edible / Sylvester (wild) date palm', 'Bismarck palm', 'Washingtonia (Mexican fan) palm',
-  'Coconut palm', 'Areca palm', 'Pindo palm', 'Chinese fan palm', 'Other / not sure',
-];
-const NO_PALM_SYMPTOMS = 'None seen';
-const PALM_SYMPTOM_OPTIONS = [
-  NO_PALM_SYMPTOMS, 'Frizzle-top (new fronds yellow / small / withered)', 'Yellow / orange spotting on older fronds',
-  'Browning / bronzing fronds', 'Spear leaf collapse', 'Unsure (something looks wrong)',
-];
-const CONDITION_OPTIONS = ['Excellent', 'Good', 'Fair', 'Poor', 'Declining', 'Recovering'];
-// Never 'No insecticide applied': the server refuses it beside an insect product.
-const POLLINATOR_OPTIONS = ['No blooms or no bees', 'Blooming — no bees active', 'Blooming — bees active'];
-const BEES_ACTIVE = 'Blooming — bees active';
-// The server's own words for this block (tree-shrub-closeout.js).
-const BEES_ACTIVE_MESSAGE = 'Do not complete bee-sensitive insect/contact applications on blooming plants while bees are active.';
 const NP_BLACKOUT_TEXT = 'N/P blackout warning (Jun 1–Sep 30) — recorded on visit';
-const NUTRIROOT_SOIL_TEST_BASIS = FERTILIZER_EVIDENCE.nutriRoot.soilTestBasis;
-const NUTRIROOT_ALREADY_APPLIED_BASIS = FERTILIZER_EVIDENCE.nutriRoot.alreadyAppliedBasis;
-
 // The server's jointMosquitoAccount flag: this account also has mosquito service
 // (the T&S protocol asks for a scale / sooty mold / mite check at every visit).
 const JOINT_MOSQUITO_NOTICE = 'This account also has mosquito service. Check for scale, sooty mold and mites; photo any find.';
 
-// The seasonal watch list (GATE_TS_WATCH_LIST). Extent values are the server's.
-const WATCH_TITLE = "This month's watch list";
-const WATCH_EXTENTS = [
-  { value: 'one_plant', label: 'One plant' },
-  { value: 'a_few', label: 'A few' },
-  { value: 'many', label: 'Many' },
-];
-const WATCH_REFER_LINE = 'Take a photo, add a note and call the office.';
-
 // A server boolean flag: only a literal true counts.
 const flagFrom = (data, key) => data?.[key] === true;
-
-// The server's list for the visit month, or null when the gate is off (no key).
-function watchListFrom(data) {
-  if (!Array.isArray(data?.watchList)) return null;
-  return data.watchList
-    .filter((item) => item && typeof item.key === 'string' && typeof item.label === 'string')
-    .map((item) => ({
-      key: item.key,
-      label: item.label,
-      signal: typeof item.signal === 'string' && item.signal ? item.signal : item.label,
-      referOnly: item.referOnly === true,
-    }));
-}
-
-// The body's watchItems: what the tech decided. A read-flagged item may be
-// Seen or Not seen; any other item only goes as Seen (the tech added it).
-function watchItemsBody(list, choices, flagged) {
-  const out = [];
-  for (const item of list || []) {
-    const choice = choices[item.key];
-    if (!choice?.state) continue;
-    const fromRead = flagged.has(item.key);
-    if (choice.state === 'not_seen' && !fromRead) continue;
-    out.push({
-      key: item.key,
-      state: choice.state,
-      extent: choice.state === 'seen' && !item.referOnly ? choice.extent || null : null,
-      source: fromRead ? 'read' : 'tech',
-    });
-  }
-  return out;
-}
 
 // How a product went down. Foliar spray is the T&S default; the other two are
 // chips on an added product. None of them asks for a measured area.
@@ -172,25 +94,23 @@ const METHOD_CHOICES = [
   { value: 'granular_broadcast', label: 'Granular' },
 ];
 const DEFAULT_METHOD = 'foliar_spray';
-// Finished spray mix exists only for a liquid application; a granule
-// (Heritage G, palm fertilizer) applies no mix, so the gallons fact is
-// offered and sent only while a liquid product is on the visit (Codex #6398).
-// Mirrors LIQUID_APPLICATION_METHODS in server/services/tree-shrub-closeout.js
-// (the server drops the gallons when no recorded product used one of these).
-const LIQUID_METHODS = new Set(['foliar_spray', 'soil_drench', 'broadcast_spray', 'perimeter_spray', 'spot_treatment', 'fog_ulv', 'pin_stream']);
-const hasLiquidApplication = (rows) => rows.some((row) => row.active && LIQUID_METHODS.has(row.method));
 // The four customer-text flags the sheet posts while the Wrap-up is off.
 const CUSTOMER_TEXT_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
 
-// The approved shot guide: standing on the ground, about a minute for all of
-// them. The first two are the floor.
+// The shots, as the lawn sheet lays them out: two required, one optional. The
+// keys are the server's (config/tree-shrub-photo-slots.js), so last visit's
+// photo still shows beside the same shot.
 const PHOTO_SLOTS = [
-  { key: 'front_beds', label: 'Front beds', when: 'Recommended', required: true, caption: 'Whole front bed line, same spot as last time.' },
-  { key: 'back_landscape', label: 'Back or side landscape', when: 'Recommended', required: true, caption: 'Back beds, or a side bed if the back is gated.' },
-  { key: 'whole_palm', label: 'Whole palm', when: 'If palms', caption: 'The worst palm, top to bottom, from the ground.' },
-  { key: 'oldest_fronds', label: 'Oldest fronds', when: 'If palms', caption: 'Lowest fronds you can reach, at arm’s length.' },
-  { key: 'leaf_close_up', label: 'Leaf close-up', when: 'If something’s wrong', caption: 'One leaf or stem with the problem, close up.' },
+  { key: 'front_beds', label: 'Front beds', required: true, caption: 'Whole front bed line, same spot as last time.' },
+  { key: 'whole_palm', label: 'Palm or feature plant', required: true, caption: 'A palm top to bottom, or another tree or shrub.' },
+  { key: 'leaf_close_up', label: 'Problem spot', required: false, caption: 'Only when something looks wrong.' },
+  // No longer asked for: shown only for a photo already saved on the phone
+  // before 2026-12-22, so an unfinished visit never loses it.
+  { key: 'back_landscape', label: 'Back or side landscape', retired: true, caption: 'Taken earlier on this visit.' },
+  { key: 'oldest_fronds', label: 'Oldest fronds', retired: true, caption: 'Taken earlier on this visit.' },
 ];
+const REQUIRED_SLOTS = PHOTO_SLOTS.filter((slot) => slot.required);
+const ADD_PHOTOS = 'Add the 2 required photos';
 const SLOT_KEYS = new Set(PHOTO_SLOTS.map((slot) => slot.key));
 
 // Last visit's photo per slot, as the server signed it: only a known slot with
@@ -206,25 +126,14 @@ function lastPhotosFrom(value) {
   return out;
 }
 
-// The palm count the tech recorded on the last visit at this property that
-// recorded one (owner 2026-10-24, palm follow-up C): shown so the tech can keep
-// it with one tap or type a new one. Types outside today's chip list drop out.
+// The palm count last recorded at this property: a starting point for the palm
+// fertilizer dose, never sent by itself.
 function lastPalmsFrom(data) {
-  const value = data?.lastPalms;
-  const count = Number(value?.count);
+  const count = Number(data?.lastPalms?.count);
   if (!Number.isInteger(count) || count < 0) return null;
-  const large = value?.large == null ? null : Number(value.large);
-  const types = (Array.isArray(value?.types) ? value.types : []).filter((type) => PALM_TYPE_OPTIONS.includes(type));
-  return { serviceDate: typeof value?.serviceDate === 'string' ? value.serviceDate : '', count, large: Number.isInteger(large) && large >= 0 ? large : null, types };
+  const large = data.lastPalms.large == null ? null : Number(data.lastPalms.large);
+  return { count, large: Number.isInteger(large) && large >= 0 ? large : null };
 }
-
-// A calendar day ("2026-10-25") as "Oct 25": read as a day, never shifted by a time zone.
-const shortDay = (day) => {
-  const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
-  if (!parts) return '';
-  return new Date(Date.UTC(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]), 12))
-    .toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
-};
 
 const shortDate = (iso) => {
   const date = iso ? new Date(iso) : null;
@@ -424,7 +333,6 @@ function contextFrom(data, service) {
     // The account reminders listed above the note: neutral text, never an alert.
     reminders: [JOINT_MOSQUITO_NOTICE].filter(() => flagFrom(data, 'jointMosquitoAccount')),
     visitIdentity: recapVisitIdentity(data?.service),
-    watchList: watchListFrom(data),
     pestCheck: objectOrNull(data?.pestCheck),
     neonicCap: objectOrNull(data?.neonicCap),
     awayWatch: objectOrNull(data?.awayWatch),
@@ -437,7 +345,7 @@ function contextFrom(data, service) {
 }
 
 const EMPTY_CONTEXT = {
-  loading: true, loadError: '', blockedReason: '', rows: [], products: [], warnings: [], warningsUnavailable: false, bedSqft: null, monthProductHolds: [], watchList: null, pestCheck: null, neonicCap: null, awayWatch: null, wrapUp: false, fastCompletePhase1: false, stockAdvisory: false,
+  loading: true, loadError: '', blockedReason: '', rows: [], products: [], warnings: [], warningsUnavailable: false, bedSqft: null, monthProductHolds: [], pestCheck: null, neonicCap: null, awayWatch: null, wrapUp: false, fastCompletePhase1: false, stockAdvisory: false,
   visitIdentity: null, visit: null, lastVisit: {}, lastPalms: null, lastVisitPhotos: {},
 };
 
@@ -550,7 +458,9 @@ function awayWatchPhotoMissingReason(awayWatch, photos) {
   return `Away Watch visit: add at least ${required} distinct photos of the outside of the home (${credited} of ${required} added).`;
 }
 
-function missingRequirement({ form, rows, photos, photoBusy, ctx, dictationPending }) {
+const hasRequiredPhotos = (photos) => REQUIRED_SLOTS.every((slot) => photos.some((photo) => photo.slotKey === slot.key));
+
+function missingRequirement({ skipPhotos, rows, photos, photoBusy, ctx, dictationPending }) {
   const active = rows.filter((row) => row.active);
   const outOfStock = stockState(rows, ctx).hold;
   const missingAmount = active.find((row) => !hasAmount(row));
@@ -564,115 +474,58 @@ function missingRequirement({ form, rows, photos, photoBusy, ctx, dictationPendi
     [outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory, then tap Check stock.`],
     [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
     [missingArea, missingArea && `Enter the treated square feet for ${missingArea.name}.`],
-    [!form.plantGroups.size, 'Select the plant groups serviced.'],
-    [!form.condition, 'Select the overall landscape condition.'],
+    [!skipPhotos && !hasRequiredPhotos(photos), ADD_PHOTOS],
   ].find(([missing]) => missing) || [];
   return reason;
 }
 
-function complianceWarnings({ form, rows, ctx }) {
-  const active = rows.filter((row) => row.active);
-  const insect = active.some((row) => flagsOf(row.product).insectFamily);
-  const manualIrac = needsManualIrac(rows, ctx);
-  const nutriRoot = active.some((row) => flagsOf(row.product).nutriRoot);
-  const warnings = [];
-  if (active.some((row) => row.npBlackout)) warnings.push(NP_BLACKOUT_TEXT);
-  if (insect && !form.pollinator) warnings.push('Select the flowering / bee status (warning only — recorded on visit).');
-  if (insect && form.pollinator === BEES_ACTIVE) warnings.push(BEES_ACTIVE_MESSAGE);
-  if (manualIrac && form.irac !== 'Yes') warnings.push('Confirm the IRAC / FRAC rotation was checked and logged (warning only — recorded on visit).');
-  if (nutriRoot && ![NUTRIROOT_SOIL_TEST_BASIS, NUTRIROOT_ALREADY_APPLIED_BASIS].includes(form.nutriRootBasis)) {
-    warnings.push('Record the NutriRoot application basis (warning only — recorded on visit).');
-  }
-  if (nutriRoot && form.nutriRootBasis === NUTRIROOT_SOIL_TEST_BASIS && !String(form.nutriRootSoilTestReference || '').trim()) {
-    warnings.push('Enter the P-deficient soil-test report date or file reference (warning only — recorded on visit).');
-  }
-  return warnings;
-}
-
-function closeoutWarnings({ form, rows, slots, ctx, pestCheck, neonicCap }) {
+function closeoutWarnings({ skipPhotos, rows, photos, ctx, pestCheck, neonicCap }) {
   const warnings = [];
   const hasAwayWatch = (Number(ctx.awayWatch?.requiredPhotos) || 0) > 0;
-  if (!hasAwayWatch) {
-    if (!slots.front_beds) warnings.push('Add a front beds photo (at least 2 photos recommended).');
-    if (!slots.back_landscape) warnings.push('Add a back or side landscape photo (at least 2 photos recommended).');
-  }
-  warnings.push(...complianceWarnings({ form, rows, ctx }));
+  if (skipPhotos && !hasAwayWatch && !hasRequiredPhotos(photos)) warnings.push('This visit has fewer than 2 photos.');
+  if (rows.some((row) => row.active && row.npBlackout)) warnings.push(NP_BLACKOUT_TEXT);
   if (pestCheck.evaluation.blockMessage) warnings.push(pestCheck.evaluation.blockMessage);
-  for (const hold of neonicCap.holds || []) {
-    if (hold) warnings.push(hold);
-  }
+  warnings.push(...(neonicCap.holds || []).filter(Boolean));
   return [...new Set(warnings)];
 }
 
-const inOptionOrder = (options, set) => options.filter((option) => set.has(option)).join(', ');
-
-// The palm facts ride only on a visit that has palms (the Palms plant group).
-// Counts are digits only (the server takes 0 to 9999); empty stays absent.
-function palmValues(form) {
-  if (!form.plantGroups.has('Palms')) return {};
-  const count = (value) => (/^\d{1,4}$/.test(String(value ?? '').trim()) ? String(value).trim() : '');
-  const total = count(form.palmCount);
-  const large = count(form.palmLarge);
-  const types = inOptionOrder(PALM_TYPE_OPTIONS, form.palmTypes);
-  const symptoms = inOptionOrder(PALM_SYMPTOM_OPTIONS, form.palmSymptoms);
+// The palm counts typed for a palm fertilizer's dose (office-only facts), only
+// while that product is on the visit. Digits only; empty stays absent.
+function palmValues(form, active) {
+  if (!active.some(isGranularPalmFertilizer)) return {};
   return {
-    ...(total ? { palm_count_total: total } : {}),
-    ...(large ? { palm_count_large: large } : {}),
-    ...(types ? { palm_types_seen: types } : {}),
-    ...(symptoms ? { palm_symptoms: symptoms } : {}),
+    ...(form.palmCount ? { palm_count_total: form.palmCount } : {}),
+    ...(form.palmLarge ? { palm_count_large: form.palmLarge } : {}),
   };
 }
 
-function nutriRootFindingValues(form, active) {
-  if (!active.some((row) => flagsOf(row.product).nutriRoot) || !form.nutriRootBasis) return {};
-  const ref = String(form.nutriRootSoilTestReference || '').trim().slice(0, 240);
-  return {
-    nutriroot_application_basis: form.nutriRootBasis,
-    ...(form.nutriRootBasis === NUTRIROOT_SOIL_TEST_BASIS && ref ? { nutriroot_soil_test_reference: ref } : {}),
-  };
-}
-
-function structuredFindingsValues({ form, active, rows, ctx, applicationArea }) {
-  const insect = active.some((row) => flagsOf(row.product).insectFamily);
+function structuredFindingsValues({ form, active, ctx }) {
   const irac = active.some((row) => flagsOf(row.product).needsIracFrac);
-  const manualIrac = needsManualIrac(rows, ctx);
-  const iracValue = !irac ? '' : (manualIrac ? form.irac : 'Yes');
-  const spray = String(form.sprayGallons ?? '').trim();
   return {
-    plant_groups: inOptionOrder(PLANT_GROUP_OPTIONS, form.plantGroups),
-    ...(form.areas.size ? { areas_treated: applicationArea } : {}),
-    landscape_condition: form.condition,
-    ...(insect && form.pollinator ? { pollinator_status: form.pollinator } : {}),
-    // Yes when the app ran the rotation check (the context loaded its
-    // warnings); when manual confirmation was requested, send only what the
-    // tech actually selected so unconfirmed visits stay truthful.
-    ...(iracValue ? { irac_frac_logged: iracValue } : {}),
-    ...nutriRootFindingValues(form, active),
-    // Optional internal costing fact (project-types.js spray_mix_gallons);
-    // blank stays absent so the typed-findings validator never sees ''.
-    // Sent only while a LIQUID product is still on the visit (Codex #6398).
-    ...(hasLiquidApplication(active) && spray !== '' ? { spray_mix_gallons: spray } : {}),
-    // Optional internal palm facts (project-types.js palm_*), only with the Palms group on.
-    ...palmValues(form),
+    // Yes only when the app ran the rotation check itself; a check it could not
+    // run is left unanswered, never claimed.
+    ...(irac && !needsManualIrac(active, ctx) ? { irac_frac_logged: 'Yes' } : {}),
+    // The tech is not asked for a basis: a recorded NutriRoot was applied, and
+    // this answer is the one that sends it to the office for review.
+    ...(active.some((row) => flagsOf(row.product).nutriRoot) ? { nutriroot_application_basis: FERTILIZER_EVIDENCE.nutriRoot.alreadyAppliedBasis } : {}),
+    ...palmValues(form, active),
   };
 }
 
-function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipsAvailable, watchChoices = {}, customerText }) {
+function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipsAvailable, customerText }) {
   const active = rows.filter((row) => row.active);
-  const applicationArea = inOptionOrder(AREA_OPTIONS, form.areas);
   const result = previewCurrent ? preview.result : null;
-  const watchItems = watchItemsBody(ctx.watchList, watchChoices, flaggedWatchKeys(ctx.watchList, result));
   return {
     visitOutcome: 'completed',
     ...(ctx.visitIdentity ? { expectedVisit: ctx.visitIdentity } : {}),
     products: active.map((row) => {
       const { totalAmount, amountUnit } = submittedAmount(row.totalAmount, row.amountUnit);
       // The treated square feet (numeric, in sq ft) let the server hold a 13-0-13 row to the county cap.
-      return { productId: row.productId, applicationMethod: row.method, totalAmount, amountUnit, applicationArea, targets: [], ...(row.needsArea ? { areaValue: Number(row.areaValue), areaUnit: 'sqft' } : {}) };
+      return { productId: row.productId, applicationMethod: row.method, totalAmount, amountUnit, applicationArea: '', targets: [], ...(row.needsArea ? { areaValue: Number(row.areaValue), areaUnit: 'sqft' } : {}) };
     }),
     structuredFindings: {
       type: 'tree_shrub',
-      values: structuredFindingsValues({ form, active, rows, ctx, applicationArea }),
+      values: structuredFindingsValues({ form, active, ctx }),
     },
     completionPhotos: photos.map((photo, index) => ({
       data: photo.data,
@@ -681,7 +534,7 @@ function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tips
       sortOrder: index,
       capturedAt: photo.capturedAt || null,
       // The slot the shot was taken for; the server keeps it only if it is one
-      // of the five, and shows it beside the same slot on the next visit.
+      // it knows, and shows it beside the same slot on the next visit.
       slot: photo.slotKey,
     })),
     // Only a preview of THIS photo set: its signature pins the exact photos.
@@ -698,9 +551,8 @@ function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tips
           action: preview.rejected.has(finding.key) ? 'hidden' : decisionAction(finding.defaultAction),
           detail: finding.detail,
         })),
-        ...(watchItems.length ? { watchItems } : {}),
       },
-    } : watchItems.length ? { treeShrubReview: { watchItems } } : {}),
+    } : {}),
     technicianNotes: form.note.trim(),
     // Who was home, as the pest and lawn sheets send it (the same field, the same values).
     customerInteraction: form.customerHome,
@@ -756,8 +608,8 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   const locked = submissionHolds(submission) || wrapChecking;
 
   return (
-    <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} {...frameProps}>
-      <SheetHeader titleId={titleId} title={done ? 'Tree & shrub complete' : 'Complete tree & shrub'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} onViewDetails={detailsHandler(ctx, onViewDetails)} onClose={close} />
+    <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps}>
+      <SheetHeader titleId={titleId} title={done ? 'Tree & shrub complete' : 'Complete tree & shrub'} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} onViewDetails={detailsHandler(ctx, onViewDetails)} onClose={close} bodyContact />
       <SheetBody service={service} operatorId={operatorId} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
     </FastCompleteFrame>
   );
@@ -818,36 +670,16 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
   );
 }
 
-function LandscapeConditionSlot({ show, condition, suggested, locked, onSelect }) {
-  if (!show) return null;
-  return (
-    <ChoiceSection title="Overall landscape condition" columns={3}>
-      {CONDITION_OPTIONS.map((label) => (
-        <Chip disabled={locked} key={label} label={label === suggested ? `${label} (photo read)` : label} pressed={condition === label} onClick={() => onSelect(label)} />
-      ))}
-    </ChoiceSection>
-  );
-}
-
 function TreeShrubForm({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, onWrapChecking }) {
   const base = `/admin/dispatch/${service?.id}`;
   const phase1 = ctx.fastCompletePhase1 === true;
   const products = useProductRows(ctx);
   const { rows } = products;
-  // Watch-list choices by item key: { state: 'seen' | 'not_seen', extent }.
-  const [watchChoices, setWatchChoices] = useState({});
   const [form, setForm] = useState(() => ({
     note: '',
-    // What the server says was serviced last time, kept to the form's own options.
-    plantGroups: new Set(PLANT_GROUP_OPTIONS.filter((option) => (ctx.lastVisit?.plantGroups || []).includes(option))),
-    areas: new Set(AREA_OPTIONS.filter((option) => (ctx.lastVisit?.areasTreated || []).includes(option))),
-    condition: '', pollinator: '', irac: '', nutriRootBasis: '', nutriRootSoilTestReference: '', tipId: '', customTip: '',
-    // Gallons of finished spray mix used this visit (owner 2026-10-21): an
-    // optional costing fact for the spray-volume material model, never on
-    // the customer report.
-    sprayGallons: '',
-    // Optional palm facts: counts as typed digits, chips as sets.
-    palmCount: '', palmLarge: '', palmTypes: new Set(), palmSymptoms: new Set(),
+    tipId: '', customTip: '',
+    // Typed only for a palm fertilizer's dose.
+    palmCount: '', palmLarge: '',
     customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
   }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
@@ -858,7 +690,8 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   }, []);
   const tips = useTipLibrary({ base, request });
   const tipsAvailable = !!tips;
-  const photos = usePhotoSlots({ base, request, watchList: Array.isArray(ctx.watchList) && ctx.watchList.length > 0 });
+  const photos = usePhotoSlots({ base, request });
+  const [skipPhotos, setSkipPhotos] = useState(false);
   const picker = useProductPicker({
     products: ctx.products,
     commonProducts: [],
@@ -877,9 +710,10 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   // Yearly neonicotinoid cap: no ctx.neonicCap (not loaded, or the read failed) = no line and no warning. Warning only — /complete does not refuse.
   const neonicCap = useMemo(() => evaluateNeonicCap(ctx.neonicCap, rows), [ctx.neonicCap, rows]);
   const previewGuard = usePreviewGuardCheck(ctx, locked);
+  const insect = rows.some((row) => row.active && flagsOf(row.product).insectFamily);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
-  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ form, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
-  const advisoryWarnings = closeoutWarnings({ form, rows, slots: photos.slots, ctx, pestCheck, neonicCap });
+  const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ skipPhotos, rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
+  const advisoryWarnings = closeoutWarnings({ skipPhotos, rows, photos: photoList, ctx, pestCheck, neonicCap });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
   const { hold: stockRow, notices: stockNotices } = stockState(rows, ctx);
@@ -901,20 +735,14 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.filter((row) => row.active).map((row) => row.name).join(', ');
     submission.submit(
-      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipsAvailable, watchChoices, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), pestCheck.payload), ...addonCheck.notDoneField() }),
-      `${names || 'Inspection'} · ${inOptionOrder(PLANT_GROUP_OPTIONS, form.plantGroups)}`,
+      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipsAvailable, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() }),
+      names || 'Inspection',
     );
   };
-  const active = rows.filter((row) => row.active);
-  const insect = active.some((row) => flagsOf(row.product).insectFamily);
-  const iracRows = active.some((row) => flagsOf(row.product).needsIracFrac);
-  const nutriRootRows = active.filter((row) => flagsOf(row.product).nutriRoot);
-  const nutriRootSoilTestEligible = nutriRootRows.some((row) => flagsOf(row.product).nutriRootSoilTestEligible);
-  const suggested = (previewCurrent && CONDITION_OPTIONS.find((option) => option === photos.preview.result?.suggestedCondition)) || '';
 
   return (
     <div className="tech-visit-form-area">
-      <div className="tech-visit-body" {...picker.coverProps}>
+      <VisitBody service={service} ctx={ctx} {...picker.coverProps}>
         {wrapUp.enabled && (
           <ClockHeader enabled={phase1} service={service} standardMinutes={25}>
             <TimeOnSite since={service?.onSiteAt} />
@@ -928,70 +756,11 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <VisitPhotoReview visit={service} locked={locked} />
           <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />
-          <LandscapeConditionSlot show={phase1} condition={form.condition} suggested={suggested} locked={locked} onSelect={(label) => setField('condition', label)} />
-          {ctx.watchList && ctx.watchList.length > 0 && (
-            <WatchListSection
-              list={ctx.watchList}
-              flagged={flaggedWatchKeys(ctx.watchList, previewCurrent ? photos.preview.result : null)}
-              analyzed={previewCurrent}
-              readComplete={previewCurrent && photos.preview.result?.watchSignalsComplete === true}
-              choices={watchChoices}
-              onChoices={setWatchChoices}
-              locked={locked || dictationPending}
-            />
+          {!skipPhotos && !hasRequiredPhotos(photoList) && (
+            <button type="button" className="tech-visit-header-link tech-ts-skip" disabled={locked} onClick={() => setSkipPhotos(true)}>Can’t take the photos?</button>
           )}
-          <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />
           <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
-          {hasLiquidApplication(rows) && (
-            <SprayGallonsSection value={form.sprayGallons} locked={locked} showPresets={phase1} onChange={(value) => setField('sprayGallons', value)} />
-          )}
-          {(insect || iracRows) && (
-            <ComplianceSection form={form} setField={setField} insect={insect} iracRows={iracRows} manualIrac={needsManualIrac(rows, ctx)} locked={locked} />
-          )}
-          {nutriRootRows.length > 0 && (
-            <>
-              <ChoiceSection title="NutriRoot application basis" columns={1}>
-                {[
-                  ...(nutriRootSoilTestEligible ? [NUTRIROOT_SOIL_TEST_BASIS] : []),
-                  NUTRIROOT_ALREADY_APPLIED_BASIS,
-                ].map((basis) => (
-                  <Chip
-                    disabled={locked}
-                    key={basis}
-                    label={basis}
-                    pressed={form.nutriRootBasis === basis}
-                    onClick={() => setField('nutriRootBasis', form.nutriRootBasis === basis ? '' : basis)}
-                  />
-                ))}
-              </ChoiceSection>
-              {form.nutriRootBasis === NUTRIROOT_SOIL_TEST_BASIS && (
-                <div className="tech-visit-choice-section">
-                  <label className="tech-product-editor-label" htmlFor="tree-shrub-nutriroot-soil-test-reference">Soil-test report date / file reference</label>
-                  <Input
-                    id="tree-shrub-nutriroot-soil-test-reference"
-                    className="tech-visit-control"
-                    value={form.nutriRootSoilTestReference}
-                    maxLength={240}
-                    disabled={locked}
-                    placeholder="e.g. UF report 2026-10-14, customer file"
-                    onChange={(event) => setField('nutriRootSoilTestReference', event.target.value)}
-                  />
-                </div>
-              )}
-            </>
-          )}
-          <ChoiceSection title={insect ? 'Host / plant groups serviced' : 'Plant groups serviced'} columns={2}>
-            {PLANT_GROUP_OPTIONS.map((label) => (
-              <Chip disabled={locked} key={label} label={label} pressed={form.plantGroups.has(label)} onClick={() => setField('plantGroups', toggleInSet(form.plantGroups, label))} />
-            ))}
-          </ChoiceSection>
-          <PalmsSection form={form} setField={setField} locked={locked} lastPalms={ctx.lastPalms} />
-          <ChoiceSection title="Areas treated" columns={2}>
-            {AREA_OPTIONS.map((label) => (
-              <Chip disabled={locked} key={label} label={label} pressed={form.areas.has(label)} onClick={() => setField('areas', toggleInSet(form.areas, label))} />
-            ))}
-          </ChoiceSection>
-          <LandscapeConditionSlot show={!phase1} condition={form.condition} suggested={suggested} locked={locked} onSelect={(label) => setField('condition', label)} />
+          {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           {tipsAvailable && (
@@ -1017,10 +786,11 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
         )}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
-      </div>
+      </VisitBody>
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
+        reasonInButton={missingReason === ADD_PHOTOS}
         warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         label="Complete tree & shrub"
         onSubmit={submit}
@@ -1041,41 +811,72 @@ function parseDispatchServiceId(base) {
   return parts[1] === 'admin' && parts[2] === 'dispatch' && parts[3] && parts[3] !== 'undefined' ? parts[3] : '';
 }
 
-// The five photo slots, the Analyze read, and what it flagged. `slots` is
-// slot key -> prepared photo; `list` is the photos in slot order, the order
-// the server scores and records them.
-function usePhotoSlots({ base, request, watchList = false }) {
-  const serviceId = parseDispatchServiceId(base);
-  const visitIdentity = useContext(VisitPhotoIdentityContext);
-  const [slots, setSlots] = useState({});
-  const [busyKeys, setBusyKeys] = useState(() => new Set());
-  const [errors, setErrors] = useState({});
+// The photo read: a paid call, so it runs only when the tech taps Analyze. Any
+// photo change drops the read and its tiles: the signature pins the exact
+// photo set.
+function usePhotoRead({ base, request, list }) {
   const [preview, setPreview] = useState(null);
   const [analysis, setAnalysis] = useState({ busy: false, error: '' });
   // A read that comes back after the photos changed describes photos that are
   // no longer there; only the latest request may land.
   const readSequence = useRef(0);
+  const analyze = useCallback(async () => {
+    const analyzed = list.map((photo) => photo.data);
+    const sequence = ++readSequence.current;
+    setAnalysis({ busy: true, error: '' });
+    try {
+      const result = await request(`${base}/tree-shrub/assess-preview`, {
+        method: 'POST',
+        body: JSON.stringify({ photos: analyzed.map((data) => ({ data })) }),
+      });
+      if (sequence !== readSequence.current) return;
+      // Only a read that scored EVERY photo is reviewable: /complete trusts the
+      // tech's decisions only when scoredCount covers the submitted set, and
+      // otherwise re-scores, which would drop a rejection the tech made here.
+      if (result?.scores && Number(result.scoredCount) === analyzed.length) {
+        setPreview({ photos: analyzed, result, rejected: new Set() });
+        setAnalysis({ busy: false, error: '' });
+      } else {
+        setAnalysis({ busy: false, error: 'The photo read could not score these photos. You can still complete; they are scored when the visit is saved.' });
+      }
+    } catch {
+      if (sequence !== readSequence.current) return;
+      setAnalysis({ busy: false, error: 'The photo read is unavailable right now. You can still complete; the photos are scored when the visit is saved.' });
+    }
+  }, [base, request, list]);
+  useEffect(() => {
+    readSequence.current += 1;
+    setPreview(null);
+    setAnalysis({ busy: false, error: '' });
+  }, [list]);
+  const toggleRejected = useCallback((key) => {
+    setPreview((prev) => (prev ? { ...prev, rejected: toggleInSet(prev.rejected, key) } : prev));
+  }, []);
+  return { preview, analysis, analyze, toggleRejected };
+}
+
+// The photo slots, the photo read, and what it flagged. `slots` is
+// slot key -> prepared photo; `list` is the photos in slot order, the order
+// the server scores and records them.
+function usePhotoSlots({ base, request }) {
+  const serviceId = parseDispatchServiceId(base);
+  const visitIdentity = useContext(VisitPhotoIdentityContext);
+  const [slots, setSlots] = useState({});
+  const [busyKeys, setBusyKeys] = useState(() => new Set());
+  const [errors, setErrors] = useState({});
   const list = useMemo(
     () => PHOTO_SLOTS.filter((slot) => slots[slot.key]).map((slot) => ({ ...slots[slot.key], slotKey: slot.key })),
     [slots],
   );
 
-  // Any photo change drops the read and its tiles: the signature pins the
-  // exact photo set.
-  const photosChanged = useCallback(() => {
-    readSequence.current += 1;
-    setPreview(null);
-    setAnalysis({ busy: false, error: '' });
-  }, []);
   const setPhoto = useCallback((key, photo) => {
-    photosChanged();
     setSlots((prev) => {
       const next = { ...prev };
       if (photo) next[key] = photo;
       else delete next[key];
       return next;
     });
-  }, [photosChanged]);
+  }, []);
   const setSlotBusy = useCallback((key, isBusy) => {
     setBusyKeys((prev) => {
       const next = new Set(prev);
@@ -1099,51 +900,33 @@ function usePhotoSlots({ base, request, watchList = false }) {
     setSlotBusy(key, false);
   }, [setPhoto, setSlotBusy, serviceId, visitIdentity]);
 
-  const analyze = useCallback(async () => {
-    const analyzed = list.map((photo) => photo.data);
-    const sequence = ++readSequence.current;
-    setAnalysis({ busy: true, error: '' });
-    try {
-      const result = await request(`${base}/tree-shrub/assess-preview`, {
-        method: 'POST',
-        // watchList: ask for the watch read only when this sheet shows the list.
-        body: JSON.stringify({ photos: analyzed.map((data) => ({ data })), ...(watchList && { watchList: true }) }),
-      });
-      if (sequence !== readSequence.current) return;
-      // Only a read that scored EVERY photo is reviewable: /complete trusts the
-      // tech's decisions only when scoredCount covers the submitted set, and
-      // otherwise re-scores, which would drop a rejection the tech made here.
-      if (result?.scores && Number(result.scoredCount) === analyzed.length) {
-        setPreview({ photos: analyzed, result, rejected: new Set() });
-        setAnalysis({ busy: false, error: '' });
-      } else {
-        setAnalysis({ busy: false, error: 'The photo read could not score these photos. You can still complete; they are scored when the visit is saved.' });
-      }
-    } catch {
-      if (sequence !== readSequence.current) return;
-      setAnalysis({ busy: false, error: 'The photo read is unavailable right now. You can still complete; the photos are scored when the visit is saved.' });
+  const loading = busyKeys.size > 0;
+  // Photos taken before the sheet was closed or the phone reloaded come back.
+  useEffect(() => {
+    let live = true;
+    if (serviceId) {
+      loadGuidedPhotoState(serviceId, visitIdentity).then(({ photos: saved }) => {
+        if (!live) return;
+        setSlots((prev) => {
+          // Only empty slots fill: an unchanged set keeps its photo read.
+          const missing = saved.filter((photo) => SLOT_KEYS.has(photo.slot) && photo.data && !prev[photo.slot]);
+          if (!missing.length) return prev;
+          return { ...prev, ...Object.fromEntries(missing.map((photo) => [photo.slot, { data: photo.data, name: photo.name || `${photo.slot}.jpg`, capturedAt: photo.capturedAt || null }])) };
+        });
+      }).catch(() => {});
     }
-  }, [base, request, list]);
+    return () => { live = false; };
+  }, [serviceId, visitIdentity]);
 
-  const toggleRejected = useCallback((key) => {
-    setPreview((prev) => (prev ? { ...prev, rejected: toggleInSet(prev.rejected, key) } : prev));
-  }, []);
   const clearPhoto = useCallback((key) => {
     setPhoto(key, null);
     if (serviceId) removeGuidedSlot(serviceId, key, visitIdentity).catch(() => {});
   }, [setPhoto, serviceId, visitIdentity]);
-  return { serviceId, visitIdentity, slots, list, busy: busyKeys.size > 0, busyKeys, errors, preview, analysis, setPhoto, setSlotBusy, addPhoto, clearPhoto, analyze, toggleRejected };
-}
-
-function restoreSavedSlotPhotos(saved, photos) {
-  for (const p of saved || []) {
-    if (!SLOT_KEYS.has(p.slot) || photos.slots[p.slot] || !p.data) continue;
-    photos.setPhoto(p.slot, { data: p.data, name: p.name || `${p.slot}.jpg`, capturedAt: p.capturedAt || null });
-  }
+  const read = usePhotoRead({ base, request, list });
+  return { slots, list, busy: loading, busyKeys, errors, addPhoto, clearPhoto, ...read };
 }
 
 function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
-  const { serviceId, visitIdentity } = photos;
   const count = photos.list.length;
   const result = previewCurrent ? photos.preview.result : null;
   return (
@@ -1152,21 +935,8 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
         <h3 className="tech-visit-section-title">Photos</h3>
         <span className="tech-visit-muted">{`${count} added`}</span>
       </div>
-      {serviceId && (
-        <GuidedPhotoCapture
-          serviceId={serviceId}
-          visitIdentity={visitIdentity}
-          mode="tree_shrub"
-          disabled={locked}
-          externalSlots={photos.slots}
-          onBusyChange={(slotKey, isBusy) => photos.setSlotBusy(slotKey, isBusy)}
-          onCapturePrepared={(slotKey, prepared) => photos.setPhoto(slotKey, prepared)}
-          onRemoveSlot={(slotKey) => photos.clearPhoto(slotKey)}
-          onRestorePhotos={(saved) => restoreSavedSlotPhotos(saved, photos)}
-        />
-      )}
       <div className="tech-ts-slots">
-        {PHOTO_SLOTS.map((slot) => (
+        {PHOTO_SLOTS.filter((slot) => !slot.retired || photos.slots[slot.key]).map((slot) => (
           <PhotoSlot
             key={slot.key}
             slot={slot}
@@ -1180,19 +950,10 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
           />
         ))}
       </div>
-      <div className="tech-visit-actions">
-        <Button
-          type="button"
-          variant="secondary"
-          className="tech-visit-action tech-visit-wide"
-          loading={photos.analysis.busy}
-          disabled={locked || count < 2 || photos.busy}
-          onClick={photos.analyze}
-        >
-          {result ? 'Analyze again' : 'Analyze photos'}
-        </Button>
-      </div>
       {photos.analysis.error && <p className="tech-visit-muted" role="status">{photos.analysis.error}</p>}
+      {!result && hasRequiredPhotos(photos.list) && (
+        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={photos.analysis.busy} disabled={locked || photos.busy} onClick={photos.analyze}>Analyze photos</Button>
+      )}
       {result && (
         <div className="tech-ts-findings">
           <p className="tech-visit-muted" role="status">{result.aiSummary || 'Photo read done.'}</p>
@@ -1216,16 +977,27 @@ function PhotoSlot({ slot, photo, last, busy, error, locked, onFile, onClear }) 
   // An expired or broken link shows nothing rather than a broken image.
   const [lastBroken, setLastBroken] = useState(false);
   const captionId = useId();
+  const when = slot.required ? 'Required' : 'Optional';
   return (
     <div className="tech-ts-slot">
-      <div className="tech-ts-slot-head">
-        <span className="tech-ts-slot-label">{slot.label}</span>
-        <span className="tech-visit-muted">{slot.when}</span>
+      <div className="tech-ts-slot-row">
+        <div className="tech-ts-slot-text">
+          <p className="tech-ts-slot-label">{`${slot.label} · ${photo ? 'Added' : when}`}</p>
+          <p id={captionId} className="tech-visit-muted">{slot.caption}</p>
+        </div>
+        <Button
+          type="button"
+          variant="secondary"
+          className="tech-visit-action"
+          aria-label={`${photo ? 'Retake' : 'Add'} ${slot.label} photo`}
+          aria-describedby={captionId}
+          loading={busy}
+          disabled={locked || busy}
+          onClick={() => inputRef.current?.click()}
+        >
+          {photo ? 'Retake' : 'Add'}
+        </Button>
       </div>
-      {photo ? (
-        <img className="tech-ts-slot-image" src={photo.data} alt={`${slot.label} photo`} />
-      ) : null}
-      <p id={captionId} className="tech-visit-muted">{slot.caption}</p>
       <input
         ref={inputRef}
         type="file"
@@ -1240,161 +1012,24 @@ function PhotoSlot({ slot, photo, last, busy, error, locked, onFile, onClear }) 
           if (file) onFile(file);
         }}
       />
-      <div className="tech-ts-slot-actions">
-        {last && !lastBroken && (
-          <figure className="tech-ts-slot-last">
-            <img
-              className="tech-ts-slot-last-image"
-              src={last.url}
-              alt={`${slot.label}, last visit`}
-              loading="lazy"
-              onError={() => setLastBroken(true)}
-            />
-            <figcaption className="tech-visit-muted">{`Last time${shortDate(last.takenAt) ? ` · ${shortDate(last.takenAt)}` : ''}`}</figcaption>
-          </figure>
-        )}
-        <Button
-          type="button"
-          variant="secondary"
-          className="tech-visit-action"
-          aria-describedby={captionId}
-          loading={busy}
-          disabled={locked || busy}
-          onClick={() => inputRef.current?.click()}
-        >
-          {photo ? `Retake ${slot.label}` : `Add ${slot.label} photo`}
-        </Button>
-        {photo && (
-          <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked || busy} onClick={onClear}>{`Remove ${slot.label} photo`}</Button>
-        )}
-      </div>
+      {(photo || (last && !lastBroken)) && (
+        <div className="tech-ts-slot-pair">
+          {last && !lastBroken && (
+            <figure className="tech-ts-slot-figure">
+              <img className="tech-ts-slot-image" src={last.url} alt={`${slot.label}, last visit`} loading="lazy" onError={() => setLastBroken(true)} />
+              <figcaption className="tech-visit-muted">{`Last time${shortDate(last.takenAt) ? ` · ${shortDate(last.takenAt)}` : ''}`}</figcaption>
+            </figure>
+          )}
+          {photo && (
+            <figure className="tech-ts-slot-figure">
+              <img className="tech-ts-slot-image" src={photo.data} alt={`${slot.label} photo`} />
+              <figcaption className="tech-visit-muted">Today</figcaption>
+              <button type="button" className="tech-ts-slot-remove" aria-label={`Remove ${slot.label} photo`} disabled={locked || busy} onClick={onClear}><span aria-hidden="true">×</span></button>
+            </figure>
+          )}
+        </div>
+      )}
       {error && <p className="tech-visit-warning" role="alert">{error}</p>}
-    </div>
-  );
-}
-
-// The watch-list keys the current photo read flagged, kept to this month's list.
-function flaggedWatchKeys(list, result) {
-  const onList = new Set((list || []).map((item) => item.key));
-  return new Set((Array.isArray(result?.watchSignals) ? result.watchSignals : [])
-    .filter((key) => typeof key === 'string' && onList.has(key)));
-}
-
-// The seasonal watch list: what the read flagged (Seen / Not seen), anything
-// else the tech adds as seen, and an optional extent on a seen item.
-function WatchListSection({ list, flagged, analyzed, readComplete, choices, onChoices, locked }) {
-  const [adding, setAdding] = useState(false);
-  const flaggedItems = list.filter((item) => flagged.has(item.key));
-  const added = list.filter((item) => !flagged.has(item.key) && choices[item.key]?.state === 'seen');
-  const addable = list.filter((item) => !flagged.has(item.key) && choices[item.key]?.state !== 'seen');
-  // Tapping the chosen answer again goes back to undecided.
-  const setState = (key, state) => onChoices((prev) => {
-    const next = { ...prev };
-    if (prev[key]?.state === state) delete next[key];
-    else next[key] = { state, extent: state === 'seen' ? prev[key]?.extent || null : null };
-    return next;
-  });
-  const setExtent = (key, extent) => onChoices((prev) => ({
-    ...prev, [key]: { ...prev[key], extent: prev[key]?.extent === extent ? null : extent },
-  }));
-  const remove = (key) => onChoices((prev) => {
-    const next = { ...prev };
-    delete next[key];
-    return next;
-  });
-  return (
-    <section className="tech-visit-choice-section" aria-label={WATCH_TITLE}>
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title">{WATCH_TITLE}</h3>
-      </div>
-      {analyzed && readComplete && flaggedItems.length === 0 && (
-        <p className="tech-visit-muted" role="status">The photo read flagged nothing on this list.</p>
-      )}
-      {analyzed && !readComplete && (
-        <p className="tech-visit-muted" role="status">The photo read did not check this list. Add anything you saw.</p>
-      )}
-      <div className="tech-ts-findings">
-        {flaggedItems.map((item) => (
-          <WatchTile
-            key={item.key}
-            item={item}
-            title={item.signal}
-            choice={choices[item.key]}
-            locked={locked}
-            onState={(state) => setState(item.key, state)}
-            onExtent={(extent) => setExtent(item.key, extent)}
-          />
-        ))}
-        {added.map((item) => (
-          <WatchTile
-            key={item.key}
-            item={item}
-            title={item.label}
-            choice={choices[item.key]}
-            locked={locked}
-            onExtent={(extent) => setExtent(item.key, extent)}
-            onRemove={() => remove(item.key)}
-          />
-        ))}
-      </div>
-      {addable.length > 0 && (
-        <Button
-          type="button"
-          variant="secondary"
-          className="tech-visit-action tech-visit-wide"
-          aria-expanded={adding}
-          disabled={locked}
-          onClick={() => setAdding((open) => !open)}
-        >
-          Add from watch list
-        </Button>
-      )}
-      {adding && addable.length > 0 && (
-        <div className="tech-visit-tile-grid tech-visit-tile-grid--2">
-          {addable.map((item) => (
-            <Chip disabled={locked} key={item.key} label={item.label} onClick={() => setState(item.key, 'seen')} />
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-// One watch item. A flagged item has Seen / Not seen; an added one has Remove.
-// A seen item takes an extent, except a refer-only one, which only says to call.
-function WatchTile({ item, title, choice, locked, onState, onExtent, onRemove }) {
-  const seen = choice?.state === 'seen';
-  return (
-    <div className={cn('tech-visit-card tech-ts-finding', choice?.state === 'not_seen' && 'tech-ts-finding--rejected')}>
-      <p className="tech-ts-finding-label">{title}</p>
-      {onState && (
-        <div className="tech-visit-tile-grid tech-visit-tile-grid--2">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-product" aria-pressed={seen} aria-label={`Seen: ${item.label}`} disabled={locked} onClick={() => onState('seen')}>Seen</Button>
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-product" aria-pressed={choice?.state === 'not_seen'} aria-label={`Not seen: ${item.label}`} disabled={locked} onClick={() => onState('not_seen')}>Not seen</Button>
-        </div>
-      )}
-      {seen && item.referOnly && <p className="tech-ts-finding-label" role="status">{WATCH_REFER_LINE}</p>}
-      {seen && !item.referOnly && (
-        <div className="tech-visit-tile-grid tech-visit-tile-grid--3">
-          {WATCH_EXTENTS.map((extent) => (
-            <Button
-              key={extent.value}
-              type="button"
-              variant="secondary"
-              className="tech-visit-action tech-visit-product"
-              aria-pressed={choice.extent === extent.value}
-              aria-label={`${extent.label}: ${item.label}`}
-              disabled={locked}
-              onClick={() => onExtent(extent.value)}
-            >
-              {extent.label}
-            </Button>
-          ))}
-        </div>
-      )}
-      {onRemove && (
-        <Button type="button" variant="ghost" className="tech-visit-action" aria-label={`Remove ${item.label}`} disabled={locked} onClick={onRemove}>Remove</Button>
-      )}
     </div>
   );
 }
@@ -1426,6 +1061,12 @@ function mixRowSummary(row) {
   return hasAmount(row) ? `${row.name} (${amountText(row.totalAmount, row.amountUnit)})` : row.name;
 }
 
+// "December protocol": the visit month whose products are suggested.
+function protocolLabel(day) {
+  const month = Number(/^\d{4}-(\d{2})-/.exec(String(day || ''))?.[1]);
+  return month ? `${new Date(Date.UTC(2000, month - 1, 1)).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })} protocol` : 'This month’s protocol';
+}
+
 function ProductsSection({ ctx, products, form, setField, neonicLines, locked, other, popover, inlineSearch }) {
   const { rows, updateRow, removeRow } = products;
   const phase1 = ctx.fastCompletePhase1 === true;
@@ -1438,6 +1079,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Products used</h3>
+        {rows.some((row) => !row.added) && <span className="tech-visit-muted">{protocolLabel(ctx.visit?.scheduledDate)}</span>}
       </div>
       {inlineSearch}
       {sectionWarnings.map((warning) => (
@@ -1609,166 +1251,5 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
         </div>
       )}
     </div>
-  );
-}
-
-// The compliance taps the server's checks need, only when a product on the
-// sheet calls for them.
-// Gallons of finished mix used on the visit (owner 2026-10-21): the one
-// number that lets the office re-derive Tree & Shrub material from label
-// carrier volume instead of a per-bed-sqft guess. Optional; office-only.
-// Collapsed by default, nothing required: it only records what the tech sees on
-// the palms (office-only facts for the estimate check and the palm plan).
-// "None seen" clears the other symptoms, and any other symptom clears it.
-// Last visit's palm facts with a one-tap "Same as last visit": it fills the
-// counts and types (never the symptoms, which belong to one visit), and the tech
-// can still change any of them. Nothing is filled until the tech taps it.
-function LastPalmCount({ lastPalms, setField, locked }) {
-  const day = shortDay(lastPalms.serviceDate);
-  const large = lastPalms.large === null ? '' : `, ${lastPalms.large} large`;
-  const types = lastPalms.types.length ? ` · ${lastPalms.types.join(', ')}` : '';
-  const useLast = () => {
-    setField('palmCount', String(lastPalms.count));
-    setField('palmLarge', lastPalms.large === null ? '' : String(lastPalms.large));
-    setField('palmTypes', new Set(lastPalms.types));
-  };
-  return (
-    <div className="tech-visit-section-head">
-      <p className="tech-visit-muted">{`Last count${day ? ` (${day})` : ''}: ${lastPalms.count} palm${lastPalms.count === 1 ? '' : 's'}${large}${types}`}</p>
-      <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={useLast}>Same as last visit</Button>
-    </div>
-  );
-}
-
-function PalmsSection({ form, setField, locked, lastPalms }) {
-  const panelId = useId();
-  const totalId = useId();
-  const totalHintId = useId();
-  const largeId = useId();
-  const [open, setOpen] = useState(false);
-  const digits = (value) => value.replace(/\D/g, '').slice(0, 4);
-  const toggleSymptom = (label) => {
-    const next = toggleInSet(form.palmSymptoms, label);
-    if (label === NO_PALM_SYMPTOMS) setField('palmSymptoms', next.has(label) ? new Set([label]) : next);
-    else { next.delete(NO_PALM_SYMPTOMS); setField('palmSymptoms', next); }
-  };
-  if (!form.plantGroups.has('Palms')) return null;
-  return (
-    <section className="tech-visit-choice-section">
-      <Button
-        type="button"
-        variant="secondary"
-        className="tech-visit-action tech-visit-wide"
-        aria-expanded={open}
-        aria-controls={panelId}
-        disabled={locked}
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        {`Palms (optional)${lastPalms ? ` · last count ${lastPalms.count}` : ''} ${open ? '−' : '+'}`}
-      </Button>
-      {open && (
-        <div id={panelId}>
-          {lastPalms && <LastPalmCount lastPalms={lastPalms} setField={setField} locked={locked} />}
-          <div className="tech-visit-section-head">
-            <h3 className="tech-visit-section-title"><label htmlFor={totalId}>Palms on property (all sizes)</label></h3>
-          </div>
-          <input
-            id={totalId}
-            className="ui-control tech-visit-control"
-            type="text"
-            inputMode="numeric"
-            autoComplete="off"
-            value={form.palmCount}
-            disabled={locked}
-            aria-describedby={totalHintId}
-            onChange={(e) => setField('palmCount', digits(e.target.value))}
-          />
-          <p id={totalHintId} className="tech-visit-muted">Count a clump or a multi-trunk palm as one palm.</p>
-          <div className="tech-visit-section-head">
-            <h3 className="tech-visit-section-title"><label htmlFor={largeId}>Large palms (canopy wider than about 15 ft)</label></h3>
-          </div>
-          <input
-            id={largeId}
-            className="ui-control tech-visit-control"
-            type="text"
-            inputMode="numeric"
-            autoComplete="off"
-            value={form.palmLarge}
-            disabled={locked}
-            onChange={(e) => setField('palmLarge', digits(e.target.value))}
-          />
-          <ChoiceSection title="Palm types seen" columns={2}>
-            {PALM_TYPE_OPTIONS.map((label) => (
-              <Chip disabled={locked} key={label} label={label} pressed={form.palmTypes.has(label)} onClick={() => setField('palmTypes', toggleInSet(form.palmTypes, label))} />
-            ))}
-          </ChoiceSection>
-          <ChoiceSection title="Palm symptoms seen" columns={1}>
-            {PALM_SYMPTOM_OPTIONS.map((label) => (
-              <Chip disabled={locked} key={label} label={label} pressed={form.palmSymptoms.has(label)} onClick={() => toggleSymptom(label)} />
-            ))}
-          </ChoiceSection>
-        </div>
-      )}
-    </section>
-  );
-}
-
-const SPRAY_GALLON_PRESETS = ['5', '10', '15', '20', '25'];
-
-function SprayGallonsSection({ value, locked, showPresets = false, onChange }) {
-  const id = useId();
-  return (
-    <section className="tech-visit-choice-section">
-      <div className="tech-visit-section-head">
-        <h3 className="tech-visit-section-title"><label htmlFor={id}>Spray mix used (gallons, office only)</label></h3>
-      </div>
-      {showPresets && (
-        <div className="tech-speed-chips" role="group" aria-label="Spray mix gallons presets">
-          {SPRAY_GALLON_PRESETS.map((gal) => (
-            <Chip
-              key={gal}
-              disabled={locked}
-              label={`${gal} gal`}
-              pressed={String(value ?? '').trim() === gal}
-              onClick={() => onChange(gal)}
-            />
-          ))}
-        </div>
-      )}
-      <input
-        id={id}
-        className="ui-control tech-visit-control"
-        type="number"
-        inputMode="decimal"
-        min="0"
-        step="0.5"
-        value={value}
-        disabled={locked}
-        placeholder="e.g. 5"
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </section>
-  );
-}
-
-function ComplianceSection({ form, setField, insect, iracRows, manualIrac, locked }) {
-  return (
-    <>
-      {insect && (
-        <ChoiceSection title="Flowering / bee status" columns={1}>
-          {POLLINATOR_OPTIONS.map((label) => (
-            <Chip disabled={locked} key={label} label={label} pressed={form.pollinator === label} onClick={() => setField('pollinator', label)} />
-          ))}
-        </ChoiceSection>
-      )}
-      {manualIrac && (
-        <ChoiceSection title="IRAC / FRAC rotation checked & logged" columns={2}>
-          {['Yes', 'No'].map((label) => (
-            <Chip disabled={locked} key={label} label={label} pressed={form.irac === label} onClick={() => setField('irac', label)} />
-          ))}
-        </ChoiceSection>
-      )}
-      {iracRows && !manualIrac && <p className="tech-visit-muted">IRAC / FRAC rotation checked by the app.</p>}
-    </>
   );
 }
