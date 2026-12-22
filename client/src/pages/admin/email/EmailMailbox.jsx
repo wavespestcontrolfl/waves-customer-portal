@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Paperclip, Star } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
 import { SearchInput } from "../../../components/ui/SearchInput";
@@ -10,9 +10,11 @@ import { Input } from "../../../components/ui/Input";
 import { Select } from "../../../components/ui/Select";
 import { cn } from "../../../components/ui/cn";
 import { decodeHtmlEntities } from "../../../lib/decodeHtmlEntities";
+import MobileListFilters from "../../../components/admin/MobileListFilters";
 import EmailBody from "./EmailBody";
 import EmailReply from "./EmailReply";
 import { autoActionNote } from "./emailAutoAction";
+import { wentOut } from "./replyAddress";
 
 const CATEGORY_LABELS = {
   lead_inquiry: "Lead", customer_request: "Customer", complaint: "Complaint", vendor_invoice: "Invoice",
@@ -94,8 +96,20 @@ function scalarText(value) {
   return "";
 }
 
+function initials(sender) {
+  const words = String(sender || "").replace(/@.*/, "").match(/[\p{L}\p{N}]+/gu) || ["?"];
+  return `${words[0][0]}${words.length > 1 ? words[words.length - 1][0] : ""}`.toUpperCase();
+}
+
+function StarButton({ email, mailbox, className }) {
+  const { handleStar, pendingAction } = mailbox;
+  return <Button variant="ghost" onClick={(event) => handleStar(event, email)} disabled={Boolean(pendingAction)} loading={pendingAction === `star:${email.id}`} aria-label={`${email.is_starred ? "Unstar" : "Star"} ${email.subject || "email"}`} aria-pressed={Boolean(email.is_starred)} className={cn("min-w-11 shrink-0 px-2", className)}>
+    <Star size={18} fill={email.is_starred ? "currentColor" : "none"} aria-hidden />
+  </Button>;
+}
+
 function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
-  const { selectedEmail, handleStar, pendingAction } = mailbox;
+  const { selectedEmail } = mailbox;
   const isSelected = selectedEmail?.id === email.id;
   // The row only "controls" a conversation that is actually rendered; a
   // retained selection whose refresh failed shows the recovery panel instead.
@@ -105,31 +119,30 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
   const sender = email.from_name || email.from_address;
   return (
     <div className={cn("flex border-b-hairline border-zinc-200 last:border-b-0", isSelected ? "bg-zinc-100" : "bg-white hover:bg-zinc-50")}>
-      <Button variant="ghost" onClick={(event) => handleStar(event, email)} disabled={Boolean(pendingAction)} loading={pendingAction === `star:${email.id}`} aria-label={`${email.is_starred ? "Unstar" : "Star"} ${email.subject || "email"}`} aria-pressed={Boolean(email.is_starred)} className="my-2 ml-1 min-w-11 shrink-0 self-start px-2">
-        <Star size={18} fill={email.is_starred ? "currentColor" : "none"} aria-hidden />
-      </Button>
       <button type="button" onClick={(event) => onOpen(event, email)} aria-expanded={expanded} aria-controls={expanded ? `email-conversation-${email.id}` : undefined}
-        className="u-focus-ring min-w-0 flex-1 appearance-none border-0 bg-transparent px-3 py-4 text-left text-ui-body">
+        className="u-focus-ring flex min-w-0 flex-1 appearance-none items-start gap-3 border-0 bg-transparent py-3 pl-4 pr-1 text-left text-ui-body">
         <span className="sr-only">Open email:</span>
-        <span className="flex flex-col items-start gap-1">
-          <span className={cn("min-w-0 truncate", !email.is_read && "font-medium")}>
-            {!email.is_read && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-zinc-900" aria-label="Unread" />}{sender}
-            {editor.drafts.replies[email.id] && <span className="ml-2 text-ink-secondary">Draft</span>}
+        <span aria-hidden="true" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-100 font-medium text-ink-secondary">{initials(sender)}</span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-2">
+            <span className={cn("min-w-0 flex-1 truncate", !email.is_read && "font-bold")}>
+              {!email.is_read && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-zinc-900" aria-label="Unread" />}{sender}
+              {editor.drafts.replies[email.id] && <span className="ml-2 font-normal text-ink-secondary">Draft</span>}
+            </span>
+            <span className="u-nums shrink-0 text-ui-caption text-ink-secondary">{timeAgo(email.received_at)}</span>
           </span>
-          <span className="flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
+          <span className={cn("flex items-center gap-2", !email.is_read && "font-medium")}>
+            <span className="truncate">{email.subject || "(no subject)"}</span>{email.has_attachments && <Paperclip size={16} className="shrink-0" aria-label="Has attachments" />}
+          </span>
+          <span className="block truncate text-ink-secondary">{decodeHtmlEntities(email.snippet)}</span>
+          {(categoryLabel || extractedData?.vendor_name) && <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
             {categoryLabel && <span className="rounded-sm border-hairline border-zinc-300 px-2">{categoryLabel}</span>}
-            <span className="u-nums">{timeAgo(email.received_at)}</span>
-          </span>
+            {extractedData?.vendor_name && <span>{extractedData.vendor_name}</span>}
+          </span>}
+          {autoAction && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary">{autoAction.needsReview ? <AlertTriangle size={14} aria-hidden /> : <Check size={14} aria-hidden />}{autoAction.text}</span>}
         </span>
-        <span className={cn("mt-1 flex items-center gap-2", !email.is_read && "font-medium")}>
-          <span className="truncate">{email.subject || "(no subject)"}</span>{email.has_attachments && <Paperclip size={16} className="shrink-0" aria-label="Has attachments" />}
-        </span>
-        <span className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-ink-secondary">
-          <span className="min-w-0 flex-1 truncate">{decodeHtmlEntities(email.snippet)}</span>
-          {extractedData?.vendor_name && <span>{extractedData.vendor_name}</span>}
-        </span>
-        {autoAction && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary">{autoAction.needsReview ? <AlertTriangle size={14} aria-hidden /> : <Check size={14} aria-hidden />}{autoAction.text}</span>}
       </button>
+      <StarButton email={email} mailbox={mailbox} className="mr-1 mt-1 self-start" />
     </div>
   );
 }
@@ -153,86 +166,104 @@ function AskFirstEmailActions({ email, mailbox }) {
   </>;
 }
 
+// What the classifier read from the email, on one wrapping line.
+function EmailDetails({ email }) {
+  const extractedData = emailDetails(email);
+  if (!extractedData) return null;
+  const extracted = extractedData.extracted && typeof extractedData.extracted === "object" && !Array.isArray(extractedData.extracted) ? extractedData.extracted : {};
+  const read = (key) => scalarText(extracted[key]) || scalarText(extractedData[key]);
+  const urgency = extractedData.is_urgent === true ? (scalarText(extracted.urgency_reason) || "High") : scalarText(extractedData.urgency);
+  const invoiceAmount = read("invoice_amount");
+  return <div className="flex flex-wrap gap-x-4 gap-y-1 text-ui-body">
+    <span className="text-ink-secondary">AI classification:</span><span className="font-medium">{CATEGORY_LABELS[email.classification] || email.classification}</span>
+    {[
+      { key: "urgency", value: urgency, prefix: "Urgency: ", alert: extractedData.is_urgent === true || urgency.toLowerCase() === "high" },
+      { key: "person", value: read("person_name") }, { key: "phone", value: read("phone") },
+      { key: "service", value: read("service_interest") }, { key: "invoice", value: invoiceAmount, prefix: invoiceAmount.startsWith("$") ? "" : "$" },
+    ].filter((detail) => detail.value).map((detail) => <span key={detail.key} className={cn("break-words", detail.alert && "text-alert-fg")}>{detail.prefix}{detail.value}</span>)}
+  </div>;
+}
+
+function EmailActions({ active, email, mailbox }) {
+  const { removeEmail, handleReclassify, reclassifyLabels, pendingAction } = mailbox;
+  return <div className="u-scroll-strip -m-1 flex items-center gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+    {!email.is_archived && <Button onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`}>Archive</Button>}
+    {active && <AskFirstEmailActions key={email.id} email={email} mailbox={mailbox} />}
+    <Button onClick={() => handleReclassify(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`}>Reclassify</Button>
+    {reclassifyLabels?.length > 0 && <div className="w-40">
+      <Select aria-label="Set email label" value="" onChange={(event) => { if (event.target.value) handleReclassify(email.id, event.target.value); }} disabled={Boolean(pendingAction)}>
+        <option value="">Set label…</option>
+        {reclassifyLabels.map((label) => <option key={label} value={label}>{CATEGORY_LABELS[label] || label}</option>)}
+      </Select>
+    </div>}
+  </div>;
+}
+
+function ThreadMessage({ message, onDownload }) {
+  return <article className="border-t-hairline border-zinc-200 py-4">
+    <div className="mb-2 flex flex-wrap justify-between gap-x-4 gap-y-1">
+      <div className="min-w-0 break-words"><span className="font-medium">{message.from_name || message.from_address}</span>{message.from_address && <span className="text-ink-secondary"> &lt;{message.from_address}&gt;</span>}</div>
+      <span className="u-nums text-ui-caption text-ink-secondary">{new Date(message.received_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York" })}</span>
+    </div>
+    {message.to_address && <p className="m-0 mb-3 break-words text-ui-caption text-ink-secondary">To: {message.to_address}</p>}
+    <EmailBody html={message.body_html} text={message.body_text} />
+    {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
+      {message.attachments.map((attachment) => <button type="button" key={attachment.id}
+        onClick={() => onDownload(message, attachment)}
+        className={buttonStyles({ density: "comfortable", className: "max-w-full whitespace-normal break-words text-left" })}>
+        <span>{attachment.filename} ({Math.round((attachment.size_bytes || 0) / 1024)} KB)</span>
+      </button>)}
+    </div>}
+  </article>;
+}
+
+// The thread opens at the last message from the other side, with our answers
+// under it. Anything older folds away, but never the email that was opened.
+function firstShownIndex(thread, openedId) {
+  const ours = (message) => String(message.id).startsWith("sent:") || wentOut(message);
+  const lastReceived = thread.findLastIndex((message) => !ours(message));
+  const opened = thread.findIndex((message) => message.id === openedId);
+  const start = lastReceived < 0 ? thread.length - 1 : lastReceived;
+  return Math.max(0, opened < 0 ? start : Math.min(start, opened));
+}
+
+function EmailHistory({ email, mailbox }) {
+  const { thread, threadState, loadThread, handleDownloadAttachment } = mailbox;
+  const [showEarlier, setShowEarlier] = useState(false);
+  const earlier = firstShownIndex(thread, email.id);
+  return <>
+    {threadState.loading && thread.length === 0 && <p className="m-0 min-h-32 text-ink-secondary" role="status">Loading conversation…</p>}
+    {threadState.error && <ActionFeedback error onRetry={() => loadThread(email)}>The email conversation is unavailable.</ActionFeedback>}
+    <div role="region" aria-label="Email history" aria-busy={threadState.loading}>
+      {!threadState.loading && !threadState.error && thread.length === 0 && <p className="m-0 p-4 text-ink-secondary">No messages in this conversation.</p>}
+      {earlier > 0 && <Button variant="ghost" aria-expanded={showEarlier} onClick={() => setShowEarlier((shown) => !shown)} className="mb-2 w-full">
+        {showEarlier ? "Hide earlier messages" : `${earlier} earlier ${earlier === 1 ? "message" : "messages"}`}
+      </Button>}
+      {(showEarlier ? thread : thread.slice(earlier)).map((message) => <ThreadMessage key={message.id} message={message} onDownload={handleDownloadAttachment} />)}
+    </div>
+  </>;
+}
+
 function EmailConversation({ active, mailbox, editor, onBack }) {
-  const { selectedEmail: email, thread, threadState, loadThread, removeEmail, handleReclassify, reclassifyLabels, handleDownloadAttachment, pendingAction } = mailbox;
-  const headingRef = useRef(null), historyRef = useRef(null), sectionRef = useRef(null);
-  const previousThreadRef = useRef(null), followLatestRef = useRef(true);
+  const { selectedEmail: email } = mailbox;
+  const headingRef = useRef(null), sectionRef = useRef(null);
+  const mobile = useIsMobile();
   // Below xl the email takes the inbox's place in the page scroll, so a row opened far down the
   // list would land mid-email. Bring its top (Back, subject) into view, clear of the top bar.
-  useEffect(() => { headingRef.current?.focus({ preventScroll: true }); if (sectionRef.current?.getBoundingClientRect().top < 80) sectionRef.current.scrollIntoView?.({ block: "start" }); }, [email.id]);
+  // A phone always does, past the page's own sections, so the email has the screen.
+  // Keyed on the email alone: a resize must not scroll the page.
   useEffect(() => {
-    const history = historyRef.current;
-    if (!history) return;
-    if (previousThreadRef.current !== email.gmail_thread_id) followLatestRef.current = true;
-    if (followLatestRef.current) history.scrollTop = history.scrollHeight;
-    previousThreadRef.current = email.gmail_thread_id;
-  }, [email.gmail_thread_id, thread]);
-  const extractedData = emailDetails(email), category = email.classification, categoryLabel = CATEGORY_LABELS[category];
+    headingRef.current?.focus({ preventScroll: true });
+    if (mobile || sectionRef.current?.getBoundingClientRect().top < 80) sectionRef.current?.scrollIntoView?.({ block: "start" });
+  }, [email.id]);
   const sender = email.from_name || email.from_address;
-  return <section ref={sectionRef} id={`email-conversation-${email.id}`} aria-label="Selected email" className="min-w-0 scroll-mt-20 overflow-hidden rounded-md border-hairline border-zinc-200 bg-white">
-    <div className="space-y-3 border-b-hairline border-zinc-200 p-4">
-      <Button variant="ghost" onClick={onBack} className="xl:hidden">Back to inbox</Button>
+  return <section ref={sectionRef} id={`email-conversation-${email.id}`} aria-label="Selected email" className="min-w-0 scroll-mt-20 rounded-md border-hairline border-zinc-200 bg-white max-md:min-h-screen">
+    <div className="space-y-3 p-4">
+      <Button variant="ghost" onClick={onBack} className="-ml-4 xl:hidden">Back to inbox</Button>
+      <EmailActions active={active} email={email} mailbox={mailbox} />
       <h2 ref={headingRef} tabIndex={-1} className="m-0 u-focus-ring break-words text-18 font-medium leading-[1.35]">{email.subject || "(no subject)"}</h2>
-      <p className="m-0 break-words text-ink-secondary">{sender}{email.from_name && ` · ${email.from_address}`}</p>
-    </div>
-    <div className="space-y-4 p-4">
-      <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-        {!email.is_archived && <Button onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`}>Archive</Button>}
-        {active && <AskFirstEmailActions key={email.id} email={email} mailbox={mailbox} />}
-        <Button onClick={() => handleReclassify(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`}>Reclassify</Button>
-      </div>
-      {reclassifyLabels?.length > 0 && <div className="w-full sm:w-48">
-          <Select aria-label="Set email label" value="" onChange={(event) => { if (event.target.value) handleReclassify(email.id, event.target.value); }} disabled={Boolean(pendingAction)}>
-            <option value="">Set label…</option>
-            {reclassifyLabels.map((label) => <option key={label} value={label}>{CATEGORY_LABELS[label] || label}</option>)}
-          </Select>
-        </div>}
-      {extractedData && (() => {
-        const extracted = extractedData.extracted && typeof extractedData.extracted === "object" && !Array.isArray(extractedData.extracted) ? extractedData.extracted : {};
-        const urgencyValue = extractedData.is_urgent === true
-          ? (scalarText(extracted.urgency_reason) || "High")
-          : scalarText(extractedData.urgency);
-        const isUrgent = extractedData.is_urgent === true || urgencyValue.toLowerCase() === "high";
-        const personName = scalarText(extracted.person_name) || scalarText(extractedData.person_name);
-        const phone = scalarText(extracted.phone) || scalarText(extractedData.phone);
-        const serviceInterest = scalarText(extracted.service_interest) || scalarText(extractedData.service_interest);
-        const invoiceAmount = scalarText(extracted.invoice_amount) || scalarText(extractedData.invoice_amount);
-        const invoicePrefix = invoiceAmount && invoiceAmount.startsWith("$") ? "" : "$";
-        return <div className="flex flex-wrap gap-x-4 gap-y-2 rounded-md border-hairline border-zinc-200 bg-white p-4 text-ui-body">
-          <span className="text-ink-secondary">AI classification:</span><span className="font-medium">{categoryLabel || category}</span>
-          {[
-            { key: "urgency", value: urgencyValue, prefix: "Urgency: ", alert: isUrgent },
-            { key: "person", value: personName }, { key: "phone", value: phone },
-            { key: "service", value: serviceInterest }, { key: "invoice", value: invoiceAmount, prefix: invoicePrefix },
-          ].filter((detail) => detail.value).map((detail) => <span key={detail.key} className={cn("break-words", detail.alert && "text-alert-fg")}>{detail.prefix}{detail.value}</span>)}
-        </div>;
-      })()}
-      {threadState.loading && <p className="m-0 min-h-32 text-ink-secondary" role="status">Loading conversation…</p>}
-      {threadState.error && <ActionFeedback error onRetry={() => loadThread(email)}>The email conversation is unavailable.</ActionFeedback>}
-      <div ref={historyRef} role="region" aria-label="Email history" tabIndex={0}
-        aria-busy={threadState.loading}
-        className="u-focus-ring max-h-[420px] space-y-4 overflow-y-auto overscroll-contain xl:max-h-[480px]"
-        onScroll={(event) => {
-          const node = event.currentTarget;
-          followLatestRef.current = node.scrollHeight - node.clientHeight - node.scrollTop < 64;
-        }}>
-      {!threadState.loading && !threadState.error && thread.length === 0 && <p className="m-0 p-4 text-ink-secondary">No messages in this conversation.</p>}
-      {thread.map((message) => <article key={message.id} className="rounded-md border-hairline border-zinc-200 bg-white p-4">
-        <div className="mb-2 flex flex-wrap justify-between gap-x-4 gap-y-1">
-          <div className="min-w-0 break-words"><span className="font-medium">{message.from_name || message.from_address}</span>{message.from_address && <span className="text-ink-secondary"> &lt;{message.from_address}&gt;</span>}</div>
-          <span className="u-nums text-ui-caption text-ink-secondary">{new Date(message.received_at).toLocaleString("en-US", { timeZone: "America/New_York" })}</span>
-        </div>
-        {message.to_address && <p className="m-0 mb-3 break-words text-ui-caption text-ink-secondary">To: {message.to_address}</p>}
-        <EmailBody html={message.body_html} text={message.body_text} />
-        {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
-          {message.attachments.map((attachment) => <button type="button" key={attachment.id}
-            onClick={() => handleDownloadAttachment(message, attachment)}
-            className={buttonStyles({ density: "comfortable", className: "max-w-full whitespace-normal break-words text-left" })}>
-            <span>{attachment.filename} ({Math.round((attachment.size_bytes || 0) / 1024)} KB)</span>
-          </button>)}
-        </div>}
-      </article>)}
-      </div>
+      <EmailDetails email={email} />
+      <EmailHistory key={email.id} email={email} mailbox={mailbox} />
       <EmailReply key={`reply-${email.id}`} active={active} sender={sender} mailbox={mailbox} editor={editor} />
     </div>
   </section>;
@@ -260,7 +291,6 @@ export function EmailInbox({ active, mailbox, editor }) {
   const mobile = useIsMobile();
   const counts = mailbox.statsState.error ? {} : stats || {};
   const lastOpenedRef = useRef(null), searchRef = useRef(null), wasSelectedRef = useRef(false);
-  const searchBox = <SearchInput aria-label="Search emails" ref={searchRef} value={search} onChange={(event) => setSearch(event.target.value)} />;
   const selected = Boolean(mailbox.selectedEmail);
   const conversationOpen = selected && !mailbox.messageState.error;
   const openEmail = (event, email) => {
@@ -274,7 +304,7 @@ export function EmailInbox({ active, mailbox, editor }) {
     wasSelectedRef.current = selected;
     if (selected || !wasSelected) return undefined;
     const frame = requestAnimationFrame(() => {
-      const target = lastOpenedRef.current?.isConnected ? lastOpenedRef.current : searchRef.current;
+      const target = lastOpenedRef.current?.isConnected ? lastOpenedRef.current : searchRef.current?.querySelector("input");
       target?.focus();
     });
     return () => cancelAnimationFrame(frame);
@@ -288,23 +318,31 @@ export function EmailInbox({ active, mailbox, editor }) {
     { key: "complaints", label: "Complaints" }, { key: "vendor", label: "Vendor", count: counts.vendor },
     { key: "quarantine", label: "Spam Hold", count: counts.quarantined },
   ];
+  const pickFilter = (key) => {
+    setFilter(key);
+    if (key === "quarantine") setShowArchived(false);
+    setPage(1);
+  };
+  const filterButtons = <>
+    {filters.map((item) => <Button key={item.key} aria-pressed={filter === item.key} className="shrink-0"
+      onClick={() => pickFilter(item.key)}>{item.label}{item.count != null ? ` (${item.count})` : ""}</Button>)}
+    <Button aria-pressed={showArchived} className="shrink-0"
+      onClick={() => {
+        const next = !showArchived;
+        setShowArchived(next);
+        if (next && filter === "quarantine") setFilter("all");
+        setPage(1);
+      }}>Archived</Button>
+  </>;
   return <div className="space-y-4">
-    {mobile && !selected && searchBox}
-    <div role="group" aria-label="Email filters" className={cn("flex gap-2 overflow-x-auto pb-1", selected && "max-xl:hidden")}>
-      {filters.map((item) => <Button key={item.key} aria-pressed={filter === item.key} className="shrink-0"
-        onClick={() => {
-          setFilter(item.key);
-          if (item.key === "quarantine") setShowArchived(false);
-          setPage(1);
-        }}>{item.label}{item.count != null ? ` (${item.count})` : ""}</Button>)}
-      <Button aria-pressed={showArchived} className="shrink-0"
-        onClick={() => {
-          const next = !showArchived;
-          setShowArchived(next);
-          if (next && filter === "quarantine") setFilter("all");
-          setPage(1);
-        }}>Archived</Button>
-    </div>
+    {mobile && !selected && <div ref={searchRef}>
+      <MobileListFilters search={search} onSearchChange={setSearch} searchLabel="Search emails"
+        activeFilterCount={(filter !== "all" ? 1 : 0) + (showArchived ? 1 : 0)}
+        onClearFilters={() => { setShowArchived(false); pickFilter("all"); }}>
+        <div role="group" aria-label="Email filters" className="flex flex-wrap gap-2">{filterButtons}</div>
+      </MobileListFilters>
+    </div>}
+    {!mobile && <div role="group" aria-label="Email filters" className={cn("flex gap-2 overflow-x-auto pb-1", selected && "max-xl:hidden")}>{filterButtons}</div>}
     <div className="grid items-start gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
       <section aria-label="Email inbox" className={cn("min-w-0 overflow-hidden rounded-md border-hairline border-zinc-200 bg-white", selected && "max-xl:hidden")}>
         <div className="space-y-3 border-b-hairline border-zinc-200 p-4">
@@ -312,7 +350,7 @@ export function EmailInbox({ active, mailbox, editor }) {
             <h2 className="m-0 text-18 font-medium leading-[1.35]">Inbox</h2>
             <span className="u-nums text-ui-caption text-ink-secondary">{mailbox.inboxState.error || mailbox.inboxState.loading ? "—" : total} matching messages</span>
           </div>
-          {!mobile && searchBox}
+          {!mobile && <div ref={searchRef}><SearchInput aria-label="Search emails" value={search} onChange={(event) => setSearch(event.target.value)} /></div>}
         </div>
         <EmailInboxResults mailbox={mailbox} editor={editor} onOpen={openEmail} conversationOpen={conversationOpen} />
       </section>
