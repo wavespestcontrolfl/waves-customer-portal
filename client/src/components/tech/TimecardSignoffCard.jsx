@@ -26,21 +26,12 @@ function summarizeSignoffWeek(weekly, fallbackWeekStart) {
   };
 }
 
-// Sign-off card — surfaces last week's weekly summary and a "Sign
-// timecard" button when the tech hasn't yet acknowledged the hours.
-// Quietly hides itself when there's no last-week data, when the week
-// is already approved by admin (sign-off is moot), or when the tech
-// has already signed. Lets the employee attest their own hours
-// before manager approval, which is the audit value here.
-export default function TimecardSignoffCard({ techName }) {
+function useSignoffWeek() {
   const [weekly, setWeekly] = useState(null);
   const [weekStart, setWeekStart] = useState(null);
   const [reviewToken, setReviewToken] = useState(null);
   const [pending, setPending] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [signature, setSignature] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [feedback, setFeedback] = useState(null); // {message, isError}
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -76,23 +67,13 @@ export default function TimecardSignoffCard({ techName }) {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  return { weekly, weekStart, reviewToken, pending, loading, load };
+}
 
-  if (loading || !weekly) return null;
-  // Server is authoritative on whether sign-off is pending. pending
-  // is false for both "already signed" AND "already approved" — split
-  // those: approved weeks render nothing (the week is final, no need
-  // to surface anything to the tech), signed-but-not-yet-approved
-  // weeks render the green "awaiting" confirmation.
-  if (!pending) {
-    if (weekly.status === 'approved' || !weekly.tech_signed_at) return null;
-    const signedAs = weekly.tech_signature ? ` as "${weekly.tech_signature}"` : '';
-    return (
-      <div className="tf-card tf-signoff-done">
-        Last week signed{signedAs} — awaiting admin approval.
-      </div>
-    );
-  }
-
+function SignoffForm({ techName, weekly, weekStart, reviewToken, onSigned }) {
+  const [signature, setSignature] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState(null); // {message, isError}
   // What the tech attests is what payroll pays: with an unpaid lunch on the
   // week, show paid hours (regular + overtime, both from the server) and the
   // lunch taken off. With none (gate off), the card is exactly as before.
@@ -122,7 +103,7 @@ export default function TimecardSignoffCard({ techName }) {
       if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
       setSignature('');
       setFeedback({ message: 'Timecard signed', isError: false });
-      load();
+      onSigned();
     } catch (e) {
       setFeedback({ message: e.message || 'Sign failed', isError: true });
     }
@@ -163,4 +144,31 @@ export default function TimecardSignoffCard({ techName }) {
       )}
     </div>
   );
+}
+
+// Sign-off card — surfaces last week's weekly summary and a "Sign
+// timecard" button when the tech hasn't yet acknowledged the hours.
+// Quietly hides itself when there's no last-week data, when the week
+// is already approved by admin (sign-off is moot), or when the tech
+// has already signed. Lets the employee attest their own hours
+// before manager approval, which is the audit value here.
+export default function TimecardSignoffCard({ techName }) {
+  const { weekly, weekStart, reviewToken, pending, loading, load } = useSignoffWeek();
+  if (loading || !weekly) return null;
+  // Server is authoritative on whether sign-off is pending. pending
+  // is false for both "already signed" AND "already approved" — split
+  // those: approved weeks render nothing (the week is final, no need
+  // to surface anything to the tech), signed-but-not-yet-approved
+  // weeks render the green "awaiting" confirmation.
+  if (!pending) {
+    if (weekly.status === 'approved' || !weekly.tech_signed_at) return null;
+    const signedAs = weekly.tech_signature ? ` as "${weekly.tech_signature}"` : '';
+    return (
+      <div className="tf-card tf-signoff-done">
+        Last week signed{signedAs} — awaiting admin approval.
+      </div>
+    );
+  }
+
+  return <SignoffForm techName={techName} weekly={weekly} weekStart={weekStart} reviewToken={reviewToken} onSigned={load} />;
 }
