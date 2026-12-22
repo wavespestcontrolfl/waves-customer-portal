@@ -216,6 +216,27 @@ describeDb('Message office', () => {
     }
   });
 
+  test('a message sent while its staff row is being given to a new person is not saved for that person', async () => {
+    const { id, name } = staff.tech;
+    // As a rename does: lock the row, then change who it is. The message's photo is already uploaded.
+    const rename = await db.transaction();
+    await rename('technicians').where({ id }).forUpdate().first('id');
+    const sending = ask('tech', {}, ['image/png']);
+    try {
+      while (!photos.putPhotoBuffer.mock.calls.length) await settle();
+      await settle();
+      await rename('technicians').where({ id }).update({ name: 'New Person' });
+      await rename.commit();
+      expect((await sending).status).toBe(409);
+      expect(photos.deletePhoto).toHaveBeenCalledTimes(1);
+      expect(await db('staff_chat_messages').where({ technician_id: id })).toEqual([]);
+    } finally {
+      if (!rename.isCompleted()) await rename.rollback();
+      await sending;
+      await db('technicians').where({ id }).update({ name });
+    }
+  });
+
   test('an empty message, a non-photo and a fifth photo are refused in plain words', async () => {
     expect((await ask('tech', { body: '  ' })).body.error).toBe('Type a message or add a photo.');
     expect((await ask('tech', {}, ['application/pdf'])).status).toBe(415);

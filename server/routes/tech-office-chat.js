@@ -37,9 +37,7 @@ router.get('/', handle(async (req, res) => {
 
 router.post('/', staffChatUpload, handle(async (req, res) => {
   const { clientId, body, stopKey } = req.body || {};
-  const message = await staffChat.askOwner({
-    technicianId: req.technicianId, technicianName: req.technician?.name, stopKey, clientId, body, files: req.files,
-  });
+  const message = await staffChat.askOwner({ login: req.technician, stopKey, clientId, body, files: req.files });
   res.status(201).json({ message });
 }));
 

@@ -122,17 +122,34 @@ async function findSent(clientId, { technicianId, senderId }) {
   return row;
 }
 
+// A technician's message is saved under a lock on their staff row. Renaming that row into a new person locks it too
+// (admin-timetracking.js technicianHasHistory), so the rename sees this message, or this sees the new person and stops.
+async function saveMessage(message, login) {
+  return db.transaction(async (trx) => {
+    if (login) {
+      const now = await trx('technicians').where({ id: login.id }).forKeyShare().first('name', 'auth_token_version');
+      if (now?.name !== login.name || now.auth_token_version !== login.auth_token_version) {
+        throw refuse(409, 'Your sign-in changed. Sign in again and resend this message.');
+      }
+    }
+    return trx('staff_chat_messages').insert(message).onConflict('client_id').ignore().returning('id');
+  });
+}
+
 // Writes one message. A resend with the same clientId answers with the first copy and alerts nobody again.
-async function writeMessage({ technicianId, sender, senderId, clientId, body, files = [], visitId = null }) {
+async function writeMessage({ technicianId, sender, senderId, clientId, body, files = [], visitId = null, login = null }) {
   const text = checkInput({ clientId, body, files });
   const who = { technicianId, senderId };
   const sent = await findSent(clientId, who);
   if (sent) return { row: sent, isNew: false };
   const photos = await storePhotos(technicianId, files);
-  const inserted = await db('staff_chat_messages').insert({
+  const inserted = await saveMessage({
     technician_id: technicianId, sender, sender_id: senderId, client_id: clientId, body: text,
     photos: JSON.stringify(photos), scheduled_service_id: visitId,
-  }).onConflict('client_id').ignore().returning('id');
+  }, login).catch(async (err) => {
+    if (err.statusCode) await discardPhotos(photos);
+    throw err;
+  });
   const isNew = inserted.length > 0;
   // Another copy of this send was saved first, with its own photos. (An insert that throws may still have been saved, so
   // its photos stay.)
@@ -157,12 +174,13 @@ async function ownerIds() {
   return admins.filter((admin) => isFullAccessEmail(admin.email)).map((admin) => admin.id);
 }
 
-async function askOwner({ technicianId, technicianName, stopKey, ...message }) {
+async function askOwner({ login, stopKey, ...message }) {
+  const technicianId = login.id;
   const visitId = await ownVisitId(technicianId, stopKey);
-  const { row, isNew } = await writeMessage({ ...message, technicianId, sender: 'technician', senderId: technicianId, visitId });
+  const { row, isNew } = await writeMessage({ ...message, technicianId, sender: 'technician', senderId: technicianId, visitId, login });
   if (isNew) {
     void ownerIds().then((ids) => alertStaff(ids, {
-      title: [technicianName || 'Technician', customerName(row)].filter(Boolean).join(' · '),
+      title: [login.name || 'Technician', customerName(row)].filter(Boolean).join(' · '),
       body: pushBody(row), tag: `staff-chat:${row.id}`, url: `/admin/communications#tab=sms&staff=${technicianId}`,
     })).catch((err) => logger.warn(`[staff-chat] owner lookup failed: ${err.code || err.name}`));
   }
