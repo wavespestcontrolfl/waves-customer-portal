@@ -136,6 +136,49 @@ describe('CustomerInfoCard', () => {
     expect(puts()).toHaveLength(1);
   });
 
+  it('saving one section never moves the facts an open editor started from', async () => {
+    await show();
+    click('Edit pets');
+    click('Remove pet 1');
+    click('Edit sprinklers');
+    type('Zones', '7');
+    // Meanwhile someone else changed the pets; the sprinkler save answers with their newer list.
+    info = facts();
+    info.pets = { ...info.pets, pets: [{ name: 'Rex', type: 'Dog', breed: '' }], version: 'p2' };
+    click('Save sprinklers');
+    await screen.findByText('Saved.');
+    click('Save pets');
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    // The version it was opened on goes back, so the server refuses instead of overwriting their change.
+    expect(puts()[1].body).toMatchObject({ section: 'pets', customerId: 'c1', version: 'p1', changes: { pets: [{ from: 1, name: 'Mochi', type: 'Cat' }] } });
+  });
+
+  it('tells its screen when the facts on file changed, and only then', async () => {
+    const onChanged = vi.fn();
+    await show({ onChanged });
+    click('Edit pets');
+    click('Save pets');
+    await screen.findByRole('button', { name: 'Edit pets' });
+    expect(onChanged).not.toHaveBeenCalled();
+    click('Edit pets');
+    type('Where are the pets on visit day?', 'In the garage');
+    click('Save pets');
+    await screen.findByText('Saved.');
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    request.mockRejectedValueOnce(Object.assign(new Error('changed'), { status: 409, details: { code: 'info_changed', info: facts() } }));
+    click('Edit pets');
+    type('Where are the pets on visit day?', 'Outside');
+    click('Save pets');
+    await screen.findByText(/Not saved. Someone else changed the pets first/);
+    expect(onChanged).toHaveBeenCalledTimes(2);
+    request.mockRejectedValueOnce(Object.assign(new Error('down'), { status: 500 }));
+    click('Edit pets');
+    type('Where are the pets on visit day?', 'Outside');
+    click('Save pets');
+    await screen.findByText('down');
+    expect(onChanged).toHaveBeenCalledTimes(2);
+  });
+
   it('a refused save keeps the typing and says why', async () => {
     request = vi.fn(async (_path, options) => {
       if (options) throw Object.assign(new Error('Zones must be a whole number.'), { status: 400 });

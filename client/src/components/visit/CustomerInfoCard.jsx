@@ -195,7 +195,10 @@ function RemoveCheck({ removes, onYes, onNo }) {
 
 function SectionEditor({ name, info, locked, save, onClose }) {
   const { title, toDraft, toSave, Editor } = SECTIONS[name];
-  const facts = info[name];
+  // What this editor was opened on. Saving the other section refreshes `info`; this draft must still be judged, and its
+  // version sent, against the facts the person saw.
+  const [opened] = useState(info);
+  const facts = opened[name];
   const [draft, setDraft] = useState(() => toDraft(facts));
   const [state, setState] = useState(IDLE);
   const blocked = state.busy || locked;
@@ -206,7 +209,7 @@ function SectionEditor({ name, info, locked, save, onClose }) {
     if (removes.length && !confirmed) return setState({ ...IDLE, confirming: removes });
     if (changes.pets) changes.pets = withoutKeys(changes.pets);
     setState({ ...IDLE, busy: true });
-    const failure = await save({ section: name, customerId: info.customerId, version: facts.version, changes, clear });
+    const failure = await save({ section: name, customerId: opened.customerId, version: facts.version, changes, clear });
     if (!failure) return onClose('Saved.');
     if (failure.changed) return onClose(`Not saved. Someone else changed the ${title.toLowerCase()} first. This is what is on file now. Tap Edit to try again.`, true);
     return setState({ ...IDLE, error: failure.error });
@@ -248,8 +251,9 @@ function InfoSection({ name, info, locked, save }) {
 
 const ALL_SECTIONS = ['sprinklers', 'pets', 'contact'];
 
-// Mount it with key={serviceId}: another visit is another card, and a draft never follows to it.
-export default function CustomerInfoCard({ request, serviceId, sections = ALL_SECTIONS, locked = false, style }) {
+// Mount it with key={serviceId}: another visit is another card, and a draft never follows to it. `onChanged` runs when
+// the facts on file are newer than what the screen around the card was read with, so its own pet lines can be read again.
+export default function CustomerInfoCard({ request, serviceId, sections = ALL_SECTIONS, locked = false, onChanged, style }) {
   const [info, setInfo] = useState(null);
   const [status, setStatus] = useState('loading');
   const load = useCallback(async () => {
@@ -270,16 +274,18 @@ export default function CustomerInfoCard({ request, serviceId, sections = ALL_SE
       const out = await request(`/admin/visit-customer-info/${serviceId}`, { method: 'PUT', body: JSON.stringify(body) });
       if (!out?.info) return { error: 'Could not confirm the save. Reload the visit and check.' };
       setInfo(out.info);
+      onChanged?.();
       return null;
     } catch (err) {
       const refused = err?.details || err?.body || {};
       if (refused.code === 'info_changed' && refused.info) {
         setInfo(refused.info);
+        onChanged?.();
         return { changed: true };
       }
       return { error: String(err?.message || 'Could not save.').slice(0, 200) };
     }
-  }, [request, serviceId]);
+  }, [request, serviceId, onChanged]);
 
   if (!request || !serviceId || status === 'none') return null;
   return (
