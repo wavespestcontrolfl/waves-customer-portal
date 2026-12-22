@@ -2,7 +2,20 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import EmailTemplatesPanelV2 from "./EmailTemplatesPanelV2";
+import { useState } from "react";
+import { MemoryRouter } from "react-router-dom";
+import Panel from "./EmailTemplatesPanelV2";
+import { messagesHash, templateNavigation } from "./messageTemplateViews";
+
+// The page owns the view; this stands in for it.
+function EmailTemplatesPanelV2({ navigation, ...props }) {
+  const [hash, setHash] = useState("#tab=email_templates");
+  const views = templateNavigation("email_templates", hash, (tab, view) => {
+    navigation?.onTab?.(tab);
+    if (tab === "email_templates") setHash(messagesHash(hash, tab, view));
+  });
+  return <MemoryRouter><Panel {...props} navigation={{ ...navigation, ...views }} /></MemoryRouter>;
+}
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -19,7 +32,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
     return { ok: true, json: async () => ({ templates: [], groups: [] }) };
   }));
   render(<EmailTemplatesPanelV2 />);
-  fireEvent.click(await screen.findByRole("button", { name: "Send History" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Send history" }));
   await screen.findByText("Synthetic delivery");
   expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
   await act(async () => window.dispatchEvent(new Event("focus")));
@@ -35,7 +48,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
 
 it.each([
   {
-    button: "Send History",
+    button: "Send history",
     endpoint: "send-history",
     oldPayload: { messages: [{ id: "old-message", subject_snapshot: "Older history" }] },
     newPayload: { messages: [{ id: "new-message", subject_snapshot: "Newer history" }] },
@@ -76,7 +89,7 @@ it.each([
   expect(await screen.findByText(oldText)).toBeInTheDocument();
   fireEvent(window, new Event("focus"));
   await waitFor(() => expect(reads).toBe(2));
-  fireEvent.click(screen.getByRole("button", { name: "Templates" }));
+  fireEvent.click(screen.getByRole("button", { name: "Email" }));
   fireEvent.click(screen.getByRole("button", { name: button }));
   expect(await screen.findByText(newText)).toBeInTheDocument();
 
@@ -161,18 +174,23 @@ it("clears previous template settings and disables writes while switching templa
 
   render(<EmailTemplatesPanelV2 />);
   expect(await screen.findByDisplayValue("Subject A")).toBeInTheDocument();
+  const openTab = (name) => fireEvent.click(screen.getByRole("tab", { name }));
+  openTab("Settings");
   expect(screen.getByRole("button", { name: "Save settings" })).toBeEnabled();
 
   fireEvent.click(screen.getByText("Template B"));
 
   // Immediately after selecting B, A's settings and draft are cleared and write buttons are disabled.
   expect(screen.queryByDisplayValue("Subject A")).not.toBeInTheDocument();
+  openTab("Settings");
   expect(screen.queryByRole("button", { name: "Save settings" })).not.toBeInTheDocument();
+  openTab("Preview");
   expect(screen.getByRole("button", { name: "New draft" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Send test" })).toBeDisabled();
 
   await act(async () => rejectB(new Error("Detail load failed")));
   expect(await screen.findByText(/Template load failed: Detail load failed/)).toBeInTheDocument();
+  openTab("Settings");
   expect(screen.queryByRole("button", { name: "Save settings" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "New draft" })).toBeDisabled();
   expect(fetchMock.mock.calls.some(([u, o]) => String(u).includes("/tpl_b") && o?.method === "PUT")).toBe(false);

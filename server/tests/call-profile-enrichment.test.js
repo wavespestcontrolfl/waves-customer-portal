@@ -46,6 +46,8 @@ describe('enrichFromCall', () => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
+        limit: () => builder,
+        select: async () => [],
         first: async () => (table === 'property_preferences'
           ? { customer_id: 'c1', property_gate_code: '9999', lockbox_code: null, access_notes: null, pet_details: null }
           : { internal_notes: null, phone: '+19415550100' }),
@@ -72,6 +74,8 @@ describe('enrichFromCall', () => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
+        limit: () => builder,
+        select: async () => [],
         first: async () => (table === 'customers' ? { id: 'c1', phone: '+19415550100' } : null),
         insert: async (row) => { inserts.push({ table, row }); },
         update: async () => 1,
@@ -104,6 +108,8 @@ describe('caller-ID primary-phone verification', () => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
+        limit: () => builder,
+        select: async () => [],
         first: async () => (table === 'customers'
           ? { id: 'c1', internal_notes: null, phone: '+19415550100', ...phones }
           : { customer_id: 'c1', property_gate_code: null, access_notes: null, pet_details: null }),
@@ -155,6 +161,8 @@ describe('provider note on internal_notes', () => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
+        limit: () => builder,
+        select: async () => [],
         first: async () => ({ internal_notes: existing }),
         update: async (u) => { updates.push({ table, u }); return 1; },
         insert: async () => {},
@@ -280,6 +288,8 @@ describe('household safety facts', () => {
       const builder = {
         where: () => builder,
         forUpdate: () => builder,
+        limit: () => builder,
+        select: async () => [],
         first: async () => {
           if (table === 'property_preferences') return row;
           return table === 'customers' && phone ? { phone } : null;

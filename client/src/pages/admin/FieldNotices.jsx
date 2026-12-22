@@ -7,6 +7,7 @@ import RainOutSheet from "../../components/schedule/RainOutSheet";
 import TechNoticeFeed from "../../components/tech/TechNoticeFeed";
 import TechTruckCheckCard from "../../components/tech/TechTruckCheckCard";
 import TimecardSignoffCard from "../../components/tech/TimecardSignoffCard";
+import UnfinishedVisits from "../../components/tech/UnfinishedVisits";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import useTruckKit from "../../components/tech/useTruckKit";
 import "../../components/tech/tech-field.css";
@@ -24,7 +25,7 @@ function useTechLine() {
   return line;
 }
 
-// What waits for a technician, above their schedule. These cards showed on Today alone, and a
+// What waits for a technician, above their scoreboard and schedule. These cards showed on Today alone, and a
 // technician works from Schedule (owner 2026-12-21). Each is absent until it has something to say.
 export default function FieldNotices({ onVisitMoved }) {
   const { user } = useOutletContext() || {};
@@ -53,6 +54,7 @@ export default function FieldNotices({ onVisitMoved }) {
     <div className="tech-field tf-page tf-landing-notices" onClickCapture={holdLinks}>
       <TechNoticeFeed techLine={techLine} request={adminFetch} onReplySending={lock?.setNavigationBusy} navigationBusy={busy}
         resolveTrackingActions={trackingActions} onStormReview={(p) => p.job_id && setStormVisit({ id: p.job_id, customerName: p.city ? `${p.city} stop` : 'Upcoming stop' })} />
+      <UnfinishedVisits />
       <OnboardingCard available={documentsAvailable === true} base={BASE} />
       <TechTruckCheckCard kit={truck.data} base={BASE} />
       <TimecardSignoffCard techName={user?.name} />

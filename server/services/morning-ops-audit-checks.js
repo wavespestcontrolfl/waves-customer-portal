@@ -26,10 +26,9 @@ const {
   fridayAdLine,
 } = require('./morning-ops-audit-list-checks');
 const {
-  AD_FILLER_RECAP_START,
-  AD_FILLER_RECAP_END,
-  loadAdFillerRecapLines,
-} = require('./ads/route-fill-recap');
+  loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive,
+} = require('./morning-ops-audit-gap-checks');
+const { loadLsaSimulationLines } = require('./ads/lsa-simulation');
 
 const MATT_WATCH_START = '2027-01-04';
 const MATT_WATCH_SOLO_UNTIL = '2027-01-18';
@@ -291,6 +290,32 @@ async function checkChurnAndPins(conn, nowDate) {
   return { items };
 }
 
+// Bills listed in the failed-card line or the AutoPay line are left out, so one bill is listed once.
+async function lateBillItems(conn, today, nowDate) {
+  const neverTried = (await loadNeverTriedBills(conn, nowDate)).map((bill) => bill.id);
+  const overdueRes = await conn.raw(`
+    SELECT COUNT(*)::int AS cnt, STRING_AGG(id::text, ',' ORDER BY id) AS ids,
+           COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)), 0)::numeric AS open_total
+    FROM invoices
+    WHERE archived_at IS NULL
+      AND status IN ('sent', 'viewed', 'overdue')
+      AND GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) > 0
+      AND due_date < ?::date - INTERVAL '7 days' AND NOT ${declinedCardSql('invoices')}
+      AND NOT (id = ANY(?::uuid[]))
+  `, [today, neverTried]);
+  const ov = overdueRes?.rows?.[0];
+  if (num(ov?.cnt) === 0) return [];
+  return [{
+    key: `overdue-invoices:${idHash(ov.ids)}`,
+    bucket: 'office',
+    title: `${ov.cnt} invoice${num(ov.cnt) === 1 ? '' : 's'} >7d past due (${fmtUsd(ov.open_total)})`,
+    detail: 'Open Invoices to follow up on collections',
+    dollarImpact: num(ov.open_total),
+    urgent48h: false,
+    link: '/admin/invoices',
+  }];
+}
+
 async function checkYesterdayCloseout(conn, nowDate) {
   const today = etDateString(nowDate);
   const yesterday = etDayOffset(nowDate, -1);
@@ -348,27 +373,7 @@ async function checkYesterdayCloseout(conn, nowDate) {
       link: '/admin/invoices',
     });
   }
-  const overdueRes = await conn.raw(`
-    SELECT COUNT(*)::int AS cnt, STRING_AGG(id::text, ',' ORDER BY id) AS ids,
-           COALESCE(SUM(GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0)), 0)::numeric AS open_total
-    FROM invoices
-    WHERE archived_at IS NULL
-      AND status IN ('sent', 'viewed', 'overdue')
-      AND GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) > 0
-      AND due_date < ?::date - INTERVAL '7 days' AND NOT ${declinedCardSql('invoices')}
-  `, [today]);
-  const ov = overdueRes?.rows?.[0];
-  if (num(ov?.cnt) > 0) {
-    items.push({
-      key: `overdue-invoices:${idHash(ov.ids)}`,
-      bucket: 'office',
-      title: `${ov.cnt} invoice${num(ov.cnt) === 1 ? '' : 's'} >7d past due (${fmtUsd(ov.open_total)})`,
-      detail: 'Open Invoices to follow up on collections',
-      dollarImpact: num(ov.open_total),
-      urgent48h: false,
-      link: '/admin/invoices',
-    });
-  }
+  items.push(...await lateBillItems(conn, today, nowDate));
   return { items };
 }
 
@@ -646,8 +651,8 @@ async function checkAdsAndLeads(conn, nowDate) {
       link: '/admin/communications',
     });
   }
-  const adFillerRecap = await loadAdFillerRecapLines(conn, nowDate);
-  return adFillerRecap.length ? { items, meta: { adFillerRecap } } : { items };
+  const lsaSimulation = await loadLsaSimulationLines(conn, nowDate);
+  return lsaSimulation.length ? { items, meta: { lsaSimulation } } : { items };
 }
 
 async function checkSpendAndCrons(conn, nowDate) {
@@ -910,17 +915,20 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('churn_and_pins', 'Churned live state & 72h map pins', () => checkChurnAndPins(conn, nowDate)),
     await runCheck('yesterday_closeout', 'Yesterday closeout & billing', () => checkYesterdayCloseout(conn, nowDate)),
     await runCheck('declined_cards', 'Bills open after a failed card', () => checkDeclinedCards(conn)),
+    await runCheck('autopay_never_tried', 'Late bills AutoPay never tried', () => checkAutopayNeverTried(conn, nowDate)),
     await runCheck('payments_and_quotes', 'Payments & unsent quote drafts', () => checkPaymentsAndQuotes(conn, nowDate)),
     await runCheck('parked_zelle_review', 'Parked Zelle payments to review', () => checkParkedZelleNotices(conn, nowDate)),
     await runCheck('holds_promises_comms', 'Holds, promises & text safety', () => {
       if (briefErr) throw Object.assign(new Error('brief_failed'), { code: briefErr });
       return checkHoldsPromisesComms(conn, nowDate, brief);
     }),
+    await runCheck('agreed_not_booked', 'Agreed visits not booked', () => checkAgreedNotBooked(conn, nowDate)),
     await runCheck('ads_and_leads', 'Ad Filler & lead silence', () => checkAdsAndLeads(conn, nowDate)),
     await runCheck('paid_lead_waits', 'Paid ad leads waiting for a call back', () => checkPaidLeadWaits(conn, nowDate)),
     await runCheck('review_waits', 'Google reviews with no reply', () => checkReviewWaits(conn, nowDate)),
     await runCheck('ai_spend_total', 'AI spend for the day', () => checkAiSpend(conn, nowDate)),
     await runCheck('spend_and_crons', 'AI spend & cron health', () => checkSpendAndCrons(conn, nowDate)),
+    await runCheck('code_not_live', 'Finished code not live', () => checkCodeNotLive(nowDate)),
     await runCheck('unread_critical_bells', 'Unread critical bells (>3d)', () => checkUnreadCriticalBells(conn, nowDate)),
     await runCheck('matt_launch_watch', 'Matt launch watch (Jan 4–31)', () => checkMattLaunchWatch(conn, nowDate)),
   ];
@@ -934,8 +942,6 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
 module.exports = {
   MATT_WATCH_START,
   MATT_WATCH_END,
-  AD_FILLER_RECAP_START,
-  AD_FILLER_RECAP_END,
   shortName,
   runMorningOpsChecks,
   _private: {

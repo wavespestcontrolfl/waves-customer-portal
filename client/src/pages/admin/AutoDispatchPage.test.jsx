@@ -19,7 +19,7 @@ function Probe() {
   return <><output data-testid="url">{location.search}</output><button onClick={() => navigate("?tab=dispatch&run=run-2")}>Other run</button></>;
 }
 function mount(entry = "/admin/agents?tab=dispatch&run=run-1&source=alert") {
-  return render(<MemoryRouter initialEntries={[entry]}><AutoDispatchPage embedded /><Probe /></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={[entry]}><AutoDispatchPage /><Probe /></MemoryRouter>);
 }
 function deferred() { let resolve; const promise = new Promise((r) => { resolve = r; }); return { promise, resolve }; }
 beforeEach(() => {
@@ -38,6 +38,7 @@ it("opens a requested run and links the named appointment to its CURRENT date", 
   expect(await screen.findByText("Original decision")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Sample Customer" })).toHaveAttribute("href", "/admin/customers?customerId=customer-1");
   expect(screen.getByRole("link", { name: /Open appointment/ })).toHaveAttribute("href", "/admin/dispatch?tab=schedule&date=2026-09-24&appointment=visit-1");
+  fireEvent.click(screen.getByText("Current policy"));
   expect(screen.getAllByText(/evaluates visits from 7 days out/)[0]).toBeVisible();
 });
 
@@ -257,4 +258,41 @@ it("a search with no open working day in its window says so", async () => {
   await screen.findByText("No valid candidate slot found");
   fireEvent.click(screen.getByText("Decision details and visit controls"));
   expect(screen.getByText("No open working day in the window")).toBeInTheDocument();
+});
+
+it("opens with five runs plus the linked one, and shows the rest on request", async () => {
+  const runs = Array.from({ length: 9 }, (_, i) => ({ ...run, id: `run-${9 - i}`, status: "completed" }));
+  adminFetch.mockImplementation(async (path) => path.includes("runs?") ? { runs, automation } : structuredClone(detail));
+  mount();
+  await screen.findByText("Original decision");
+  expect(await screen.findAllByRole("button", { name: /evaluated/ })).toHaveLength(6);
+  expect(screen.getByRole("button", { name: /evaluated/, pressed: true })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Show all 9 runs" }));
+  expect(screen.getAllByRole("button", { name: /evaluated/ })).toHaveLength(9);
+});
+
+it("searches the loaded decisions without a request, and a hidden row keeps its failed save", async () => {
+  detail.logs.push({ ...decision, id: "decision-2", current_visit_id: "visit-2", customer_first_name: "Other", reason_description: "Second decision" });
+  const get = adminFetch.getMockImplementation();
+  adminFetch.mockImplementation(async (path, options) => {
+    if (options?.method === "PATCH") throw new Error("Lock not saved");
+    return get(path);
+  });
+  mount();
+  await screen.findByText("Second decision");
+  fireEvent.click(screen.getAllByText("Decision details and visit controls")[1]);
+  fireEvent.click(screen.getAllByRole("checkbox", { name: "Exclude this visit until re-included" }).at(-1));
+  expect(await screen.findByText("Lock not saved")).toBeVisible();
+  expect(adminFetch).toHaveBeenCalledWith("/admin/auto-dispatch/services/visit-2/exclusion", { method: "PATCH", body: '{"excluded":true}' });
+  const requests = adminFetch.mock.calls.length;
+
+  const search = screen.getByRole("searchbox", { name: "Search decisions" });
+  fireEvent.change(search, { target: { value: "sample pest" } });
+  expect(screen.getByText("Original decision")).toBeVisible();
+  expect(screen.getByText("Second decision")).not.toBeVisible();
+  fireEvent.change(search, { target: { value: "zzz" } });
+  expect(screen.getByText("No decisions match your search.")).toBeVisible();
+  fireEvent.change(search, { target: { value: "" } });
+  expect(screen.getByText("Lock not saved")).toBeVisible();
+  expect(adminFetch.mock.calls).toHaveLength(requests);
 });

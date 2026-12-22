@@ -4,21 +4,7 @@ A running log of design and architectural decisions for the Waves Portal. Each e
 
 **Why this file exists:** six months from now, when someone asks "why are all our buttons uppercase?" or "why is there no dark mode?", this file is the answer. Without it, the decision gets re-litigated every time a new pair of eyes looks at the system.
 
-**Format:** append new entries at the bottom. Never edit or delete old entries — if a decision is reversed, add a new entry explaining the reversal. The log is immutable.
-
-**Entry template:**
-
-```
-## [Date] — [Short title of decision]
-
-**Decision:** [one-sentence statement of what was decided]
-
-**Context:** [what was the question or situation]
-
-**Reasoning:** [why this choice over alternatives]
-
-**Revisit if:** [what would prompt reconsideration]
-```
+**This file is closed.** It holds decisions through Dec 23, 2026. A new decision gets its own file in [`docs/design/decisions/`](decisions/README.md), which has the rule and the template. `npm run check:domain-rules` fails on an entry dated 2026-12-24 or later here. Never edit or delete the entries below; if one is reversed, add a new file that explains the reversal.
 
 ---
 
@@ -3733,3 +3719,64 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner uses the sheet in the field: "look at it and know what we need to do. Not have like a paragraph of verbiage."
 **Retained** WDO, the slab pre-treat certificate and termite pretreatment keep their layout (`keepsClassicCompleteSheet`); Bora-Care takes the new one. The Taurus line warns and never blocks. The existing screening of customer messages, the fast-complete gate and `+ Other product` in the edit view are unchanged.
 **Revisit if** the messages push the visit note too far down on a phone.
+
+## 2026-12-21 — Service SOPs open on screen as well as download
+
+**Decision** Each available row in Service SOPs has View beside Download. View opens the whole SOP in the shared `Sheet` (`ServiceSopSheet`): revision, effective date, safety, steps, if-needed steps, notes, and products with label and SDS links. Download PDF sits at the top of the sheet, not in a fixed footer, so a phone keeps its full height for reading.
+**Why** The owner asked for both a download and a pop-up to view. Reading an SOP meant saving a file first.
+**Retained** One source: the sheet makes the PDF's request without `pdf=1`, and the section titles and notice come from the server's PDF labels. Lawn services still need a grass type, and General Appointment stays unavailable.
+**Revisit if** staff want the tank mix-safety check in this sheet, as the program card's Full SOP has.
+
+## 2026-12-22 — Agents Overview, Runs and Models: last phone-first gaps
+
+**Decision** An audit of every Agents tab at 390px and 1440px in light and dark found these gaps in the three menu tabs. The hub drops its own grey page background, and the tabs drop the 12px phone inset they added inside the shell's 16px. The attention stripe on a lane card is red again; the shared card border colour had been painting over it. The model picker uses `SearchInput` with no visible label, and its lists and the Move a model lists have 14px corners. These files join the admin standard and dark-mode guards. The contract's Agents entry names the current tabs.
+**Retained** Data, endpoints, URLs, the picker's search and provider checks, and its accessible search name.
+**Next** Drafts, Shadow and Dispatch still need their own pass, one pull request each. Drafts already carries the standard marker but keeps its inline styles until then.
+
+## 2026-12-21 — Settings audit: six integration tabs, gate list accuracy, tier card removed
+
+**Decision** Integrations keeps six tabs: All, Needs attention, Messaging (with mobile push), Marketing (ads and social), Operations (payments and fleet) and Systems (AI, data and infra). Cards still name their finer category, search still finds it, and links saved with an old `?category=` open the tab that holds it. The WaveGuard tiers card is gone from General. The integration sheet says "What is on" only for real gates. Features shows no lifecycle tag as a description, marks an unset gate that runs by default, and offers no on/off switch on the four gates that take a pilot, shadow or live mode. Removing a saved link or a referral partner asks first. Pest pressure, Costs cards, Usage and Referral partners now carry the admin standard marker.
+**Why** The owner asked for the tiers section to go, fewer integration tabs, and accurate gates. A switch wrote `true` to `GATE_CARD_ASK_RETURNING_ONETIME`, which its reader ignores, and skipped the shadow or pilot step on the other three.
+**Retained** Endpoints, permissions, tier pricing, every settings URL, and Railway as the place to set a mode.
+**Revisit if** the owner wants to pick a gate's mode from Settings.
+
+## 2026-12-22 — Agents Auto-Dispatch: phone-first look
+
+**Decision** The direct-link Auto-Dispatch tab moves from its own inline styles to the shared admin components. Recent runs opens with five runs plus the linked one, because a phone stacks up to 50 runs above the decisions. The policy text folds under "Current policy". A search box covers the loaded decisions and hides rows without unmounting them, so a failed save stays with its visit.
+**Retained** Endpoints, payloads, refresh timing, the run link in the address, the lock and exclusion controls, and the dry-run disclosure about audit records and geocoding.
+**Revisit if** Auto-Dispatch returns to the visible tab row.
+
+## 2026-12-22 — Section rows: the Taxes look on every desktop page
+
+**Decision** The owner picked the Taxes section row for every lane: a white card, blue text and a blue underline in place of the tinted tray and filled box. `admin-waves.css` applies it to `ui-workspace-nav`; a second row closes the same card.
+**Retained** Phone section rows, tab keys, counts, URLs and requests. Record-level `Tabs` and filter chips are unchanged.
+
+## 2026-12-22 — Agents Drafts: phone-first look
+
+**Decision** The Drafts tab moves from inline `D` styles to the shared admin components: search first, draft types in one swipe row, dot tags, 14px floor and 44px targets. Approve & send, Revise and Reject sit on one row at their natural widths, so all three fit a phone; the links to the thread and the assessment sit under them. Search covers the loaded drafts only and says so when nothing matches. It never hides a draft whose revision is open, because that would drop the typed text.
+**Retained** Endpoints, payloads, the 30-second refresh and its guards, the lock on every card while one action runs, paging, both links, and the confirmation before every send or reject.
+**Next** Shadow and Dispatch, one pull request each.
+
+## 2026-12-22 — Agents Shadow: phone-first look
+
+**Decision** The six exam buttons, which wrapped onto eight rows with their neighbors on a phone, become one swipe row under "Run exam on". Card actions use `ActionSlider` with one-word labels where the confirmation already explains the effect. The four introductory paragraphs are gone. The intent filter is a chip row instead of yellow buttons, because it selects and does not act. "Escalation: always shadow" is a plain tag and pending reviews are amber, so red means a failure or a warning. A search box covers the loaded drafts. The score cards have a heading.
+**Retained** Endpoints, payloads, every existing confirmation, the exam poll, gate warnings and the intent filter's request. Reject and Dismiss still act without a confirmation; adding one is a behavior change and ships separately.
+**Revisit if** the page is still too long on a phone: it holds six sections, and splitting them into tabs must not hide a pending voice review.
+
+## 2026-12-22 — Quotes leads: one list, stages found by search
+
+**Decision** The owner asked for the List and Board buttons and the stage row (Open, All, New, Estimate sent and the rest) to go, because the top of Quotes was too messy. Leads is always the list and opens on open leads. Typing a stage, such as "estimate sent" or "lost", finds it through the existing search, which looks at every stage. The drag board is removed; a lead's stage changes from its row.
+**Retained** Endpoints, the row's stage picker, sort, paging, and links that name a stage or source. A stage from a link shows as text with a way to clear it.
+
+## 2026-12-22 — Agents Shadow: every write asks first
+
+**Decision** Reject, Dismiss, Resume and the shadow/suggest switch now use the tab's existing confirmation, as Approve, Accept and Enable auto-send already did (owner OK 2026-12-22). Each dialog states the effect: a rejected profile or dismissed proposal cannot be brought back, and Resume makes paid AI calls.
+**Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
+**Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.
+
+## 2026-12-22 — Vendor logos in Inventory
+
+**Decision** The Integrations logo tile becomes the shared `BrandLogo` (20, 28 and 40px), and `BrandName` puts it beside a written name. Inventory uses it for vendors, price sync, approvals, products, vendor prices, restock requests and vendor pickers. Price Match uses it beside each competitor. `client/src/lib/brandLogos.js` matches the vendor's own website first, then its exact name; anything else shows its first letter.
+**Why** The owner asked for logos wherever admin lists a brand, as Integrations does. Files ship in `client/public/brands`, so no logo service sees the vendor list.
+**Retained** Data, endpoints and accessible names. Browser menus show words only, so the picked vendor's logo sits beside the menu.
+**Next** Brands we already hold logos for (social, ads, AI engines, saved cards, lead sources), then money screens, then equipment and products.

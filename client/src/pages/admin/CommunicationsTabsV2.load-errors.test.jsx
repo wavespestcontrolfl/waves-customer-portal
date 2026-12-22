@@ -36,6 +36,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const open = async (name) => fireEvent.click(await screen.findByRole("button", { name: `Open ${name}` }));
+
 const template = {
   id: 7,
   template_key: "synthetic_reminder",
@@ -138,15 +140,13 @@ describe("SMS templates load failures", () => {
     });
 
     render(<SmsTemplatesTabV2 />);
-    await screen.findByText("Synthetic reminder");
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await open("Synthetic reminder");
     expect(await screen.findByText(/Variants could not load: variants down/)).toBeInTheDocument();
     expect(screen.queryByText(/No active SMS variants/)).not.toBeInTheDocument();
 
-    // Close and open again: the failure was not cached as an empty list.
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // Open it again: the failure was not cached as an empty list.
     variantsUp = true;
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await open("Synthetic reminder");
     expect(await screen.findByText("Variant B")).toBeInTheDocument();
     expect(screen.queryByText(/Variants could not load/)).not.toBeInTheDocument();
     expect(countCalls(calls, "/api/admin/sms-templates/synthetic_reminder/variants")).toBe(2);
@@ -166,8 +166,7 @@ describe("SMS templates load failures", () => {
     });
 
     render(<SmsTemplatesTabV2 />);
-    await screen.findByText("Synthetic reminder");
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await open("Synthetic reminder");
     await screen.findByText(/Variants could not load: variants down/);
 
     // Add Variant succeeds while the list is still unknown.
@@ -378,17 +377,18 @@ describe("SMS template edits and failures stay on screen", () => {
       return json({ issues: [] });
     });
     render(<SmsTemplatesTabV2 />);
-    await screen.findByText("Template A");
-    fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+    await open("Template A");
     fireEvent.change(screen.getByLabelText("Template A text"), { target: { value: "Text A, typed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(screen.getByLabelText("Template A text")).toHaveValue("Text A, typed");
+    await open("Template B");
     expect(screen.getByLabelText("Template B text")).toHaveValue("Text B");
+    expect(screen.getByText("Not saved")).toBeInTheDocument();
+    await open("Template A");
+    expect(screen.getByLabelText("Template A text")).toHaveValue("Text A, typed");
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
-    await waitFor(() => expect(screen.queryByLabelText("Template A text")).not.toBeInTheDocument());
-    expect(screen.getByText("Text A, typed")).toBeInTheDocument();
-    expect(screen.getByLabelText("Template B text")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByText("Not saved")).not.toBeInTheDocument());
+    expect(within(screen.getByRole("button", { name: "Open Template A" })).getByText("Text A, typed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(calls.filter((c) => c.method === "PUT").map((c) => [c.path, JSON.parse(c.body)])).toEqual([["/api/admin/sms-templates/1", { body: "Text A, typed" }]]);
   });
 
@@ -401,7 +401,7 @@ describe("SMS template edits and failures stay on screen", () => {
       return json({ issues: [] });
     });
     render(<SmsTemplatesTabV2 />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await open("Template A");
     await screen.findByText("Variant B");
     fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
@@ -421,7 +421,7 @@ describe("SMS template edits and failures stay on screen", () => {
       return json({ issues: [] });
     });
     render(<SmsTemplatesTabV2 />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await open("Template A");
     fireEvent.click(await screen.findByRole("button", { name: "Delete Variant B" }));
     await act(async () => {
       fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Cancel" }));
@@ -458,6 +458,9 @@ describe("SMS templates residual C06 guards", () => {
     render(<SmsTemplatesTabV2 />);
     expect(await screen.findByText("Broken vars")).toBeInTheDocument();
     expect(screen.getByText("Valid vars")).toBeInTheDocument();
+    await open("Broken vars");
+    expect(screen.queryByText("{first_name}")).not.toBeInTheDocument();
+    await open("Valid vars");
     expect(screen.getByText("{first_name}")).toBeInTheDocument();
   });
 
@@ -523,8 +526,7 @@ describe("SMS templates residual C06 guards", () => {
     });
 
     render(<SmsTemplatesTabV2 />);
-    await screen.findByText("Encoded Key");
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await open("Encoded Key");
     await screen.findByText("V1");
     expect(rawUrls.some((c) => c.url.includes("/api/admin/sms-templates/key%2Fwith%20spaces/variants"))).toBe(true);
 
@@ -548,8 +550,56 @@ it("keeps the deletion question actionable when a different template finishes up
   });
   render(<SmsTemplatesTabV2 />);
   fireEvent.click(await screen.findByRole("switch", { name: "Disable Second" }));
+  await open("Synthetic reminder");
   fireEvent.click(screen.getByRole("button", { name: "Delete Synthetic reminder" }));
   await act(async () => finish());
   fireEvent.click(screen.getByRole("button", { name: "Delete template" }));
   await waitFor(() => expect(countCalls(requests, "/api/admin/sms-templates/7", "DELETE")).toBe(1));
+});
+
+describe("finding a text template", () => {
+  const list = [
+    { ...template, id: 1, template_key: "visit_soon", name: "Visit soon", category: "appointments", body: "See you Tuesday" },
+    { ...template, id: 2, template_key: "bill_late", name: "Bill late", category: "late-payments", body: "Your balance is open" },
+  ];
+  const names = () => screen.queryAllByRole("button", { name: /^Open / }).map((b) => b.getAttribute("aria-label"));
+  const issue = { id: 9, created_at: "2026-01-02T12:00:00Z", metadata: { template_key: "bill_late", reason: "Missing value" } };
+  const load = () => stubFetch(({ path }) => {
+    if (path === "/api/admin/sms-templates") return json({ templates: list });
+    return json(path.endsWith("/variants") ? { variants: [] } : { issues: [issue] });
+  });
+  afterEach(() => { window.location.hash = ""; });
+
+  it("searches name, category, key and wording, under category headings", async () => {
+    load();
+    render(<SmsTemplatesTabV2 />);
+    const search = await screen.findByRole("searchbox", { name: "Search text templates" });
+    expect(screen.getByRole("heading", { name: /Late payments/ })).toBeInTheDocument();
+    for (const [text, found] of [["visit", "Open Visit soon"], ["late payments", "Open Bill late"], ["bill_late", "Open Bill late"], ["TUESDAY see", "Open Visit soon"]]) {
+      fireEvent.change(search, { target: { value: text } });
+      expect(names()).toEqual([found]);
+    }
+    fireEvent.change(search, { target: { value: "nothing like this" } });
+    expect(screen.getByText(/No text template matches/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(names()).toHaveLength(2);
+  });
+
+  it("opens the template an alert link names", async () => {
+    window.location.hash = "#tab=templates&key=bill_late";
+    load();
+    render(<SmsTemplatesTabV2 />);
+    expect(await screen.findByLabelText("Bill late text")).toHaveValue("Your balance is open");
+  });
+
+  it("opens the template a recent issue names, even when a search hides it", async () => {
+    load();
+    render(<SmsTemplatesTabV2 />);
+    fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "visit" } });
+    fireEvent.click(await screen.findByText("bill_late"));
+    expect(await screen.findByLabelText("Bill late text")).toBeInTheDocument();
+    expect(names()).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Back to text templates" }));
+    expect(screen.queryByLabelText("Bill late text")).not.toBeInTheDocument();
+  });
 });

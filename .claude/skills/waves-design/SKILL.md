@@ -6,8 +6,9 @@ description: Use for ANY UI work on any portal surface — which style system a 
 # Waves portal design systems
 
 Authoritative specs (this skill is the map, those are the law):
-- `docs/design/DECISIONS.md` — architectural decisions log + full PR history;
-  append new entries at bottom, never edit old ones (see **2026-12-15** and
+- `docs/design/DECISIONS.md` — architectural decisions log + full PR history
+  through Dec 23, 2026; new entries are one file each in
+  `docs/design/decisions/`, never edit old ones (see **2026-12-15** and
   **2026-12-19 Waves Admin V2 unification** entries)
 - `docs/design/admin-ui-consistency-contract.md` — the admin contract; its
   **Phone-first standard** section governs every new,
@@ -173,4 +174,4 @@ Anton / Luckiest Guy / Baloo there. Full decisions:
   skill** (render, screenshot, compare against the spec).
 
 Full per-PR detail (endpoints touched, subcomponents shipped, alert-fg
-rules per page): `docs/design/DECISIONS.md`.
+rules per page): `docs/design/DECISIONS.md`, then `docs/design/decisions/`.

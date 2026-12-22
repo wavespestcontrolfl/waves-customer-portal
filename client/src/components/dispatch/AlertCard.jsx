@@ -2,8 +2,8 @@
 /**
  * <AlertCard> — single action queue card. Type-aware rendering
  * (tech_late / missed_photo / moa_violation get pretty layouts;
- * everything else falls back to a generic key/value dump of the
- * payload).
+ * everything else falls back to the payload's own sentences and plain
+ * facts).
  *
  * Severity drives the left-edge color stripe + icon tone:
  *   info     → zinc accent (informational)
@@ -32,10 +32,11 @@ import React, { useState } from 'react';
 import { Card, Button, cn } from '../ui';
 import { formatETTime, formatETDate } from '../../lib/timezone';
 
+// `!`: the shell's `.ui-card` border color outranks a plain utility, which left every stripe grey.
 const SEVERITY = {
-  info: { label: 'Info', border: 'border-l-zinc-400', color: 'text-zinc-600' },
-  warn: { label: 'Warning', border: 'border-l-waves-gold', color: 'text-ink-primary' },
-  critical: { label: 'Critical', border: 'border-l-alert-fg', color: 'text-alert-fg' },
+  info: { label: 'Info', border: '!border-l-[var(--text-tertiary)]', color: 'text-zinc-600' },
+  warn: { label: 'Warning', border: '!border-l-[var(--waves-gold)]', color: 'text-ink-primary' },
+  critical: { label: 'Critical', border: '!border-l-[var(--waves-ring-alert)]', color: 'text-alert-fg' },
 };
 
 function timeAgo(dateStr) {
@@ -145,10 +146,77 @@ function MoaViolationBody({ alert }) {
   );
 }
 
+// "review_enrollment_unrecorded" / "limitType" -> "Review enrollment unrecorded" / "Limit type".
+function plainWords(code) {
+  const words = String(code || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').trim().toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// Payload fields the generators write as sentences for the office, in reading order.
+const SENTENCE_KEYS = ['message', 'detail', 'action', 'note'];
+const RECORD_ID_KEY = /(?:^id|_ids?|Ids?)$/;
+const UUID_VALUE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CODE_VALUE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/;
+
+const MONEY_KEY = /^(?:amount|feeAmount)$/;
+const invoiceHref = (id) => `/admin/invoices?invoice=${encodeURIComponent(id)}`;
+
+function isReadableKey(key, value) {
+  if (key === 'source' || SENTENCE_KEYS.includes(key) || RECORD_ID_KEY.test(key)) return false;
+  return value !== null && value !== undefined && value !== '' && !UUID_VALUE.test(String(value));
+}
+
+// One payload value in words: dollars for an amount, plain words for a code, and a nested value's own readable parts.
+function factText(key, value) {
+  if (Array.isArray(value)) return value.filter((v) => isReadableKey('', v)).map((v) => factText(key, v)).filter(Boolean).join('; ');
+  if (value && typeof value === 'object') {
+    return Object.entries(value).filter(([k, v]) => isReadableKey(k, v))
+      .map(([k, v]) => `${plainWords(k)} ${factText(k, v)}`).join(', ');
+  }
+  if (MONEY_KEY.test(key) && Number.isFinite(Number(value))) return `$${Number(value).toFixed(2)}`;
+  return CODE_VALUE.test(value) ? plainWords(value) : String(value);
+}
+
+// Setup-fee money the office must bill by hand, and what is already billed (setup-fee-obligation.js): one line each.
+const MONEY_LIST_LABEL = { setupFeeParked: 'Setup fee to bill', existingSetupCharges: 'Setup fee already billed' };
+
+function payloadFacts(payload) {
+  return Object.entries(payload).filter(([key, value]) => isReadableKey(key, value)).flatMap(([key, value]) => {
+    if (MONEY_LIST_LABEL[key] && Array.isArray(value)) {
+      return value.map((row) => ({
+        label: MONEY_LIST_LABEL[key], text: factText('amount', row?.amount), href: row?.invoiceId ? invoiceHref(row.invoiceId) : null,
+      }));
+    }
+    return [{ label: plainWords(key), text: factText(key, value) }];
+  }).filter(({ text }) => text);
+}
+
+function payloadSentences(payload) {
+  return SENTENCE_KEYS.map((key) => payload[key])
+    .filter((text) => typeof text === 'string' && text.trim())
+    .map((text) => (CODE_VALUE.test(text) ? plainWords(text) : text));
+}
+
+// The records a payload names by id, as links: the id itself says nothing to a dispatcher.
+function payloadRecordLinks(alert) {
+  const { invoiceId, invoiceIds, customerId } = alert.payload || {};
+  const invoices = [...new Set([invoiceId, ...(Array.isArray(invoiceIds) ? invoiceIds : [])].filter(Boolean))];
+  const links = invoices.map((id, i) => ({
+    href: invoiceHref(id),
+    label: invoices.length > 1 ? `Open invoice ${i + 1}` : 'Open invoice',
+  }));
+  if (customerId) links.push({ href: `/admin/customers?customerId=${encodeURIComponent(customerId)}`, label: 'Open customer' });
+  return links;
+}
+
 function GenericBody({ alert }) {
-  // Last-resort renderer for unknown types. Shows the payload as a
-  // compact key/value list so a new generator type isn't invisible
-  // until the UI catches up.
+  // Last-resort renderer for unknown types, so a new generator type isn't
+  // invisible until the UI catches up: its sentences first, then its plain
+  // facts, then links to the records it names.
+  const payload = alert.payload || {};
+  const sentences = payloadSentences(payload);
+  const facts = payloadFacts(payload);
+  const links = payloadRecordLinks(alert);
   return (
     <div className="text-14 text-ink-primary">
       <div>
@@ -158,15 +226,24 @@ function GenericBody({ alert }) {
           <span className="text-ink-secondary">{customerLine(alert)}</span>
         )}
       </div>
-      {alert.payload && Object.keys(alert.payload).length > 0 && (
-        <dl className="mt-1 text-12 text-ink-secondary">
-          {Object.entries(alert.payload).map(([k, v]) => (
-            <div key={k} className="flex gap-2">
-              <dt className="text-ink-tertiary">{k}:</dt>
-              <dd>{typeof v === 'object' ? JSON.stringify(v) : String(v)}</dd>
+      {sentences.map((text) => <p key={text} className="[overflow-wrap:anywhere]">{text}</p>)}
+      {facts.length > 0 && (
+        <dl className="mt-1 text-ink-secondary">
+          {facts.map(({ label, text, href }, i) => (
+            <div key={`${label}-${i}`} className="flex flex-wrap items-center gap-x-2">
+              <dt>{label}:</dt>
+              <dd className="min-w-0 [overflow-wrap:anywhere]">{text}</dd>
+              {href && <dd><a href={href} className="inline-flex min-h-11 items-center text-ink-primary underline underline-offset-2">Open invoice</a></dd>}
             </div>
           ))}
         </dl>
+      )}
+      {links.length > 0 && (
+        <div className="flex flex-wrap gap-x-4">
+          {links.map(({ href, label }) => (
+            <a key={href} href={href} className="inline-flex min-h-11 items-center text-ink-primary underline underline-offset-2">{label}</a>
+          ))}
+        </div>
       )}
     </div>
   );
@@ -393,13 +470,36 @@ const TYPE_RENDERERS = {
   tech_out_overflow: TechOutOverflowBody,
 };
 
-// Header label for types that get a plain-English sentence instead of the
-// default uppercase type-slug treatment (text-14, not text-11 label case).
+// Header label per type. Any other type shows its code in plain words.
 const PRETTY_HEADER_LABEL = {
+  tech_late: 'Running late',
+  unassigned_overdue: 'No tech assigned',
+  missed_photo: 'Missing photo',
+  moa_violation: 'Product rotation conflict',
+  follow_up_needed: 'Follow-up needed',
+  visit_closeout_review: 'Closeout needs review',
+  collection_hold_invoice_queue_failed: 'Held invoice not queued',
+  setup_fee_office_billing: 'Setup fee needs billing',
+  track_transition_failed: 'Visit status did not save',
   [NOT_CLOSED_OUT_TYPE]: 'Visit not closed out',
   schedule_route_quality: 'Route needs review',
   tech_out_overflow: 'Needs a decision',
 };
+
+const isTrackingAlert = (alert) => alert?.payload?.source === 'no_show_detector';
+
+function alertHeaderLabel(alert) {
+  return isTrackingAlert(alert) ? 'Missing tracking' : PRETTY_HEADER_LABEL[alert?.type] || plainWords(alert?.type);
+}
+
+// The words a card shows, so the Alerts page search finds it by what is on screen.
+export function alertCardWords(alert) {
+  const payload = alert?.payload || {};
+  const words = [alertHeaderLabel(alert), ...payloadSentences(payload)];
+  // Only the fallback body prints the payload's facts.
+  if (!isTrackingAlert(alert) && !TYPE_RENDERERS[alert?.type]) words.push(...payloadFacts(payload).map(({ label, text }) => `${label}: ${text}`));
+  return words.join(' ');
+}
 
 function buildAlertCardButtons({
   alert, isNotClosedOut, showOpenJob, showOpenCloseout, canDecide,
@@ -471,7 +571,7 @@ function AlertCardFooter(props) {
 
 export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout, onDecide }) {
   const severity = SEVERITY[alert.severity] || { ...SEVERITY.info, label: alert.severity };
-  const tracking = alert.payload?.source === 'no_show_detector';
+  const tracking = isTrackingAlert(alert);
   const Body = tracking ? TrackingBody : (TYPE_RENDERERS[alert.type] || GenericBody);
   const [resolving, setResolving] = useState(false);
   const [resolveError, setResolveError] = useState(null);
@@ -529,7 +629,7 @@ export default function AlertCard({ alert, onResolve, onOpenJob, onOpenCloseout,
             {severity.label}
           </span>
           <span className="text-14 font-bold text-ink-secondary break-words">
-            {PRETTY_HEADER_LABEL[alert.type] || (tracking ? 'Missing tracking' : alert.type)}
+            {alertHeaderLabel(alert)}
           </span>
         </div>
         <span className="text-14 text-ink-secondary flex-shrink-0 u-nums">

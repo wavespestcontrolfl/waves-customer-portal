@@ -176,6 +176,7 @@ const TWILIO_NUMBERS = {
   // number (office semantics), so nothing is dropped while the lane is off.
   fieldTech: [
     { number: '+19413529161', formatted: '(941) 352-9161', label: 'Tech line 1' },
+    { number: '+19412077661', formatted: '(941) 207-7661', label: 'Tech line 2' },
   ],
 
   // ── Unassigned ──────────────────────────────────────────────

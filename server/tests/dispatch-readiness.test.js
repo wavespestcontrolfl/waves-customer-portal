@@ -15,10 +15,10 @@ test('a weather caution and a stock shortage survive missing readings and a bloc
   ]));
 });
 
-test('stock uses inventory units and does not count unselected conditional products', () => {
+test('stock uses inventory units; an unselected conditional product is only a reminder (owner 2026-12-22)', () => {
   const enough = { ...line, planMix: { amount: 64, amountUnit: 'fl_oz' } };
   const optional = { ...line, selected: false, product: { ...product, id: 'optional', inventory_on_hand: 0 } };
-  expect(dispatchReadiness({ ...base, lines: [enough, optional] }).issues).toEqual([]);
+  expect(dispatchReadiness({ ...base, lines: [enough, optional] }).issues).toEqual([{ kind: 'stock', status: 'low', label: 'Out, if needed: Synthetic liquid' }]);
 });
 
 test('a product repeated by an add-on uses the same selected line as its Job Card', () => {
@@ -84,9 +84,9 @@ describe('the stock label names the products (owner 2026-12-21)', () => {
     // Exactly one tank is enough: low, not short.
     expect(labels(tank(2.5))).toEqual([['low', 'Low stock: Crosscheck, 2.5 fl oz left']]);
     expect(labels(tank(0))).toEqual([['hold', 'Out of stock: Crosscheck']]);
-    // The plan's own amount decides when there is one, and an "if needed" product never does.
+    // The plan's own amount decides when there is one, and an "if needed" product is only a reminder.
     expect(labels(tank(2, { planMix: { amount: 1.5, amountUnit: 'fl_oz' } }))).toEqual([['low', 'Low stock: Crosscheck, 2 fl oz left']]);
-    expect(labels(tank(1, { selected: false }))).toEqual([]);
+    expect(labels(tank(1, { selected: false }))).toEqual([['low', 'Low, if needed: Crosscheck, 1 fl oz left']]);
   });
 });
 

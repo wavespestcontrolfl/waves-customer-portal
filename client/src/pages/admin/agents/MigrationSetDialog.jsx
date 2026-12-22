@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useMemo, useState } from "react";
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui";
 import PickModelDialog from "./PickModelDialog";
@@ -89,7 +90,7 @@ export default function MigrationSetDialog({ data, catalog, onClose, onDraft }) 
       </DialogHeader>
       <DialogBody className="flex flex-col gap-3">
         {!fromId ? (
-          <ul className="m-0 flex list-none flex-col divide-y divide-zinc-200 border-hairline border-zinc-200 p-0">
+          <ul className="m-0 flex list-none flex-col divide-y divide-zinc-200 overflow-hidden rounded-[14px] border-hairline border-zinc-200 p-0">
             {inUse.map(([id, n]) => (
               <li key={id} className="flex items-center justify-between gap-2 px-3 py-2">
                 <span className="text-14 text-zinc-900">
@@ -124,7 +125,7 @@ export default function MigrationSetDialog({ data, catalog, onClose, onDraft }) 
                 </h3>
                 <p className="m-0 text-14 text-ink-secondary">{g.help}</p>
                 {envCount(g.key) > 0 && (
-                  <ul className="m-0 flex list-none flex-col divide-y divide-zinc-200 border-hairline border-zinc-200 p-0">
+                  <ul className="m-0 flex list-none flex-col divide-y divide-zinc-200 overflow-hidden rounded-[14px] border-hairline border-zinc-200 p-0">
                     {set[g.key].map((e) => (
                       <li key={e.env || `fixed:${e.label}`} className="flex flex-col gap-0.5 px-3 py-2 text-14">
                         <span className="text-zinc-900">

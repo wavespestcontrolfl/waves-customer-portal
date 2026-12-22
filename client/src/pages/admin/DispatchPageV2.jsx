@@ -96,7 +96,7 @@ import DispatchStagedHoldStrip, {
   useCompleteServiceDeepLink,
 } from "../../components/schedule/DispatchStagedHoldStrip";
 import OnHoldStrip from "./OnHoldStrip";
-import CalendarRemindersStrip, { EditReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
+import CalendarRemindersStrip, { ReminderModal, patchCalendarReminder } from "../../components/schedule/CalendarRemindersStrip";
 import { computeDispatchInlineIds, mergeScheduleFeedReminders } from "../../components/schedule/inlineReminders";
 import ScheduleBlockModal from "../../components/schedule/ScheduleBlockModal";
 import ScheduleListView from "../../components/schedule/ScheduleListView";
@@ -470,7 +470,7 @@ function phoneStopActions({ compactDay, services, date, stopMenuService, technic
   if (!compactDay || !stopMenuService || stopMenuService.scheduledDate !== date) return null;
   const visit = services.find((row) => row.id === stopMenuService.id && row.customerId === stopMenuService.customerId);
   if (!compactDayStop(visit, date)) return null;
-  return { visit, technicians: office ? technicians : [], onProtocol, onEnRoute: isToday(date) ? null : onEnRoute, onRefresh };
+  return { visit, technicians: office ? technicians : [], onProtocol, onEnRoute: !office || isToday(date) ? null : onEnRoute, onRefresh };
 }
 
 function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, viewMode,
@@ -1018,15 +1018,15 @@ export default function DispatchPageV2({
   }, [date, viewMode]);
 
   // Expose "open create modal" to AdminDispatchPage so the lifted "+ Add
-  // Appointment" pill in its header can trigger this page's modal.
+  // Appointment" pill in its header (a technician's Add Reminder) can trigger this page's modal.
   useEffect(() => {
     if (typeof setOpenCreateHandler !== "function") return;
-    setOpenCreateHandler(() => {
+    setOpenCreateHandler(verifiedRole === "technician" ? () => setEditingReminder("new") : () => {
       setNewApptDefaults(null);
       setShowNewAppt(true);
     });
     return () => setOpenCreateHandler(null);
-  }, [setOpenCreateHandler]);
+  }, [setOpenCreateHandler, verifiedRole]);
 
   const fetchSchedule = useCallback(async (
     d,
@@ -1876,7 +1876,7 @@ export default function DispatchPageV2({
         technicians={technicians}
         apiUrl={API_BASE}
       />
-      <EditReminderModal reminder={editingReminder} currentUserId={fastCompleteOperatorId} {...reminderCtx.modalProps} onClose={() => setEditingReminder(null)} />
+      <ReminderModal reminder={editingReminder} date={date} currentUserId={fastCompleteOperatorId} {...reminderCtx.modalProps} onClose={() => setEditingReminder(null)} />
 
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
       {viewMode === "week" && isMobile && (
@@ -1998,7 +1998,7 @@ export default function DispatchPageV2({
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
           <CalendarRemindersStrip
             date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}
-            refreshKey={scheduleRefreshKey} allowCreate={!isAdminRole} hideWhenEmpty={isAdminRole}
+            refreshKey={scheduleRefreshKey} allowCreate={false} hideWhenEmpty
             inlineIds={inlineReminderIds} onRemindersChange={setRemindersState} onMutate={reminderCtx.refreshAll} onEdit={setEditingReminder}
           />
           {/* Day view keeps the per-technician swimlane layout (TimeGridDay)
