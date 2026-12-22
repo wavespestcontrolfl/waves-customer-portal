@@ -8,6 +8,7 @@ import { etDateString } from "../../lib/timezone";
 import { productSearch, namedProduct, matchingProducts } from "./fieldProductSearch";
 import DictationButton from "../tech/DictationButton";
 import ServiceSopSheet from "./ServiceSopSheet";
+import { DOWNLOAD_ERROR, downloadSopPdf } from "./sopDownload";
 
 const API = "/admin/protocols/programs?";
 const topics = ["Mix rate", "This month", "Safety", "Label"];
@@ -39,20 +40,6 @@ function useLibraryData(params) {
     return () => controller.abort();
   }, [params]);
   return params && result.params === params ? result : {};
-}
-
-async function downloadServicePdf(params) {
-  const res = await adminFetch(API + params + "&pdf=1");
-  const filename = res.headers.get("Content-Disposition")?.match(/filename="([^"]+\.pdf)"/i)?.[1];
-  if (!res.ok || !filename || !res.headers.get("Content-Type")?.startsWith("application/pdf")) throw new Error();
-  const url = URL.createObjectURL(await res.blob());
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 const linkStyle = "pg-link inline-flex items-center min-h-[44px] font-bold underline px-1";
@@ -243,8 +230,6 @@ function useFieldLibrary({ month, grass, stage, selection, productId, onCatalogK
   return { catalog, services, products, reference, selected, detail, params, retry: () => setReload(n => n + 1) };
 }
 
-const DOWNLOAD_ERROR = "Could not download this file. Try again.";
-
 // Same request as the PDF without pdf=1, so the screen and the file carry one revision.
 function SopViewer({ service, query, inField, busy, download, onClose, setPageMessage }) {
   const [reload, setReload] = useState(0);
@@ -288,7 +273,7 @@ function ServiceDownloads({ visible, selected, pick, params, setMessage }) {
   }, [viewing]);
   async function download(s, query, report) {
     setBusy(s.id); report("");
-    try { await downloadServicePdf(query); }
+    try { await downloadSopPdf(API + query + "&pdf=1"); }
     catch { report(DOWNLOAD_ERROR); }
     finally { setBusy(""); }
   }

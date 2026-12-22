@@ -1,0 +1,126 @@
+// The SOP on a visit through PostgreSQL: the tables, which SOP a visit gets, the revision saved when it is finished, and the
+// "this step is wrong" reports. Needs a migrated database (the Database suite in CI). Every fixture rolls back.
+const SKIP = !process.env.DATABASE_URL;
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+
+jest.mock('../models/db', () => {
+  const db = (...args) => mockPg(...args);
+  for (const name of ['raw', 'transaction', 'queryBuilder', 'ref']) db[name] = (...args) => mockPg[name](...args);
+  for (const name of ['schema', 'fn']) Object.defineProperty(db, name, { get: () => mockPg[name] });
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/twilio', () => ({}));
+jest.mock('../sockets', () => ({ getIo: jest.fn(() => null) }));
+jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
+
+const { randomUUID } = require('crypto');
+const knex = require('knex');
+const logger = require('../services/logger');
+const migration = require('../models/migrations/20261222050000_visit_sops');
+const { loadVisitSop, saveVisitSop } = require('../services/visit-sop');
+const { reportStep, openReports, closeReport } = require('../services/sop-step-reports');
+const { markComplete } = require('../services/track-transitions');
+
+const describeDb = SKIP ? describe.skip : describe;
+jest.setTimeout(60000);
+let database;
+let mockPg;
+
+describeDb('SOP on the job (PostgreSQL)', () => {
+  beforeAll(() => {
+    const url = new URL(process.env.DATABASE_URL);
+    const privateQa = /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname);
+    const ciTest = process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname === '/waves_test';
+    if (!privateQa && !ciTest) throw new Error('Use a verified, task-private QA database or the isolated CI database');
+    database = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } });
+  });
+  beforeEach(async () => { jest.clearAllMocks(); mockPg = await database.transaction(); });
+  afterEach(async () => { const trx = mockPg; mockPg = database; await trx.rollback(); });
+  afterAll(() => database?.destroy());
+
+  async function catalog(serviceKey) {
+    return (await mockPg('services').where({ service_key: serviceKey }).first('id', 'name')) || {};
+  }
+  async function visit(serviceKey, { grass, ...fields } = {}) {
+    const customerId = randomUUID();
+    await mockPg('customers').insert({ id: customerId, first_name: 'Fixture', last_name: 'Customer', phone: '+15005550006' });
+    if (grass) await mockPg('customer_turf_profiles').insert({ customer_id: customerId, grass_type: grass, track_key: grass, active: true });
+    const service = await catalog(serviceKey);
+    const [row] = await mockPg('scheduled_services').insert({
+      customer_id: customerId, scheduled_date: '2026-06-10', service_type: service.name, service_id: service.id, status: 'on_site', track_state: 'on_property', ...fields,
+    }).returning('id');
+    return row.id;
+  }
+  const savedFor = (id) => mockPg('visit_sops').where({ scheduled_service_id: id }).first();
+
+  test('down removes only what this migration added, and up restores it (idempotent)', async () => {
+    await migration.down(mockPg);
+    expect(await mockPg.schema.hasTable('visit_sops')).toBe(false);
+    await migration.up(mockPg);
+    await migration.up(mockPg);
+    for (const name of ['sop_revisions', 'visit_sops', 'sop_step_reports']) expect(await mockPg.schema.hasTable(name)).toBe(true);
+  });
+
+  test('finishing a visit saves the revision the technician saw, with its wording, and the first save stands', async () => {
+    const id = await visit('pest_general_quarterly');
+    const sop = await loadVisitSop(id);
+    expect(sop).toMatchObject({ available: true, revision: expect.stringMatching(/^[0-9a-f]{10}$/) });
+    expect(await savedFor(id)).toBeUndefined();
+    expect(await markComplete(id)).toMatchObject({ ok: true, state: 'complete' });
+    expect(await savedFor(id)).toMatchObject({ revision: sop.revision, reason: null });
+    const kept = await mockPg('sop_revisions').where({ revision: sop.revision }).first();
+    expect(kept.content.primaryLines).toEqual(sop.primaryLines);
+    expect(kept.content.generatedDate).toBeUndefined();
+    const { saved_at: first } = await savedFor(id);
+    await saveVisitSop(id);
+    expect((await savedFor(id)).saved_at).toEqual(first);
+  });
+
+  test('a lawn visit gets the SOP of its own grass and month, and no grass on file is said, not guessed', async () => {
+    const bermuda = await loadVisitSop(await visit('lawn_care_6week', { grass: 'bermuda' }));
+    const augustine = await loadVisitSop(await visit('lawn_care_6week', { grass: 'st_augustine' }));
+    expect(bermuda).toMatchObject({ available: true, service: { isLawn: true, month: 'Jun' } });
+    expect(bermuda.revision).not.toBe(augustine.revision);
+    const id = await visit('lawn_care_6week');
+    await saveVisitSop(id);
+    expect(await savedFor(id)).toMatchObject({ revision: null, reason: 'No grass type with a lawn program is on file.' });
+  });
+
+  test('a visit with no SOP saves why; a failed save never stops the visit from finishing', async () => {
+    const id = await visit('pest_general_quarterly', { service_id: null });
+    expect(await markComplete(id)).toMatchObject({ ok: true });
+    expect(await savedFor(id)).toMatchObject({ revision: null, reason: 'This visit is not linked to a service in the catalog.' });
+
+    const broken = await visit('pest_general_quarterly');
+    const conn = Object.assign((name) => { if (name === 'visit_sops') throw new Error('fixture outage'); return mockPg(name); }, { raw: (...args) => mockPg.raw(...args) });
+    await expect(saveVisitSop(broken, conn)).resolves.toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('fixture outage'));
+  });
+
+  test('a report keeps person, visit, revision, step and note, rings one bell, and closing it closes the bell', async () => {
+    const [{ id: technicianId }] = await mockPg('technicians').insert({ name: 'Fixture technician', role: 'technician' }).returning('id');
+    const visitId = await visit('pest_general_quarterly');
+    const sop = await loadVisitSop(visitId);
+    const report = (extra = {}) => reportStep({ visitId, technicianId, revision: sop.revision, step: sop.primaryLines[0], note: 'The order is wrong', ...extra });
+    expect(await report({ note: ' ' })).toMatchObject({ statusCode: 400 });
+    expect(await report({ step: 'Not a step' })).toMatchObject({ statusCode: 400 });
+    expect(await report({ revision: '0000000000' })).toMatchObject({ statusCode: 409 });
+    expect(await openReports()).toEqual([]);
+
+    const { statusCode, id } = await report();
+    expect(statusCode).toBe(201);
+    expect(await mockPg('sop_step_reports').where({ id }).first()).toMatchObject({
+      technician_id: technicianId, scheduled_service_id: visitId, revision: sop.revision, step: sop.primaryLines[0], note: 'The order is wrong', closed_at: null,
+    });
+    expect(await openReports()).toEqual([expect.objectContaining({ id, technician_name: 'Fixture technician', service_name: sop.service.name, visit_date: '2026-06-10' })]);
+    const bells = () => mockPg('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`sop-step:${id}`]);
+    expect(await bells()).toEqual([expect.objectContaining({ done_at: null })]);
+
+    expect(await closeReport({ id, outcome: 'maybe', closedBy: technicianId })).toMatchObject({ statusCode: 400 });
+    expect(await closeReport({ id, outcome: 'no_change', closedBy: technicianId })).toMatchObject({ statusCode: 200 });
+    expect(await closeReport({ id, outcome: 'no_change', closedBy: technicianId })).toMatchObject({ statusCode: 404 });
+    expect(await openReports()).toEqual([]);
+    expect((await bells())[0].done_at).not.toBeNull();
+  });
+});

@@ -44,6 +44,8 @@ const { isLaterPackageVisit } = require('../services/protocol-package-stage');
 const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
+const { loadVisitSop } = require('../services/visit-sop');
+const stepReports = require('../services/sop-step-reports');
 const mixRules = require('../services/product-mix-rules');
 const logger = require('../services/logger');
 const featureGates = require('../config/feature-gates');
@@ -2289,6 +2291,45 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
     if (err.statusCode === 503) return res.status(503).json({ error: err.message });
     next(err);
   }
+});
+
+// GET /api/admin/protocols/visit-sop/:serviceId — the SOP for one booked visit (its service, grass and month)
+router.get('/visit-sop/:serviceId', async (req, res, next) => {
+  try {
+    const { serviceId } = req.params;
+    if (!UUID_RE.test(serviceId)) return res.status(400).json({ error: 'Invalid service id' });
+    const sop = await techOwnsVisit(req, serviceId) && await loadVisitSop(serviceId);
+    if (!sop) return res.status(404).json({ error: 'Service not found' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(protocolCatalogForViewer(req, sop));
+  } catch (err) { next(err); }
+});
+
+// POST /api/admin/protocols/visit-sop/:serviceId/reports — "this step is wrong"
+router.post('/visit-sop/:serviceId/reports', async (req, res, next) => {
+  try {
+    const { serviceId } = req.params;
+    if (!UUID_RE.test(serviceId)) return res.status(400).json({ error: 'Invalid service id' });
+    if (!(await techOwnsVisit(req, serviceId))) return res.status(404).json({ error: 'Service not found' });
+    const { revision, step, note } = req.body || {};
+    const { statusCode, ...body } = await stepReports.reportStep({ visitId: serviceId, technicianId: req.technicianId, revision, step, note });
+    res.status(statusCode).json(body);
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/protocols/step-reports — the open reports; POST .../:id/close closes one. Neither edits an SOP.
+router.get('/step-reports', requireAdmin, async (_req, res, next) => {
+  try {
+    res.json({ reports: await stepReports.openReports() });
+  } catch (err) { next(err); }
+});
+
+router.post('/step-reports/:id/close', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid report id' });
+    const { statusCode, ...body } = await stepReports.closeReport({ id: req.params.id, outcome: req.body?.outcome, closedBy: req.technicianId });
+    res.status(statusCode).json(body);
+  } catch (err) { next(err); }
 });
 
 // GET /api/admin/protocols/truck-cards — Live printable truck cards from catalog + spreader + protocols (zero pricing)
