@@ -31,7 +31,8 @@ postgres('agent decision context identity boundary (PostgreSQL)', () => {
   let baseUrl;
   let a;
   let b;
-  const SHARED = '+19415550142';
+  // Not a 941 number: other suites share this database and leave customers on random +1941555NNNN numbers.
+  const SHARED = '+12395550142';
   const t0 = new Date('2040-01-10T16:00:00Z');
   const at = (minutes) => new Date(t0.getTime() + minutes * 60000);
 
