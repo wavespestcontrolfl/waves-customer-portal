@@ -178,7 +178,7 @@ function renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, adFillerR
     renderSection('ADAM DECIDES', adamAll.slice(0, MAX_PER_BUCKET), adamAll.length, base),
     renderSection('OFFICE (VIRGINIA) DOES', officeAll.slice(0, MAX_PER_BUCKET), officeAll.length, base),
     renderLinesBlock('AD FILLER 14-DAY TEST RECAP', adFillerRecap),
-    renderLinesBlock('FRIDAY SUPPLIES AUTO-ORDER AUDIT', fridaySupplies),
+    renderLinesBlock('FRIDAY SUPPLIES', fridaySupplies),
     renderLinesBlock('WEEKLY BELL & ADS HYGIENE', fridayHygiene),
     renderLinesBlock('CHECK BROKE', brokenChecks.map((c) => `${c.label} (${c.error})`), '#b91c1c'),
   ];
