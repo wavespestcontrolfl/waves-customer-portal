@@ -56,11 +56,14 @@ const openReports = () => db('sop_step_reports as r')
 
 async function closeReport({ id, outcome, closedBy }) {
   if (!OUTCOMES.includes(outcome)) return refuse(400, 'Unknown outcome');
-  const closed = await db('sop_step_reports').where({ id }).whereNull('closed_at')
-    .update({ closed_at: db.fn.now(), closed_by: closedBy, outcome });
-  if (!closed) return refuse(404, 'This report is already closed');
-  await closeAdminAlertKeys(db, [keyFor(id)], 'step_report_closed');
-  return { statusCode: 200, success: true };
+  // Both or neither: a report closed with its bell still open could not be closed again.
+  return db.transaction(async (trx) => {
+    const closed = await trx('sop_step_reports').where({ id }).whereNull('closed_at')
+      .update({ closed_at: trx.fn.now(), closed_by: closedBy, outcome });
+    if (!closed) return refuse(404, 'This report is already closed');
+    await closeAdminAlertKeys(trx, [keyFor(id)], 'step_report_closed');
+    return { statusCode: 200, success: true };
+  });
 }
 
 module.exports = { reportStep, openReports, closeReport };

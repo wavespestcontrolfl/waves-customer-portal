@@ -14,6 +14,7 @@ const planEngine = () => require('./waveguard-plan-engine');
 const NO_SOP = 'No SOP for this service.';
 const NO_CATALOG = 'This visit is not linked to a service in the catalog.';
 const OTHER_ADDRESS = 'The grass on file is for the main home, not this address.';
+const NO_STAGE_SOP = 'There is no separate SOP for this stage of the service. Use the job card.';
 const NO_GRASS = 'No grass type with a lawn program is on file.';
 
 async function catalogService(conn, visit, facts) {
@@ -40,12 +41,14 @@ async function lawnSelection(conn, visit, facts, ownMonth) {
   return { grass: trackKey, month: String(await lawnMonth(conn, visit, trackKey, ownMonth)) };
 }
 
+// The booked name states the stage ("Flea Treatment 2"), as on the job card. The catalog name gives only the first one.
 function otherSelection(service, facts, ownMonth) {
   const month = String(ownMonth);
-  if (!facts.isFollowup) return { month };
-  const match = matcher().matchServiceProtocol(protocols, service.name, { serviceKey: service.service_key, month });
-  const visit = matcher().followupVisitMatch(match, true)?.matchedVisit?.visit;
-  return visit ? { month, visit: String(visit) } : { month };
+  const match = (name) => matcher().matchServiceProtocol(protocols, name, { serviceKey: service.service_key, month });
+  const first = match(service.name);
+  const booked = matcher().followupVisitMatch(match(facts.serviceType || service.name), facts.isFollowup);
+  const visit = booked.programKey === first.programKey ? booked.matchedVisit?.visit : null;
+  return visit && visit !== first.matchedVisit?.visit ? { month, visit: String(visit) } : { month };
 }
 
 /** { available: true, revision, ... } as the library returns it, or { available: false, unavailableReason }. Null: no such visit. */
@@ -61,7 +64,7 @@ async function loadVisitSop(visitId, conn = db) {
   const selection = isLawn ? await lawnSelection(conn, visit, facts, ownMonth) : otherSelection(service, facts, ownMonth);
   if (selection.reason) return none(selection.reason);
   const detail = await library().loadFieldServiceDetail(conn, protocols, service.id, selection);
-  if (detail.notFound || !detail.available) return none(detail.unavailableReason || NO_SOP);
+  if (detail.notFound || !detail.available) return none(selection.visit ? NO_STAGE_SOP : detail.unavailableReason || NO_SOP);
   return detail;
 }
 

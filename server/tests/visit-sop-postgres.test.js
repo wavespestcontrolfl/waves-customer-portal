@@ -87,6 +87,13 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(await savedFor(id)).toMatchObject({ revision: null, reason: 'No grass type with a lawn program is on file.' });
   });
 
+  test('the stage in the booked name picks the SOP, and a stage with no SOP of its own never shows another one', async () => {
+    const booked = async (key, serviceType, fields = {}) => loadVisitSop(await visit(key, { service_type: serviceType, ...fields }));
+    expect(await booked('flea_tick', 'Flea Control Service')).toMatchObject({ available: true, service: { programKey: 'flea', visitNumber: 1 } });
+    expect(await booked('flea_tick', 'Flea Treatment 2')).toMatchObject({ available: true, service: { programKey: 'flea', visitNumber: 2 } });
+    expect(await booked('bed_bug_treatment', 'Bed Bug Heat Treatment')).toEqual({ available: false, unavailableReason: 'There is no separate SOP for this stage of the service. Use the job card.' });
+  });
+
   test('a visit with no SOP saves why; a failed save never stops the visit from finishing', async () => {
     const id = await visit('pest_general_quarterly', { service_id: null });
     expect(await markComplete(id)).toMatchObject({ ok: true });
@@ -118,6 +125,12 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(await bells()).toEqual([expect.objectContaining({ done_at: null })]);
 
     expect(await closeReport({ id, outcome: 'maybe', closedBy: technicianId })).toMatchObject({ statusCode: 400 });
+    // The bell cannot be closed: the report stays open, so it can be closed again.
+    await mockPg.raw("CREATE FUNCTION fixture_outage() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture outage'; END $$");
+    await mockPg.raw('CREATE TRIGGER fixture_outage BEFORE UPDATE ON notifications FOR EACH ROW EXECUTE FUNCTION fixture_outage()');
+    await expect(closeReport({ id, outcome: 'no_change', closedBy: technicianId })).rejects.toThrow('fixture outage');
+    expect(await openReports()).toHaveLength(1);
+    await mockPg.raw('DROP TRIGGER fixture_outage ON notifications');
     expect(await closeReport({ id, outcome: 'no_change', closedBy: technicianId })).toMatchObject({ statusCode: 200 });
     expect(await closeReport({ id, outcome: 'no_change', closedBy: technicianId })).toMatchObject({ statusCode: 404 });
     expect(await openReports()).toEqual([]);
