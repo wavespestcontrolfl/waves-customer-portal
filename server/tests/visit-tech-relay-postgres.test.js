@@ -250,7 +250,7 @@ postgres('visit tech relay (real Postgres)', () => {
     expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A billing message. The office has it.' }));
 
     // A card number sent in parts: the second numbers-only text within half an hour is hidden, against the real table.
-    const said = (message_body, twilio_sid) => db('sms_log').insert({ customer_id: customer.id, direction: 'inbound', from_phone: phone, to_phone: '+19413187612', message_body, twilio_sid, status: 'received', message_type: 'inbound' });
+    const said = (message_body, twilio_sid, secondsAgo = 0) => db('sms_log').insert({ created_at: new Date(Date.now() - secondsAgo * 1000), customer_id: customer.id, direction: 'inbound', from_phone: phone, to_phone: '+19413187612', message_body, twilio_sid, status: 'received', message_type: 'inbound' });
     await said('4242', 'SM-part-1');
     await relay.relayCustomerTextToVisitTech({ from: phone, body: '4242', messageSid: 'SM-part-1' });
     expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: '4242' }));
@@ -262,5 +262,18 @@ postgres('visit tech relay (real Postgres)', () => {
     const now = new Date();
     expect(await numberPieces(db, [{ from: phone, body: '4242', at: now }, { from: phone, body: '4242', at: now, sid: 'SM-part-1' },
       { from: '+19415550177', body: '4242', at: now }, { from: phone, body: '4242', at: new Date(now.getTime() + 3600000) }])).toEqual([true, true, false, false]);
+
+    // Words around the pieces: together they hold a card number, so each is one. A plain gate text beside them is not.
+    const { numberPieceSids } = require('../services/tech-visit-texts');
+    await db('sms_log').where({ customer_id: customer.id }).del();
+    await said('Its 42424242', 'SM-w1', 90);
+    await said('42424242 thanks!', 'SM-w2', 60);
+    await said('Dog is in the yard', 'SM-w3', 30);
+    expect([...await numberPieceSids(db, ['SM-w1', 'SM-w2', 'SM-w3'])].sort()).toEqual(['SM-w1', 'SM-w2']);
+    // A bell row saved before the second piece came is hidden when a technician reads the list.
+    const { technicianRowCopies } = require('../services/notification-triggers');
+    const saved = (twilioSid, body) => ({ id: twilioSid, title: 'Text from Gate Fixture', body, detail: null, metadata: { triggerKey: 'sms_reply', payload: { twilioSid, message: body, billing: false } } });
+    expect((await technicianRowCopies([saved('SM-w1', 'Its 42424242'), saved('SM-w3', 'Dog is in the yard')], db)).map((row) => row.body))
+      .toEqual(['A billing message. The office has it.', 'Dog is in the yard']);
   });
 });

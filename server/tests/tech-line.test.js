@@ -137,7 +137,12 @@ describe('lineForTechnician (customer card)', () => {
 describe('notifyTechLineText', () => {
   test('writes one kept card for the holder and pushes a one-line summary', async () => {
     const inserted = [];
-    db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted }) : chain({ first: HOLDER })));
+    const noOtherTexts = { select: async () => [] };
+    for (const m of ['where', 'whereIn', 'whereBetween']) noOtherTexts[m] = () => noOtherTexts;
+    db.mockImplementation((table) => {
+      if (table === 'sms_log') return noOtherTexts;
+      return table === 'tech_notifications' ? chain({ inserted }) : chain({ first: HOLDER });
+    });
     const ok = await techLine.notifyTechLineText({
       lineNumber: LINE, from: '+19415550199', body: 'Gate code is 4412, dog is friendly',
       customer: { id: 'c1', first_name: 'Maria', last_name: 'Ruiz' }, mediaCount: 0, messageSid: 'SM-1',

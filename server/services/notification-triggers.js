@@ -238,11 +238,12 @@ const TEXT_ROW_COPIES = { sms_reply: technicianTextRow, sms_operational_followup
 // The stored bell row as a technician reads it (NotificationService.getAdminNotifications). A row whose trigger
 // names techOmit keys is rebuilt from its stored payload; one with no stored payload keeps its title and loses its
 // body (fail closed). Every other row is returned as stored.
+function parseStored(text) {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
 function technicianRowCopy(row) {
-  let meta = row?.metadata;
-  if (typeof meta === 'string') {
-    try { meta = JSON.parse(meta); } catch { meta = null; }
-  }
+  const meta = typeof row?.metadata === 'string' ? parseStored(row.metadata) : row?.metadata;
   const quoting = TEXT_ROW_COPIES[meta?.triggerKey];
   if (quoting) return quoting(row, meta);
   const omits = TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length;
@@ -251,6 +252,18 @@ function technicianRowCopy(row) {
   if (!copy) return row;
   // `detail` can hold a long body in full (applyAdminBrevityGuard), so the stored one goes with the stored body.
   return { ...row, title: copy.title, body: copy.body, detail: null, link: copy.link, metadata: { ...meta, payload: copy.payload } };
+}
+
+// A page of stored rows as a technician reads them. The first piece of a card number sent in parts was stored before the next
+// piece came, so each customer-text row is looked up again in the text log by its Twilio id.
+async function technicianRowCopies(rows, conn) {
+  const read = rows.map((row) => {
+    const metadata = typeof row?.metadata === 'string' ? parseStored(row.metadata) : row?.metadata;
+    return { row, metadata, sid: CUSTOMER_TEXT_TRIGGERS.has(metadata?.triggerKey) ? metadata.payload?.twilioSid : null };
+  });
+  const pieces = await require('./tech-visit-texts').numberPieceSids(conn, [...new Set(read.map((item) => item.sid).filter(Boolean))]);
+  return read.map(({ row, metadata, sid }) => technicianRowCopy(pieces.has(sid)
+    ? { ...row, metadata: { ...metadata, payload: { ...metadata.payload, billing: true } } } : row));
 }
 
 // A call alert opens the call it is about: the Calls tab reads
@@ -2580,7 +2593,7 @@ module.exports = {
   bellWanted,
   TRIGGER_REGISTRY,
   technicianCopy,
-  technicianRowCopy,
+  technicianRowCopy, technicianRowCopies,
   __private: {
     maskEmail,
     maskPhone,

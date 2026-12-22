@@ -151,9 +151,11 @@ function isBillingBody(body) {
 const BILLING_NOTE = 'A billing message. The office has it.';
 const textForTechnician = (body, role) => (role !== 'admin' && isBillingBody(body) ? BILLING_NOTE : String(body || '').trim());
 
-// A card number can come as several short texts, and no one of them reads as a card. So a numbers-only text near another
-// numbers-only text from the same phone is a billing text too; one alone (a gate code) is not.
+// A card number can come as several short texts, and no one of them reads as a card. Two things make a text such a piece, read with
+// the same phone's other texts within half an hour: together they hold a card number (sequenceHeldIds), or it and another one are
+// numbers only. One numbers-only text alone (a gate code) is not a piece.
 const NUMBERS_NEAR_MS = 30 * 60 * 1000;
+const HAS_NUMBER = /\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/i;
 function isNumbersOnly(body) {
   const text = normalizedBody(body).trim();
   return /^[\d\s./#*-]+$/.test(text) && text.replace(/\D/g, '').length >= 3;
@@ -162,26 +164,48 @@ function isNumbersOnly(body) {
 const digitsKey = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
 const phoneForms = (phone) => [String(phone), `+1${digitsKey(phone)}`];
 
+// The logged texts near one text, without that text itself: by its sid, or with no sid the first one with the same words.
+function nearbyTexts(text, logged) {
+  const near = logged.filter((row) => digitsKey(row.from_phone) === digitsKey(text.from)
+    && Math.abs(new Date(row.created_at) - new Date(text.at)) <= NUMBERS_NEAR_MS && !(text.sid && row.twilio_sid === text.sid));
+  const own = text.sid ? -1 : near.findIndex((row) => row.message_body === text.body);
+  return near.filter((_row, i) => i !== own);
+}
+
+function isPieceNear(text, logged) {
+  const others = nearbyTexts(text, logged);
+  if (isNumbersOnly(text.body) && others.some((row) => isNumbersOnly(row.message_body))) return true;
+  const asRow = (id, body, at) => ({ id, direction: 'inbound', message_body: body, created_at: new Date(at) });
+  return sequenceHeldIds([asRow('this', text.body, text.at), ...others.map((row, i) => asRow(i, row.message_body, row.created_at))]).has('this');
+}
+
 // Which of `texts` ({ from, body, at, sid }) are such pieces, as a list of true / false. Read from the text log and not from the
-// list at hand: the other pieces can be on another page, on another Waves number, or outside a search. A text with no sid counts
-// itself in the log. A failed read counts every numbers-only text as a piece.
+// list at hand: the other pieces can be on another page, on another Waves number, or outside a search. A failed read counts every
+// text with a number in it as a piece.
 async function numberPieces(conn, texts) {
-  const asked = texts.filter((text) => text.from && isNumbersOnly(text.body));
+  const asked = texts.filter((text) => text.from && HAS_NUMBER.test(normalizedBody(text.body)));
   if (!asked.length) return texts.map(() => false);
   const times = asked.map((text) => new Date(text.at).getTime());
-  let logged;
   try {
-    logged = await conn('sms_log').where({ direction: 'inbound' }).whereIn('from_phone', [...new Set(asked.flatMap((text) => phoneForms(text.from)))])
+    const logged = await conn('sms_log').where({ direction: 'inbound' }).whereIn('from_phone', [...new Set(asked.flatMap((text) => phoneForms(text.from)))])
       .whereBetween('created_at', [new Date(Math.min(...times) - NUMBERS_NEAR_MS), new Date(Math.max(...times) + NUMBERS_NEAR_MS)])
-      .whereRaw('char_length(message_body) <= 60').select('from_phone', 'message_body', 'created_at', 'twilio_sid');
+      .select('from_phone', 'message_body', 'created_at', 'twilio_sid');
+    return texts.map((text) => asked.includes(text) && isPieceNear(text, logged));
   } catch {
     return texts.map((text) => asked.includes(text));
   }
-  const numbers = logged.filter((row) => isNumbersOnly(row.message_body));
-  const isPiece = (text) => numbers.filter((row) => digitsKey(row.from_phone) === digitsKey(text.from)
-    && Math.abs(new Date(row.created_at) - new Date(text.at)) <= NUMBERS_NEAR_MS
-    && !(text.sid && row.twilio_sid === text.sid)).length >= (text.sid ? 1 : 2);
-  return texts.map((text) => asked.includes(text) && isPiece(text));
+}
+
+// The same answer for texts known by their Twilio id (a saved alert holds only cleaned words): the ids that are pieces.
+async function numberPieceSids(conn, sids) {
+  if (!sids.length) return new Set();
+  try {
+    const rows = await conn('sms_log').where({ direction: 'inbound' }).whereIn('twilio_sid', sids).select('from_phone', 'message_body', 'created_at', 'twilio_sid');
+    const pieces = await numberPieces(conn, rows.map((row) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
+    return new Set(rows.filter((_row, i) => pieces[i]).map((row) => row.twilio_sid));
+  } catch {
+    return new Set(sids);
+  }
 }
 
 async function isPieceOfNumber(conn, { from, body, messageSid }) {
@@ -452,4 +476,4 @@ async function visitTexts(db, svc, { now = new Date(), sign = null, withPhotos =
   return { texts, hidden, since: etDateString(start) };
 }
 
-module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieces, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
+module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieces, numberPieceSids, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
