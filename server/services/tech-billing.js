@@ -69,6 +69,16 @@ async function fenceTechRoute(trx, tech, customerId) {
   throw Object.assign(new Error('This customer is no longer on your route.'), { statusCode: 404, isOperational: true });
 }
 
+// The same proof for money that leaves through Stripe: `send` runs while the technician's visit is locked, so the customer
+// cannot be moved until Stripe answers. Refused or busy = `send` never ran (neverSent). Anyone else's `send` just runs.
+async function whileOnRoute(tech, customerId, send) {
+  if (!tech) return send();
+  return db.transaction(async (trx) => {
+    await fenceTechRoute(trx, tech, customerId).catch((err) => { throw Object.assign(err, { neverSent: true }); });
+    return send();
+  });
+}
+
 // Tap to Pay on an annual prepay invoice: the on-site switch mints it with no visit link, so the
 // terminal's own-visit rule cannot match it. True = this technician may take such an invoice for a
 // customer on their route; the terminal proves (and locks) the visit itself (stripe-terminal.js).
@@ -185,5 +195,5 @@ async function alertTappedPrepay({ id: paymentId, metadata, amount_received: rec
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, fenceTechRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };

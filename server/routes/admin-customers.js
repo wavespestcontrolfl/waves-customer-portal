@@ -17,7 +17,7 @@ const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/custom
 const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('../services/technician-visit-scope');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
-const { techHandlesBilling, billingAccess, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
+const { techHandlesBilling, billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -7186,7 +7186,7 @@ router.post('/:id/refund', billingAccess(customerOfProfile), async (req, res, ne
       reason,
     }, true);
     const StripeService = require('../services/stripe');
-    const result = await StripeService.refund(paymentId, { amount, reason });
+    const result = await StripeService.refund(paymentId, { amount, reason, billingTech: billingTech(req) });
     await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment', paymentId: result.stripe_refund_id });
     res.json(refundForCaller(req, result));
   } catch (err) {

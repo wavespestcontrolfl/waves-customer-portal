@@ -22,6 +22,11 @@ jest.mock('../middleware/admin-auth', () => ({
 // Side effects of a paid invoice that would outlive the rolled-back transaction.
 jest.mock('../services/review-request', () => ({ enrollForPaidInvoice: jest.fn(async () => null) }));
 const mockRefund = jest.fn();
+// The Stripe client itself, for the tests that run the real refund.
+const mockRefundsCreate = jest.fn();
+jest.mock('stripe', () => jest.fn(() => ({ refunds: { create: (...a) => mockRefundsCreate(...a) } })));
+jest.mock('../config/stripe-config', () => ({ ...jest.requireActual('../config/stripe-config'), secretKey: 'sk_test_synthetic' }));
+jest.mock('../services/payment-lifecycle-email', () => ({ ...jest.requireActual('../services/payment-lifecycle-email'), sendRefundIssued: jest.fn(async () => undefined) }));
 jest.mock('../services/stripe', () => ({ ...jest.requireActual('../services/stripe'), refund: (...a) => mockRefund(...a) }));
 jest.mock('../services/invoice-followups', () => ({ stopOnPayment: jest.fn(async () => null) }));
 
@@ -292,6 +297,49 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
       mockTech = { ...mockTech, can_manage_billing: false };
       expect((await refund(own, ownPayment.id)).status).toBe(403);
       expect(mockRefund).not.toHaveBeenCalled();
+    });
+
+    describe('sent by the real refund writer', () => {
+      const real = (...args) => jest.requireActual('../services/stripe').refund(...args);
+      const markerOf = async (id) => (await trx('payments').where({ id }).first(trx.raw("metadata::jsonb ->> 'pending_refund_key' as key"))).key;
+      const moveVisit = async (customerId) => trx('scheduled_services').where({ customer_id: customerId }).update({ technician_id: (await technician(true)).id });
+      beforeEach(() => { mockRefund.mockImplementation(real); mockRefundsCreate.mockReset().mockResolvedValue({ id: 're_real', status: 'succeeded', amount: 4000 }); });
+
+      test('the technician\'s visit is locked while Stripe is asked', async () => {
+        const customerId = await customerOn(mockTech.id);
+        const payment = await paymentFor(customerId);
+        const locked = () => trx('scheduled_services').where({ customer_id: customerId }).first(trx.raw("xmax::text <> '0' as locked"));
+        expect((await locked()).locked).toBe(false);
+        let duringSend;
+        mockRefundsCreate.mockImplementation(async () => { duringSend = (await locked()).locked; return { id: 're_real', status: 'succeeded', amount: 4000 }; });
+        expect(await refund(customerId, payment.id)).toMatchObject({ status: 200, body: { refund_issued_amount: 40 } });
+        expect(duringSend).toBe(true);
+        expect(await markerOf(payment.id)).toBeNull();
+      });
+
+      test('a customer moved to another technician after the route check: nothing is sent, no marker stays, no bell rings', async () => {
+        const customerId = await customerOn(mockTech.id);
+        const payment = await paymentFor(customerId);
+        mockRefund.mockImplementation(async (...args) => { await moveVisit(customerId); return real(...args); });
+        expect(await refund(customerId, payment.id)).toEqual({ status: 404, body: { error: 'This customer is no longer on your route.' } });
+        expect(mockRefundsCreate).not.toHaveBeenCalled();
+        expect(await markerOf(payment.id)).toBeNull();
+        expect(await bells()).toEqual([]);
+      });
+
+      test('the same refusal keeps the marker of an earlier attempt whose outcome is unknown', async () => {
+        const customerId = await customerOn(mockTech.id);
+        const payment = await paymentFor(customerId);
+        mockRefundsCreate.mockRejectedValue(new Error('connection reset'));
+        expect((await refund(customerId, payment.id)).status).toBe(500);
+        const marker = await markerOf(payment.id);
+        expect(marker).toBeTruthy();
+        mockRefund.mockImplementation(async (...args) => { await moveVisit(customerId); return real(...args); });
+        expect((await refund(customerId, payment.id)).status).toBe(404);
+        expect(mockRefundsCreate).toHaveBeenCalledTimes(1);
+        expect(await markerOf(payment.id)).toBe(marker);
+        expect(await bells()).toHaveLength(1);
+      });
     });
 
     test('a refund Stripe has not confirmed rings; a plain refusal does not', async () => {
