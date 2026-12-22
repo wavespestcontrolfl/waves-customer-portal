@@ -4986,7 +4986,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed customer";
 
-function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onAsk }) {
+function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink }) {
   const name = customerDisplayName(c);
   const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
@@ -5034,7 +5034,6 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
             <Link className={linkAction} to={`/admin/invoices?customer=${c.id}`}>Invoices</Link>
             <Button className="shrink-0" onClick={onEdit}>Edit customer</Button>
             {c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
-            {onAsk && <Button className="shrink-0" onClick={onAsk}>Ask</Button>}
           </>
         )}
       </div>
@@ -8703,9 +8702,12 @@ function CustomerRecordLayout({
   profileActionErr,
   dialogs,
 }) {
+  const { setAskSlot } = useIntelligenceBarActions();
   return (
     <CustomerRecordFrame embedded={embedded} dialogRef={dialogRef} name={name} onClose={onClose}>
       <CustomerTitleRow embedded={embedded} onBack={onClose} name={name} />
+      {/* The popup covers the page's own Ask Waves box, so the box moves in here. */}
+      {!embedded && <div ref={setAskSlot} className="c360-ask-slot" />}
       <div
         ref={panelRef}
         className="c360-panel bg-white w-full h-full flex flex-col overflow-y-auto text-zinc-900"
@@ -9825,7 +9827,7 @@ export default function Customer360ProfileV2({
   // B10: read the dispute hold ONCE per customer; the billing summary shows
   // it (with Release) and every manual charge control shows it beside itself.
   const collectionHold = useCollectionHold(customerId, isAdmin);
-  const { open: openIntelligenceBar, lastMutation } = useIntelligenceBarActions();
+  const { lastMutation } = useIntelligenceBarActions();
   usePublishIntelligenceBarPageData({ customer_id: customerId, overlay: true });
   const {
     profileReloadKey,
@@ -10239,8 +10241,6 @@ export default function Customer360ProfileV2({
           onEdit={openEditModal}
           onMessage={openMessages}
           onSendLink={sendLink}
-          // The popup covers the shell's own Ask button.
-          onAsk={embedded ? undefined : openIntelligenceBar}
         />
       }
       activeTab={activeTab}

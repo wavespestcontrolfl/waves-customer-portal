@@ -25,7 +25,6 @@ import {
   Bell,
   Trophy,
   Search,
-  Sparkles,
 } from "lucide-react";
 import useIsMobile from "../hooks/useIsMobile";
 import useDictationPending from "../hooks/dictationPending";
@@ -484,9 +483,6 @@ export default function AdminLayoutV2() {
     navigate("/admin/login", { replace: true });
   };
 
-  // The page-data provider takes this opener as a context value, so it has to
-  // be stable across renders.
-  const openPalette = useCallback(() => { if (fieldBusy) return; paletteRef.current?.open(); }, [fieldBusy]);
   const openPageFinder = useCallback(() => { if (fieldBusy) return; paletteRef.current?.openNavigation(); }, [fieldBusy]);
 
   // /admin/today keeps the admin top bar and tab bar on a phone, like every
@@ -505,7 +501,7 @@ export default function AdminLayoutV2() {
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
 
   return (
-    <AdminPortalShellContext.Provider value="admin-shell-v2"><IntelligenceBarPageDataProvider open={openPalette}>
+    <AdminPortalShellContext.Provider value="admin-shell-v2"><IntelligenceBarPageDataProvider>
     <AdminNavigationProvider key={user?.id || 'unverified'} user={user} enabled={sessionReady} agentEstimateEnabled={agentEstimateEnabled}>
     <CustomerSmsProvider
       isAdmin={smsSession.isAdmin}
@@ -549,29 +545,11 @@ export default function AdminLayoutV2() {
           }}
         >
           {/* No menu button: on a phone the Settings tab is the one full menu
-              (owner 2026-10-29), so the top bar keeps search, Ask and the bell. */}
+              (owner 2026-10-29), so the top bar keeps search and the bell. Ask Waves is
+              the box at the top of every page. */}
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
           <MobilePageTitle title={phoneTitle} user={user} sessionReady={sessionReady} fieldBusy={fieldBusy} />
           <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
-          <button
-            type="button"
-            className="admin-mobile-topbar-action"
-            onClick={openPalette}
-            aria-label="Ask Waves"
-            style={{
-              background: "none",
-              border: "none",
-              width: 44,
-              height: 44,
-              borderRadius: 10,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-            }}
-          >
-            <Sparkles size={20} strokeWidth={1.75} />
-          </button>
           {/* Only the verified bell starts polling, once per page. */}
           {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" /></> : (
             <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Bell size={22} /></span>
@@ -601,7 +579,7 @@ export default function AdminLayoutV2() {
             overflowY: "hidden",
           }}
         >
-          <AdminWorkspaceNavigation user={user} sessionReady={sessionReady} onAsk={openPalette} onSearch={openPageFinder} onLogout={handleLogout} unreadCount={unreadConversations} />
+          <AdminWorkspaceNavigation user={user} sessionReady={sessionReady} onSearch={openPageFinder} onLogout={handleLogout} unreadCount={unreadConversations} />
         </aside>
       )}
 
@@ -629,6 +607,7 @@ export default function AdminLayoutV2() {
       >
         {canRenderRoute ? (
           <>
+            <GlobalCommandPalette ref={paletteRef} user={user} hold={fieldHold} />
             <PendingAlertBanner path={pendingAlert.path} onOpen={pendingAlert.open} onDismiss={pendingAlert.dismiss} />
             <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
           </>
@@ -660,8 +639,6 @@ export default function AdminLayoutV2() {
         </nav>
       )}
 
-      {/* Global ⌘K palette */}
-      <GlobalCommandPalette ref={paletteRef} user={user} />
       {/* One Waves mic on every staff text box with none of its own. */}
       {sessionReady ? <FocusedBoxMic /> : null}
       {/* Global admin-only inbound call screen-pop (GATE_CALL_SCREEN_POP, dark by default; never technicians). */}

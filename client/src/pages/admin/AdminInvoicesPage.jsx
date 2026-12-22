@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import {
   ActionFeedback,
   Badge,
@@ -1734,8 +1735,7 @@ function InvoiceList({
   const cancellingPlanInvoiceIdRef = useRef(false);
   const batchSendingRef = useRef(false);
   const [searchParams, setSearchParams] = useSearchParams();
-  const customerFilterId =
-    searchParams.get("customer") || searchParams.get("customerId") || "";
+  const customerFilterId = searchParams.get("customer") || searchParams.get("customerId") || "";
   // POST /admin/invoices/:id/charge-card is requireAdmin on the server
   // (off-session saved-card charges are admin-only); the charge action only
   // renders for admin-role users, failing closed on missing/unknown role.
@@ -1760,6 +1760,7 @@ function InvoiceList({
   const listReqIdRef = useRef(0);
   const replacementLoadingRef = useRef(false);
   const [expanded, setExpanded] = useState(null);
+  usePublishIntelligenceBarPageData({ invoice_id: expanded });
   // A deep-linked invoice fetched ahead of its page lives OUTSIDE the
   // paginated collection (Codex PR r9 P2): merging it into `invoices`
   // inflated the length and hid Load More before the real pages were

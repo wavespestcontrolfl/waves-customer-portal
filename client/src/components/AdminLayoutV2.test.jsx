@@ -24,7 +24,7 @@ vi.mock("./admin/GlobalCommandPalette", async () => {
   return {
     default: ReactModule.forwardRef(function PaletteMock(_props, ref) {
       ReactModule.useImperativeHandle(ref, () => ({ open: vi.fn() }));
-      return null;
+      return <section aria-label="Ask Waves" />;
     }),
   };
 });
@@ -245,9 +245,9 @@ describe("AdminLayoutV2", () => {
       expect(labelSpan, link.textContent).toBeTruthy();
       expect(labelSpan.style.fontSize).toBe("14px");
     }
-    // The phone top bar always offers page search and the assistant.
+    // The phone top bar offers page search; Ask Waves is the box above the page.
     expect(screen.getAllByRole("button", { name: "Search pages" }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("button", { name: "Ask Waves" }).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("main")).getByRole("region", { name: "Ask Waves" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Intelligence Bar" })).not.toBeInTheDocument();
   });
 

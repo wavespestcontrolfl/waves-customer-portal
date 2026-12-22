@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useRowDialogs } from "../../hooks/useRowDialogs";
+import { usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
@@ -1284,6 +1285,13 @@ function useLeadCalls(leads, isCurrent) {
   return { callLead, callDialog: dialog };
 }
 
+// Tells Ask Waves which lead is open. Mounted only on the Leads tab, so another
+// tab never asks about a lead that is not on screen.
+function OpenLead({ id }) {
+  usePublishIntelligenceBarPageData({ lead_id: id });
+  return null;
+}
+
 export function LeadsSection({ newLeadRequest = 0 }) {
   const navigate = useNavigate();
   // Only this lead can seed the builder. Back restores the previous queue filters.
@@ -1318,9 +1326,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         ...(append ? { appendDraft: initialDraft } : { initialDraft }),
         onSent: () => {
           loadLeads();
-          loadLeadActivities(lead.id, {
-            silent: true,
-          });
+          loadLeadActivities(lead.id, { silent: true });
         },
       },
     );
@@ -4441,7 +4447,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>
         </div>
       )}
-      {tab === "pipeline" && renderPipeline()}
+      {tab === "pipeline" && <><OpenLead id={expandedLead} />{renderPipeline()}</>}
       {tab === "followup" && (
         <LeadFollowUpPanel
           onMessageLead={messageLead}

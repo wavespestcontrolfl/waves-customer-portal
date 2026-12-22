@@ -10,7 +10,7 @@ import { IntelligenceBarPageDataProvider, usePublishIntelligenceBarPageData } fr
 
 // Server dictation (GATE_SERVER_DICTATION) spells the customer on
 // screen right when the Intelligence Bar mic sends that customer's id. The bar must forward the
-// page's customer id, on the desktop bar and on the phone sheet, and nothing when none is on screen.
+// page's customer id, at any width, and nothing when none is on screen.
 const micProps = vi.hoisted(() => []);
 vi.mock('../tech/DictationButton', async () => {
   const { createElement } = await import('react');
@@ -57,7 +57,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('Intelligence Bar mic context', () => {
-  it.each([[false, 'Dictate your question'], [true, 'Tap to talk']])('mobile=%s: the mic gets the page customer id', async (mobile, title) => {
+  it.each([[false, 'Tap to talk'], [true, 'Tap to talk']])('mobile=%s: the mic gets the page customer id', async (mobile, title) => {
     useIsMobile.mockReturnValue(mobile);
     await openBar(CUSTOMER);
     const mic = micProps.filter((props) => props.title === title).at(-1);
@@ -73,7 +73,7 @@ describe('Intelligence Bar mic context', () => {
   });
 
   // A send with no answer (iOS "Load failed", owner 2026-11-06) may ask to resend: the prompt takes any words.
-  it.each([[false, 'Dictate your question'], [true, 'Tap to talk']])('mobile=%s: the mic asks to resend a recording that got no answer', async (mobile, title) => {
+  it.each([[false, 'Tap to talk'], [true, 'Tap to talk']])('mobile=%s: the mic asks to resend a recording that got no answer', async (mobile, title) => {
     useIsMobile.mockReturnValue(mobile);
     await openBar(CUSTOMER);
     expect(micProps.filter((props) => props.title === title).at(-1).resendWanted()).toBe(true);
@@ -81,8 +81,14 @@ describe('Intelligence Bar mic context', () => {
 
   it('New chat remounts the mic: a recording or resend question from the old chat never lands in the new one', async () => {
     useIsMobile.mockReturnValue(true);
+    fetch.mockImplementation((url) => Promise.resolve(String(url).endsWith('/query')
+      ? ok({ response: 'Synthetic answer', conversationHistory: [] }) : ok({ thread: null, tasks: [], threads: [] })));
     await openBar(CUSTOMER);
-    const before = await screen.findByTestId('mic:Tap to talk');
+    const box = screen.getByLabelText('Ask Waves AI');
+    fireEvent.change(box, { target: { value: 'Synthetic ask' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await screen.findByText('Synthetic answer');
+    const before = screen.getByTestId('mic:Tap to talk');
     fireEvent.click(screen.getByText('New chat'));
     await waitFor(() => expect(screen.getByTestId('mic:Tap to talk')).not.toBe(before));
   });
@@ -120,7 +126,7 @@ describe('Intelligence Bar mic context', () => {
     const before = await screen.findByTestId('mic:Tap to talk');
     await waitFor(() => expect(resume).toBeTypeOf('function'));
     await act(async () => resume(ok({ thread: savedThread('thread-a', 'Synthetic resumed reply') })));
-    expect(await screen.findByText('Synthetic resumed reply')).toBeInTheDocument();
+    expect(await screen.findByText('Show last answer')).toBeInTheDocument();
     expect(screen.getByTestId('mic:Tap to talk')).toBe(before);
   });
 });
@@ -135,7 +141,7 @@ describe('Intelligence Bar dictation flag', () => {
   async function ask({ dictate = [], typed } = {}) {
     useIsMobile.mockReturnValue(false);
     await openBar(null);
-    const mic = micProps.filter((props) => props.title === 'Dictate your question').at(-1);
+    const mic = micProps.filter((props) => props.title === 'Tap to talk').at(-1);
     for (const chunk of dictate) act(() => mic.onAppend(chunk, { money: { changes: [], ambiguous: [{ heard: '6133' }] } }));
     const box = await screen.findByPlaceholderText(/Ask anything|Tell me|Ask/);
     if (typed) fireEvent.change(box, { target: { value: typed } });
