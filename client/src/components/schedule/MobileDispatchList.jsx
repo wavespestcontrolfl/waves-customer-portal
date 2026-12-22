@@ -22,7 +22,6 @@ import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib
 import InlineTechPicker from './InlineTechPicker';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import { ScheduleAccessLine } from './ScheduleAccess';
-import VisitNotes from './VisitNotes';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
 import { formatTimeWindow } from './timeWindow';
 import { paidReportNotSent } from './visitInvoice';
@@ -148,7 +147,7 @@ function lateLabel(min) {
   return total % 60 ? `${h}h ${total % 60}m` : `${h}h`;
 }
 
-function DriveLine({ service, statusById }) {
+export function DriveLine({ service, statusById }) {
   if (!service.driveInShown || !Number.isFinite(service.driveFromPrevMin)) return null;
   // The server names the unreached visits that make the stop late
   // (driveLateServiceIds; a completed first card can sit on a stop still
@@ -322,7 +321,7 @@ function StopTechButton({ service, technicians, onRefresh, primaryBtnClass, btnS
 // drops from 50% ("coming"). Under 40% the figure stands alone. It sits inside
 // the figure's own span, so it takes that span's colour and its white chip on
 // the highlighted next visit.
-function RainCloud({ rain }) {
+export function RainCloud({ rain }) {
   if (!(rain >= 40)) return null;
   const coming = rain >= 50;
   return (
@@ -359,18 +358,12 @@ function VisitSummary({ service, compact, tags }) {
   );
 }
 
-function VisitHeading({ service, displayName, done, compact, inlineVisit, children }) {
-  const time = compact && !inlineVisit && <span className="phone-visit-time u-nums">{formatWindow(service)}</span>;
+function VisitHeading({ service, displayName, done, compact, children }) {
+  const time = compact && <span className="phone-visit-time u-nums">{formatWindow(service)}</span>;
   const progress = time && visitProgressTag(service, done);
   return (
     <>
       {progress && <span className="flex items-center gap-2">{progress}{time}</span>}
-      {inlineVisit && (
-        <span className="phone-next-time u-nums">
-          <span>Next visit</span>
-          <span>{formatWindow(service)}</span>
-        </span>
-      )}
       <span className="flex items-baseline gap-2 flex-wrap">
         <span className={'phone-visit-name font-bold text-16 ' + (done ? 'text-ink-tertiary' : 'text-zinc-900')}>
           {displayName}
@@ -382,7 +375,7 @@ function VisitHeading({ service, displayName, done, compact, inlineVisit, childr
   );
 }
 
-function VisitDetails({ service, compact, inlineVisit, tags }) {
+function VisitDetails({ service, compact, tags }) {
   return (
     <>
       {service.address && (
@@ -396,7 +389,6 @@ function VisitDetails({ service, compact, inlineVisit, tags }) {
       <VisitSummary service={service} compact={compact} tags={tags} />
       {/* The stop's gate and access codes (owner ruling 2026-10-26), inside the button so a tap opens the stop. */}
       <ScheduleAccessLine service={service} />
-      <VisitNotes rows={inlineVisit?.notes} />
     </>
   );
 }
@@ -417,29 +409,14 @@ function EnRouteStopButton({ service, compact, showEnRoute, onEnRoute, className
   );
 }
 
-function ReviewVisitButton({ service, inlineVisit, compact, onEdit, className, btnStyle }) {
-  if (!inlineVisit) return null;
-  return (
-    <button
-      type="button"
-      className={compact ? `${className} phone-review-btn` : className}
-      style={btnStyle}
-      onClick={(e) => { e.stopPropagation(); onEdit(service); }}
-    >
-      <ButtonLabel>Review visit</ButtonLabel>
-    </button>
-  );
-}
-
 const STOP_ACTION_BTN_CLASS = buttonStyles({
   variant: 'primary', density: 'comfortable', className: 'stop-action-btn flex-col shrink-0 min-h-12',
 });
 
-function stopActionFlags({ service, inlineVisit, compact, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
+function stopActionFlags({ service, compact, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
   const flags = {
     showNavigate: Boolean(service.address),
     showEnRoute: Boolean(onEnRoute) && canMarkEnRoute(service) && (!compact || isETToday(service.scheduledDate)),
-    showReview: Boolean(inlineVisit),
     showMessage: Boolean(onMessage && customerMessageHref(service, { requireCustomerId: !canAssign })),
     showMove: Boolean(canAssign && onReschedule && canRescheduleVisit(service)),
     showAudit: service.status === 'completed' && Boolean(onViewAudit) && Boolean(service.customerId || service.customer_id),
@@ -453,7 +430,7 @@ function stopActionFlags({ service, inlineVisit, compact, onReschedule, onEnRout
 }
 
 function StopActionSlider(props) {
-  const { service, inlineVisit, compact, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
+  const { service, compact, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
   const { showEnRoute, showAudit, showProtocol, canAssignTechnician, hasActions } = stopActionFlags(props);
   if (!hasActions) return null;
   const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 120px', width: 120, paddingInline: 14 };
@@ -463,10 +440,6 @@ function StopActionSlider(props) {
       <EnRouteStopButton
         service={service} compact={compact} showEnRoute={showEnRoute}
         onEnRoute={onEnRoute} className={STOP_ACTION_BTN_CLASS} btnStyle={btnStyle}
-      />
-      <ReviewVisitButton
-        service={service} inlineVisit={inlineVisit} compact={compact}
-        onEdit={onEdit} className={STOP_ACTION_BTN_CLASS} btnStyle={btnStyle}
       />
       <MessageStopButton
         compact={compact} service={service} onMessage={onMessage} requireCustomerId={!canAssign}
@@ -561,7 +534,7 @@ function VisitFactTags({ service, done, owesCompletion }) {
 // The tappable stop: its details, the readiness strip and the action row.
 // `heading` sits inside the tap target; `press` carries the long-press.
 function StopBody({ heading, tags, press, padding, ...props }) {
-  const { service, inlineVisit, dayCard, onEdit, onProtocol } = props;
+  const { service, dayCard, onEdit, onProtocol } = props;
   return (
     <div style={{ padding }}>
       <button
@@ -575,7 +548,7 @@ function StopBody({ heading, tags, press, padding, ...props }) {
         style={{ WebkitTouchCallout: 'none' }}
       >
         {heading}
-        <VisitDetails service={service} compact={dayCard} inlineVisit={inlineVisit} tags={tags} />
+        <VisitDetails service={service} compact={dayCard} tags={tags} />
       </button>
       <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} className="mt-2" />
       <StopActionSlider {...props} />
@@ -605,7 +578,7 @@ function DoneVisitFold({ displayName, badges, press, ...props }) {
 }
 
 function AppointmentRow(props) {
-  const { service, inlineVisit, dayCard, owesCompletion, onOpenStopMenu } = props;
+  const { service, dayCard, owesCompletion, onOpenStopMenu } = props;
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
   const needsAttention =
@@ -666,7 +639,7 @@ function AppointmentRow(props) {
 
   return (
     <div
-      data-next-visit={inlineVisit?.stop.id} data-place-id={service.id} data-place-name={displayName} data-place-detail={formatWindow(service)}
+      data-place-id={service.id} data-place-name={displayName} data-place-detail={formatWindow(service)}
       className={'flex items-stretch bg-white border-b border-hairline border-zinc-200' + (dayCard && !folds ? ' phone-day-stop' : '')}
     >
       <span
@@ -680,7 +653,7 @@ function AppointmentRow(props) {
           <StopBody
             {...props} press={press} padding={dayCard ? '10px' : '12px 14px'}
             heading={(
-              <VisitHeading service={service} displayName={displayName} done={done} compact={dayCard} inlineVisit={inlineVisit}>
+              <VisitHeading service={service} displayName={displayName} done={done} compact={dayCard}>
                 {badges}
               </VisitHeading>
             )}
@@ -751,7 +724,7 @@ function withOpenHours(sorted, openHours) {
   return rows;
 }
 
-function MobileDayEntry({ entry, inlineVisit, compactDay, dateStr, statusById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
+function MobileDayEntry({ entry, compactDay, dateStr, statusById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
   if (entry.type === 'reminder') {
     return (
       <Fragment>
@@ -778,7 +751,6 @@ function MobileDayEntry({ entry, inlineVisit, compactDay, dateStr, statusById, r
     <Fragment>
       <DriveLine service={svc} statusById={statusById} />
       <AppointmentRow
-        inlineVisit={inlineVisit?.stop === svc ? inlineVisit : null}
         dayCard={compactDay}
         compact={compactDay && onOpenStopMenu && compactDayStop(svc, dateStr)}
         service={svc} onEdit={onEdit} onReschedule={onReschedule} onEnRoute={onEnRoute} onProtocol={onProtocol}
@@ -803,13 +775,13 @@ function DayTotals({ doneCount, leftCount, openHours, driveLabel }) {
   );
 }
 
-function DaySegmentHeader({ weekDay, dateStr, rainChance, inlineVisit, dayWeather, dayPlan, doneCount, leftCount, openHours, driveLabel }) {
+function DaySegmentHeader({ weekDay, dateStr, rainChance, featuredIds, dayWeather, dayPlan, doneCount, leftCount, openHours, driveLabel }) {
   if (!weekDay) {
     return (
-      <header data-route-totals={Boolean(inlineVisit)} className="schedule-status-header sticky top-0 z-10">
+      <header data-route-totals={Boolean(featuredIds)} className="schedule-status-header sticky top-0 z-10">
         <ScheduleStatusTicker
           weather={dayWeather} plan={dayPlan}
-          totals={{ inlineVisit: Boolean(inlineVisit), doneCount, leftCount, openHoursCount: openHours.length, driveLabel }}
+          totals={{ doneCount, leftCount, openHoursCount: openHours.length, driveLabel }}
         />
       </header>
     );
@@ -838,13 +810,17 @@ function DaySegmentHeader({ weekDay, dateStr, rainChance, inlineVisit, dayWeathe
   );
 }
 
-function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
-  const sorted = useMemo(() => sortByWindow(services || []), [services]);
+function DaySegment({ dateStr, routeFocus, onlyTechId, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+  // The stop the card above the list already shows.
+  const featuredIds = useMemo(() => routeFocus?.members?.map((s) => s.id), [routeFocus]);
+  // One person's day lists their stops; an open hour is still judged against every visit.
+  const shown = useMemo(() => (services || []).filter((s) => !onlyTechId || String(s.technicianId ?? '') === onlyTechId), [services, onlyTechId]);
+  const sorted = useMemo(() => sortByWindow(shown), [shown]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
   // out there is no open hour to offer. A week segment names its own day's
   // absences (outTechIds); the day list's roster carries outToday.
-  const working = (technicians || []).filter((t) => (outTechIds ? !outTechIds.includes(t.id) : !t.outToday));
+  const working = (technicians || []).filter((t) => (outTechIds ? !outTechIds.includes(t.id) : !t.outToday) && (!onlyTechId || String(t.id) === onlyTechId));
   const allOut = (technicians || []).length > 0 && working.length === 0;
   const workingKey = working.map((t) => t.id).join(',');
   // An hour is open when ANY working tech is free in it (their own visits
@@ -869,12 +845,14 @@ function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, dayPl
   }, [onCreateSlot, allOut, dateStr, services, reminders, scheduleBlocks, now, bookingHours, workingKey]);
   const rows = useMemo(() => withOpenHours(sorted, openHours), [sorted, openHours]);
   const displayReminders = useMemo(
-    () => mergeCallbackBlockReminders(reminders, scheduleBlocks),
-    [reminders, scheduleBlocks],
+    () => mergeCallbackBlockReminders(reminders, scheduleBlocks)
+      .filter((r) => !onlyTechId || !r.assignedToId || String(r.assignedToId) === onlyTechId),
+    [reminders, scheduleBlocks, onlyTechId],
   );
   const displayRows = useMemo(
-    () => interleaveMobileRows({ rows, sorted, reminders: displayReminders, dateStr, parseTime: parseHHMM }),
-    [rows, sorted, displayReminders, dateStr],
+    () => interleaveMobileRows({ rows, sorted, reminders: displayReminders, dateStr, parseTime: parseHHMM })
+      .filter((entry) => entry.type === 'reminder' || !featuredIds?.includes(entry.item.svc?.id)),
+    [rows, sorted, displayReminders, dateStr, featuredIds],
   );
   // The one tech free in that hour, if only one is.
   const soleFreeTech = (hour) => {
@@ -885,7 +863,7 @@ function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, dayPl
   const freeFor = (hour) => (working.length > 1
     ? (freeTechs.get(hour) || []).map((id) => working.find((t) => t.id === id)).filter(Boolean)
     : null);
-  const driveLabel = useMemo(() => dayDriveLabel(services || [], reminders || [], dayDriveMinutes), [services, reminders, dayDriveMinutes]);
+  const driveLabel = useMemo(() => dayDriveLabel(shown, displayReminders, onlyTechId ? null : dayDriveMinutes), [shown, displayReminders, onlyTechId, dayDriveMinutes]);
   // The desktop summary bar's split (completed / still to run); a cancelled,
   // skipped or no-show visit is neither.
   const doneCount = sorted.filter((s) => s.status === 'completed').length;
@@ -894,7 +872,7 @@ function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, dayPl
   return (
     <section>
       <DaySegmentHeader
-        weekDay={weekDay} dateStr={dateStr} rainChance={rainChance} inlineVisit={inlineVisit} dayWeather={dayWeather} dayPlan={dayPlan}
+        weekDay={weekDay} dateStr={dateStr} rainChance={rainChance} featuredIds={featuredIds} dayWeather={dayWeather} dayPlan={dayPlan}
         doneCount={doneCount} leftCount={leftCount} openHours={openHours} driveLabel={driveLabel}
       />
       {displayRows.length === 0 ? (
@@ -902,13 +880,13 @@ function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, dayPl
           className="text-ink-tertiary italic"
           style={{ padding: '14px', fontSize: 14 }}
         >
-          No appointments
+          {featuredIds ? 'No other stops' : 'No appointments'}
         </div>
       ) : (
         displayRows.map((entry) => (
           <MobileDayEntry
             key={entry.type === 'reminder' ? `rem-${entry.reminder.id}` : (entry.item.svc ? entry.item.svc.id : `open-${entry.item.hour}`)}
-            entry={entry} inlineVisit={inlineVisit} compactDay={compactDay} dateStr={dateStr} statusById={statusById}
+            entry={entry} compactDay={compactDay} dateStr={dateStr} statusById={statusById}
             reminderBusyId={reminderBusyId} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder}
             onEdit={onEdit} onReschedule={onReschedule} onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit}
             onMessage={onMessage} owesCompletion={owesCompletion} technicians={technicians}
@@ -961,7 +939,7 @@ function useWeekList({ mode, date, refreshKey, onStatsChange }) {
   return { weekData, setWeekData, weekReady, error };
 }
 
-export default function MobileDispatchList({ mode, inlineVisit, compactDay, dayWeather = null, dayPlan, date, outlet, place, dayReady = true, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours, onStatsChange }) {
+export default function MobileDispatchList({ mode, routeFocus, onlyTechId, compactDay, dayWeather = null, dayPlan, date, outlet, place, dayReady = true, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours, onStatsChange }) {
   const { weekData, setWeekData, weekReady, error } = useWeekList({ mode, date, refreshKey, onStatsChange });
 
   const listReady = mode === 'day' ? dayReady && !offlineSnapshotAt : weekReady;
@@ -990,7 +968,7 @@ export default function MobileDispatchList({ mode, inlineVisit, compactDay, dayW
     return (
       <div className="bg-white [&_button]:appearance-none" data-compact-day={compactDay}>
         <DaySegment
-          inlineVisit={inlineVisit} compactDay={compactDay} dayWeather={dayWeather} dayPlan={dayPlan} dateStr={date} services={services} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
+          routeFocus={routeFocus} onlyTechId={onlyTechId} compactDay={compactDay} dayWeather={dayWeather} dayPlan={dayPlan} dateStr={date} services={services} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
           onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit} onReschedule={move}
           onEnRoute={enRoute}
           onProtocol={onProtocol}

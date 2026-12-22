@@ -39,34 +39,34 @@ it('the week list reports the totals of the week it shows', async () => {
 });
 
 describe('MobileDispatchList technician workflow', () => {
-  it('keeps earlier hours and reminders ahead of the highlighted visit, even for the same customer', () => {
+  it('leaves out the stop the card above already shows, and keeps earlier hours and reminders', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-12-18T11:30:00Z'));
       const date = etDateString();
       const next = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech', scheduledDate: date,
         windowStart: '10:00', windowEnd: '11:00' };
-      const later = { ...next, id: 'svc-2', windowStart: '11:00', windowEnd: '12:00' };
+      const later = { ...next, id: 'svc-2', customerName: 'Lee Later', windowStart: '11:00', windowEnd: '12:00' };
       const reminder = { id: 'r1', status: 'active', reminderDate: date, reminderTime: '09:00', title: 'Restock' };
-      const onEdit = vi.fn();
-      const onEnRoute = vi.fn();
-      render(<MobileDispatchList mode="day" date={date} services={[later, next]} reminders={[reminder]}
-        compactDay inlineVisit={{ stop: next, notes: [] }} onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()}
-        onEdit={onEdit} onEnRoute={onEnRoute} />);
-      const cue = screen.getByText('Next visit');
-      const scheduled = within(cue.closest('[data-place-id]'));
+      const { container } = render(<MobileDispatchList mode="day" date={date} services={[later, next]} reminders={[reminder]}
+        compactDay routeFocus={{ members: [next] }} onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()} />);
+      expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual(['svc-2']);
       const earlier = screen.getByText('Restock');
-      expect(earlier.compareDocumentPosition(cue) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getAllByText('Open')[0].compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      fireEvent.click(scheduled.getByRole('button', { name: 'Review visit' }));
-      expect(onEdit).toHaveBeenCalledWith(next);
-      expect(onEnRoute).not.toHaveBeenCalled();
-      fireEvent.click(scheduled.getByRole('button', { name: 'Tech En Route' }));
-      expect(onEnRoute).toHaveBeenCalledWith(next);
-      expect(onEdit).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("lists one person's stops and reminders when the day is narrowed to them", () => {
+    const date = etDateString();
+    const mine = { ...SERVICE, technicianId: 'tech-1', scheduledDate: date };
+    const theirs = { ...mine, id: 'svc-2', technicianId: 'tech-2' };
+    const note = (id, assignedToId) => ({ id, status: 'active', reminderDate: date, title: `Note ${id}`, assignedToId });
+    const { container } = render(<MobileDispatchList mode="day" date={date} services={[mine, theirs]} compactDay onlyTechId="tech-1"
+      reminders={[note('a', 'tech-1'), note('b', 'tech-2')]} onOpenStopMenu={vi.fn()} />);
+    expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual([mine.id]);
+    expect(screen.queryByText('Note b')).toBeNull();
   });
 
   it('keeps En route, rain and the technician visible today and exposes assignment for an unassigned visit', () => {
@@ -1039,7 +1039,7 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it('renders consistent icons across compact Next Visit buttons and uniform weight in route totals', () => {
+it('renders consistent icons across compact visit buttons and uniform weight in route totals', () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-07-15T14:00:00Z'));
   try {
@@ -1057,7 +1057,7 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
         mode="day"
         date="2026-07-15"
         compactDay
-        inlineVisit={{ stop: svc, notes: [] }}
+        routeFocus={{ members: [{ id: 'card-above' }] }}
         services={[svc]}
         canAssign
         onEdit={vi.fn()}
@@ -1077,7 +1077,6 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
     expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }).querySelector('svg')).toBeNull();
     expect(screen.getByRole('button', { name: 'Message Pat Sample' }).querySelector('svg')).toBeNull();
     expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Review visit' }).querySelector('svg')).toBeNull();
     expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).toBeNull();
 
     // Single-row horizontal slider: Map and En route show first; remaining actions scroll horizontally.
@@ -1085,10 +1084,9 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
     expect(actionsRow).not.toBeNull();
     expect(actionsRow.querySelector('.phone-review-tools')).toBeNull();
     const actionLabels = Array.from(actionsRow.children).map((el) => el.getAttribute('aria-label') || el.textContent.trim());
-    expect(actionLabels.slice(0, 5)).toEqual([
+    expect(actionLabels.slice(0, 4)).toEqual([
       'Open 1 Test Lane in Google Maps',
       'Tech En Route',
-      'Review visit',
       'Message Pat Sample',
       'Reschedule Pat Sample',
     ]);

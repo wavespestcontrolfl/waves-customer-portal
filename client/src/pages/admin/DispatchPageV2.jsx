@@ -56,6 +56,7 @@ import {
   blockOfflineEnRoute,
   fetchScheduleWithOfflineFallback,
   resolveDispatchStaff,
+  stopStepsOf,
   useDispatchOnlineReplay,
 } from "./dispatchOfflineSupport";
 import { Plus } from "lucide-react";
@@ -80,7 +81,8 @@ import ScheduleTotals from "../../components/schedule/ScheduleTotals";
 import { plannedMinutes, rangeTotals } from "../../components/schedule/rangeTotals";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList, { formatWindow, sortByWindow } from "../../components/schedule/MobileDispatchList";
-import RouteFocus, { PendingDayControls, selectRouteLayout } from "../../components/schedule/RouteFocus";
+import RouteFocus, { PendingDayControls, selectRouteFocus } from "../../components/schedule/RouteFocus";
+import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
@@ -1440,7 +1442,7 @@ export default function DispatchPageV2({
       try {
         await adminFetch(`/admin/schedule/${service.id}/status`, {
           method: "PUT",
-          body: JSON.stringify({ status: "en_route" }),
+          body: JSON.stringify({ status: "en_route" }), keepalive: true, // Go leaves for Maps while this saves.
         });
         handleStatusChange(service.id, "en_route");
         return true;
@@ -1560,6 +1562,7 @@ export default function DispatchPageV2({
   const dayReady = onDayBoard && data?.date === date && !loading && !error;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
   const [lawnSaves, setLawnSaves] = useState(0);
+  const [stopScope, setStopScope] = useState("mine");
   const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady, refreshKey: lawnSaves });
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
     ...service, readiness: readiness?.[service.id],
@@ -1604,10 +1607,9 @@ export default function DispatchPageV2({
   const safeData = data || {};
   const services = dayServices;
   const compactDay = phoneDay && dayReady && !offlineSnapshotAt;
-  const routeLayout = selectRouteLayout({
-    viewMode, activeTab, date, dataDate: safeData.date, loading, error, offlineSnapshotAt, verifiedRole,
-    services, compactDay, owesCompletion: completionResumeMarked,
-  });
+  const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services, staffId: fastCompleteOperatorId });
+  const routeFocus = selectRouteFocus({ viewMode, activeTab, date, dataDate: safeData.date, loading, error,
+    offlineSnapshotAt, verifiedRole, isMobile, services: scoped.services });
   const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
   const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, setShowBlockModal, onReassignError: setError });
@@ -1647,7 +1649,7 @@ export default function DispatchPageV2({
 
   // Totals reflect the actual planned figures on the visible services: one
   // without a price or duration contributes 0 on Day.
-  const range = useGridStats ? gridStats : rangeTotals({ services, minutesOf: plannedMinutes });
+  const range = useGridStats ? gridStats : rangeTotals({ services: scoped.services, minutesOf: plannedMinutes });
   // ETA is "now + remaining time" — only meaningful when looking at a
   // single day; on multi-day views it's suppressed since the implied
   // finish time spans days. Hide it when no remaining time is known so
@@ -1733,13 +1735,12 @@ export default function DispatchPageV2({
       )}
 
       {!isMobile && totals}
-
-      <RouteFocus
-        layout={routeLayout} date={date} verifiedRole={verifiedRole}
-        isMobile={isMobile} services={services} onReviewVisit={reviewMobileStop}
-        onViewStop={editBoardVisit} onMessage={openCustomerMessages} onOpenStopMenu={setStopMenuService}
-        owesCompletion={completionResumeMarked}
-      >
+      <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
+      <RouteFocus focus={routeFocus} verifiedRole={verifiedRole}
+        isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop}
+        {...stopStepsOf({ data, staffId: fastCompleteOperatorId, markEnRoute: handleEnRoute, onStatus: handleStatusChange, onRefresh: refreshScheduleSilently })}
+        onProtocol={setProtocolService} owesCompletion={completionResumeMarked}
+        onViewStop={editBoardVisit} onMessage={openCustomerMessages} onOpenStopMenu={setStopMenuService}>
       {(!isMobile || activeTab !== "protocols") && <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
         activeTab={activeTab} viewMode={viewMode} setViewMode={setViewMode}
         isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect} totals={totals}>
@@ -1983,7 +1984,7 @@ export default function DispatchPageV2({
           ) : (
           <div>
             <MobileDispatchList
-              mode="day" date={date} compactDay={compactDay} inlineVisit={routeLayout.inlineVisit} bookingHours={safeData.bookingHours || null}
+              mode="day" date={date} compactDay={compactDay} routeFocus={routeFocus} onlyTechId={scoped.onlyTechId} bookingHours={safeData.bookingHours || null}
               dayPlan={{ range, finishTime: isToday(date) && estFinishTime, showRevenue: isAdminRole }}
               dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
               outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}

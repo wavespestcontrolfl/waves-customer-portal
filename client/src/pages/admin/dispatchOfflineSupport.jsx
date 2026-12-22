@@ -15,11 +15,15 @@ import {
   offlineBlockMessage,
   saveOfflineScheduleSnapshot,
 } from '../../lib/adminOfflineCore';
+import { adminFetch } from '../../utils/admin-fetch';
+import { findOtherOpenOnSiteStop } from '../../components/schedule/DispatchStagedHoldStrip';
+import { showScheduleSaveNotice } from '../../components/schedule/ScheduleSaveNotice';
 import {
   applyOfflineOnSite,
   isOfflineNetworkError,
   loadOfflineOnSiteIds,
   replayOfflineOnSite,
+  queueOfflineOnSite,
 } from '../tech/offlineOnSite';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -124,6 +128,45 @@ export function blockOfflineEnRoute(notify) {
   if (!isBrowserOffline()) return false;
   notify(offlineBlockMessage('en_route'), { title: 'Offline', confirmLabel: 'OK', cancelLabel: null });
   return true;
+}
+
+// The current stop's On site. A person's own stop goes through the same route as Today, which also moves the other
+// visits at that door and keeps the tap when there is no signal; the office marks someone else's stop on the schedule.
+// Resolves to the notice to show, if any.
+async function sendOnSite(service, staffId) {
+  if (String(service.technicianId ?? '') !== staffId) {
+    await adminFetch(`/admin/schedule/${service.id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'on_site' }) });
+    return null;
+  }
+  try {
+    await adminFetch(`/tech/services/${encodeURIComponent(service.id)}/on-site`, { method: 'POST' });
+    return null;
+  } catch (err) {
+    if (err?.status !== undefined || !isOfflineNetworkError(err)) throw err;
+    if (!queueOfflineOnSite({ techId: staffId, date: etDateString(), serviceId: service.id }).saved) throw err;
+    return 'Saved. On site will send when signal returns.';
+  }
+}
+
+// What the current stop's main button does on the way to it.
+export function stopStepsOf({ data, staffId, markEnRoute, onStatus, onRefresh }) {
+  return {
+    // The tap itself opens Maps, unless a question has to be answered here first.
+    onGo: (service, event) => {
+      if (isBrowserOffline() || findOtherOpenOnSiteStop(data, service)) event.preventDefault();
+      return markEnRoute(service);
+    },
+    onArrive: async (service) => {
+      try {
+        const notice = await sendOnSite(service, staffId);
+        onStatus(service.id, 'on_site');
+        if (notice) showScheduleSaveNotice(notice);
+        else onRefresh();
+      } catch (err) {
+        showScheduleSaveNotice(`On site failed: ${err.message}`);
+      }
+    },
+  };
 }
 
 // Replays today's queued Today/Schedule "On site" arrival taps as soon as

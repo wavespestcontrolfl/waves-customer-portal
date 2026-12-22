@@ -58,6 +58,24 @@ html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .tex
 
 .route-focus-actions { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
 
+/* The phone's one main button, with the quiet row under it. */
+.route-focus-phone-actions { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+html.admin-app .route-focus .route-focus-step { min-height: 56px; font-size: 18px; border-radius: 10px; }
+html.admin-app .route-focus .route-focus-quiet { color: #ffffff; background: transparent; font-size: 15px; font-weight: 600; justify-content: center; }
+html.admin-app .route-focus .route-focus-quiet:is(:hover, :active) { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
+html.admin-app .route-focus .phone-drive-line { margin-top: 4px; padding: 0; border: 0; justify-content: flex-start; text-align: left; background: transparent; }
+html.admin-app .route-focus .phone-drive-line:not([data-drive-late]) { color: #ffffff; }
+html.admin-app .route-focus .phone-drive-line[data-drive-late="true"] { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--surface-primary); }
+
+.route-focus-team { display: flex; flex-direction: column; gap: 8px; }
+.route-focus-team-row {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 48px; box-sizing: border-box; padding: 9px 12px; text-align: left;
+  border: 1px solid rgba(186, 230, 253, 0.24); border-radius: 10px; background: rgba(4, 57, 94, 0.72); color: #ffffff;
+  font: inherit; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere;
+}
+button.route-focus-team-row { cursor: pointer; }
+.route-focus-team-head { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; }
+
 .route-focus-multi-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .route-focus-multi-chip {
   display: inline-flex; align-items: center; gap: 6px; background: rgba(4, 57, 94, 0.72);
