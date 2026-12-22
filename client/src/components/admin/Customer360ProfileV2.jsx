@@ -8711,7 +8711,12 @@ function CustomerRecordLayout({
   profileActionErr,
   dialogs,
 }) {
-  const { setAskSlot } = useIntelligenceBarActions();
+  const { setAskSlot, closeRecordRef } = useIntelligenceBarActions();
+  useEffect(() => {
+    if (embedded || !closeRecordRef) return undefined;
+    closeRecordRef.current = onClose;
+    return () => { closeRecordRef.current = null; };
+  }, [embedded, closeRecordRef, onClose]);
   return (
     <CustomerRecordFrame embedded={embedded} dialogRef={dialogRef} name={name} onClose={onClose}>
       <CustomerTitleRow embedded={embedded} onBack={onClose} name={name} />

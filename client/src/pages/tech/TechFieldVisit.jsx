@@ -1,9 +1,22 @@
 import { ArrowLeft, MapPin, Navigation } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import EmailBouncedNote from '../../components/schedule/EmailBouncedNote';
 import { stopEmailBounced, stopPropertyAlerts, stopStatusLabel, TERMINAL_STATUSES, visitActionService } from './routeStops';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import GateNavigationPanel from '../../components/tech/GateNavigationPanel';
 import VisitSopButtons from '../../components/protocols/VisitSop';
+import { useTechBasePath } from '../../components/tech/techBasePath';
+
+const isLawn = (service) => /lawn/i.test(service.serviceTypeDisplay || service.serviceType || service.service_type || '');
+
+// The lawn how-to guides, for a stop with a lawn service. The guide page returns to this visit.
+function GuidesButton({ busy }) {
+  const navigate = useNavigate();
+  const base = useTechBasePath();
+  const [searchParams] = useSearchParams();
+  const open = () => navigate(`${base}/reference?section=articles&visit=${encodeURIComponent(searchParams.get('visit'))}`);
+  return <button type="button" className="tf-button tf-btn-outline" disabled={busy} onClick={open}>Guides</button>;
+}
 
 function RouteError({ error, busy, onRetry }) {
   return <div className="tf-alert tf-error" role="alert">{error}{busy && <p role="status">Current action is still in progress.</p>}<div><button type="button" className="tf-button" onClick={onRetry}>Retry route</button></div></div>;
@@ -74,6 +87,7 @@ function VisitActionButtons({ stop, service, requested, status, outOfSync, liveC
         <div className="tf-actions">
           {onJobCard && <VisitSopButtons services={stop.services} />}
           <button type="button" className="tf-button tf-btn-protocols" disabled={busy} onClick={onProtocols}>Protocols</button>
+          {stop.services.some(isLawn) && <GuidesButton busy={busy} />}
         </div>
       )}
     </>

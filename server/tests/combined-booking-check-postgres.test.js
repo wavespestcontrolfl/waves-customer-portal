@@ -450,7 +450,7 @@ postgres('combined-booking check through the real conversion', () => {
       expect(held.body).toMatch(/on hold/);
       // The hold ends with the lawn visit fixed: the bell closes.
       await trx('plan_holds').where({ id: hold.id || hold }).update({ status: 'resumed', resumed_at: new Date(), resume_on: today });
-      await trx('scheduled_services').where({ id: lawnChild.id }).update({ technician_id: (await rowsOf(trx, est.estimateId))[0].technician_id });
+      await trx('scheduled_services').where({ id: lawnChild.id }).update({ technician_id: (await rowsOf(trx, est.estimateId)).find((row) => row.technician_id).technician_id });
       expect(await runCombinedBookingCheck({ conn: trx })).toMatchObject({ ok: 1, closed: 1 });
     } finally {
       mockPg = pool;

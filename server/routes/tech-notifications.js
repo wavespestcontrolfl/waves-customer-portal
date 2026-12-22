@@ -261,7 +261,12 @@ function sanitizeNotificationForRole(row, req) {
   if (String(req?.techRole || '').toLowerCase() === 'admin') return row;
   if (row?.type !== 'tech_line_sms' || !row.payload || typeof row.payload !== 'object') return row;
   const { from: _omitFrom, ...safePayload } = row.payload;
-  return { ...row, payload: safePayload };
+  // A card saved before texts were filtered still holds the words of a billing text.
+  const { isBillingBody, BILLING_NOTE } = require('../services/tech-visit-texts');
+  // The words only: a customer named Bill is not a billing text.
+  const words = safePayload.body || String(row.message || '').replace(/^Text from [^:]*: /, '');
+  if (!isBillingBody(words)) return { ...row, payload: safePayload };
+  return { ...row, message: BILLING_NOTE, payload: { ...safePayload, body: BILLING_NOTE } };
 }
 
 module.exports = router;

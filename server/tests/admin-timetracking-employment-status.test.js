@@ -74,7 +74,7 @@ function installTransaction(techChains, { history = {}, futureVisits = [] } = {}
     if (table === 'scheduled_services') return makeChain({ first: history.scheduled_services });
     if (table === 'service_records') return makeChain({ first: history.service_records });
     if (table === 'review_incentive_payouts') return makeChain({ first: history.review_incentive_payouts });
-    if (['payroll_checks', 'payroll_pay_lines', 'payroll_time_off', 'payroll_w4_elections', 'technician_solo_clearances'].includes(table)) {
+    if (['payroll_checks', 'payroll_pay_lines', 'payroll_time_off', 'payroll_w4_elections', 'technician_solo_clearances', 'staff_chat_messages'].includes(table)) {
       return makeChain({ first: history[table] });
     }
     if (table === 'tech_voice_pins') {
@@ -206,6 +206,7 @@ describe('updateTechnician', () => {
     ['completed service records', { service_records: { id: 'sr-1' } }],
     ['time entries', { time_entries: { id: 'te-1' } }],
     ['review payouts', { review_incentive_payouts: { id: 'rp-1' } }],
+    ['Message office messages', { staff_chat_messages: { id: 'sc-1' } }],
   ])('a row with %s cannot be renamed into a different person (409 IDENTITY_LOCKED, no write)', async (_label, history) => {
     const target = makeChain({ first: { ...ADAM, id: 'tech-9', name: 'Jordan Reyes', role: 'technician' } });
     const write = makeChain();

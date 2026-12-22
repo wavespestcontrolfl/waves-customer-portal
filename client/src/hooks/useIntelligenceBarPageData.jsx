@@ -7,8 +7,10 @@ export function IntelligenceBarPageDataProvider({ children }) {
   const [lastMutation, notifyMutation] = useState(null);
   // Where a record open over the page wants the Ask Waves box (it covers the page's own).
   const [askSlot, setAskSlot] = useState(null);
+  // Closes that record. Its box is not inside it for React, so the record never sees a link followed there.
+  const closeRecordRef = useRef(null);
   const value = useMemo(() => ({ pageData: (scopes.filter(scope => scope.overlay).at(-1) || scopes.at(-1))?.data || null,
-    setScopes, askSlot, setAskSlot, lastMutation, notifyMutation }), [scopes, askSlot, lastMutation]);
+    setScopes, askSlot, setAskSlot, closeRecordRef, lastMutation, notifyMutation }), [scopes, askSlot, lastMutation]);
   return <PageDataContext.Provider value={value}>{children}</PageDataContext.Provider>;
 }
 

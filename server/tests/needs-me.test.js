@@ -16,8 +16,10 @@ let mockQueryError;
 let mockPages = null;
 const mockCalls = [];
 let mockServed = [];
+let mockRewritten = []; // rows changed between the list read and the page-text read
 jest.mock('../models/db', () => Object.assign(() => {
   let textIds = null;
+  let columns = [];
   const q = new Proxy({}, {
     get(_, name) {
       if (name === 'then') {
@@ -25,8 +27,9 @@ jest.mock('../models/db', () => Object.assign(() => {
         // Otherwise mockPages (when set) serves one page per query, for the keyset walk.
         let result;
         if (textIds) {
-          const known = [...mockServed, ...(mockRows || [])];
-          result = textIds.map((id) => known.find((r) => String(r.id) === String(id))).filter(Boolean);
+          const known = [...mockRewritten, ...mockServed, ...(mockRows || [])];
+          result = textIds.map((id) => known.find((r) => String(r.id) === String(id))).filter(Boolean)
+            .map((r) => Object.fromEntries(columns.map((c) => [c, r[c]])));
         } else {
           result = mockPages ? (mockPages.shift() || []) : mockRows;
           mockServed = mockServed.concat(result || []);
@@ -36,6 +39,7 @@ jest.mock('../models/db', () => Object.assign(() => {
       return (...args) => {
         mockCalls.push([name, ...args]);
         if (name === 'whereIn' && args[0] === 'id') textIds = args[1];
+        if (name === 'select') columns = args;
         return q;
       };
     },
@@ -235,6 +239,22 @@ test('the open-rows query excludes done rows and the cron\'s dashboard_alert ech
   expect(NotificationService.scopeAdminFeedToRole.mock.calls.map((c) => c[1])).toEqual(['technician']);
   // Standing conditions carry owner-only finance totals: not for a technician.
   expect(computeDashboardAlerts).not.toHaveBeenCalled();
+});
+
+test('a technician reads that a billing text came, not its words; the office reads them', async () => {
+  mockRows = [row({ category: 'inbound_sms', title: 'SMS from Pat Example', body: 'I mailed a check yesterday', metadata: { triggerKey: 'sms_reply', payload: {} } })];
+  const tech = await listNeedsMe({ role: 'technician', technicianId: 'tech-7' });
+  expect(tech.items).toHaveLength(1);
+  expect(JSON.stringify(tech)).not.toContain('mailed a check');
+  expect(JSON.stringify(await listNeedsMe({ role: 'admin' }))).toContain('mailed a check');
+});
+
+test('the mark and the words come from one read: a row rewritten in between is still a billing text', async () => {
+  const listed = row({ category: 'inbound_sms', title: 'SMS from Pat Example', body: 'The gate is open', metadata: { triggerKey: 'sms_reply', payload: {} } });
+  mockRows = [listed];
+  mockRewritten = [{ ...listed, body: 'Use ****1234 each month', metadata: { triggerKey: 'sms_reply', payload: { billing: true } } }];
+  expect(JSON.stringify(await listNeedsMe({ role: 'technician', technicianId: 'tech-7' }))).not.toContain('1234');
+  mockRewritten = [];
 });
 
 test('a failing source is reported and the other source still answers', async () => {

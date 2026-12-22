@@ -149,7 +149,8 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
   // from a service-contact or second phone gets no Reply.
   const repliesToSender = phoneOnFileTexted(customer, from);
   const senderName = [customer.first_name, customer.last_name].filter(Boolean).join(' ').trim() || 'Your customer';
-  const text = String(body || '').trim();
+  // Messages hides money and card texts from a technician (owner 2026-11-29); this card and the lock screen do too.
+  const text = require('./tech-visit-texts').textForTechnician(body);
   const mediaText = mediaCount > 0 ? `${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
   const snippet = text || mediaText || '(empty message)';
   let sent = 0;

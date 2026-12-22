@@ -3,6 +3,7 @@ import { useOutletContext } from "react-router-dom";
 import { adminFetch } from "../../utils/admin-fetch";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import OnboardingCard from "../../components/staffDocuments/OnboardingCard";
+import { MessageOffice } from "../../components/tech/MessageOffice";
 import TechNoticeFeed from "../../components/tech/TechNoticeFeed";
 import TechTruckCheckCard from "../../components/tech/TechTruckCheckCard";
 import TimecardSignoffCard from "../../components/tech/TimecardSignoffCard";
@@ -37,6 +38,7 @@ export default function FieldNotices({ onVisitMoved }) {
   const documentsAvailable = useStaffDocumentsAvailable(true);
   return (
     <div className="tech-field tf-page tf-landing-notices" onClickCapture={holdLinks}>
+      <MessageOffice />
       <TechNoticeFeed techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={busy} onVisitMoved={onVisitMoved} />
       <UnfinishedVisits busy={busy} />
       <OnboardingCard available={documentsAvailable === true} base={BASE} />

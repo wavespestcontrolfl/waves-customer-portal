@@ -251,6 +251,44 @@ it.each(['admin', 'technician'])('lists spoken requests that wait inside the ope
   expect(screen.queryByRole('region', { name: 'Waiting for you' })).not.toBeInTheDocument();
 });
 
+it('folding and reopening a saved request does not restart the time left to approve it', async () => {
+  fetchMock.mockImplementation(async (url) => ok(url.endsWith('/query')
+    ? { taskId: 'task-a', taskState: 'awaiting_approval', response: 'Prepared.', pendingActions: [{ id: 'action-a', tool: 'update_customer', summary: 'Save synthetic note', expiresInMs: 60000 }] }
+    : { actions: [], tasks: [], threads: [], thread: null }));
+  const ref = await mount();
+  submit('Update this customer');
+  await screen.findByRole('button', { name: 'Confirm', exact: true });
+  leave();
+  const later = Date.now() + 61000;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+  try {
+    await comeBack(ref);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument());
+    expect(screen.getByText('Save synthetic note')).toBeInTheDocument();
+  } finally { clock.mockRestore(); }
+});
+
+it('an answer link closes the customer record open over the page; a new-tab click leaves it', async () => {
+  const closeRecord = vi.fn();
+  function OpenRecord() {
+    const { closeRecordRef } = useIntelligenceBarActions();
+    React.useEffect(() => { closeRecordRef.current = closeRecord; }, [closeRecordRef]);
+    return null;
+  }
+  fetchMock.mockImplementation(async (url) => ok(url.endsWith('/query')
+    ? { response: 'See [Schedule](/admin/dispatch).' } : { actions: [], tasks: [], threads: [], thread: null }));
+  render(<MemoryRouter initialEntries={['/admin/dispatch']}><IntelligenceBarPageDataProvider>
+    <OpenRecord /><GlobalCommandPalette />
+  </IntelligenceBarPageDataProvider></MemoryRouter>);
+  submit('Where is the schedule?');
+  const link = await screen.findByRole('link', { name: 'Schedule' });
+  link.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(link, { metaKey: true });
+  expect(closeRecord).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  expect(closeRecord).toHaveBeenCalledTimes(1);
+});
+
 it('cancellation remains canceled after close and reopen', async () => {
   const ref = await mount();
   submit('Update this customer');
