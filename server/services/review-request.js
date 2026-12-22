@@ -5013,16 +5013,13 @@ const ReviewService = {
     // Quick Links manual composer send (owner 10-01 ruling "send anytime"):
     // skips click guard and 72h spacing while preserving consent/opt-out,
     // already-reviewed, and duplicate/unresolved send locks.
-    staffComposer, askContext, eveningCutoff,
-    // The full number the sender approved (staff review text): any other recipient is refused.
-    approvedPhone,
+    // approvedPhone (staff review text): the full number the sender approved; any other recipient is refused.
+    staffComposer, askContext, eveningCutoff, approvedPhone,
   }) {
     if (templateId === "yearly_ask") return { ok: false, reason: "yearly_removed", terminal: true };
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
     if (customer.deleted_at) return { ok: false, reason: "deleted", terminal: true };
-    if (customer.has_left_google_review) {
-      return { ok: false, reason: "already_reviewed", terminal: true };
-    }
+    if (customer.has_left_google_review) return { ok: false, reason: "already_reviewed", terminal: true };
     // Send-time guard (services/review-click-guard.js): the customer already
     // tapped a tracked review link since this ask's visit. Runs inside the
     // review-send lock (the sequence runner / sendGatedAsk hold it) so it
@@ -5150,7 +5147,7 @@ const ReviewService = {
     const canSms = !!contact.phone && !smsBlocked && !phoneSuppressed;
 
     // A no-link private check-in (resolution_check / satisfaction_confirm) is SMS-only.
-    const noLinkSend = !!(templateId && OUTREACH.NO_LINK_TEMPLATE_KEYS.includes(templateId));
+    const noLinkSend = OUTREACH.NO_LINK_TEMPLATE_KEYS.includes(templateId);
 
     // Email review requests are disabled (owner 2026-12-21): never fall back to
     // email, and keep explicit `review_request_channel === 'email'` blocking SMS
@@ -5420,7 +5417,7 @@ const ReviewService = {
         // that path into the outreach machinery must not silently ADD a
         // customer touch it never had — the Day-3 follow-up is a separate
         // decision for the owner to make, not a side effect of the fold.
-        followup_sent: sequenceId || isNoLinkSms || skipLegacyFollowup || (templateId && OUTREACH.CAP_EXEMPT_TEMPLATE_KEYS.includes(templateId)) ? true : false,
+        followup_sent: sequenceId || isNoLinkSms || skipLegacyFollowup || OUTREACH.CAP_EXEMPT_TEMPLATE_KEYS.includes(templateId) ? true : false,
         expires_at: expiresAt || new Date(Date.now() + 14 * 86400000).toISOString(),
       })
       .returning("*");
@@ -6204,7 +6201,13 @@ const ReviewService = {
    * Returns {outcome: 'in_flight'} | {outcome: 'already_queued', nextAllowedAt,
    * queuedId} | null.
    */
-  async _pendingOneOffAsk(customerId) {
+  async _pendingOneOffAsk(customerId, { shownAskAt } = {}) {
+    // The staff review text passes the last ask its sender saw (null = none). Read here, under the send lock: of two
+    // people texting at once, the second sees the first one's text and stops.
+    if (shownAskAt !== undefined) {
+      const at = await require("./review-ask-history").lastDeliveredAskAt(customerId, { includeReservations: false });
+      if (at && !(at <= new Date(shownAskAt))) return { outcome: "newer_ask" };
+    }
     const inFlight = await this._unsentSendingAsk(customerId, { since: new Date(Date.now() - INLINE_CLAIM_STALE_MS) });
     if (inFlight) return { outcome: "in_flight" };
     const queued = await this._queuedOneOffAsk(customerId);
@@ -6502,12 +6505,6 @@ const ReviewService = {
    */
   async checkUnscheduledAskGates(customerId, { isAsk = true, staffComposer = false, allowActiveSequence, shownAskAt } = {}) {
     if (!isAsk) return { allowed: true };
-    // The staff review text passes the last ask its sender saw (null = none). Read here, under the send lock: of two
-    // people texting at once, the second sees the first one's text and stops.
-    if (shownAskAt !== undefined) {
-      const at = await require("./review-ask-history").lastDeliveredAskAt(customerId, { includeReservations: false });
-      if (at && !(at <= new Date(shownAskAt))) return { allowed: false, outcome: "newer_ask" };
-    }
     if (!staffComposer && !allowActiveSequence && await this._activeCadenceFor(customerId)) return { allowed: false, outcome: "in_cadence" };
 
     if (!staffComposer) {
@@ -6520,7 +6517,7 @@ const ReviewService = {
       }
     }
 
-    const pendingOneOff = await this._pendingOneOffAsk(customerId);
+    const pendingOneOff = await this._pendingOneOffAsk(customerId, { shownAskAt });
     if (pendingOneOff) return { allowed: false, ...pendingOneOff };
     return { allowed: true };
   },
@@ -6707,7 +6704,7 @@ const ReviewService = {
           }
           return { outcome: "deferred", nextAllowedAt: persistedRetryAt, requestId: touch.requestId };
         }
-        return { outcome: "deferred", reason: touch.uncertain ? "provider_uncertain" : touch.reason, nextAllowedAt: touch.nextAllowedAt, requestId: touch.requestId };
+        return { outcome: "deferred", reason: touch.reason, uncertain: touch.uncertain, nextAllowedAt: touch.nextAllowedAt, requestId: touch.requestId };
       }
       if (touch.blocked || touch.terminal) {
         return { outcome: "blocked", code: touch.code || null, reason: touch.reason || null, nextAllowedAt: touch.nextAllowedAt || null,

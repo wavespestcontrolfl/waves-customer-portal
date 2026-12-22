@@ -178,7 +178,7 @@ const OUTCOME_MESSAGES = {
 };
 
 async function refuseOutcome(result, customerId) {
-  if (result.code === 'SMS_DELIVERY_UNCERTAIN' || result.reason === 'provider_uncertain') {
+  if (result.uncertain || result.code === 'SMS_DELIVERY_UNCERTAIN' || result.reason === 'provider_uncertain') {
     throw cannotSend('The phone company did not confirm this text. It may have gone out, so do not send it again.');
   }
   if (result.reason === 'approved_phone_drift') throw numberChanged();
