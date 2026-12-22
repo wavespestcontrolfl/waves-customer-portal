@@ -437,6 +437,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/truck-photo-check/:checkId/disagree` | tech-truck-photo-check |
 | POST | `/api/tech/truck-photo-check/:checkId/retake` | tech-truck-photo-check |
 | GET | `/api/tech/truck-photo-check/status` | tech-truck-photo-check |
+| POST | `/api/tech/visit-review-code/:visitId` | tech-visit-review-code |
 | GET | `/api/tech/visual-moments/clip-week` | visual-service-moments |
 | POST | `/api/tech/walkup-estimates/intakes` | tech-walkup-estimates |
 | GET | `/api/tech/walkup-estimates/intakes/:intakeId` | tech-walkup-estimates |

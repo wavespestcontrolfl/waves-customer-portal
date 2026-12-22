@@ -27,7 +27,7 @@ export function useReviewTextOn(open = true) {
   return on;
 }
 
-const visitedLabel = (day) => new Date(`${day}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+export const visitedLabel = (day) => new Date(`${day}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 export function FindReviewCustomer({ onPick }) {
   const [q, setQ] = useState('');
@@ -135,7 +135,7 @@ function ComposeForm({ ids, draft, onSent }) {
       <p className="text-16 m-0">{draft.greeting}</p>
       <Textarea aria-label="Your sentence" rows={2} maxLength={160} value={middle} disabled={locked}
         onChange={(event) => setMiddle(event.target.value)} className="!rounded-[10px] !text-16" />
-      <p className="text-16 m-0">{draft.closing} <span className="text-[var(--text-secondary)]">[their review link]</span></p>
+      <p className="text-16 m-0">{draft.closing} <span className="opacity-60">[their review link]</span></p>
       {draft.lastAsked && <p className={NOTE}>Last review text: {draft.lastAsked}.</p>}
       {problem && <p role="alert" className="text-14 text-alert-fg m-0">{problem}</p>}
       {!done && (
@@ -166,7 +166,7 @@ function useDraft(ids) {
   return state;
 }
 
-/** One customer: the text, or why it cannot go. onShowCode puts the code back on the screen; onDone closes it all. */
+/** One customer: the text, or why it cannot go. onShowCode (when the customer is there) puts the code back on the screen; onDone closes it all. */
 export function ReviewTextCompose({ visitId = null, customerId = null, onShowCode, onDone }) {
   const [ids] = useState(() => (visitId ? { visitId } : { customerId }));
   const [sent, setSent] = useState(false);
@@ -178,11 +178,11 @@ export function ReviewTextCompose({ visitId = null, customerId = null, onShowCod
     <div className="space-y-3 text-[var(--text-primary)]">
       {draft && (
         <p className="text-16 font-semibold m-0">
-          {draft.name}{draft.lastFour && !stopped && <span className="font-normal"> · number ending {draft.lastFour}</span>}
+          {draft.name}{!stopped && <span className="font-normal"> · number ending {draft.lastFour}</span>}
         </p>
       )}
       {stopped && <p role="alert" className="text-16 m-0">{stopped}</p>}
-      {stopped && <Button type="button" variant="primary" className={`${GOLD_BTN} w-full`} onClick={onShowCode}>Show the code</Button>}
+      {stopped && onShowCode && <Button type="button" variant="primary" className={`${GOLD_BTN} w-full`} onClick={onShowCode}>Show the code</Button>}
       {sent && <p role="status" className="flex items-center gap-2 text-18 font-semibold m-0"><CheckCircle2 size={24} aria-hidden="true" />Review link sent</p>}
       {sent && <Button type="button" variant="primary" className={`${GOLD_BTN} w-full`} onClick={onDone}>Done</Button>}
       {!stopped && !sent && <ComposeForm ids={ids} draft={draft} onSent={() => setSent(true)} />}

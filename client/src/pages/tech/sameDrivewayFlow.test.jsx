@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   extractCustomerHomeFromStage,
@@ -247,6 +247,30 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'Head to next stop anyway' }));
       expect(onProceedAnyway).toHaveBeenCalledTimes(1);
+    });
+
+    // The minute's wait ends one of two ways: this screen asks and hears it went, or the schedule already says completed.
+    it.each([
+      ['the check hears it went', 'on_site', 'committed', true],
+      ['the schedule says completed first', 'completed', 'committed', true],
+      ['the schedule says completed while the last steps run', 'completed', 'committing', true],
+      ['completed some other way', 'completed', 'cancelled', false],
+    ])('a held visit that went out is offered for its review code: %s', async (_label, status, stage, offered) => {
+      window.sessionStorage.setItem('waves_tech_bg_holds_v1:tech-1', JSON.stringify({
+        'svc-1': { serviceId: 'svc-1', serviceName: 'Termite Foam', stageId: 'stg-9', idempotencyKey: 'key-9', sendAfter: new Date(Date.now() - 5000).toISOString(), status: 'pending', error: '' },
+      }));
+      vi.spyOn(resumeStore, 'getFastCompletionAttempt').mockResolvedValue({ available: true, attempt: null });
+      const request = vi.fn().mockResolvedValue({ staged: { id: 'stg-9', status: stage, idempotencyKey: 'key-9' } });
+      const stops = [{ key: 'row:svc-1', services: [{ id: 'svc-1', customerName: 'Pat Rivera', serviceType: 'Termite Foam', status }] }];
+      let bridge = null;
+      const steady = { rawHandleEnRoute: vi.fn(), openServiceReport: vi.fn(), clearActiveSheets: vi.fn(), fetchSchedule: vi.fn() };
+      function Harness() { bridge = useDrivewaySheetBridge({ stops, operatorId: 'tech-1', request, ...steady }); return null; }
+      render(<Harness />);
+      await waitFor(() => expect(request).toHaveBeenCalled());
+      await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 30); }); });
+      expect(bridge.sentVisit?.customerName ?? null).toBe(offered ? 'Pat Rivera' : null);
+      act(() => bridge.clearSentVisit());
+      expect(bridge.sentVisit).toBeNull();
     });
 
     it('background Undo persists server submittedBody into IndexedDB BEFORE cancelling (cross-device safe) and aborts cancel if storage write fails', async () => {
