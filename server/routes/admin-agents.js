@@ -11,6 +11,7 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
+const { applyListSearch } = require('../services/list-search-sql');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -149,6 +150,18 @@ router.get('/control/runs/:source/:id', async (req, res, next) => {
 });
 
 // ── Shadow Drafts (brand-voice loop) ────────────────────────────────────
+const SHADOW_DRAFT_SEARCH = {
+  nameExprs: ['customers.first_name', 'customers.last_name'],
+  textExprs: [
+    'customers.first_name',
+    'customers.last_name',
+    "REPLACE(message_drafts.intent, '_', ' ')",
+    'message_drafts.inbound_message',
+    'message_drafts.draft_response',
+    'shadow_draft_judgments.human_reply_text',
+    'shadow_draft_judgments.notes',
+  ],
+};
 // GET /shadow-drafts — recent message_drafts status='shadow' rows with
 // their judgment (if the nightly judge has scored them yet).
 router.get('/shadow-drafts', async (req, res, next) => {
@@ -173,6 +186,7 @@ router.get('/shadow-drafts', async (req, res, next) => {
       .orderBy('message_drafts.created_at', 'desc')
       .limit(limit);
     if (intent) query.where('message_drafts.intent', intent);
+    applyListSearch(query, req.query.search, SHADOW_DRAFT_SEARCH);
 
     const rows = await query;
     res.json({

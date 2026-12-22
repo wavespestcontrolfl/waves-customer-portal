@@ -206,8 +206,6 @@ const { sanitizeAnonUnitId } = require('../services/experimentation/growthbook')
 const { etDateString } = require('../utils/datetime-et');
 const { WAVEGUARD_SETUP_FEE, recurringMixHasMembershipFeeService } = require('../services/estimate-converter');
 const { inferServiceLine, inferSpecificService, inferServiceBucket } = require('../utils/service-line-infer');
-const smsTemplatesRouter = require('./admin-sms-templates');
-const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const EmailTemplateLibrary = require('../services/email-template-library');
 const sendgrid = require('../services/sendgrid-mail');
 const { normalizeLeadAddress, splitStreetLineUnit, formatAddress } = require('../utils/address-normalizer');
@@ -984,7 +982,8 @@ async function withoutFormShellBlock(trx, duplicateBlock, { phone, address, cust
   // open estimate: any other newest estimate blocks without a read.
   if (duplicateBlock.existingSource !== 'lead_webhook' || duplicateBlock.existingStatus !== 'draft') return duplicateBlock;
   if (require('../config/feature-gates').wizardSupersedesFormDraftLive?.() !== true) return duplicateBlock;
-  if (!await onlyUntouchedWebFormShellsOpen(trx, { phone, address, customerId, email })) return duplicateBlock;
+  const since = require('../config/feature-gates').quoteToolTextSinceDate?.() || null;
+  if (!await onlyUntouchedWebFormShellsOpen(trx, { phone, address, customerId, email, since })) return duplicateBlock;
   logger.info(`[public-quote] An untouched web-form draft (${duplicateBlock.existingEstimateId}) did not block the wizard estimate`);
   return null;
 }
@@ -1299,16 +1298,6 @@ function buildCompactPublicQuoteServiceInterest(services = {}) {
     services.bedBug ? 'Bed Bug' : null,
     services.rodentInspection ? 'Rodent Inspection' : null,
   ]);
-}
-
-async function renderTemplate(templateKey, vars, context = {}) {
-  try {
-    if (typeof smsTemplatesRouter.getTemplate === 'function') {
-      const body = await smsTemplatesRouter.getTemplate(templateKey, vars, context);
-      if (body) return body;
-    }
-  } catch { /* fall through */ }
-  return null;
 }
 
 async function sendQuoteRequestEmail({
@@ -4415,65 +4404,9 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       logger.info(`[public-quote] self-book link withheld for lead ${lead.id} — no claimable draft to fence the delivery`);
     }
     if (draftEstimateId && (bookingUrl || websiteEstimateUrl)) {
-      const token = require('crypto').randomUUID();
       try {
-        const { ADDRESS_UNVERIFIED_ABSENT_SQL, DELIVERY_CLAIM_NOT_LIVE_SQL } = require('../utils/estimate-claim-sql');
-        const CLAIM_STAMP_SQL = "jsonb_set(COALESCE(estimate_data, '{}'::jsonb), '{estimatorEngine}', COALESCE(estimate_data->'estimatorEngine', '{}'::jsonb) || jsonb_build_object('delivering_at', ?::text, 'delivering_token', ?::text), true)";
-        const taken = await db.transaction(async (trx) => {
-          // A GROUPED draft's link renders its published siblings too: group
-          // advisory lock first, then the anchor, then every link-visible
-          // sibling locked in id order, verified on-surface and claimed with
-          // the same token — the admin send's and the extension's protocol
-          // (codex r48 P1). Any short claim rolls the whole attempt back.
-          const groupRow = await trx('estimates').where({ id: draftEstimateId }).first('estimate_group_id');
-          if (groupRow?.estimate_group_id) {
-            await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['estimate-group-send', String(groupRow.estimate_group_id)]);
-          }
-          const row = await trx('estimates')
-            .where({ id: draftEstimateId })
-            .whereNull('archived_at')
-            .whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)
-            .whereRaw(DELIVERY_CLAIM_NOT_LIVE_SQL)
-            .forUpdate()
-            .first('id');
-          if (!row) return false;
-          let visibleSiblingIds = [];
-          if (groupRow?.estimate_group_id) {
-            const siblings = await trx('estimates')
-              .where({ estimate_group_id: groupRow.estimate_group_id })
-              .whereNot({ id: draftEstimateId })
-              .whereNull('archived_at')
-              // …'sending' too: the public renderer's link-visible scope
-              // includes it (codex r51 P1); a sibling under another sender's
-              // live claim refuses this claim, which withholds the sends.
-              .whereIn('status', ['sending', 'sent', 'viewed', 'expired'])
-              .whereRaw("(status <> 'expired' OR ((sent_at IS NOT NULL OR viewed_at IS NOT NULL) AND COALESCE(disposition, '') <> 'expired_unsent'))")
-              .orderBy('id')
-              .forUpdate()
-              .select('id', 'estimate_data');
-            const { estimateOffCustomerSurface } = require('../utils/estimate-claim-sql');
-            if (siblings.some((sib) => estimateOffCustomerSurface({ estimate_data: sib.estimate_data }))) return false;
-            visibleSiblingIds = siblings.map((sib) => sib.id);
-          }
-          const claimedAt = new Date().toISOString();
-          await trx('estimates').where({ id: draftEstimateId }).update({
-            estimate_data: trx.raw(CLAIM_STAMP_SQL, [claimedAt, token]),
-            updated_at: trx.fn.now(),
-          });
-          if (visibleSiblingIds.length) {
-            const stamped = await trx('estimates')
-              .whereIn('id', visibleSiblingIds)
-              .whereRaw(DELIVERY_CLAIM_NOT_LIVE_SQL)
-              .update({ estimate_data: trx.raw(CLAIM_STAMP_SQL, [claimedAt, token]), updated_at: trx.fn.now() });
-            if (Number(stamped) !== visibleSiblingIds.length) {
-              throw Object.assign(new Error('sibling delivery claim unavailable'), { code: 'SIBLING_CLAIM_UNAVAILABLE' });
-            }
-          }
-          return true;
-        });
-        if (taken) {
-          quoteDeliveryClaimToken = token;
-        } else {
+        quoteDeliveryClaimToken = await require('../services/quote-delivery-claim').takeQuoteDeliveryClaim(draftEstimateId);
+        if (!quoteDeliveryClaimToken) {
           bookingUrl = null;
           websiteEstimateUrl = null;
           logger.info('[public-quote] quote link withheld — the estimate left the customer surface (or is under another delivery) before the sends');
@@ -4563,50 +4496,12 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         logger.error(`[public-quote] pre-SMS address recheck failed — booking SMS and response link withheld: ${smsRecheckErr.code || smsRecheckErr.name || 'error'}`);
       }
     }
-    if (normalizedPhone && !quoteRequired && bookingUrl && smsLinkDeliverable) {
-      try {
-        const customerBody = await renderTemplate(
-          'quote_wizard_booking_invite',
-          { first_name: contactFirstName, service_label: bookingServiceLabel || serviceInterest, booking_url: bookingUrl },
-          {
-            workflow: 'public_quote',
-            entity_type: 'lead',
-            entity_id: lead.id,
-          },
-        );
-        if (!customerBody) {
-          logger.warn(`[public-quote] quote_wizard_booking_invite template missing/disabled; booking SMS skipped for lead ${lead.id}`);
-        } else {
-          const smsResult = await sendCustomerMessage({
-            to: normalizedPhone,
-            body: customerBody,
-            channel: 'sms',
-            audience: 'lead',
-            purpose: 'conversational',
-            leadId: lead.id,
-            identityTrustLevel: 'phone_provided_unverified',
-            entryPoint: 'public_quote_booking_sms',
-            metadata: {
-              original_message_type: 'auto_reply',
-            },
-          });
-          if (!smsResult.sent) {
-            // No quiet-hours requeue: public_quote_booking_sms is a
-            // customer-action entry point (owner ruling 2026-08-29) — the
-            // invite answers the customer's own quote submission
-            // immediately, at any hour, so QUIET_HOURS_HOLD cannot
-            // surface here.
-            logger.warn(`[public-quote] Customer SMS blocked/failed for lead ${lead.id}: ${smsResult.code || smsResult.reason || 'unknown'}`);
-          } else {
-            logger.info(`[public-quote] Customer SMS sent for lead ${lead.id}`);
-            // The website quote's own link went out: record the delivery (never fails the quote).
-            if (websiteEstimateUrl && bookingUrl === websiteEstimateUrl && draftEstimateId) {
-              await require('../services/website-quote-publication').recordWebsiteLinkTexted(draftEstimateId, { result: smsResult, url: bookingUrl })
-                .catch((e) => logger.warn(`[public-quote] website link delivery not recorded: ${e.message}`));
-            }
-          }
-        }
-      } catch (e) { logger.error(`[public-quote] Customer SMS failed: ${e.message}`); }
+    if (normalizedPhone) {
+      await require('../services/quote-tool-text').wizardPriceShown({
+        to: normalizedPhone, firstName: contactFirstName, serviceLabel: bookingServiceLabel || serviceInterest,
+        link: smsLinkDeliverable && !quoteRequired ? bookingUrl : null, quoteRequired: !!quoteRequired, published: !!bookingUrl && bookingUrl === websiteEstimateUrl,
+        leadId: lead.id, estimateId: draftEstimateId,
+      });
     }
     // The delivery claim is HELD through the HTTP handoff too — the JSON
     // response carries the same link and handoff token — and released
@@ -4836,16 +4731,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     // uncleared claim ages out by TTL. A quarantine that lands after this
     // point meets /booking/confirm's own locked recheck.
     res.json(response);
-    if (quoteDeliveryClaimToken) {
-      try {
-        const adminEstimates = require('./admin-estimates');
-        await adminEstimates.clearEstimateDeliveryClaim(draftEstimateId, quoteDeliveryClaimToken);
-        const groupRow = await db('estimates').where({ id: draftEstimateId }).first('id', 'estimate_group_id');
-        if (groupRow?.estimate_group_id) await adminEstimates.clearGroupSiblingDeliveryClaims(groupRow, quoteDeliveryClaimToken);
-      } catch (releaseErr) {
-        logger.warn(`[public-quote] quote delivery claim release failed (ages out by TTL): ${releaseErr.code || releaseErr.name || 'db_error'}`);
-      }
-    }
+    if (quoteDeliveryClaimToken) await require('../services/quote-delivery-claim').releaseQuoteDeliveryClaim(draftEstimateId, quoteDeliveryClaimToken);
   } catch (err) {
     logger.error(`[public-quote] calculate failed: ${err.message}`, { stack: err.stack });
     res.status(500).json({ error: `Something went wrong. Please call ${WAVES_SUPPORT_PHONE_DISPLAY} for a quote.` });

@@ -50,7 +50,9 @@ const {
 } = require('../services/lead-webhook-intake');
 const {
   blockIfAutomatedEstimateDuplicate,
+  systemWriteFields,
   withAutomatedEstimatePhoneLock,
+  writeFormDraft,
 } = require('../services/estimate-automation-duplicates');
 const {
   automationNote,
@@ -2431,20 +2433,18 @@ async function refreshLeadTriageDraftEstimate({
     customer, body, readiness: triageReadiness,
     measurements: await pendingLeadMeasurements(createdEstimateId),
   });
-  const estimateUpdateQuery = scopeDraftServiceInterest(
-    db('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
+  await writeFormDraft(createdEstimateId, (dbi) => scopeDraftServiceInterest(
+    dbi('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
     createdEstimateServiceInterest,
-  );
-  await estimateUpdateQuery.update({
+  ).update({
     service_interest: triageServiceInterestUpdate,
     ...draftTotalsInsertFields(triageDraftEstimate),
     pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
-    estimate_data: JSON.stringify(triageDraftEstimate?.estimateData || {
+    ...systemWriteFields(dbi, triageDraftEstimate?.estimateData || {
       automation: {
         leadEstimateAutomation: triageReadiness,
         draftEstimateAutomation: triageDraftEstimate?.automation || null,
       },
     }),
-    updated_at: new Date(),
-  });
+  }));
 }

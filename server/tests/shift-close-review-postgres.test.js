@@ -346,7 +346,7 @@ describeDb('shift close review on PostgreSQL (GATE_SHIFT_CLOSE_REVIEW)', () => {
       expect(smsTo(phone)).toHaveLength(0);
       const rows = await cards(tech, 'tech_clock_out_reminder');
       expect(rows).toHaveLength(1);
-      expect(rows[0].message).toMatch(/you've been clocked in for 10 hours/);
+      expect(rows[0].message).toMatch(/You have been clocked in for 10 hours/);
       expect(rows[0].read).toBe(false);
       expect(rows[0].dismissed_at).toBeNull();
       expect(JSON.parse(JSON.stringify(rows[0].payload))).toMatchObject({ headline: 'Clock out when you are done' });

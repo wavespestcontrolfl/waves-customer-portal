@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
+import { DashboardTab } from "./referrals/DashboardTab";
+import { PayoutsTab } from "./referrals/PayoutsTab";
 import { createPortal } from "react-dom";
 import { EMPTY_REFERRAL, QueueSection, SubmitAction, SubmitDialog } from "./referrals/ReferralQueue";
 import {
@@ -839,6 +841,30 @@ function ThankYouNotes({ flash }) {
   );
 }
 
+// Customer rows under the convert and enroll searches. null = the search failed.
+function CustomerMatches({ results, buttonStyle, onPick, disabled }) {
+  if (!results) {
+    return <div role="alert" style={{ color: D.red, fontSize: 14 }}>Customers could not be searched. Change the text to try again.</div>;
+  }
+  if (!results.length) return null;
+  return (
+    <div style={{ background: D.bg, border: `1px solid ${D.border}`, borderRadius: 8, marginTop: 4, maxHeight: 200, overflow: "auto" }}>
+      {results.map((c) => (
+        <button
+          type="button"
+          key={c.id}
+          onClick={() => onPick(c)}
+          disabled={disabled}
+          style={{ ...buttonStyle, ...(disabled ? { opacity: 0.6, cursor: "default" } : {}) }}
+        >
+          {customerDisplayName(c)}{" "}
+          <span style={{ color: D.muted }}>({c.phone})</span>{" "}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function ErrorRow({ what, onRetry }) {
   return (
     <div
@@ -1059,11 +1085,9 @@ export default function ReferralsPageV2() {
   const searchCustomers = async (q) => {
     const req = ++custReq.current;
     setCustSearch(q);
+    setCustResults([]);
     setConvertModal((m) => (m?.customerId ? { ...m, customerId: "" } : m));
-    if (q.length < 2) {
-      setCustResults([]);
-      return;
-    }
+    if (q.trim().length < 2) return;
     try {
       const r = await af(
         `/admin/customers?search=${encodeURIComponent(q)}&limit=8`,
@@ -1072,7 +1096,7 @@ export default function ReferralsPageV2() {
       setCustResults(r.customers || []);
     } catch {
       if (req !== custReq.current) return;
-      setCustResults([]);
+      setCustResults(null); // null = the search failed
     }
   };
 
@@ -1291,200 +1315,7 @@ export default function ReferralsPageV2() {
       )}
       {/* DASHBOARD */}
       {tab === "dashboard" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {" "}
-          {!stats && loadErrors.stats && (
-            <ErrorRow what="referral stats" onRetry={load} />
-          )}
-          {stats && (
-          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-            {" "}
-            <Stat
-              label="Active Promoters"
-              value={stats.activePromoters}
-            />{" "}
-            <Stat
-              label="Referrals"
-              value={stats.totalReferrals}
-              sub={`${stats.convertedReferrals} converted`}
-            />{" "}
-            <Stat
-              label="Pending"
-              value={stats.pendingReferrals}
-            />{" "}
-            <Stat
-              label="Total Rewards"
-              value={fd(stats.totalRewardsDollars)}
-            />{" "}
-            <Stat
-              label="Paid Out"
-              value={fc(stats.totalPaidOutCents)}
-              sub={`${stats.pendingPayouts} pending`}
-            />{" "}
-            <Stat
-              label="Program ROI"
-              value={`${stats.programROI}%`}
-            />{" "}
-          </div>
-          )}{" "}
-          <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
-            {" "}
-            <div
-              style={{
-                flex: 1,
-                minWidth: 300,
-                background: D.card,
-                borderRadius: 14,
-                padding: 20,
-                border: `1px solid ${D.border}`,
-              }}
-            >
-              {" "}
-              <div
-                style={{
-                  fontSize: 16,
-                  fontWeight: 500,
-                  color: D.heading,
-                  marginBottom: 14,
-                }}
-              >
-                Recent Activity
-              </div>
-              {loadErrors.queue ? (
-                <ErrorRow what="recent referrals" onRetry={load} />
-              ) : queue.length === 0 ? (
-                <div
-                  style={{
-                    color: D.muted,
-                    padding: 20,
-                    textAlign: "center",
-                    fontSize: 14,
-                  }}
-                >
-                  No referrals yet
-                </div>
-              ) : (
-                queue.slice(0, 8).map((r) => (
-                  <div
-                    key={r.id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      padding: "8px 0",
-                      borderBottom: `1px solid ${D.border}`,
-                    }}
-                  >
-                    {" "}
-                    <div>
-                      {" "}
-                      <div
-                        style={{
-                          fontSize: 14,
-                          fontWeight: 500,
-                          color: D.heading,
-                        }}
-                      >
-                        {r.referee_name ||
-                          `${r.referral_first_name || ""} ${r.referral_last_name || ""}`.trim()}
-                      </div>{" "}
-                      <div style={{ fontSize: 14, color: D.muted }}>
-                        from{" "}
-                        {r.promoter_first
-                          ? `${r.promoter_first} ${r.promoter_last}`
-                          : "--"}{" "}
-                        / {r.source || "portal"}
-                      </div>{" "}
-                    </div>{" "}
-                    <Badge status={r.status} />{" "}
-                  </div>
-                ))
-              )}
-            </div>{" "}
-            <div
-              style={{
-                flex: 1,
-                minWidth: 300,
-                background: D.card,
-                borderRadius: 14,
-                padding: 20,
-                border: `1px solid ${D.border}`,
-              }}
-            >
-              {" "}
-              <div
-                style={{
-                  fontSize: 16,
-                  fontWeight: 500,
-                  color: D.heading,
-                  marginBottom: 14,
-                }}
-              >
-                Top Promoters
-              </div>
-              {loadErrors.promoters && (
-                <ErrorRow what="top promoters" onRetry={load} />
-              )}
-              {!loadErrors.promoters &&
-                promoters.filter((p) => p.total_referrals_converted > 0).length === 0 && (
-                <div style={{ fontSize: 14, color: D.muted }}>
-                  No converted referrals yet
-                </div>
-              )}
-              {promoters
-                .filter((p) => p.total_referrals_converted > 0)
-                .slice(0, 8)
-                .map((p) => (
-                  <div
-                    key={p.id}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      padding: "8px 0",
-                      borderBottom: `1px solid ${D.border}`,
-                    }}
-                  >
-                    {" "}
-                    <div
-                      style={{ display: "flex", alignItems: "center", gap: 8 }}
-                    >
-                      {" "}
-                      <div>
-                        {" "}
-                        <div
-                          style={{
-                            fontSize: 14,
-                            fontWeight: 500,
-                            color: D.heading,
-                          }}
-                        >
-                          {p.first_name} {p.last_name}
-                        </div>{" "}
-                        <div style={{ fontSize: 14, color: D.muted }}>
-                          {p.total_referrals_converted} converted /{" "}
-                          {p.total_referrals_sent} sent
-                        </div>{" "}
-                      </div>{" "}
-                      <MilestoneBadge
-                        level={p.milestone_level || "none"}
-                      />{" "}
-                    </div>{" "}
-                    <div
-                      style={{
-                        fontFamily: MONO,
-                        fontSize: 14,
-                        fontWeight: 500,
-                        color: D.green,
-                      }}
-                    >
-                      {fc(p.total_earned_cents)}
-                    </div>{" "}
-                  </div>
-                ))}
-            </div>{" "}
-          </div>{" "}
-        </div>
+        <DashboardTab stats={stats} queue={queue} promoters={promoters} errors={loadErrors} onRetry={load} />
       )}
       {/* QUEUE */}
       {tab === "queue" && (
@@ -1541,117 +1372,8 @@ export default function ReferralsPageV2() {
       )}
       {/* PAYOUTS */}
       {tab === "payouts" && (
-        <div
-          style={{
-            background: D.card,
-            borderRadius: 14,
-            padding: 20,
-            border: `1px solid ${D.border}`,
-          }}
-        >
-          {" "}
-          <div
-            style={{
-              fontSize: 16,
-              fontWeight: 500,
-              color: D.heading,
-              marginBottom: 14,
-            }}
-          >
-            Payouts
-          </div>
-          {loadErrors.payouts ? (
-            <ErrorRow what="payouts" onRetry={load} />
-          ) : payouts.length === 0 ? (
-            <div
-              style={{
-                color: D.muted,
-                padding: 20,
-                textAlign: "center",
-                fontSize: 14,
-              }}
-            >
-              No payout requests
-            </div>
-          ) : (
-            <div className="ui-records-table" style={{ overflowX: "auto" }}>
-              {" "}
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                {" "}
-                <thead>
-                  <tr>
-                    <th style={thSt}>Promoter</th>
-                    <th style={thR}>Amount</th>
-                    <th style={thSt}>Method</th>
-                    <th style={thSt}>Status</th>
-                    <th style={thSt}>1099</th>
-                    <th style={thR}>Actions</th>
-                  </tr>
-                </thead>{" "}
-                <tbody>
-                  {payouts.map((p) => (
-                    <tr className={recordRow} style={rowStyle} key={p.id}>
-                      {" "}
-                      <td className={recordCell} style={tdSt}>
-                        {p.first_name} {p.last_name}
-                      </td>{" "}
-                      <td className={recordCell} data-label="Amount" style={{ ...tdR, color: D.green, fontWeight: 500 }}>
-                        {fc(p.amount_cents)}
-                      </td>{" "}
-                      <td className={recordCell} data-label="Method" style={tdSt}>
-                        {(p.payout_method || p.method || "").replace("_", " ")}
-                      </td>{" "}
-                      <td className={recordCell} data-label="Status" style={tdSt}>
-                        <Badge status={p.status} />
-                      </td>{" "}
-                      <td className={recordCell} data-label="1099" style={tdSt}>
-                        {p.requires_1099 ? (
-                          <span style={{ color: D.amber, fontSize: 14 }}>
-                            Yes
-                          </span>
-                        ) : (
-                          "--"
-                        )}
-                      </td>{" "}
-                      <td className={recordCell} style={tdR}>
-                        {p.status === "pending" && (
-                          <button
-                            className="w-full sm:w-auto"
-                            onClick={() => handleApprovePayout(p.id)}
-                            disabled={approvingId === p.id}
-                            style={{
-                              ...btnSmall(D.green),
-                              ...touch(isMobile),
-                              ...(approvingId === p.id ? { opacity: 0.6 } : {}),
-                            }}
-                          >
-                            {approvingId === p.id ? "Approving..." : "Approve"}
-                          </button>
-                        )}
-                        {payoutError?.id === p.id && (
-                          <div
-                            role="alert"
-                            style={{
-                              color: D.red,
-                              fontSize: 14,
-                              marginTop: 6,
-                              maxWidth: 260,
-                              marginLeft: "auto",
-                              fontFamily: "inherit",
-                              textAlign: "right",
-                            }}
-                          >
-                            {payoutError.message}
-                          </div>
-                        )}
-                      </td>{" "}
-                    </tr>
-                  ))}
-                </tbody>{" "}
-              </table>{" "}
-            </div>
-          )}
-        </div>
+        <PayoutsTab payouts={payouts} failed={loadErrors.payouts} onRetry={load} approvingId={approvingId}
+          error={payoutError} onApprove={handleApprovePayout} />
       )}
       {/* SETTINGS */}
       {tab === "settings" && (
@@ -1731,38 +1453,19 @@ export default function ReferralsPageV2() {
                   value={custSearch}
                   onChange={(e) => searchCustomers(e.target.value)}
                 />
-                {custResults.length > 0 && (
-                  <div
-                    style={{
-                      background: D.bg,
-                      border: `1px solid ${D.border}`,
-                      borderRadius: 8,
-                      marginTop: 4,
-                      maxHeight: 150,
-                      overflow: "auto",
-                    }}
-                  >
-                    {custResults.map((c) => (
-                      <button
-                        type="button"
-                        key={c.id}
-                        onClick={() => {
-                          custReq.current += 1;
-                          setConvertModal((m) => ({ ...m, customerId: c.id }));
-                          setCustSearch(customerDisplayName(c));
-                          setCustResults([]);
-                          setConvertError("");
-                          // The pressed result unmounts; keep focus in the form.
-                          tierSelectRef.current?.focus();
-                        }}
-                        style={resultBtnSt(isMobile, "8px 12px")}
-                      >
-                        {customerDisplayName(c)}{" "}
-                        <span style={{ color: D.muted }}>({c.phone})</span>{" "}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <CustomerMatches
+                  results={custResults}
+                  buttonStyle={resultBtnSt(isMobile, "8px 12px")}
+                  onPick={(c) => {
+                    custReq.current += 1;
+                    setConvertModal((m) => ({ ...m, customerId: c.id }));
+                    setCustSearch(customerDisplayName(c));
+                    setCustResults([]);
+                    setConvertError("");
+                    // The pressed result unmounts; keep focus in the form.
+                    tierSelectRef.current?.focus();
+                  }}
+                />
               </div>{" "}
               <div>
                 {" "}
@@ -1908,33 +1611,12 @@ export default function ReferralsPageV2() {
               onChange={(e) => searchCustomers(e.target.value)}
               className="mb-2"
             />
-            {custResults.length > 0 && (
-              <div
-                style={{
-                  background: D.bg,
-                  border: `1px solid ${D.border}`,
-                  borderRadius: 8,
-                  maxHeight: 200,
-                  overflow: "auto",
-                }}
-              >
-                {custResults.map((c) => (
-                  <button
-                    type="button"
-                    key={c.id}
-                    onClick={() => handleEnroll(c.id)}
-                    disabled={enrollPending}
-                    style={{
-                      ...resultBtnSt(isMobile, "10px 14px"),
-                      ...(enrollPending ? { opacity: 0.6, cursor: "default" } : {}),
-                    }}
-                  >
-                    {customerDisplayName(c)}{" "}
-                    <span style={{ color: D.muted }}>({c.phone})</span>{" "}
-                  </button>
-                ))}
-              </div>
-            )}
+            <CustomerMatches
+              results={custResults}
+              buttonStyle={resultBtnSt(isMobile, "10px 14px")}
+              onPick={(c) => handleEnroll(c.id)}
+              disabled={enrollPending}
+            />
             {enrollPending && (
               <div role="status" style={{ fontSize: 14, color: D.muted, marginTop: 8 }}>
                 Enrolling...

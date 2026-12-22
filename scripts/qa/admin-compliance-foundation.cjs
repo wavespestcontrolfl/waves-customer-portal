@@ -180,13 +180,13 @@ async function main() {
 
       await page.getByRole('button', { name: 'Credentials' }).click();
       await page.getByText('Synthetic operating license', { exact: true }).waitFor();
-      await page.getByRole('button', { name: '+ Add Credential' }).click();
+      await page.getByRole('button', { name: 'Add credential' }).click();
       await page.getByRole('dialog', { name: 'Add credential' }).waitFor();
       await page.screenshot({ path: path.join(output, `${name}-credential-dialog.png`), fullPage: true });
       await page.getByRole('button', { name: 'Cancel' }).click();
       await page.getByRole('button', { name: 'Archive' }).click();
       await page.getByRole('dialog', { name: 'Archive credential' }).waitFor();
-      await page.getByRole('button', { name: 'Archive', exact: true }).last().click();
+      await page.getByRole('button', { name: 'Archive credential', exact: true }).click();
       await page.getByRole('heading', { name: 'Archived' }).waitFor();
       await page.reload();
       await page.getByRole('heading', { name: 'Archived' }).waitFor();

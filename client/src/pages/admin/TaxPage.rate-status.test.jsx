@@ -33,12 +33,12 @@ it('groups rates by the server-derived status, not the raw active flag', async (
   render(<TaxRatesTab />);
 
   // The staged (not-yet-effective) rate must NOT appear in the current grid
-  // — only its own "Staged Rates" section.
+  // — only its own "Staged rates" section.
   await waitFor(() => expect(screen.getByText('Sarasota County')).toBeInTheDocument());
   expect(screen.getAllByText('Sarasota County')).toHaveLength(1);
-  expect(screen.getByText('Staged Rates (not yet in effect)')).toBeInTheDocument();
+  expect(screen.getByText('Staged rates (not yet in effect)')).toBeInTheDocument();
 
-  // The superseded rate shows under Historical Rates, not the current grid.
-  expect(screen.getByText('Historical Rates')).toBeInTheDocument();
+  // The superseded rate shows under Historical rates, not the current grid.
+  expect(screen.getByText('Historical rates')).toBeInTheDocument();
   expect(screen.queryByText('Charlotte County')).not.toBeInTheDocument();
 });

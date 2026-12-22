@@ -630,7 +630,7 @@ function scheduledCustomerSmsHandoffAllowed(input) {
 function leadSmsHandoffAllowed(input) {
   if (input.audience !== 'lead') return false;
   if (input.purpose === 'conversational') {
-    return ['lead_response_auto_reply', 'lead_webhook_auto_reply', 'lead_call_text_followup'].includes(input.entryPoint)
+    return ['lead_response_auto_reply', 'lead_webhook_auto_reply', 'lead_call_text_followup', 'public_quote_booking_sms'].includes(input.entryPoint)
       || (input.entryPoint === 'admin_referral_partner_headsup'
         && input.metadata?.original_message_type === 'partner_referral_notice')
       || isTechLineOnSiteHandoff(input);

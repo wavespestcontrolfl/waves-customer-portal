@@ -57,7 +57,7 @@ import PropertyFertilizerMap from '../../components/tech/PropertyFertilizerMap';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import VisitTextsSection from './VisitTextsSection';
 import { detectServiceCategory } from '../../lib/service-colors';
-import HomeNoteSection from './HomeNoteSection';
+import HomeNoteSection, { GOLD_FILL } from './HomeNoteSection';
 import PastVisitsSection from './PastVisitsSection';
 import LawnPreSprayPhotoCard from '../../components/tech/LawnPreSprayPhotoCard';
 
@@ -258,8 +258,8 @@ const alertRowStyle = (a, split) => {
 const FLAG_AMBER = { border: '#fcd34d', title: '#854d0e', badge: '#fef3c7' };
 const flagButtonStyle = (filled, busy) => ({
   minHeight: 44, flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: busy ? 'default' : 'pointer',
-  border: `1px solid ${filled ? DARK.teal : DARK.border}`, background: filled ? DARK.teal : 'transparent',
-  color: filled ? DARK.onAccent : DARK.text, opacity: busy ? 0.6 : 1,
+  opacity: busy ? 0.6 : 1,
+  ...(filled ? GOLD_FILL : { border: `1px solid ${DARK.border}`, background: 'transparent', color: DARK.text }),
 });
 
 function flagLine(status, saved) {
