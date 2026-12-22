@@ -455,6 +455,16 @@ postgres('ops buyer metrics (live Postgres)', () => {
       await record('2037-11-02', { technician_id: other, revenue: 200, gross_profit: 700 }); // never clocked
       expect(await perHour()).toMatchObject({ paidHours: 4, value: 30 });
     });
+
+    it('leaves office shifts out, keeps a field day with no visit and a technician who has since left the field', async () => {
+      const office = await technician({ role: 'admin', field_dispatchable: false });
+      const left = await technician({ field_dispatchable: false, employment_status: 'inactive', active: false });
+      await shift(office, '2037-11-02T14:00:00Z', 480);
+      await shift(owner, '2037-11-02T14:00:00Z', 240);
+      await shift(left, '2037-11-02T14:00:00Z', 240);
+      await record('2037-11-02', { technician_id: left, revenue: 300, gross_profit: 160 });
+      expect(await perHour()).toMatchObject({ paidHours: 8, value: 20 });
+    });
   });
 
   it('hire inputs: the average stop over 12 months, a grouped visit once, free returns counted, and the costs saved in Settings', async () => {

@@ -387,19 +387,25 @@ async function returnVisitRate(db, now) {
 
 /**
  * Job profit per paid technician hour, last 12 months, from the time clock: the job profit of the visits a technician
- * completed on the days they clocked a shift / the hours of those shifts. Null until the time clock has shifts.
+ * completed on the days they clocked a shift / the hours of those shifts. Null until the time clock has shifts. Office
+ * staff clock in too, so a shift counts only for field staff: dispatchable now, or with a completed visit in the window
+ * (someone who has since left the field).
  */
 async function profitPerPaidHour(db, now) {
   const window = trailingWindow(now, YEAR_DAYS);
   const { rows: [row] } = await db.raw(`
-    WITH shifts AS (
+    WITH field_staff AS (
+      SELECT id FROM technicians WHERE field_dispatchable
+      UNION SELECT ${TECH_SQL} FROM service_records sr LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
+        WHERE sr.status = 'completed' AND sr.service_date BETWEEN ?::date AND ?::date),
+    shifts AS (
       SELECT technician_id, ${STAFF_WORK_DATE_SQL} AS work_date, SUM(duration_minutes) AS minutes FROM time_entries
-      WHERE entry_type = 'shift' AND status IN ('completed', 'edited') AND ${STAFF_WORK_DATE_SQL} BETWEEN ?::date AND ?::date
+      WHERE technician_id IN (SELECT id FROM field_staff) AND entry_type = 'shift' AND status IN ('completed', 'edited') AND ${STAFF_WORK_DATE_SQL} BETWEEN ?::date AND ?::date
       GROUP BY 1, 2)
     SELECT (SELECT SUM(minutes) FROM shifts) AS minutes,
       (SELECT SUM(sr.gross_profit) FROM service_records sr LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
         JOIN shifts ON shifts.technician_id = ${TECH_SQL} AND shifts.work_date = sr.service_date
-        WHERE sr.status = 'completed') AS profit`, [window.from, window.to]);
+        WHERE sr.status = 'completed') AS profit`, [window.from, window.to, window.from, window.to]);
   const hours = round(num(row.minutes) / 60, 1);
   return { window, paidHours: hours, value: hours > 0 ? round(num(row.profit) / hours, 2) : null };
 }

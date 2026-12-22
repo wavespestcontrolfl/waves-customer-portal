@@ -215,7 +215,7 @@ describe('buildOpsBuyerMetrics', () => {
     };
     // A raw fragment comes back as is; the paid-hours read is a whole raw query and gets its own rows.
     db.raw = (sql) => {
-      if (!sql.includes('WITH shifts AS')) return sql;
+      if (!sql.includes('shifts AS (')) return sql;
       if (tables.shifts instanceof Error) throw tables.shifts;
       return Promise.resolve({ rows: tables.shifts });
     };
