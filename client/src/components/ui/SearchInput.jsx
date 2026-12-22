@@ -26,7 +26,7 @@ export const SearchInput = forwardRef(function SearchInput(
         type="search"
         aria-label={ariaLabel}
         placeholder={undefined}
-        className="!pl-10"
+        className="!pl-10 !pr-11" // the magnifier on the left, the talk-to-text mic on the right
       />
     </span>
   );

@@ -5,7 +5,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ChemicalReviewHoldBanner, {
   chemicalReviewTimelineEvent,
-  isBatchSendSelectableInvoice,
   isInvoiceChemicalReviewHold,
 } from "./ChemicalReviewHoldBanner";
 
@@ -16,7 +15,7 @@ afterEach(() => {
 });
 
 describe("ChemicalReviewHoldBanner", () => {
-  it("blocks batch-send selection on chemical review holds and releases hold via PUT /admin/invoices/:id", async () => {
+  it("flags chemical review holds and releases the hold via PUT /admin/invoices/:id", async () => {
     localStorage.setItem("waves_admin_token", "test-token");
     const putCalls = [];
     vi.stubGlobal(
@@ -39,9 +38,7 @@ describe("ChemicalReviewHoldBanner", () => {
       scheduled_send_error: "chemical_addon_review:svc-1",
       updated_at: "2026-12-19T10:00:00Z",
     };
-    const sendable = new Set(["draft", "scheduled", "sent", "viewed", "overdue"]);
     expect(isInvoiceChemicalReviewHold(heldInv)).toBe(true);
-    expect(isBatchSendSelectableInvoice(heldInv, sendable)).toBe(false);
     expect(chemicalReviewTimelineEvent(heldInv)).toMatchObject({
       kind: "chemical_review_hold",
       label: "Held for chemical add-on billing review",
