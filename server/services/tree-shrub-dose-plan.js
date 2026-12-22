@@ -45,7 +45,7 @@ async function dosePlan(facts, cards, dbh) {
     palmsOnFile: palms ? null : (await lastPalmCount(scheduled, dbh).catch(() => null)) ?? sizing.palmCount ?? null,
     palmSizes,
     doses: keyed.map(({ productId, name, treeShrubKey }) => ({
-      productId, ...doseFor(treeShrubKey, bedSqft, palms), skip: holds.find((hold) => hold.name === name)?.reason || null,
+      productId, ifNeeded: treeShrubKey === 'f13013', ...doseFor(treeShrubKey, bedSqft, palms), skip: holds.find((hold) => hold.name === name)?.reason || null,
     })),
   };
 }
