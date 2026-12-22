@@ -248,6 +248,16 @@ describeOrSkip('recap context common products on PostgreSQL', () => {
     expect(result.commonProducts).toEqual([expect.objectContaining({ productId: celsius, visits: 1, usualUnit: 'lb', usualAmount: 2 })]);
   });
 
+  test('the usual amount follows a changed habit: the newest 10 entries, not the whole window (owner 2026-12-21, Antapex 10 g to 1 g)', async () => {
+    const antapex = await product('Atticus Antapex WSG');
+    for (let day = 1; day <= 12; day += 1) await record(`2026-08-${String(day).padStart(2, '0')}`, [{ id: antapex, unit: 'g', amount: 10 }]);
+    for (let day = 1; day <= 6; day += 1) await record(`2026-09-0${day}`, [{ id: antapex, unit: 'g', amount: 1 }]);
+    const pestVisit = await visit('Quarterly Pest Control');
+    jest.useFakeTimers(FAKE_DATE_ONLY);
+    const result = await buildRecapContext(pestVisit, db, { includeCommonProducts: true });
+    expect(result.commonProducts).toEqual([{ productId: antapex, visits: 18, usualUnit: 'g', usualAmount: 1 }]);
+  });
+
   test('returns at most 8, most visits first and then by name', async () => {
     const ids = {};
     for (const name of ['Zeta', 'P10', 'P09', 'P08', 'P07', 'P06', 'P05', 'P04', 'P03', 'P02', 'P01']) {
