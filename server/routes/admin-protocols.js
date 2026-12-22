@@ -2299,8 +2299,9 @@ router.get('/visit-sop/:serviceId', async (req, res, next) => {
   try {
     const { serviceId } = req.params;
     if (!UUID_RE.test(serviceId)) return res.status(400).json({ error: 'Invalid service id' });
-    const sop = await techOwnsVisit(req, serviceId) && await loadVisitSop(serviceId);
-    if (!sop) return res.status(404).json({ error: 'Service not found' });
+    const sop = await techOwnsVisit(req, serviceId) && await loadVisitSop(serviceId, db, { labelCheck: true });
+    // Again after the label check: the visit may have gone to another technician meanwhile (as on the job card).
+    if (!sop || !(await techOwnsVisit(req, serviceId))) return res.status(404).json({ error: 'Service not found' });
     res.setHeader('Cache-Control', 'private, no-store');
     if (sop.available && req.query.pdf === '1') return await sendSopPdf(res, sop);
     const service = sop.available && { ...sop.service, pdfUrl: `/api/admin/protocols/visit-sop/${serviceId}?pdf=1` };

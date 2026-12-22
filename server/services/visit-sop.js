@@ -27,9 +27,10 @@ async function catalogService(conn, visit, facts) {
   return where ? conn('services').where(where).first('id', 'service_key', 'name', 'category') : null;
 }
 
-// The lawn step is the planner's: its month (the window the visit is pinned to, else its round's, else its own), its variant (the
-// nine-round plan takes another bag in some rounds) and this lawn's own amounts (reclaimed water, large patch, chinch bugs). A visit
-// the planner blocks, or a grass it holds weed killers for, gets no SOP.
+// The lawn step is the planner's: its month (the window the visit is pinned to, else its round's, else its own) and its variant (the
+// nine-round plan takes another bag in some rounds). The amounts stay the program's: its safety rules, on the same SOP, tell the
+// technician when to halve or hold one (reclaimed water, North Port), so an amount already cut here would be cut twice. The job card
+// has this property's amounts. Another program, or a grass the planner holds weed killers for, gets no SOP.
 async function lawnSelection(conn, visit, facts, ownMonth) {
   if (facts.facts?.alternateAddress) return { reason: OTHER_ADDRESS };
   const profile = await conn('customer_turf_profiles').where({ customer_id: visit.customer_id, active: true }).first();
@@ -42,10 +43,8 @@ async function lawnSelection(conn, visit, facts, ownMonth) {
   const { onV13, windowMonth } = await planEngine().visitOnV13Protocol(conn, visit, { trackKey });
   if (!onV13) return { reason: OTHER_PROGRAM };
   const stepMonth = windowMonth || planEngine().roundRouting(visit, trackKey)?.month || ownMonth;
-  const { track, month, visit: recipe } = stepFor(stepMonth);
-  const { visit: planStep } = await planEngine().visitForPlan(conn, recipe, visit, null, { track, trackKey });
-  const v13Active = await planEngine().sheetReadsPlansStep(conn, visit, { trackKey, month });
-  const { visit: step } = await planEngine().visitNutrientTargets(conn, visit, { visit: planStep, month, v13Active, strict: true });
+  const { track, visit: recipe } = stepFor(stepMonth);
+  const { visit: step } = await planEngine().visitForPlan(conn, recipe, visit, null, { track, trackKey });
   return { grass: trackKey, month: String(stepMonth), planned: { program: track, step } };
 }
 
@@ -59,7 +58,7 @@ function otherSelection(service, facts, ownMonth) {
   return visit && visit !== first.matchedVisit?.visit ? { month, visit: String(visit) } : { month };
 }
 
-async function currentSop(visitId, conn) {
+async function currentSop(visitId, conn, labelCheck = false) {
   const visit = await planEngine().loadVisitForPlan(conn, visitId);
   const facts = visit && await require('./job-card').loadJobCardFacts(visitId, conn, {}, { displayContext: false });
   if (!facts) return null;
@@ -69,7 +68,7 @@ async function currentSop(visitId, conn) {
   const { isLawn } = library().resolveServiceProtocol(service, protocols, {});
   const selection = isLawn ? await lawnSelection(conn, visit, facts, ownMonth) : otherSelection(service, facts, ownMonth);
   if (selection.reason) return none(selection.reason);
-  const detail = await library().loadFieldServiceDetail(conn, protocols, service.id, selection);
+  const detail = await library().loadFieldServiceDetail(conn, protocols, service.id, { ...selection, labelCheck });
   if (detail.notFound || !detail.available) return none(selection.visit ? NO_STAGE_SOP : detail.unavailableReason || NO_SOP);
   return detail;
 }
@@ -78,14 +77,17 @@ async function currentSop(visitId, conn) {
 async function savedSop(visitId, conn) {
   const saved = await conn('scheduled_services as v').leftJoin('visit_sops as s', 's.scheduled_service_id', 'v.id')
     .leftJoin('sop_revisions as r', 'r.revision', 's.revision')
-    .where('v.id', visitId).first('v.track_state', 's.reason', 'r.content');
+    .where('v.id', visitId).first('v.status', 'v.track_state', 's.reason', 'r.content');
   if (saved?.content) return { ...saved.content, generatedDate: etDateString() };
   if (saved?.reason) return none(saved.reason);
-  return saved?.track_state === 'complete' ? none(NOT_SAVED) : null;
+  return saved?.track_state === 'complete' || saved?.status === 'completed' ? none(NOT_SAVED) : null;
 }
 
-/** { available: true, revision, ... } as the library returns it, or { available: false, unavailableReason }. Null: no such visit. */
-const loadVisitSop = async (visitId, conn = db) => await savedSop(visitId, conn) || currentSop(visitId, conn);
+/**
+ * { available: true, revision, ... } as the library returns it, or { available: false, unavailableReason }. Null: no such visit.
+ * `labelCheck` adds the quoted label directions, which wait on EPA: only for the screen and the PDF.
+ */
+const loadVisitSop = async (visitId, conn = db, { labelCheck = false } = {}) => await savedSop(visitId, conn) || currentSop(visitId, conn, labelCheck);
 
 // The wording once per revision. generatedDate is the day it was opened, not part of the SOP.
 async function keepRevision(conn, { generatedDate: _opened, ...content }) {

@@ -12,12 +12,14 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/twilio', () => ({}));
+jest.mock('../services/product-label-rates', () => ({ ...jest.requireActual('../services/product-label-rates'), checkReviewedRateSources: jest.fn() }));
 jest.mock('../sockets', () => ({ getIo: jest.fn(() => null) }));
 jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
 
 const { randomUUID } = require('crypto');
 const knex = require('knex');
 const logger = require('../services/logger');
+const { checkReviewedRateSources } = require('../services/product-label-rates');
 const migration = require('../models/migrations/20261222050000_visit_sops');
 const { loadVisitSop, saveVisitSop } = require('../services/visit-sop');
 const { reportStep, openReports, closeReport } = require('../services/sop-step-reports');
@@ -36,7 +38,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     if (!privateQa && !ciTest) throw new Error('Use a verified, task-private QA database or the isolated CI database');
     database = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } });
   });
-  beforeEach(async () => { jest.clearAllMocks(); mockPg = await database.transaction(); });
+  beforeEach(async () => { jest.clearAllMocks(); checkReviewedRateSources.mockResolvedValue({}); mockPg = await database.transaction(); });
   afterEach(async () => { const trx = mockPg; mockPg = database; await trx.rollback(); });
   afterAll(() => database?.destroy());
 
@@ -54,15 +56,6 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     return row.id;
   }
   const savedFor = (id) => mockPg('visit_sops').where({ scheduled_service_id: id }).first();
-  // Finishing a visit does not wait for its SOP to be saved, so the test does.
-  async function savedSoon(id) {
-    for (let i = 0; i < 100; i += 1) {
-      const row = await savedFor(id);
-      if (row) return row;
-      await new Promise((resolve) => { setTimeout(resolve, 50); });
-    }
-    return null;
-  }
 
   test('down removes only what this migration added, and up restores it (idempotent)', async () => {
     await migration.down(mockPg);
@@ -78,7 +71,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(sop).toMatchObject({ available: true, revision: expect.stringMatching(/^[0-9a-f]{10}$/) });
     expect(await savedFor(id)).toBeUndefined();
     expect(await markComplete(id)).toMatchObject({ ok: true, state: 'complete' });
-    expect(await savedSoon(id)).toMatchObject({ revision: sop.revision, reason: null });
+    expect(await savedFor(id)).toMatchObject({ revision: sop.revision, reason: null });
     const kept = await mockPg('sop_revisions').where({ revision: sop.revision }).first();
     expect(kept.content.primaryLines).toEqual(sop.primaryLines);
     expect(kept.content.generatedDate).toBeUndefined();
@@ -108,18 +101,6 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       expect((await lawn({ recurring_pattern: 'monthly' })).service.month).toBe('Feb');
       expect((await lawn({ recurring_pattern: 'monthly', grass: 'bermuda' })).grass).toContain('Bermuda');
       expect(await lawn({ grass: 'mixed' })).toEqual({ available: false, unavailableReason: 'The grass on file is mixed or unknown. Check the grass first, then use the job card.' });
-      // Reclaimed water carries nitrogen, so the planner halves this lawn's bag: the SOP says the same amount.
-      const id = await visit('lawn_care_recurring', { grass: 'st_augustine', scheduled_date: '2027-04-12', recurring_pattern: 'monthly' });
-      const normal = await loadVisitSop(id);
-      const { customer_id: customerId } = await mockPg('scheduled_services').where({ id }).first('customer_id');
-      const [property] = await mockPg('customer_properties').insert({
-        customer_id: customerId, address_line1: '1 Fixture Way', city: 'Bradenton', zip: '34205', address_key: `fixture-${id}`, active: true, reclaimed_water: true, reclaimed_water_source: 'county_meter',
-      }).returning('id');
-      await mockPg('scheduled_services').where({ id }).update({ property_id: property.id });
-      const halved = await loadVisitSop(id);
-      expect(normal.primaryLines.join(' ')).toContain('0.75 lb N');
-      expect(halved.primaryLines.join(' ')).not.toContain('(0.75 lb N)');
-      expect(halved.revision).not.toBe(normal.revision);
       expect(await lawn({ lawn_protocol_key: 'fixture_older_program', lawn_protocol_version: '2020.01', lawn_protocol_window_key: 'feb' }))
         .toEqual({ available: false, unavailableReason: 'This visit is booked on another lawn program. Use the job card.' });
     } finally { if (gate === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = gate; }
@@ -132,12 +113,14 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(await booked('bed_bug_treatment', 'Bed Bug Heat Treatment')).toEqual({ available: false, unavailableReason: 'There is no separate SOP for this stage of the service. Use the job card.' });
   });
 
-  test('finishing a visit never waits for its SOP to be saved', async () => {
-    const save = jest.spyOn(require('../services/visit-sop'), 'saveVisitSop').mockImplementation(() => new Promise(() => {}));
-    try {
-      expect(await markComplete(await visit('pest_general_quarterly'))).toMatchObject({ ok: true, state: 'complete' });
-      expect(save).toHaveBeenCalledTimes(1);
-    } finally { save.mockRestore(); }
+  test('finishing a visit never asks EPA about a label, and the revision is the same with and without that check', async () => {
+    const id = await visit('lawn_care_6week', { grass: 'bermuda' });
+    const shown = await loadVisitSop(id, mockPg, { labelCheck: true });
+    expect(checkReviewedRateSources).toHaveBeenCalledTimes(1);
+    checkReviewedRateSources.mockImplementation(() => new Promise(() => {})); // EPA does not answer
+    expect(await markComplete(id)).toMatchObject({ ok: true, state: 'complete' });
+    expect(await savedFor(id)).toMatchObject({ revision: shown.revision });
+    expect(checkReviewedRateSources).toHaveBeenCalledTimes(1);
   });
 
   test('a finished visit keeps showing the SOP saved that day, whatever changes afterwards', async () => {
@@ -149,6 +132,8 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(await loadVisitSop(id)).toEqual(JSON.parse(JSON.stringify(before)));
     const older = await visit('pest_general_quarterly', { status: 'completed', track_state: 'complete' });
     expect(await loadVisitSop(older)).toEqual({ available: false, unavailableReason: 'No SOP was saved when this visit was finished.' });
+    const half = await visit('pest_general_quarterly', { status: 'completed' }); // the tracker step failed
+    expect((await loadVisitSop(half)).available).toBe(false);
     const none = await visit('lawn_care_6week');
     await saveVisitSop(none);
     expect(await loadVisitSop(none)).toEqual({ available: false, unavailableReason: 'No grass type with a lawn program is on file.' });
@@ -157,7 +142,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
   test('a visit with no SOP saves why; a failed save never stops the visit from finishing', async () => {
     const id = await visit('pest_general_quarterly', { service_id: null });
     expect(await markComplete(id)).toMatchObject({ ok: true });
-    expect(await savedSoon(id)).toMatchObject({ revision: null, reason: 'This visit is not linked to a service in the catalog.' });
+    expect(await savedFor(id)).toMatchObject({ revision: null, reason: 'This visit is not linked to a service in the catalog.' });
 
     const broken = await visit('pest_general_quarterly');
     const conn = Object.assign((name) => { if (name === 'visit_sops') throw new Error('fixture outage'); return mockPg(name); }, { raw: (...args) => mockPg.raw(...args) });
