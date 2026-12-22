@@ -551,7 +551,7 @@ describe('CompliancePage nitrogen and limits failure states', () => {
 describe('cleared to work alone', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
   const service = {
-    family: 'pest', label: 'Pest', fieldDays: [{ category: 'GHP', days: 2, shared: 1, needed: 5 }], questions: ['Can one day count for both?'],
+    family: 'pest', label: 'Pest', trainingHours: { logged: 16, needed: 40 }, fieldDays: [{ category: 'GHP', days: 2, shared: 1, needed: 5 }], questions: ['Can one day count for both?'],
     certificates: [{ kind: 'id_card', label: 'ID card', state: 'not_entered' }], cleared: false, openItems: ['field days', 'ID card'], history: [],
   };
   function open(canDecide, extra = {}) {
@@ -565,6 +565,7 @@ describe('cleared to work alone', () => {
   it('shows the days, the question and what is missing, with no button for an office login', async () => {
     open(false);
     expect(await screen.findByText('GHP: 2 of 5 days')).toBeInTheDocument();
+    expect(screen.getByText('16 of 40 hours, all categories')).toBeInTheDocument();
     expect(screen.getByText('Can one day count for both?')).toBeInTheDocument();
     expect(screen.getByText('not entered')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Clear Fixture tech/ })).not.toBeInTheDocument();

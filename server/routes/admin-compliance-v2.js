@@ -560,7 +560,7 @@ router.get('/solo-clearances', requireAdmin, async (req, res, next) => {
       .select('id', 'name', dateText('license_expiry'), dateText('id_card_issued_on'));
     const ids = people.map((person) => person.id);
     const recordsOf = await certificates.certificateRecords(db, ids);
-    const days = await db('technician_training_days').whereIn('technician_id', ids).select('technician_id', 'category', dateText('training_date'));
+    const days = await db('technician_training_days').whereIn('technician_id', ids).select('technician_id', 'hours', 'category', dateText('training_date'));
     const decisions = await soloClearance.decisionRows(db, ids);
     const mine = (rows, id) => rows.filter((row) => row.technician_id === id);
     const today = etDateString();
@@ -588,11 +588,16 @@ router.post('/licenses/:techId/solo-clearances', requireFullAccess, async (req, 
     if (!DECISIONS.includes(decision)) return res.status(400).json({ error: 'decision must be cleared or undone' });
     const note = boundedText(req.body.note, 1000, true);
     if (!note) return res.status(400).json({ error: 'A note is required (1000 characters or fewer)' });
-    if (!await db('technicians').where({ id: techId }).first('id')) return res.status(404).json({ error: 'Technician not found' });
-    const latest = await db('technician_solo_clearances').where({ technician_id: techId, service_family: family }).orderBy('id', 'desc').first('decision');
-    if ((latest?.decision || 'undone') === decision) return res.status(409).json({ error: 'That is already saved. Reload the page.' });
-    await db('technician_solo_clearances').insert({ technician_id: techId, service_family: family, decision, note, decided_by: recordedBy(req) });
-    res.status(201).json({ success: true });
+    const saved = await db.transaction(async (trx) => {
+      // The lock makes two taps at once one decision.
+      if (!await trx('technicians').where({ id: techId }).forUpdate().first('id')) return { status: 404, error: 'Technician not found' };
+      const latest = await trx('technician_solo_clearances').where({ technician_id: techId, service_family: family }).orderBy('id', 'desc').first('decision');
+      if ((latest?.decision || 'undone') === decision) return { status: 409, error: 'That is already saved. Reload the page.' };
+      await trx('technician_solo_clearances').insert({ technician_id: techId, service_family: family, decision, note, decided_by: recordedBy(req) });
+      return { status: 201, success: true };
+    });
+    const { status, ...body } = saved;
+    res.status(status).json(body);
   } catch (err) { next(err); }
 });
 

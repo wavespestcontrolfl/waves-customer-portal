@@ -251,7 +251,7 @@ describeDb('Technician training dates (PostgreSQL)', () => {
       expect((await decide('undone', 'Nothing to undo')).status).toBe(409);
       expect((await decide('cleared', 'Rode along on five visits')).status).toBe(201);
       expect((await decide('cleared', 'Twice')).status).toBe(409);
-      expect(await pest()).toMatchObject({ cleared: true, openItems: ['field days', 'ID card'] });
+      expect(await pest()).toMatchObject({ cleared: true, openItems: ['field days', 'training hours', 'ID card'] });
       expect((await decide('undone', 'Needs another week')).status).toBe(201);
       const after = await pest();
       expect(after.cleared).toBe(false);
