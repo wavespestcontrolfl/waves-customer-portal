@@ -106,7 +106,7 @@ it('Custom P&L opens on this year so far and never asks the server while a date 
 
 it('Add equipment with no purchase date says what is missing beside Save and sends nothing; with all three it saves', async () => {
   render(<EquipmentTab />);
-  fireEvent.click(await screen.findByRole('button', { name: '+ Add Equipment' }));
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add equipment' }));
   fireEvent.change(screen.getByLabelText('Name *'), { target: { value: 'Sample spreader' } });
   fireEvent.change(screen.getByLabelText('Cost *'), { target: { value: '450' } });
   const save = screen.getByRole('button', { name: 'Save' });
@@ -115,7 +115,7 @@ it('Add equipment with no purchase date says what is missing beside Save and sen
   expect(messageBefore(save)).toHaveTextContent('Enter a name, a purchase date and a purchase cost.');
   expect(posts()).toHaveLength(0);
 
-  fireEvent.change(screen.getByLabelText('Purchase Date'), { target: { value: '2026-11-02' } });
+  fireEvent.change(screen.getByLabelText('Purchase date'), { target: { value: '2026-11-02' } });
   fireEvent.click(save);
   await waitFor(() => expect(posts()).toEqual([{ path: '/admin/tax/equipment', method: 'POST' }]));
   expect(screen.queryByText('Enter a name, a purchase date and a purchase cost.')).not.toBeInTheDocument();

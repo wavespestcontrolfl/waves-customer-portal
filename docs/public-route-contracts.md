@@ -1983,7 +1983,11 @@ email that linked the draft — is the customer's) still reaches the idempotent
 replay. No message is sent on the refusal: the refusal retires the open
 abandoned-booking recovery intents carrying that HMAC-verified draft id (only the id — neither the typed nor the stored contact ever widens it), and
 `/api/booking/capture-intent` writes such a handoff's row already suppressed
-(and retires any staged for the draft). Every accepted capture-intent request
+(and retires any staged for the draft). A one-time or estimate-originated booking
+link still stages no row; when its body carries a valid HMAC pair
+(`pricing_estimate_id`, `estimate_token`), the quote tool text still waiting for
+that estimate (`quote_wizard_texts`) is marked `checkout_started` and never goes.
+The typed phone never selects a row there. Every accepted capture-intent request
 answers one constant `200 {"ok": true}` — no `skipped`, `created`/`updated` or
 `intent_id` fields — whatever was staged, skipped, suppressed or errored (the
 clients are fire-and-forget and read no body), so it is no probe for whether a
@@ -6888,6 +6892,20 @@ wizard's existing refresh rule (2026-06-12), which this gate does not
 change. No new request field, no new response field, no new auth surface,
 no migration.
 
+Form draft made minutes ago, and the text that waits (owner 2026-12-21;
+DARK behind `GATE_QUOTE_TOOL_TEXT_SINCE`, an ISO time with a zone; unset or
+future = everything above, unchanged). A web-form draft made after that time
+also steps aside before it is 30 minutes old, when it was written
+only by the form's own automation (its stamp equals the row's `updated_at`),
+and the form's own lead is found (linked, or by customer when the empty draft
+is not linked), new, unassigned, with no activity by a person. The run locks those drafts while it writes its own estimate and
+still never writes them. The run sends no text: it writes a waiting row, and
+ten minutes later a job sends the same "your quote is ready" text
+(`quote_wizard_booking_invite`), at most one per phone in 24 hours, and
+only when the person has not booked, accepted, added a card, paid or been in
+touch (`server/services/quote-text-stops.js`). No new request or
+response field, no new auth surface.
+
 Street key under the same gate: while `GATE_WIZARD_SUPERSEDES_FORM_DRAFT`
 is on, every public route that compares street lines with the shared key
 (`streetKeyNoUnit`, `server/services/lead-address-unverified.js`) reads six
@@ -11661,6 +11679,8 @@ Photo assessment staff edits (owner 2026-12-20 `"hide a finding, reword the summ
 Email-first third-party contract sending (`GATE_CONTRACT_THIRD_PARTY_SEND`, owner 2026-12-19 `"do what you rec"` -> email first, ships DARK by default, `$0/mo`, migration `20261219183000_contract_third_party_recipients.js`; `server/config/feature-gates.js`, `server/config/contract-third-party.js`, `server/routes/admin-document-templates.js`, `server/routes/contracts-public.js`, `server/services/contracts.js`, `server/services/document-contract-delivery.js`, `server/services/contract-signed-email.js`, `server/services/pdf/contract-pdf.js`):
 - `GATE_CONTRACT_THIRD_PARTY_SEND` (`contractThirdPartySendLive()` in `server/config/feature-gates.js`, strict `'true'`, owner-flip customer-comms gate): when off, third-party creation (`403 THIRD_PARTY_SEND_DISABLED`) and third-party delivery (`403 THIRD_PARTY_SEND_DISABLED`) fail closed, admin template list returns `thirdPartyEnabled: false`, and customer-addressed contracts stay unchanged.
 - `GET /api/contracts/:token` and `POST /api/contracts/:token/sign` (public token routes): add `recipientType`, `recipientRole`, `signingAuthorityAttested`, `signingAuthorityAttestedAt`, and (for `third_party` rows only) `customerDisplayName` from `document_variables_snapshot.customer.name`, while redacting `recipientEmail` and `recipientPhone` to `null` on public non-customer responses (`includeAudit === false`). Both `GET /api/contracts/:token` and `POST /api/contracts/:token/sign` refuse open quarantined `legacy_unverified` contracts (`409 LEGACY_RECIPIENT_UNVERIFIED`). `POST /api/contracts/:token/sign` requires `agreeSigningAuthority: true` (`400` otherwise) for `third_party` non-AutoPay contracts and records `signing_authority_attested = true` + `signing_authority_attested_at`. Third-party delivery is strictly email-only (`422 THIRD_PARTY_SMS_UNAVAILABLE` on SMS), never falls back to customer email/phone, is excluded from automated reminders, closeout unsigned-agreement banners/emails, SMS composer links, and customer contact/email fan-outs.
+
+Spoken Intelligence Bar commands, short path (`GATE_IB_VOICE_FAST`, owner "yes" 2026-12-21, ships DARK by default; each command is a paid model call under 1 cent, inside a `$25/mo` limit the server checks first; `server/config/feature-gates.js`, `server/routes/admin-intelligence-bar.js`, `server/services/intelligence-bar/voice-fast.js`): admin only. `POST /api/admin/intelligence-bar/query` may answer a spoken command with a confirm card or one question, and then adds `voiceFast: true` to its response. No public route is added or modified, and no public response reads this gate.
 
 Photo assessment report text from Send report (`GATE_ASSESSMENT_ESTIMATE_PAGE`, owner 2026-12-20 `"go ahead and build"`, ships DARK by default, about `$0.0083` a text segment at 1 or 2 segments, under `$0.10/mo` at about four sends a month, data-only migration `20261220100000_assessment_report_link_sms_template.js`; `server/config/feature-gates.js`, `server/routes/admin-photo-assessments.js`, `server/services/assessment-report-text.js`, `server/services/messaging/validators/send-window.js`, `server/routes/admin-sms-templates.js`):
 - `GATE_ASSESSMENT_ESTIMATE_PAGE` (`assessmentEstimatePageLive()` in `server/config/feature-gates.js`, strict `'true'`, owner-flip customer-comms gate): admin-only changes. `POST /api/admin/photo-assessments/:type/:id/send-report` (guarded by `requireAdmin`) accepts `method` (`email` by default, `sms`, or `both`; anything else is `400`) and `phone`; a request that includes a text is refused `403 GATE_DARK` while off, before the report link is minted. Its response adds `channels: { email?, sms? }`, each `{ sent, blocked, uncertain, error }`; `success`, `sent`, `blocked`, `error`, `reportUrl` and `expiresAt` keep their meaning. `GET /api/admin/photo-assessments/:type/:id` adds `assessment.can_text_report`. The text is `sms_templates` row `assessment_report_link`, sent through `send-customer-message.js` (purpose `estimate_followup`, entry point `admin_assessment_report_send`, an operator send). Only an absent `email` or `phone` means the stored contact: one posted blank, null or not as text is `400`, and so is a posted `method` that is not one of the three strings. A saved number is texted as the linked customer only while it is the number on that customer's record; any other number is sent without that link, and is refused (`blocked`, opted out) when any customer who holds it, in any stored phone format, has texts turned off; the shared sender's stop list and its own checks still apply. A number typed at the send carries consent source `admin_assessment_report_send_staff_entered`. One assessment is texted to one number at most once a minute (`sms_send_claims`); a second request inside the minute reads `uncertain` (the first may have sent, be sending, or be unsure), with wording that says to check the conversation. The template must keep `Reply STOP to opt out.` (keep-list, `docs/sms-stop-line-policy.md`): the template editor refuses an edit that drops it, and a body without it is not sent. Off = the email-only send it was. No public routes added or modified: `GET /api/public/lawn-diagnostic/:token` and `GET /api/public/pest-identifier/:token` are unchanged.

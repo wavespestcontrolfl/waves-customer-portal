@@ -7187,7 +7187,7 @@ router.post('/:id/refund', billingAccess(customerOfProfile), async (req, res, ne
     }, true);
     const StripeService = require('../services/stripe');
     const result = await StripeService.refund(paymentId, { amount, reason });
-    await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment' });
+    await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment', paymentId: result.stripe_refund_id });
     res.json(refundForCaller(req, result));
   } catch (err) {
     await alertUnsettledTechRefund(req, payment);

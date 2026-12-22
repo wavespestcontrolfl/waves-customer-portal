@@ -182,6 +182,29 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect((await bells()).map((row) => row.title)).toEqual(["Billing — check Synthetic Payer's $480.00 prepay tap"]);
   });
 
+  test('a retried payment notice rings once, a second payment of the same amount rings too, and other actions ring again once closed', async () => {
+    const { alertTechBilling } = require('../services/tech-billing');
+    const req = { techRole: 'technician', technicianId: mockTech.id, technician: mockTech };
+    const invoice = await invoiceFor(mockTech.id);
+    const ring = (fields) => alertTechBilling(req, { invoice, what: '$480.00 prepay tap', did: 'took it by Tap to Pay', ...fields });
+    await ring({ paymentId: 'pi_one' });
+    await ring({ paymentId: 'pi_one' });
+    expect(await bells()).toHaveLength(1);
+    await ring({ paymentId: 'pi_two' });
+    expect(await bells()).toHaveLength(2);
+    await trx('notifications').where('title', 'like', 'Billing — check%').update({ done_at: new Date() });
+    await ring({ paymentId: 'pi_one' });
+    expect(await bells()).toHaveLength(2);
+
+    const unconfirmed = { what: 'unconfirmed card charge', did: 'charged the saved card and the result needs checking in Stripe' };
+    await ring(unconfirmed);
+    await ring(unconfirmed);
+    expect(await bells()).toHaveLength(3);
+    await trx('notifications').where('title', 'like', 'Billing — check%').update({ done_at: new Date() });
+    await ring(unconfirmed);
+    expect(await bells()).toHaveLength(4);
+  });
+
   test('a customer moved to another technician after the route check keeps the payment and the void from landing', async () => {
     const other = await technician(true);
     // The move happens at the write itself, after billingAccess let the request in.
@@ -228,7 +251,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
   });
 
   describe('refunds', () => {
-    beforeEach(() => { mockRefund.mockReset().mockResolvedValue({ id: 'pay', status: 'paid', refund_amount: '40.00', refund_issued_amount: '40.00', metadata: { secret: 1 }, stripe_payment_intent_id: 'pi_x' }); });
+    beforeEach(() => { mockRefund.mockReset().mockResolvedValue({ id: 'pay', status: 'paid', refund_amount: '40.00', refund_issued_amount: '40.00', metadata: { secret: 1 }, stripe_payment_intent_id: 'pi_x', stripe_refund_id: 're_one' }); });
     async function paymentFor(customerId, fields = {}) {
       const [row] = await trx('payments').insert({
         id: randomUUID(), customer_id: customerId, amount: 120, status: 'paid', processor: 'stripe', payment_date: etDateString(), description: 'Synthetic payment', stripe_payment_intent_id: `pi_${randomUUID()}`, ...fields,
@@ -246,6 +269,15 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
       expect(mockRefund).toHaveBeenCalledWith(payment.id, expect.objectContaining({ amount: 40 }));
       const bell = (await bells()).find((row) => row.title === 'Billing — check Synthetic Payer\'s $40.00 refund');
       expect(bell.link).toBe(`/admin/customers?customerId=${customerId}&tab=billing`);
+    });
+
+    test('a second part-refund of the same amount on the same payment rings too', async () => {
+      const customerId = await customerOn(mockTech.id);
+      const payment = await paymentFor(customerId);
+      await refund(customerId, payment.id);
+      mockRefund.mockResolvedValue({ id: 'pay', status: 'paid', refund_amount: '80.00', refund_issued_amount: '40.00', stripe_refund_id: 're_two' });
+      await refund(customerId, payment.id);
+      expect((await bells()).filter((row) => row.title.endsWith('$40.00 refund'))).toHaveLength(2);
     });
 
     test('refused, with nothing sent to Stripe: another route, the switch off, a payer\'s payment, another customer\'s payment', async () => {

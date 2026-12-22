@@ -88,8 +88,10 @@ const money = (amount) => `$${(Number(amount) || 0).toFixed(2)}`;
 // already committed, so a failed bell is logged and never fails the request.
 //   what: the thing to check, e.g. "$120.00 cash payment"
 //   did:  what the technician did, e.g. "recorded it"
+//   paymentId: the payment or refund it is about, when there is one: a retry stays quiet, a second one always rings.
+//              Without one, the same action on the same invoice rings again only once its bell is closed.
 // About an invoice, or (a refund: the payment may have none) about `customerId`.
-async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did }) {
+async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did, paymentId }) {
   if (!isTechnicianRequest(req)) return;
   const about = invoice
     ? { on: ` on invoice ${invoice.invoice_number || 'with no number'}`, link: `/admin/invoices?invoice=${invoice.id}`, subject: { type: 'invoice', id: String(invoice.id) } }
@@ -106,7 +108,7 @@ async function alertTechBilling(req, { invoice, customerId = invoice?.customer_i
       subject: about.subject,
       doneWhen: 'admin_reviewed',
       who: 'person',
-    }, { bell: true, metadata: { technicianId: req.technicianId, customerId } });
+    }, { bell: true, dedupeKey: `tech-billing:${about.subject.id}:${paymentId || what}`, dedupeOpenOnly: !paymentId, metadata: { technicianId: req.technicianId, customerId } });
   } catch (err) {
     logger.error(`[tech-billing] admin bell failed for ${about.subject.type} ${about.subject.id} (technician ${req.technicianId}): ${err.message}`);
   }
@@ -150,9 +152,9 @@ function refundForCaller(req, { id, status, refund_status, refund_amount, refund
 // the outcome is known. The admins hear about that one too.
 async function alertUnsettledTechRefund(req, payment) {
   if (!payment || !isTechnicianRequest(req)) return;
-  const row = await db('payments').where({ id: payment.id }).first(db.raw("metadata::jsonb ->> 'pending_refund_key' as pending")).catch(() => ({ pending: 'unreadable' }));
+  const row = await db('payments').where({ id: payment.id }).first(db.raw("metadata::jsonb ->> 'pending_refund_key' as pending")).catch(() => ({ pending: `unreadable:${payment.id}` }));
   if (!row?.pending) return;
-  await alertTechBilling(req, { customerId: payment.customer_id, what: 'unfinished refund', did: 'started a refund and Stripe has not confirmed it' });
+  await alertTechBilling(req, { customerId: payment.customer_id, what: 'unfinished refund', did: 'started a refund and Stripe has not confirmed it', paymentId: row.pending });
 }
 
 // Runs a technician's write and rings once for what it committed (the writer calls noteCommitted): not for a repeat or
@@ -168,17 +170,17 @@ async function bellForCommitted(req, write, bellOf) {
 
 // An annual prepay a technician collected at the visit without a billing route: Tap to Pay, or account credit that
 // covered it when the tap was started. Any other visit invoice keeps the ordinary payment notice.
-async function alertTechPrepay(req, invoice, { what, did }) {
+async function alertTechPrepay(req, invoice, { what, did, paymentId }) {
   if (!isTechnicianRequest(req) || !(await isPrepayInvoice(invoice).catch(() => true))) return;
-  await alertTechBilling(req, { invoice, what, did });
+  await alertTechBilling(req, { invoice, what, did, paymentId });
 }
 
 // Once per tapped payment, from the Stripe webhook: the payment names who started the tap.
-async function alertTappedPrepay({ metadata, amount_received: received, amount }, invoice) {
+async function alertTappedPrepay({ id: paymentId, metadata, amount_received: received, amount }, invoice) {
   if (metadata?.source !== 'tap_to_pay' || !metadata.tech_user_id) return;
   const technician = await db('technicians').where({ id: metadata.tech_user_id }).first('id', 'name', 'role').catch(() => null);
   await alertTechPrepay({ techRole: technician?.role, technicianId: technician?.id, technician }, invoice, {
-    what: `${money((received || amount) / 100)} prepay tap`, did: 'took it by Tap to Pay',
+    what: `${money((received || amount) / 100)} prepay tap`, did: 'took it by Tap to Pay', paymentId,
   });
 }
 
