@@ -52,8 +52,14 @@ function LocationProbe() {
   return <div data-testid="location">{`${pathname}${search}`}</div>;
 }
 
-function renderAlerts(initialEntry = "/admin/alerts", role = "admin") {
+// The row helpers read the staff role from the sign-in token, as the bell does.
+function signIn(role) {
+  localStorage.setItem("waves_admin_token", `h.${btoa(JSON.stringify({ role })).replace(/=+$/, "")}.s`);
   localStorage.setItem("waves_admin_user", JSON.stringify({ id: "u1", role }));
+}
+
+function renderAlerts(initialEntry = "/admin/alerts", role = "admin") {
+  signIn(role);
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <Routes>
@@ -216,7 +222,7 @@ describe("AdminAlertsPage", () => {
     expect(await screen.findByText("Old standing alert")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Updated standing alert")).toBeInTheDocument();
-    expect(screen.getByText(/reloaded the latest version/i)).toBeInTheDocument();
+    expect(screen.getByText(/the list was refreshed/i)).toBeInTheDocument();
   });
 
   it("paginates Feed using server next token and before query param", async () => {
@@ -423,7 +429,7 @@ describe("AdminAlertsPage", () => {
       feedRow({ areaChip: "Comms", customer: { id: "c1", name: "Riley Test" } }),
       feedRow({ id: "n-2", title: "Billing daily", category: "billing", link: "/admin/dispatch?tab=board", metadata: { subject: { id: "forgotten-money-daily" } } }),
     ] });
-    localStorage.setItem("waves_admin_user", JSON.stringify({ id: "u1", role: "admin" }));
+    signIn("admin");
     render(
       <MemoryRouter initialEntries={["/admin/alerts?tab=feed"]}>
         <Routes>
@@ -437,6 +443,96 @@ describe("AdminAlertsPage", () => {
     expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/admin/today/more#notifications");
     fireEvent.click(screen.getAllByRole("button", { name: "Open" })[1]);
     expect(screen.getByTestId("location")).toHaveTextContent("/admin/dispatch?tab=schedule&view=follow-ups");
+  });
+
+  // The Feed's list comes from `rows()`; every other call goes to `answer(path, options)`.
+  function serveRows(rows, answer = () => ({ success: true })) {
+    adminFetch.mockImplementation(async (url, options) => {
+      if (String(url).startsWith("/admin/notifications?")) return { notifications: rows(), hasMore: false, next: null };
+      return answer(String(url), options);
+    });
+  }
+  const callsTo = (part) => adminFetch.mock.calls.filter(([url]) => String(url).includes(part));
+
+  it("runs a row's own buttons from the Feed: Call keeps the alert open, a closing button removes it", async () => {
+    const id = "7d9f0c1e-0000-4000-8000-000000000001";
+    let version = "v1";
+    const actions = [{ id: "call", label: "Call" }, { id: "called_back", label: "Called back" }];
+    serveRows(() => [feedRow({ id, version, actions })], (url) => {
+      if (url.endsWith("/actions/call")) { version = "v2"; return { success: true, message: "Calling your phone.", open: true }; }
+      return { success: true, message: "Marked called back." };
+    });
+    renderAlerts("/admin/alerts?tab=feed");
+    fireEvent.click(await screen.findByRole("button", { name: "Call" }));
+    expect(await screen.findByText("Calling your phone.")).toBeInTheDocument();
+    expect(JSON.parse(callsTo("/actions/call")[0][1].body)).toEqual({ version: "v1" });
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
+    await waitFor(() => expect(callsTo("/admin/notifications?")).toHaveLength(2));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Called back" }));
+    expect(await screen.findByText("Marked called back.")).toBeInTheDocument();
+    expect(JSON.parse(callsTo("/actions/called_back")[0][1].body)).toEqual({ version: "v2" });
+    expect(screen.queryByRole("button", { name: "Call" })).toBeNull();
+  });
+
+  it("asks before a button that has a prompt, and says when the server refuses or fails it", async () => {
+    let failure = Object.assign(new Error("x"), { status: 500 });
+    serveRows(() => [feedRow({ actions: [{ id: "send", label: "Send", prompt: "Send this text?" }] })], () => { throw failure; });
+    renderAlerts("/admin/alerts?tab=feed");
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    expect(screen.getByText("Send this text?")).toBeInTheDocument();
+    expect(callsTo("/actions/")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/Couldn.t do that/)).toBeInTheDocument();
+
+    failure = Object.assign(new Error("changed"), { status: 409, details: { error: "changed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/That alert changed/)).toBeInTheDocument();
+    await waitFor(() => expect(callsTo("/admin/notifications?")).toHaveLength(2));
+  });
+
+  it("offers Text beside Open, the full text, and the voicemail player", async () => {
+    serveRows(() => [
+      feedRow({ id: "sms-1", category: "inbound_sms", link: "/admin/communications?thread=t1", detail: "The whole message." }),
+      feedRow({
+        id: "vm-1", category: "voicemail_callback", title: "Voicemail",
+        metadata: { triggerKey: "customer_voicemail_callback", payload: { callLogId: "7d9f0c1e-0000-4000-8000-000000000002" } },
+      }),
+    ]);
+    signIn("admin");
+    render(
+      <MemoryRouter initialEntries={["/admin/alerts?tab=feed"]}>
+        <Routes>
+          <Route path="/admin/alerts" element={<AdminAlertsPage />} />
+          <Route path="/admin/communications" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findAllByRole("button", { name: /Listen/ })).toHaveLength(1);
+    expect(screen.queryByText("The whole message.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show full text" }));
+    expect(screen.getByText("The whole message.")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Open" }).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "Text" }));
+    expect(screen.getByTestId("location")).toHaveTextContent("/admin/communications?thread=t1&focus=reply");
+  });
+
+  it("reopens a recently done alert and brings it back to the Feed", async () => {
+    let open = [];
+    const doneRow = { id: "d-1", title: "Closed by mistake", done_at: new Date().toISOString(), done_at_token: "tok-1", reopenable: true };
+    serveRows(() => open, (url) => {
+      if (url.endsWith("/done")) return { notifications: [doneRow], next: null };
+      if (url.endsWith("/reopen")) open = [feedRow({ id: "d-1", title: "Closed by mistake" })];
+      return { success: true };
+    });
+    renderAlerts("/admin/alerts?tab=feed");
+    expect(await screen.findByText("No open notifications.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Recently done" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reopen" }));
+    expect(await screen.findByRole("button", { name: "Done" })).toBeInTheDocument();
+    expect(JSON.parse(callsTo("/d-1/reopen")[0][1].body)).toEqual({ doneAt: "tok-1" });
+    expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
   });
 
   it("keeps filtering Stale visits after Oldest first paging without refetching on search", async () => {

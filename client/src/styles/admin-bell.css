@@ -23,7 +23,8 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-trigger:hover {
   color: #f8fafc;
 }
 
-.admin-bell-panel {
+/* .admin-bell-tokens: the same colors for bell parts used on a page (Alerts Feed). */
+:is(.admin-bell-panel, .admin-bell-tokens) {
   --bell-bg: #ffffff;
   --bell-page: #f3f7fa;
   --bell-surface-soft: #eef4f9;
@@ -38,7 +39,9 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-trigger:hover {
   --bell-danger: #b91c1c;
   --bell-danger-bg: rgba(185, 28, 28, 0.1);
   --bell-shadow: -4px 0 24px rgba(27, 44, 91, 0.14);
+}
 
+.admin-bell-panel {
   position: fixed;
   z-index: 9999;
   display: flex;
@@ -50,7 +53,8 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-trigger:hover {
   line-height: 1.45;
 }
 
-html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
+html.admin-app[data-admin-theme="dark"] .admin-bell-panel,
+html.admin-app[data-admin-theme="dark"] .admin-bell-tokens {
   --bell-bg: #161b22;
   --bell-page: #10141a;
   --bell-surface-soft: #1f2631;
@@ -637,4 +641,19 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 
 .admin-bell-settings-link:hover {
   background: var(--bell-accent-soft);
+}
+
+/* On a page (Alerts Feed) there is room below: buttons and done titles wrap instead of being cut off. */
+.admin-bell-tokens .admin-bell-actions {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
+.admin-bell-tokens .admin-bell-done-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.admin-bell-tokens .admin-bell-footer-block {
+  padding-inline: 0;
 }
