@@ -105,8 +105,8 @@ const REQUEST_ORIGIN = {
   customer_portal_reschedule: "From the customer portal",
 };
 const inWords = (code) => String(code || "").replace(/_/g, " ");
-const isCallRequest = (item) => item.kind === "request" && item.requestedService === "estimate_callback_request";
-const rowLabel = (item) => (isCallRequest(item) ? "Call requested" : KIND_LABEL[item.kind]);
+const isPhoneAsk = (item) => item.kind === "request" && item.requestedService === "estimate_callback_request";
+const rowLabel = (item) => (isPhoneAsk(item) ? "Call requested" : KIND_LABEL[item.kind]);
 
 // The customer pressed "call me" on an estimate: there is no message to quote.
 function CallRequestDetails({ item }) {
@@ -120,7 +120,7 @@ function CallRequestDetails({ item }) {
 }
 
 function RequestDetails({ item }) {
-  if (isCallRequest(item)) return <CallRequestDetails item={item} />;
+  if (isPhoneAsk(item)) return <CallRequestDetails item={item} />;
   const origin = REQUEST_ORIGIN[item.source];
   const meta = [origin || (item.source && `From ${inWords(item.source)}`), inWords(item.category), item.urgency === "urgent" && "urgent"]
     .filter(Boolean)
@@ -334,7 +334,7 @@ function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply
   const hasCustomer = Boolean(item.customer?.id);
   const canReply = Boolean(replyHref(item.customer));
   // They asked for a call and wrote nothing in the portal: Call takes the place of Reply in portal.
-  const wantsCall = isCallRequest(item);
+  const wantsCall = isPhoneAsk(item);
   const canPortalReply = replies && hasCustomer && !wantsCall && REPLY_KINDS.includes(item.kind);
   const [replying, setReplying] = useState(false);
   return (
