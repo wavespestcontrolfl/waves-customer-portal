@@ -681,6 +681,7 @@ async function findAutoSendCustomerConflict(database, estimate) {
   if (!estimate?.customer_id || !estimate?.created_at) return null;
   const createdAt = new Date(estimate.created_at);
   if (Number.isNaN(createdAt.getTime())) return null;
+  if (await require('./estimate-automation-duplicates').newerWizardQuote(database, estimate)) return 'newer_wizard_quote';
   const { whereLiveBooking } = require('./admin-alert-relevance');
   const rawLaterVisits = await whereLiveBooking(database('scheduled_services').where({ customer_id: estimate.customer_id }).where('created_at', '>', createdAt))
     .select(
@@ -907,6 +908,7 @@ module.exports = {
   visitDisplayAddress,
   attachVisitPropertyAddresses,
   claimLeadEstimateAutoSend,
+  findAutoSendCustomerConflict,
   isStaleAutoSendClaim,
   staleAutoSendRecoveryDecision,
   leadEstimateAutoSendConfigFromEnv,

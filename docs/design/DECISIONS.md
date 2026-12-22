@@ -3764,6 +3764,12 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints, payloads, the 30-second refresh and its guards, the lock on every card while one action runs, paging, both links, and the confirmation before every send or reject.
 **Next** Shadow and Dispatch, one pull request each.
 
+## 2026-12-22 — Referrals: phone-first look
+
+**Decision** Referrals moves from its own inline `D` styles to the shared admin components (owner OK 2026-12-22). Submit referral and Enroll customer are the create actions above the sections; the submit form becomes a dialog, so the Queue opens on the work. Queue, promoter and payout rows are short lists instead of tables that became a tall stack on a phone. Statuses and labels are sentence case, form boxes have visible labels, and program amounts read and edit in dollars.
+**Retained** Endpoints, payloads (amounts still save as whole cents, and an untouched amount goes back as it was read), the inbound and thank-you-note rules, admin-only status buttons, and the page reload after each action.
+**Next** Behavior ships separately: a warning before Submit texts the friend, a customer search in place of the Promoter ID box, and a confirmation on Approve and Reject.
+
 ## 2026-12-22 — Agents Shadow: phone-first look
 
 **Decision** The six exam buttons, which wrapped onto eight rows with their neighbors on a phone, become one swipe row under "Run exam on". Card actions use `ActionSlider` with one-word labels where the confirmation already explains the effect. The four introductory paragraphs are gone. The intent filter is a chip row instead of yellow buttons, because it selects and does not act. "Escalation: always shadow" is a plain tag and pending reviews are amber, so red means a failure or a warning. A search box covers the loaded drafts. The score cards have a heading.
@@ -3787,3 +3793,11 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner asked for logos wherever admin lists a brand, as Integrations does. Files ship in `client/public/brands`, so no logo service sees the vendor list.
 **Retained** Data, endpoints and accessible names. Browser menus show words only, so the picked vendor's logo sits beside the menu.
 **Next** Brands we already hold logos for (social, ads, AI engines, saved cards, lead sources), then money screens, then equipment and products.
+
+## 2026-12-22 — Dashboard numbers: cost to win and kept count plan customers only
+
+**Decision** The one cost to win a customer is now all paid marketing in the last 90 days over the plan customers it won, on the scorecard, the Leads page and the Intelligence Bar. The first-year profit beside it counts the same plan customers. The scorecard's kept row reads "Plan revenue kept": of what plans were worth a month 12 months ago, the share still on a plan.
+**Why** The owner is moving to a short dashboard of growth numbers (approved 2026-12-22). One-time customers made winning a customer look cheaper and keeping one look easier than they are.
+**Supersedes** The 2026-12-20 cost over every customer won.
+**Retained** The Retention section's tile still counts every customer over the chosen dates. Plan rates are today's or the one saved at cancellation, so price changes are not counted.
+**Revisit if** plan rates are stored by month far enough back to read 12 months of real history.

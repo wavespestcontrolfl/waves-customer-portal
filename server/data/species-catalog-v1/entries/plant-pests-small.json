@@ -1975,5 +1975,584 @@
       "outcome": "manageable",
       "recovery_note": "Russeted rind stays marked, but it is cosmetic and new fruit can stay clean."
     }
+  },
+  {
+    "slug": "false-spider-mites",
+    "kind": "organism",
+    "common_name": "False Spider Mites (Flat Mites)",
+    "aka": [
+      "Flat Mites"
+    ],
+    "aliases": [
+      "false spider mite",
+      "false spider mites",
+      "flat mite",
+      "flat mites",
+      "tenuipalpidae",
+      "brevipalpus"
+    ],
+    "scientific_name": "Tenuipalpidae",
+    "rank": "family",
+    "group": "plant-pests-small",
+    "subgroup": null,
+    "site_category": "Plant pests",
+    "stages": [
+      "nymph",
+      "adult"
+    ],
+    "sign_of": [],
+    "traits": [
+      "No webbing, unlike true spider mites",
+      "Browned areas that show on both sides of the leaf",
+      "Flat, tiny red to green specks, mostly under the leaf along the main vein",
+      "Tiny bright red-orange eggs tucked in cracks and along veins, often easier to see than the mites"
+    ],
+    "look_alikes": [
+      {
+        "slug": "spider-mites",
+        "difference": "Spider mites leave pale specks and often fine webbing; false spider mites spin no web and leave browned areas on both sides of the leaf.",
+        "next_photo": "Close-ups of both sides of the same leaf, checking for webbing.",
+        "photo_can_confirm": false
+      }
+    ],
+    "size": "tiny",
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "plant-damage"
+    ],
+    "verdict": "watch",
+    "role": "plant_pest",
+    "risk": "low",
+    "action": "monitor",
+    "season_basis": "observed",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "service": {
+      "line": "tree_shrub",
+      "key": null,
+      "label": "Tree & Shrub Care",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "low",
+    "copy": {
+      "what_it_means": "Tiny flat mites that weaken shrubs such as hibiscus, gardenia, ligustrum and viburnum and leave browned leaves without any webbing. They are too small to confirm from a photo; a technician checks the leaf undersides with a hand lens.",
+      "fact": "They are called false spider mites because they do not spin a web."
+    },
+    "tech_notes": "Use a hand lens along the main vein on the leaf underside; look for red-orange eggs. No webbing does not mean no mites. Some species carry plant viruses, so clean pruners between plants. Per label if treated.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/IN685",
+      "https://blogs.ifas.ufl.edu/miamidadeco/2025/06/05/common-mites-affecting-ornamental-crops-and-their-management/"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). IN685 says symptoms are more common in spring, summer and fall.",
+      "approval_hash": "4d743e8600956dd9826773fb26ce0d9abd7ff19ae0b1a57be405f2ac819ff0ed"
+    }
+  },
+  {
+    "slug": "broad-mite",
+    "kind": "organism",
+    "common_name": "Broad Mite",
+    "aka": [],
+    "aliases": [
+      "broad mite",
+      "broad mites",
+      "polyphagotarsonemus latus"
+    ],
+    "scientific_name": "Polyphagotarsonemus latus",
+    "rank": "species",
+    "group": "plant-pests-small",
+    "subgroup": null,
+    "site_category": "Plant pests",
+    "stages": [
+      "nymph",
+      "adult"
+    ],
+    "sign_of": [],
+    "traits": [
+      "Newest leaves and buds come out twisted, hardened and curled down",
+      "New leaves can turn coppery or purplish",
+      "Shoots stay short and side buds break more than normal",
+      "The mite itself is far too small to see without a strong hand lens"
+    ],
+    "look_alikes": [
+      {
+        "slug": "chilli-thrips",
+        "difference": "Both twist and bronze new growth; only a hand lens tells them apart: slender yellow thrips, or pale, oval mites.",
+        "next_photo": "A close-up of the newest leaves, top and underside.",
+        "photo_can_confirm": false
+      },
+      {
+        "slug": "spider-mites",
+        "difference": "Broad mites distort the newest growth; spider mites speckle older leaves and often leave fine webbing.",
+        "next_photo": "One photo of the newest leaves and one of the older leaves on the same branch.",
+        "photo_can_confirm": false
+      }
+    ],
+    "size": "tiny",
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "plant-damage"
+    ],
+    "verdict": "watch",
+    "role": "plant_pest",
+    "risk": "low",
+    "action": "monitor",
+    "season_basis": "year_round",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [],
+    "service": {
+      "line": "tree_shrub",
+      "key": null,
+      "label": "Tree & Shrub Care",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "low",
+    "copy": {
+      "what_it_means": "A microscopic mite that twists and stunts the newest growth on many ornamentals, with pittosporum a known target in Florida. Herbicide drift and nutrient problems can look the same, so a technician checks the buds with a strong hand lens before recommending anything.",
+      "fact": "Broad mites can hitch a ride on whiteflies to reach new plants."
+    },
+    "tech_notes": "Needs a 10X or stronger lens; look in buds and on the undersides of the newest leaves. Rule out chilli thrips, herbicide injury and boron shortage before naming it. Per label if treated.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/IN340",
+      "https://blogs.ifas.ufl.edu/miamidadeco/2025/06/05/common-mites-affecting-ornamental-crops-and-their-management/"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). No UF/IFAS page gives a monthly pattern outdoors here, so no peak is listed.",
+      "approval_hash": "6c06618f4a373cf741a484bf2634d5f993a40bd5416bf051bed0801f5ce40bd7"
+    }
+  },
+  {
+    "slug": "leafhoppers",
+    "kind": "organism",
+    "common_name": "Leafhoppers",
+    "aka": [
+      "Two-spot Cotton Leafhopper",
+      "Cotton Jassid"
+    ],
+    "aliases": [
+      "leafhopper",
+      "leafhoppers",
+      "leaf hopper",
+      "leaf hoppers",
+      "two-spot cotton leafhopper",
+      "cotton jassid",
+      "amrasca biguttula"
+    ],
+    "scientific_name": "Cicadellidae",
+    "rank": "family",
+    "group": "plant-pests-small",
+    "subgroup": null,
+    "site_category": "Plant pests",
+    "stages": [
+      "nymph",
+      "adult"
+    ],
+    "sign_of": [],
+    "traits": [
+      "Small, slim, pale green insect that hops away when the leaf is disturbed",
+      "Sits on the underside of leaves",
+      "Leaf edges turn yellow or bronze, then dry out, and leaves cup downward",
+      "Two-spot cotton leafhopper has one dark spot near the tip of each wing"
+    ],
+    "look_alikes": [
+      {
+        "slug": "azalea-lace-bug",
+        "difference": "Leafhoppers are slim, green and hop, and scorch leaf edges; lace bugs have clear, lacy wings and leave dark specks under the leaf.",
+        "next_photo": "The leaf underside, close enough to show the insect and any dark specks.",
+        "photo_can_confirm": true
+      },
+      {
+        "slug": "spider-mites",
+        "difference": "Leafhoppers scorch and curl leaf edges; spider mites speckle the whole leaf and often leave fine webbing.",
+        "next_photo": "Both sides of a damaged leaf in good light.",
+        "photo_can_confirm": true
+      }
+    ],
+    "size": "tiny",
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "plant-damage",
+      "true-bug"
+    ],
+    "verdict": "watch",
+    "role": "plant_pest",
+    "risk": "low",
+    "action": "inspection",
+    "season_basis": "observed",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [
+      3,
+      4,
+      5
+    ],
+    "service": {
+      "line": "tree_shrub",
+      "key": null,
+      "label": "Tree & Shrub Care",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "moderate",
+    "copy": {
+      "what_it_means": "Small sap-feeding insects that hop when disturbed and scorch leaf edges, a look that is easy to mistake for drought. A new one, the two-spot cotton leafhopper, reached Florida in 2024 and feeds on hibiscus. A technician checks the leaf undersides.",
+      "fact": "The two-spot cotton leafhopper is only about 1/16 inch or slightly longer, so its damage is often noticed before the insect."
+    },
+    "tech_notes": "On hibiscus, turn over leaves in the middle and lower plant. Leaf-edge scorch plus hopping green insects separates this from drought or a nutrient problem. UF/IFAS asks for confirmation through the county Extension office, and samples to the state (FDACS-DPI) when numbers are large. Tell the office. Per label if treated.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/IN1470",
+      "https://blogs.ifas.ufl.edu/monroeco/2026/02/06/the-two-spot-cotton-leafhopper-identification-symptoms-and-management/",
+      "https://blogs.ifas.ufl.edu/miamidadeco/2026/10/13/management-considerations-for-the-two-spot-cotton-leafhopper-in-hibiscus-in-florida/"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). The peak is spring in Homestead per the October 2026 UF/IFAS page; no page gives our three counties. Not marked as a regulated pest: the pages read describe other states’ rules for nurseries, not a rule for landscapes here.",
+      "approval_hash": "3ccece63bb25a26f92dbb1aadb2385c316f34c04cc54de3c6cc4a801c9a779a4"
+    }
+  },
+  {
+    "slug": "palm-aphid",
+    "kind": "organism",
+    "common_name": "Palm Aphid",
+    "aka": [],
+    "aliases": [
+      "palm aphid",
+      "palm aphids",
+      "cerataphis brasiliensis"
+    ],
+    "scientific_name": "Cerataphis brasiliensis",
+    "rank": "species",
+    "group": "plant-pests-small",
+    "subgroup": null,
+    "site_category": "Plant pests",
+    "stages": [
+      "nymph",
+      "adult"
+    ],
+    "sign_of": [],
+    "traits": [
+      "Dark brown, shiny, oval disc with a white waxy fringe, about 1/16 inch across",
+      "Looks like a scale or whitefly, not a typical aphid",
+      "Clusters on the unopened spear and the youngest two or three fronds",
+      "Ants, sticky honeydew and black sooty mold nearby"
+    ],
+    "look_alikes": [
+      {
+        "slug": "spiraling-whitefly",
+        "difference": "Palm aphids are dark discs with a neat white fringe on the newest fronds; this whitefly leaves white waxy spirals under fronds.",
+        "next_photo": "A close-up of the discs, and a wide shot showing which fronds they are on.",
+        "photo_can_confirm": true
+      },
+      {
+        "slug": "cycad-aulacaspis-scale",
+        "difference": "Palm aphids are dark with a white fringe and live on true palms; this scale is a white crust on sago and other cycads.",
+        "next_photo": "A close-up of the insects and a wide shot of the whole plant.",
+        "photo_can_confirm": true
+      }
+    ],
+    "size": "tiny",
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "plant-damage",
+      "palm"
+    ],
+    "verdict": "watch",
+    "role": "plant_pest",
+    "risk": "low",
+    "action": "monitor",
+    "season_basis": "observed",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "service": {
+      "line": "tree_shrub",
+      "key": null,
+      "label": "Tree & Shrub Care",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "low",
+    "copy": {
+      "what_it_means": "A small sap-feeder on palms, mostly a concern on young coconut palms, where heavy numbers cause yellowing and slow growth. The sticky honeydew also feeds black sooty mold. A technician checks the spear and youngest fronds, and whether helpful insects are already at work.",
+      "fact": "The palm aphid is easy to miss because it hardly moves and looks more like a whitefly or scale than an aphid."
+    },
+    "tech_notes": "Check the unopened spear and the two or three newest fronds with a lens. Look for ants. Broad insecticides can kill the lady beetle and hover fly larvae that eat it. Per label if treated.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/IN924"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). Reported from Manatee County (IN924). The page says numbers are highest in warmer months without naming them.",
+      "approval_hash": "8f3ab430dd1be56b2a403b43f73c72310e96ce6c6a801cc14c57d49b80fafc94"
+    }
+  },
+  {
+    "slug": "longtailed-mealybug",
+    "kind": "organism",
+    "common_name": "Longtailed Mealybug",
+    "aka": [],
+    "aliases": [
+      "longtailed mealybug",
+      "long tailed mealybug",
+      "long-tailed mealybug",
+      "pseudococcus longispinus"
+    ],
+    "scientific_name": "Pseudococcus longispinus",
+    "rank": "species",
+    "group": "plant-pests-small",
+    "subgroup": "mealybugs",
+    "site_category": "Plant pests",
+    "stages": [
+      "nymph",
+      "adult"
+    ],
+    "sign_of": [],
+    "traits": [
+      "White, waxy, oval insect with two long white threads trailing from the rear",
+      "Found in groups on new growth, leaf bases and leaf undersides",
+      "Sticky honeydew, ants and black sooty mold nearby",
+      "Often on sago palm and other cycads, orchids, citrus and avocado"
+    ],
+    "look_alikes": [
+      {
+        "slug": "mealybug",
+        "difference": "Longtailed mealybugs have two long white tail threads; most other mealybugs have short ones. The long threads can break off.",
+        "next_photo": "A close-up of several insects from the side, showing the tail end.",
+        "photo_can_confirm": true
+      },
+      {
+        "slug": "pink-hibiscus-mealybug",
+        "difference": "Longtailed mealybugs are white with long tails; pink hibiscus mealybugs have a pink body and leave tight, twisted tips.",
+        "next_photo": "A close-up of the insects and of the newest growth.",
+        "photo_can_confirm": false
+      }
+    ],
+    "size": "tiny",
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "crawler",
+      "plant-damage"
+    ],
+    "verdict": "watch",
+    "role": "plant_pest",
+    "risk": "low",
+    "action": "monitor",
+    "season_basis": "year_round",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [],
+    "service": {
+      "line": "tree_shrub",
+      "key": null,
+      "label": "Tree & Shrub Care",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "moderate",
+    "copy": {
+      "what_it_means": "A mealybug with two long tail threads that feeds on sago palms, orchids and many ornamentals. Its honeydew leads to black sooty mold. A technician checks sheltered new growth and leaf bases, since the wax coating protects older insects.",
+      "fact": "It seems to give birth to live young: the eggs hatch the moment they are laid."
+    },
+    "tech_notes": "Check new sago growth, leaf bases and undersides. Young crawlers have no wax yet and are the stage to time any treatment to; good coverage matters. If bodies are pink or tips are tightly twisted, follow the pink hibiscus mealybug entry. Per label if treated.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/IN1149"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). The UF/IFAS sago palm sheet (EP608) that calls it the most common sago mealybug has been retired, so that claim is not made.",
+      "approval_hash": "40705a92225e848e438b8539b2cfe8aa6eca35439da913490f8a8ff33e0437eb"
+    }
   }
 ]

@@ -52,10 +52,11 @@ function netCustomers({ recurringPlansBridge: bridge }, errors) {
   return { ...item, value: signed(net(current), fmtInt), sub: "this month", series: monthSeries(months, net) };
 }
 
-function customersKept({ kpis }, errors) {
-  const item = { id: "retention", label: "Customers kept", format: "pct" };
-  if (kpis?.retention?.pct == null) return missing(item, kpis, errors.kpis);
-  return { ...item, value: pct(kpis.retention.pct), sub: (kpis.periodLabel || "this period").toLowerCase(), series: null };
+// Of what plans were worth a month 12 months ago, the share still on a plan. One-time customers are left out.
+function planRevenueKept({ recurringPlansBridge: bridge }, errors) {
+  const item = { id: "retention", label: "Plan revenue kept", format: "pct" };
+  if (bridge?.kept?.pct == null) return missing(item, bridge, errors.recurringPlansBridge);
+  return { ...item, value: pct(bridge.kept.pct), sub: "last 12 months", series: null };
 }
 
 // Every plan customer has one address, so a plan customer is a household.
@@ -126,7 +127,7 @@ function routeDay({ opsMetrics }, errors) {
   return { ...item, value: fmtMoney(year.revenuePerRouteDay), sub: "last 12 months", series: null };
 }
 
-// LTV (first-year profit) beside the cost to win a customer: both from paid ads over the last 90 days, so they compare.
+// LTV (first-year profit) beside the cost to win a plan customer: both count plan customers from paid marketing over the last 90 days, so they compare.
 export function lifetimeValuePair(capAlloc, error) {
   const headline = capAlloc?.headline;
   if (headline?.blendedLtv == null || headline.blendedCac == null) {
@@ -141,7 +142,7 @@ export function buildOwnerScorecard(feeds, errors = {}) {
   const rows = [
     routeFill(feeds, errors),
     netCustomers(feeds, errors),
-    customersKept(feeds, errors),
+    planRevenueKept(feeds, errors),
     planHousehold(feeds, errors),
     recurringShare(feeds, errors),
     grossMargin(feeds, errors),
