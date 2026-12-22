@@ -58,6 +58,7 @@ const staffEdits = require('../services/assessment-staff-edits');
 
 let PhotoService;
 try { PhotoService = require('../services/photos'); } catch { PhotoService = null; }
+const estimatePhotoAssessment = require('../services/estimate-photo-assessment');
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -383,6 +384,50 @@ router.post('/:type/:id/link', async (req, res, next) => {
     await db(config.table).where({ id: row.id }).update({ ...updates, updated_at: db.fn.now() });
     logger.info(`[admin-photo-assessments] ${req.params.type} ${row.id} linked ${JSON.stringify(updates)}`);
     return res.json({ success: true, ...updates });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// POST   /api/admin/photo-assessments/:type/:id/estimate  { estimate_id }
+// DELETE /api/admin/photo-assessments/:type/:id/estimate/:estimateId
+//
+// Put this assessment on its customer's estimate, or take it off
+// (GATE_ASSESSMENT_ESTIMATE_PAGE; services/estimate-photo-assessment.js holds
+// the same-customer, same-home rule). Attaching sends and publishes nothing:
+// the estimate page shows the assessment only from the copy the estimate's
+// next send freezes. Taking it off is immediate, and works with the switch off.
+router.post('/:type/:id/estimate', async (req, res, next) => {
+  try {
+    const config = typeConfig(req, res);
+    if (!config) return undefined;
+    if (!estimatePhotoAssessment.enabled()) {
+      return res.status(403).json({ error: 'Assessments on estimates are not turned on yet.', code: 'GATE_DARK' });
+    }
+    const row = await loadRow(config, req.params.id);
+    if (!row) return res.status(404).json({ error: 'Assessment not found' });
+    const refusal = releaseRefusal(config, row, 'put this assessment on an estimate');
+    if (refusal) return res.status(409).json({ error: refusal });
+    const attached = await estimatePhotoAssessment.attachToEstimate({
+      type: req.params.type, assessment: row, estimateId: (req.body || {}).estimate_id, actorId: req.technicianId || null,
+    });
+    if (attached.error) return res.status(attached.status).json({ error: attached.error });
+    logger.info(`[admin-photo-assessments] ${req.params.type} ${row.id} attached to estimate ${attached.estimateId}`);
+    return res.json({ success: true, estimate_id: attached.estimateId });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/:type/:id/estimate/:estimateId', async (req, res, next) => {
+  try {
+    const config = typeConfig(req, res);
+    if (!config) return undefined;
+    const row = await loadRow(config, req.params.id);
+    if (!row) return res.status(404).json({ error: 'Assessment not found' });
+    const removed = await estimatePhotoAssessment.detachFromEstimate({ assessmentId: row.id, estimateId: req.params.estimateId });
+    if (removed) logger.info(`[admin-photo-assessments] ${req.params.type} ${row.id} taken off estimate ${req.params.estimateId}`);
+    return res.json({ success: true, removed });
   } catch (err) {
     return next(err);
   }

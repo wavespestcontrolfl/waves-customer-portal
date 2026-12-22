@@ -290,6 +290,6 @@ function walkthroughPhotosFingerprint(payload) {
 module.exports = {
   PHOTOS_TABLE, SNAPSHOTS_TABLE, PHOTO_ORDER, isUuid, operationalError,
   walkthroughPhotosEnabled, walkthroughAiEnabled, parseJson, sameHome, holderMatches,
-  classifyRowsForFreeze, freezeWalkthroughPhotosForEstimate, publishWalkthroughPhotos,
+  classifyRowsForFreeze, freezeWalkthroughPhotosForEstimate, publishWalkthroughPhotos, copyIsCurrent,
   walkthroughPhotosDocBlock, walkthroughFreezeField, walkthroughPhotosFingerprint,
 };
