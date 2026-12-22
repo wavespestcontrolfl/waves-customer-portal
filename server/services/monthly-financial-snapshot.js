@@ -34,6 +34,7 @@ const OFFICE_CATEGORIES = [
   'Office Expenses',
   'Utilities',
   'Software & Technology',
+  'AI Tools',
   'Home Office',
 ];
 
