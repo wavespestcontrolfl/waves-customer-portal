@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ALL_NUMBERS } from "../constants/phoneNumbers";
 import { adminFetch } from "../utils/admin-fetch";
 
@@ -22,14 +22,16 @@ export default function useTechnicianSenders(isTechnician, { fromNumber, setFrom
     const mine = own ? [{ group: "Your number", numbers: [{ number: own.number, formatted: own.formatted, label: "Your Waves number" }] }] : [];
     return [...mine, { group: "Office", numbers: OFFICE }];
   }, [isTechnician, own]);
+  // The number when it may be used, else undefined: the composer never puts back a number cleared below.
   // Nothing is ruled out until the own line is known.
-  const blocked = isTechnician && own !== undefined && Boolean(fromNumber)
-    && !groups.some((g) => g.numbers.some((n) => n.number === fromNumber));
+  const usable = useCallback((number) => (!isTechnician || own === undefined
+    || groups.some((g) => g.numbers.some((n) => n.number === number)) ? number : undefined), [isTechnician, own, groups]);
+  const blocked = Boolean(fromNumber) && !usable(fromNumber);
   useEffect(() => {
     if (!blocked) return;
     setThreadLock(null);
     setFromNumber("");
     setAsk((n) => n + 1);
   }, [blocked, setThreadLock, setFromNumber]);
-  return { groups, ask };
+  return { groups, ask, usable };
 }

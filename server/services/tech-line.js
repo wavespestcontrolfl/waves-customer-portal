@@ -331,8 +331,7 @@ async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from
 
 // The technician's Messages hides money and card texts (owner 2026-11-29); the card and the lock screen do too.
 function textForTechnician(body) {
-  const { hasMoneyWords, hasCardCredentials } = require('./tech-visit-texts');
-  if (hasMoneyWords(body) || hasCardCredentials(body)) return 'A billing message. The office has it.';
+  if (require('./tech-visit-texts').isBillingBody(body)) return 'A billing message. The office has it.';
   return String(body || '').trim();
 }
 

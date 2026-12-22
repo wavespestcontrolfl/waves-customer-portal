@@ -1928,7 +1928,7 @@ export function SmsTab({
   const customerSender = customer && customerMessages.find((message) => message.channel === "sms"
     && message.ourEndpointId?.trim()
     && smsThreadKey(message.contactPhone) === smsThreadKey(customer.phone));
-  const customerSenderNumber = customerSender?.ourEndpointId;
+  const customerSenderNumber = technicianSenders.usable(customerSender?.ourEndpointId);
   const customerSenderLabel = customerSender?.ourEndpointLabel || customerSenderNumber;
   useEffect(() => {
     if (!customer) return;

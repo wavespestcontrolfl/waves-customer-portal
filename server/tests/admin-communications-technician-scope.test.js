@@ -326,13 +326,17 @@ describe('a technician texts from an office line or its own line only (B16)', ()
     expect(allowed({ techRole: 'admin', technician: { id: 'admin-1' } }, OWN_LINE)).toBe(OWN_LINE);
   });
 
-  test('the send route refuses a line outside this rule, and never swaps it for another in silence', () => {
+  test('the send route refuses a line outside this rule, and never swaps it for another in silence', async () => {
     const picked = router._pickedSender;
-    expect(picked(tech, OWN_LINE)).toEqual({ fromNumber: OWN_LINE });
-    expect(picked(tech, '+19412412459')).toEqual({ refusal: expect.objectContaining({ code: 'SENDER_NOT_ALLOWED' }) });
-    expect(picked(tech, '+15555550100').refusal.error).toMatch(/must be a Waves/);
-    expect(picked(tech, undefined)).toEqual({ fromNumber: undefined });
+    const held = jest.spyOn(require('../services/tech-line'), 'lineForTechnician').mockResolvedValue({ number: OWN_LINE });
+    expect(await picked(tech, OWN_LINE)).toEqual({ fromNumber: OWN_LINE });
+    expect(await picked(tech, '+19412412459')).toEqual({ refusal: expect.objectContaining({ code: 'SENDER_NOT_ALLOWED' }) });
+    held.mockResolvedValue(null); // the switch went off, or the technician no longer works in the field
+    expect(await picked(tech, OWN_LINE)).toEqual({ refusal: expect.objectContaining({ code: 'SENDER_NOT_ALLOWED' }) });
+    held.mockRestore();
+    expect((await picked(tech, '+15555550100')).refusal.error).toMatch(/must be a Waves/);
+    expect(await picked(tech, undefined)).toEqual({ fromNumber: undefined });
     const src = require('node:fs').readFileSync(require.resolve('../routes/admin-communications'), 'utf8');
-    expect(src).toMatch(/const \{ fromNumber, refusal \} = pickedSender\(req, requestedFromNumber\);\s+if \(refusal\) return res\.status\(400\)\.json\(refusal\);/);
+    expect(src).toMatch(/const \{ fromNumber, refusal \} = await pickedSender\(req, requestedFromNumber\);\s+if \(refusal\) return res\.status\(400\)\.json\(refusal\);/);
   });
 });

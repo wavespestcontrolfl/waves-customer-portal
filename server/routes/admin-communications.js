@@ -97,8 +97,6 @@ async function technicianTextGuard(req, res, customerId, text) {
 const TECH_HIDDEN_BILLING_TYPE_RE = '(invoice|payment|billing|autopay|dunning|collection|receipt|balance|card_on_file|card_request|card_expir|card_declin|card_fail|card_enroll|prepay|setup_fee|refund|charge|statement|payer|bank_verif|ach_|late_payment)';
 const TECH_HIDDEN_BILLING_BODY_RE = '(\\y(bills?|billed|billing|invoices?|invoiced|charges?|charged|charging|cards?|payments?|pay|pays|paying|paid|payable|refunds?|refunded|prices?|priced|pricing|costs?|balance|balances|owe|owes|owed|owing|autopay|auto-pay|receipts?|deposits?|cash|venmo|zelle|fees?|dues|ach|e-?check|overdue|delinquent|collections?|stripe)\\y|past\\s+due|\\$\\s?[0-9]|\\y[0-9][0-9,]*(\\.[0-9]{1,2})?\\s*(dollars?|bucks)\\y)';
 const TECH_HIDDEN_BILLING_TYPE_JS_RE = new RegExp(TECH_HIDDEN_BILLING_TYPE_RE, 'i');
-const TECH_HIDDEN_BILLING_EXTRA_JS_RE = /\b(?:auto[- ]?pay|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
-const TECH_HIDDEN_FOREIGN_BILLING_RE = /(?<![\p{L}])(?:pag(?:o|os|ar|ue|u[eé]|ó|amos|aron|ado|ada|amento|amentos|ou|uei)|paiements?|pay[ée]e?s?|factura|facturas|fatura|faturas|facture|factures|saldo|saldos|solde|dinero|dinheiro|argent|cobr(?:o|os|ar|amos|aron|ado|ada|anza|é|ó)|tarjeta|cart[aã]o|deuda|d[ií]vida|dette|reembols\p{L}*|rembours\p{L}*)(?![\p{L}])/iu;
 
 function applyTechnicianBillingSmsFilter(query, req) {
   if (!isTechnicianRequest(req)) return query;
@@ -118,12 +116,7 @@ function isTechnicianHiddenBillingMessage(row) {
   }
   if (meta.billingDeliveryCategory) return true;
   const body = String(row?.body || '');
-  if (!body) return false;
-  const { hasMoneyWords, hasCardCredentials } = require('../services/tech-visit-texts');
-  return hasMoneyWords(body)
-    || hasCardCredentials(body)
-    || TECH_HIDDEN_BILLING_EXTRA_JS_RE.test(body)
-    || TECH_HIDDEN_FOREIGN_BILLING_RE.test(body);
+  return Boolean(body) && require('../services/tech-visit-texts').isBillingBody(body);
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -687,7 +680,7 @@ async function sendSmsHandler(req, res, next) {
         error: `Attachments total ${(totalMediaBytes / 1024 / 1024).toFixed(1)}MB, over Twilio's 5MB per-message limit`,
       });
     }
-    const { fromNumber, refusal } = pickedSender(req, requestedFromNumber);
+    const { fromNumber, refusal } = await pickedSender(req, requestedFromNumber);
     if (refusal) return res.status(400).json(refusal);
     // A website-only line texts only someone who already called or texted it.
     const websiteLineBlock = await websiteLineRefusal(fromNumber, to);
@@ -2223,11 +2216,14 @@ function technicianAllowedFromNumber(req, fromNumber) {
 
 // The number the composer picked. A technician texts from an office line or its own tech line only;
 // any other pick is refused: the screen named that number, so another must not be used in silence.
-function pickedSender(req, requested) {
+// Its own line is read again here: the gate, the assignment or the technician's status may have changed since the screen opened.
+async function pickedSender(req, requested) {
   if (!requested) return { fromNumber: requested };
   if (!TWILIO_NUMBERS.findByNumber(requested)) return { refusal: { error: 'fromNumber must be a Waves Twilio number' } };
   const fromNumber = technicianAllowedFromNumber(req, requested);
-  if (fromNumber) return { fromNumber };
+  const techLine = isTechnicianRequest(req) && TWILIO_NUMBERS.fieldTech.some((t) => t.number === normalizePhone(requested));
+  const stillOwn = !techLine || (await technicianSenderOptions(req)).ownLine === normalizePhone(requested);
+  if (fromNumber && stillOwn) return { fromNumber };
   return { refusal: { error: 'You cannot text from that number. Pick your Waves number or an office number.', code: 'SENDER_NOT_ALLOWED' } };
 }
 

@@ -155,7 +155,7 @@ describe('notifyTechLineText', () => {
     }));
   });
 
-  test.each(['How much do I owe you?', 'My card is 4242 4242 4242 4242'])('a billing text stays with the office: %s', async (body) => {
+  test.each(['How much do I owe you?', 'My card is 4242 4242 4242 4242', 'I mailed a check yesterday', 'Ya hice el pago de la factura'])('a billing text stays with the office: %s', async (body) => {
     const inserted = [];
     db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted }) : chain({ first: HOLDER })));
     await techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body });
