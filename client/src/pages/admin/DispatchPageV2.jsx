@@ -275,6 +275,25 @@ function openMobileRouteStop(service, handleComplete, setDetailService) {
   else setDetailService(service);
 }
 
+// The office edits a List row in place on desktop; everyone else gets the detail
+// sheet. A List row leaves out the visit note, and the sheet saves the note it
+// shows, so read the whole visit before opening the sheet.
+function useListVisitDetails({ viewMode, isMobile, isAdminRole, onEdit, onOpen }) {
+  const seq = useRef(0);
+  useEffect(() => () => { seq.current += 1; }, [viewMode]);
+  return async (row) => {
+    if (isAdminRole && !isMobile) return onEdit(row);
+    const request = ++seq.current;
+    let visit = null;
+    try {
+      const day = await adminFetch(`/admin/schedule?date=${row.scheduledDate}`);
+      visit = day?.services?.find((service) => service.id === row.id);
+    } catch { /* the notice below covers it */ }
+    if (request !== seq.current) return undefined;
+    return visit ? onOpen(visit) : showScheduleSaveNotice("Couldn't open that visit. Try again.");
+  };
+}
+
 function projectCompletionIsClosed(service) {
   return isProjectBackedCompletion(service)
     && (service?.linkedProject?.status === "closed" || service?.status === "completed");
@@ -485,6 +504,8 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
       {children}
     </PhoneScheduleDay>
   );
+  // The phone List has its own dates and search, so the page's step aside.
+  if (isMobile && activeTab === "board" && viewMode === "list") return <>{children}{viewSwitch}</>;
   const arrow = "min-w-11 min-h-11 px-3 waves-seg-btn rounded-sm text-14 u-focus-ring";
   return (
     <>
@@ -868,6 +889,9 @@ export default function DispatchPageV2({
     if (isAdminRole) setEditingService(svc);
     else setDetailService(svc);
   };
+  const openListVisit = useListVisitDetails({
+    viewMode, isMobile, isAdminRole, onEdit: setEditingService, onOpen: setDetailService,
+  });
   const [checkoutService, setCheckoutService] = useState(null);
   const [paymentData, setPaymentData] = useState(null);
   useDispatchVisitStepReloadHold([
@@ -1224,7 +1248,7 @@ export default function DispatchPageV2({
     setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id)); setScheduleRefreshKey((k) => k + 1);
   }, []);
 
-  // A desktop-only view (5-Day, List) falls back to Week on a phone.
+  // A desktop-only view (5-Day) falls back to Week on a phone.
   useEffect(() => {
     if (isMobile && !isPhoneView(viewMode)) {
       setViewMode("week");
@@ -1885,13 +1909,7 @@ export default function DispatchPageV2({
       {viewMode === "list" && (
         <ScheduleListView
           technicians={data?.technicians || []} onViewCustomer={openListCustomer}
-          onEdit={(svc) => {
-            if (isMobile) {
-              setDetailService(svc);
-            } else {
-              openVisitEditor(svc);
-            }
-          }}
+          onEdit={openListVisit}
           onRefresh={() => fetchSchedule(date)}
           refreshKey={scheduleRefreshKey}
           lastSave={lastSavedVisit}

@@ -167,6 +167,8 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     expect(screen.getByRole('button', { name: 'Block Time' })).toBeVisible();
     expect(adminFetch.mock.calls.filter(([url]) => url.startsWith('/admin/schedule?date='))).toHaveLength(1);
     expect(writes()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'List', exact: true }));
+    expect(await screen.findByRole('button', { name: 'Block Time' })).toBeVisible();
   });
 
   it('keeps the three common actions and the assigned name visible and opens the right protocol', async () => {
