@@ -211,7 +211,7 @@ function readTime(c, dateStr) {
   return null;
 }
 
-// Step 5: the sheet's own check of the target, the later visits, and the text.
+// Step 5: the sheet's own check of the target and everything that moves with it.
 async function readEffects(c) {
   const check = await RainOut().checkTarget({
     serviceId: c.id, target: c.target, reasonCode: c.input.reason, caller: { isAdmin: true, technicianId: c.actorId },
@@ -223,6 +223,11 @@ async function readEffects(c) {
   c.series = moves.plan || null;
   c.bound = moves.plan || moves.alone;
   c.conflicts = overlapLines(check.conflicts, moves.alone?.conflict_snapshot);
+  return null;
+}
+
+// Step 6: the text, only when asked for.
+async function readText(c) {
   c.sms = null;
   if (c.notify) {
     if (!c.options.service?.hasPhone) return refuse('This customer has no phone number on file, so no text can go. Ask again without a text.', 'no_phone');
@@ -234,7 +239,7 @@ async function readEffects(c) {
 }
 
 async function firstRefusal(c) {
-  return (await readVisitAndOptions(c)) || readTarget(c) || (await readEffects(c));
+  return (await readVisitAndOptions(c)) || readTarget(c) || (await readEffects(c)) || (await readText(c));
 }
 
 // Everything the card judged, hashed into its _version. Confirm re-plans and refuses on any difference.
