@@ -55,7 +55,7 @@ const { checkDepositBankEvidenceValid, recordPreviewUndepositedDebit, syncCheckD
 const rules = require('./posting-rules');
 const plaidReconcile = require('./plaid-reconcile');
 const {
-  loadPlaidGlAccountLookup, resolveBankTxnGlAccount, loadBankFlowLinks, linksForRow, linkExpensePaymentsToBank,
+  loadPlaidGlAccountLookup, resolveBankTxnGlAccount, loadBankFlowLinks, linksForRow, linkExpensePaymentsToBank, linkPayoffsToCardRows,
 } = require('./linked-accounts');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -4228,16 +4228,14 @@ async function loadCreditCardGlAccounts(conn) {
   });
 }
 
-function cutoverForBankFlow(cutovers, bankAcct, cls, accountsByCode) {
-  const bankId = (bankAcct.accountId || accountsByCode?.get(bankAcct.accountCode)?.id || '').toLowerCase();
-  let cutover = bankId ? (cutovers.get(bankId) || null) : null;
-  if (cls.kind === 'card_payoff') {
-    const cardCode = cls.debitAccountCode || SYSTEM_CODES.CREDIT_CARD_PRIMARY;
-    const cardId = (cls.debitAccountId || accountsByCode?.get(cardCode)?.id || '').toLowerCase();
-    const cardCutover = cardId ? (cutovers.get(cardId) || null) : null;
-    cutover = maxIsoDate(cutover, cardCutover);
-  }
-  return cutover;
+function cutoverForBankFlow(cutovers, bankAcct, cls, accountsByCode, txnDate) {
+  const coveredTo = (id, code) => cutovers.get((id || accountsByCode?.get(code)?.id || '').toLowerCase()) || null;
+  const bankCutover = coveredTo(bankAcct.accountId, bankAcct.accountCode);
+  if (cls.kind !== 'card_payoff') return bankCutover;
+  const cardCutover = coveredTo(cls.debitAccountId, cls.debitAccountCode || SYSTEM_CODES.CREDIT_CARD_PRIMARY);
+  // The card's covered balance already holds this payment, so the pair must not post again.
+  if (cls.cardTxnDate && cls.cardTxnDate <= cardCutover) return txnDate;
+  return maxIsoDate(bankCutover, cardCutover);
 }
 
 function bankFlowExpenseJoinSql(conn, bankCaps) {
@@ -4430,7 +4428,7 @@ async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
     const txnDate = dateCellText(bt.txn_date);
     if (!txnDate) continue;
 
-    const cutover = cutoverForBankFlow(cutovers, bankAcct, cls, ctx.caches?.accountsByCode);
+    const cutover = cutoverForBankFlow(cutovers, bankAcct, cls, ctx.caches?.accountsByCode, txnDate);
     const isBeforeCutover = Boolean(cutover && txnDate <= cutover);
     const minOpenDate = await findReversedOperatingEntryDate(
       conn, bt, cls, cutover, ctx, { requirePostCutover: isBeforeCutover },
@@ -4468,6 +4466,7 @@ async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
   }
 
   await reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bankCaps, { links, plaidGlLookup });
+  await linkPayoffsToCardRows(ctx, links);
 }
 
 async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = false, actorId = null, requestMeta = {}, conn = db } = {}) {

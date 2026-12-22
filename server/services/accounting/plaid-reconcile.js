@@ -147,15 +147,6 @@ function resolveCardPayoffTarget(bt, cardAccounts) {
 
 const dayNumber = (day) => Math.round(Date.parse(`${day}T00:00:00Z`) / 86400000);
 
-function nearestOpenPayment(open, amountCents, day, maxDays) {
-  let best = null;
-  for (const p of open) {
-    const gap = Math.abs(dayNumber(p.day) - dayNumber(day));
-    if (p.cents === amountCents && gap <= maxDays && (!best || gap < best.gap)) best = { p, gap };
-  }
-  return best?.p || null;
-}
-
 /**
  * Pure: pair the payments the business card received with the business-checking rows that
  * paid them. A returned payment cancels the payment it undoes. Once CARD_PAIR_DAYS have
@@ -168,17 +159,19 @@ function pairCardPayments({ checkingRows = [], cardRows = [], today }) {
     id: r.id, day: r.txn_date, cents: toCents(r.amount), direction: String(r.direction || '').toLowerCase(), text: r.description, account: r.account,
   });
   const byDay = (a, b) => (a.day < b.day ? -1 : Number(a.day > b.day));
+  const near = (a, b) => a.cents === b.cents && Math.abs(dayNumber(a.day) - dayNumber(b.day)) <= CARD_PAIR_DAYS;
   const card = cardRows.map(slim).sort(byDay);
   const open = new Set(card.filter((r) => r.direction === 'credit' && isCardPayoffDescription(r.text)));
   for (const ret of card.filter((r) => r.direction === 'debit' && RETURNED_CARD_PAYMENT_RE.test(r.text))) {
-    open.delete(nearestOpenPayment([...open].filter((p) => p.day <= ret.day), ret.cents, ret.day, CARD_PAIR_DAYS));
+    open.delete([...open].findLast((p) => p.day <= ret.day && near(p, ret)));
   }
   const settled = (r) => dayNumber(today) - dayNumber(r.day) > CARD_PAIR_DAYS;
   const cardByPayoffId = new Map();
   const strayPayoffIds = new Set();
   const payoffs = checkingRows.map(slim).filter((r) => r.direction === 'debit' && isCardPayoffDescription(r.text)).sort(byDay);
   for (const out of payoffs) {
-    const paid = nearestOpenPayment(open, out.cents, out.day, CARD_PAIR_DAYS);
+    // Oldest first: when equal amounts overlap, this leaves the fewest without a partner.
+    const paid = [...open].find((p) => near(p, out));
     if (paid) {
       open.delete(paid);
       cardByPayoffId.set(out.id, { id: paid.id, day: paid.day, account: paid.account });
@@ -270,7 +263,6 @@ function classifyLinkedFlow(bt, amountCents, direction, { ownerMasks, pairs }) {
   return {
     ...flow('card_payoff', paid.account.accountCode),
     debitAccountId: paid.account.accountId,
-    cardTxnId: paid.id,
     cardTxnDate: paid.day,
   };
 }
@@ -358,7 +350,7 @@ function buildBankFlowEntry({
 
   const lines = classification.creditBank
     ? [
-      { ...debitRef, debitCents: amt, creditCents: 0, ...(classification.cardTxnId && { bankTransactionId: classification.cardTxnId }), memo },
+      { ...debitRef, debitCents: amt, creditCents: 0, memo },
       { ...bankLineRef, debitCents: 0, creditCents: amt, bankTransactionId: bt.id, memo },
     ]
     : [

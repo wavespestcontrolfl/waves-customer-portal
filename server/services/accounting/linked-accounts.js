@@ -144,10 +144,25 @@ async function linkExpensePaymentsToBank({ conn, dryRun }, from, to) {
   }
 }
 
+/** The card line of a paired payment carries the card's own bank row, however old the entry is. */
+async function linkPayoffsToCardRows({ conn, dryRun }, links) {
+  if (dryRun || !links) return;
+  const pairs = [...links.pairs.cardByPayoffId].map(([payoff, card]) => ({ payoff, card: card.id, code: card.account.accountCode }));
+  await conn.raw(
+    `UPDATE gl_journal_lines l SET bank_transaction_id = p.card
+       FROM jsonb_to_recordset(?::jsonb) AS p(payoff text, card uuid, code text), gl_journal_entries e, gl_accounts a
+      WHERE e.source_type = 'bank_flow' AND e.source_id = p.payoff AND e.status = 'posted' AND e.reversed_by_entry_id IS NULL
+        AND l.entry_id = e.id AND a.id = l.account_id AND a.code = p.code
+        AND l.bank_transaction_id IS DISTINCT FROM p.card AND l.reconciliation_id IS NULL`,
+    [JSON.stringify(pairs)],
+  );
+}
+
 module.exports = {
   loadPlaidGlAccountLookup,
   resolveBankTxnGlAccount,
   loadBankFlowLinks,
   linksForRow,
   linkExpensePaymentsToBank,
+  linkPayoffsToCardRows,
 };

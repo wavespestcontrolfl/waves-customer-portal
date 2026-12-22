@@ -28,6 +28,15 @@ describe('pairing card payments with the checking rows that paid them', () => {
     expect(r.strayPayoffIds.size).toBe(0);
   });
 
+  test('overlapping payments of the same amount all find a partner, so none is taken for owner money', () => {
+    const r = pair(
+      [payoff('chk-1', '2026-03-08', '100.00'), payoff('chk-2', '2026-03-15', '100.00')],
+      [cardPayment('card-1', '2026-03-02', '100.00'), cardPayment('card-2', '2026-03-09', '100.00')],
+    );
+    expect([...r.cardByPayoffId].map(([out, card]) => [out, card.id])).toEqual([['chk-1', 'card-1'], ['chk-2', 'card-2']]);
+    expect([r.ownerPaidIds.size, r.strayPayoffIds.size]).toEqual([0, 0]);
+  });
+
   test('a returned payment cancels the payment it undoes, so neither is money from the owner', () => {
     const r = pair([], [cardPayment('card-1', '2026-03-02', '300.00'), returned('back-1', '2026-03-04', '300.00')]);
     expect(r.ownerPaidIds.size).toBe(0);
@@ -81,11 +90,11 @@ describe('bank rows once the business accounts are linked', () => {
     }))).not.toThrow();
   });
 
-  test('a paired payoff carries both bank rows, so checking and card can each be matched to their statement', () => {
+  test('a paired payoff moves the money from checking to the card that received it', () => {
     const flow = classify({ id: uuid(1), description: 'CAPITAL ONE' });
     const entry = plaidReconcile.buildBankFlowEntry({ bt: row({ id: uuid(1), description: 'CAPITAL ONE' }), classification: flow, entryDate: '2026-03-02' });
     expect(entry.lines).toEqual([
-      expect.objectContaining({ accountId: CARD.accountId, debitCents: 4000, bankTransactionId: uuid(9) }),
+      expect.objectContaining({ accountId: CARD.accountId, debitCents: 4000 }),
       expect.objectContaining({ accountCode: '1010', creditCents: 4000, bankTransactionId: uuid(1) }),
     ]);
   });

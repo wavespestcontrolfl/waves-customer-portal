@@ -67,7 +67,10 @@ postgres('Ledger sync against linked bank accounts (real PostgreSQL)', () => {
     }
     await postJournalEntry({
       entryDate: '2020-12-31', entryType: 'opening_balance', sourceType: 'opening_balance', memo: 'Synthetic opening',
-      lines: [{ accountCode: '1010', debitCents: 10000, creditCents: 0 }, { accountCode: '3000', debitCents: 0, creditCents: 10000 }],
+      lines: [
+        { accountCode: '1010', debitCents: 10000, creditCents: 0 }, { accountCode: '2000', debitCents: 0, creditCents: 4000 },
+        { accountCode: '3000', debitCents: 0, creditCents: 6000 },
+      ],
     }, { conn: trx });
   });
 
@@ -113,6 +116,31 @@ postgres('Ledger sync against linked bank accounts (real PostgreSQL)', () => {
     expect(await booked(onCard.id)).toEqual([]);
     expect(await booked(toOwner.id)).toEqual(['2021-03-11 3100 7500', '2021-03-11 1010 -7500 bank']);
     expect((await sync()).bank_flows).toMatchObject({ posted: 0, adjusted: 0, reversed: 0 });
+  });
+
+  test('a card payment posted before its card row was paired gets that row, and nothing posts twice', async () => {
+    await bankRow('2021-03-08', 250, { description: 'CAPITAL ONE MOBILE PYMT' });
+    const fromChecking = await bankRow('2021-03-10', -250, { ...CHECKING, description: 'CAPITAL ONE' });
+    await postJournalEntry({
+      entryDate: '2021-03-10', entryType: 'transfer', sourceType: 'bank_flow', sourceId: fromChecking.id, idempotencyKey: `bank-flow:bt:${fromChecking.id}`, memo: 'Synthetic payoff',
+      lines: [{ accountCode: '2000', debitCents: 25000, creditCents: 0 }, { accountCode: '1010', debitCents: 0, creditCents: 25000, bankTransactionId: fromChecking.id }],
+    }, { conn: trx });
+
+    await sync();
+
+    expect(await booked(fromChecking.id)).toEqual(['2021-03-10 2000 25000 bank', '2021-03-10 1010 -25000 bank']);
+  });
+
+  test('a card payment the opening card balance already holds does not post again when checking clears it later', async () => {
+    await bankRow('2020-12-30', 250, { description: 'CAPITAL ONE MOBILE PYMT' });
+    const covered = await bankRow('2021-01-02', -250, { ...CHECKING, description: 'CAPITAL ONE' });
+    await bankRow('2021-01-05', 80, { description: 'CAPITAL ONE MOBILE PYMT' });
+    const later = await bankRow('2021-01-06', -80, { ...CHECKING, description: 'CAPITAL ONE' });
+
+    await sync({ fromDate: '2021-01-01' });
+
+    expect(await booked(covered.id)).toEqual([]);
+    expect(await booked(later.id)).toEqual(['2021-01-05 2000 8000 bank', '2021-01-05 1010 -8000 bank']);
   });
 
   test.each([
