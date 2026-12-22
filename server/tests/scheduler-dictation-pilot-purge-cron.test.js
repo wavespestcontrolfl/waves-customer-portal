@@ -43,7 +43,7 @@ const { initScheduledJobs } = require('../services/scheduler');
 function sixHourTick() {
   isEnabled.mockImplementation((name) => name === 'cronJobs');
   initScheduledJobs();
-  const jobs = cron.schedule.mock.calls.filter(([expression, task]) => expression === '37 */6 * * *' && String(task).includes('runDictationPilotPurge'));
+  const jobs = cron.schedule.mock.calls.filter(([expression]) => expression === '37 */6 * * *');
   expect(jobs).toHaveLength(1);
   return jobs[0][1]();
 }
