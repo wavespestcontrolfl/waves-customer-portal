@@ -15,7 +15,7 @@ import { Chip, ChoiceSection } from './FastCompleteParts';
 import { blogPostPath, useBlogPostSearch } from '../schedule/BlogPostPicker';
 import MobilePaymentSheet from '../schedule/MobilePaymentSheet';
 import { ActionFeedback, Button, Field, Input, Textarea, cn } from '../ui';
-import { Search } from 'lucide-react';
+import { WavesFace } from '../WavesIcons';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
 import NoteBoxPhotos from '../schedule/NoteBoxPhotos';
 import { reconcileDependentFindingSelections, specialtyCompletedWorkWithoutAction } from '../../lib/service-completion-presets';
@@ -410,7 +410,7 @@ export function BlogPostSection({ search, value, locked, onChange, quiet = false
         <>
           {quiet ? (
             <div className="ui-field tech-visit-field relative">
-              <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />
+              <WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />
               <Input className="tech-visit-control !pl-10 !pr-10" type="search" aria-label="Search the Waves blog" value={query} disabled={locked} onChange={(e) => setQuery(e.target.value)} />
             </div>
           ) : (

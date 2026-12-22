@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
 import { useState } from 'react';
-import { ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
+import { WavesFace } from '../WavesIcons';
 import MobileDayStrip from './MobileDayStrip';
 import ScheduleClientSearch from './ScheduleClientSearch';
 import './phoneSchedule.css';
@@ -25,7 +26,7 @@ export default function PhoneScheduleDay({ date, onSelect, onShiftDay, onWeek, o
         {date !== etDateString() && <button type="button" onClick={() => onSelect(etDateString())}>Today</button>}
         <button type="button" onClick={onWeek}>Week</button>
         <button type="button" aria-label="Search appointments" aria-expanded={panel === 'search'} onClick={() => toggle('search')}>
-          <Search size={19} aria-hidden />
+          <WavesFace />
         </button>
       </div>
       {panel === 'search' && <ScheduleClientSearch autoFocus className="my-2" onSelect={(visit) => {

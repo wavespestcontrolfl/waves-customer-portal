@@ -476,6 +476,13 @@ describe('NotificationBell panel', () => {
     expect(native.request).toHaveBeenCalledTimes(1);
   });
 
+  it.each([['admin', true], ['customer', false]])('draws the solid bell for staff only (%s)', async (type, solid) => {
+    const { container } = render(<NotificationBell type={type} />);
+    await act(async () => {});
+    expect(Boolean(container.querySelector('button [data-icon="solid-bell"]'))).toBe(solid);
+    expect(container.querySelectorAll('button svg')).toHaveLength(1);
+  });
+
   it.each([['customer', false], ['admin', true]])('does not request native permission for %s when native=%s', async (type, enabled) => {
     native.enabled = enabled;
     render(<NotificationBell type={type} />);

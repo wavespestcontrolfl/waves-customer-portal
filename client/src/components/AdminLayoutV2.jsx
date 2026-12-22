@@ -22,9 +22,6 @@ import { registerSaveCardRelay } from "../native/wavesAdminSaveCard";
 import { Button } from "./ui";
 import { AdminMobileTitleContext } from "./admin/AdminMobileTitleContext";
 import {
-  Bell,
-  QrCode,
-  Search,
 } from "lucide-react";
 import useIsMobile from "../hooks/useIsMobile";
 import useDictationPending from "../hooks/dictationPending";
@@ -50,6 +47,7 @@ import CallScreenPop from "./admin/CallScreenPop";
 import { clearEmailDrafts } from "../lib/emailDrafts";
 import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdminRoute";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
+import { SolidBell, SolidQrCode, WavesFace } from "./WavesIcons";
 import AdminWorkspaceNavigation from "./admin/AdminWorkspaceNavigation";
 import { confirmLeaveIfGuarded } from "../lib/navigation-guard";
 import { useTechNavigationLock } from "./tech/TechNavigationLock";
@@ -261,9 +259,9 @@ function CodesButton({ user, sidebar = false }) {
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const open = (event) => { if (!fieldBusy) setShell(event.currentTarget.closest(".admin-shell-v2")); };
   return <>
-    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 w-full !justify-start"><QrCode size={18} aria-hidden />Codes</Button> : <button type="button" aria-label="Show a code" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
+    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 w-full !justify-start"><SolidQrCode />Codes</Button> : <button type="button" aria-label="Show a code" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
       onClick={open}>
-      <QrCode size={20} strokeWidth={1.75} aria-hidden />
+      <SolidQrCode />
     </button>}
     {shell && createPortal(<Suspense fallback={null}><div className="tech-field">
       <TechWalkupQrDrawer open onClose={() => setShell(null)} staffProfile={user} />
@@ -556,11 +554,11 @@ export default function AdminLayoutV2() {
               Ask Waves is the box at the top of every page. */}
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
           <MobilePageTitle title={phoneTitle} />
-          <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
+          <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><WavesFace style={{ color: "var(--waves-navy)" }} /></Button>
           <CodesButton user={user} />
           {/* Only the verified bell starts polling, once per page. */}
           {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" /></> : (
-            <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Bell size={22} /></span>
+            <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-[color:var(--waves-navy)]"><SolidBell /></span>
           )}
         </div>
       )}
