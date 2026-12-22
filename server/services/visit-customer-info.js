@@ -14,7 +14,7 @@
  * other unseen. A blank value is ignored; removing a saved value takes its name in `clear`.
  */
 const { createHmac } = require('crypto');
-const { DAY_KEYS } = require('@waves/irrigation-runtime');
+const { normalizeRuntimeInputs } = require('@waves/irrigation-runtime');
 const config = require('../config');
 const Schema = require('./property-preferences-schema');
 const Store = require('./property-preferences-store');
@@ -88,7 +88,8 @@ function sprinklerView(prefs) {
     irrigationZones: numberOrNull(prefs?.irrigation_zones),
     irrigationControllerBrand: prefs?.irrigation_controller_brand ?? null,
     irrigationControllerModel: prefs?.irrigation_controller_model ?? null,
-    wateringDays: DAY_KEYS.filter((day) => Array.isArray(days) && days.includes(day)),
+    // The runtime's own reading, so "Monday" or "Thurs" from an older form is that day here too.
+    wateringDays: normalizeRuntimeInputs({ wateringDays: days }).wateringDays || [],
   };
 }
 
@@ -235,6 +236,7 @@ function mergedPet(row, rows, redact) {
     next.name = name.next;
   }
   if (type.changed) {
+    keepHidden([before.type, before.species, before.breed], redact);
     if (type.next && !PET_KINDS.includes(type.next)) throw refuse(400, 'Pick the kind of pet from the list.');
     next.type = type.next;
     if (!type.next) delete next.species;

@@ -349,6 +349,14 @@ jest.setTimeout(30000);
     expect((await prefs()).pets_structured[0].temperament).toBe('Bites');
   });
 
+  test('watering days saved in an older spelling show as those days, and a change to them is seen', async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, watering_days: JSON.stringify(['Monday', 'Thurs']) });
+    const opened = await read();
+    expect(opened.sprinklers.wateringDays).toEqual(['Mon', 'Thu']);
+    await trx('property_preferences').where({ customer_id: customerId }).update({ watering_days: JSON.stringify(['Monday', 'Friday']) });
+    expect(await refused(save('sprinklers', { wateringDays: ['Tue'] }, { info: opened }))).toMatchObject({ status: 409 });
+  });
+
   test('spaces are a blank, not a removal', async () => {
     await save('sprinklers', { irrigationControllerBrand: 'hunter', irrigationControllerModel: 'x2', irrigationRunMinutes: '20' });
     await save('sprinklers', { irrigationControllerBrand: '  ', irrigationControllerModel: ' ', irrigationRunMinutes: ' ', irrigationZones: '5' });
@@ -365,10 +373,10 @@ jest.setTimeout(30000);
   });
 
   test('pet text with a hidden part is not the technician\'s to change or remove; the office can', async () => {
-    const pets = [{ name: 'Biscuit 4821', type: 'Dog' }, { name: 'Mochi', type: 'Cat' }];
+    const pets = [{ name: 'Biscuit 4821', type: 'Dog', breed: 'Beagle 4821' }, { name: 'Mochi', type: 'Cat' }];
     await trx('property_preferences').insert({ customer_id: customerId, property_gate_code: '4821', pet_count: 2, pets_secured_plan: 'Inside, 4821', pets_structured: JSON.stringify(pets) });
     const rows = [{ from: 0, name: 'Biscotti' }, { from: 1 }];
-    for (const [changes, clear] of [[{ pets: rows }, []], [{ pets: [{ from: 1 }] }, []], [{ petsSecuredPlan: 'Outside' }, []], [{}, ['petsSecuredPlan']], [{}, ['pets']]]) {
+    for (const [changes, clear] of [[{ pets: rows }, []], [{ pets: [{ from: 1 }] }, []], [{ pets: [{ from: 0, type: 'Cat' }, { from: 1 }] }, []], [{ petsSecuredPlan: 'Outside' }, []], [{}, ['petsSecuredPlan']], [{}, ['pets']]]) {
       expect(await refused(save('pets', changes, { clear }))).toMatchObject({ status: 400, body: { error: expect.stringContaining('hidden') } });
     }
     await save('pets', { pets: [{ from: 0 }] });
