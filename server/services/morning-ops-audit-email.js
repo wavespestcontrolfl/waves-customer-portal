@@ -181,20 +181,20 @@ function renderLinesBlock(title, lines, color = '#0f172a') {
   };
 }
 
-function renderQuietBody(subject, backlogLine, footerLine, adFillerRecap = []) {
-  const recapBlock = renderLinesBlock('AD FILLER 14-DAY TEST RECAP', adFillerRecap);
+function renderQuietBody(subject, backlogLine, footerLine, lsaSimulation = []) {
+  const recapBlock = renderLinesBlock('LSA SIMULATION', lsaSimulation);
   const text = [subject, ...recapBlock.text, ...(backlogLine ? ['', backlogLine] : []), ...(recapBlock.text.length ? [''] : []), footerLine].join('\n');
   const html = `<div style="max-width:600px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:16px;line-height:1.5;color:#0f172a;"><p><strong>${esc(subject)}</strong></p>${recapBlock.html.join('\n')}${backlogLine ? `<p style="color:#475569;">${esc(backlogLine)}</p>` : ''}<p style="font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`;
   return { text, html };
 }
 
-function renderFullBody({ subject, adamAll, officeAll, stillOpen, oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
+function renderFullBody({ subject, adamAll, officeAll, stillOpen, oldestHoldLine, lsaSimulation, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
   const base = portalUrl();
   const blocks = [
     renderSection('ADAM DECIDES', adamAll.slice(0, MAX_PER_BUCKET), adamAll.length, base),
     renderSection('OFFICE (VIRGINIA) DOES', officeAll.slice(0, MAX_PER_BUCKET), officeAll.length, base),
     renderSection('STILL OPEN', stillOpen, stillOpen.length, base),
-    renderLinesBlock('AD FILLER 14-DAY TEST RECAP', adFillerRecap),
+    renderLinesBlock('LSA SIMULATION', lsaSimulation),
     renderLinesBlock('FRIDAY SUPPLIES', fridaySupplies),
     renderLinesBlock('WEEKLY BELL & ADS HYGIENE', fridayHygiene),
     renderLinesBlock('CHECK BROKE', brokenChecks.map((c) => `${c.label} (${c.error})`), '#b91c1c'),
@@ -219,10 +219,10 @@ function renderFullBody({ subject, adamAll, officeAll, stillOpen, oldestHoldLine
 
 function extractMetaLines(checks, isFriday, nowDate) {
   const oldestHoldLine = formatHoldLine(checks.find((c) => c.key === 'holds_promises_comms')?.meta?.oldestHold, nowDate);
-  const adFillerRecap = checks.find((c) => c.key === 'ads_and_leads')?.meta?.adFillerRecap || [];
+  const lsaSimulation = checks.find((c) => c.key === 'ads_and_leads')?.meta?.lsaSimulation || [];
   const fridaySupplies = isFriday ? (checks.find((c) => c.key === 'friday_supplies_audit')?.meta?.lines || []) : [];
   const fridayHygiene = isFriday ? (checks.find((c) => c.key === 'friday_bell_ads_hygiene')?.meta?.lines || []) : [];
-  return { oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene };
+  return { oldestHoldLine, lsaSimulation, fridaySupplies, fridayHygiene };
 }
 
 function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatchNote, nowDate = new Date() }) {
@@ -235,13 +235,13 @@ function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatc
   const officeAll = surfaced.filter((i) => i.bucket !== 'adam');
   const totalDollars = shownItems.reduce((s, i) => s + Number(i.dollarImpact || 0), 0);
   const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: shownItems.length, totalDollars, nowDate });
-  const { oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene } = extractMetaLines(checks, isFriday, nowDate);
+  const { oldestHoldLine, lsaSimulation, fridaySupplies, fridayHygiene } = extractMetaLines(checks, isFriday, nowDate);
   const footerLine = `Checks run: ${checks.length - brokenChecks.length} of ${checks.length} · ${autoDispatchNote}`;
   const backlogLine = formatBacklogLine(selection);
   const isQuiet = !brokenChecks.length && !shownItems.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
   const body = isQuiet
-    ? renderQuietBody(subject, backlogLine, footerLine, adFillerRecap)
-    : renderFullBody({ subject, adamAll, officeAll, stillOpen, oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
+    ? renderQuietBody(subject, backlogLine, footerLine, lsaSimulation)
+    : renderFullBody({ subject, adamAll, officeAll, stillOpen, oldestHoldLine, lsaSimulation, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
   const shownKeys = [
     ...adamAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),
     ...officeAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),
