@@ -218,7 +218,7 @@ describe("Unified Knowledge interactions", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
       target: { value: "New procedure" },
     });
-    const create = screen.getByRole("button", { name: "Create entry" });
+    const create = screen.getByRole("button", { name: "Create article" });
     fireEvent.click(create);
     fireEvent.click(create);
 
@@ -226,6 +226,28 @@ describe("Unified Knowledge interactions", () => {
     expect(JSON.parse(adminFetch.mock.calls[0][1].body).visible_to_techs).toBe(false);
     finishRequest({ id: "kb-2" });
     await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+  });
+
+  it("names the New article choices in plain words and ends the form with Cancel and Create article", async () => {
+    adminFetch.mockResolvedValue({ id: "kb-3" });
+    const onCancel = vi.fn();
+    surface(<CreateTab showFeedback={vi.fn()} onCreated={vi.fn()} onCancel={onCancel} isMobile />);
+
+    const options = (name) => within(screen.getByRole("combobox", { name })).getAllByRole("option").map((option) => option.textContent);
+    expect(options("Category")).toEqual(expect.arrayContaining(["SOPs", "APIs", "Pest ecology", "Customer lifecycle", "General"]));
+    expect(options("Confidence").join(" ")).not.toMatch(/—/);
+    // The stored keys are unchanged: only the words on screen are plain.
+    fireEvent.change(screen.getByRole("combobox", { name: "Category" }), { target: { value: "pest-ecology" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Visible to technicians/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Ant trails" } });
+
+    const footer = screen.getAllByRole("button").map((button) => button.textContent);
+    expect(footer).toEqual(["Cancel", "Create article"]);
+    fireEvent.click(screen.getByRole("button", { name: "Create article" }));
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(adminFetch.mock.calls[0][1].body)).toMatchObject({ category: "pest-ecology", visible_to_techs: true, title: "Ant trails" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it("renders Health & Gaps with deterministic issues, unanswered gaps, and live corpora", async () => {
@@ -242,8 +264,17 @@ describe("Unified Knowledge interactions", () => {
 
     expect(await screen.findByText("Stale SOP")).toBeInTheDocument();
     expect(screen.getByText("Commercial termite warranty?")).toBeInTheDocument();
-    expect(screen.getByText("product_catalog")).toBeInTheDocument();
     expect(screen.getByText(/236 docs · 236 chunks/)).toBeInTheDocument();
+    // Plain words: the severity and the index name as words, how often and when a question was asked.
+    expect(screen.getByText("Medium").className).not.toMatch(/uppercase/);
+    expect(screen.getByText("Last verified 150 days ago (>120d)")).toBeInTheDocument();
+    expect(screen.getByText("Asked 3×")).toBeInTheDocument();
+    expect(screen.getByText("Last 11/28/2026")).toBeInTheDocument();
+    expect(screen.getByText("Product catalog")).toBeInTheDocument();
+    // No captions under the card titles.
+    expect(screen.getByText("Search index")).toBeInTheDocument();
+    expect(screen.queryByText(/free signal|synced nightly/)).toBeNull();
+    expect(screen.getByLabelText("Knowledge health score: 85")).toBeInTheDocument();
   });
 
   it("lists every health issue, and a tap on one hands its article to the page to open", async () => {

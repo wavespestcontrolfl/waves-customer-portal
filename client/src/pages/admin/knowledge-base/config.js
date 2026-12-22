@@ -23,7 +23,7 @@ export const ARTICLE_VIEWS = [
   { key: "research", label: "Research" },
 ];
 
-const SPECIAL_LABELS = { sops: "SOPs", apis: "APIs" };
+const SPECIAL_LABELS = { sops: "SOPs", apis: "APIs", kb: "Articles" };
 // A stored key as plain words: "pest-ecology" reads "Pest ecology", "very_high" reads "Very high".
 export function plainLabel(value) {
   const key = String(value || "");

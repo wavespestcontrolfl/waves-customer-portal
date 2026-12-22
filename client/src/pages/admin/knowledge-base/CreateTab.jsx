@@ -1,16 +1,20 @@
+// admin-ui-standard: v1
 import { useRef, useState } from "react";
 import {
   ActionFeedback,
   Button,
+  Checkbox,
+  DialogBody,
+  DialogFooter,
   Field,
   Input,
   Select,
   Textarea,
 } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
-import { CATEGORIES } from "./config";
+import { CATEGORIES, plainLabel } from "./config";
 
-// The New article form. Its one caller, the Knowledge page, shows it inside a popup.
+// The New article form: the body and the footer of the popup the Knowledge page opens.
 export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile }) {
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("general");
@@ -60,6 +64,7 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile 
 
   return (
     <>
+      <DialogBody>
       <fieldset disabled={saving} className="m-0 min-w-0 space-y-4 border-0 p-0">
         <Field label="Title" required error={!title.trim() && error === "Title is required." ? error : undefined}>
           <Input
@@ -76,16 +81,16 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile 
           <Field label="Category">
             <Select value={category} onChange={(event) => setCategory(event.target.value)}>
               {CATEGORIES.map((item) => (
-                <option key={item} value={item}>{item}</option>
+                <option key={item} value={item}>{plainLabel(item)}</option>
               ))}
             </Select>
           </Field>
           <Field label="Confidence">
             <Select value={confidence} onChange={(event) => setConfidence(event.target.value)}>
-              <option value="high">High — verified, authoritative</option>
-              <option value="medium">Medium — believed accurate</option>
-              <option value="low">Low — needs verification</option>
-              <option value="unverified">Unverified — just captured</option>
+              <option value="high">High: verified, authoritative</option>
+              <option value="medium">Medium: believed accurate</option>
+              <option value="low">Low: needs verification</option>
+              <option value="unverified">Unverified: just captured</option>
             </Select>
           </Field>
         </div>
@@ -98,20 +103,19 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile 
           />
         </Field>
 
-        <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-ui-body text-zinc-900">
-          <input
-            type="checkbox"
-            checked={visibleToTechs}
-            onChange={(event) => setVisibleToTechs(event.target.checked)}
-            className="h-4 w-4 accent-zinc-900"
-          />
-          <span>
-            <span className="font-medium">Visible to technicians</span>
-            <span className="block text-ui-caption text-ink-secondary">
-              Off by default (office only). Turn on only for field-safe SOPs with no vendor pricing.
-            </span>
-          </span>
-        </label>
+        <Checkbox
+          id="kb-new-visible-to-techs"
+          checked={visibleToTechs}
+          onChange={(event) => setVisibleToTechs(event.target.checked)}
+          label={(
+            <>
+              <span className="font-medium">Visible to technicians</span>
+              <span className="block text-ui-caption text-ink-secondary">
+                Off by default (office only). Turn on only for field-safe SOPs with no vendor pricing.
+              </span>
+            </>
+          )}
+        />
 
         <Field label="Content (Markdown)">
           <Textarea
@@ -126,17 +130,12 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile 
       {error && error !== "Title is required." && (
         <ActionFeedback error className="mt-4">{error}</ActionFeedback>
       )}
+      </DialogBody>
 
-      <div className="mt-5 flex flex-wrap justify-end gap-2">
-        {onCancel && (
-          <Button variant="ghost" disabled={saving} onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
-        <Button className={onCancel ? undefined : "w-full"} loading={saving} onClick={handleSave}>
-          Create entry
-        </Button>
-      </div>
+      <DialogFooter>
+        <Button variant="ghost" disabled={saving} onClick={onCancel}>Cancel</Button>
+        <Button loading={saving} onClick={handleSave}>Create article</Button>
+      </DialogFooter>
     </>
   );
 }

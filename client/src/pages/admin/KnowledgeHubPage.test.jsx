@@ -203,7 +203,7 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
   it("opens the Create dialog on legacy ?kbTab=create for admin only", async () => {
     renderHub("/admin/knowledge?area=base&kbTab=create", "admin");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(screen.getByText("New knowledge article")).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "New article" })).toBeInTheDocument();
     cleanup();
 
     renderHub("/admin/knowledge?area=base&kbTab=create", "technician");
@@ -223,7 +223,7 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     expect(screen.queryByRole("combobox", { name: "Article collection" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "New article" }));
-    expect(screen.getByRole("dialog", { name: "New knowledge article" })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "New article" })).toBeInTheDocument();
     cleanup();
 
     // New article and the collections belong to Articles: the other sections show neither.

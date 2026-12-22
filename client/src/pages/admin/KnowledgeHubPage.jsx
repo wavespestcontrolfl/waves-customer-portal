@@ -6,7 +6,6 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   ActionFeedback,
   Dialog,
-  DialogBody,
   DialogHeader,
   DialogTitle,
   UiSurface,
@@ -117,16 +116,9 @@ function CreateArticleDialog({ open, isMobile, showFeedback, onClose, onCreated 
   return (
     <Dialog open onClose={onClose} size="lg">
       <DialogHeader>
-        <DialogTitle>New knowledge article</DialogTitle>
+        <DialogTitle>New article</DialogTitle>
       </DialogHeader>
-      <DialogBody>
-        <CreateTab
-          isMobile={isMobile}
-          showFeedback={showFeedback}
-          onCancel={onClose}
-          onCreated={onCreated}
-        />
-      </DialogBody>
+      <CreateTab isMobile={isMobile} showFeedback={showFeedback} onCancel={onClose} onCreated={onCreated} />
     </Dialog>
   );
 }
