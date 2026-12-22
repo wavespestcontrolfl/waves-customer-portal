@@ -135,7 +135,7 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
     <div ref={containerRef} className={cn('relative scroll-mt-4', className)}>
       <div className="relative">
         <SearchInput
-          className="[&_input]:!pr-20 [&_input::-webkit-search-cancel-button]:hidden"
+          className="[&_input]:!pr-11 [&_input::-webkit-search-cancel-button]:hidden"
           ref={inputRef}
           autoFocus={autoFocus}
           value={query}
@@ -151,7 +151,7 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
             type="button"
             onClick={clear}
             aria-label="Clear search"
-            className="absolute right-9 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-11 w-11 bg-transparent border-0 text-ink-secondary hover:text-zinc-900 u-focus-ring rounded-xs"
+            className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-11 w-11 bg-transparent border-0 text-ink-secondary hover:text-zinc-900 u-focus-ring rounded-xs"
           >
             <X size={16} strokeWidth={1.75} />
           </button>

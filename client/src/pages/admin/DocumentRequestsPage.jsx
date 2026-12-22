@@ -449,7 +449,7 @@ export default function DocumentRequestsPage() {
       <div className="mb-3 space-y-2.5">
         <div className="relative min-w-0">
           <SearchInput
-            className="[&_input]:!pr-20 [&_input::-webkit-search-cancel-button]:hidden"
+            className="[&_input]:!pr-12 [&_input::-webkit-search-cancel-button]:hidden"
             value={search}
             onChange={(event) => { setSearch(event.target.value); setPage(1); }}
             aria-label="Search requests"
@@ -461,7 +461,7 @@ export default function DocumentRequestsPage() {
               size="sm"
               aria-label="Clear"
               onClick={() => { setSearch(""); setPage(1); }}
-              className="absolute right-9 top-1/2 min-h-11 min-w-11 -translate-y-1/2 px-2 text-ink-secondary hover:text-zinc-900"
+              className="absolute right-0 top-1/2 min-h-11 min-w-11 -translate-y-1/2 px-2 text-ink-secondary hover:text-zinc-900"
             >
               <X size={16} />
             </Button>
