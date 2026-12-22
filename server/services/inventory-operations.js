@@ -965,9 +965,17 @@ const countSchema = Joi.object({
 // Only a line nobody has acted on: once it is marked ordered, or an automatic order owns it, its amount is what was bought.
 async function assertCountChangeable(trx, request) {
   if (request.status !== 'open') throw inventoryError(`This request is already ${request.status}. Refresh the list.`, 409, 'request_not_open');
-  const automatic = request.source === AUTO_REORDER_SOURCE
+  const automatic = require('./procurement/order-dispatch').DISPATCHABLE_SOURCES.includes(request.source)
     || await trx('vendor_orders').where({ restock_request_id: request.id }).first('id');
   if (automatic) throw inventoryError('An automatic order handles this one. Change it on the Order tab.', 409, 'auto_order_amount');
+}
+
+// What an invoice brought is judged against the amount asked for (order-list-close.js), so a new amount judges it again.
+async function cameInFor(trx, request, product) {
+  const { cameIn } = restockMeta(request.metadata);
+  if (!cameIn) return {};
+  const found = await require('./purchase-receipts/order-list-close').stockInSinceAsked(trx, request, product);
+  return { cameIn: { ...cameIn, enough: found?.enough === true } };
 }
 
 /**
@@ -989,7 +997,7 @@ async function changeRestockCount(requestId, raw, options = {}) {
     const { requestedQuantity, unit } = resolveOrderSelection(product, packSizes[product.id] || null, { ...input, isAdmin: true });
     const [updated] = await trx('product_restock_requests').where({ id: requestId }).update({
       requested_quantity: requestedQuantity, unit, updated_at: new Date(),
-      metadata: { ...restockMeta(request.metadata), lastManualAction: {
+      metadata: { ...restockMeta(request.metadata), ...await cameInFor(trx, { ...request, requested_quantity: requestedQuantity, unit }, product), lastManualAction: {
         action: 'change_count', from: `${request.requested_quantity} ${request.unit}`, to: `${requestedQuantity} ${unit}`,
         actorId: options.actorId || null, recordedAt: new Date().toISOString(),
       } },
