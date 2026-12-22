@@ -540,8 +540,8 @@ describe('commercial bid authoring', () => {
       estimate_data: { groupPublishedByEstimateId: anchor.id, proposal: { ...proposal(), validThrough: '2099-01-04' } } });
     const result = await invoke('/:id/proposal', 'put', { proposal: { ...proposal(), validThrough: '' } });
     expect(result.statusCode).toBe(200);
-    expect(row.expires_at.toISOString()).toBe('2099-01-09T12:00:00.000Z');
-    expect(dataOf(anchor).groupLinkViewableThrough).toBe('2099-01-09T12:00:00.000Z');
+    expect(row.expires_at.toISOString()).toBe('2099-01-10T04:59:59.000Z');
+    expect(dataOf(anchor).groupLinkViewableThrough).toBe('2099-01-10T04:59:59.000Z');
     expect(anchor.expires_at.toISOString()).toBe('2099-01-03T12:00:00.000Z');
   });
   test('a proposal save preserves its locked publication marker and longer promised link window', async () => {
@@ -688,9 +688,9 @@ describe('commercial bid authoring', () => {
   });
   test.each([
     ['draft', null, null, null], ['expired', null, null, null],
-    ['sent', '2099-01-01T12:00:00Z', null, '2099-01-08T12:00:00.000Z'],
-    ['scheduled', null, '2099-01-10T12:00:00Z', '2099-01-17T12:00:00.000Z'],
-    ['scheduled', '2020-01-01T12:00:00Z', '2099-01-10T12:00:00Z', '2099-01-17T12:00:00.000Z'],
+    ['sent', '2099-01-01T12:00:00Z', null, '2099-01-09T04:59:59.000Z'],
+    ['scheduled', null, '2099-01-10T12:00:00Z', '2099-01-18T04:59:59.000Z'],
+    ['scheduled', '2020-01-01T12:00:00Z', '2099-01-10T12:00:00Z', '2099-01-18T04:59:59.000Z'],
   ])('clearing fixed validity restores the ordinary %s expiry from delivery, never the save time', async (status, sentAt, scheduledAt, expected) => {
     Object.assign(row, { status, sent_at: sentAt, scheduled_at: scheduledAt, expires_at: new Date('2026-01-09T04:59:59.999Z'),
       estimate_data: { proposal: { ...proposal(), validThrough: '2026-01-08' } } });

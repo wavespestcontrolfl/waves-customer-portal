@@ -213,7 +213,7 @@ postgres('estimate archive sweep — a completed Waves Assessment is not a conve
     expect((await row(estimateId)).disposition).toBe('converted_other_path');
   });
 
-  test('(g) an assessment completed BEFORE the estimate still keeps it (broad disqualifier unchanged)', async () => {
+  test('(g) an assessment completed BEFORE the estimate is NOT prior conversion evidence (PR D owner ruling 2026-12-21)', async () => {
     const { customerId, estimateId } = await fixture(mockTransaction);
     await mockTransaction('scheduled_services').insert({
       id: randomUUID(),
@@ -227,8 +227,8 @@ postgres('estimate archive sweep — a completed Waves Assessment is not a conve
       completed_at: daysAgo(9),
       created_at: daysAgo(10),
     });
-    // A paid invoice lands afterward: the pre-estimate assessment still
-    // counts as prior evidence, so the estimate stays open.
+    // A paid invoice lands afterward: the free pre-estimate assessment is never
+    // conversion evidence, so the estimate archives as won (converted_other_path).
     await mockTransaction('invoices').insert({
       customer_id: customerId,
       token: randomUUID().replace(/-/g, ''),
@@ -240,6 +240,8 @@ postgres('estimate archive sweep — a completed Waves Assessment is not a conve
 
     await guard.archiveConvertedOpenEstimates();
 
-    expect((await row(estimateId)).archived_at).toBeNull();
+    const after = await row(estimateId);
+    expect(after.archived_at).not.toBeNull();
+    expect(after.disposition).toBe('converted_other_path');
   });
 });

@@ -195,7 +195,9 @@ function technicianCopy(triggerKey, payload) {
   const techPayload = { ...(payload || {}) };
   for (const key of trigger.techOmit) delete techPayload[key];
   const built = sanitizeBuiltNotification(trigger.build(techPayload), trigger);
-  return { title: built.title, body: built.body, payload: techPayload };
+  // A technician's Messages page has no Calls tab, so a call alert opens the caller's customer page instead.
+  const link = techPayload.customerId ? `/admin/customers?customerId=${encodeURIComponent(techPayload.customerId)}` : built.link;
+  return { title: built.title, body: built.body, link, payload: techPayload };
 }
 
 // The stored bell row as a technician reads it (NotificationService.getAdminNotifications). A row whose trigger
@@ -209,7 +211,7 @@ function technicianRowCopy(row) {
   if (!TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length) return row;
   if (!meta.payload) return { ...row, body: null };
   const copy = technicianCopy(meta.triggerKey, meta.payload);
-  return { ...row, title: copy.title, body: copy.body, metadata: { ...meta, payload: copy.payload } };
+  return { ...row, title: copy.title, body: copy.body, link: copy.link, metadata: { ...meta, payload: copy.payload } };
 }
 
 // A call alert opens the call it is about: the Calls tab reads
@@ -854,6 +856,22 @@ const TRIGGER_REGISTRY = {
       title: `Email from ${p.fromName || 'a customer'}`,
       body: redactSensitiveText(p.subject || '(no subject)').slice(0, 140),
       link: p.emailId ? `/admin/email?id=${p.emailId}` : '/admin/email',
+    }),
+  },
+  // Fired INSTEAD of customer_email_received when a sender-verified customer
+  // reply clearly accepts their ONE open estimate (owner 2026-12-21).
+  // Never auto-accepts, books, bills, or messages the customer.
+  estimate_email_accepted: {
+    label: 'Estimate accepted by email',
+    category: 'estimate',
+    priority: 'high',
+    group: 'Estimates',
+    rule: { area: 'Estimates', severity: 'needs-you', who: 'person', doneWhen: 'estimate_email_accepted_handled', closedBy: 'server/services/admin-alert-relevance.js', contact: true },
+    pushTag: (p, dedupeKey) => `waves-customer_email_received-${p.emailId || dedupeKey || crypto.randomUUID()}`,
+    build: (p) => ({
+      title: `${p.fromName || 'Customer'} accepted estimate${p.estimateSlug ? ` ${p.estimateSlug}` : ''} by email`,
+      body: `Reply: "${redactSensitiveText(p.snippet || p.subject || '').slice(0, 90)}" — review and schedule manually.`,
+      link: p.estimateId ? `/admin/estimates?estimateId=${p.estimateId}` : '/admin/estimates',
     }),
   },
   // Fired 2 minutes after an inbound call from a customer on file ends with
@@ -2199,7 +2217,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
               // pushTitle: a push-only title (customer_missed_call); the bell row keeps title.
               title: shown.pushTitle || shown.title,
               body: shown.body,
-              url: built.link || '/admin',
+              url: shown.link || '/admin',
               // promise_chaser: the push tag IS the bell's own dedupeKey
               // (already 'waves-promise_chaser-<commitment>-<ET day>') so a
               // same-day repeat callback on the same open promise collapses
