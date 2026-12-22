@@ -2,8 +2,9 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import SharedBillsPanel from './SharedBillsPanel.jsx';
+import { etParts } from '../../../lib/timezone';
 
 const categories = [{ id: 'cat-1', name: 'Utilities' }];
 const bill = { id: 'b-1', pattern: 'VERIZON', label: 'Phone plan', business_pct: '50.00', category_id: null, enabled: true };
@@ -58,14 +59,54 @@ it('does not post a bill with no percent', async () => {
   expect(calls.some((c) => c.method === 'POST')).toBe(false);
 });
 
-it('toggles and removes a bill', async () => {
+it('toggles a bill off with one tap', async () => {
   render(<SharedBillsPanel />);
   await screen.findByText('Phone plan');
   fireEvent.click(screen.getByRole('switch', { name: 'Enable Phone plan' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
   expect(calls.find((c) => c.method === 'PUT')).toMatchObject({ url: expect.stringContaining('/shared-bills/b-1'), body: { enabled: false } });
+});
+
+it('Remove asks first for a shared bill: Cancel sends nothing, and only a yes deletes it', async () => {
+  render(<SharedBillsPanel />);
+  await screen.findByText('Phone plan');
+  const deletes = () => calls.filter((c) => c.method === 'DELETE');
+
   fireEvent.click(screen.getByRole('button', { name: 'Remove Phone plan' }));
-  await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent('Remove the shared bill "Phone plan"?');
+  expect(question).toHaveTextContent('Its business share (50%) is no longer applied to expenses made from its bank rows.');
+  fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(deletes()).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Phone plan' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove bill' }));
+  await waitFor(() => expect(deletes()).toHaveLength(1));
+  expect(deletes()[0].url).toMatch(/\/shared-bills\/b-1$/);
+});
+
+it('Remove asks first for a home office year: Cancel keeps the saved figures, and only a yes deletes them', async () => {
+  const year = etParts().year;
+  home = { year, row: { tax_year: year, method: 'simplified', sq_ft: 150, months: 12 }, deduction: 750 };
+  render(<SharedBillsPanel />);
+  const removeYear = await screen.findByRole('button', { name: `Remove ${year}` });
+  const deletes = () => calls.filter((c) => c.method === 'DELETE');
+
+  fireEvent.click(removeYear);
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent(`Remove the ${year} home office?`);
+  expect(question).toHaveTextContent(`Its saved figures are deleted, and ${year} has no home office deduction until you save one again.`);
+  fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(deletes()).toHaveLength(0);
+  expect(screen.getByLabelText('Office square feet')).toHaveValue('150');
+
+  fireEvent.click(screen.getByRole('button', { name: `Remove ${year}` }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: `Remove ${year}` }));
+  await waitFor(() => expect(deletes()).toHaveLength(1));
+  expect(deletes()[0].url).toMatch(new RegExp(`/home-office/${year}$`));
+  expect(await screen.findByText(`Removed the ${year} home office.`)).toBeInTheDocument();
 });
 
 it('previews the home office deduction, caps it at 300 sq ft, and saves it', async () => {

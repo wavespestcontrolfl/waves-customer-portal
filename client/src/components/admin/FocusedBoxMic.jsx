@@ -104,16 +104,17 @@ function placeFor(el) {
     const size = 28;
     const top = rect.top + (rect.height - size) / 2;
     if (top < 0 || top + size > viewBottom || rect.right < 0 || rect.left > window.innerWidth) return null;
-    // Place beside the input when viewport space is clear; fall back inside the right edge if an adjacent button sits there.
+    // A search bar always carries the mic inside its right edge (owner 2026-12-22). Any other
+    // input gets it beside the box when viewport space is clear; fall back inside the right edge if an adjacent button sits there.
     const outsideLeft = rect.right + 6;
-    const canSitOutside = outsideLeft + size <= window.innerWidth - 4 && !spotHasControl(outsideLeft + size / 2, top + size / 2, el);
+    const canSitOutside = el.type !== "search" && outsideLeft + size <= window.innerWidth - 4 && !spotHasControl(outsideLeft + size / 2, top + size / 2, el);
     const left = canSitOutside ? outsideLeft : rect.right - size - 6;
     return { top, left, size, room: rect.width, singleLine: true, ...box };
   }
   const size = rect.height >= 96 ? 40 : 32;
   const bottom = Math.min(rect.bottom, viewBottom);
   const top = bottom - size - 6;
-  if (top < rect.top || top < 0 || rect.right < 0 || rect.left > window.innerWidth) return null;
+  if (top < Math.max(rect.top, 0) || rect.right < 0 || rect.left > window.innerWidth) return null;
   return { top, left: rect.right - size - HANDLE_CLEARANCE, size, room: rect.width - size - HANDLE_CLEARANCE - 16, singleLine: false, ...box };
 }
 

@@ -7,6 +7,7 @@ import { onSiteTimeOf } from '../../lib/on-site-time';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { shortAddress } from '../../pages/tech/visitBrief';
 import { ScheduleAccessLine } from './ScheduleAccess';
+import VisitNotes, { visitNoteRows } from './VisitNotes';
 import { customerMessageHref } from './customerMessageHref';
 import { compactDayStop } from './visitActions';
 import { NOT_OCCUPYING } from './openHours';
@@ -14,7 +15,6 @@ import './RouteFocus.css';
 
 const KNOWN_ROLES = new Set(['admin', 'technician']);
 const ACTIVE_STATUSES = new Set(['on_site', 'en_route']);
-const ACCESS_NOTE_TYPES = new Set(['pet', 'pet_plan', 'access', 'special', 'chemical', 'service_pref']);
 const MAX_SEGMENTS = 16;
 const normStatus = (svc) => String(svc?.status || '').toLowerCase();
 
@@ -63,7 +63,7 @@ export function selectRouteLayout(params) {
   if (!params.compactDay || focus?.kind !== 'next' || !focus.firstInList) return { focus };
   const { stop } = focus;
   if (!compactDayStop(stop, params.date) || !stop.address || (params.owesCompletion && params.services.some(params.owesCompletion))) return { focus };
-  return { focus, inlineVisit: { stop, notes: accessNotesOf(stop) } };
+  return { focus, inlineVisit: { stop, notes: visitNoteRows(stop) } };
 }
 
 function stopStatusMeta(kind, stop) {
@@ -81,19 +81,6 @@ function stopCity(stop) {
   if (direct) return direct;
   const parts = String(stop?.address || '').split(',').map((p) => p.trim()).filter(Boolean);
   return parts.length >= 2 && !/^[A-Z]{2}\s+\d{5}/.test(parts[1]) ? parts[1] : '';
-}
-
-function accessNotesOf(stop) {
-  const seen = new Set();
-  const notes = [];
-  for (const alert of Array.isArray(stop?.propertyAlerts) ? stop.propertyAlerts : []) {
-    if (!alert || !ACCESS_NOTE_TYPES.has(alert.type)) continue;
-    const text = String(alert.text || '').trim();
-    if (!text || seen.has(text)) continue;
-    seen.add(text);
-    notes.push({ text, warn: alert.type === 'chemical' || alert.type === 'service_pref' });
-  }
-  return notes;
 }
 
 function FocusFrame({ label, doneCount, totalCount, leftCount, activeCount, routeContext, children }) {
@@ -158,12 +145,12 @@ function MultiActiveBody({ focus, onSelectStop }) {
 }
 
 function FocusAccess({ stop }) {
-  const notes = accessNotesOf(stop);
+  const notes = visitNoteRows(stop);
   if (!accessLinesOf(stop).length && !notes.length) return null;
   return (
     <div className="route-focus-access">
       <ScheduleAccessLine service={stop} />
-      {notes.length > 0 && <div className="route-focus-notes">{notes.map((n) => <span key={n.text} className={n.warn ? 'route-focus-note route-focus-note--warn' : 'route-focus-note'}>{n.text}</span>)}</div>}
+      <VisitNotes rows={notes} />
     </div>
   );
 }

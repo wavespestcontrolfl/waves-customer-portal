@@ -1136,7 +1136,7 @@ function RankingsTab() {
       </div>{" "}
       <UiCard className="p-6">
         <div className="overflow-x-auto">
-          <Table className="[width:100%] [border-collapse:collapse]">
+          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
             <THead>
               <TR>
                 <TH>Keyword</TH>
@@ -1150,10 +1150,10 @@ function RankingsTab() {
               {data.rankings.map((r, i) => (
                 <TR key={i}>
                   <TD className="font-medium">{r.keyword}</TD>
-                  <TD className="text-ink-secondary">
+                  <TD data-label="City" className="text-ink-secondary">
                     {r.primary_city || "—"}
                   </TD>
-                  <TD
+                  <TD data-label="Position"
                     style={{
                       color: posColor(r.currentPosition),
                     }}
@@ -1161,7 +1161,7 @@ function RankingsTab() {
                   >
                     {r.currentPosition || "—"}
                   </TD>
-                  <TD
+                  <TD data-label="Change"
                     style={{
                       color:
                         r.delta > 0
@@ -1174,7 +1174,7 @@ function RankingsTab() {
                   >
                     {r.delta > 0 ? `+${r.delta}` : r.delta || "—"}
                   </TD>
-                  <TD className="text-center">
+                  <TD data-label="AIO" className="text-center">
                     {r.aiOverviewCited ? "Yes" : "—"}
                   </TD>
                 </TR>
@@ -1273,7 +1273,7 @@ function MonitorTable({ title, rows, accent }) {
         {title} ({rows.length})
       </div>
       <div className="overflow-x-auto">
-        <Table className="[width:100%] [border-collapse:collapse]">
+        <Table layout="records" className="[width:100%] [border-collapse:collapse]">
           <THead>
             <TR>
               <TH>Page</TH>
@@ -1311,11 +1311,11 @@ function MonitorTable({ title, rows, accent }) {
                       </div>
                     )}
                   </TD>
-                  <TD className="text-right u-nums">{p.pos_before ?? "—"}</TD>
-                  <TD className="text-right u-nums text-zinc-900">
+                  <TD data-label="Pos Before" className="text-right u-nums">{p.pos_before ?? "—"}</TD>
+                  <TD data-label="Pos Now" className="text-right u-nums text-zinc-900">
                     {p.pos_now ?? "—"}
                   </TD>
-                  <TD
+                  <TD data-label="Change"
                     style={{
                       color:
                         p.movement === "lost"
@@ -1338,10 +1338,10 @@ function MonitorTable({ title, rows, accent }) {
                           ? `+${p.change}`
                           : p.change}
                   </TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Clicks" className="text-right u-nums">
                     {beforeAfter(p.clicks_before, p.clicks_now)}
                   </TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Imp" className="text-right u-nums">
                     {beforeAfter(
                       p.impressions_before == null
                         ? null
@@ -1349,7 +1349,7 @@ function MonitorTable({ title, rows, accent }) {
                       p.impressions_now.toLocaleString(),
                     )}
                   </TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="CTR" className="text-right u-nums">
                     {beforeAfter(p.ctr_before, p.ctr_now, "%")}
                   </TD>
                 </TR>
@@ -1711,7 +1711,7 @@ function BacklinkOverviewPanel({ data, sevColor }) {
             Recently Lost Links
           </div>
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
                   <TH>Source Domain</TH>
@@ -1731,22 +1731,22 @@ function BacklinkOverviewPanel({ data, sevColor }) {
                     }
                   >
                     <TD className="u-nums">{l.source_domain}</TD>
-                    <TD className="text-right u-nums">
+                    <TD data-label="DR" className="text-right u-nums">
                       {l.domain_rating || "—"}
                     </TD>
-                    <TD className="[max-width:160px] overflow-hidden text-ellipsis whitespace-nowrap">
+                    <TD data-label="Anchor" className="[max-width:160px] overflow-hidden text-ellipsis whitespace-nowrap">
                       {l.anchor_text || "—"}
                     </TD>
-                    <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                    <TD data-label="Target" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                       {l.target_url || "—"}
                     </TD>
-                    <TD className="u-nums">
+                    <TD data-label="Reason" className="u-nums">
                       {LOST_REASON_LABEL[l.lost_reason] ||
                         (l.lost_reason
                           ? l.lost_reason
                           : "unverified (legacy)")}
                     </TD>
-                    <TD className="u-nums">
+                    <TD data-label="Lost" className="u-nums">
                       {l.lost_at || l.updated_at
                         ? formatETDate(l.lost_at || l.updated_at)
                         : "—"}
@@ -2662,7 +2662,7 @@ function EntityFactsTable({ label, rows, first = "Group" }) {
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <Table
+          <Table layout="records"
             aria-label={label}
             className="[width:100%] [min-width:520px] [border-collapse:collapse] text-ui-body text-zinc-900"
           >
@@ -2688,14 +2688,14 @@ function EntityFactsTable({ label, rows, first = "Group" }) {
               {scored.map((row) => (
                 <TR key={row.key}>
                   <TD className="[padding:8px] break-words">{row.key}</TD>
-                  <TD className="[padding:8px] whitespace-nowrap">
+                  <TD data-label="Facts right" className="[padding:8px] whitespace-nowrap">
                     {aeoRate(row.factAccuracy)}
                   </TD>
-                  <TD className="[padding:8px] whitespace-nowrap">
+                  <TD data-label="Wrong claims" className="[padding:8px] whitespace-nowrap">
                     {row.wrongClaims} of {row.observed}
                   </TD>
-                  <TD className="[padding:8px]">{row.observed}</TD>
-                  <TD className="[padding:8px] text-ink-secondary">
+                  <TD data-label="Answers" className="[padding:8px]">{row.observed}</TD>
+                  <TD data-label="Missing most often" className="[padding:8px] text-ink-secondary">
                     {(row.missingMostOften || [])
                       .map((f) => f.label)
                       .join(", ") || "None"}
@@ -2727,7 +2727,7 @@ function AeoRateTable({ label, rows }) {
         <p className="text-ui-body text-ink-secondary">No observations yet.</p>
       ) : (
         <div className="overflow-x-auto">
-          <Table
+          <Table layout="records"
             aria-label={label}
             className="[width:100%] [min-width:440px] [border-collapse:collapse] text-ui-body text-zinc-900"
           >
@@ -2749,14 +2749,14 @@ function AeoRateTable({ label, rows }) {
               {rows.map((row) => (
                 <TR key={row.key}>
                   <TD className="[padding:8px] break-words">{row.key}</TD>
-                  <TD className="[padding:8px] whitespace-nowrap">
+                  <TD data-label="Linked" className="[padding:8px] whitespace-nowrap">
                     {aeoRate(row.citationRate)}
                   </TD>
-                  <TD className="[padding:8px] whitespace-nowrap">
+                  <TD data-label="Mentioned" className="[padding:8px] whitespace-nowrap">
                     {aeoRate(row.mentionRate)}
                   </TD>
-                  <TD className="[padding:8px]">{row.measured}</TD>
-                  <TD className="[padding:8px]">{row.total - row.measured}</TD>
+                  <TD data-label="Answers" className="[padding:8px]">{row.measured}</TD>
+                  <TD data-label="Excluded" className="[padding:8px]">{row.total - row.measured}</TD>
                 </TR>
               ))}
             </TBody>
@@ -3072,7 +3072,7 @@ function LinkBuildingBoard({ canRun }) {
           </UiCard>
         ) : (
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse] text-ui-body">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
               <THead>
                 <TR className="text-left text-ink-secondary border-b border-hairline border-zinc-200">
                   {[
@@ -3115,20 +3115,20 @@ function LinkBuildingBoard({ canRun }) {
                         p.target_domain
                       )}
                     </TD>
-                    <TD className="[padding:8px_10px] [max-width:180px] overflow-hidden text-ellipsis text-ink-secondary">
+                    <TD data-label="Our page" className="[padding:8px_10px] [max-width:180px] overflow-hidden text-ellipsis text-ink-secondary">
                       {(p.target_page || "").replace(/^https?:\/\/[^/]+/, "")}
                     </TD>
-                    <TD className="[padding:8px_10px]">
+                    <TD data-label="Anchor" className="[padding:8px_10px]">
                       {p.anchor_text || (
                         <span className="text-ink-secondary">
                           {p.anchor_planned || "—"}
                         </span>
                       )}
                     </TD>
-                    <TD className="[padding:8px_10px] text-ink-secondary">
+                    <TD data-label="Type" className="[padding:8px_10px] text-ink-secondary">
                       {p.link_type || "—"}
                     </TD>
-                    <TD className="[padding:8px_10px]">
+                    <TD data-label="Follow" className="[padding:8px_10px]">
                       {p.is_dofollow == null ? (
                         "—"
                       ) : p.is_dofollow ? (
@@ -3137,7 +3137,7 @@ function LinkBuildingBoard({ canRun }) {
                         <span className="text-zinc-700">nofollow</span>
                       )}
                     </TD>
-                    <TD className="[padding:8px_10px]">
+                    <TD data-label="Indexed" className="[padding:8px_10px]">
                       <span
                         style={{
                           color:
@@ -3153,7 +3153,7 @@ function LinkBuildingBoard({ canRun }) {
                           : p.indexing_status}
                       </span>
                     </TD>
-                    <TD className="[padding:8px_10px]">
+                    <TD data-label="Status" className="[padding:8px_10px]">
                       <span
                         style={{
                           color: PROSPECT_STATUS_COLOR[p.status] || "var(--text-secondary)",
@@ -3163,7 +3163,7 @@ function LinkBuildingBoard({ canRun }) {
                         {p.status}
                       </span>
                     </TD>
-                    <TD className="[padding:8px_10px] text-ink-secondary">
+                    <TD data-label="DR" className="[padding:8px_10px] text-ink-secondary">
                       {p.domain_rating ?? "—"}
                     </TD>
                     <TD className="[padding:8px_10px] whitespace-nowrap">
@@ -3970,7 +3970,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
         </div>
       )}
       <div className="overflow-x-auto">
-        <Table className="[width:100%] [border-collapse:collapse]">
+        <Table layout="records" className="[width:100%] [border-collapse:collapse]">
           <THead>
             <TR>
               <TH>Domain</TH>
@@ -4000,25 +4000,25 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
                   className="cursor-pointer"
                 >
                   <TD className="u-nums">{d.domain}</TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="DR" className="text-right u-nums">
                     {d.domain_rating ?? "—"}
                   </TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Traffic" className="text-right u-nums">
                     {d.organic_traffic != null
                       ? Number(d.organic_traffic).toLocaleString()
                       : "—"}
                   </TD>
-                  <TD className="text-right u-nums">{d.spam_score ?? "—"}</TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Spam" className="text-right u-nums">{d.spam_score ?? "—"}</TD>
+                  <TD data-label="Comp." className="text-right u-nums">
                     {d.competitors_linked ?? 0}
                   </TD>
-                  <TD>{bestPathLabel(d)}</TD>
-                  <TD className="text-right u-nums">{d.score ?? "—"}</TD>
-                  <TD>
+                  <TD data-label="Best path">{bestPathLabel(d)}</TD>
+                  <TD data-label="Score" className="text-right u-nums">{d.score ?? "—"}</TD>
+                  <TD data-label="State">
                     {d.agent_state.replace(/_/g, " ")}
                     {d.discovery_priority === "owner_seed" ? " ★" : ""}
                   </TD>
-                  <TD>{d.source}</TD>
+                  <TD data-label="Source">{d.source}</TD>
                   <TD className="whitespace-nowrap">
                     {!LANE_OWNED_STATES.includes(d.agent_state) && (
                       <span
@@ -4806,7 +4806,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
               </div>
             )}
             <div className="overflow-x-auto [margin-top:10px]">
-              <Table className="[width:100%] [border-collapse:collapse]">
+              <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                 <THead>
                   <TR>
                     <TH>Step</TH>
@@ -4823,17 +4823,17 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                       r.approved && r.approval ? r.approval : null;
                     return (
                       <TR key={r.id}>
-                        <TD>
+                        <TD data-label="Step">
                           {DIMENSION_LABELS[r.dimension] || r.dimension}
                           <div className="text-ink-secondary">
                             {ACTION_LABELS[r.action] || r.action}
                           </div>
                         </TD>
-                        <TD className="u-nums">{r.level}</TD>
-                        <TD className="text-ink-secondary">
+                        <TD data-label="Level" className="u-nums">{r.level}</TD>
+                        <TD data-label="Why" className="text-ink-secondary">
                           {r.reason || "—"}
                         </TD>
-                        <TD>
+                        <TD data-label="Decision">
                           {approvedBy ? (
                             <span
                               style={{
@@ -5264,7 +5264,7 @@ function LinkPolicyPanel() {
                 Recent changes
               </div>
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                   <THead>
                     <TR>
                       <TH>When</TH>
@@ -5277,13 +5277,13 @@ function LinkPolicyPanel() {
                   <TBody>
                     {data.audit.map((a) => (
                       <TR key={a.id}>
-                        <TD className="u-nums">
+                        <TD data-label="When" className="u-nums">
                           {formatETDateTime(a.changed_at)}
                         </TD>
-                        <TD>{a.changed_by || "—"}</TD>
-                        <TD className="u-nums">{a.field}</TD>
-                        <TD className="u-nums">{a.old_value ?? "null"}</TD>
-                        <TD className="u-nums">{a.new_value ?? "null"}</TD>
+                        <TD data-label="Who">{a.changed_by || "—"}</TD>
+                        <TD data-label="Field" className="u-nums">{a.field}</TD>
+                        <TD data-label="From" className="u-nums">{a.old_value ?? "null"}</TD>
+                        <TD data-label="To" className="u-nums">{a.new_value ?? "null"}</TD>
                       </TR>
                     ))}
                   </TBody>
@@ -5668,7 +5668,7 @@ function BacklinkAgentPanel() {
                 No URLs in queue. Add some above or poll X feeds.
               </div>
             ) : (
-              <Table className="[width:100%] [border-collapse:collapse] text-ui-body">
+              <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
                 <THead>
                   <TR className="border-b border-hairline border-zinc-200">
                     <TH className="[padding:8px_10px] text-left text-ink-secondary text-ui-body">
@@ -5701,10 +5701,10 @@ function BacklinkAgentPanel() {
                           {item.domain}
                         </a>
                       </TD>
-                      <TD className="[padding:8px_10px] text-ink-secondary">
+                      <TD data-label="Source" className="[padding:8px_10px] text-ink-secondary">
                         {item.source}
                       </TD>
-                      <TD className="[padding:8px_10px]">
+                      <TD data-label="Status" className="[padding:8px_10px]">
                         {" "}
                         <span
                           style={{
@@ -5893,7 +5893,7 @@ function ContentQATab() {
             Top Fixes
           </div>
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
                   <TH>URL</TH>
@@ -5911,7 +5911,7 @@ function ContentQATab() {
                     >
                       {row.url || `Blog post ${row.blog_post_id}`}
                     </TD>
-                    <TD
+                    <TD data-label="Score"
                       style={{
                         color: gc[row.grade] || "var(--text-primary)",
                       }}
@@ -5919,8 +5919,8 @@ function ContentQATab() {
                     >
                       {row.total_score}/50
                     </TD>
-                    <TD className="u-nums">{row.grade || "—"}</TD>
-                    <TD>{row.recommendation || "—"}</TD>
+                    <TD data-label="Grade" className="u-nums">{row.grade || "—"}</TD>
+                    <TD data-label="Recommendation">{row.recommendation || "—"}</TD>
                   </TR>
                 ))}
               </TBody>
@@ -5935,7 +5935,7 @@ function ContentQATab() {
             Latest Scores
           </div>
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
                   <TH>URL</TH>
@@ -5955,17 +5955,17 @@ function ContentQATab() {
                     >
                       {row.url || `Blog post ${row.blog_post_id}`}
                     </TD>
-                    <TD className="text-right u-nums">{row.total_score}/50</TD>
-                    <TD className="text-right u-nums">
+                    <TD data-label="Total" className="text-right u-nums">{row.total_score}/50</TD>
+                    <TD data-label="Technical" className="text-right u-nums">
                       {row.technical_score ?? "—"}
                     </TD>
-                    <TD className="text-right u-nums">
+                    <TD data-label="On Page" className="text-right u-nums">
                       {row.onpage_score ?? "—"}
                     </TD>
-                    <TD className="text-right u-nums">
+                    <TD data-label="Local" className="text-right u-nums">
                       {row.local_score ?? "—"}
                     </TD>
-                    <TD
+                    <TD data-label="Grade"
                       style={{
                         color: gc[row.grade] || "var(--text-primary)",
                       }}
@@ -6150,7 +6150,7 @@ function RefreshAuditTab() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
                   <TH className="text-right u-nums">Priority</TH>
@@ -6167,7 +6167,7 @@ function RefreshAuditTab() {
                   const st = enq[c.blogPostId];
                   return (
                     <TR key={c.blogPostId}>
-                      <TD
+                      <TD data-label="Priority"
                         style={{
                           color: priorityColor(c.priority),
                         }}
@@ -6175,23 +6175,23 @@ function RefreshAuditTab() {
                       >
                         {c.priority}
                       </TD>
-                      <TD
+                      <TD data-label="Page"
                         title={c.url || c.title}
                         className="[max-width:360px] overflow-hidden text-ellipsis whitespace-nowrap"
                       >
                         {c.title || c.url || c.slug}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="Age" className="text-right u-nums">
                         {c.ageDays != null ? `${c.ageDays}d` : "—"}
                       </TD>
-                      <TD
+                      <TD data-label="QA"
                         style={{
                           color: gradeColor[c.qaGrade] || "var(--text-secondary)",
                         }}
                       >
                         {c.qaGrade ? `${c.qaGrade} (${c.qaScore})` : "—"}
                       </TD>
-                      <TD
+                      <TD data-label="Decay"
                         style={{
                           color: c.decayPct != null ? "var(--waves-ring-alert)" : "var(--text-secondary)",
                         }}
@@ -6199,11 +6199,11 @@ function RefreshAuditTab() {
                       >
                         {c.decayPct != null ? `${c.decayPct}%` : "—"}
                       </TD>
-                      <TD className="text-ui-body text-ink-secondary [max-width:240px]">
+                      <TD data-label="Why" className="text-ui-body text-ink-secondary [max-width:240px]">
                         {(c.reasons || []).join(" · ") || "—"}
                       </TD>
                       {isAdmin && (
-                        <TD className="u-nums">
+                        <TD data-label="Action" className="u-nums">
                           <Button
                             onClick={() => queueRefresh(c)}
                             disabled={[
@@ -6466,7 +6466,7 @@ function BySiteTab() {
           Calls + Leads by Site
         </div>
         <div className="overflow-x-auto">
-          <Table className="[width:100%] [border-collapse:collapse]">
+          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
             <THead>
               <TR>
                 <TH>Site</TH>
@@ -6486,9 +6486,9 @@ function BySiteTab() {
                     {s.domain}
                     {s.kind === "hub" && hubChip}
                   </TD>
-                  <TD className="text-ink-secondary">{s.lane}</TD>
-                  <TD className="text-right u-nums">{cell(s.calls)}</TD>
-                  <TD
+                  <TD data-label="Lane" className="text-ink-secondary">{s.lane}</TD>
+                  <TD data-label="Calls" className="text-right u-nums">{cell(s.calls)}</TD>
+                  <TD data-label="Missed"
                     style={{
                       color: s.missedCalls ? "var(--waves-ring-gold)" : "var(--text-primary)",
                     }}
@@ -6496,10 +6496,10 @@ function BySiteTab() {
                   >
                     {cell(s.missedCalls)}
                   </TD>
-                  <TD className="text-right u-nums">{cell(s.formLeads)}</TD>
-                  <TD className="text-right u-nums">{cell(s.callLeads)}</TD>
-                  <TD className="text-right u-nums">{cell(s.leads)}</TD>
-                  <TD
+                  <TD data-label="Form Leads" className="text-right u-nums">{cell(s.formLeads)}</TD>
+                  <TD data-label="Call Leads" className="text-right u-nums">{cell(s.callLeads)}</TD>
+                  <TD data-label="Leads" className="text-right u-nums">{cell(s.leads)}</TD>
+                  <TD data-label="Won"
                     style={{
                       color: s.won ? "var(--waves-ring-quality)" : "var(--text-primary)",
                     }}
@@ -6842,7 +6842,7 @@ function AnalyticsTab() {
               </div>
             </div>
             <div className="overflow-x-auto">
-              <Table className="[width:100%] [border-collapse:collapse] [min-width:860px]">
+              <Table layout="records" className="[width:100%] [border-collapse:collapse] [min-width:860px]">
                 <THead>
                   <TR>
                     <TH>Profile</TH>
@@ -6870,22 +6870,22 @@ function AnalyticsTab() {
                           {profile.trackingUrl}
                         </a>
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="GBP Clicks" className="text-right u-nums">
                         {fmt(profile.gbp?.websiteClicks)}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="GA4 Sessions" className="text-right u-nums">
                         {fmt(profile.ga4?.sessions)}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="Leads" className="text-right u-nums">
                         {fmt(profile.crm?.leads)}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="Booked" className="text-right u-nums">
                         {fmt(profile.crm?.bookedJobs)}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="Revenue" className="text-right u-nums">
                         {money(profile.crm?.acceptedEstimateRevenue)}
                       </TD>
-                      <TD className="text-right u-nums">
+                      <TD data-label="Upload Ready" className="text-right u-nums">
                         {fmt(profile.crm?.dataManagerEligible)}
                       </TD>
                     </TR>
@@ -7864,7 +7864,7 @@ function UrlIntelTab({ domain }) {
                 Top Priority Issues
               </div>
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                   <THead>
                     <TR>
                       <TH>URL</TH>
@@ -7879,7 +7879,7 @@ function UrlIntelTab({ domain }) {
                         <TD className="[max-width:300px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.url}
                         </TD>
-                        <TD className="u-nums">
+                        <TD data-label="Diagnosis" className="u-nums">
                           <span
                             style={{
                               background: statusColors[row.primary_status]
@@ -7893,10 +7893,10 @@ function UrlIntelTab({ domain }) {
                               row.primary_diagnosis}
                           </span>
                         </TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Priority" className="text-right u-nums">
                           {row.priority_score}
                         </TD>
-                        <TD className="text-ui-body [max-width:300px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Action" className="text-ui-body [max-width:300px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.recommended_action}
                         </TD>
                       </TR>
@@ -7953,7 +7953,7 @@ function UrlIntelTab({ domain }) {
           {scanData?.urls?.length > 0 ? (
             <>
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                   <THead>
                     <TR>
                       <TH>URL</TH>
@@ -7971,7 +7971,7 @@ function UrlIntelTab({ domain }) {
                         <TD className="[max-width:260px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.url}
                         </TD>
-                        <TD className="u-nums">
+                        <TD data-label="Status" className="u-nums">
                           <span
                             style={{
                               background: statusColors[row.primary_status]
@@ -7984,23 +7984,23 @@ function UrlIntelTab({ domain }) {
                             {row.primary_status}
                           </span>
                         </TD>
-                        <TD className="u-nums">
+                        <TD data-label="Diagnosis" className="u-nums">
                           {diagnosisLabels[row.primary_diagnosis] ||
                             row.primary_diagnosis}
                         </TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Priority" className="text-right u-nums">
                           {row.priority_score}
                         </TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Clicks 28d" className="text-right u-nums">
                           {fmt(row.gsc_clicks_28d)}
                         </TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Position" className="text-right u-nums">
                           {row.gsc_avg_position_28d
                             ? parseFloat(row.gsc_avg_position_28d).toFixed(1)
                             : "—"}
                         </TD>
                         {subTab === "priority" && (
-                          <TD className="text-ui-body [max-width:260px] overflow-hidden text-ellipsis whitespace-nowrap">
+                          <TD data-label="Recommended Action" className="text-ui-body [max-width:260px] overflow-hidden text-ellipsis whitespace-nowrap">
                             {row.recommended_action}
                           </TD>
                         )}
@@ -8067,7 +8067,7 @@ function DuplicatesSubTab({ domain }) {
       </div>
       {data && data.length > 0 ? (
         <div className="overflow-x-auto">
-          <Table className="[width:100%] [border-collapse:collapse]">
+          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
             <THead>
               <TR>
                 <TH>URL</TH>
@@ -8084,15 +8084,15 @@ function DuplicatesSubTab({ domain }) {
                   <TD className="[max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
                     {row.url}
                   </TD>
-                  <TD className="u-nums">{row.domain}</TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Domain" className="u-nums">{row.domain}</TD>
+                  <TD data-label="Similarity" className="text-right u-nums">
                     {row.body_similarity_max != null
                       ? `${row.body_similarity_max}%`
                       : "—"}
                   </TD>
-                  <TD className="u-nums">{row.city || "—"}</TD>
-                  <TD className="u-nums">{row.service || "—"}</TD>
-                  <TD className="u-nums">{row.page_type || "—"}</TD>
+                  <TD data-label="City" className="u-nums">{row.city || "—"}</TD>
+                  <TD data-label="Service" className="u-nums">{row.service || "—"}</TD>
+                  <TD data-label="Page Type" className="u-nums">{row.page_type || "—"}</TD>
                 </TR>
               ))}
             </TBody>
@@ -8148,7 +8148,7 @@ function IntentSubTab({ domain }) {
       </div>
       {data && data.length > 0 ? (
         <div className="overflow-x-auto">
-          <Table className="[width:100%] [border-collapse:collapse]">
+          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
             <THead>
               <TR>
                 <TH>Query Cluster</TH>
@@ -8166,13 +8166,13 @@ function IntentSubTab({ domain }) {
                   <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                     {row.query_cluster}
                   </TD>
-                  <TD className="u-nums">{row.intent_type}</TD>
-                  <TD className="u-nums">{row.expected_page_type}</TD>
-                  <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                  <TD data-label="Intent" className="u-nums">{row.intent_type}</TD>
+                  <TD data-label="Expected" className="u-nums">{row.expected_page_type}</TD>
+                  <TD data-label="Actual Winner" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                     {row.actual_winner_url}
                   </TD>
-                  <TD className="u-nums">{row.misroute_type}</TD>
-                  <TD className="u-nums">
+                  <TD data-label="Misroute" className="u-nums">{row.misroute_type}</TD>
+                  <TD data-label="Severity" className="u-nums">
                     {row.misroute_severity &&
                       row.misroute_severity !== "none" && (
                         <span
@@ -8186,7 +8186,7 @@ function IntentSubTab({ domain }) {
                         </span>
                       )}
                   </TD>
-                  <TD className="text-right u-nums">
+                  <TD data-label="Impressions" className="text-right u-nums">
                     {fmt(row.impressions_total)}
                   </TD>
                 </TR>
@@ -8418,7 +8418,7 @@ function ActionsTab({ domain }) {
               </div>
               {actions.length > 0 ? (
                 <div className="overflow-x-auto">
-                  <Table className="[width:100%] [border-collapse:collapse]">
+                  <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                     <THead>
                       <TR>
                         <TH>URL</TH>
@@ -8435,14 +8435,14 @@ function ActionsTab({ domain }) {
                           <TD className="[max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
                             {a.url}
                           </TD>
-                          <TD className="u-nums">{a.issue_type}</TD>
-                          <TD className="u-nums">
+                          <TD data-label="Issue" className="u-nums">{a.issue_type}</TD>
+                          <TD data-label="Action" className="u-nums">
                             {a.action_type.replace(/_/g, " ")}
                           </TD>
-                          <TD className="text-right u-nums">
+                          <TD data-label="Priority" className="text-right u-nums">
                             {a.priority_score}
                           </TD>
-                          <TD className="u-nums">
+                          <TD data-label="Tier" className="u-nums">
                             <span
                               style={{
                                 background: `color-mix(in srgb, ${tierColors[a.approval_tier] || "var(--text-secondary)"} 18%, transparent)`,
@@ -8587,7 +8587,7 @@ function ActionsTab({ domain }) {
               </div>
               {actions.length > 0 ? (
                 <div className="overflow-x-auto">
-                  <Table className="[width:100%] [border-collapse:collapse]">
+                  <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                     <THead>
                       <TR>
                         <TH>URL</TH>
@@ -8605,10 +8605,10 @@ function ActionsTab({ domain }) {
                           <TD className="[max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
                             {a.url}
                           </TD>
-                          <TD className="u-nums">
+                          <TD data-label="Action" className="u-nums">
                             {a.action_type.replace(/_/g, " ")}
                           </TD>
-                          <TD className="u-nums">
+                          <TD data-label="Status" className="u-nums">
                             <span
                               style={{
                                 background:
@@ -8625,13 +8625,13 @@ function ActionsTab({ domain }) {
                               {a.execution_status.replace(/_/g, " ")}
                             </span>
                           </TD>
-                          <TD className="u-nums">{a.executor || "—"}</TD>
-                          <TD className="u-nums">
+                          <TD data-label="Executor" className="u-nums">{a.executor || "—"}</TD>
+                          <TD data-label="Completed" className="u-nums">
                             {a.completed_at
                               ? new Date(a.completed_at).toLocaleDateString()
                               : "—"}
                           </TD>
-                          <TD className="text-ui-body [max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                          <TD data-label="Notes" className="text-ui-body [max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                             {a.execution_notes || "—"}
                           </TD>
                           {canAdmin && (
@@ -8669,7 +8669,7 @@ function ActionsTab({ domain }) {
               </div>
               {actions.length > 0 ? (
                 <div className="overflow-x-auto">
-                  <Table className="[width:100%] [border-collapse:collapse]">
+                  <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                     <THead>
                       <TR>
                         <TH>URL</TH>
@@ -8688,29 +8688,29 @@ function ActionsTab({ domain }) {
                           <TD className="[max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
                             {e.url}
                           </TD>
-                          <TD className="u-nums">
+                          <TD data-label="Action" className="u-nums">
                             {e.action_type.replace(/_/g, " ")}
                           </TD>
-                          <TD className="u-nums">{e.publish_date || "—"}</TD>
-                          <TD className="text-right u-nums">
+                          <TD data-label="Published" className="u-nums">{e.publish_date || "—"}</TD>
+                          <TD data-label="Pre Clicks" className="text-right u-nums">
                             {fmt(e.pre_28d_clicks)}
                           </TD>
-                          <TD className="text-right u-nums">
+                          <TD data-label="Post Clicks" className="text-right u-nums">
                             {e.post_28d_clicks != null
                               ? fmt(e.post_28d_clicks)
                               : "—"}
                           </TD>
-                          <TD className="text-right u-nums">
+                          <TD data-label="Pre Pos" className="text-right u-nums">
                             {e.pre_28d_position
                               ? parseFloat(e.pre_28d_position).toFixed(1)
                               : "—"}
                           </TD>
-                          <TD className="text-right u-nums">
+                          <TD data-label="Post Pos" className="text-right u-nums">
                             {e.post_28d_position
                               ? parseFloat(e.post_28d_position).toFixed(1)
                               : "—"}
                           </TD>
-                          <TD className="u-nums">
+                          <TD data-label="Status" className="u-nums">
                             <span
                               style={{
                                 background:
@@ -8929,7 +8929,7 @@ function IndexationTab({ domain }) {
             </div>
             {conflictsData?.length > 0 ? (
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                   <THead>
                     <TR>
                       <TH>Spoke URL</TH>
@@ -8943,21 +8943,21 @@ function IndexationTab({ domain }) {
                   <TBody>
                     {conflictsData.map((row) => (
                       <TR key={row.id}>
-                        <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Spoke URL" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.spoke_url}
                         </TD>
-                        <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Hub URL" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.hub_url}
                         </TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Body Sim %" className="text-right u-nums">
                           {row.body_similarity_pct != null
                             ? `${row.body_similarity_pct}%`
                             : "—"}
                         </TD>
-                        <TD className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Google Canonical" className="[max-width:200px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.google_selected_canonical || "—"}
                         </TD>
-                        <TD className="u-nums">
+                        <TD data-label="Status" className="u-nums">
                           <span
                             style={{
                               background:
@@ -8972,7 +8972,7 @@ function IndexationTab({ domain }) {
                             {row.status}
                           </span>
                         </TD>
-                        <TD className="text-ui-body [max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Fix" className="text-ui-body [max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.recommended_fix}
                         </TD>
                       </TR>
@@ -8998,7 +8998,7 @@ function IndexationTab({ domain }) {
             </div>
             {crawledNotIndexed?.urls?.length > 0 ? (
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse]">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse]">
                   <THead>
                     <TR>
                       <TH>URL</TH>
@@ -9014,14 +9014,14 @@ function IndexationTab({ domain }) {
                         <TD className="[max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.url}
                         </TD>
-                        <TD className="u-nums">{row.coverage_state || "—"}</TD>
-                        <TD className="text-right u-nums">
+                        <TD data-label="Coverage State" className="u-nums">{row.coverage_state || "—"}</TD>
+                        <TD data-label="Priority" className="text-right u-nums">
                           {row.priority_score}
                         </TD>
-                        <TD className="u-nums">
+                        <TD data-label="In Sitemap" className="u-nums">
                           {row.in_sitemap ? "Yes" : "No"}
                         </TD>
-                        <TD className="text-ui-body [max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
+                        <TD data-label="Action" className="text-ui-body [max-width:240px] overflow-hidden text-ellipsis whitespace-nowrap">
                           {row.recommended_action}
                         </TD>
                       </TR>
@@ -9312,7 +9312,7 @@ function SitemapIssuesSubTab({ domain }) {
             Sitemap Issues — {data.domain}
           </div>
           <div className="overflow-x-auto">
-            <Table className="[width:100%] [border-collapse:collapse]">
+            <Table layout="records" className="[width:100%] [border-collapse:collapse]">
               <THead>
                 <TR>
                   <TH>URL</TH>
@@ -9327,10 +9327,10 @@ function SitemapIssuesSubTab({ domain }) {
                     <TD className="[max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
                       {row.page_url}
                     </TD>
-                    <TD className="u-nums">
+                    <TD data-label="Issue" className="u-nums">
                       {row.issue_type.replace(/_/g, " ")}
                     </TD>
-                    <TD className="u-nums">
+                    <TD data-label="Severity" className="u-nums">
                       <span
                         style={{
                           background: `color-mix(in srgb, ${severityColor[row.severity] || "var(--text-secondary)"} 18%, transparent)`,
@@ -9341,7 +9341,7 @@ function SitemapIssuesSubTab({ domain }) {
                         {row.severity}
                       </span>
                     </TD>
-                    <TD className="text-ui-body [max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
+                    <TD data-label="Detail" className="text-ui-body [max-width:280px] overflow-hidden text-ellipsis whitespace-nowrap">
                       {row.detail}
                     </TD>
                   </TR>
@@ -9429,7 +9429,7 @@ export default function SEOPage() {
   return (
     <UiSurface
       density="comfortable"
-      className="seo-page mx-auto w-full max-w-[1400px] [&_.text-zinc-900]:text-[var(--text-primary)] [&_.bg-zinc-100]:bg-[var(--surface-hover)] [&_a[href]]:inline-flex [&_a[href]]:min-h-11 [&_a[href]]:items-center"
+      className="seo-page mx-auto w-full max-w-[1400px] [&_.text-zinc-900]:text-[var(--text-primary)] [&_.bg-zinc-100]:bg-[var(--surface-hover)] [&_.text-ink-primary]:text-[var(--text-primary)] [&_a[href]]:inline-flex [&_a[href]]:min-h-11 [&_a[href]]:items-center"
     >
       <MobileActionScope>
       <AdminCommandHeader

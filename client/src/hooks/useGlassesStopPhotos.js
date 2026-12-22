@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { checkGlassesCapability, setGlassesActiveStop, subscribeGlassesEvents } from '../native/wavesAdminGlasses';
 import { onStopPhotosChanged, readStopPhotoFile, uploadStopPhotos } from '../lib/glasses-stop-photos';
 
@@ -11,6 +11,17 @@ function onReturnToApp(run) {
     window.removeEventListener('online', visible);
   };
 }
+
+// The visit on site while the Today page is open, for the glasses menu in the top bar.
+let currentVisit = null;
+const visitListeners = new Set();
+function publishVisit(next) {
+  currentVisit = next;
+  visitListeners.forEach((listener) => listener());
+}
+const listenToVisit = (listener) => { visitListeners.add(listener); return () => visitListeners.delete(listener); };
+/** { id, customerName } of the visit on site, or null (also when Today is not open). */
+export const useCurrentGlassesVisit = () => useSyncExternalStore(listenToVisit, () => currentVisit);
 
 /** The member of the current stop that is on site, or null. */
 export function activeGlassesVisit(stop) {
@@ -29,12 +40,14 @@ export function useGlassesActiveStop(stop, { loading, error }) {
   const stopLabel = visit?.customerName || null;
   useEffect(() => {
     if (!ready) return undefined;
+    publishVisit(stopId ? { id: stopId, customerName: stopLabel } : null);
     let alive = true;
     const send = async () => { if ((await checkGlassesCapability()) && alive) await setGlassesActiveStop({ stopId, stopLabel }); };
     send();
     const off = onReturnToApp(send);
     return () => { alive = false; off(); };
   }, [ready, stopId, stopLabel]);
+  useEffect(() => () => publishVisit(null), []);
   return stop;
 }
 
