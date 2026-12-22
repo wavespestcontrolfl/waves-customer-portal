@@ -130,6 +130,7 @@ Respond ONLY in JSON, no markdown:
     "email": "sender email",
     "address": "if a property address is mentioned",
     "service_interest": "pest control, lawn care, mosquito, termite, etc. if relevant",
+    "referral_source": "how the sender says they found or heard about Waves, in their own words (Google, a neighbor, a truck); null when they do not say, never a guess",
     "invoice_number": "if this is an invoice",
     "invoice_amount": "dollar amount if this is an invoice",
     "invoice_date": "date if this is an invoice, as YYYY-MM-DD",

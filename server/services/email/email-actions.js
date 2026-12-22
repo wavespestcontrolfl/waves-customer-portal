@@ -21,6 +21,7 @@ const {
 const { whereLiveCustomer } = require('../customer-stages');
 const { isInternalEmailRecipient } = require('../../utils/internal-email-recipients');
 const { emailSourceEvidence, ownMailboxAddress } = require('./email-source-tag');
+const { heardAboutFromCallReferral } = require('../heard-about');
 const {
   parseExtractedPhones,
   phoneLast10sFromParsed,
@@ -1284,6 +1285,10 @@ async function notifyFollowUpLeadDraftBell(email, existingLead, classification, 
   }
 }
 
+// Only a person's own email can say how they found Waves. A relay alert
+// (Nextdoor, Thumbtack, a no-reply form) names itself, not the customer's answer.
+const emailHeardAbout = (extracted, automatedSender) => (automatedSender ? null : heardAboutFromCallReferral(extracted.referral_source));
+
 async function handleLeadInquiry(email, classification) {
   const extracted = classification.extracted || {};
 
@@ -1314,7 +1319,7 @@ async function handleLeadInquiry(email, classification) {
   const parsedAddress = parseExtractedAddressFields(extracted.address, parseExtractedAddress);
   const primaryExtractedPhone = parsedPhones[0]?.phone || null;
   const cleanedAddress = stripAddressCommentary(extracted.address) || null;
-  const parsedContact = { phones: parsedPhones, address: parsedAddress, extractedEmail: extracted.email };
+  const parsedContact = { phones: parsedPhones, address: parsedAddress, extractedEmail: extracted.email, heardAbout: emailHeardAbout(extracted, automatedSender) };
 
   // Check if lead already exists
   const existingLead = await findExistingOpenLeadForEmail(
@@ -1536,7 +1541,7 @@ async function handleLeadInquiry(email, classification) {
     ...(parsedAddress.city ? { city: parsedAddress.city } : {}),
     ...(parsedAddress.zip ? { zip: parsedAddress.zip } : {}),
     service_interest: extracted.service_interest || 'General inquiry',
-    lead_type: 'email_inquiry',
+    lead_type: 'email_inquiry', heard_about: parsedContact.heardAbout,
     // Attribution: email-sourced leads read as unattributed without this.
     ...(emailLeadSourceId ? { lead_source_id: emailLeadSourceId } : {}),
     status: 'new',

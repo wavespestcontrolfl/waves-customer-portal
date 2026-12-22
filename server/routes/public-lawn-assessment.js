@@ -26,6 +26,7 @@ const router = express.Router();
 
 const db = require('../models/db');
 const logger = require('../services/logger');
+const { sourceEvidenceFromAttribution } = require('../services/lead-source-evidence');
 const lawnAssessment = require('../services/lawn-assessment');
 const {
   buildDiagnosticReportContract,
@@ -356,6 +357,13 @@ function sanitizeAttribution(raw) {
   return hasSignal ? out : null;
 }
 
+// What a claim saves on its lead: the visit, and the proof of source read from it.
+function attributionFields(attribution) {
+  if (!attribution) return {};
+  const evidence = sourceEvidenceFromAttribution(attribution);
+  return evidence ? { attribution, source_evidence: evidence } : { attribution };
+}
+
 // POST /api/public/lawn-assessment/:id/claim
 router.post('/:id/claim', claimLimiter, async (req, res, next) => {
   try {
@@ -415,7 +423,7 @@ router.post('/:id/claim', claimLimiter, async (req, res, next) => {
             diagnostic_id: row.id,
             source: 'lawn_assessment_funnel',
             lawn_size_band: claim.sizeBand,
-            ...(attribution ? { attribution } : {}),
+            ...attributionFields(attribution),
           }),
         }).returning(['id']);
 
@@ -537,6 +545,7 @@ module.exports.isPlausibleAnalyzeBody = isPlausibleAnalyzeBody;
 module.exports.buildTeaser = buildTeaser;
 // Shared with routes/public-pest-identifier.js (same claim contract).
 module.exports.sanitizeAttribution = sanitizeAttribution;
+module.exports.attributionFields = attributionFields;
 module.exports._test = {
   validateClaim,
   buildTeaser,

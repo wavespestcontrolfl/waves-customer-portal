@@ -351,6 +351,7 @@ describe('POST /:id/claim', () => {
       expect(stored.attribution.gclid).toBe('test-gclid');
       expect(stored.attribution.utm.campaign).toBe('venice-profile');
       expect(stored.attribution.junk_key).toBeUndefined();
+      expect(stored.source_evidence).toMatchObject({ kind: 'google_business' });
       const attribution = inserts.ad_service_attribution[0];
       expect(attribution.gclid).toBe('test-gclid');
       expect(attribution.utm_campaign).toBe('venice-profile');

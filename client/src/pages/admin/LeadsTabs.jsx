@@ -15,6 +15,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Clock, FilePlus2, Trash2 } from "lucid
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import LeadHeardAbout, { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import { LeadVisitDisclosure } from "../../components/admin/SourceVisitLinks";
 import { MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
@@ -606,26 +607,6 @@ const TIMELINE_LABELS = {
   this_week: "This week",
   this_month: "This month",
   browsing: "Just pricing it out",
-};
-
-// Self-reported "How did you hear about us?" answer (leads.heard_about,
-// optional quote-form question, owner-approved 2026-09-27) — keys match the
-// Astro quote form's allowlisted <select> options and the portal's own
-// server-side allowlist (lead-webhook.js sanitizeHeardAbout). Kept SEPARATE
-// from the technically-observed lead source (source_name / SOURCE_NAMES on
-// the server) — this is what the customer typed, never merged with it.
-const HEARD_ABOUT_LABELS = {
-  google_search: "Google search",
-  google_maps: "Google Maps / Business Profile",
-  chatgpt: "ChatGPT",
-  other_ai: "Another AI assistant",
-  facebook_instagram: "Facebook or Instagram",
-  facebook_group: "Facebook group",
-  nextdoor: "Nextdoor",
-  yelp: "Yelp",
-  friend_neighbor: "Friend or neighbor",
-  truck_yard_sign: "Truck or yard sign",
-  other: "Other",
 };
 
 // preferred_date_time is an ET wall-clock string with NO timezone
@@ -1999,6 +1980,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     }
     setLoading(false);
   };
+  const saveHeardAbout = async (leadId, answer) => {
+    await adminFetch(`/admin/leads/${leadId}`, { method: "PUT", body: { heard_about: answer } });
+    setLeads((rows) => rows.map((row) => (row.id === leadId ? { ...row, heard_about: answer, heard_about_prompt: null } : row)));
+    loadLeads({ silent: true });
+    if (String(expandedLeadRef.current) === String(leadId)) loadLeadActivities(leadId, { silent: true });
+  };
   const saveCallback = async (lead) => {
     setLoading(true);
     setFormError("");
@@ -2533,27 +2520,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         <div className="mb-1 font-medium text-zinc-900">Source evidence</div>
                                         <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} />
                                         {lead.source_evidence?.basis && <p className="mb-0 mt-1">{lead.source_evidence.basis}</p>}
+                                        <LeadHeardAbout key={`heard-${lead.id}`} lead={lead} save={(answer) => saveHeardAbout(lead.id, answer)} />
                                         <LeadVisitDisclosure key={lead.id} id={lead.id} read={adminFetch} />
                                       </div>
-                                      {lead.heard_about && (
-                                        <div>
-                                          Heard about us:{" "}
-                                          <span className="text-zinc-900">
-                                            {HEARD_ABOUT_LABELS[
-                                              lead.heard_about
-                                            ] || lead.heard_about}
-                                          </span>
-                                        </div>
-                                      )}
-                                      {lead.heard_about_prompt && (
-                                        <div>
-                                          Asked:{" "}
-                                          <span className="text-zinc-900">
-                                            &ldquo;{lead.heard_about_prompt}
-                                            &rdquo;
-                                          </span>
-                                        </div>
-                                      )}
                                       {(() => {
                                         const ex = parseLeadExtractedData(
                                           lead.extracted_data,
@@ -3900,7 +3869,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     if (showModal === "newLead")
       return (
         <LeadDialog title="New lead" error={formError} onClose={() => setShowModal(null)} action={save("Create lead")}>
-          {" "}
           <div className="flex gap-[12px] flex-wrap">
             {" "}
             <div className="flex-[1_1_45%]">
@@ -4004,6 +3972,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               label: s.name,
             }))}
           />{" "}
+          <HeardAboutSelect className="mb-3" value={formData.heard_about} onChange={(heard_about) => setFormData((f) => ({ ...f, heard_about }))} />
           <LeadField
             label="Notes"
             value={formData.notes}

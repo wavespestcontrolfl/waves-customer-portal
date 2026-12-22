@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { heardAboutFromCallReferral } = require('./heard-about');
+const { heardAboutFromCallReferral, heardAboutFromReader } = require('./heard-about');
 const { applyAssignable, isAssignable, assertAssignableTechnician } = require('./technician-eligibility');
 const MODELS = require('../config/models');
 const twilio = require('twilio');
@@ -19020,11 +19020,13 @@ const CallRecordingProcessor = {
           // channel). Read from V2 directly in every mode, like the quote
           // signals: it is a standalone attribute with no V1 counterpart,
           // so there is no V1 field it could be glued onto.
-          const callHeardAbout = heardAboutFromCallReferral(
+          // Never puts back an answer staff cleared. Only the id is passed: an answer
+          // already on the lead can be this call's own, needed again by resupply below.
+          const { heard_about: callHeardAbout } = await heardAboutFromReader(db, { id: leadId }, heardAboutFromCallReferral(
             v2Result?.status === 'valid' && isV2Extraction(v2Result.extraction)
               ? v2Result.extraction?.customer_history?.referral_source
               : null,
-          );
+          ));
           if (leadAddressShape.unitConflict && !bridgeNeedsConfirmation.includes('address_unit_conflict')) {
             bridgeNeedsConfirmation.push('address_unit_conflict');
           }

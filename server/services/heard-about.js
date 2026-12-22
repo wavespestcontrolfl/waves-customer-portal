@@ -110,7 +110,44 @@ function heardAboutFromCallReferral(text) {
   return null;
 }
 
+// ── Staff edits (the "How did you find us?" box on a lead) ────────────────
+// The value a lead save carries: a listed answer, null for a cleared box, or
+// undefined when the save does not touch it. Anything else is refused.
+function heardAboutFromStaff(body) {
+  const raw = body?.heard_about;
+  if (raw === undefined) return undefined;
+  const answer = sanitizeHeardAbout(raw);
+  if (raw && !answer) throw Object.assign(new Error('Choose an answer from the list'), { status: 400 });
+  return answer;
+}
+
+// The columns a staff answer changes. The follow-up ("What did you ask it?")
+// belongs to the old answer, so it goes when the answer changes.
+function staffHeardAboutUpdate(body, lead) {
+  const answer = heardAboutFromStaff(body);
+  if (answer === undefined || answer === (lead.heard_about || null)) return {};
+  return { heard_about: answer, heard_about_prompt: null };
+}
+
+const heardAboutLabel = (value) => HEARD_ABOUT_LABELS[value] || value || 'blank';
+const heardAboutHistory = (before, after) => `How they found us: ${heardAboutLabel(before)} → ${heardAboutLabel(after)}`;
+
+// The columns a call, text or email reader may fill on a lead: its answer, unless the
+// lead already has one or staff ever set or cleared the box (a clear must not
+// come back when the same message is read again). Lead history is the record
+// of a staff edit; readers never write heard_about into it.
+async function heardAboutFromReader(conn, lead, answer) {
+  if (!answer || lead?.heard_about) return {};
+  if (!lead?.id) return { heard_about: answer };
+  const staffEdit = await conn('lead_activities').where({ lead_id: lead.id })
+    .whereRaw("jsonb_exists(metadata::jsonb, 'heard_about')").first('id');
+  return staffEdit ? {} : { heard_about: answer };
+}
+
 module.exports = {
+  staffHeardAboutUpdate,
+  heardAboutHistory,
+  heardAboutFromReader,
   HEARD_ABOUT_LABELS,
   HEARD_ABOUT_OPTIONS,
   HEARD_ABOUT_PROMPT_MAX,
