@@ -125,18 +125,29 @@ describe('saving from an open lead', () => {
     await waitFor(() => expect(historyReads()).toBe(reads + 1));
   });
 
-  it('never turns a first booking into a repeat visit when someone else books the lead behind the popup', async () => {
+  it.each(['Convert to customer', 'Add appointment'])('never turns a first booking into a repeat visit when someone else books the lead behind %s', async (title) => {
     const timers = vi.spyOn(window, 'setInterval');
-    const { popup } = await openPopup('Add appointment');
+    const { popup } = await openPopup(title);
     const opened = { ...lead };
     lead = { ...lead, status: 'won', converted_at: '2026-12-19T15:00:00.000Z', updated_at: '2026-12-19T15:00:00.000Z' };
     const lists = () => calls.filter(({ path }) => path.includes('/admin/leads?')).length;
     const before = lists();
     await act(async () => { timers.mock.calls.filter(([, ms]) => ms === 10_000).at(-1)[0](); });
     await waitFor(() => expect(lists()).toBe(before + 1));
-    fillAppointment(popup);
+    if (title !== 'Add appointment') fireEvent.click(within(popup).getByRole('button', { name: 'Add appointment' }));
+    fillAppointment(screen.getByRole('dialog', { name: 'Add appointment' }));
     await waitFor(() => expect(posts('/schedule-appointment')).toHaveLength(1));
     expect(posts('/schedule-appointment')[0].body).toMatchObject({ rebook: false, seen_status: opened.status });
+  });
+
+  it('books a repeat visit from a won lead, whose dropdown is already on Won', async () => {
+    lead = { ...lead, status: 'won', converted_at: '2026-12-19T15:00:00.000Z', updated_at: '2026-12-19T15:00:00.000Z' };
+    await openLead();
+    const actions = screen.getByRole('group', { name: 'Actions for QA Prospect' });
+    fireEvent.click(within(actions).getByRole('button', { name: 'Add appointment' }));
+    fillAppointment(screen.getByRole('dialog', { name: 'Add appointment' }));
+    await waitFor(() => expect(posts('/schedule-appointment')).toHaveLength(1));
+    expect(posts('/schedule-appointment')[0].body).toMatchObject({ rebook: true, seen_status: 'won', seen_updated_at: lead.updated_at });
   });
 
   it('says a stage change was refused on the page, and reads the history again when it is saved', async () => {

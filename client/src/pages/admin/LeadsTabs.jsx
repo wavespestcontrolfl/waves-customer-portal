@@ -1242,6 +1242,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const openedLinkedLeadRef = useRef(null);
   const [showModal, setShowModal] = useState(null);
   const [formData, setFormData] = useState({});
+  const [wonLead, setWonLead] = useState(null); // the lead as the page showed it when Won was picked
   const [formError, setFormError] = useState("");
   // What happened to a lead that may no longer be on screen: { text, error }.
   const [notice, setNotice] = useState(null);
@@ -1692,6 +1693,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       return;
     }
     if (status === "won") {
+      // The list refreshes behind the popup. Booking from the newer row would hide that someone else just booked it.
+      setWonLead(leads.find((row) => row.id === leadId));
       setFormData({ leadId, seen_status: seenStatus, seen_updated_at: seenUpdatedAt });
       setShowModal("convert");
       return;
@@ -2044,6 +2047,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                     >
                                       Consultation link
                                     </Button>
+                                  )}
+                                  {/* Its dropdown is already on Won, so a repeat visit is booked here. */}
+                                  {lead.status === "won" && (
+                                    <Button onClick={() => setApptForm(leadAppointmentDraft(lead, services))}>Add appointment</Button>
                                   )}
                                 </div>
                                 {/* Why the link is off: a phone has no hover text. */}
@@ -3716,14 +3723,13 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         >
           {" "}
           <LeadCustomerPicker
-            lead={leads.find((lead) => lead.id === formData.leadId)}
+            lead={wonLead}
             selectedId={formData.customer_id}
             onPick={pickConvertCustomer}
           />
           <Button className="mb-3" onClick={() => {
-            const lead = leads.find((row) => row.id === formData.leadId);
             setShowModal(null);
-            if (lead) setApptForm(leadAppointmentDraft(lead, services));
+            setApptForm(leadAppointmentDraft(wonLead, services));
           }}>
             Add appointment
           </Button>
