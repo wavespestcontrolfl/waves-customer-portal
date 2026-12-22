@@ -843,6 +843,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
       setChoices(null);
       setToolActivity([]);
       knowledgeGaps.reset();
+      const earlier = { onScreen: Boolean(activeTask || pendingActions.length), question };
       setQuestion(q);
       setPanelOpen(true);
 
@@ -881,7 +882,12 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
           identityRef.current.settle(identity);
           answered = true;
         }
-        if (threadEpochRef.current === epoch) showQueryError(err);
+        if (threadEpochRef.current === epoch) {
+          // The earlier request's cards are back on screen, so its question is too: a Confirm never sits under the words
+          // of a request that failed. Those are still in the box.
+          if (earlier.onScreen && !err.details?.threadRolledOver) setQuestion(earlier.question);
+          showQueryError(err);
+        }
       }
       if (threadEpochRef.current === epoch) {
         submittingRef.current = false;
@@ -896,7 +902,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
         }
       }
     },
-    [prompt, loading, attachments, queryPayloadFor, applyServerReply, showQueryError, holdThread, resetAttachments, location.pathname, ibPageData],
+    [prompt, loading, attachments, queryPayloadFor, applyServerReply, showQueryError, holdThread, resetAttachments, location.pathname, ibPageData, activeTask, pendingActions.length, question],
   );
 
   const refreshTask = async (id = activeTask?.taskId, operation, candidate, options) => {
@@ -1260,12 +1266,14 @@ function AskBarLinks({ loading, hasAnswer, attached, panelShown, showThreads, ca
 function IntelligenceResponse({ response, activity, task, onNavigate }) {
   const hasActions = task && (task.pendingActions?.length || task.receipts?.length);
   const prose = <div style={{ fontSize: 14, lineHeight: 1.65, color: '#27272A' }}>{renderMarkdown(response, onNavigate)}</div>;
+  // A failure is never folded away under an earlier request's card.
+  const plain = !hasActions || /^(Error|Status unavailable): /.test(response || "");
   return <>
-    {!hasActions && prose}
+    {plain && prose}
     {(hasActions || activity.length > 0) && <details style={{ marginTop: 12, fontSize: 14, color: '#52525B' }}>
       <summary style={{ minHeight: 44, cursor: 'pointer', paddingTop: 8 }}>Execution details</summary>
       <ToolActivityList items={activity} variant="light" />
-      {hasActions && prose}
+      {!plain && prose}
     </details>}
   </>;
 }

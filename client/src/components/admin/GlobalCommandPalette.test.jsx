@@ -1002,10 +1002,21 @@ describe('the server decides every rollover; the palette obeys', () => {
       expect(JSON.parse(queryCalls()[3]).thread_id).toBe(THREAD_B);
     });
 
-    it('not flagged: the cards stay as they are today', async () => {
+    it('not flagged: the cards stay under their own question, the error is in plain view and the failed words stay in the box', async () => {
       await withCardThenFailure(() => failure({ error: 'Model unavailable' }));
-      expect(screen.getByText(/Error: Model unavailable/)).toBeInTheDocument();
+      expect(screen.getByText(/Error: Model unavailable/).closest('details')).toBeNull();
       expect(confirms()).toHaveLength(1);
+      expect(document.querySelector('.ask-bar__title')).toHaveTextContent('Synthetic first ask');
+      expect(screen.getByLabelText('Ask Waves AI')).toHaveValue('Synthetic second ask');
+    });
+
+    it('with no earlier card on screen, the error shows under the question that failed', async () => {
+      fetchMock.mockImplementation(async url => (url.endsWith('/query') ? failure({ error: 'Model unavailable' })
+        : ok({ thread: null, actions: [], tasks: [], threads: [] })));
+      await mount();
+      submit('Synthetic first ask');
+      await screen.findByText(/Error: Model unavailable/);
+      expect(document.querySelector('.ask-bar__title')).toHaveTextContent('Synthetic first ask');
     });
 
     it('a flagged error for a request the operator has since left resets nothing', async () => {
