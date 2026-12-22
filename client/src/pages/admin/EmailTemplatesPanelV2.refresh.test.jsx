@@ -127,6 +127,8 @@ it("discards a stale template detail response when switching templates quickly",
   }));
 
   render(<EmailTemplatesPanelV2 />);
+  // Template A opens on its own. Click B only once A's request is out, so its answer is the late one.
+  await waitFor(() => expect(resolveFirst).toBeTypeOf("function"));
   fireEvent.click(await screen.findByText("Template B"));
   expect(await screen.findByDisplayValue("Subject B")).toBeInTheDocument();
 
