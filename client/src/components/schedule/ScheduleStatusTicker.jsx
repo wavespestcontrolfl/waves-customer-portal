@@ -15,7 +15,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { cn } from '../ui';
-import { workLabel } from './scheduleTotals';
+import { workLabel } from './rangeTotals';
 import './phoneSchedule.css';
 
 export const SPRAY_STATUS_LABEL = {

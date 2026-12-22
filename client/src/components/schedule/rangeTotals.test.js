@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { effectiveDuration, rangeTotals } from './scheduleTotals';
+import { effectiveDuration, rangeTotals } from './rangeTotals';
 
 it('uses planned minutes, then the window, then 30', () => {
   expect(effectiveDuration({ estimatedDuration: 45, windowStart: '09:00', windowEnd: '11:00' })).toBe(45);
