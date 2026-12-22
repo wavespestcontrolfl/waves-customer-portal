@@ -83,6 +83,8 @@ export function EmailTemplateList({ templates, search, onSearch, selectedKey, bu
 // A phone or tablet shows the list or the template staff opened; a desktop shows both.
 export function EmailTemplatePanes({ list, open, selectedKey, onBack, children }) {
   const pane = useRef(null);
+  const rowTimer = useRef();
+  useEffect(() => () => window.clearTimeout(rowTimer.current), []);
   useEffect(() => {
     if (open) pane.current.scrollIntoView?.({ block: "start", behavior: "instant" });
   }, [open, selectedKey]);
@@ -90,7 +92,7 @@ export function EmailTemplatePanes({ list, open, selectedKey, onBack, children }
     <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 xl:grid-cols-[minmax(280px,360px)_minmax(0,1fr)]">
       <div className={cn("min-w-0 xl:sticky xl:top-52 xl:max-h-[calc(100vh-14rem)] xl:overflow-y-auto", open && "max-xl:hidden")}>{list}</div>
       <div ref={pane} className={cn("min-w-0 scroll-mt-32 space-y-4 md:scroll-mt-52", !open && "max-xl:hidden")}>
-        <Button variant="ghost" className="xl:!hidden" onClick={() => { onBack(); showEmailTemplateRow(selectedKey); }}>Back to email templates</Button>
+        <Button variant="ghost" className="xl:!hidden" onClick={() => { onBack(); rowTimer.current = showEmailTemplateRow(selectedKey); }}>Back to email templates</Button>
         {children}
       </div>
     </div>
