@@ -3,6 +3,8 @@
 // days ago and is still unsent goes out once; the stamped sent column keeps the next day's
 // run from sending it again; a 4-day-late notice, a notice whose later rung already went out,
 // and a freshly claimed notice are never sent. Gate off, the late notice is not sent.
+// Only signed termite plans are noticed (owner 2026-12-22); the termite pass owns their
+// 30-day notice, so these cases use the 15 and 7-day ones.
 // Messaging is faked; names are synthetic. Harness from prepay-year-end-bell-postgres.test.js.
 // The exact marker line CI's DB-gated step greps for (.github/workflows/tests.yml); any other gate form never runs there.
 const SKIP = !process.env.DATABASE_URL;
@@ -51,7 +53,8 @@ postgres('annual-prepay notice catch-up (PostgreSQL)', () => {
     const id = randomUUID();
     await trx('annual_prepay_terms').insert({
       id, customer_id: await customer(), status: 'active', term_start: plus(-365, termEnd), term_end: termEnd,
-      prepay_amount: 444.6, plan_label: 'Synthetic Annual', ...fields,
+      prepay_amount: 444.6, plan_label: 'Synthetic Annual', annual_plan_version: 'v3',
+      installation_anchored_at: new Date('2025-11-10T15:00:00Z'), ...fields,
     });
     return id;
   };
@@ -81,24 +84,24 @@ postgres('annual-prepay notice catch-up (PostgreSQL)', () => {
   });
   afterAll(async () => { await database?.destroy(); });
 
-  test('gate off: a 30-day notice whose day was 2 days ago is not sent (exact day only)', async () => {
-    const id = await term(plus(28));
+  test('gate off: a 15-day notice whose day was 2 days ago is not sent (exact day only)', async () => {
+    const id = await term(plus(13));
     expect(await ladder()).toBe(0);
     expect(sendCustomerMessage).not.toHaveBeenCalled();
-    expect((await row(id)).notice_30_sent_at).toBeNull();
+    expect((await row(id)).notice_15_sent_at).toBeNull();
   });
 
   test('gate on: that notice goes out once, and the next day\'s run does not send it again', async () => {
     process.env.GATE_MONEY_NOTICE_CATCHUP = 'true';
-    const id = await term(plus(28));
+    const id = await term(plus(13));
     expect(await ladder()).toBe(1);
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
-    expect(sendCustomerMessage.mock.calls[0][0].metadata).toMatchObject({ annual_prepay_term_id: id, days_out: 30 });
-    // The email states the 28 days actually left; the rung keys the send (Codex #7715).
-    expect(sendMembershipRenewalReminder).toHaveBeenCalledWith(expect.objectContaining({ daysOut: 30, noticeDaysLeft: 28 }));
-    expect((await row(id)).notice_30_sent_at).toBeInstanceOf(Date);
+    expect(sendCustomerMessage.mock.calls[0][0].metadata).toMatchObject({ annual_prepay_term_id: id, days_out: 15 });
+    // The email states the 13 days actually left; the rung keys the send (Codex #7715).
+    expect(sendMembershipRenewalReminder).toHaveBeenCalledWith(expect.objectContaining({ daysOut: 15, noticeDaysLeft: 13 }));
+    expect((await row(id)).notice_15_sent_at).toBeInstanceOf(Date);
 
-    expect(await ladder(plus(1))).toBe(0); // 27 days out: still inside the 30 window, already sent
+    expect(await ladder(plus(1))).toBe(0); // 12 days out: still inside the 15 window, already sent
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
   });
 
@@ -111,7 +114,6 @@ postgres('annual-prepay notice catch-up (PostgreSQL)', () => {
 
   test('gate on: a notice 4 days late is never sent (the 3-day bound)', async () => {
     process.env.GATE_MONEY_NOTICE_CATCHUP = 'true';
-    await term(plus(26));
     await term(plus(11));
     await term(plus(3));
     expect(await ladder()).toBe(0);
@@ -126,9 +128,20 @@ postgres('annual-prepay notice catch-up (PostgreSQL)', () => {
     expect((await row(id)).notice_15_sent_at).toBeNull();
   });
 
+  test('a prepaid plan that is not a signed termite plan is never noticed, on any rung, gate off or on', async () => {
+    const ids = [];
+    for (const days of [30, 15, 7]) ids.push(await term(plus(days), { annual_plan_version: null, installation_anchored_at: null }));
+    expect(await ladder()).toBe(0);
+    process.env.GATE_MONEY_NOTICE_CATCHUP = 'true';
+    expect(await ladder()).toBe(0);
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect(sendMembershipRenewalReminder).not.toHaveBeenCalled();
+    for (const id of ids) expect((await row(id)).status).toBe('active');
+  });
+
   test('gate on: a fresh claim on the rung (a send in flight) blocks the catch-up', async () => {
     process.env.GATE_MONEY_NOTICE_CATCHUP = 'true';
-    await term(plus(29), { notice_30_claimed_at: new Date() });
+    await term(plus(14), { notice_15_claimed_at: new Date() });
     expect(await ladder()).toBe(0);
     expect(sendCustomerMessage).not.toHaveBeenCalled();
   });

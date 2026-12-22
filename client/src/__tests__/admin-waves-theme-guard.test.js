@@ -21,8 +21,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/SmsTemplateEditor.jsx',
   'pages/admin/SmsTemplateList.jsx',
   'pages/admin/SmsTemplateVariants.jsx',
-  'components/protocols/SopStepReports.jsx',
-  'components/protocols/VisitSop.jsx',
+  'pages/admin/SmsTemplatesScreen.jsx',
   'pages/admin/accounting/StatementView.jsx',
   'pages/admin/EquipmentCalibrationPanel.jsx',
   'pages/admin/EquipmentListFilters.jsx',
@@ -30,6 +29,8 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/EquipmentPage.jsx',
   'components/admin/AccessCodePanels.jsx',
   'components/protocols/PestIdList.jsx',
+  'components/protocols/SopStepReports.jsx',
+  'components/protocols/VisitSop.jsx',
   'components/admin/ActionSlider.jsx',
   'components/admin/AdminBellActions.jsx',
   'components/admin/AdminBellPanel.jsx',
@@ -124,6 +125,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/service-library/SaveActions.jsx',
   'pages/admin/compliance/CertificateRecords.jsx',
   'pages/admin/compliance/complianceShared.jsx',
+  'pages/admin/compliance/SoloClearanceTab.jsx',
 ];
 
 const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');

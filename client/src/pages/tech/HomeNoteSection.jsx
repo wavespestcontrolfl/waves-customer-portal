@@ -32,7 +32,9 @@ const labelStyle = { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: C.te
 const framedBoxStyle = { border: `1px solid ${C.border}`, borderRadius: 2, padding: '10px 12px', margin: '0 0 14px', background: C.bg };
 const lineStyle = { fontSize: 14, color: C.muted, margin: '3px 0 0' };
 const btnStyle = { minHeight: 48, padding: '8px 16px', borderRadius: 10, fontSize: 14, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 };
-const primaryBtn = { ...btnStyle, border: '1px solid var(--waves-gold-border, #e0bd00)', background: 'var(--waves-gold, #ffd700)', color: 'var(--waves-gold-ink, #04395e)' };
+// The yellow main button on technician cards.
+export const GOLD_FILL = { border: '1px solid var(--waves-gold-border, #e0bd00)', background: 'var(--waves-gold, #ffd700)', color: 'var(--waves-gold-ink, #04395e)' };
+const primaryBtn = { ...btnStyle, ...GOLD_FILL };
 const quietBtn = { ...btnStyle, border: 'none', background: 'transparent', color: C.text };
 const recordingBtn = { ...btnStyle, border: `1px solid ${C.red}`, background: C.red, color: C.onAccent };
 

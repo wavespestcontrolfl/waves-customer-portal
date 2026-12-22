@@ -15,7 +15,7 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/compliance', () => ({}));
 jest.mock('../middleware/admin-auth', () => ({
-  adminAuthenticate: (req, res, next) => { req.techRole = 'admin'; req.technicianId = mockAdminId; next(); },
+  adminAuthenticate: (req, res, next) => { req.techRole = 'admin'; req.technicianId = mockAdminId; req.technician = { email: 'contact@wavespestcontrol.com' }; next(); },
   requireAdmin: (req, res, next) => next(),
 }));
 
@@ -224,6 +224,38 @@ describeDb('Technician training dates (PostgreSQL)', () => {
       expect(after).toHaveLength(1);
       expect(after[0].body).toContain('the course hours are logged');
       expect(after[0].read_at).not.toBeNull();
+    });
+  });
+
+  describe('cleared to work alone', () => {
+    const clearanceMigration = require('../models/migrations/20261222040000_technician_solo_clearances');
+
+    test('down removes only its table, and up restores it (idempotent)', async () => {
+      await clearanceMigration.down(mockPg);
+      expect(await mockPg.schema.hasTable('technician_solo_clearances')).toBe(false);
+      expect(await mockPg.schema.hasTable('technician_certificates')).toBe(true);
+      await clearanceMigration.up(mockPg);
+      await clearanceMigration.up(mockPg);
+      expect(await mockPg.schema.hasTable('technician_solo_clearances')).toBe(true);
+    });
+
+    test('clear with items still open, refuse a repeat, undo, and keep both decisions', async () => {
+      const id = await employee({ hire_date: '2026-10-01' });
+      await mockPg('technician_training_days').insert({ technician_id: id, training_date: '2026-10-05', category: 'GHP', hours: 8, topics: 'Fixture topics', trainer_name: 'Fixture trainer' });
+      const pest = async () => {
+        const { body } = await call('GET', '/solo-clearances');
+        return body.people.find((person) => person.id === id).services.find((service) => service.family === 'pest');
+      };
+      const decide = (decision, note) => call('POST', `/licenses/${id}/solo-clearances`, { service_family: 'pest', decision, note });
+      expect(await pest()).toMatchObject({ cleared: false, history: [], fieldDays: [{ category: 'GHP', days: 1, shared: 0, needed: 5 }] });
+      expect((await decide('undone', 'Nothing to undo')).status).toBe(409);
+      expect((await decide('cleared', 'Rode along on five visits')).status).toBe(201);
+      expect((await decide('cleared', 'Twice')).status).toBe(409);
+      expect(await pest()).toMatchObject({ cleared: true, openItems: ['field days', 'training hours', 'ID card'] });
+      expect((await decide('undone', 'Needs another week')).status).toBe(201);
+      const after = await pest();
+      expect(after.cleared).toBe(false);
+      expect(after.history.map((row) => [row.decision, row.note])).toEqual([['undone', 'Needs another week'], ['cleared', 'Rode along on five visits']]);
     });
   });
 

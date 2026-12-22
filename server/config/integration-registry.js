@@ -192,7 +192,7 @@ const ADMIN_INTEGRATIONS = [
   {
     id: 'google_lsa',
     category: 'Advertising',
-    name: 'Local Services Ads',
+    name: 'Google LSA',
     platform: 'Google',
     description: 'Local Services lead sync (last sync status only)',
     env: {
