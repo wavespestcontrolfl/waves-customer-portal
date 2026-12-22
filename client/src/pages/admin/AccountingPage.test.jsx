@@ -330,7 +330,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Out of balance");
   });
 
-  it("opens the month-aware Monthly Close Packet view directly from query parameters", async () => {
+  it("opens the close packet on Close for the linked month, from the old statement link too", async () => {
     window.history.pushState({}, "", "/admin/accounting?tab=reports&report=monthly-packet&month=2026-11");
     global.fetch = vi.fn((url) => {
       const u = String(url);
@@ -369,12 +369,15 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     expect(screen.getByText("Florida sales tax owed at the end")).toBeTruthy();
 
     // Moving around keeps the linked month in the address, so a refresh or a shared link opens the same month.
-    fireEvent.click(screen.getByRole("button", { name: "Trial balance" }));
+    expect(screen.queryByRole("button", { name: "Trial balance" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Statements" }));
+    expect(screen.queryByRole("button", { name: "Close packet" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Trial balance" }));
     await waitFor(() => expect(window.location.search).toBe("?tab=reports&report=trial-balance&month=2026-11"));
     fireEvent.click(screen.getByRole("button", { name: "Journal" }));
     await waitFor(() => expect(window.location.search).toBe("?tab=journal&month=2026-11"));
-    fireEvent.click(screen.getByRole("button", { name: "Statements" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Close packet" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(window.location.search).toBe("?tab=close&month=2026-11"));
     expect((await screen.findByLabelText("Month")).value).toBe("2026-11");
   });
 

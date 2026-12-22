@@ -12,6 +12,7 @@ vi.mock("../../lib/tapToPay", () => ({
 
 vi.mock("../../hooks/useStaffRole", () => ({
   useIsStaffAdmin: () => true,
+  useCanHandleBilling: () => true,
 }));
 
 vi.mock("../../lib/adminOfflineCore", () => ({

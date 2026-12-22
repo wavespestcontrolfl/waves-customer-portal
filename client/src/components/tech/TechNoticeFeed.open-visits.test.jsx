@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The 7 PM open-visits reminder (tech-open-visit-nudge.js → tech_open_visit_nudge)
-// renders as a kept card: headline + the server's stop lines, "Got it" dismiss —
+// renders as a kept card: headline + the server's stop lines, an X to dismiss —
 // never the 5-minute timer (it is the durable copy when the push misses).
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
@@ -11,7 +11,7 @@ import TechNoticeFeed from './TechNoticeFeed';
 const NUDGE = {
   id: 'n-open', type: 'tech_open_visit_nudge', created_at: '2026-09-28T23:00:00Z',
   message: '2 visits from today still open.\n9:00 AM - Ana R. - Pest Control\n11:00 AM - Bo L. - Lawn Care (not started)',
-  payload: { headline: '2 visits from today still open', visit_ids: ['v1', 'v2'], count: 2 },
+  payload: { headline: '2 visits from today still open' },
 };
 
 function stubFeed(notifications) {
@@ -36,9 +36,9 @@ describe('TechNoticeFeed — open visits card', () => {
     vi.useRealTimers();
   });
 
-  it('shows the headline and each open stop', async () => {
+  it('a card from before the visit ids were stored shows the lines the server wrote', async () => {
     stubFeed([NUDGE]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     const card = await screen.findByTestId('tech-open-visits');
     expect(card).toHaveTextContent('2 visits from today still open');
@@ -46,9 +46,9 @@ describe('TechNoticeFeed — open visits card', () => {
     expect(card).toHaveTextContent('11:00 AM - Bo L. - Lawn Care (not started)');
   });
 
-  it('stays until "Got it" (dismiss); the reminder timer never marks it read', async () => {
+  it('stays until the X (dismiss); the reminder timer never marks it read', async () => {
     const calls = stubFeed([NUDGE]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('tech-open-visits')).toBeInTheDocument();
 
@@ -56,7 +56,7 @@ describe('TechNoticeFeed — open visits card', () => {
     expect(screen.getByTestId('tech-open-visits')).toBeInTheDocument();
     expect(calls.some((c) => c.url.endsWith('/read'))).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByTestId('tech-open-visits')).not.toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/n-open/dismiss'))).toBe(true);
@@ -75,26 +75,6 @@ describe('TechNoticeFeed — open visits card', () => {
     expect(card).toHaveTextContent('you have been clocked in for 10 hours');
   });
 
-  it('a clock card above Schedule opens the clock, which is on Today', async () => {
-    window.history.pushState({}, '', '/admin/dispatch?tab=schedule');
-    stubFeed([{ id: 'n-in', type: 'tech_clock_notice', created_at: '2026-12-21T12:00:00Z', message: 'Tap Clock in to start your shift.', payload: { headline: 'You are not clocked in' } }]);
-    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
-    expect(await screen.findByRole('link', { name: 'Open time clock' })).toHaveAttribute('href', '/admin/today');
-    window.history.pushState({}, '', '/');
-  });
-
-  // "Got it" under "You are not clocked in" could pass for a clock-in.
-  it.each([['tech_clock_notice', 'Close'], ['tech_clock_out_reminder', 'Close'], ['tech_open_visit_nudge', 'Got it']])('%s closes with "%s"', async (type, label) => {
-    stubFeed([{ id: 'n-close', type, created_at: '2026-12-21T12:00:00Z', message: 'Two stops.\nAna B. at 9:00 AM', payload: { headline: 'Two stops' } }]);
-    window.history.pushState({}, '', '/admin/today');
-    render(<TechNoticeFeed />);
-    const card = await screen.findByTestId('tech-open-visits');
-    expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
-    // The headline shows once: the text repeats it for the phone banner. On Today the clock is already there: no link to it.
-    expect(card.textContent).toBe(`Two stopsAna B. at 9:00 AM${label}`);
-    window.history.pushState({}, '', '/');
-  });
-
   it('hides Report missed time on legacy undated tech_auto_clock_out cards so wrong date is never submitted', async () => {
     stubFeed([{
       id: 'n-legacy-out',
@@ -103,7 +83,7 @@ describe('TechNoticeFeed — open visits card', () => {
       message: 'Your shift was closed automatically at 11 PM.',
       payload: { headline: 'Your shift was closed automatically' },
     }]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('tech-open-visits')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Report missed time' })).not.toBeInTheDocument();
@@ -117,7 +97,7 @@ describe('TechNoticeFeed — open visits card', () => {
       message: 'Your shift ended automatically at 5:05 PM after your last stop.',
       payload: { headline: 'Clocked out after your last stop', work_date: '2026-12-16' },
     }]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
 
     fireEvent.click(await screen.findByRole('button', { name: 'Report missed time' }));
@@ -136,7 +116,7 @@ describe('TechNoticeFeed — open visits card', () => {
       message: 'You now have 12 visits across 9 customers. They are on your schedule.',
       payload: { headline: 'Visits moved to your schedule', visits: 12, customers: 9, series: 7 },
     }]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     const card = await screen.findByTestId('tech-open-visits');
     expect(card).toHaveTextContent('Visits moved to your schedule');

@@ -177,6 +177,8 @@
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell { display: block; min-width: 0; padding: 0; }
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label] { display: grid; grid-template-columns: 116px minmax(0, 1fr); column-gap: 12px; text-align: left; }
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label]::before { content: attr(data-label); color: var(--text-secondary, #52525b); text-align: left; }
+  /* A note, link or mark after the first line stays in the value column, not under the label. */
+  .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label] > :where(*) { grid-column: 2; }
   /* SEO tables: wrap long web addresses, keep a cell's own elements under its value, and stack address cells. */
   .seo-page .ui-records-table > table { min-width: 0; }
   .seo-page .ui-records-table .ui-table-cell { max-width: none; white-space: normal; overflow-wrap: anywhere; }

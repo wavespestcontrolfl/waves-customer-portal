@@ -12,7 +12,7 @@
  */
 import { useEffect, useState } from "react";
 import { addETDays, etDateString, formatETDateOnly } from "../../lib/timezone";
-import { ActionFeedback, Badge, Button, Input, Select, Textarea, cn } from "../ui";
+import { ActionFeedback, Badge, Button, Input, SearchInput, Select, Textarea, cn } from "../ui";
 
 export const ACCESS_KINDS = [
   { value: "neighborhood_gate", label: "Neighborhood gate" },
@@ -316,17 +316,13 @@ function LinkToCustomer({ row, onLink, onSearch, busy, run }) {
           {suggested.address && <span className="ml-2 text-ui-label text-ink-secondary">{suggested.address}</span>}
         </div>
       )}
-      <label className="block">
-        <Label>Find a customer</Label>
-        <Input
-          id={`link-${row.id}`}
-          value={query}
-          onChange={(event) => { setResults([]); setQuery(event.target.value); }}
-          placeholder="Name, phone or address"
-          autoComplete="off"
-          disabled={busy}
-        />
-      </label>
+      <SearchInput
+        aria-label="Find a customer"
+        id={`link-${row.id}`}
+        value={query}
+        onChange={(event) => { setResults([]); setQuery(event.target.value); }}
+        disabled={busy}
+      />
       {searching && <div className="text-ui-label text-ink-secondary">Searching…</div>}
       {searchFailed && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>Could not search customers</ActionFeedback>}
       {searched && results.length === 0 && <div className="text-ui-label text-ink-secondary">No customer matches.</div>}

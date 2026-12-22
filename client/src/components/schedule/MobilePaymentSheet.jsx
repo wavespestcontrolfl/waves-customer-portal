@@ -41,7 +41,7 @@ import { launchTapToPay } from '../../lib/tapToPay';
 import { getAdminUser } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { isBrowserOffline, offlineBlockMessage, useOfflineStatus } from '../../lib/adminOfflineCore';
-import { useIsStaffAdmin } from '../../hooks/useStaffRole';
+import { useCanHandleBilling, useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { PaymentSheet, PaymentTotal } from './PaymentSheet';
 import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -52,6 +52,7 @@ import MobileCardOnFileSheet from './MobileCardOnFileSheet';
 
 function buildPaymentSheetMethods({
   isAdmin,
+  canRecordPayment,
   invoiceToken,
   techCardOnFile,
   hideInvoiceTender,
@@ -72,7 +73,7 @@ function buildPaymentSheetMethods({
     ...(invoiceToken
       ? [{ key: 'manual_cc', label: 'Enter Card', icon: Keyboard, onClick: onManualCard, disabled: offline }]
       : []),
-    ...(isAdmin ? [
+    ...(canRecordPayment ? [
       { key: 'cash', label: 'Cash', icon: Banknote, onClick: onCash },
       { key: 'check', label: 'Check', icon: Receipt, onClick: onCheck },
     ] : []),
@@ -230,7 +231,7 @@ function PaymentMethodTile({ method, disabled }) {
   );
 }
 
-function OtherPaymentMethods({ methods, busy, isAdmin }) {
+function OtherPaymentMethods({ methods, busy, canRecordPayment }) {
   return (
     <>
       {methods.length > 0 && (
@@ -243,7 +244,7 @@ function OtherPaymentMethods({ methods, busy, isAdmin }) {
           </div>
         </>
       )}
-      {!isAdmin && (
+      {!canRecordPayment && (
         <div className="text-14 text-center visit-sheet-muted">
           Cash or check: the office records it.
         </div>
@@ -281,9 +282,9 @@ export default function MobilePaymentSheet({
   const { checkingSafariPayment, checkingSafariRef } = useSafariTapToPayReturnPoll({
     API_BASE, awaitingSafariReturn, setAwaitingSafariReturn, invoiceId, chargingRef, setCharging, setError, onChargeSuccess, onClose,
   });
-  // Missing or unknown role fails closed to the technician's card-only list:
-  // the server refuses the office tenders to anyone but an admin.
+  // Missing or unknown role fails closed to the card-only list; the server decides.
   const isAdmin = useIsStaffAdmin();
+  const canRecordPayment = useCanHandleBilling();
   const offline = useOfflineStatus();
   const subSheetOpen = showManualCard || showCash || showCheck || showCardOnFile;
   // Keep one checkout action active until the native result or Safari poll
@@ -396,8 +397,7 @@ export default function MobilePaymentSheet({
   }
 
   const methods = buildPaymentSheetMethods({
-    isAdmin,
-    invoiceToken,
+    isAdmin, canRecordPayment, invoiceToken,
     techCardOnFile,
     hideInvoiceTender,
     sendingInvoice,
@@ -429,7 +429,7 @@ export default function MobilePaymentSheet({
           </div>
         )}
 
-        <OtherPaymentMethods methods={methods} busy={checkoutBusy} isAdmin={isAdmin} />
+        <OtherPaymentMethods methods={methods} busy={checkoutBusy} canRecordPayment={canRecordPayment} />
       </PaymentSheet>
 
       {showManualCard && invoiceToken && (

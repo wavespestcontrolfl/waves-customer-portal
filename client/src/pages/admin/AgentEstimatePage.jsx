@@ -94,7 +94,7 @@ function leadName(lead) {
 }
 
 function laneDot(lane) {
-  return lane === "yellow" ? "bg-zinc-500" : "bg-zinc-900";
+  return lane === "yellow" ? "bg-[var(--waves-ring-gold)]" : "bg-[var(--waves-ocean)]";
 }
 
 function AgentInline({ children }) {

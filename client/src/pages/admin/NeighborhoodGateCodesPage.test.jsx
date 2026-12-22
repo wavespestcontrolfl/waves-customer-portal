@@ -620,6 +620,22 @@ it("Possible duplicates lists a pair; Review merge runs the dry run on that pair
   expect(await screen.findByText("Merged Synthetic Oaks Lwr into Synthetic Oaks")).toBeInTheDocument();
 });
 
+it("a search hides Possible duplicates so its matches sit right under the bar; clearing it brings them back", async () => {
+  const miramar = { id: "n9", name: "Miramar", county: "Manatee", propertyCount: 0, hasConflict: false, entries: [] };
+  rawAdminFetch.mockImplementation((path) => {
+    if (path.endsWith("/merge-suggestions")) return response(SUGGESTED);
+    return response(path.includes("q=Miram") ? { total: 1, neighborhoods: [miramar] } : MERGE_LIST);
+  });
+  renderPage();
+  await screen.findByText("Possible duplicates (1)");
+  const box = screen.getByRole("searchbox", { name: "Search people, addresses or neighborhoods" });
+  fireEvent.change(box, { target: { value: "Miram" } });
+  expect(screen.queryByText("Possible duplicates (1)")).toBeNull();
+  expect(await screen.findByText("Miramar")).toBeInTheDocument();
+  fireEvent.change(box, { target: { value: "" } });
+  expect(await screen.findByText("Possible duplicates (1)")).toBeInTheDocument();
+});
+
 it("Not the same posts the pair, and the list reloads without it", async () => {
   let dismissed = false;
   rawAdminFetch.mockImplementation((path, options) => {
