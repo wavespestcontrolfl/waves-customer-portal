@@ -53,7 +53,7 @@ jest.mock('../middleware/admin-auth', () => ({
     : res.status(403).json({ error: 'Staff access required' })),
 }));
 jest.mock('../services/stripe', () => ({
-  chargeInvoiceWithSavedCard: jest.fn(async () => ({ paymentIntentId: 'pi_test_1' })),
+  chargeInvoiceWithSavedCard: jest.fn(async () => ({ paymentIntentId: 'pi_test_1', amount: 102.9 })),
   quoteInvoiceSavedCardCharge: jest.fn(async () => ({ base: 100, surcharge: 2.9, total: 102.9 })),
 }));
 jest.mock('../services/invoice', () => ({ getById: jest.fn() }));
@@ -317,6 +317,16 @@ describe('admin-invoices: a technician\'s card on file at the visit', () => {
 
     mockNotify.mockRejectedValueOnce(new Error('notifications down'));
     expect(await charge()).toBe(200);
+
+    // The bell reports what the charge did: the committed amount, or account credit and no card at all.
+    mockNotify.mockClear();
+    StripeService.chargeInvoiceWithSavedCard.mockResolvedValueOnce({ paymentIntentId: 'pi_test_2', amount: 80 });
+    expect(await charge()).toBe(200);
+    expect(mockNotify.mock.calls[0][1]).toContain('$80.00 saved-card charge');
+    StripeService.chargeInvoiceWithSavedCard.mockResolvedValueOnce({ covered_by_credit: true, status: 'prepaid' });
+    expect(await charge()).toBe(200);
+    expect(mockNotify.mock.calls[1][1]).toContain('paid by account credit');
+    expect(mockNotify.mock.calls[1][1]).not.toContain('card charge');
   });
 
   test('gate on: an admin charge is unchanged (operator override, no visit pin)', async () => {

@@ -144,6 +144,8 @@ function saveProblem(form, gates, isAdmin) {
 
 // The supply store goes in the save only when the admin changed it (absent = unchanged on the server).
 const supplyStorePatch = (value, loaded) => ((value ?? "") === (loaded ?? "") ? {} : { supplyStore: value });
+// The billing switch too: a form opened before another admin took the access away must not hand it back.
+const billingPatch = (value, loaded) => (value === loaded ? {} : { canManageBilling: value });
 
 export const visitWarningText = (list, tail) =>
   list?.length
@@ -197,7 +199,7 @@ const hasPayroll = (tech) => !!(tech.pay_rate || tech.hire_date || tech.job_titl
 async function sendTechnician({ form, editingId, gates, isAdmin, loaded }) {
   const {
     startMode: _startMode, startText: _startText, startPoint: _startPoint,
-    supplyStore, workDays, shiftStart, shiftEnd, rampExtraMinutes, googleEmail: _googleEmail, ...rest
+    supplyStore, workDays, shiftStart, shiftEnd, rampExtraMinutes, googleEmail: _googleEmail, canManageBilling, ...rest
   } = form;
   const base = { ...rest, ...buildWorkDaysPayload(gates.workDaysEnabled, workDays), ...buildRampExtraMinutesPayload(rampExtraMinutes, isAdmin) };
   const hours = buildShiftHoursPayload(gates.shiftHoursEnabled, shiftStart, shiftEnd);
@@ -208,7 +210,7 @@ async function sendTechnician({ form, editingId, gates, isAdmin, loaded }) {
   const sameHours = loaded.shift && loaded.shift.start === shiftStart && loaded.shift.end === shiftEnd;
   const res = await adminFetch(`/admin/timetracking/technicians/${editingId}`, {
     method: "PUT",
-    body: JSON.stringify({ ...base, ...(sameHours ? {} : hours), startPoint: buildStartPointPayload(form), ...supplyStorePatch(supplyStore, loaded.store) }),
+    body: JSON.stringify({ ...base, ...(sameHours ? {} : hours), startPoint: buildStartPointPayload(form), ...billingPatch(canManageBilling, loaded.billing), ...supplyStorePatch(supplyStore, loaded.store) }),
   });
   // Leaving the dispatch pool through Edit or changing shift hours keeps
   // future visits on the schedule for manual reassignment.
@@ -438,7 +440,7 @@ export function TechnicianFormDialog({ tech, techs, gates, isAdmin, onClose, onS
   const [editingId, setEditingId] = useState(tech?.id ?? null);
   const [form, setForm] = useState(() => (tech ? formFromTech(tech) : EMPTY_TECH_FORM));
   // The hours and the store as the editor opened them (see sendTechnician).
-  const [loaded] = useState(() => ({ shift: tech ? { start: tech.shift_start || "", end: tech.shift_end || "" } : null, store: tech?.supply_store }));
+  const [loaded] = useState(() => ({ shift: tech ? { start: tech.shift_start || "", end: tech.shift_end || "" } : null, store: tech?.supply_store, billing: tech?.can_manage_billing }));
   const [showPayroll, setShowPayroll] = useState(() => !!tech && hasPayroll(tech));
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);

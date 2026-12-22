@@ -2236,6 +2236,11 @@ router.post('/:id/charge-card-quote', async (req, res) => {
 // Body: { paymentMethodId } (our internal payment_methods.id).
 // The card must belong to the invoice customer. Succeeds by calling
 // Stripe off-session with confirm:true; webhook marks the invoice paid.
+// What the charge really did: account credit can cover the invoice, and then no card is charged.
+const savedCardBell = (result) => (result.covered_by_credit
+  ? { what: 'invoice paid by account credit', did: 'covered it with account credit' }
+  : { what: `${money(result.amount)} saved-card charge`, did: 'charged the saved card' });
+
 router.post('/:id/charge-card', async (req, res, next) => {
   try {
     const { paymentMethodId, expectedTotal } = req.body || {};
@@ -2292,7 +2297,7 @@ router.post('/:id/charge-card', async (req, res, next) => {
           },
         },
     );
-    await alertTechBilling(req, { invoice: techCharge.invoice, what: `${money(expectedTotal)} saved-card charge`, did: 'charged the saved card' });
+    await alertTechBilling(req, { invoice: techCharge.invoice, ...savedCardBell(result) });
     res.json({ success: true, ...result });
   } catch (err) {
     logger.error(`[admin-invoices] charge-card failed: ${err.message}`);
@@ -2329,6 +2334,22 @@ router.post('/:id/charge-card', async (req, res, next) => {
   }
 });
 
+// A technician's void rings once, for the void itself: not for repeating it on an invoice that was already void, and
+// still when a step after it committed failed (voidInvoice throws then, with the invoice void).
+async function voidForTechnician(req) {
+  // For the bell only: a failed read never stops the void or hides its answer.
+  const read = async () => { try { return await db('invoices').where({ id: req.params.id }).first(); } catch { return null; } };
+  const before = await read();
+  try {
+    return await InvoiceService.voidInvoice(req.params.id, { billingTech: billingTech(req) });
+  } finally {
+    const after = await read();
+    if (before?.status !== 'void' && after?.status === 'void') {
+      await alertTechBilling(req, { invoice: after, what: `voided ${money(after.total)} invoice`, did: 'voided it' });
+    }
+  }
+}
+
 // POST /:id/void — void invoice
 // Named so the Intelligence Bar's void_invoice card (voidInvoiceFromBar, below) runs this very handler.
 const invoiceVoidHandler = async (req, res, next) => {
@@ -2337,8 +2358,7 @@ const invoiceVoidHandler = async (req, res, next) => {
     // showed, enforced inside voidInvoice. The page's call is unchanged.
     const invoice = req.ibExpectedVoid
       ? await InvoiceService.voidInvoice(req.params.id, { expected: req.ibExpectedVoid })
-      : await InvoiceService.voidInvoice(req.params.id, ...(isTechnicianRequest(req) ? [{ billingTech: billingTech(req) }] : []));
-    await alertTechBilling(req, { invoice, what: `voided ${money(invoice.total)} invoice`, did: 'voided it' });
+      : await (isTechnicianRequest(req) ? voidForTechnician(req) : InvoiceService.voidInvoice(req.params.id));
     res.json(invoiceForCaller(req, invoice));
   } catch (err) {
     if (/Invoice not found/i.test(err.message)) {
@@ -3082,8 +3102,8 @@ const cardPinsOf = (req) => (req.ibApprovedPayment
     requireSelfPay: true,
     ...(req.ibApprovedPayment.part ? { barApprovedPart: true } : {}),
   }
-  // A technician never settles a payer-billed invoice, and records the whole balance only.
-  : isTechnicianRequest(req) && { requireSelfPay: true, billingTech: billingTech(req) });
+  // A technician never settles a payer-billed invoice, and records the whole balance only, at the amount their sheet showed.
+  : isTechnicianRequest(req) && { requireSelfPay: true, billingTech: billingTech(req), expectedAmountCents: seenCentsOf(req.body) });
 
 // The card is told what the post-payment closeout did (the Invoices page's answer is unchanged).
 const cardResultOf = (req, closeout) => (req.ibApprovedPayment ? { closeout: closeout || null } : {});
@@ -3097,13 +3117,20 @@ const cardResultOf = (req, closeout) => (req.ibApprovedPayment ? { closeout: clo
 // open is refused (409) before anything is written. Returns null (not a checkout tender: the body stands, as before), { totalSeenCents },
 // or { invalid: true } (a marked tender with no usable amount, or one that is not a JSON number: refused, nothing recorded).
 const CHECKOUT_TENDER_METHODS = ['cash', 'check'];
+// The amount owed the sheet showed, in whole cents; null when it is missing, not a JSON number or not a usable amount.
+function seenCentsOf(body) {
+  const totalSeen = body?.totalSeen;
+  if (typeof totalSeen !== 'number') return null;
+  const cents = Math.round(totalSeen * 100);
+  return Number.isFinite(totalSeen) && cents > 0 && Math.abs(totalSeen * 100 - cents) < 1e-6 ? cents : null;
+}
 function checkoutTenderOf(req) {
-  const { checkoutTender, method, totalSeen } = req.body || {};
+  const { checkoutTender, method } = req.body || {};
+  const totalSeenCents = seenCentsOf(req.body);
+  // A technician takes cash or a check only, and always says what the sheet showed, whatever the receipt gate says.
+  if (isTechnicianRequest(req) && !(totalSeenCents && CHECKOUT_TENDER_METHODS.includes(method))) return { invalid: true };
   if (checkoutTender !== true || !CHECKOUT_TENDER_METHODS.includes(method) || req.ibApprovedPayment || !checkoutTenderReceiptLive()) return null;
-  if (typeof totalSeen !== 'number') return { invalid: true };
-  const totalSeenCents = Math.round(totalSeen * 100);
-  const usable = Number.isFinite(totalSeen) && totalSeenCents > 0 && Math.abs(totalSeen * 100 - totalSeenCents) < 1e-6;
-  return usable ? { totalSeenCents } : { invalid: true };
+  return totalSeenCents ? { totalSeenCents } : { invalid: true };
 }
 
 const recordPaymentHandler = async (req, res, next) => {

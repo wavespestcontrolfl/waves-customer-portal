@@ -70,9 +70,9 @@ async function fenceTechRoute(trx, tech, customerId) {
 // terminal's own-visit rule cannot match it. True = this technician may take such an invoice for a
 // customer on their route; the terminal proves (and locks) the visit itself (stripe-terminal.js).
 async function techPrepayInvoice(req, invoice, conn = db) {
-  if (!techHandlesBilling(req)) return false;
-  return !!(await conn('annual_prepay_terms').where({ prepay_invoice_id: invoice.id }).first('id'));
+  return techHandlesBilling(req) && isPrepayInvoice(invoice, conn);
 }
+const isPrepayInvoice = async (invoice, conn = db) => !!(await conn('annual_prepay_terms').where({ prepay_invoice_id: invoice.id }).first('id'));
 
 // The invoice as this caller may see it: a technician's copy carries no pay link and no notes.
 function invoiceForCaller(req, invoice) {
@@ -152,6 +152,22 @@ async function alertUnsettledTechRefund(req, payment) {
   await alertTechBilling(req, { customerId: payment.customer_id, what: 'unfinished refund', did: 'started a refund and Stripe has not confirmed it' });
 }
 
+// An annual prepay a technician collected at the visit without a billing route: Tap to Pay, or account credit that
+// covered it when the tap was started. Any other visit invoice keeps the ordinary payment notice.
+async function alertTechPrepay(req, invoice, { what, did }) {
+  if (!isTechnicianRequest(req) || !(await isPrepayInvoice(invoice).catch(() => true))) return;
+  await alertTechBilling(req, { invoice, what, did });
+}
+
+// Once per tapped payment, from the Stripe webhook: the payment names who started the tap.
+async function alertTappedPrepay({ metadata, amount_received: received, amount }, invoice) {
+  if (metadata?.source !== 'tap_to_pay' || !metadata.tech_user_id) return;
+  const technician = await db('technicians').where({ id: metadata.tech_user_id }).first('id', 'name', 'role').catch(() => null);
+  await alertTechPrepay({ techRole: technician?.role, technicianId: technician?.id, technician }, invoice, {
+    what: `${money((received || amount) / 100)} prepay tap`, did: 'took it by Tap to Pay',
+  });
+}
+
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, fenceTechRoute, techPrepayInvoice, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, fenceTechRoute, techPrepayInvoice, alertTechBilling, alertTechPrepay, alertTappedPrepay, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };

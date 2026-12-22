@@ -60,7 +60,7 @@ async function post(path, body = {}) {
     await new Promise((r) => { server.close(r); });
   }
 }
-const recordCash = () => post('record-payment', { method: 'cash', sendReceipt: false });
+const recordCash = () => post('record-payment', { method: 'cash', sendReceipt: false, totalSeen: 120 });
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -70,7 +70,7 @@ beforeEach(() => {
   mockState.tables = { invoices: INVOICE, customers: { first_name: 'Diane', last_name: 'Dizon' } };
   mockRecord.mockResolvedValue({ invoice: INVOICE, receipt: null, closeout: null, settledAmount: 120 });
   mockNotify.mockResolvedValue({ id: 'bell-1' });
-  jest.spyOn(InvoiceService, 'voidInvoice').mockResolvedValue({ ...INVOICE, status: 'void' });
+  jest.spyOn(InvoiceService, 'voidInvoice').mockImplementation(async () => { mockState.tables.invoices = { ...INVOICE, status: 'void' }; return mockState.tables.invoices; });
 });
 afterAll(() => { delete process.env.GATE_TECH_BILLING; });
 
@@ -100,7 +100,7 @@ describe('what the technician\'s action does', () => {
   test('a cash payment is self-pay only, and the admins get a bell with who, whom and how much', async () => {
     const res = await recordCash();
     expect(res.status).toBe(200);
-    expect(mockRecord).toHaveBeenCalledWith(INVOICE_ID, expect.objectContaining({ method: 'cash', requireSelfPay: true, recordedByTechnicianId: 'tech-1' }));
+    expect(mockRecord).toHaveBeenCalledWith(INVOICE_ID, expect.objectContaining({ method: 'cash', requireSelfPay: true, expectedAmountCents: 12000, recordedByTechnicianId: 'tech-1' }));
     expect(mockNotify).toHaveBeenCalledTimes(1);
     const [category, headline, why, opts] = mockNotify.mock.calls[0];
     expect(category).toBe('billing');

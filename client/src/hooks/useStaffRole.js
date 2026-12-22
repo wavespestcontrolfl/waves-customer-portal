@@ -28,7 +28,9 @@ export function useStaffRole() {
 // sends canManageBilling only then, and checks every billing request itself).
 export function useCanHandleBilling() {
   const context = useStaffContext();
-  const user = context?.user?.role ? context.user : getAdminUser();
+  // AdminLayoutV2 hands down `user`, TechFieldShell `staffProfile`; the saved copy counts only outside both shells.
+  const verified = [context?.user, context?.staffProfile].find((profile) => profile?.role);
+  const user = verified || (context?.techRole ? { role: context.techRole } : getAdminUser());
   return user?.role === "admin" || user?.canManageBilling === true;
 }
 
