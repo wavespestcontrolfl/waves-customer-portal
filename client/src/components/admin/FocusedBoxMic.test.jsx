@@ -658,6 +658,24 @@ describe("FocusedBoxMic", () => {
     expect(card.style.bottom).toBe("");
   });
 
+  it("floats the Undo card at the bottom when the iOS keyboard panned the page and left no visible room above the box", async () => {
+    stubServer({ available: true });
+    vi.stubGlobal("visualViewport", Object.assign(new EventTarget(), { offsetTop: 340, height: 400 }));
+    Element.prototype.getBoundingClientRect.mockImplementation(function rect() {
+      return this.tagName === "TEXTAREA"
+        ? { top: 400, left: 12, right: 378, bottom: 500, width: 366, height: 100, x: 12, y: 400, toJSON() {} }
+        : { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} };
+    });
+    await mount(<textarea aria-label="notes" defaultValue="" />);
+    await focusBox();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "running late" }) }); });
+    const card = await screen.findByTestId("focused-mic-undo");
+    expect(card.style.top).toBe("");
+    expect(card.style.bottom).toBe("var(--admin-float-bottom, 16px)");
+  });
+
   it("restores pre-dictation text when Undo is tapped before any manual edit", async () => {
     stubServer({ available: true });
     await mount(<textarea aria-label="notes" defaultValue="Hello" />);

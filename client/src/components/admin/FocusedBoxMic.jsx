@@ -92,11 +92,13 @@ function besideTaken(x, y, el) {
 function placeFor(el) {
   const rect = el.getBoundingClientRect();
   if (!boxFits(rect, el)) return null;
-  const viewport = window.visualViewport;
-  const viewBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+  // The iOS keyboard can pan the visible area down the page, so its top is not always 0.
+  const { offsetTop: viewTop, height: viewHeight } = window.visualViewport || { offsetTop: 0, height: window.innerHeight };
+  const viewBottom = viewTop + viewHeight;
   const box = {
     boxLeft: rect.left,
     boxTop: rect.top,
+    roomAbove: rect.top - viewTop,
     boxBottom: Math.min(rect.bottom, viewBottom),
     boxWidth: rect.width,
     boxHeight: rect.height,
@@ -168,7 +170,7 @@ function useBoxPlace(el, onGone) {
       frame = 0;
       if (!isBoxOpen(el)) onGoneRef.current?.(el);
       const next = isBoxOpen(el) && isEligibleBox(el) ? placeFor(el) : null;
-      setPlace((prev) => (prev && next && prev.top === next.top && prev.left === next.left && prev.size === next.size && prev.room === next.room && prev.boxLeft === next.boxLeft && prev.boxTop === next.boxTop && prev.boxBottom === next.boxBottom && prev.boxWidth === next.boxWidth ? prev : next));
+      setPlace((prev) => (prev && next && Object.keys(next).every((key) => prev[key] === next[key]) ? prev : next));
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -342,7 +344,7 @@ const CARD_ROOM = 120; // the tallest card (two lines and its buttons) plus its 
 function BoxCard({ el, host, className = "", children, ...rest }) {
   const ref = useRef(null);
   const place = useBoxPlace(el);
-  const above = Boolean(place && !place.singleLine && place.boxTop >= CARD_ROOM);
+  const above = Boolean(place && !place.singleLine && place.roomAbove >= CARD_ROOM);
   const width = above ? Math.min(window.innerWidth - 16, Math.max(320, Math.min(420, place.boxWidth))) : 0;
   const target = above ? { left: Math.max(8, Math.min(window.innerWidth - width - 8, place.boxLeft)), top: place.boxTop - 6 } : null;
   const shift = useFixedShift(ref, host, target, "card", "bottom");
