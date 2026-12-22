@@ -33,7 +33,8 @@
       {
         "key": "palm",
         "label": "Palm: dose from the label's canopy-spread table",
-        "palm": true
+        "palm": true,
+        "palmDose": "4 tsp for a 6 to 12 ft canopy, 1.3 fl oz for 13 to 24 ft, 2 fl oz over 24 ft"
       }
     ]
   },
