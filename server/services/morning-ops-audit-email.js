@@ -112,18 +112,21 @@ function backlogOf(rest) {
 
 function selectSurfacedItems(allItems, priorState) {
   const sortStanding = (a, b) => itemDollarValue(b) - itemDollarValue(a);
+  // alwaysOpen: a wait with no dollars (a review with no reply) stays in STILL OPEN until it is handled.
+  const waits = allItems.filter((i) => i.alwaysOpen);
+  const listed = allItems.filter((i) => !i.alwaysOpen);
   if (!priorState || !Array.isArray(priorState.seenKeys)) {
-    const urgent = allItems.filter((i) => i.urgent48h).sort(sortDisplayPriority);
-    const standing = allItems.filter((i) => !i.urgent48h).sort(sortStanding);
+    const urgent = listed.filter((i) => i.urgent48h).sort(sortDisplayPriority);
+    const standing = listed.filter((i) => !i.urgent48h).sort(sortStanding);
     const surfaced = [...urgent, ...standing.slice(0, TOP_STANDING)].sort(sortDisplayPriority);
-    return { isDay1: true, surfaced, stillOpen: [], ...backlogOf(standing.slice(TOP_STANDING)) };
+    return { isDay1: true, surfaced, stillOpen: waits, ...backlogOf(standing.slice(TOP_STANDING)) };
   }
   const seen = new Set(priorState.seenKeys);
   const isOld = (i) => seen.has(i.key) && !i.urgent48h;
-  const surfaced = allItems.filter((i) => !isOld(i)).sort(sortDisplayPriority);
-  const old = allItems.filter(isOld).sort(sortStanding);
-  const stillOpen = old.filter((i) => itemDollarValue(i) > 0).slice(0, TOP_STANDING);
-  return { isDay1: false, surfaced, stillOpen, ...backlogOf(old.slice(stillOpen.length)) };
+  const surfaced = listed.filter((i) => !isOld(i)).sort(sortDisplayPriority);
+  const old = listed.filter(isOld).sort(sortStanding);
+  const topOld = old.filter((i) => itemDollarValue(i) > 0).slice(0, TOP_STANDING);
+  return { isDay1: false, surfaced, stillOpen: [...topOld, ...waits], ...backlogOf(old.slice(topOld.length)) };
 }
 
 function formatBacklogLine({ isDay1, oldBacklogCount, oldBacklogDollars }) {

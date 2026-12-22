@@ -4420,23 +4420,6 @@ function initScheduledJobs() {
     } catch (err) { logger.error(`Site audit failed: ${err.message}`); }
   }, { timezone: 'America/New_York' });
 
-  // WEEKLY MONDAY 5:00AM — BI Briefing Agent (Monday morning SMS to Adam)
-  // runExclusive: a Railway deploy overlap fires this tick on both
-  // instances; the second skips (lease_held) instead of starting a second
-  // paid session and saving a second report. The owner text is also claimed
-  // once per ET week inside the tool (bi-briefing-sms.js).
-  cron.schedule('0 5 * * 1', async () => {
-    logger.info('Running: Weekly BI Briefing Agent');
-    try {
-      await runExclusive('bi-weekly-briefing', async () => {
-        const BIAgent = require('./bi-agent');
-        await BIAgent.run();
-      });
-    } catch (err) {
-      logger.error(`BI Briefing Agent failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
   // WEEKLY MONDAY 5:30AM — Content decay check
   cron.schedule('30 5 * * 1', async () => {
     if (!isEnabled('seoIntelligence')) return;
@@ -9703,29 +9686,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // =========================================================================
-  // WEEKLY MONDAY 8AM — AI Campaign Advisor (includes paid + organic; moved
-  // from daily to weekly 2026-11-27 while one $5/day campaign runs)
-  // =========================================================================
-  cron.schedule('0 8 * * 1', async () => {
-    logger.info('Running: AI campaign advisor');
-    try {
-      await runExclusive('ads-daily-advisor', async () => {
-        const CampaignAdvisor = require('./ads/campaign-advisor');
-        // The office Mac's Max-plan runner writes today's report at 7:30 AM (owner 2026-10-29).
-        if (await CampaignAdvisor.hasModelReportToday()) {
-          logger.info('AI campaign advisor: today already has a model-written report, skipping');
-          return;
-        }
-        await CampaignAdvisor.generateDailyAdvice();
-      });
-    } catch (err) {
-      logger.error(`AI campaign advisor failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
   // DAILY 8:05AM — drain pending negative-keyword bells (up to 3/day, $0 DB-only)
-  // so overflow suggestions queued by Monday's weekly advisor don't wait 7 days.
+  // so the suggestions an ads advisor run queued do not wait for the next run.
   cron.schedule('5 8 * * *', async () => {
     try {
       await runExclusive('ads-negative-bells', async () => {
@@ -9734,22 +9696,6 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Ads negative-keyword bells failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
-  // WEEKLY MONDAY 7AM — SEO Advisor (deep GSC + GBP analysis)
-  // =========================================================================
-  cron.schedule('0 7 * * 1', async () => {
-    logger.info('Running: Weekly SEO Advisor');
-    try {
-      // runExclusive: a deploy overlap must not run the paid analysis twice.
-      await runExclusive('seo-advisor-weekly', async () => {
-        const SEOAdvisor = require('./seo/seo-advisor');
-        await SEOAdvisor.generateWeeklyReport();
-      });
-    } catch (err) {
-      logger.error(`SEO Advisor failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

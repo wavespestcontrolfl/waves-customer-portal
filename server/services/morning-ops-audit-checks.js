@@ -18,6 +18,14 @@ const { findRecentSpendWriteBreaches } = require('./spend-write-guard');
 const { listParkedZelleReviewSummary } = require('./zelle-parked-review');
 const { loadActionableUnsentDrafts } = require('./estimate-stuck-alert');
 const {
+  declinedCardSql,
+  checkDeclinedCards,
+  checkAiSpend,
+  checkReviewWaits,
+  checkPaidLeadWaits,
+  fridayAdLine,
+} = require('./morning-ops-audit-list-checks');
+const {
   AD_FILLER_RECAP_START,
   AD_FILLER_RECAP_END,
   loadAdFillerRecapLines,
@@ -347,7 +355,7 @@ async function checkYesterdayCloseout(conn, nowDate) {
     WHERE archived_at IS NULL
       AND status IN ('sent', 'viewed', 'overdue')
       AND GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) > 0
-      AND due_date < ?::date - INTERVAL '7 days'
+      AND due_date < ?::date - INTERVAL '7 days' AND NOT ${declinedCardSql('invoices')}
   `, [today]);
   const ov = overdueRes?.rows?.[0];
   if (num(ov?.cnt) > 0) {
@@ -837,7 +845,7 @@ async function checkFridaySupplies(conn, nowDate) {
   return { items: [], meta: { lines: await loadChemAndStockLines(conn, etDateString(nowDate)) } };
 }
 
-async function checkFridayBellAdsHygiene(conn) {
+async function checkFridayBellAdsHygiene(conn, nowDate) {
   const noisyRes = await conn.raw(`
     SELECT category, COUNT(*)::int AS cnt
     FROM notifications
@@ -850,7 +858,7 @@ async function checkFridayBellAdsHygiene(conn) {
   const line = noisy.length > 0
     ? `Top quiet-72h expired bells (7d): ${noisy.map((r) => `${r.category} (${r.cnt})`).join(', ')}.`
     : 'Top quiet-72h expired bells (7d): none.';
-  return { items: [], meta: { lines: [line] } };
+  return { items: [], meta: { lines: [line, await fridayAdLine(conn, nowDate)] } };
 }
 
 // Plans whose first visit carries no recurring_pattern (2026-12-21: a customer's Confirm answered 500 on one). A first
@@ -901,6 +909,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('unmarked_plan_roots', "Plans whose first visit is not marked", () => checkUnmarkedPlanRoots(conn, nowDate)),
     await runCheck('churn_and_pins', 'Churned live state & 72h map pins', () => checkChurnAndPins(conn, nowDate)),
     await runCheck('yesterday_closeout', 'Yesterday closeout & billing', () => checkYesterdayCloseout(conn, nowDate)),
+    await runCheck('declined_cards', 'Bills open after a failed card', () => checkDeclinedCards(conn)),
     await runCheck('payments_and_quotes', 'Payments & unsent quote drafts', () => checkPaymentsAndQuotes(conn, nowDate)),
     await runCheck('parked_zelle_review', 'Parked Zelle payments to review', () => checkParkedZelleNotices(conn, nowDate)),
     await runCheck('holds_promises_comms', 'Holds, promises & text safety', () => {
@@ -908,13 +917,16 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
       return checkHoldsPromisesComms(conn, nowDate, brief);
     }),
     await runCheck('ads_and_leads', 'Ad Filler & lead silence', () => checkAdsAndLeads(conn, nowDate)),
+    await runCheck('paid_lead_waits', 'Paid ad leads waiting for a call back', () => checkPaidLeadWaits(conn, nowDate)),
+    await runCheck('review_waits', 'Google reviews with no reply', () => checkReviewWaits(conn, nowDate)),
+    await runCheck('ai_spend_total', 'AI spend for the day', () => checkAiSpend(conn, nowDate)),
     await runCheck('spend_and_crons', 'AI spend & cron health', () => checkSpendAndCrons(conn, nowDate)),
     await runCheck('unread_critical_bells', 'Unread critical bells (>3d)', () => checkUnreadCriticalBells(conn, nowDate)),
     await runCheck('matt_launch_watch', 'Matt launch watch (Jan 4–31)', () => checkMattLaunchWatch(conn, nowDate)),
   ];
   if (isFriday) {
     checks.push(await runCheck('friday_supplies_audit', 'Friday supplies', () => checkFridaySupplies(conn, nowDate)));
-    checks.push(await runCheck('friday_bell_ads_hygiene', 'Weekly bell & ads hygiene', () => checkFridayBellAdsHygiene(conn)));
+    checks.push(await runCheck('friday_bell_ads_hygiene', 'Weekly bell & ads hygiene', () => checkFridayBellAdsHygiene(conn, nowDate)));
   }
   return { checks, isFriday };
 }
@@ -929,6 +941,7 @@ module.exports = {
   _private: {
     runCheck,
     checkRouteFillSetting,
+    checkYesterdayCloseout,
     checkUnmarkedPlanRoots,
     checkMattLaunchWatch,
     checkFridaySupplies,

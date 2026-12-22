@@ -4,9 +4,7 @@
  *     failed (or the check itself failed), so job_health records it.
  *   - morning email digest: runs under runExclusive('email-digest-daily') and
  *     raises its bell under a per-ET-day dedupeKey.
- *   - SEO Advisor weekly report: runs under runExclusive, so a deploy overlap
- *     makes one report and one paid analysis, not two. (The Sunday Tax Advisor
- *     tick is unchanged: it has never run, and fixing it is the owner's call.)
+ *   - the three weekly AI reports the owner stopped on 2026-12-21 stay off.
  *
  * Mock baseline copied from scheduler-alert-retention-cron.test.js.
  */
@@ -40,11 +38,6 @@ jest.mock('../services/dashboard-alerts-cron', () => ({
   runDashboardAlertsCheck: jest.fn(),
   COUNT_ESCALATION_COOLDOWN_MS: {},
 }));
-jest.mock('../services/seo/seo-advisor', () => ({ generateWeeklyReport: jest.fn() }));
-jest.mock('../services/ads/campaign-advisor', () => ({
-  hasModelReportToday: jest.fn(async () => false),
-  generateDailyAdvice: jest.fn(),
-}));
 jest.mock('../services/ads/negative-keyword-actions', () => ({
   ringNegativeBells: jest.fn(async () => 0),
 }));
@@ -54,7 +47,6 @@ const db = require('../models/db');
 const { runExclusive } = require('../utils/cron-lock');
 const { isEnabled } = require('../config/feature-gates');
 const { runDashboardAlertsCheck } = require('../services/dashboard-alerts-cron');
-const SEOAdvisor = require('../services/seo/seo-advisor');
 const NotificationService = require('../services/notification-service');
 const { etDateString } = require('../utils/datetime-et');
 const logger = require('../services/logger');
@@ -171,27 +163,18 @@ describe('morning email digest', () => {
   });
 });
 
-describe('the weekly SEO Advisor report runs under a lock', () => {
-  test('SEO Advisor: one report per lease; a held lease runs nothing', async () => {
-    const tick = tickFor('0 7 * * 1', 'seo-advisor-weekly');
-    await tick();
-    expect(runExclusive).toHaveBeenCalledWith('seo-advisor-weekly', expect.any(Function));
-    expect(SEOAdvisor.generateWeeklyReport).toHaveBeenCalledTimes(1);
-
-    jest.clearAllMocks();
-    runExclusive.mockResolvedValue({ skipped: true, reason: 'lease_held' });
-    await tick();
-    expect(SEOAdvisor.generateWeeklyReport).not.toHaveBeenCalled();
-  });
-});
-
-describe('the weekly AI Campaign Advisor runs Mondays at 8 AM ET under a lock', () => {
-  test('Ads Advisor: scheduled weekly (0 8 * * 1) and runs once per lease', async () => {
-    const CampaignAdvisor = require('../services/ads/campaign-advisor');
-    const tick = tickFor('0 8 * * 1', 'ads-daily-advisor');
-    await tick();
-    expect(runExclusive).toHaveBeenCalledWith('ads-daily-advisor', expect.any(Function));
-    expect(CampaignAdvisor.generateDailyAdvice).toHaveBeenCalledTimes(1);
+// Owner 2026-12-21 ("one list"): the Monday business, paid ads and Google search AI reports stopped. The ads and
+// search reports run only from their page's button.
+describe('the three weekly AI reports are off', () => {
+  test('no cron runs the business briefing, the ads advisor or the SEO advisor', () => {
+    isEnabled.mockImplementation((name) => name === 'cronJobs');
+    initScheduledJobs();
+    const bodies = cron.schedule.mock.calls.map(([, fn]) => String(fn));
+    expect(bodies.length).toBeGreaterThan(50);
+    for (const stopped of ['bi-weekly-briefing', 'bi-agent', 'ads-daily-advisor', 'campaign-advisor', 'seo-advisor']) {
+      expect(bodies.filter((body) => body.includes(stopped))).toEqual([]);
+    }
+    expect(bodies.filter((body) => body.includes("'tax-advisor-weekly'"))).toHaveLength(1);
   });
 
   test('Negative-keyword bells still drain daily at 8:05 AM ET without running the model advisor', async () => {
