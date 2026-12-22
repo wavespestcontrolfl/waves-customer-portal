@@ -231,6 +231,13 @@ function estimateTargetsPrimary(estimate, customer, primary, { properties = [] }
   return { match: false, reason: 'other_property', targetPropertyId: null };
 }
 
+/** estimateTargetsPrimary on the customer and primary property as they stand now. */
+async function readEstimateTarget(trx, customerId, estimate) {
+  const customer = await trx('customers').where({ id: customerId }).first();
+  const primary = await trx('customer_properties').where({ customer_id: customerId, is_primary: true, active: true }).first();
+  return estimateTargetsPrimary(estimate, customer, primary);
+}
+
 /**
  * Move the lawn mirrors (primary property_sqft + customers.property_sqft) to
  * `lawnSqft` and withdraw any tech lawn review stamp that sat on the old
@@ -352,9 +359,7 @@ async function applyEstimateLawnSqft(database, { customerId, estimate, estimateD
       const stale = await revalidate(trx);
       if (stale) return { status: 'skipped', reason: 'changed_since_read', detail: stale, sqft: confirmed.sqft };
     }
-    const customer = await trx('customers').where({ id: customerId }).first();
-    const primary = await trx('customer_properties').where({ customer_id: customerId, is_primary: true, active: true }).first();
-    const targets = estimateTargetsPrimary(estimate, customer, primary);
+    const targets = await readEstimateTarget(trx, customerId, estimate);
     if (!targets.match) {
       // Say what the right target would be, but do not build multi-property
       // support: the other property's own property_sqft is where this size
@@ -407,6 +412,6 @@ async function applyOwnerSetLawnSqft(database, { customerId, sqft, reason, reval
 
 module.exports = {
   LAWN_SQFT_MIN, LAWN_SQFT_MAX, CONFIRMED_TURF_BASES, GUESS_FLOOR_SQFT, GUESS_CEILING_SQFT,
-  parseEstimateData: parseData, saneLawnSqft, confirmedLawnSqftFromEstimate, unconfirmedLawnGuessFromEstimate, estimateTargetsPrimary,
+  parseEstimateData: parseData, saneLawnSqft, confirmedLawnSqftFromEstimate, unconfirmedLawnGuessFromEstimate, estimateTargetsPrimary, readEstimateTarget,
   syncLawnSqftMirrors, writeLawnSqft, applyEstimateLawnSqft, applyOwnerSetLawnSqft,
 };

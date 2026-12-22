@@ -133,8 +133,9 @@ function findGrassTypeDeep(node, depth = 6) {
 
 // A lawn this estimate sells: a recurring lawn service, or a one-time lawn
 // treatment (owner 2026-12-21) on its mapped one-time row or its engine line.
+const sellsLawnPlan = (services) => (Array.isArray(services) ? services : []).some((svc) => recurringServiceKey(svc) === 'lawn_care');
 function sellsLawn(recurringServices, estimateData) {
-  return (Array.isArray(recurringServices) ? recurringServices : []).some((svc) => recurringServiceKey(svc) === 'lawn_care')
+  return sellsLawnPlan(recurringServices)
     || [...estimateOneTimeItemsFromData(estimateData), ...estimateLineItemsFromData(estimateData)].some((row) => row?.service === 'one_time_lawn');
 }
 
@@ -5746,15 +5747,19 @@ async function saveLawnProfileFromEstimate(database, {
       // already be the acceptance transaction — the fence then runs as a
       // savepoint and the re-lock is a no-op.
       const { withTurfProfileFence } = require('./customer-pricing-ai');
-      await withTurfProfileFence(database, customerId, (trx) => trx('customer_turf_profiles')
-        .insert({ customer_id: customerId, grass_type: grass, grass_type_source: GRASS_SOURCE.ESTIMATE })
-        .onConflict('customer_id')
-        .merge({
-          grass_type: trx.raw('COALESCE(customer_turf_profiles.grass_type, ?)', [grass]),
-          // The source follows the value: stamped only when this fill set it.
-          grass_type_source: trx.raw('CASE WHEN customer_turf_profiles.grass_type IS NULL THEN ? ELSE customer_turf_profiles.grass_type_source END', [GRASS_SOURCE.ESTIMATE]),
-          updated_at: new Date(),
-        }));
+      await withTurfProfileFence(database, customerId, async (trx) => {
+        // The profile is the customer's own lawn: a one-time job at another address leaves it alone, like its size.
+        if (!sellsLawnPlan(recurringServices) && !(await require('./lawn-size-sync').readEstimateTarget(trx, customerId, estimate)).match) return;
+        await trx('customer_turf_profiles')
+          .insert({ customer_id: customerId, grass_type: grass, grass_type_source: GRASS_SOURCE.ESTIMATE })
+          .onConflict('customer_id')
+          .merge({
+            grass_type: trx.raw('COALESCE(customer_turf_profiles.grass_type, ?)', [grass]),
+            // The source follows the value: stamped only when this fill set it.
+            grass_type_source: trx.raw('CASE WHEN customer_turf_profiles.grass_type IS NULL THEN ? ELSE customer_turf_profiles.grass_type_source END', [GRASS_SOURCE.ESTIMATE]),
+            updated_at: new Date(),
+          });
+      });
     }
   } catch (grassErr) {
     logger.warn?.(`[estimate-converter] grass-type persist skipped for customer ${customerId}: ${grassErr.message}`);

@@ -352,6 +352,19 @@ suite('public accept — billing lane of the customer the accept creates', () =>
       expect(await profileOf(customer.id)).toMatchObject({ grass_type: 'zoysia', grass_type_source: 'estimate', lawn_sqft: 4200 });
     });
 
+    test('a one-time lawn at another address leaves the customer\'s own lawn alone, online and marked won', async () => {
+      const quote = lawnQuote();
+      const elsewhere = () => existingCustomer({ pipeline_stage: 'active_customer', address_line1: '9 Other Rd', city: 'Bradenton', zip: '34205' });
+      const estimateFor = (linkedCustomer) => estimateFixture(mockTransaction, { estimateData: quote.office, monthly: 0, annual: 0, onetime: quote.onetime, linkedCustomer });
+      const [online, office] = [elsewhere(), elsewhere()];
+      expect((await putAccept((await estimateFor(online)).token)).status).toBe(200);
+      await require('../services/estimate-manual-acceptance').markEstimateManuallyAccepted({
+        estimateId: (await estimateFor(office)).estimateId, database: mockTransaction,
+        leadLinkService: { markLinkedLeadEstimateAccepted: jest.fn(), resolveLinkedLeadWon: jest.fn() }, estimateConverter: { convertEstimate: jest.fn() },
+      });
+      expect([await profileOf(online.id), await profileOf(office.id)]).toEqual([undefined, undefined]);
+    });
+
     test('a one-time estimate with no lawn on it leaves no profile, though the form always saves a grass type', async () => {
       const customer = await accepted({ estimateData: { ...ONE_TIME_DATA, inputs: { grassType: 'st_augustine' } }, onetime: 85 });
       expect(await profileOf(customer.id)).toBeUndefined();
