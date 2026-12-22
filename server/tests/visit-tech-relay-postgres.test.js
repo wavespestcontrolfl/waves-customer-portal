@@ -125,6 +125,22 @@ postgres('visit tech relay (real Postgres)', () => {
     expect(idsOf(await relay.visitTechniciansFor(trackerActive.id))).toEqual([String(other.id)]);
   });
 
+  test('a visit on hold is off the route: its customer reaches nobody, and the customer after it is next', async () => {
+    const before = process.env.GATE_VISIT_HOLD;
+    process.env.GATE_VISIT_HOLD = 'true';
+    try {
+      const hire = await makeTech('Synthetic Hire');
+      const [held, next] = [await makeCustomer('Onhold'), await makeCustomer('Afterhold')];
+      const heldId = await visit(held, hire, 'confirmed', '08:00');
+      await db('scheduled_services').where({ id: heldId }).update({ held_at: new Date() });
+      await visit(next, hire, 'confirmed', '10:00');
+      expect(await relay.visitTechniciansFor(held.id)).toEqual([]);
+      expect(idsOf(await relay.visitTechniciansFor(next.id))).toEqual([String(hire.id)]);
+    } finally {
+      if (before === undefined) delete process.env.GATE_VISIT_HOLD; else process.env.GATE_VISIT_HOLD = before;
+    }
+  });
+
   test('one appointment is one stop (pre-push audit P1): a confirmed row beside an on-site sibling is the current stop, so the next customer is next', async () => {
     const hire = await makeTech('Synthetic Hire');
     const twoServices = await makeCustomer('Twoservices');

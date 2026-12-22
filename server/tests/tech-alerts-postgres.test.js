@@ -57,10 +57,11 @@ describeDb('technician alerts on PostgreSQL', () => {
     technician_id: technicianId, work_date: DAY, trigger: 'first_arrival', event_at: at('07:42'), would_clock_in: true, ...extra,
   });
 
-  const gates = { GATE_TRUCK_CLOCK_IN: process.env.GATE_TRUCK_CLOCK_IN, GATE_VISIT_HOLD: process.env.GATE_VISIT_HOLD };
-  beforeEach(() => { jest.clearAllMocks(); process.env.GATE_TRUCK_CLOCK_IN = 'start'; process.env.GATE_VISIT_HOLD = 'true'; });
+  const GATES = { GATE_TRUCK_CLOCK_IN: 'start', GATE_VISIT_HOLD: 'true', GATE_TECH_SHIFT_HOURS: 'true', GATE_TECH_WORK_DAYS: 'true' };
+  const gatesBefore = Object.keys(GATES).map((name) => [name, process.env[name]]);
+  beforeEach(() => { jest.clearAllMocks(); Object.assign(process.env, GATES); });
   afterAll(async () => {
-    for (const [name, value] of Object.entries(gates)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
+    for (const [name, value] of gatesBefore) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
     for (const table of ['tech_notifications', 'truck_clock_in_shadow', 'payroll_time_off', 'technician_absences', 'time_entries', 'scheduled_services']) {
       await db(table).whereIn('technician_id', techIds).del();
     }
@@ -135,6 +136,18 @@ describeDb('technician alerts on PostgreSQL', () => {
     expect((await Promise.all([home, working].map(cards))).map((c) => c.length)).toEqual([0, 1]);
   });
 
+  test('the Team tab switches: with shift hours off only a stop under way reminds; with work days off every day counts', async () => {
+    const [atHome, working, dayOff] = [await makeTech(), await makeTech(), await makeTech({ work_days: [5] })];
+    const sent = () => Promise.all([atHome, working, dayOff].map(async (id) => (await cards(id)).length));
+    await visit(working, 'on_site', at('07:50'), at('08:00'));
+    process.env.GATE_TECH_SHIFT_HOURS = 'false';
+    await sendClockNotices(at('08:15'));
+    expect(await sent()).toEqual([0, 1, 0]);
+    Object.assign(process.env, { GATE_TECH_SHIFT_HOURS: 'true', GATE_TECH_WORK_DAYS: 'false' });
+    await sendClockNotices(at('08:17'));
+    expect(await sent()).toEqual([1, 1, 1]);
+  });
+
   test('a truck that starts the shift: quiet before the first stop, a reminder after 10 minutes there or on a day with no stop', async () => {
     const [waiting, driving, justArrived, atStop, rideAlong, onHold] = [await makeDriver(), await makeDriver(), await makeDriver(), await makeDriver(), await makeDriver(), await makeDriver()];
     await visit(waiting, 'confirmed');
@@ -179,16 +192,16 @@ describeDb('technician alerts on PostgreSQL', () => {
   test('a card that stopped being true goes by itself: the reminder once the shift starts, the truck start the next day', async () => {
     const [late, driver, waiting] = [await makeTech(), await makeTech({ work_days: [5] }), await makeTech()];
     const open = (id) => db('tech_notifications').where({ technician_id: id }).whereNull('dismissed_at').then((rows) => rows.map((r) => r.payload.headline));
-    // Only cards of an EARLIER day go: this run in 2019 must not close another suite's cards in a shared database.
+    // A later day's card stays, also with a shift running: this run in 2019 must not close another suite's cards in a shared database.
     const later = await makeTech({ work_days: [5] });
     await db('tech_notifications').insert({
       technician_id: later, type: 'tech_clock_notice', dedupe_key: `tech_clock_in:${later}:2026-12-22`, message: 'QA', payload: { headline: 'A later day' },
     });
     await truck(driver, { applied_at: at('07:44'), applied_action: 'clocked_in' });
     await sendClockNotices(at('08:15'));
-    await db('time_entries').insert({
-      technician_id: late, entry_type: 'shift', status: 'active', clock_in: at('08:16'), source: 'app', staff_write_generation: ACTIVE_WRITE_GENERATION,
-    });
+    await db('time_entries').insert([late, later].map((id) => ({
+      technician_id: id, entry_type: 'shift', status: 'active', clock_in: at('08:16'), source: 'app', staff_write_generation: ACTIVE_WRITE_GENERATION,
+    })));
     await sendClockNotices(at('08:17'));
     expect(await Promise.all([late, driver, waiting].map(open))).toEqual([[], ['The truck clocked you in at 7:42 AM'], ['You are not clocked in']]);
     await sendClockNotices(parseETDateTime('2019-04-03T06:00'));
