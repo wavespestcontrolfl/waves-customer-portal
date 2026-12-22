@@ -582,14 +582,14 @@ async function computeProjectedLateDays(conn, scheduledStops = [], todayEt = nul
 }
 
 function formatProjectedLateLine(projectedLateDays = []) {
-  const lateDays = Array.isArray(projectedLateDays) ? projectedLateDays.filter((d) => d.lateCount > 0) : [];
-  if (!lateDays.length) return null;
-  const shown = lateDays.slice(0, 5).map((d) => {
+  const daysWithLateStops = Array.isArray(projectedLateDays) ? projectedLateDays.filter((d) => d.lateCount > 0) : [];
+  if (!daysWithLateStops.length) return null;
+  const shown = daysWithLateStops.slice(0, 5).map((d) => {
     const stopWord = d.lateCount === 1 ? 'stop' : 'stops';
     return `${fmtShortDate(d.date)} (${d.tech}: ${d.lateCount} ${stopWord} late, up to ${d.maxLateMin}m)`;
   });
-  const extra = lateDays.length > 5 ? ` · +${lateDays.length - 5} more` : '';
-  return `Projected late days (${lateDays.length}): ${shown.join(' · ')}${extra}.`;
+  const extra = daysWithLateStops.length > 5 ? ` · +${daysWithLateStops.length - 5} more` : '';
+  return `Projected late days (${daysWithLateStops.length}): ${shown.join(' · ')}${extra}.`;
 }
 
 module.exports = {
