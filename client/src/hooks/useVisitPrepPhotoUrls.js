@@ -21,7 +21,7 @@ const EMPTY_URLS = Object.freeze({});
 const VISIT_PREP_RETRY_MS = 15 * 1000;
 
 // { urls, failed, retry }: `urls` is the fresh id → url map (empty while
-// stale), `failed` says the latest fetch failed, `retry` fetches again now.
+// stale), `loaded` says a fresh answer is in, `failed` says the latest fetch failed, `retry` fetches again now.
 export function useVisitPrepPhotoState(serviceId, active, request, photoSignature, { retryOnFailure = false } = {}) {
   const [links, setLinks] = useState({ byId: {}, fetchedAt: 0 });
   const [failed, setFailed] = useState(false);
@@ -77,7 +77,7 @@ export function useVisitPrepPhotoState(serviceId, active, request, photoSignatur
   }, [active]);
   const fresh = links.fetchedAt && Date.now() - links.fetchedAt < VISIT_PREP_URL_REFRESH_MS;
   const retry = useCallback(() => setRefreshTick((n) => n + 1), []);
-  return { urls: fresh ? links.byId : EMPTY_URLS, failed, retry };
+  return { urls: fresh ? links.byId : EMPTY_URLS, loaded: Boolean(fresh), failed, retry };
 }
 
 // The Visit Brief's reader: just the fresh links.
