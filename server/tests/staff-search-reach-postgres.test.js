@@ -42,6 +42,8 @@ describeOrSkip('Staff search reach', () => {
     app.use('/api/admin/kb', require('../routes/admin-kb'));
     app.use('/api/admin/agents', require('../routes/admin-agents'));
     app.use('/api/admin/reviews', require('../routes/admin-reviews'));
+    app.use('/api/admin/careers', require('../routes/admin-careers'));
+    app.use('/api/admin/schedule', require('../routes/admin-schedule'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: String(err && err.message) }));
     server = http.createServer(app);
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -82,6 +84,7 @@ describeOrSkip('Staff search reach', () => {
 
   afterAll(async () => {
     if (!db) return;
+    await db('job_applications').whereRaw("contact_snapshot->>'name' LIKE ?", [`%${tag}%`]).del();
     const people = [target, ...crowd];
     await db('message_drafts').whereIn('customer_id', people).del();
     await db('knowledge_base').where('slug', 'like', `${tag}-%`).del();
@@ -170,6 +173,27 @@ describeOrSkip('Staff search reach', () => {
     const inbound = async (extra) => (await get(`/agents/shadow-drafts?limit=1${extra}`)).drafts.map((d) => d.inboundMessage);
     expect(await inbound('')).toEqual(['newer text']);
     expect(await inbound(`&search=${tag}%20gate`)).toEqual([`${tag} gate question`]);
+  });
+
+  test('an applicant is found by phone however it is typed, by words in any order, and the counts agree', async () => {
+    const person = (name, fields) => ({ role: 'technician', status: 'new', contact_snapshot: JSON.stringify({ name, email: `${tag}@example.com`, ...fields }) });
+    await db('job_applications').insert([
+      person(`Quill ${tag}`, { phone: typed, city: 'Venice' }),
+      person(`Other ${tag}`, { phone: '(555) 000-1111', city: 'Sarasota' }),
+    ]);
+    for (const words of [typed, phone, phone.slice(2), `${tag} Quill`, `Venice ${tag}`]) {
+      const body = await get(`/careers?q=${q(words)}`);
+      expect(body.applications.map((a) => a.contact_snapshot.name)).toEqual([`Quill ${tag}`]);
+      expect(body.counts.new).toBe(1);
+    }
+    expect((await get(`/careers?q=${q(`Quill ${tag} Sarasota`)}`)).applications).toEqual([]);
+  });
+
+  test('a schedule search pages through every visit once, even when all share a date', async () => {
+    const page = (n) => get(`/schedule/list?search=${tag}&limit=50&page=${n}&suggest=1&status=all`);
+    const pages = await Promise.all([1, 2, 3, 4, 5].map(page));
+    const ids = pages.flatMap((p) => p.services.map((s) => s.id));
+    expect([pages[0].total, ids.length, new Set(ids).size]).toEqual([202, 202, 202]); // the crowd and the target;
   });
 
   test('a review request search reaches a customer outside the 200 listed, by phone or name', async () => {
