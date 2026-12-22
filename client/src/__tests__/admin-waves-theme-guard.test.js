@@ -82,6 +82,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/ui/SearchInput.jsx',
   'components/ui/TableControls.jsx',
   'pages/admin/tax/SharedBillsPanel.jsx',
+  'pages/admin/TaxPage.jsx',
   'pages/admin/AdminAlertsPage.jsx',
   'pages/admin/alerts/AlertsFeedTab.jsx',
   'pages/admin/AdsPage.jsx',
