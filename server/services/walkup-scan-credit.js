@@ -16,17 +16,20 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
+const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 
 const SAME_SCAN_MS = 24 * 60 * 60 * 1000;
 const STAMP = "leads.extracted_data->'walkup_tech'";
 
 const walkupScanNote = (walkupTech) => (walkupTech ? `Walk-up QR scanned on site with ${walkupTech.name}` : '');
 
-async function hasOtherCustomerWithEmail(database, email, customerId) {
+// 'existing_customer' | 'open_lead' | null: who else this email already belongs to.
+async function whoHasEmail(database, email, customerId) {
   const wanted = String(email || '').trim().toLowerCase();
-  if (!wanted) return false;
-  return Boolean(await database('customers').whereRaw('LOWER(TRIM(email)) = ?', [wanted])
-    .whereNull('deleted_at').whereNot({ id: customerId }).first('id'));
+  if (!wanted) return null;
+  const withEmail = (table) => database(table).whereRaw('LOWER(TRIM(email)) = ?', [wanted]).whereNull('deleted_at');
+  if (await withEmail('customers').whereNot({ id: customerId }).first('id')) return 'existing_customer';
+  return await withEmail('leads').whereIn('status', OPEN_LEAD_STATUSES).first('id') ? 'open_lead' : null;
 }
 
 // 'new' | 'existing_customer' | 'open_lead' | 'ad_lead' | 'unknown'. A failed lookup is 'unknown' and never fails the form.
@@ -36,10 +39,11 @@ async function readVerdict({ account, leadSource, customerId, phoneFormatted, em
   const others = (rows) => rows.some((row) => String(row.id) !== String(customerId));
   try {
     if (others(await walkup.findAllCustomersByPhone(database, phoneFormatted))) return 'existing_customer';
-    if (await hasOtherCustomerWithEmail(database, email, customerId)) return 'existing_customer';
+    const emailOwner = await whoHasEmail(database, email, customerId);
+    if (emailOwner === 'existing_customer') return emailOwner;
     const atAddress = await walkup.findAddressMatchInSavepoint(database, fullAddress, zip);
     if (others(atAddress.matches)) return 'existing_customer';
-    if (await walkup.findOpenLeadForWalkup(database, phoneFormatted, null, false)) return 'open_lead';
+    if (emailOwner || await walkup.findOpenLeadForWalkup(database, phoneFormatted, null, false)) return 'open_lead';
     if (leadSource?.channel === 'paid') return 'ad_lead'; // the offer letter pays nothing on an ad lead
     return atAddress.lookupFailed ? 'unknown' : 'new';
   } catch (err) {
@@ -107,7 +111,7 @@ async function ringWalkupScanReview(scan, { customerId, firstName, lastName, dat
 }
 
 /**
- * The scanned lead this estimate was made from, locked, or null. The estimate must be the lead's own (its linked
+ * The scanned lead this estimate was made from, or null. The estimate must be the lead's own (its linked
  * estimate, or the draft the form made) and still be for the customer the form created. The office's own choice on
  * any estimate of that customer wins, and a scan whose sale is accepted credits no second estimate.
  */
@@ -127,8 +131,10 @@ async function findScanForEstimate(trx, estimate) {
           .orWhere((o) => o.whereRaw('other.sold_by_lead_id = leads.id').whereNotNull('other.accepted_at')));
     })
     .orderBy('leads.created_at', 'desc')
-    // SKIP LOCKED for the same reason as the flag fill: this save already holds its estimate row.
-    .forUpdate('leads').skipLocked()
+    // SKIP LOCKED because this save already holds its estimate row. KEY SHARE, not FOR UPDATE: an ordinary update of
+    // the lead (triage writing its notes) must not hide it, or the credit is lost once the customer accepts. One scan
+    // for one sale does not rest on this lock: assertFirstSaleOfScan enforces it at the check.
+    .forKeyShare('leads').skipLocked()
     .first('leads.id as lead_id', 'technicians.id as technician_id');
 }
 
