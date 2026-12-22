@@ -4,7 +4,7 @@ import { Mic } from "lucide-react";
 import { adminFetch } from "../../utils/admin-fetch";
 import { StaffChatComposer, StaffChatPhotos, staffChatTime, useStaffChatRead, useVisiblePoll } from "../admin/StaffChat";
 
-// Message office on Today (GATE_OFFICE_CHAT, owner 2026-12-22): one button, which opens already listening. For now the
+// Message office on Scoreboard, Schedule and Today (GATE_OFFICE_CHAT, owner 2026-12-22): one button, which opens already listening. For now the
 // question goes to the owner only, and the answer shows here until the technician taps Got it.
 
 const REFRESH_MS = 20 * 1000;
@@ -105,4 +105,14 @@ export function MessageOfficeSheet({ chat, stopKey }) {
       </div>
     </div>
   );
+}
+
+// All of it for a page outside the field shell, where no stop is open. Draws nothing while the gate is off.
+export function MessageOffice() {
+  const chat = useMessageOffice({ active: true });
+  return <>
+    <MessageOfficeButton chat={chat} />
+    <MessageOfficeStatus chat={chat} />
+    <MessageOfficeSheet chat={chat} stopKey={null} />
+  </>;
 }

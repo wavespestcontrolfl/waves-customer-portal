@@ -4,6 +4,7 @@ import { adminFetch } from "../../utils/admin-fetch";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import OnboardingCard from "../../components/staffDocuments/OnboardingCard";
 import RainOutSheet from "../../components/schedule/RainOutSheet";
+import { MessageOffice } from "../../components/tech/MessageOffice";
 import TechNoticeFeed from "../../components/tech/TechNoticeFeed";
 import TechTruckCheckCard from "../../components/tech/TechTruckCheckCard";
 import TimecardSignoffCard from "../../components/tech/TimecardSignoffCard";
@@ -52,6 +53,7 @@ export default function FieldNotices({ onVisitMoved }) {
   }, [openVisit]);
   return (
     <div className="tech-field tf-page tf-landing-notices" onClickCapture={holdLinks}>
+      <MessageOffice />
       <TechNoticeFeed techLine={techLine} request={adminFetch} onReplySending={lock?.setNavigationBusy} navigationBusy={busy}
         resolveTrackingActions={trackingActions} onStormReview={(p) => p.job_id && setStormVisit({ id: p.job_id, customerName: p.city ? `${p.city} stop` : 'Upcoming stop' })} />
       <UnfinishedVisits />
