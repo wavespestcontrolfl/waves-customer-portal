@@ -1406,8 +1406,7 @@ function ReserviceHero({
           <span style={{ fontWeight: 500, color: S.body }}>(helps your tech come prepared)</span>
         </label>
         <textarea
-          id="reservice-details"
-          name="reservice_details"
+          id="reservice-details" name="reservice_details"
           value={details}
           onChange={(e) => onDetails(e.target.value)}
           maxLength={400}

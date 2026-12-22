@@ -450,7 +450,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
       // service interest): fresh times at the current pin, for the estimate and its linked lead as they are NOW.
       if (result.status === 409) return sendSlotTakenNow(req.params.token, res, result.error);
       alertStuckOn(resolved, failedStatusReason(result.status), { pick });
-      return res.status(result.status || 500).json({ error: result.error || 'Booking is temporarily unavailable — please text or call us.' });
+      return res.status(result.status || 500).json({ error: result.error });
     }
     return res.json(await inspection().finishCommittedBooking({
       result, notes: officeNote(resolved.estimate, notes), date, bookingSlot: slot,

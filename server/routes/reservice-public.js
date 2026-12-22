@@ -600,6 +600,18 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     // refuses it (LOCATION_CHANGED_RETRY, handled below).
     let rebuildLocation = null;
     const serviceIdentity = { catalogServiceKey: catalog.serviceKey, serviceType: catalog.serviceType };
+    // Fresh times for a customer whose pick was refused; null when they can't be built (the page then reloads).
+    const freshTimes = async (who) => {
+      try {
+        const fresh = await buildAvailabilityForCustomer(who, {
+          ...range, config, duration: catalog.durationMinutes, lanes: [lane], serviceIdentity,
+        });
+        return fresh ? reserviceAvailabilityPayload(fresh, range) : null;
+      } catch (err) {
+        logger.warn(`[reservice-public] refresh availability failed for customer ${who.id}: ${err.message}`);
+        return null;
+      }
+    };
     const dayAvailability = await buildAvailabilityForCustomer(customer, {
       rangeFrom: date,
       rangeTo: date,
@@ -613,18 +625,10 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     const day = dayAvailability?.days?.find((d) => d.date === date);
     const slot = day?.slots?.find((s) => s.start_time === startTime);
     if (!slot) {
-      let refreshed = null;
-      try {
-        refreshed = await buildAvailabilityForCustomer(customer, {
-          ...range, config, duration: catalog.durationMinutes, lanes: [lane], serviceIdentity,
-        });
-      } catch (err) {
-        logger.warn(`[reservice-public] refresh availability failed for customer ${customer.id}: ${err.message}`);
-      }
       return res.status(409).json({
         error: 'That time is no longer open. Here are the latest available times.',
         code: 'SLOT_TAKEN',
-        availability: refreshed ? reserviceAvailabilityPayload(refreshed, range) : null,
+        availability: await freshTimes(customer),
       });
     }
 
@@ -689,32 +693,20 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
         if (locationChanged || await reserviceLocationReviewRequired(currentCustomer)) {
           return res.status(409).json(locationReviewFailure());
         }
-        let refreshed = null;
-        try {
-          refreshed = await buildAvailabilityForCustomer(currentCustomer, {
-            ...range, config, duration: catalog.durationMinutes, lanes: [lane], serviceIdentity,
-          });
-        } catch { /* answer without the refresh; the client reloads */ }
         return res.status(409).json({
           error: 'Your account details changed while we were booking. Please choose a time again.',
           code: 'SLOT_TAKEN',
-          availability: refreshed ? reserviceAvailabilityPayload(refreshed, range) : null,
+          availability: await freshTimes(currentCustomer),
         });
       }
       // Any other 409 out of the transaction is a slot-level race
       // (SLOT_TAKEN) — refresh the list so the page recovers in
       // one step, the same shape the pre-check above answers with.
       if (result.status === 409) {
-        let refreshed = null;
-        try {
-          refreshed = await buildAvailabilityForCustomer(customer, {
-            ...range, config, duration: catalog.durationMinutes, lanes: [lane], serviceIdentity,
-          });
-        } catch { /* answer without the refresh */ }
         return res.status(409).json({
           error: result.error,
           code: 'SLOT_TAKEN',
-          availability: refreshed ? reserviceAvailabilityPayload(refreshed, range) : null,
+          availability: await freshTimes(customer),
         });
       }
       alertStuckCustomer(customer, failedStatusReason(result.status), { pick: { date, startTime } });
