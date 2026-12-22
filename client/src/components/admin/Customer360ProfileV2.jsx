@@ -4117,7 +4117,7 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
           </div>
         )}
         </DialogBody>
-        <DialogFooter className="max-md:portrait:pb-[140px]">
+        <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
@@ -4566,7 +4566,7 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
           </div>
         )}
         </DialogBody>
-        <DialogFooter className="max-md:portrait:pb-[140px]">
+        <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
@@ -4728,7 +4728,7 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
           <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">{runErr}</div>
           )}
       </DialogBody>
-      <DialogFooter className="max-md:portrait:pb-[140px]">
+      <DialogFooter>
         <Button variant="ghost" onClick={onClose} disabled={running}>
             {result ? "Close" : "Close without cancelling"}
           </Button>
@@ -4959,7 +4959,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
             </div>
           )}
       </DialogBody>
-      <DialogFooter className="max-md:portrait:pb-[140px]">
+      <DialogFooter>
         <Button variant="ghost" onClick={onClose} disabled={running}>
             {done ? "Close" : "Cancel"}
           </Button>
@@ -7689,7 +7689,7 @@ function CustomerProfileEditor({
             </div>
           )}
         </DialogBody>
-        <DialogFooter className="max-md:portrait:pb-[140px]">
+        <DialogFooter>
               <Button
             variant="ghost"
                 onClick={() => setEditOpen(false)}

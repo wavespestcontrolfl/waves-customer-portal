@@ -135,7 +135,7 @@ function UploadDocumentDialog({ open, onClose, customerId, onUploaded }) {
             description={description} setDescription={setDescription} disabled={submitting}
           />
         </DialogBody>
-        <DialogFooter className="max-md:portrait:pb-[140px]">
+        <DialogFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={submitting}>Cancel</Button>
           <Button type="submit" variant="primary" disabled={submitting || !file || !title.trim()}>{submitting ? "Uploading…" : "Upload silently"}</Button>
         </DialogFooter>

@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog } from './Dialog';
-import { Sheet } from './Sheet';
+import { Sheet, SheetBody, SheetFooter } from './Sheet';
 
 afterEach(() => {
   cleanup();
@@ -76,5 +76,20 @@ describe('shared overlay click boundaries', () => {
     expect(document.body).toHaveStyle({ overflow: 'hidden' });
     unmount();
     expect(document.body.style.overflow).toBe('');
+  });
+});
+
+// A Sheet always fills a phone, so its footer, and a body that ends it, keep the last buttons above
+// the bottom 140 px that Safari's toolbar and the tab bar cover (owner 2026-12-21).
+describe('Sheet phone bottom space', () => {
+  it('gives the footer, and a body that ends the sheet, the space', () => {
+    render(
+      <Sheet open onClose={() => {}} ariaLabel="Job">
+        <SheetBody>Job notes</SheetBody>
+        <SheetFooter><button type="button">Done</button></SheetFooter>
+      </Sheet>,
+    );
+    expect(screen.getByRole('button', { name: 'Done' }).closest('.ui-dialog-footer')).toHaveClass('max-md:portrait:pb-[140px]');
+    expect(screen.getByText('Job notes')).toHaveClass('max-md:portrait:last:pb-[140px]');
   });
 });

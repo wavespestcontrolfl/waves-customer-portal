@@ -5,6 +5,11 @@ import useModalFocus from '../../hooks/useModalFocus';
 import { cn } from './cn';
 import { useUiDensity } from './UiSurface';
 
+// A Sheet always fills a phone, so its footer, or its body when nothing follows it, keeps the last
+// buttons above the bottom 140 px that Safari's toolbar and the tab bar cover (same as Dialog.jsx).
+const PHONE_SAFE_BOTTOM = 'max-md:portrait:pb-[140px]';
+const PHONE_SAFE_BOTTOM_LAST = 'max-md:portrait:last:pb-[140px]';
+
 // Right-side panel for focused tasks, including customer messaging.
 // Same focus-trap strategy as Dialog — swap root for Radix if needed.
 export function Sheet({ open, onClose, children, width = 'md', className, ariaLabel = 'Details', layer = 120, keepMounted = false }) {
@@ -77,7 +82,7 @@ export function SheetHeader({ className, children, ...rest }) {
 
 export function SheetBody({ className, children, ...rest }) {
   return (
-    <div className={cn('flex-1 overflow-y-auto p-5', className)} {...rest}>
+    <div className={cn('flex-1 overflow-y-auto p-5', PHONE_SAFE_BOTTOM_LAST, className)} {...rest}>
       {children}
     </div>
   );
@@ -88,6 +93,7 @@ export function SheetFooter({ className, children, ...rest }) {
     <div
       className={cn(
         'ui-dialog-footer px-5 py-3 border-t border-hairline border-zinc-200 flex flex-wrap justify-end gap-2 shrink-0',
+        PHONE_SAFE_BOTTOM,
         className
       )}
       {...rest}

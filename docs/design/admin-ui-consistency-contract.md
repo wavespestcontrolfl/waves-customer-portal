@@ -163,6 +163,7 @@ Keep labels short, specific and in sentence case. Omit decorative icons, emojis,
 - Preserve 200% browser zoom, text resizing, reduced motion, and horizontal table access.
 - Dialog titles register the ID they actually render, including custom IDs. An explicit `aria-label` remains authoritative; every `aria-labelledby` token must resolve.
 - Dialog and Sheet own their internal and backdrop clicks. Portaled clicks must not activate a React ancestor. Nested overlays close only the top layer on Escape and restore focus to their opener.
+- A Sheet, or a Dialog that fills the phone (any size but `sm`), keeps its last buttons above the bottom 140px on an upright phone. Its `DialogFooter` or `SheetFooter` carries the space, or its body when nothing follows the body. Do not add the space per dialog. A `size="sm"` confirmation stays a small centred card.
 - An overlay trigger focuses itself before opening on click (`event.currentTarget.focus({ preventScroll: true })`), as shown in the catalog. WebKit does not always focus a clicked button; the focus hook otherwise remembers the previously active field instead of the opener. Nested overlays use an explicit higher `layer`.
 
 ## Saving and switching records

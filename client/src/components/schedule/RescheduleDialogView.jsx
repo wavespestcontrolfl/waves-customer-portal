@@ -227,7 +227,7 @@ export default function RescheduleDialogView({
             )}
           </div>
         </DialogBody>
-        <DialogFooter className="max-md:portrait:pb-[140px]"><Button variant="ghost" onClick={onClose}>Cancel</Button></DialogFooter>
+        <DialogFooter><Button variant="ghost" onClick={onClose}>Cancel</Button></DialogFooter>
       </Dialog>
     </UiSurface>
   );

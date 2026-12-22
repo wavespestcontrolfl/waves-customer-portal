@@ -607,7 +607,7 @@ function StageChangeDialog({
           )
         )}
       </DialogBody>
-      <DialogFooter className="max-md:portrait:pb-[140px]">
+      <DialogFooter>
         {sendResult ? (
           <Button size="sm" onClick={onClose}>
             Close
@@ -1107,7 +1107,7 @@ function StageActionFooter({ status, refreshError, offerPending, onStageButton, 
   const isNext = ({ key }) => Number(key === NEXT_STAGE[status]);
   const moves = STATUS_TABS.filter(({ key }) => key !== status).sort((a, b) => isNext(b) - isNext(a));
   return (
-    <DialogFooter className="items-center max-md:portrait:pb-[140px]">
+    <DialogFooter className="items-center">
       <ActionSlider
         label="Move to stage"
         className="flex-1"

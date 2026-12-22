@@ -472,7 +472,7 @@ export default function PayersPage() {
           </fieldset>
             {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
           </DialogBody>
-          <DialogFooter className="max-md:portrait:pb-[140px]">
+          <DialogFooter>
             <Button variant="ghost" disabled={saving} onClick={closeEditor}>
               Cancel
             </Button>
