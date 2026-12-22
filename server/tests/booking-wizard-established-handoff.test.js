@@ -362,7 +362,7 @@ describe('recovery intents after a refused / established handoff (P1)', () => {
       expect(await call({ ...base(), source })).toEqual({ ok: true, __status: 200 });
       expect(ops.filter((o) => o.table === 'booking_intents')).toEqual([]);
       expect(ops).toContainEqual({ table: 'quote_wizard_texts', op: 'where', args: [{ phone_digits: '9415550101' }] });
-      expect(ops).toContainEqual({ table: 'quote_wizard_texts', op: 'update', args: [expect.objectContaining({ outcome: 'checkout_started' })] });
+      expect(ops).toContainEqual({ table: 'quote_wizard_texts', op: 'update', args: [{ outcome: 'checkout_started', decided_at: expect.any(Date) }] });
       // A lookup that fails never reaches the visitor.
       db.mockImplementationOnce(() => { throw new Error('down'); });
       expect(await call({ ...base(), source })).toEqual({ ok: true, __status: 200 });

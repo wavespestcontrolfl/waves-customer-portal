@@ -83,9 +83,9 @@ async function dropWaiting(to, conn = db) {
 // itself (booking.js /capture-intent). This quote's text never goes. Never throws.
 async function bookingStarted(phone) {
   try {
-    const mine = () => db(TEXTS).where({ phone_digits: last10(phone) });
-    await mine().whereNull('outcome').update({ outcome: 'checkout_started', decided_at: new Date() });
-    await mine().where({ outcome: 'sending' }).update({ due_at: new Date(0) });
+    // Also a row on its way out: the last check sees it is no longer 'sending'.
+    await db(TEXTS).where({ phone_digits: last10(phone) }).where((q) => q.whereNull('outcome').orWhere({ outcome: 'sending' }))
+      .update({ outcome: 'checkout_started', decided_at: new Date() });
   } catch (err) {
     logger.warn(`[quote-tool-text] booking start not recorded: ${err.code || err.name || 'error'}`);
   }
@@ -96,6 +96,8 @@ async function bookingStarted(phone) {
 // sees it, or after the text. A row someone is changing now = no text (never a wait
 // while others are held).
 const lockedHandoff = (row) => (dispatch) => db.transaction(async (trx) => {
+  // This row first: a new price or a booking start waits for the text, or is seen by the check.
+  await trx(TEXTS).where({ phone_digits: row.phone_digits }).forUpdate().noWait().first('phone_digits');
   const { customer_id: customerId } = await trx('estimates').where({ id: row.estimate_id }).first('customer_id') || {};
   if (customerId) await lockCustomerComms(trx, customerId);
   await lockSmsPhone(trx, row.to_phone);
@@ -131,9 +133,10 @@ const stopFor = (conn, row) => quoteTextStop(conn, {
   return 'check_failed';
 });
 
-// A quote run that ended after this row was claimed moved its time.
+// A quote run that ended after this row was claimed moved its time; a booking start decided it.
 async function ranAgain(conn, row) {
-  const now = await conn(TEXTS).where({ phone_digits: row.phone_digits }).first('due_at');
+  const now = await conn(TEXTS).where({ phone_digits: row.phone_digits }).first('due_at', 'outcome');
+  if (now && now.outcome !== 'sending') return now.outcome;
   return new Date(now?.due_at || 0).getTime() === new Date(row.due_at).getTime() ? null : 'newer_run';
 }
 

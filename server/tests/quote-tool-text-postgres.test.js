@@ -19,7 +19,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({
   sendCustomerMessage: jest.fn(),
 }));
 
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { withdrawFlaggedPublications } = require('../services/website-quote-withdrawal');
 const { bookingStarted, processWizardTexts, waitAgain, wizardPriceShown } = require('../services/quote-tool-text');
@@ -168,6 +168,22 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
       to_hash: 'synthetic', to_last4: '0000', lead_id: leadId, audience: 'lead', purpose: 'conversational', channel: 'sms',
       entry_point: 'public_quote_booking_sms', body_hash: 'synthetic', sent_at: new Date(),
     })],
+    ['the same text went to this number, and the lead has another phone since', 'already_texted', async () => {
+      const [other] = await trx('leads').insert({ status: 'new', lead_type: 'quote_wizard', phone: '+19415550177' }).returning('id');
+      await trx('messaging_audit_log').insert({
+        to_hash: createHash('sha256').update(phone).digest('hex'), to_last4: '0000', lead_id: other.id, audience: 'lead', purpose: 'conversational', channel: 'sms',
+        entry_point: 'public_quote_booking_sms', body_hash: 'synthetic', sent_at: new Date(),
+      });
+    }],
+    ['a held time ran out a minute ago and can still be confirmed', 'checkout_started', () => visit({
+      customer_id: null, source_estimate_id: quoteId, reservation_expires_at: new Date(Date.now() - MINUTE),
+    })],
+    ['the card step was reached for another property on the same quote page', 'checkout_started', async () => {
+      const groupId = randomUUID();
+      await trx('estimates').where({ id: quoteId }).update({ estimate_group_id: groupId });
+      const sibling = await estimate({ estimate_group_id: groupId, customer_phone: '+19415550188', created_at: new Date(Date.now() - 60 * MINUTE) });
+      await trx('estimate_checkout_events').insert({ estimate_id: sibling, kind: 'recurring_card' });
+    }],
     ['staff emailed the same quote again', 'staff_contact', () => trx('estimates').where({ id: quoteId })
       .update({ estimate_data: JSON.stringify({ deliveryState: { lastDeliveredAt: new Date().toISOString() } }) })],
     ['staff logged a follow-up on the quote', 'staff_contact', () => trx('estimates').where({ id: quoteId }).update({ last_follow_up_at: new Date() })],
@@ -226,7 +242,10 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
   test('they started to book a one-time visit while the text was on its way out: the last check stops it', async () => {
     await priceShown();
     beforeProvider = () => bookingStarted(phone);
-    expect(await run()).toEqual({ newer_run: 1 });
+    expect(await run()).toEqual({ checkout_started: 1 });
+    // …and it stays stopped when the same quote is priced again.
+    beforeProvider = async () => {};
+    await priceShown();
     expect(await run(30)).toEqual({});
     expect(sent).toHaveLength(0);
   });
@@ -251,6 +270,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
       ['the phone on the lead', (c) => c('leads').where({ id: leadId }).update({ phone: '+19415550199' })],
       ['the phone on the customer', (c) => c('customers').where({ id: customerId }).update({ phone: '+19415550199' })],
       ['the phone on the quote', (c) => c('estimates').where({ id: quoteId }).update({ customer_phone: '+19415550199' })],
+      ['the waiting text (a new price, a booking start)', (c) => c('quote_wizard_texts').where({ phone_digits: digits }).update({ due_at: new Date() })],
       ['a STOP', (c) => lockSmsPhone(c, phone)],
       ['a text setting on the customer', (c) => lockCustomerComms(c, customerId)],
     ];
@@ -379,7 +399,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     await trx('leads').where({ id: leadId }).update({ status: 'estimate_viewed' });
     await trx('lead_activities').insert({ lead_id: leadId, activity_type: 'estimate_viewed', performed_by: 'system' });
     await text({ direction: 'outbound', to_phone: phone, status: 'sent', message_type: 'auto_reply', twilio_sid: SID });
-    await visit({ customer_id: null, source_estimate_id: quoteId, reservation_expires_at: new Date(Date.now() - MINUTE) });
+    await visit({ customer_id: null, source_estimate_id: quoteId, reservation_expires_at: new Date(Date.now() - 60 * MINUTE) });
     await otherLead({ lead_type: 'form_submission', created_at: new Date(Date.now() - 5 * MINUTE) });
     await otherLead({ lead_type: 'lawn_diagnostic' });
     await email({ from_address: 'someone-else@example.com' });

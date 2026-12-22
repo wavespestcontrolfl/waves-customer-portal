@@ -13,6 +13,7 @@
  * ties them to a phone: Messenger, and the website chat before contact details.
  */
 
+const { createHash } = require('crypto');
 const { ADDRESS_UNVERIFIED_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 const { toE164 } = require('../utils/phone');
 const { KEY_PREFIX: FIRST_VISIT_KEY_PREFIX } = require('./estimate-first-visit-request');
@@ -57,7 +58,7 @@ async function linkStop(conn, estimate, { leadId, phoneDigits, openStatuses }) {
 async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatuses }) {
   const estimate = await conn('estimates').where({ id: estimateId })
     .first('source', 'service_interest', 'estimate_data', 'customer_id', 'customer_phone', 'customer_email', 'status',
-      'archived_at', 'accepted_at', 'declined_at', 'created_at', conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`),
+      'archived_at', 'accepted_at', 'declined_at', 'created_at', 'estimate_group_id', conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`),
       // A logged follow-up, or staff delivered the quote (admin-estimates.js), an email-only resend included.
       conn.raw("COALESCE(last_follow_up_at::text, estimate_data #>> '{deliveryState,lastDeliveredAt}') AS staff_at"));
   const closed = await linkStop(conn, estimate, { leadId, phoneDigits, openStatuses });
@@ -120,7 +121,9 @@ async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatus
       .whereRaw("COALESCE(performed_by, '') <> 'system'")
       .whereIn('lead_id', leadIds)],
     // The same text, sent at once before the switch was on.
-    ['already_texted', () => recent('messaging_audit_log').where({ entry_point: 'public_quote_booking_sms' }).whereNotNull('sent_at').whereIn('lead_id', leadIds)],
+    ['already_texted', () => recent('messaging_audit_log').where({ entry_point: 'public_quote_booking_sms' }).whereNotNull('sent_at')
+      // By the number it went to as well: the lead's phone may have been corrected since.
+      .where((q) => q.whereIn('lead_id', leadIds).orWhere({ to_hash: createHash('sha256').update(toE164(phoneDigits)).digest('hex') }))],
     // The form's own unsent draft is not a quote they have.
     ['other_quote', () => byPhone(conn('estimates'), 'customer_phone').whereNot({ id: estimateId }).whereNull('archived_at')
       .where((q) => q.where('created_at', '>=', estimate.created_at).orWhere('sent_at', '>=', estimate.created_at).orWhere({ status: 'sending' }))
@@ -129,6 +132,10 @@ async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatus
   for (const [reason, query] of checks) {
     if (await query().first(conn.raw('1 AS hit'))) return reason;
   }
+  // The shared rule for a quote with several properties on one page, and for a held time
+  // that just ran out and can still be confirmed.
+  const { estimateMidCheckout } = require('./estimate-follow-up')._private;
+  if (await estimateMidCheckout(estimateId, { conn, groupId: estimate.estimate_group_id, throwOnError: true })) return 'checkout_started';
   // "Do not contact me" or "no texts", said on any call with or about this number.
   const said = await callVetoesForNumber(toE164(phoneDigits), { dbi: conn });
   return said.doNotContact || said.smsDeclined ? 'opted_out' : null;
