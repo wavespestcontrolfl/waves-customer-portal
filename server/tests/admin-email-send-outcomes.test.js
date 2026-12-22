@@ -128,6 +128,12 @@ test('Cc and Bcc reach Gmail as plain addresses, once each', async () => {
 test.each([
   ['cc', 'pat@example.invalid, sam', 'Check the Cc address "sam".'],
   ['bcc', 'no address here', 'Check the Bcc address "no address here".'],
+  // Missing commas: the parser reads the rest as the first person's name.
+  ['cc', 'pat@example.invalid sam@example.invalid', 'Check the Cc line near "pat@example.invalid". Put a comma between addresses.'],
+  ['bcc', 'pat@example.invalid\nsam@example.invalid', 'Check the Bcc line near "pat@example.invalid". Put a comma between addresses.'],
+  ['cc', 'pat@example.invalid sam', 'Check the Cc line near "pat@example.invalid". Put a comma between addresses.'],
+  ['cc', 'Pat <pat@example.invalid> sam@example.invalid', 'Check the Cc line near "sam@example.invalid". Put a comma between addresses.'],
+  ['cc', 'Pat <pat@example.invalid> <sam@example.invalid>', 'Check the Cc line near "sam@example.invalid". Put a comma between addresses.'],
   ['cc', ['pat@example.invalid'], 'Cc must be text.'],
   ['cc', Array.from({ length: 51 }, (_, n) => `p${n}@example.invalid`).join(','), 'Cc can hold up to 50 addresses.'],
 ])('a bad %s sends nothing to anyone', async (field, line, error) => {
