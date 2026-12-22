@@ -9568,6 +9568,8 @@
       "status": "unmapped",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
     },
+    {"id":"69967962a1a34fc5899388de","module":"EstimatesPageV2.jsx","ui":{"file":"client/src/pages/admin/EstimatesPageV2.jsx","line":4678,"handler":"useUnarchiveEstimate"},"operation":{"method":"POST","endpoint":"/admin/estimates/:param/unarchive","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"tgR0I6Zme2FI2XJgncI2YPPTRVvyttSLJInmX3vLdhI","exception":{"review":"PR #10396 phone quote row actions. Request sites traced in-session; client tests EstimatesPageV2.row-fixes.test.jsx.","reason":"Existing staff Unarchive action (POST /admin/estimates/:id/unarchive), moved unchanged out of the desktop and phone quote lists into one shared handler. It messages no customer; no Intelligence Bar support is claimed."}},
+    {"id":"09458ccf7fc88b50fdae4d1d","module":"estimateRowActions.jsx","ui":{"file":"client/src/pages/admin/estimateRowActions.jsx","line":83,"handler":"estimateDocumentMenuItems"},"operation":{"method":"GET","endpoint":"/admin/estimates/:param/proposal","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"tYYvMUdOEmVd9J9uGBVDb4y2slEJossQhIBvjiDXvGQ","exception":{"review":"PR #10396 phone quote row actions. Request sites traced in-session; client tests EstimatesPageV2.row-fixes.test.jsx.","reason":"Navigation only: opens the existing commercial proposal page for the quote. It sends no request. Moved unchanged from the desktop quote table so the phone list offers it too; no Intelligence Bar support is claimed."}},
     {
       "id": "37463dc5acf3ca5d6a0edfbe",
       "module": "CustomerIntelligenceTab.jsx",

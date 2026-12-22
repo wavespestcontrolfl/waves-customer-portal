@@ -15,7 +15,11 @@ vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({
   openEstimateMessages: vi.fn(),
 }));
 vi.mock("../../hooks/useFeatureFlag", () => ({ useFeatureFlag: () => false }));
-vi.mock("../../components/schedule/CreateAppointmentModal", () => ({ default: () => null }));
+vi.mock("../../components/schedule/CreateAppointmentModal", () => ({
+  default: ({ defaultEstimateId, defaultCustomer }) => (
+    <div role="dialog" aria-label="New appointment">{`${defaultEstimateId} ${defaultCustomer.first_name}/${defaultCustomer.last_name}`}</div>
+  ),
+}));
 vi.mock("./WinLossSlicesCard", () => ({ default: () => null }));
 vi.mock("./SourcePerformanceCard", () => ({ default: () => null }));
 
@@ -251,4 +255,48 @@ it("(desktop) Archive asks in the in-app confirm: Cancel archives nothing, and a
   fireEvent.click(within(await screen.findByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Archive" }));
   expect(await screen.findByText("Archive failed: Archive refused")).toBeInTheDocument();
   expect(requests.filter((r) => r.path.endsWith("/archive"))).toHaveLength(1);
+});
+
+const menuLabels = (menu) =>
+  within(menu).getAllByRole("button").map((b) => b.textContent.trim()).filter(Boolean);
+
+it.each([
+  ["a viewed quote", { status: "viewed", viewedAt: ago(DAY), bookingLinkEligible: true, pestOutlineAvailable: true }],
+  ["an accepted quote", { status: "accepted", acceptedAt: ago(DAY), bookingLinkEligible: true }],
+  ["a failed send", { status: "send_failed" }],
+  ["a commercial proposal", { isCommercialProposal: true }],
+  ["an open plan-start quote", { source: "plan_start" }],
+])("the phone menu offers every action in the desktop menu for %s", async (_label, extra) => {
+  listRows = [quote("par-1", "Parity Customer", extra)];
+  const desktop = renderPage(1440);
+  await rowShown(desktop.container, "par-1");
+  const desktopRow = within(rowOf(desktop.container, "par-1"));
+  const canSchedule = desktopRow.queryByRole("button", { name: "Schedule" }) !== null;
+  // The 1x and invoice-mode switches are still desktop-only.
+  const wanted = menuLabels(await openMenu(desktop.container, "par-1")).filter((l) => !/^(1× Option|Invoice mode):/.test(l));
+  expect(wanted).toContain("Commercial proposal");
+  cleanup();
+
+  const phone = renderPage(390);
+  await rowShown(phone.container, "par-1");
+  const offered = menuLabels(await openMenu(phone.container, "par-1"));
+  expect(offered).toEqual(expect.arrayContaining(wanted));
+  expect(offered.includes("Schedule")).toBe(canSchedule);
+});
+
+it("(mobile) Schedule opens a new appointment on the quote, also for a lead with no customer record", async () => {
+  listRows = [quote("sch-1", "Lead Van Person", { customerId: null })];
+  const { container } = renderPage(390);
+  await rowShown(container, "sch-1");
+  fireEvent.click(within(await openMenu(container, "sch-1")).getByRole("button", { name: "Schedule" }));
+  expect(await screen.findByRole("dialog", { name: "New appointment" })).toHaveTextContent("sch-1 Lead/Van Person");
+});
+
+it("(mobile) Mark lost opens the lost-reason dialog and changes nothing by itself", async () => {
+  listRows = [quote("lost-1", "Lost Customer")];
+  const { container } = renderPage(390);
+  await rowShown(container, "lost-1");
+  fireEvent.click(within(await openMenu(container, "lost-1")).getByRole("button", { name: "Mark lost" }));
+  expect(await screen.findByRole("dialog", { name: /lost/i })).toHaveTextContent("Lost Customer");
+  expect(requests).toEqual([]);
 });
