@@ -1,3 +1,4 @@
+import AdminLink from '../admin/AdminLink';
 import React from 'react';
 
 function mapsHrefForAddress(address) {
@@ -10,7 +11,7 @@ function HeaderCustomerName({ customerName, customerId, done, onViewDetails, det
     return <button type="button" className="tech-visit-header-link" onClick={() => onViewDetails()} disabled={detailsDisabled}>{customerName}</button>;
   }
   if (!done && customerId) {
-    return <a className="tech-visit-header-link" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{customerName}</a>;
+    return <AdminLink className="tech-visit-header-link" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{customerName}</AdminLink>;
   }
   return customerName;
 }

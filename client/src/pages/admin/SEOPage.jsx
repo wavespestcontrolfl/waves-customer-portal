@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
@@ -418,12 +419,12 @@ function SyncHealthCard() {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
       <span>Search Console and Google Business Profile connections live in Settings &gt; Integrations.</span>
-      <a
+      <AdminLink
         href="/admin/settings?tab=integrations&category=data"
         className="font-medium text-[var(--waves-ocean)] underline"
       >
         Open Integrations
-      </a>
+      </AdminLink>
     </div>
   );
 }

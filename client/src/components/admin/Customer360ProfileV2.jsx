@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "./AdminLink";
 import { useCanHandleBilling, useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
  * The customer record. One layout (`CustomerRecordLayout`) in two frames (`CustomerRecordFrame`):
@@ -5327,13 +5328,13 @@ function CustomerProfileOverview({
               );
               if (!onSelectCustomer) {
                 return (
-                  <a
+                  <AdminLink
                     key={p.id}
                     href={`/admin/customers?customerId=${encodeURIComponent(p.id)}`}
                     className={cn(className, "block no-underline")}
                   >
                     {content}
-                  </a>
+                  </AdminLink>
                 );
               }
               return (
@@ -5386,13 +5387,13 @@ function CustomerProfileOverview({
               );
               if (!onSelectCustomer) {
                 return (
-                  <a
+                  <AdminLink
                     key={n.id}
                     href={`/admin/customers?customerId=${encodeURIComponent(n.id)}`}
                     className={cn(className, "block no-underline")}
                   >
                     {content}
-                  </a>
+                  </AdminLink>
                 );
               }
               return (
@@ -5565,12 +5566,12 @@ function CustomerProfileBilling({
             {invoices.map((inv, i) => (
               <TR key={i}>
                 <TD>
-                  <a
+                  <AdminLink
                     className="c360-invoice-reference u-focus-ring"
                     href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}&invoice=${encodeURIComponent(inv.id)}`}
                   >
                     #{inv.invoice_number || inv.id.slice(0, 8)}
-                  </a>
+                  </AdminLink>
                 </TD>
                 <TD data-label="Date">{fmtDate(inv.created_at || inv.invoice_date)}</TD>
                 <TD align="right" className="u-nums" data-label="Amount">
@@ -5592,12 +5593,12 @@ function CustomerProfileBilling({
       ) : (
         <div className="text-14 text-ink-secondary mb-4">No invoices</div>
       )}
-      <a
+      <AdminLink
         className={buttonStyles({ className: "mb-6 w-full !no-underline sm:w-auto" })}
         href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
       >
         All invoices
-      </a>
+      </AdminLink>
       {paymentHistory}
       {cards.length > 0 && (
         <div className="mt-4">

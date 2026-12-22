@@ -1,3 +1,4 @@
+import AdminLink from "../../components/admin/AdminLink";
 import { isAdminLogin } from "../../lib/adminAuth";
 import { useVisitDialogs } from "../../hooks/useVisitDialogs";
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
@@ -5305,7 +5306,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               )}
             </div>{" "}
             {customerDetailsId && (
-              <a
+              <AdminLink
                 href={`/admin/customers?customerId=${encodeURIComponent(customerDetailsId)}`}
                 style={{
                   ...editorAction,
@@ -5320,7 +5321,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 }}
               >
                 Customer details
-              </a>
+              </AdminLink>
             )}{" "}
             <div
               style={{
@@ -5358,17 +5359,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </div>{" "}
                 {customerDetailsId && (
                   // The customer enters a card through the Auto Pay link, which lives in Documents.
-                  <a
+                  <AdminLink
                     href={`/admin/customers?customerId=${encodeURIComponent(customerDetailsId)}&tab=contracts`}
-                    onClick={async (event) => {
-                      event.preventDefault();
-                      const { href } = event.currentTarget;
-                      if (await confirmLeave()) window.location.assign(href);
-                    }}
+                    confirmLeave={confirmLeave}
                     style={{ color: D.teal, fontSize: 14, fontWeight: 500, textDecoration: "none" }}
                   >
                     Add card
-                  </a>
+                  </AdminLink>
                 )}
               </div>
               {cards.length ? (
@@ -12339,10 +12336,10 @@ function DesktopCompletionHeading({ service, admin, onPrepared, onViewDetails, o
       {!admin && (
         <>
           {customerId ? (
-            <a href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}
+            <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}
               style={{ ...nameStyle, display: "block", textDecoration: "underline", cursor: "pointer" }}>
               {service.customerName}
-            </a>
+            </AdminLink>
           ) : <div style={nameStyle}>{service.customerName}</div>}
           <div style={secondary}>{service.address}</div>
           <div style={secondary}>{service.serviceType}</div>
@@ -20351,7 +20348,7 @@ export function CompletionPanel({
             {adminContact || (
             <div style={{ marginBottom: 20, lineHeight: 1.5, overflowWrap: "anywhere" }}>
               {cid ? (
-                <a
+                <AdminLink
                   href={`/admin/customers?customerId=${encodeURIComponent(cid)}`}
                   style={{
                     display: "block",
@@ -20365,7 +20362,7 @@ export function CompletionPanel({
                   }}
                 >
                   {service.customerName}
-                </a>
+                </AdminLink>
               ) : (
                 <div
                   style={{

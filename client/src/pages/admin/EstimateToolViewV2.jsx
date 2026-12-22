@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCustomerSms, openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
 import OfflineQuoteNotesBar from "../../components/admin/OfflineQuoteNotesBar";
@@ -6450,7 +6451,7 @@ function EstimateToolViewV2({
               <div>
                 <span className="font-medium text-zinc-900">Could not start the new-home estimate.</span> {moveSeed.error}
                 {moveSeed.estimateId && (
-                  <> <a className="underline" href={`/admin/estimates?editEstimateId=${encodeURIComponent(moveSeed.estimateId)}`}>Open new-home estimate</a></>
+                  <> <AdminLink className="underline" href={`/admin/estimates?editEstimateId=${encodeURIComponent(moveSeed.estimateId)}`}>Open new-home estimate</AdminLink></>
                 )}
                 <div className="mt-2 flex flex-wrap gap-2">
                   <Button type="button" variant="primary" size="sm" onClick={() => setMoveSeedAttempt((n) => n + 1)}>Try again</Button>
