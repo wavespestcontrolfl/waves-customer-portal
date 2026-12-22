@@ -106,17 +106,18 @@ async function hasRecentLinkText(phone, database = db) {
 /**
  * The technician whose phone texted this number its quote link: { id, name, role, via: 'text', late }, or null. The
  * newest text decides, also when an office login sent it or its outcome is unknown: those credit nobody. A sent text
- * counts for 14 days (owner 2026-12-21); after that `late` is true and the office decides. A failed lookup is null.
+ * counts for 14 days (owner 2026-12-21), measured when the form arrived; after that `late` is true and the office decides.
+ * A failed lookup is null.
  */
-async function technicianOfLinkText(phone, database = db) {
+async function technicianOfLinkText(phone, { database = db, receivedAt = new Date() } = {}) {
   if (!isValidNanpNumber(phone)) return null; // toE164 would cut a longer number down to somebody else's
   const normalized = toE164(phone);
   try {
     const newest = await database('walkup_link_texts').where({ phone: normalized }).whereIn('outcome', ['claimed', 'sent'])
-      .orderBy('created_at', 'desc').first('technician_id', 'outcome', 'sent_at');
+      .where('created_at', '<=', receivedAt).orderBy('created_at', 'desc').first('technician_id', 'outcome', 'sent_at');
     if (newest?.outcome !== 'sent' || !newest.technician_id) return null;
     const tech = await require('./lead-webhook-intake').resolveWalkupTech(newest.technician_id, { database });
-    return tech && { ...tech, via: 'text', late: Date.now() - new Date(newest.sent_at).getTime() > CREDIT_MS };
+    return tech && { ...tech, via: 'text', late: receivedAt - new Date(newest.sent_at) > CREDIT_MS };
   } catch (err) {
     logger.warn(`[walkup-link-text] technician lookup failed: ${err.code || err.name || 'error'}`);
     return null;

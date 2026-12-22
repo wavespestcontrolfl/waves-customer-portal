@@ -119,10 +119,10 @@ async function resolveWalkupTech(techId, { database = db } = {}) {
 
 // The technician behind a form: the one whose code was scanned, else, on the walk-up page only, the one whose phone
 // texted this number the link. A scanned code always wins, also when it names someone who no longer works here.
-async function resolveFormTech({ walkupTechId, formSource, rawPhone }, { database = db } = {}) {
+async function resolveFormTech({ walkupTechId, formSource, rawPhone }, { database = db, receivedAt } = {}) {
   if (walkupTechId) return resolveWalkupTech(walkupTechId, { database });
   if (formSource !== 'astro-walkup') return null;
-  return require('./walkup-link-text').technicianOfLinkText(normalizeLeadWebhookPhone(rawPhone)?.phoneFormatted, database);
+  return require('./walkup-link-text').technicianOfLinkText(normalizeLeadWebhookPhone(rawPhone)?.phoneFormatted, { database, receivedAt });
 }
 
 async function resolveWalkupLeadSourceId({ walkupTech, utmSource, leadSource, fallbackId, database = db }) {

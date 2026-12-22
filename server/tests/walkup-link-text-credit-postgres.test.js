@@ -21,7 +21,7 @@ postgres('credit for a texted quote link', () => {
   const text = (patch = {}, hours = 2) => add('walkup_link_texts', {
     phone: PHONE, requested_by: tech, technician_id: tech, consent_text: 'x', outcome: 'sent', created_at: ago(hours), sent_at: ago(hours), ...patch,
   });
-  const form = (patch = {}) => resolveFormTech({ walkupTechId: null, formSource: 'astro-walkup', rawPhone: '(941) 555-0177', ...patch }, { database: trx });
+  const form = (patch = {}, receivedAt = undefined) => resolveFormTech({ walkupTechId: null, formSource: 'astro-walkup', rawPhone: '(941) 555-0177', ...patch }, { database: trx, receivedAt });
   // The form saved its customer, then checks who gets the credit.
   const submit = async (walkupTech, customer = {}) => {
     const customerId = await add('customers', { first_name: 'Sample', last_name: 'Customer', phone: PHONE, address_line1: '77 Sample Way', city: 'Bradenton', zip: '34202', pipeline_stage: 'new_lead' });
@@ -101,6 +101,15 @@ postgres('credit for a texted quote link', () => {
     expect(await form()).toMatchObject({ id: other });
     await text({ technician_id: null }, 1);
     expect(await form()).toBeNull();
+  });
+
+  it('counts from the moment the form arrived, not from when it is handled', async () => {
+    await text({}, 14 * 24 + 1);
+    expect(await form({}, ago(2))).toMatchObject({ late: false });
+    const other = await newTech({ name: 'Sample Bravo' });
+    await text({ technician_id: other, requested_by: other }, 1); // sent after the form came in
+    expect(await form({}, ago(2))).toMatchObject({ id: tech });
+    expect(await form()).toMatchObject({ id: other });
   });
 
   it('a scanned code wins over a text, also the code of someone who left', async () => {
