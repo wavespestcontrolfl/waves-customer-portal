@@ -3784,10 +3784,10 @@ function takesVoiceFastPath(req, images) {
 }
 
 // A spoken command on the short path (services/intelligence-bar/voice-fast.js). The card is made by proposePendingWrite,
-// like every other, and always as a card: the owner's no-card edits stay with typed words. Returns the saved task's
-// snapshot, or null when today's path must take the command (nothing was proposed then).
-async function answerSpokenCommand({ req, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
-  if (!takesVoiceFastPath(req, images)) return null;
+// like every other, and always as a card: the owner's no-card edits stay with typed words. True = answered; false when
+// today's path must take the command (nothing was proposed then).
+async function answerSpokenCommand({ req, res, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread }) {
+  if (!takesVoiceFastPath(req, images)) return false;
   const VoiceFast = require('../services/intelligence-bar/voice-fast');
   const startedAt = Date.now();
   const actorId = getAdminActorId(req);
@@ -3812,9 +3812,17 @@ async function answerSpokenCommand({ req, context, activeTask, taskContext, requ
   }
   const outcome = !reply ? 'full_bar' : reply.pendingActions.length ? 'card' : 'asked';
   await VoiceFast.record(result, { outcome, startedAt });
-  if (!reply) return null;
-  return require('../services/intelligence-bar/voice-reply').saveSpokenReply({ context, activeTask, actorId, reply, turn, historyBase, priorThread, prompt,
+  if (!reply) return false;
+  const saved = await require('../services/intelligence-bar/voice-reply').saveSpokenReply({ context, activeTask, actorId, reply, turn, historyBase, priorThread, prompt,
     userText: appendTaintMarker(prompt, true, PII_TAINT_MARKER), assistantText: appendTaintMarker(reply.response, true, PII_TAINT_MARKER) });
+  res.json(saved);
+  return true;
+}
+
+// How the words came in, kept with the saved task: a customer pick or a resume still asks about the dictated amount,
+// and still cards every write after pasted text (owner-direct.js, PASTED TEXT).
+function wordSource(body) {
+  return { ...(body.dictation_used === true ? { dictation_used: true } : {}), ...(body.pasted_text === true ? { pasted_text: true } : {}) };
 }
 
 async function runQuery(req, res, next) {
@@ -3899,10 +3907,7 @@ async function runQuery(req, res, next) {
         conversationHistory: conversationHistory.slice(-10),
         thread_id: UUID_RE.test(String(req.body.thread_id || '')) ? req.body.thread_id : null,
         thread_seq: Number.isInteger(req.body.thread_seq) ? req.body.thread_seq : null,
-        // kept with the saved task so a customer pick or a resume still asks about the dictated amount
-        ...(req.body.dictation_used === true ? { dictation_used: true } : {}),
-        // …and still cards every write after pasted text (owner-direct.js, PASTED TEXT)
-        ...(req.body.pasted_text === true ? { pasted_text: true } : {}) };
+        ...wordSource(req.body) };
       const started = req.ibResumedTask ? { task: req.ibResumedTask, created: true } : await IbTasks.begin({ actorId: getAdminActorId(req), sessionId: req.body.session_id,
         requestKey: req.body.request_key,
         ...taskRequestsFor(req, taskRequest),
@@ -3948,9 +3953,8 @@ async function runQuery(req, res, next) {
       }
       await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, target: taskContext });
       // GATE_IB_VOICE_FAST: a spoken command first tries the short path. It answers with a card or one question;
-      // null = it did not take the command, and everything below runs exactly as for a typed one.
-      const spoken = await answerSpokenCommand({ req, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread });
-      if (spoken) return res.json(spoken);
+      // false = it did not take the command, and everything below runs exactly as for a typed one.
+      if (await answerSpokenCommand({ req, res, context, activeTask, taskContext, requestStartedAt, images, historyBase, priorThread })) return;
     }
 
     if (!Anthropic || !process.env.ANTHROPIC_API_KEY) {
