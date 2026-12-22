@@ -210,7 +210,8 @@ function onListLabel(requests, { isAdmin, actorId }) {
 // and not automatic ordering's. The change itself is judged again by changeRestockCount.
 function changeableRequest(requests, orderSize, { isAdmin }) {
   const [request] = requests;
-  if (!isAdmin || requests.length !== 1 || request.status !== 'open' || request.source === 'auto_reorder' || request.unit !== orderSize?.unit) return null;
+  const { DISPATCHABLE_SOURCES } = require('./procurement/order-dispatch');
+  if (!isAdmin || requests.length !== 1 || request.status !== 'open' || DISPATCHABLE_SOURCES.includes(request.source) || request.unit !== orderSize?.unit) return null;
   const quantity = Number(request.requested_quantity);
   const count = quantity / orderSize.amountPerUnit;
   return count >= 1 && Math.abs(count - Math.round(count)) < 0.001 ? { id: request.id, quantity, count: Math.round(count) } : null;

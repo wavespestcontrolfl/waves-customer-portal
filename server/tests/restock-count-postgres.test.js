@@ -102,8 +102,10 @@ jest.setTimeout(30000);
     expect(await tile({ isAdmin: false, actorId: randomUUID() })).toMatchObject({ onList: 'On the list', request: null });
     await only({ requested_quantity: 100 });
     expect((await tile()).request).toBeNull();
-    await only({ source: 'auto_reorder' });
-    expect((await tile()).request).toBeNull();
+    for (const source of ['auto_reorder', 'auto_inventory']) {
+      await only({ source });
+      expect((await tile()).request).toBeNull();
+    }
     await only({ status: 'ordered' });
     expect(await tile()).toMatchObject({ onList: 'Bought', request: null });
   });
