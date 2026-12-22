@@ -1,0 +1,78 @@
+[
+  {
+    "id": "0b690ffe50ce5b53b6ffc9cb",
+    "module": "knowledge-base",
+    "ui": {
+      "file": "client/src/pages/admin/knowledge-base/BrowseTab.jsx",
+      "line": 87,
+      "handler": "fetchEntryPage"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/knowledge/ops-rules",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "sZ-w_OoOhC4jy_iwY5WoBepI9BR-2Sd6po-pMzyaeIQ",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/knowledge-base/KnowledgeBaseInteractions.test.jsx",
+      "server/tests/admin-knowledge-sources-route.test.js"
+    ],
+    "exception": {
+      "review": "Admin audit program (owner 2026-12-19), Knowledge section: the article list's reads moved from the BrowseTab component into fetchEntryPage. Exact request reviewed with the tests listed as evidence.",
+      "reason": "Admin-only read of the ops rules kept in code. The request is the one the list already made; only the function that makes it changed. It changes nothing on the server. No Intelligence Bar tool reads this list; parity is unsupported and not claimed."
+    }
+  },
+  {
+    "id": "cf7d2d7a6c1a84beb8db1bc7",
+    "module": "knowledge-base",
+    "ui": {
+      "file": "client/src/pages/admin/knowledge-base/BrowseTab.jsx",
+      "line": 94,
+      "handler": "fetchEntryPage"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/kb/search",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "gCh4bfATXLz1puk6U5_IsVxBoF8HwSS_YTTOb8KMQZI",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/knowledge-base/KnowledgeBaseInteractions.test.jsx",
+      "server/tests/staff-search-reach-postgres.test.js",
+      "server/tests/technician-knowledge-routes.test.js"
+    ],
+    "exception": {
+      "review": "Admin audit program (owner 2026-12-19), Knowledge section: the search box now pages and also matches an article's category and tags, which lets the Category filter go. Exact request reviewed with the server and screen tests listed as evidence.",
+      "reason": "Read of one page of knowledge base search results with the count of all matches. A technician is sent tech-visible active articles only, vendor prices removed, as before. It changes nothing on the server. No Intelligence Bar tool runs this list search; parity is unsupported and not claimed."
+    }
+  },
+  {
+    "id": "dd5bba2ee1dbaa6541ac84bf",
+    "module": "knowledge-base",
+    "ui": {
+      "file": "client/src/pages/admin/knowledge-base/BrowseTab.jsx",
+      "line": 95,
+      "handler": "fetchEntryPage"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/kb",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "l58ej9JhfkIeKZqdhYPT2XcNqdKnVk7pzgETB_CW3pY",
+    "tools": [],
+    "evidence": [
+      "client/src/pages/admin/knowledge-base/KnowledgeBaseInteractions.test.jsx",
+      "server/tests/technician-knowledge-routes.test.js"
+    ],
+    "exception": {
+      "review": "Admin audit program (owner 2026-12-19), Knowledge section: the article list's reads moved from the BrowseTab component into fetchEntryPage. Exact request reviewed with the tests listed as evidence.",
+      "reason": "Read of one page of knowledge base articles. The request no longer sends a category, because search covers it; nothing else about it changed. A technician is sent tech-visible active articles only, as before. It changes nothing on the server. No Intelligence Bar tool reads this list; parity is unsupported and not claimed."
+    }
+  }
+]

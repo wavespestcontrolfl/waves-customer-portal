@@ -397,7 +397,7 @@ describe('processRecording booking — agreed one-time job (GATE_CALL_AGREED_ONE
   test('the held booking raises one admin notification with the job\'s facts, and files no card of its own', () => {
     const site = "if (svc.__held.reason === 'agreed_one_time_job_office_books') {\n                  // The Bill-To the booking would have stamped on the visit (a third";
     expect(count(site)).toBe(1);
-    const call = source.slice(source.indexOf(site), source.indexOf("} else if (svc.__held.reason !== 'on_file_house_number_conflict') await db('triage_items')"));
+    const call = source.slice(source.indexOf(site), source.indexOf("} else if (!['on_file_house_number_conflict', 'pending_crm_address_link', ALREADY_BOOKED].includes(svc.__held.reason)) await db('triage_items')"));
     expect(call).toContain('const alert = buildAgreedOneTimeJobAlert({\n                    call, firstName: extracted.first_name, serviceType, scheduledDate, windowStart,\n                    price: agreedJobCardPrice, followUpPlan: callFollowUpPlan,\n                    streetLevelAddress: svc.__held.streetLevelAddress, bookingAddress: svc.__held.bookingAddress, billToPayer,\n                  });');
     // Only the call's current worker publishes or refreshes the task, under the call row's lock, in one transaction.
     expect(call).toContain("const raised = await db.transaction(async (atrx) => {\n                      const owner = await atrx('call_log').where({ id: call.id, processing_token: procToken }).forUpdate().first('id');\n                      if (!owner) return { superseded: true };\n                      return require('./admin-alert-compose').raiseAdminAlert(alert.category, alert.spec, { ...alert.opts, trx: atrx });\n                    });");

@@ -246,7 +246,9 @@ function applyExcludeSources(query, sources) {
   return query.where((builder) => builder.whereNull('source').orWhereNotIn('source', sources));
 }
 
-function applyListFilters(query, { category, categories, status, confidence, visibleToTechs, activeOnly, source, excludeSources }) {
+function applyListFilters(query, {
+  category, categories, status, confidence, visibleToTechs, activeOnly, hideInternalWiki, source, excludeSources,
+}) {
   let q = query;
   if (categories) q = q.whereIn('category', categories);
   if (category) q = q.where({ category });
@@ -254,9 +256,27 @@ function applyListFilters(query, { category, categories, status, confidence, vis
   if (confidence) q = q.where({ confidence });
   if (typeof visibleToTechs === 'boolean') q = q.where({ visible_to_techs: visibleToTechs });
   if (activeOnly) q = q.whereRaw('active IS NOT FALSE');
+  // The internal wiki/_ summaries a technician's projection drops: left out
+  // here too, so a technician's page and its total count the same rows.
+  if (hideInternalWiki) q = q.whereRaw("LEFT(COALESCE(path, ''), 6) <> 'wiki/_'");
   if (source) q = q.where({ source });
   q = applyExcludeSources(q, excludeSources);
   return q;
+}
+
+// The entries a search matches, before ranking and paging. Active entries
+// only, unless `allStatuses` (the admin browse list): then `status` narrows
+// like the list's own filter. `partialWords` (the browse list's search box)
+// also finds entries holding every typed word as part of a longer one, in the
+// title, the text, the category or a tag.
+function searchMatches(query, { allStatuses = false, status, partialWords = false, ...filters }) {
+  const matches = db('knowledge_base').where((match) => {
+    match.whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [query]);
+    if (partialWords) match.orWhere((words) => applyListSearch(words, query, { textExprs: ['title', 'content', 'category', 'tags'] }));
+  });
+  // An admin's active=false (status left 'active') hides the row too; a NULL
+  // flag on an old row still counts as on.
+  return applyListFilters(matches, allStatuses ? { ...filters, status } : { ...filters, status: 'active', activeOnly: true });
 }
 
 const KnowledgeBaseService = {
@@ -352,31 +372,20 @@ const KnowledgeBaseService = {
   },
 
   // ── Full-Text Search ──
-  // Active entries only, unless `allStatuses` (the admin browse list): then
-  // `status` narrows like the list's own filter. `partialWords` also finds
-  // entries holding every typed word as part of a longer one.
-  async search(query, {
-    category, categories, visibleToTechs, source, excludeSources, limit = 20,
-    allStatuses = false, status, partialWords = false,
-  } = {}) {
-    let q = db('knowledge_base')
+  // Best match first; equal matches newest first, so paging never repeats or skips one.
+  async search(query, { limit = 20, offset = 0, ...filters } = {}) {
+    return searchMatches(query, filters)
       .select('*', db.raw("ts_rank(search_vector, websearch_to_tsquery('english', ?)) as rank", [query]))
-      .where((match) => {
-        match.whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [query]);
-        if (partialWords) match.orWhere((words) => applyListSearch(words, query, { textExprs: ['title', 'content'] }));
-      });
-    if (!allStatuses) {
-      // An admin's active=false (status left 'active') hides the row too;
-      // a NULL flag on an old row still counts as on.
-      q = q.where({ status: 'active' }).whereRaw('active IS NOT FALSE');
-    } else if (status) q = q.where({ status });
-    if (categories) q = q.whereIn('category', categories);
-    if (category) q = q.where({ category });
-    if (typeof visibleToTechs === 'boolean') q = q.where({ visible_to_techs: visibleToTechs });
-    if (source) q = q.where({ source });
-    q = applyExcludeSources(q, excludeSources);
-    q = q.orderBy('rank', 'desc').limit(limit);
-    return q;
+      .orderBy([{ column: 'rank', order: 'desc' }, { column: 'updated_at', order: 'desc' }, { column: 'id' }])
+      .limit(limit)
+      .offset(offset);
+  },
+
+  // One page of a search and how many entries match in all (the browse list).
+  async searchPage(query, opts = {}) {
+    const results = await this.search(query, opts);
+    const [{ count }] = await searchMatches(query, opts).count('* as count');
+    return { results, total: parseInt(count) };
   },
 
   // ── Stats ──

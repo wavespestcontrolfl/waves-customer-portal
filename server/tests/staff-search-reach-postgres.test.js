@@ -62,6 +62,16 @@ describeOrSkip('Staff search reach', () => {
     await db('knowledge_base').insert(['active', 'flagged', 'archived'].map((status) => ({
       path: `${tag}/${status}`, slug: `${tag}-${status}`, title: `${tag} rodenticide ${status}`, content: 'Synthetic', source: 'manual', category: 'general', status,
     })));
+    // Found by category or tag alone: neither word is in a title or the text.
+    const kb = (n, fields) => ({
+      path: `${tag}/more-${n}`, slug: `${tag}-more-${n}`, title: `${tag} entry ${n}`, content: 'Synthetic', source: 'manual', category: 'general', status: 'active', ...fields,
+    });
+    await db('knowledge_base').insert([
+      kb(1, { category: `${tag}-turfcare` }),
+      kb(2, { tags: JSON.stringify([`${tag}tagword`, 'synthetic']) }),
+      ...[3, 4, 5].map((n) => kb(n, { category: `${tag}-paged`, visible_to_techs: n !== 5 })),
+      { ...kb(6, { category: `${tag}-paged`, visible_to_techs: true }), path: `wiki/_${tag}-summary` },
+    ]);
     await db('message_drafts').insert([
       { status: 'shadow', drafter: 'house_voice', customer_id: target, inbound_message: `${tag} gate question`, intent: 'general_question', created_at: '2020-01-01' },
       { status: 'shadow', drafter: 'house_voice', customer_id: crowd[0], inbound_message: 'newer text', intent: 'scheduling', created_at: '2090-01-01' },
@@ -72,7 +82,7 @@ describeOrSkip('Staff search reach', () => {
     if (!db) return;
     const people = [target, ...crowd];
     await db('message_drafts').whereIn('customer_id', people).del();
-    await db('knowledge_base').where('path', 'like', `${tag}/%`).del();
+    await db('knowledge_base').where('slug', 'like', `${tag}-%`).del();
     await db('customer_contracts').whereIn('customer_id', people).del();
     await db('referral_promoters').where({ last_name: tag }).del();
     await db('scheduled_services').whereIn('customer_id', people).del();
@@ -99,6 +109,35 @@ describeOrSkip('Staff search reach', () => {
     const titles = async (extra = '') => (await get(`/kb/search?q=${q(`${tag} rodentic`)}${extra}`)).results.map((r) => r.status).sort();
     expect(await titles()).toEqual(['active', 'archived', 'flagged']);
     expect(await titles('&status=flagged')).toEqual(['flagged']);
+  });
+
+  test('a knowledge base search finds an entry by its category or a tag, the words the removed Category filter offered', async () => {
+    const slugs = async (words) => (await get(`/kb/search?q=${q(words)}`)).results.map((r) => r.slug);
+    expect(await slugs(`${tag} turfcare`)).toEqual([`${tag}-more-1`]);
+    expect(await slugs(`${tag}tagword`)).toEqual([`${tag}-more-2`]);
+  });
+
+  test('a knowledge base search pages through every match and reports the full total', async () => {
+    const page = (n) => get(`/kb/search?q=${q(`${tag} paged`)}&limit=3&page=${n}`);
+    const [first, second] = [await page(1), await page(2)];
+    expect([first.total, first.results.length, second.total, second.results.length]).toEqual([4, 3, 4, 1]);
+    expect(new Set([...first.results, ...second.results].map((r) => r.slug)).size).toBe(4);
+  });
+
+  test('a technician search page and its total count only what a technician may read', async () => {
+    const [tech] = await db('technicians')
+      .insert({ name: 'Search Reach Tech', role: 'technician', employment_status: 'active', auth_token_version: 1 }).returning('*');
+    try {
+      const techToken = jwt.sign({ technicianId: tech.id, type: 'access', tokenVersion: 1 }, process.env.JWT_SECRET);
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/kb/search?q=${q(`${tag} paged`)}&limit=3`, {
+        headers: { Authorization: `Bearer ${techToken}` },
+      });
+      const body = await res.json();
+      // Entry 5 is office-only and entry 6 is an internal wiki summary.
+      expect([body.total, body.results.map((r) => r.slug).sort()]).toEqual([2, [`${tag}-more-3`, `${tag}-more-4`]]);
+    } finally {
+      await db('technicians').where({ id: tech.id }).del();
+    }
   });
 
   test('other knowledge base readers still get active entries only', async () => {

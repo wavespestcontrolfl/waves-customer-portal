@@ -783,7 +783,7 @@ async function views(page, server, state, report, device) {
   }
   for (const [group, label, key] of [
     ["Assets", "+ Add equipment", "equipment"],
-    ["Expenses", "+ Add Expense", "expense"],
+    ["Expenses", "+ Add expense", "expense"],
   ]) {
     await taxSection(page, group);
     await page.getByRole("button", { name: label, exact: true }).click();
@@ -898,7 +898,7 @@ async function workflows(page, server, state, report, device) {
   for (const [group, label, key, fields] of [
     [
       "Expenses",
-      "+ Add Expense",
+      "+ Add expense",
       "expenses",
       {
         "Description *": "Synthetic expense",
@@ -1021,7 +1021,7 @@ async function workflows(page, server, state, report, device) {
   await shot(page, report, `${device}-expenses-read-error`);
   state.failures.delete("GET /api/admin/tax/expenses");
   await page.getByRole("button", { name: "Try again", exact: true }).click();
-  await page.getByText("Total Expenses", { exact: true }).waitFor();
+  await page.getByText("Total expenses", { exact: true }).waitFor();
   state.empty = true;
   await taxSection(page, "Assets");
   await page.getByText(/No equipment/).waitFor();
