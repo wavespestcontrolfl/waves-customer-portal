@@ -51,6 +51,7 @@ import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
 import { quizAnswerLine } from "../../lib/leadQuizAnswers";
 import { etDateString, etNowMinutes, formatETDateTime } from "../../lib/timezone";
 import { isConsultationVisit } from "../../lib/consultationVisit";
+import QuotePathPanel from "./QuotePathPanel";
 import ConsultationStatsPanel from "./ConsultationStatsPanel";
 import LeadFollowUpPanel from "../../components/admin/LeadFollowUpPanel";
 import ActionSlider from "../../components/admin/ActionSlider";
@@ -522,6 +523,10 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
       {formatETDateTime(lead.first_contact_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
     </time>
   );
+  // How a website lead asked for a price, by person (services/lead-quote-paths.js).
+  const quotePath = lead.quote_path_label && (
+    <div className="text-ui-body text-ink-secondary">{lead.quote_path_label}</div>
+  );
   const followUp = lead.next_follow_up_at && (
     <div className="text-ui-body text-ink-secondary">Follow up {fmtShortDate(lead.next_follow_up_at)}</div>
   );
@@ -538,6 +543,7 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
           <div className="min-w-0 text-ink-secondary">
             {service}
             {number}
+            {quotePath}
           </div>
           {quote}
         </div>
@@ -560,6 +566,7 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
       <div className="flex flex-wrap items-center gap-[8px]">{name}<AgingBadge lead={lead} />{quote}</div>
       <div className="text-ink-secondary text-ui-body">{contact}</div>
       {mode === "compact" && service}
+      {quotePath}
       {children}
       {received && <div className="text-ui-body text-ink-secondary">Received {received}</div>}
       {followUp}
@@ -2449,8 +2456,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                       <div>
                                         Type:{" "}
                                         <span className="text-zinc-900">
-                                          {lead.lead_type?.replace(/_/g, " ") ||
-                                            "--"}
+                                          {(lead.quote_path_label || lead.lead_type || "--").replace(/_/g, " ")}
                                         </span>
                                       </div>{" "}
                                       <div>
@@ -3852,10 +3858,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             </TBody>
           </Table>{" "}
         </Card>{" "}
-        {/* Consultations (Waves Assessment outcomes) — own fetch, own
-            loading/error/empty states, so a failure here never breaks the
-            rest of this tab. See ConsultationStatsPanel.jsx. */}
-        <ConsultationStatsPanel />
+        {/* Consultations (Waves Assessment outcomes) and quote paths: own fetch and
+            states each, so a failure here never breaks the rest of this tab. */}
+        <QuotePathPanel /><ConsultationStatsPanel />
       </>
     );
   };
