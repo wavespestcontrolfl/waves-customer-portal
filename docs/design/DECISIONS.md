@@ -3777,3 +3777,9 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** Reject, Dismiss, Resume and the shadow/suggest switch now use the tab's existing confirmation, as Approve, Accept and Enable auto-send already did (owner OK 2026-12-22). Each dialog states the effect: a rejected profile or dismissed proposal cannot be brought back, and Resume makes paid AI calls.
 **Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
 **Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.
+
+## 2026-12-22 — Referrals: phone-first look
+
+**Decision** Referrals moves from its own inline `D` styles to the shared admin components (owner OK 2026-12-22). Submit referral and Enroll customer are the create actions above the sections; the submit form becomes a dialog, so the Queue opens on the work. Queue, promoter and payout rows are short lists instead of tables that became a tall stack on a phone. Statuses and labels are sentence case, form boxes have visible labels, and program amounts read and edit in dollars.
+**Retained** Endpoints, payloads (amounts still save as whole cents, and an untouched amount goes back as it was read), the inbound and thank-you-note rules, admin-only status buttons, and the page reload after each action.
+**Next** Behavior ships separately: a warning before Submit texts the friend, a customer search in place of the Promoter ID box, and a confirmation on Approve and Reject.
