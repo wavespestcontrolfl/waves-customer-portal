@@ -88,11 +88,37 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(await savedFor(id)).toMatchObject({ revision: null, reason: 'No grass type with a lawn program is on file.' });
   });
 
+  test('a lawn visit gets the step the planner gives it: the bag of its round, and no SOP when it is booked on another program', async () => {
+    const gate = process.env.GATE_LAWN_V13;
+    process.env.GATE_LAWN_V13 = 'true';
+    try {
+      const lawn = async (fields) => loadVisitSop(await visit('lawn_care_recurring', { grass: 'st_augustine', scheduled_date: '2027-02-10', ...fields }));
+      const rounds = await lawn({ recurring_pattern: 'lawn_rounds_9' });
+      expect(rounds).toMatchObject({ available: true, service: { month: 'Apr' } });
+      expect(rounds.primaryLines.join(' ')).toContain('Dimension 0.21% 18-0-10');
+      expect((await lawn({ recurring_pattern: 'monthly' })).service.month).toBe('Feb');
+      expect(await lawn({ lawn_protocol_key: 'fixture_older_program', lawn_protocol_version: '2020.01', lawn_protocol_window_key: 'feb' }))
+        .toEqual({ available: false, unavailableReason: 'This visit is booked on another lawn program. Use the job card.' });
+    } finally { if (gate === undefined) delete process.env.GATE_LAWN_V13; else process.env.GATE_LAWN_V13 = gate; }
+  });
+
   test('the stage in the booked name picks the SOP, and a stage with no SOP of its own never shows another one', async () => {
     const booked = async (key, serviceType, fields = {}) => loadVisitSop(await visit(key, { service_type: serviceType, ...fields }));
     expect(await booked('flea_tick', 'Flea Control Service')).toMatchObject({ available: true, service: { programKey: 'flea', visitNumber: 1 } });
     expect(await booked('flea_tick', 'Flea Treatment 2')).toMatchObject({ available: true, service: { programKey: 'flea', visitNumber: 2 } });
     expect(await booked('bed_bug_treatment', 'Bed Bug Heat Treatment')).toEqual({ available: false, unavailableReason: 'There is no separate SOP for this stage of the service. Use the job card.' });
+  });
+
+  test('a finished visit keeps showing the SOP saved that day, whatever changes afterwards', async () => {
+    const id = await visit('lawn_care_6week', { grass: 'bermuda' });
+    const before = await loadVisitSop(id);
+    await saveVisitSop(id);
+    const customer = mockPg('scheduled_services').where({ id }).select('customer_id');
+    await mockPg('customer_turf_profiles').whereIn('customer_id', customer).update({ grass_type: 'st_augustine', track_key: 'st_augustine' });
+    expect(await loadVisitSop(id)).toEqual(JSON.parse(JSON.stringify(before)));
+    const none = await visit('lawn_care_6week');
+    await saveVisitSop(none);
+    expect(await loadVisitSop(none)).toEqual({ available: false, unavailableReason: 'No grass type with a lawn program is on file.' });
   });
 
   test('a visit with no SOP saves why; a failed save never stops the visit from finishing', async () => {
@@ -115,6 +141,13 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     expect(await report({ step: 'Not a step' })).toMatchObject({ statusCode: 400 });
     expect(await report({ revision: '0000000000' })).toMatchObject({ statusCode: 409 });
     expect(await openReports()).toEqual([]);
+
+    // The bell cannot be raised: no report is kept, so the technician is told and can send it again.
+    await mockPg.raw("CREATE FUNCTION fixture_no_bell() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture no bell'; END $$");
+    await mockPg.raw('CREATE TRIGGER fixture_no_bell BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION fixture_no_bell()');
+    await expect(report()).rejects.toThrow();
+    expect(await openReports()).toEqual([]);
+    await mockPg.raw('DROP TRIGGER fixture_no_bell ON notifications');
 
     const { statusCode, id } = await report();
     expect(statusCode).toBe(201);
@@ -160,6 +193,10 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       };
       const sop = await call(`visit-sop/${own}`);
       expect(sop).toMatchObject({ status: 200, body: { available: true } });
+      expect(sop.body.service.pdfUrl).toBe(`/api/admin/protocols/visit-sop/${own}?pdf=1`);
+      const pdf = await fetch(`http://127.0.0.1:${server.address().port}${sop.body.service.pdfUrl}`, { headers: { Authorization: `Bearer ${token}` } });
+      expect(pdf.headers.get('content-type')).toBe('application/pdf');
+      expect(pdf.headers.get('content-disposition')).toContain(sop.body.revision);
       const report = { revision: sop.body.revision, step: sop.body.primaryLines[0], note: 'The order is wrong' };
       expect((await call(`visit-sop/${other}`)).status).toBe(404);
       expect((await call(`visit-sop/${other}/reports`, report)).status).toBe(404);

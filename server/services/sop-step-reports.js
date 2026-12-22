@@ -16,7 +16,7 @@ const keyFor = (id) => `sop-step:${id}`;
 const refuse = (statusCode, error) => ({ statusCode, error });
 const stepsOf = (sop) => [...sop.safetyRules, ...sop.primaryLines, ...sop.secondaryLines, ...sop.notes];
 
-async function ring(report, serviceName, technicianName) {
+async function ring(trx, report, serviceName, technicianName) {
   await raiseAdminAlert('system', {
     area: AREA,
     action: fitAction(AREA, serviceName, [(name) => `check a step in the ${name} SOP`, () => 'check a step in an SOP']),
@@ -26,7 +26,7 @@ async function ring(report, serviceName, technicianName) {
     subject: { type: 'visit', id: String(report.scheduled_service_id) },
     doneWhen: 'step_report_closed',
     who: 'person',
-  }, { bell: true, dedupeKey: keyFor(report.id) });
+  }, { bell: true, dedupeKey: keyFor(report.id), trx });
 }
 
 async function reportStep({ visitId, technicianId, revision, step, note }) {
@@ -36,13 +36,16 @@ async function reportStep({ visitId, technicianId, revision, step, note }) {
   if (!sop?.available) return refuse(404, 'SOP not found');
   if (sop.revision !== revision) return refuse(409, 'This SOP changed since you opened it. Open it again.');
   if (!stepsOf(sop).includes(step)) return refuse(400, 'Choose a step');
-  await keepRevision(db, sop);
-  const [report] = await db('sop_step_reports')
-    .insert({ technician_id: technicianId, scheduled_service_id: visitId, revision, step, note: words })
-    .returning(['id', 'scheduled_service_id']);
-  const technician = technicianId && await db('technicians').where({ id: technicianId }).first('name');
-  await ring(report, sop.service.name, technician?.name);
-  return { statusCode: 201, id: report.id };
+  // Both or neither: a report the office was never told about would look sent.
+  return db.transaction(async (trx) => {
+    await keepRevision(trx, sop);
+    const [report] = await trx('sop_step_reports')
+      .insert({ technician_id: technicianId, scheduled_service_id: visitId, revision, step, note: words })
+      .returning(['id', 'scheduled_service_id']);
+    const technician = technicianId && await trx('technicians').where({ id: technicianId }).first('name');
+    await ring(trx, report, sop.service.name, technician?.name);
+    return { statusCode: 201, id: report.id };
+  });
 }
 
 const openReports = () => db('sop_step_reports as r')

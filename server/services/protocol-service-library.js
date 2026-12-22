@@ -28,7 +28,8 @@ const safeLink = url => typeof url === 'string' && /^https?:\/\/[^\s]+$/i.test(u
 const documentLink = url => typeof url === 'string' && /^\/labels\/[a-z0-9_-]+\.pdf$/i.test(url)
   ? 'https://portal.wavespestcontrol.com' + url : safeLink(url);
 
-function matchedProgram(protocols, service, key, { month, grass, visit }) {
+// `lawnStep`: the step the planner picked for a booked visit. The library itself shows the month's step.
+function matchedProgram(protocols, service, key, { month, grass, visit, lawnStep }) {
   month = month || etParts().month;
   if (key === 'lawn') {
     const tracks = lawnProtocols();
@@ -36,7 +37,7 @@ function matchedProgram(protocols, service, key, { month, grass, visit }) {
     const programKey = shared || grass;
     if (!Object.hasOwn(tracks, programKey)) return {};
     const program = tracks[programKey];
-    return { programKey, program, step: monthVisit(program, month), grassKey: shared ? null : grass };
+    return { programKey, program, step: lawnStep || monthVisit(program, month), grassKey: shared ? null : grass };
   }
   const match = matchServiceProtocol(protocols, service.name, { serviceKey: service.serviceKey, month });
   if (!match.matched || match.programKey !== key) return {};

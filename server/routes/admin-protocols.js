@@ -2293,7 +2293,8 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
   }
 });
 
-// GET /api/admin/protocols/visit-sop/:serviceId — the SOP for one booked visit (its service, grass and month)
+// GET /api/admin/protocols/visit-sop/:serviceId — the SOP for one booked visit; ?pdf=1 is the same SOP as a PDF.
+// A finished visit answers with the SOP saved that day.
 router.get('/visit-sop/:serviceId', async (req, res, next) => {
   try {
     const { serviceId } = req.params;
@@ -2301,7 +2302,9 @@ router.get('/visit-sop/:serviceId', async (req, res, next) => {
     const sop = await techOwnsVisit(req, serviceId) && await loadVisitSop(serviceId);
     if (!sop) return res.status(404).json({ error: 'Service not found' });
     res.setHeader('Cache-Control', 'private, no-store');
-    res.json(protocolCatalogForViewer(req, sop));
+    if (sop.available && req.query.pdf === '1') return await sendSopPdf(res, sop);
+    const service = sop.available && { ...sop.service, pdfUrl: `/api/admin/protocols/visit-sop/${serviceId}?pdf=1` };
+    res.json(protocolCatalogForViewer(req, service ? { ...sop, service } : sop));
   } catch (err) { next(err); }
 });
 
@@ -2399,6 +2402,14 @@ async function handleProductReference(req, res) {
   return true;
 }
 
+async function sendSopPdf(res, detail) {
+  const buffer = await renderServiceSopPdf(detail);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${pdfFilenameForService(detail)}"`);
+  res.setHeader('X-SOP-Service-Id', detail.service.id);
+  res.send(buffer);
+}
+
 async function handleServiceLibraryQuery(req, res, protocols) {
   if (req.query.productId != null) return handleProductReference(req, res);
   const { services, serviceId, pdf, month, visit, grass } = req.query;
@@ -2423,12 +2434,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
         res.status(404).json({ error: detail.unavailableReason || 'No published SOP available for this service.' });
         return true;
       }
-      const buffer = await renderServiceSopPdf(detail);
-      const filename = pdfFilenameForService(detail);
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.setHeader('X-SOP-Service-Id', detail.service.id);
-      res.send(buffer);
+      await sendSopPdf(res, detail);
       return true;
     }
     res.json(protocolCatalogForViewer(req, detail));
