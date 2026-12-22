@@ -83,6 +83,7 @@ import RouteFocus, { PendingDayControls, selectRouteLayout } from "../../compone
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
+import { StockOrdersProvider } from "../../components/schedule/StockOrders";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
 import { onSiteTimeOf } from "../../lib/on-site-time";
 import { completionBillingFacts, wrapUpSheetFields } from "../../lib/completion-billing-facts";
@@ -1531,6 +1532,7 @@ export default function DispatchPageV2({
   const dayReady = onDayBoard && data?.date === date && !loading && !error;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
   const [lawnSaves, setLawnSaves] = useState(0);
+  const rereadChecks = useCallback(() => setLawnSaves((n) => n + 1), []);
   const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady, refreshKey: lawnSaves });
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
     ...service, readiness: readiness?.[service.id],
@@ -2048,6 +2050,7 @@ export default function DispatchPageV2({
           </div>
           ) : (
           <div>
+            <StockOrdersProvider isAdmin={isAdminRole} onStale={rereadChecks}>
             <MobileDispatchList
               mode="day" date={date} compactDay={compactDay} inlineVisit={routeLayout.inlineVisit} bookingHours={safeData.bookingHours || null}
               dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
@@ -2072,7 +2075,8 @@ export default function DispatchPageV2({
                   scheduledServiceId: svc.id,
                 })
               }
-            />{" "}
+            />
+            </StockOrdersProvider>{" "}
           </div>
           )}
         </div>

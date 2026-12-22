@@ -2037,7 +2037,7 @@ function stockForLine(line) {
 const lowWhy = (line, inventory) => lowReason(line.outlook, inventory?.onHand, inventory?.unit) || (inventory?.status === 'low' ? 'level' : null);
 const stockItem = (line) => {
   const stock = stockForLine(line);
-  return { name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), ...stock };
+  return { productId: String(line.product.id), name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), ...stock };
 };
 
 // The identity of a card: the product AND, for a chemical area add-on riding a host visit, the add-on. It is the identity the
@@ -2324,6 +2324,26 @@ function stockIssues(lines) {
   return stock.some((item) => item.inventory?.onHand == null) ? [issue('unknown', 'Stock unverified')] : [];
 }
 
+// One entry per product that is out, short or low, worst first: the phone's swipe row (owner 2026-12-22). The same reading
+// as the labels above, which the desktop strip keeps. An "if needed" product is never red.
+function stockTile(item, optional) {
+  const out = item.inventory?.status === 'depleted';
+  const short = !out && !optional && item.short;
+  if (!out && !short && !item.lowWhy) return null;
+  const note = (out && 'Out of stock') || (short && `${amountLeft(item)}, needs ${stockAmount(item.need)}`) || lowDetail(item);
+  return { productId: item.productId, name: item.name, status: !optional && (out || short) ? 'hold' : 'low', note: optional ? `If needed: ${note[0].toLowerCase()}${note.slice(1)}` : note };
+}
+
+function stockTiles(merged) {
+  const planned = merged.filter((line) => line.selected !== false);
+  const plannedIds = new Set(planned.map((line) => String(line.product.id)));
+  const optional = merged.filter((line) => line.selected === false && !plannedIds.has(String(line.product.id)));
+  const tiles = [...planned.map((line) => stockTile(stockItem(line), false)), ...optional.map((line) => stockTile(stockItem(line), true))]
+    .filter(Boolean).sort((a, b) => (b.status === 'hold') - (a.status === 'hold'));
+  // A product on two cards of one visit is one tile, its worst.
+  return tiles.filter((tile, index) => tiles.findIndex((other) => other.productId === tile.productId) === index);
+}
+
 // The plan's stock blocks repeat what a red stock issue already names.
 const STOCK_BLOCKS = new Set(['inventory_depleted', 'inventory_insufficient_stock']);
 function planIssues({ blocks, lawnGrass, planReason, stockHeld }) {
@@ -2357,7 +2377,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
   });
   if (!tank.calibrated && needsCarrier) issues.push({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
   issues.push(...planIssues({ blocks, lawnGrass, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
-  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean) };
+  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged) };
 }
 
 // The warnings beside a month-reference mix (owner 2026-11-26: warned, never blocked), every check that used to withhold it

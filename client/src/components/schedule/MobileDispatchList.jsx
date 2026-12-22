@@ -19,7 +19,7 @@ import { Badge, buttonStyles } from '../ui';
 import { serviceColor } from '../../lib/service-colors';
 import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib/timezone';
 import InlineTechPicker from './InlineTechPicker';
-import DispatchReadinessStrip from './DispatchReadinessStrip';
+import StockOrderRow from './StockOrderRow';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import VisitNotes from './VisitNotes';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
@@ -576,7 +576,7 @@ function StopBody({ heading, tags, press, padding, ...props }) {
         {heading}
         <VisitDetails service={service} compact={dayCard} inlineVisit={inlineVisit} tags={tags} />
       </button>
-      <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} className="mt-2" />
+      <StockOrderRow readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} />
       <StopActionSlider {...props} />
     </div>
   );
