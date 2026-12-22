@@ -101,6 +101,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/AgentsHubPage.jsx',
   'pages/admin/AutoDispatchPage.jsx',
   'pages/admin/PendingDraftsTab.jsx',
+  'pages/admin/ReferralsPageV2.jsx',
   'pages/admin/agents/AgentControlCenterTab.jsx',
   'pages/admin/accounting/JournalEntriesTab.jsx',
   'pages/admin/agents/AreaBoard.jsx',
