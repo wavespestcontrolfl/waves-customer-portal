@@ -39,7 +39,7 @@ packages/          Workspaces: affiliate-registry, blog-schema, irrigation-runti
 ios/WavesPay       Stripe Terminal companion app (xcodegen; project.yml is SoT)
 ops/twilio/        Studio flow contract (legacy rollback path)
 scripts/           Operational scripts + git hooks (hooks/pre-push = Codex audit)
-docs/              Runbooks (DEPLOYMENT.md), design system (design/DECISIONS.md), audits
+docs/              Runbooks (DEPLOYMENT.md), design system (design/decisions/, older: design/DECISIONS.md), audits
 wiki/              Dispatch/service protocols (seeded into the in-app knowledge base)
 .claude/skills/    Claude Code skills (ship flow, DB safety, billing, content)
 ```
@@ -84,6 +84,6 @@ everything else ships live.
 - `CLAUDE.md` — architecture, design systems, Intelligence Bar, rules
 - `AGENTS.md` — code-review rulebook (P0/P1) used by the Codex hook + bot
 - `CODEX.md` — sandbox/DB setup for agent sessions
-- `docs/design/DECISIONS.md` — append-only architectural decision log
+- `docs/design/decisions/` — architectural decisions, one file each (through Dec 23, 2026: `docs/design/DECISIONS.md`)
 - `docs/scheduling-days-off.md` — closed days: blackouts, weekly days off, the six closed holidays, technician birthdays, tech-out, and who reads each
 - `.claude/skills/` — operating procedures for ship flow, DB, billing, content

@@ -61,6 +61,16 @@ describe('audit-live-bugs fixes (owner 2026-12-19)', () => {
       expect(retention.KEEP_OPEN_CRITICAL_OPS_SQL).toContain('accepted-schedule:');
     });
 
+    test('keeps a call request on an estimate past 72 quiet hours, but not a change request in the same category', () => {
+      const rows = [
+        { id: 'call-1', category: 'estimate_change_request', title: 'Call requested by Pat Sample', created_at: oldTs, metadata: { requestId: 'r1', buttons: { kind: 'call_back', items: [] } } },
+        { id: 'change-1', category: 'estimate_change_request', title: 'Change request from Pat Sample', created_at: oldTs, metadata: { requestId: 'r2' } },
+      ];
+      expect(retention.planQuietPage(rows, now, makeSummary()).map((r) => r.id)).toEqual(['change-1']);
+      const age31 = new Date(now.getTime() - 31 * 24 * 3600 * 1000).toISOString();
+      expect(retention.judgeRow({ ...rows[0], created_at: age31 }, now)).toEqual({ expire: true, rule: 'age30' });
+    });
+
     test('exempts low-rating reviews, re-service requests, stuck bookings, and new bid invites from quiet-72h while keeping age30 ceiling', () => {
       const rows = [
         { id: 'rev-1', category: 'review_low_rating', title: '1-star review', created_at: oldTs, metadata: { dedupeKey: 'review-low-rating:1' } },
