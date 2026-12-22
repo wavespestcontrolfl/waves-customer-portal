@@ -562,7 +562,7 @@ export function EditReminderModal({
           <X className="h-5 w-5" aria-hidden="true" />
         </Button>
       </DialogHeader>
-      <DialogBody className="p-4 max-md:portrait:pb-[140px]">
+      <DialogBody className="p-4">
         <p className="mt-0 text-14 text-ink-secondary">
           Timed stops reserve their slot · no customer texts
         </p>

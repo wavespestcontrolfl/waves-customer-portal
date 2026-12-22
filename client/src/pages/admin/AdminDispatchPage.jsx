@@ -199,7 +199,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     >
       {ownsHeader && renderHeader()}{" "}
-      {!isAdmin && [TABS.SCOREBOARD, TABS.SCHEDULE].includes(tab) && <Suspense fallback={null}><FieldNotices /></Suspense>}
+      {verifiedRole === "technician" && [TABS.SCOREBOARD, TABS.SCHEDULE].includes(tab) && <Suspense fallback={null}><FieldNotices /></Suspense>}
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"

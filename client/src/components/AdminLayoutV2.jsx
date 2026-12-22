@@ -614,8 +614,9 @@ export default function AdminLayoutV2() {
           height: "var(--admin-shell-vh, var(--admin-vh, 100vh))",
           minHeight: "var(--admin-shell-vh, var(--admin-vh, 100vh))",
           boxSizing: "border-box",
+          // Do not add WebkitOverflowScrolling here. On an iPhone it makes this area its own
+          // layer, and the fixed windows inside it paint under the top bar and bottom tabs.
           overflowY: "auto",
-          WebkitOverflowScrolling: "touch",
           background: "var(--surface-page)",
         }}
         className="admin-main"

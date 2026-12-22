@@ -11,9 +11,13 @@
  *   - Aggregate comparison is cost-weighted across products with expected protocol use and
  *     valid catalog unit costs so high-volume products (e.g. Taurus SC) carry real weight
  *     and a single small-volume container does not distort the score.
+ *   - A product is priced the way job costing prices it (product-costing.js): the stored unit
+ *     cost, else the best vendor price over its package size.
  *   - If no SiteOne buys are attributed to the technician in the window (or no completed
  *     services have protocol usage mappings), returns status 'low_volume' with score null
- *     so the monthly scorecard re-weights remaining parts instead of penalizing missing setup.
+ *     so a caller can tell missing setup from a bad comparison.
+ *   - Owner 2026-12-21: the monthly scorecard gives this part full points until the comparison
+ *     is proven (tech-scorecard-v2-monthly.js). The numbers here are for the office to read.
  *
  * Pure scoring functions (`evaluateProductUse`, `scoreDeviation`) are exported alongside
  * the read-only DB reader (`readSiteOneProductUse`). No writes, no routes, no gate needed.
@@ -25,6 +29,7 @@ const { _private: { internalTestVisitSql } } = require('./completion-record-inva
 const { convertInventoryQuantity, baseQuantityUnit } = require('./inventory-units');
 const {
   convertToOz,
+  costLineFromUsage,
   countUnitsCompatible,
   normalizeUnit,
   parsePackCount,
@@ -173,16 +178,22 @@ function convertSignedQuantity(amount, fromUnit, toUnit) {
   return n < 0 ? -converted : converted;
 }
 
+// What one canonical unit costs by the job-costing rule, or null when neither the stored unit cost nor the
+// vendor package price can price it.
 function unitCostInCanonicalUnit(row) {
-  const cost = Number(row.costPerUnit);
-  if (!Number.isFinite(cost) || cost <= 0) return null;
-  const targetUnit = row.unit;
-  const costUnit = row.costUnit || targetUnit;
-  if (!targetUnit || !costUnit) return null;
-  // Convert 1 canonical unit into costUnit to get cost per 1 canonical unit
-  const oneCanonicalInCostUnit = convertCompatibleQuantity(1, targetUnit, costUnit);
-  if (oneCanonicalInCostUnit == null) return null;
-  return cost * oneCanonicalInCostUnit;
+  if (!row.unit) return null;
+  const { cost } = costLineFromUsage({
+    product_name: row.name,
+    usage_amount: 1,
+    usage_unit: row.unit,
+    inventory_unit: row.unit,
+    cost_per_unit: row.costPerUnit,
+    cost_unit: row.costUnit,
+    best_price: row.bestPrice,
+    unit_size_oz: row.unitSizeOz,
+    container_size: row.containerSize,
+  });
+  return cost > 0 ? cost : null;
 }
 
 function summarizeProductRow(p) {
@@ -214,7 +225,8 @@ function summarizeProductRow(p) {
 /**
  * Pure aggregator: compares expected protocol quantities vs actual SiteOne buys per product.
  * Each item in `products` has:
- *   { productId, name, unit, costPerUnit, costUnit, expectedQty, actualQty, serviceCount, buyCount }
+ *   { productId, name, unit, costPerUnit, costUnit, bestPrice, unitSizeOz, containerSize,
+ *     expectedQty, actualQty, serviceCount, buyCount }
  */
 function evaluateProductUse(products, opts = {}) {
   if (!Array.isArray(products)) fail('INVALID_PRODUCTS', 'products must be an array');
@@ -412,6 +424,9 @@ function accumulateExpectedProduct(byProduct, distinctVisits, visitKey, row, vis
     unit: canonicalUnit,
     costPerUnit: row.cost_per_unit,
     costUnit: row.cost_unit,
+    bestPrice: row.best_price,
+    unitSizeOz: row.unit_size_oz,
+    containerSize: row.container_size,
     expectedQty: 0,
     actualQty: 0,
     serviceCount: 0,
@@ -473,8 +488,8 @@ async function readSiteOneProductUse(rawTechnicianId, window, opts = {}, conn = 
             spu.product_id,
             pc.name AS product_name,
             pc.inventory_unit,
-            pc.cost_per_unit,
-            pc.cost_unit,
+            pc.cost_per_unit, pc.cost_unit,
+            pc.best_price, pc.unit_size_oz, pc.container_size,
             spu.usage_amount,
             spu.usage_unit,
             spu.usage_per_1000sf,

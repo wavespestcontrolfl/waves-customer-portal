@@ -81,6 +81,32 @@ describe("AdminLayoutV2", () => {
     expect(await screen.findByText("Admin child")).toBeInTheDocument();
   });
 
+  // SOS and Mix are fixed windows inside the page area. If the page area becomes its own
+  // layer, the phone's top bar (z 90) and bottom tabs (z 95) cover them at any z-index.
+  // Browsers on a Mac do not show the WebkitOverflowScrolling case; an iPhone does.
+  it.each([false, true])("does not make the page area its own layer (phone: %s)", async (mobile) => {
+    viewport.mobile = mobile;
+    render(
+      <MemoryRouter initialEntries={["/admin/dashboard"]}>
+        <Routes>
+          <Route element={<AdminLayoutV2 />}>
+            <Route path="/admin/dashboard" element={<div>Admin child</div>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Admin child");
+    const main = document.getElementById("admin-main");
+    const layering = [
+      "WebkitOverflowScrolling", "isolation", "position", "zIndex", "opacity", "transform", "translate", "scale",
+      "rotate", "filter", "backdropFilter", "perspective", "willChange", "contain", "containerType", "mixBlendMode",
+      "clipPath", "mask",
+    ].filter((property) => main.style[property]);
+    expect(layering).toEqual([]);
+    // A utility class could do the same, so the class list stays as it is.
+    expect(main).toHaveAttribute("class", "admin-main");
+  });
+
   it.each(["content-engine", "content-registry", "data-hygiene", "agent-decisions", "drafts", "health", "documents", "document-requests", "discounts", "email"])("blocks a technician at the %s alias before mounting its child", async (path) => {
     adminFetch.mockResolvedValue({ id: 2, name: "Fixture technician", role: "technician" });
     const ForbiddenChild = vi.fn(() => <div>Forbidden child</div>);

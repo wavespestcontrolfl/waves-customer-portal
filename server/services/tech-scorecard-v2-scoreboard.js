@@ -123,6 +123,8 @@ const DETAIL_FORMATTERS = {
 };
 
 function describePartDetail(key, status, detail) {
+  // Nothing is missing from the office here: the part is not scored yet (PRODUCT_USE_PART, tech-scorecard-v2-monthly.js).
+  if (key === 'productUse' && status === 'owner_missing') return 'Full points for now. Product use is not scored yet.';
   if (status === 'owner_missing') return 'Full points awarded — waiting on office data.';
   if (status === 'low_volume') return 'Re-weighted across other parts (low volume).';
   if (!detail || !DETAIL_FORMATTERS[key]) return '';
@@ -537,10 +539,12 @@ async function getScoreboardV2(technicianId, { month, now = new Date(), includeA
   const id = validateTechnicianId(technicianId);
   const today = etDateString(now);
   const targetMonth = resolveTargetMonth(month, today);
-  return db.transaction(
-    (trx) => readScoreboardV2Snapshot(trx, id, targetMonth, today, { includeAdminNotes, now }),
-    { isolationLevel: 'repeatable read', readOnly: true },
-  );
+  return db.transaction(async (trx) => {
+    // The planner overprices the recursive visit-group read, so Postgres JIT-compiled it on every board: about
+    // 10 of the board's 12 seconds (measured in production 2026-12-21). SET LOCAL ends with the transaction.
+    await trx.raw('SET LOCAL jit = off');
+    return readScoreboardV2Snapshot(trx, id, targetMonth, today, { includeAdminNotes, now });
+  }, { isolationLevel: 'repeatable read', readOnly: true });
 }
 
 async function readPendingTopPrizeChoices() {

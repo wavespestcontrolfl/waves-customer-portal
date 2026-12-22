@@ -62,24 +62,44 @@ describe('tech-scorecard-v2-monthly', () => {
     expect(res.rollingWindow).toEqual({ month: '2027-05', from: '2027-03-01', to: '2027-05-31' });
   });
 
-  test('re-weights low_volume productUse and awards 100 for owner_missing closeout', async () => {
+  test('product use gives full points whatever the comparison says, and keeps the comparison for the office (owner 2026-12-21)', async () => {
     const mockConn = {
       raw: jest.fn()
-        .mockResolvedValueOnce({ rows: [{ visits: 50 }] })
+        .mockResolvedValueOnce({ rows: [{ visits: 100 }] })
+        .mockResolvedValueOnce({ rows: [{ total: 0 }] }),
+    };
+    callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 2]])); // 2/100 -> 100
+    readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 80 });
+    const comparison = { status: 'scored', score: 0, deviationPct: -100 };
+    readSiteOneProductUse.mockResolvedValueOnce(comparison);
+    readTruck.mockResolvedValueOnce(null);
+    readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'scored', score: 90 });
+
+    const res = await readMonthlyScorecard(TECH_ID, '2027-02', {}, mockConn);
+    // (100*33 + 80*27 + 100*27 + 90*13) / 100 = 93.30. Scored as 0, product use would leave 66.30: under the 80
+    // a commission rate above 5% needs.
+    expect(res.score).toBe(93.3);
+    expect(res.details.productUse).toBe(comparison);
+  });
+
+  test('re-weights a low_volume part and awards 100 for owner_missing closeout', async () => {
+    const mockConn = {
+      raw: jest.fn()
+        .mockResolvedValueOnce({ rows: [{ visits: 80 }] })
         .mockResolvedValueOnce({ rows: [{ total: 2 }] }), // 2 reviews -> 50 (0 weight)
     };
-    callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 1]])); // 2/100 -> 100
-    readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 80 });
-    readSiteOneProductUse.mockResolvedValueOnce({ status: 'low_volume', score: null });
+    callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 2]])); // 2.5/100 -> 87.5
+    readArrivalOnTime.mockResolvedValueOnce({ status: 'low_volume', score: null });
+    readSiteOneProductUse.mockResolvedValueOnce({ status: 'low_volume', score: null }); // full points all the same
     readTruck.mockResolvedValueOnce(null); // low_volume (0 weight)
     readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'owner_missing', score: null });
 
     const res = await readMonthlyScorecard(TECH_ID, '2027-03', {}, mockConn);
-    // Active weights: callbacks 33 (100), arrival 27 (80), closeout 13 (100) -> sum = 73
-    // Weighted = 3300 + 2160 + 1300 = 6760; 6760 / 73 = 92.6027 -> 92.60 (Gold -> $200)
+    // Active weights: callbacks 33 (87.5), productUse 27 (100), closeout 13 (100) -> sum = 73
+    // Weighted = 2887.5 + 2700 + 1300 = 6887.5; 6887.5 / 73 = 94.349 -> 94.35 (Gold -> $200)
     expect(res.complete).toBe(true);
     expect(res.activeWeightSum).toBe(73);
-    expect(res.score).toBe(92.6);
+    expect(res.score).toBe(94.35);
     expect(res.tier).toBe('gold');
     expect(res.bonusCents).toBe(20000);
   });

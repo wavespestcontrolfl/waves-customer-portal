@@ -272,6 +272,8 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-sos-drawer .tf-drawer-body a[href^="tel:"].flex-1 { flex-basis: 142px; }
 .tf-sos-drawer .tf-drawer-body .flex-wrap > a { flex-grow: 1; }
 .tf-sos-drawer .tf-drawer-body .shrink-0 { max-width: 100%; }
+/* The dark selector is needed: without it the dark primary-button rule makes Call 911 48 px, shorter than the others. */
+html.admin-app[data-admin-theme="dark"] .tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a[href^="tel:"],
 .tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a[href^="tel:"] { min-height: 68px; border-radius: 10px; font-size: 16px; font-weight: 700; }
 .tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a.bg-zinc-900 { background: var(--tf-ocean); border-color: var(--tf-ocean); color: var(--tf-on-ocean); }
 .tech-field .tf-sos-drawer section[aria-label="Emergency phone numbers"] a:not(.bg-zinc-900) { background: var(--tf-ice); border-color: var(--tf-ice-border); color: var(--tf-ocean); }
