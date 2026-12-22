@@ -4,9 +4,10 @@
 // numbers come from GET /admin/banking/cash-forecast; the owner types planned items, the floor and last
 // year's monthly receipts here, and marks each repeating bill business or household (step 2c; a label
 // only). Read-only apart from those inputs.
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ActionFeedback, Button, Card, Field, Input, Select, Table, THead, TBody, TR, TH, TD } from "../ui";
+import { ActionFeedback, Button, Card, Field, Input, Select, Table, THead, TBody, TR, TH, TD, useConfirmDialog } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 
@@ -39,9 +40,12 @@ async function readJson(path, options) {
 const usd = (n) => (n == null ? "—" : `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`);
 const usdAxis = (n) => `${n < 0 ? "-" : ""}$${Math.abs(n) >= 1000 ? `${Math.round(Math.abs(n) / 100) / 10}K` : Math.round(Math.abs(n))}`;
 const day = (d) => formatETDateOnly(d, { month: "short", day: "numeric" });
+// "$1,234.56" and "1234.5" are amounts. "$" alone, "1,5" and "12,50" are not: a comma only groups thousands,
+// so a slip of the thumb is refused instead of being saved as another amount.
+const AMOUNT = /^-?\$?(\d{1,3}(,\d{3})+|\d+)?(\.\d*)?$/;
 const dollarsToCents = (text) => {
-  const n = Number(String(text).replace(/[$,\s]/g, ""));
-  return Number.isFinite(n) && String(text).trim() !== "" ? Math.round(n * 100) : null;
+  const typed = String(text).replace(/\s/g, "");
+  return /\d/.test(typed) && AMOUNT.test(typed) ? Math.round(Number(typed.replace(/[$,]/g, "")) * 100) : null;
 };
 const centsToDollars = (c) => (c == null ? "" : String(c / 100));
 
@@ -79,7 +83,7 @@ const lastFour = (label) => (String(label || "").match(/(\d{4})$/) || [])[1] || 
 
 // One plain sentence per thing the forecast cannot see.
 const MISSING_WORDS = {
-  account_unavailable: (m) => `${m.institution || "A bank"}${m.mask ? ` ••${m.mask}` : ""} is not counted. The Cash today card above says how to fix it.`,
+  account_unavailable: (m) => `${m.institution || "A bank"}${m.mask ? ` ••${m.mask}` : ""} is not counted. The Cash today card on the Payouts tab says how to fix it.`,
   balance_unavailable: () => "The bank balance could not be read, so every end balance is a change from today.",
   card_balance_unavailable: () => "A card balance could not be read, so what it owes is not counted.",
   stripe_balance_unavailable: () => "Stripe's balance could not be read, so money already charged is not counted.",
@@ -270,6 +274,7 @@ function WeekDetail({ week, colSpan }) {
 
 function ForecastWeeks({ forecast, hasHire }) {
   const [open, setOpen] = useState(null);
+  const toggle = (start) => setOpen((current) => (current === start ? null : start));
   const cols = 4 + (forecast.expected_available ? 1 : 0) + (hasHire ? 1 : 0);
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
@@ -288,8 +293,23 @@ function ForecastWeeks({ forecast, hasHire }) {
         <TBody>
           {forecast.weeks.map((w) => (
             <Fragment key={w.week_start}>
-              <TR onClick={() => setOpen(open === w.week_start ? null : w.week_start)} style={{ cursor: "pointer" }}>
-                <TD>{day(w.week_start)}{w.days < 7 ? ` (${w.days} days)` : ""}</TD>
+              <TR onClick={() => toggle(w.week_start)} className="[&>td]:align-middle" style={{ cursor: "pointer" }}>
+                <TD>
+                  {/* The button opens the week from a keyboard or a screen reader; a tap anywhere on the row still works. */}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="!justify-start gap-1 whitespace-nowrap px-0"
+                    aria-expanded={open === w.week_start}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggle(w.week_start);
+                    }}
+                  >
+                    {open === w.week_start ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                    {day(w.week_start)}{w.days < 7 ? ` (${w.days} days)` : ""}
+                  </Button>
+                </TD>
                 <TD className="u-nums">{usd(total(w.money_in))}</TD>
                 <TD className="u-nums">{usd(total(w.money_out) - w.money_out.hire)}</TD>
                 <TD className="u-nums">{usd(w.end_booked)}</TD>
@@ -321,7 +341,7 @@ function MissingData({ missing }) {
 // Bills the finder sees about once a month in the bank feed. The owner marks each merchant business or
 // household once; the mark is a label only (decision 2 A) and never changes a number.
 function RepeatingBills({ bills, onChanged }) {
-  const [saving, setSaving] = useState(null); // the merchant key being saved
+  const [saving, setSaving] = useState(null); // the merchant key being saved; every mark waits for it
   const [error, setError] = useState(null);
   const save = async (key, mark) => {
     setSaving(key);
@@ -347,7 +367,7 @@ function RepeatingBills({ bills, onChanged }) {
             <div style={{ color: "#09090B" }}>{b.label}</div>
             <div style={muted}>About {usd(b.amount_usd)} every month, next {day(b.next_day)}</div>
           </div>
-          <Select aria-label={`Business or household: ${b.label}`} value={b.mark || ""} disabled={saving === b.key} onChange={(e) => save(b.key, e.target.value)} style={{ width: 150, flexShrink: 0 }}>
+          <Select aria-label={`Business or household: ${b.label}`} value={b.mark || ""} disabled={saving !== null} onChange={(e) => save(b.key, e.target.value)} style={{ width: 150, flexShrink: 0 }}>
             <option value="">Not marked</option>
             <option value="business">{MARK_WORDS.business}</option>
             <option value="household">{MARK_WORDS.household}</option>
@@ -410,24 +430,31 @@ function ItemForm({ inputs, initial, onSave, onCancel }) {
 function PlannedItems({ inputs, onChanged }) {
   const [editing, setEditing] = useState(null); // item id, 'new', or null
   const [error, setError] = useState(null);
-  const saved = () => {
-    setEditing(null);
+  const [removing, setRemoving] = useState(null); // the item being removed, until the list is read again
+  const [confirm, confirmDialog] = useConfirmDialog();
+  // A slow save closes its own form only: by then another item may be open.
+  const saved = (form) => {
+    setEditing((open) => (open === form ? null : open));
     onChanged();
   };
   const create = async (body) => {
     await readJson("/admin/banking/cash-forecast/items", { method: "POST", body });
-    saved();
+    saved("new");
   };
   const update = (id) => async (body) => {
     await readJson(`/admin/banking/cash-forecast/items/${id}`, { method: "PATCH", body });
-    saved();
+    saved(id);
   };
-  const remove = async (id) => {
+  // Removing takes the item out of every week at once, so it asks first.
+  const remove = async ({ id, label }) => {
+    if (!(await confirm(`Remove "${label}" from the forecast?`, { confirmLabel: "Remove" }))) return;
+    setRemoving(id);
     try {
       setError(null);
       await readJson(`/admin/banking/cash-forecast/items/${id}`, { method: "DELETE" });
       onChanged();
     } catch (err) {
+      setRemoving(null);
       setError(err.message);
     }
   };
@@ -445,8 +472,8 @@ function PlannedItems({ inputs, onChanged }) {
               <div style={muted}>{usd(it.amount_cents / 100)} {(CADENCE_WORDS[it.cadence] || it.cadence).toLowerCase()} from {day(it.first_date)}{it.last_date ? ` to ${day(it.last_date)}` : ""}</div>
             </div>
             <div style={{ display: "flex", gap: 8 }}>
-              <Button type="button" variant="ghost" onClick={() => setEditing(it.id)}>Edit</Button>
-              <Button type="button" variant="ghost" onClick={() => remove(it.id)}>Remove</Button>
+              <Button type="button" variant="ghost" disabled={removing === it.id} onClick={() => setEditing(it.id)}>Edit</Button>
+              <Button type="button" variant="ghost" disabled={removing === it.id} onClick={() => remove(it)}>Remove</Button>
             </div>
           </div>
         )))}
@@ -454,6 +481,7 @@ function PlannedItems({ inputs, onChanged }) {
         ? <ItemForm inputs={inputs} initial={EMPTY_ITEM} onSave={create} onCancel={() => setEditing(null)} />
         : <div style={{ marginTop: 8 }}><Button type="button" onClick={() => setEditing("new")}>Add a planned item</Button></div>}
       {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
+      {confirmDialog}
     </Card>
   );
 }
@@ -517,17 +545,22 @@ export default function CashForecastTab() {
   const [inputs, setInputs] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
+  const reads = useRef(0);
+  // Each save reads the forecast again. Only the newest read is shown, so a slow older one cannot put
+  // back numbers from before the latest change.
   const load = useCallback(async () => {
+    const read = ++reads.current;
     setLoading(true);
     try {
       const [f, i] = await Promise.all([readJson("/admin/banking/cash-forecast"), readJson("/admin/banking/cash-forecast/inputs")]);
+      if (read !== reads.current) return;
       setForecast(f);
       setInputs(i);
       setError(null);
     } catch (err) {
-      setError(err.message);
+      if (read === reads.current) setError(err.message);
     } finally {
-      setLoading(false);
+      if (read === reads.current) setLoading(false);
     }
   }, []);
   useEffect(() => { load(); }, [load]);
