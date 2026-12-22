@@ -277,13 +277,16 @@ function customerHasLawnCare(customer = {}) {
 // be silently written (any PUT) for a customer who wouldn't otherwise see
 // it. THROWS on a lookup failure — the caller decides whether to fail soft
 // (a GET/render) or fail the write (a false here would delete the
-// customer's inches with a 200 — GH codex P2 on #3557).
-async function customerQualifiesForLawnInches(customer = {}) {
+// customer's inches with a 200 — GH codex P2 on #3557). A writer that holds
+// locks passes its transaction as `conn`, so it never waits for a second
+// connection while holding them.
+async function customerQualifiesForLawnInches(customer = {}, conn = null) {
   if (customerHasLawnCare(customer)) return true;
-  if (await hasLawnServiceEvidence(customer.id)) return true;
+  const on = conn ? [{ conn }] : [];
+  if (await hasLawnServiceEvidence(customer.id, ...on)) return true;
   // Opted into the Monday irrigation email without lawn service (owner
   // 2026-09-28): that email asks for their schedule and links the plan here.
-  return hasIrrigationEmailOptIn(customer.id);
+  return hasIrrigationEmailOptIn(customer.id, ...on);
 }
 
 // The render-time home stamp a prefs request carries (codex gh-r43): { sent, ms }. The portal sends

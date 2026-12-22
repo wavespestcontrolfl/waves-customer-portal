@@ -24,11 +24,13 @@ const services = [
     serviceType: 'Quarterly Pest Control', completionProfile: { category: 'pest_control' }, windowStart: '16:00', windowEnd: '18:00', traceEligible: false },
 ];
 // The "Customer info" card on the brief reads this for each visit.
-const customerInfoRoutes = Object.fromEntries(services.map((service) => [`GET /api/admin/visit-customer-info/${service.id}`, () => ({ response: { info: {
+const customerInfoRoutes = Object.fromEntries(services.flatMap((service) => [[`/api/admin/visit-customer-info/${service.id}/contact`, { contact: {
+  customerId: service.customerId, contacts: [], request: null, canAsk: true, canDecide: false,
+} }], [`/api/admin/visit-customer-info/${service.id}`, { info: {
   customerId: service.customerId, editable: true, reason: null, secondHome: false,
   sprinklers: { irrigationInchesPerWeek: null, irrigationRunMinutes: 20, irrigationZones: 6, irrigationControllerBrand: null, irrigationControllerModel: null, wateringDays: ['Tue'], showInches: false, fromLastHome: false, version: 'example' },
   pets: { pets: [{ name: 'Example dog', type: 'Dog', breed: '' }], petsSecuredPlan: '', petDetails: '', version: 'example' },
-} } })]));
+} }]]));
 
 function writeGallery(report) {
   const titles = { today: 'Today', 'access-plan': 'Access and approved plan', photos: 'Visit photos',

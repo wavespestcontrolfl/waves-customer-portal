@@ -1528,7 +1528,7 @@ function customerFlaggedGroupsOf(memberBits, isDrivewayGroup) {
 
 // The home note, then one "Customer info" card per home on the stop (a same-driveway stop holds neighbours), opened on
 // that home's live visit.
-function HomeSections({ stop, byService, request, onSaved }) {
+function HomeSections({ stop, byService, request, onSaved, onInfoChanged }) {
   // A plain object: `Map` is an icon in this file.
   const homes = {};
   for (const member of stop.services.filter((m) => m.id)) {
@@ -1542,7 +1542,7 @@ function HomeSections({ stop, byService, request, onSaved }) {
       {members.map((member) => (
         <div key={member.id}>
           {members.length > 1 && <SectionLabel>{member.customerName || member.customer_name}</SectionLabel>}
-          <CustomerInfoCard request={request} serviceId={member.id} onChanged={onSaved} style={{ margin: '14px 0' }} />
+          <CustomerInfoCard request={request} serviceId={member.id} onChanged={onInfoChanged} style={{ margin: '14px 0' }} />
         </div>
       ))}
     </>
@@ -1691,7 +1691,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
         />
       )}
       {line && <SetTextsSection line={line} service={service} visitIds={stop.services.map((m) => m.id).filter(Boolean)} request={request} onBusyChange={setPresetBusy} confirm={confirm} />}
-      <HomeSections stop={stop} byService={byService} request={request} onSaved={onRetry} />
+      <HomeSections stop={stop} byService={byService} request={request} onSaved={onRetry} onInfoChanged={() => { onRetry?.(); onGateChanged?.(); }} />
       <CustomerAskedSection memberBits={memberBits} />
       <AccessFlagsSection members={accessFlags} grouped={stop.services.length > 1} request={request} onChanged={onRetry} />
       <AccessSection alerts={alerts} access={access} gate={gateVisit ? { visitId: gateVisit.id, request, onChanged: onGateChanged, confirm } : null} leadAlertsShown={leadAlertsShown} />
