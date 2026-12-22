@@ -5246,6 +5246,7 @@ function sendOfficeLikeText(req, target) {
 // Test seam for the technician texting scope.
 router._technicianCustomerGuard = technicianCustomerGuard;
 router._technicianAllowedFromNumber = technicianAllowedFromNumber;
+router._pickedSender = pickedSender;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
 router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };

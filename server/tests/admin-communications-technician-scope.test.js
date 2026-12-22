@@ -326,8 +326,13 @@ describe('a technician texts from an office line or its own line only (B16)', ()
     expect(allowed({ techRole: 'admin', technician: { id: 'admin-1' } }, OWN_LINE)).toBe(OWN_LINE);
   });
 
-  test('the send route judges the requested line through this rule', () => {
-    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'routes', 'admin-communications.js'), 'utf8');
-    expect(src).toMatch(/const fromNumber = technicianAllowedFromNumber\(req, requestedFromNumber\);\s+if \(requestedFromNumber && !fromNumber\) \{\s+return res\.status\(400\)/);
+  test('the send route refuses a line outside this rule, and never swaps it for another in silence', () => {
+    const picked = router._pickedSender;
+    expect(picked(tech, OWN_LINE)).toEqual({ fromNumber: OWN_LINE });
+    expect(picked(tech, '+19412412459')).toEqual({ refusal: expect.objectContaining({ code: 'SENDER_NOT_ALLOWED' }) });
+    expect(picked(tech, '+15555550100').refusal.error).toMatch(/must be a Waves/);
+    expect(picked(tech, undefined)).toEqual({ fromNumber: undefined });
+    const src = require('node:fs').readFileSync(require.resolve('../routes/admin-communications'), 'utf8');
+    expect(src).toMatch(/const \{ fromNumber, refusal \} = pickedSender\(req, requestedFromNumber\);\s+if \(refusal\) return res\.status\(400\)\.json\(refusal\);/);
   });
 });
