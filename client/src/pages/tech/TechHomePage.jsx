@@ -86,10 +86,10 @@ import { pruneRecapClipDrafts } from '../../lib/completion-resume-store';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import useSavedFastCompletions, { projectReportTool, savedAtLabel, withSavedCompletions } from '../../hooks/useSavedFastCompletions';
 import TechServicePhotosModal from '../../components/tech/TechServicePhotosModal';
+import { useGlassesActiveStop } from '../../hooks/useGlassesStopPhotos';
 import TechTreatmentZoneModal from '../../components/tech/TechTreatmentZoneModal';
 import { detectServiceCategory } from '../../lib/service-colors';
 import TechTimeTrackingCard from '../../components/tech/TechTimeTrackingCard';
-import TechMyHoursCard from '../../components/tech/TechMyHoursCard';
 import TechFollowThroughCards from '../../components/tech/TechFollowThroughCards';
 import TechTruckCheckCard from '../../components/tech/TechTruckCheckCard';
 import useTruckKit from '../../components/tech/useTruckKit';
@@ -983,7 +983,7 @@ export default function TechHomePage({ section = 'today' }) {
   const selectedVisit = findSelectedStop(stops, selectedVisitKey);
   const selectedTargetService = resolveSelectedService(selectedVisit, selectedVisitKey);
   // The stop the tech is at: of the stops on site, the one arrived at last.
-  const fieldNextStop = currentStopOf(stops);
+  const fieldNextStop = useGlassesActiveStop(currentStopOf(stops), { loading, error: scheduleError });
   // Reconcile FORWARD to the most advanced live member (codex r4): a sibling
   // that an admin/GPS signal already put on site pulls the whole stop to
   // on_site; the server's on-site path accepts an en_route primary.
@@ -1305,7 +1305,7 @@ export default function TechHomePage({ section = 'today' }) {
           scheduleChanges={<TechScheduleChanges canOpenDispatch={techRole === 'admin'} onReady={setScheduleFeedReady} />}
           reminders={<CalendarRemindersStrip date={todayET} role={techRole} staff={staff} refreshKey={remindersRefreshKey} inlineIds={techInlineReminders.inlineIds} onRemindersChange={setRemindersState} onMutate={() => refreshRoute()} onEdit={setEditingReminder} request={sheetRequest} />}
           backgroundHolds={backgroundHoldsStrip} unfinishedPriorVisits={filterPriorVisitsForTech(unfinishedPriorVisits, currentTechId)} heldVisits={techRole === 'admin' ? <TechHeldVisits /> : null}
-          timeClock={<><TechTimeTrackingCard nextStop={fieldNextStop?.primary} /><TechMyHoursCard /></>} hideTimeClock={techRole === 'admin'}
+          timeClock={<TechTimeTrackingCard nextStop={fieldNextStop?.primary} visitDone={myServices.some((s) => s.status === 'completed')} />} hideTimeClock={techRole === 'admin'}
           truckCheck={<TechTruckCheckCard kit={truckKit.data} base={base} visitSearch={visitSearch} />} toolGaps={toolGapsOf(truckKit.data)}
           onboarding={<OnboardingCard available={documentsAvailable} base={base} visitSearch={visitSearch} />}
           timecardSignoff={<div className="tf-existing"><TimecardSignoffCard techName={techName} /></div>}

@@ -175,11 +175,20 @@ the page for each token and falls back to the payment's terminal token.
 
 ## Meta glasses
 
+`GlassesBridge.swift` runs the glasses. A short press of their photo button saves
+one photo to the active visit, also with the phone locked in a pocket. The staff
+page sets that visit (`glassesSetActiveStop`). The app takes the photo, keeps it in
+`GlassesOfflineQueue` as `service_photo` with the visit's id, and says "Photo
+saved." The page uploads the queue when it wakes. While the page's photo window is
+on screen (`glassesSetPhotoWindow`) the page takes the press itself, so one press
+never gives two photos: `captureButton` carries `handledByApp` when the app took it.
+All presses go through `handleCapturePress`; double press and hold do nothing yet.
+
 Photos travel over Bluetooth, which needs `external-accessory` and
 `com.meta.ar.wearable` in `project.yml`. **Take both out before a TestFlight or App
 Store archive**: Apple's review can ask for an MFi number that Meta cannot give. A
 build phase stops an archive that still has them. Without them the glasses use their
-own Wi-Fi, slower and with a prompt.
+own Wi-Fi, slower and with a prompt, so a locked phone takes no photo.
 
 ## Staff alerts
 

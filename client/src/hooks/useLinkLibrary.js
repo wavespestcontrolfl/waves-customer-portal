@@ -4,6 +4,8 @@ import { adminFetch } from "../utils/admin-fetch";
 // Each composer loads the shared library on first open; filtering stays local.
 export default function useLinkLibrary(open) {
   const [links, setLinks] = useState(null);
+  const [labels, setLabels] = useState([]);
+  const [techLinkTextsEnabled, setTechLinkTextsEnabled] = useState(false);
   const [referralPartners, setReferralPartners] = useState([]);
   const [partnerNotifySmsEnabled, setPartnerNotifySmsEnabled] = useState(false);
   const [receiptLinksEnabled, setReceiptLinksEnabled] = useState(false);
@@ -25,6 +27,8 @@ export default function useLinkLibrary(open) {
       .then((data) => {
         if (!cancelled) {
           setLinks(Array.isArray(data.links) ? data.links : []);
+          setLabels(Array.isArray(data.labels) ? data.labels : []);
+          setTechLinkTextsEnabled(data.techLinkTextsEnabled === true);
           setReferralPartners(Array.isArray(data.referralPartners) ? data.referralPartners : []);
           setPartnerNotifySmsEnabled(data.partnerNotifySmsEnabled === true);
           setReceiptLinksEnabled(data.receiptLinksEnabled === true);
@@ -42,6 +46,8 @@ export default function useLinkLibrary(open) {
 
   return {
     links,
+    labels,
+    techLinkTextsEnabled,
     referralPartners,
     partnerNotifySmsEnabled,
     loading,

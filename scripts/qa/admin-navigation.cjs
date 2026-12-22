@@ -175,13 +175,13 @@ async function main() {
     await search.fill('Recovery');
     check('Old page names retain their canonical routes', await pagesList.getByRole('link', { name: /Recovery/ }).getAttribute('href') === '/admin/billing-recovery');
     await search.fill('Accounting');
-    await pagesList.getByRole('link', { name: /General Ledger/ }).waitFor();
-    check('Accounting results preserve Banking, Taxes, General Ledger order',
+    await pagesList.getByRole('link', { name: /Ledger/ }).waitFor();
+    check('Accounting results preserve Banking, Taxes, Ledger order',
       (await hrefs(pagesList.getByRole('link'))).join(',') === '/admin/banking,/admin/tax,/admin/accounting');
     await search.press('ArrowDown');
     check('Down selects the first result', await isFocused(pagesList.getByRole('link', { name: /Banking/ })));
     await desktop.keyboard.press('End');
-    check('End selects the last result', await isFocused(pagesList.getByRole('link', { name: /General Ledger/ })));
+    check('End selects the last result', await isFocused(pagesList.getByRole('link', { name: /Ledger/ })));
 
     for (const name of ['Invoices', 'Quotes', 'Taxes']) {
       await search.fill(name);

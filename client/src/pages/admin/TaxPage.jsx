@@ -28,6 +28,7 @@ import {
   Package,
   Receipt,
 } from "lucide-react";
+import { AGING_LABELS } from "../../lib/aging-buckets";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import {
   MoneyHeader,
@@ -125,16 +126,16 @@ function StatCard({ label, value, color, sub, onClick }) {
         transition: "border-color 0.15s",
       }}
       onMouseEnter={(e) => {
-        if (onClick) e.currentTarget.style.borderColor = color || "#18181B";
+        if (onClick) e.currentTarget.style.borderColor = color || "var(--text-primary)";
       }}
       onMouseLeave={(e) => {
-        e.currentTarget.style.borderColor = "#E4E4E7";
+        e.currentTarget.style.borderColor = "var(--border-default)";
       }}
     >
       {" "}
       <div
         style={{
-          color: "#71717A",
+          color: "var(--text-secondary)",
           fontSize: 14,
           marginBottom: 6,
         }}
@@ -145,7 +146,7 @@ function StatCard({ label, value, color, sub, onClick }) {
         style={{
           fontSize: 22,
           fontWeight: 500,
-          color: color || "#09090B",
+          color: color || "var(--text-primary)",
         }}
       >
         {value}
@@ -154,7 +155,7 @@ function StatCard({ label, value, color, sub, onClick }) {
         <div
           style={{
             fontSize: 14,
-            color: "#71717A",
+            color: "var(--text-secondary)",
             marginTop: 4,
           }}
         >
@@ -189,21 +190,21 @@ const daysUntil = (due) => {
   );
 };
 const PRIORITY_COLORS = {
-  high: "#C8312F",
-  medium: "#52525B",
-  low: "#18181B",
+  high: "var(--waves-ring-alert)",
+  medium: "var(--text-secondary)",
+  low: "var(--text-primary)",
 };
 const STATUS_COLORS = {
-  upcoming: "#18181B",
-  prepared: "#52525B",
-  filed: "#18181B",
-  paid: "#18181B",
-  late: "#C8312F",
-  skipped: "#71717A",
-  new: "#18181B",
-  reviewed: "#52525B",
-  acted_on: "#18181B",
-  dismissed: "#71717A",
+  upcoming: "var(--text-primary)",
+  prepared: "var(--text-secondary)",
+  filed: "var(--text-primary)",
+  paid: "var(--text-primary)",
+  late: "var(--waves-ring-alert)",
+  skipped: "var(--text-secondary)",
+  new: "var(--text-primary)",
+  reviewed: "var(--text-secondary)",
+  acted_on: "var(--text-primary)",
+  dismissed: "var(--text-secondary)",
 };
 const FILING_STATUS_OPTIONS = ["upcoming", "prepared", "filed", "paid", "late", "skipped"];
 const PAYROLL_FILING_STATUS_OPTIONS = ["upcoming", "prepared", "filed", "paid", "late"];
@@ -328,7 +329,7 @@ export function TaxRatesTab() {
         style={{
           fontSize: 18,
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 12,
         }}
       >
@@ -369,7 +370,7 @@ export function TaxRatesTab() {
                   style={{
                     fontSize: 15,
                     fontWeight: 500,
-                    color: "#09090B",
+                    color: "var(--text-primary)",
                   }}
                 >
                   {r.county} County
@@ -378,7 +379,7 @@ export function TaxRatesTab() {
                   style={{
                     fontSize: 18,
                     fontWeight: 500,
-                    color: "#18181B",
+                    color: "var(--text-primary)",
                   }}
                 >
                   {fmtPct(r.combinedRate)}
@@ -387,7 +388,7 @@ export function TaxRatesTab() {
               <div
                 style={{
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                   marginBottom: 4,
                 }}
               >
@@ -397,7 +398,7 @@ export function TaxRatesTab() {
               <div
                 style={{
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                 }}
               >
                 Zone: {r.serviceZone}
@@ -405,7 +406,7 @@ export function TaxRatesTab() {
               <div
                 style={{
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                   marginTop: 4,
                 }}
               >
@@ -415,7 +416,7 @@ export function TaxRatesTab() {
                 <div
                   style={{
                     fontSize: 14,
-                    color: "#71717A",
+                    color: "var(--text-secondary)",
                     marginTop: 4,
                   }}
                 >
@@ -435,7 +436,7 @@ export function TaxRatesTab() {
           <div
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
               marginBottom: 8,
             }}
           >
@@ -451,7 +452,7 @@ export function TaxRatesTab() {
                   gap: 12,
                   padding: "6px 12px",
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                   marginBottom: 3,
                 }}
               >
@@ -475,7 +476,7 @@ export function TaxRatesTab() {
           <div
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
               marginBottom: 8,
             }}
           >
@@ -491,7 +492,7 @@ export function TaxRatesTab() {
                   gap: 12,
                   padding: "6px 12px",
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                   marginBottom: 3,
                   opacity: 0.6,
                 }}
@@ -583,7 +584,7 @@ function ServiceTaxabilityTab() {
         style={{
           fontSize: 18,
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 4,
         }}
       >
@@ -592,7 +593,7 @@ function ServiceTaxabilityTab() {
       <div
         style={{
           fontSize: 14,
-          color: "#71717A",
+          color: "var(--text-secondary)",
           marginBottom: 14,
         }}
       >
@@ -627,7 +628,7 @@ function ServiceTaxabilityTab() {
               width: 10,
               height: 10,
               borderRadius: "50%",
-              background: s.isTaxable ? "#18181B" : "#71717A",
+              background: s.isTaxable ? "var(--text-primary)" : "var(--text-tertiary)",
               flexShrink: 0,
             }}
           />{" "}
@@ -641,7 +642,7 @@ function ServiceTaxabilityTab() {
               style={{
                 fontSize: 14,
                 fontWeight: 500,
-                color: "#09090B",
+                color: "var(--text-primary)",
               }}
             >
               {s.serviceLabel}
@@ -649,7 +650,7 @@ function ServiceTaxabilityTab() {
             <span
               style={{
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
                 marginLeft: 8,
               }}
             >
@@ -662,7 +663,7 @@ function ServiceTaxabilityTab() {
             <span
               style={{
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
               }}
             >
               {s.flStatuteRef}
@@ -836,7 +837,7 @@ export function EquipmentTab() {
             style={{
               fontSize: 18,
               fontWeight: 500,
-              color: "#09090B",
+              color: "var(--text-primary)",
             }}
           >
             Equipment & Depreciation Register
@@ -844,7 +845,7 @@ export function EquipmentTab() {
           <div
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
             }}
           >
             Section 179 & MACRS tracking
@@ -874,19 +875,19 @@ export function EquipmentTab() {
         <StatCard
           label="Book Value"
           value={fmtM(totalBookVal)}
-          color={"#18181B"}
+          color={"var(--text-primary)"}
         />{" "}
         <StatCard
           label="Depreciated"
           value={fmtM(totalDepr)}
-          color={"#52525B"}
+          color={"var(--text-secondary)"}
         />{" "}
       </div>
       {showAdd && (
         <MobileInlineFormReveal><div
           style={{
-            background: "#F4F4F5",
-            border: "1px solid #18181B44",
+            background: "var(--surface-hover)",
+            border: "1px solid var(--border-strong)",
             borderRadius: 10,
             padding: 14,
             marginBottom: 12,
@@ -1076,7 +1077,7 @@ export function EquipmentTab() {
                 alignItems: "center",
                 gap: 6,
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
               }}
               className="ui-choice-label"
             >
@@ -1145,7 +1146,7 @@ export function EquipmentTab() {
                 style={{
                   fontSize: 14,
                   fontWeight: 500,
-                  color: "#09090B",
+                  color: "var(--text-primary)",
                   flex: 1,
                 }}
               >
@@ -1171,7 +1172,7 @@ export function EquipmentTab() {
                   <span
                     style={{
                       fontSize: 14,
-                      color: "#71717A",
+                      color: "var(--text-secondary)",
                     }}
                   >
                     {e.businessUsePct}% business · §280F-exempt
@@ -1183,7 +1184,7 @@ export function EquipmentTab() {
                 display: "flex",
                 gap: 16,
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
                 flexWrap: "wrap",
               }}
             >
@@ -1192,7 +1193,7 @@ export function EquipmentTab() {
                 Cost:{" "}
                 <span className="u-nums"
                   style={{
-                    color: "#27272A",
+                    color: "var(--text-primary)",
                   }}
                 >
                   {fmtM(e.purchaseCost)}
@@ -1202,7 +1203,7 @@ export function EquipmentTab() {
                 Book:{" "}
                 <span className="u-nums"
                   style={{
-                    color: "#18181B",
+                    color: "var(--text-primary)",
                   }}
                 >
                   {fmtM(e.currentBookValue)}
@@ -1212,7 +1213,7 @@ export function EquipmentTab() {
                 Depr:{" "}
                 <span className="u-nums"
                   style={{
-                    color: "#52525B",
+                    color: "var(--text-secondary)",
                   }}
                 >
                   {fmtM(e.accumulatedDepreciation)}
@@ -1503,19 +1504,19 @@ export function ExpensesTab() {
         <StatCard
           label="Tax Deductible"
           value={fmtM(totalDeductible)}
-          color={"#18181B"}
+          color={"var(--text-primary)"}
         />{" "}
         <StatCard
           label="Records"
           value={expenseTotal.toLocaleString()}
-          color={"#18181B"}
+          color={"var(--text-primary)"}
         />{" "}
       </div>
       {showAdd && (
         <MobileInlineFormReveal><div
           style={{
-            background: "#F4F4F5",
-            border: "1px solid #18181B44",
+            background: "var(--surface-hover)",
+            border: "1px solid var(--border-strong)",
             borderRadius: 10,
             padding: 14,
             marginBottom: 12,
@@ -1655,7 +1656,7 @@ export function ExpensesTab() {
           <div
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
               marginBottom: 8,
             }}
           >
@@ -1666,8 +1667,9 @@ export function ExpensesTab() {
               key={i}
               style={{
                 display: "flex",
+                flexWrap: "wrap",
                 alignItems: "center",
-                gap: 10,
+                gap: "2px 10px",
                 padding: "6px 12px",
                 marginBottom: 3,
               }}
@@ -1676,9 +1678,9 @@ export function ExpensesTab() {
               <span
                 style={{
                   fontSize: 14,
-                  color: "#09090B",
+                  color: "var(--text-primary)",
                   fontWeight: 500,
-                  flex: 1,
+                  flex: "1 1 160px",
                 }}
               >
                 {c.category || "Uncategorized"}
@@ -1686,7 +1688,7 @@ export function ExpensesTab() {
               <span className="u-nums"
                 style={{
                   fontSize: 14,
-                  color: "#27272A",
+                  color: "var(--text-primary)",
                 }}
               >
                 {fmtM(c.total)}
@@ -1694,7 +1696,7 @@ export function ExpensesTab() {
               <span className="u-nums"
                 style={{
                   fontSize: 14,
-                  color: "#18181B",
+                  color: "var(--text-primary)",
                 }}
               >
                 {fmtM(c.deductible)} deductible
@@ -1702,7 +1704,7 @@ export function ExpensesTab() {
               <span
                 style={{
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                 }}
               >
                 {c.count} items
@@ -1727,37 +1729,28 @@ export function ExpensesTab() {
           <span
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
               minWidth: 70,
             }}
           >
             {fmtD(e.expenseDate)}
           </span>{" "}
-          <span
-            style={{
-              fontSize: 14,
-              color: "#09090B",
-              flex: 1,
-            }}
-          >
-            {e.description}
-          </span>
-          {e.categoryName && <Badge tone="neutral">{e.categoryName}</Badge>}
-          {e.vendorName && (
-            <span
-              style={{
-                fontSize: 14,
-                color: "#71717A",
-              }}
-            >
-              {e.vendorName}
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "2px 10px", flex: 1, minWidth: 0 }}>
+            <span style={{ fontSize: 14, color: "var(--text-primary)", flex: "1 1 160px", minWidth: 0, overflowWrap: "anywhere" }}>
+              {e.description}
             </span>
-          )}
+            {e.categoryName && <Badge tone="neutral">{e.categoryName}</Badge>}
+            {e.vendorName && e.vendorName !== e.description && (
+              <span style={{ fontSize: 14, color: "var(--text-secondary)", minWidth: 0, overflowWrap: "anywhere" }}>
+                {e.vendorName}
+              </span>
+            )}
+          </div>
           <span className="u-nums"
             style={{
               fontSize: 14,
               fontWeight: 500,
-              color: "#27272A",
+              color: "var(--text-primary)",
             }}
           >
             {fmtM(e.amount)}
@@ -1770,7 +1763,7 @@ export function ExpensesTab() {
           style={{
             padding: 30,
             textAlign: "center",
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
           }}
         >
@@ -1878,7 +1871,7 @@ export function FilingCalendarTab() {
         style={{
           fontSize: 18,
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 14,
         }}
       >
@@ -1888,7 +1881,7 @@ export function FilingCalendarTab() {
       <div
         style={{
           fontSize: 14,
-          color: "#71717A",
+          color: "var(--text-secondary)",
           marginBottom: 8,
         }}
       >
@@ -1899,7 +1892,7 @@ export function FilingCalendarTab() {
           style={{
             padding: 20,
             textAlign: "center",
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
             marginBottom: 16,
           }}
@@ -1910,7 +1903,7 @@ export function FilingCalendarTab() {
       {upcoming.map((f) => {
         const du = daysUntil(f.dueDate);
         const urgentColor =
-          du <= 7 ? "#C8312F" : du <= 30 ? "#52525B" : "#71717A";
+          du <= 7 ? "var(--waves-ring-alert)" : du <= 30 ? "var(--text-secondary)" : "var(--text-secondary)";
         return (
           <Card
             key={f.id}
@@ -1934,7 +1927,7 @@ export function FilingCalendarTab() {
                 style={{
                   fontSize: 14,
                   fontWeight: 500,
-                  color: "#09090B",
+                  color: "var(--text-primary)",
                   flex: 1,
                 }}
               >
@@ -1942,7 +1935,7 @@ export function FilingCalendarTab() {
               </span>{" "}
               <Badge
                 tone={
-                  STATUS_COLORS[f.status] === "#C8312F" ? "alert" : "neutral"
+                  STATUS_COLORS[f.status] === "var(--waves-ring-alert)" ? "alert" : "neutral"
                 }
               >
                 {f.status}
@@ -1967,7 +1960,7 @@ export function FilingCalendarTab() {
                 alignItems: "center",
                 gap: 12,
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
               }}
             >
               {" "}
@@ -1981,7 +1974,7 @@ export function FilingCalendarTab() {
                   Amount:{" "}
                   <span className="u-nums"
                     style={{
-                      color: "#27272A",
+                      color: "var(--text-primary)",
                     }}
                   >
                     {fmtM(f.amountDue)}
@@ -2009,7 +2002,7 @@ export function FilingCalendarTab() {
               <div
                 style={{
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                   marginTop: 6,
                   overflowWrap: "anywhere",
                 }}
@@ -2031,7 +2024,7 @@ export function FilingCalendarTab() {
           <div
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
               marginBottom: 8,
             }}
           >
@@ -2055,7 +2048,7 @@ export function FilingCalendarTab() {
               <span
                 style={{
                   fontSize: 14,
-                  color: "#27272A",
+                  color: "var(--text-primary)",
                   flex: 1,
                 }}
               >
@@ -2064,7 +2057,7 @@ export function FilingCalendarTab() {
               <span
                 style={{
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                 }}
               >
                 Due: {fmtD(f.dueDate)}
@@ -2073,7 +2066,7 @@ export function FilingCalendarTab() {
                 <span
                   style={{
                     fontSize: 14,
-                    color: "#18181B",
+                    color: "var(--text-primary)",
                   }}
                 >
                   Filed: {fmtD(f.filedDate)}
@@ -2083,7 +2076,7 @@ export function FilingCalendarTab() {
                 <span
                   style={{
                     fontSize: 14,
-                    color: "#71717A",
+                    color: "var(--text-secondary)",
                   }}
                 >
                   Seen in the bank on {fmtD(f.bankSeenOn)}
@@ -2093,7 +2086,7 @@ export function FilingCalendarTab() {
                 <span className="u-nums"
                   style={{
                     fontSize: 14,
-                    color: "#18181B",
+                    color: "var(--text-primary)",
                   }}
                 >
                   {fmtM(f.amountPaid)}
@@ -2103,7 +2096,7 @@ export function FilingCalendarTab() {
                 <span
                   style={{
                     fontSize: 14,
-                    color: "#71717A",
+                    color: "var(--text-secondary)",
                   }}
                 >
                   Conf. {f.confirmationNumber}
@@ -2113,7 +2106,7 @@ export function FilingCalendarTab() {
                 <div
                   style={{
                     fontSize: 14,
-                    color: "#71717A",
+                    color: "var(--text-secondary)",
                     flexBasis: "100%",
                     overflowWrap: "anywhere",
                   }}
@@ -2377,7 +2370,7 @@ export function AdvisorTab() {
                 {" "}
                 <Badge
                   tone={
-                    PRIORITY_COLORS[a.priority] === "#C8312F"
+                    PRIORITY_COLORS[a.priority] === "var(--waves-ring-alert)"
                       ? "alert"
                       : "neutral"
                   }
@@ -2606,7 +2599,7 @@ export function AdvisorTab() {
                     {" "}
                     <Badge
                       tone={
-                        PRIORITY_COLORS[s.priority] === "#C8312F"
+                        PRIORITY_COLORS[s.priority] === "var(--waves-ring-alert)"
                           ? "alert"
                           : "neutral"
                       }
@@ -2739,7 +2732,7 @@ export function AdvisorTab() {
                   {" "}
                   <Badge
                     tone={
-                      PRIORITY_COLORS[a.severity] === "#C8312F"
+                      PRIORITY_COLORS[a.severity] === "var(--waves-ring-alert)"
                         ? "alert"
                         : "neutral"
                     }
@@ -2829,7 +2822,7 @@ function ExemptionsTab() {
         style={{
           fontSize: 18,
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 4,
         }}
       >
@@ -2838,7 +2831,7 @@ function ExemptionsTab() {
       <div
         style={{
           fontSize: 14,
-          color: "#71717A",
+          color: "var(--text-secondary)",
           marginBottom: 14,
         }}
       >
@@ -2849,7 +2842,7 @@ function ExemptionsTab() {
           style={{
             padding: 30,
             textAlign: "center",
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
           }}
         >
@@ -2878,7 +2871,7 @@ function ExemptionsTab() {
                 style={{
                   fontSize: 14,
                   fontWeight: 500,
-                  color: "#09090B",
+                  color: "var(--text-primary)",
                   flex: 1,
                 }}
               >
@@ -2894,7 +2887,7 @@ function ExemptionsTab() {
                 display: "flex",
                 gap: 12,
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
                 marginTop: 4,
               }}
             >
@@ -3079,7 +3072,7 @@ export function MileageTab() {
     return (
       <div
         style={{
-          color: "#71717A",
+          color: "var(--text-secondary)",
           padding: 40,
           textAlign: "center",
         }}
@@ -3104,12 +3097,12 @@ export function MileageTab() {
       {statsError && (
         <div
           style={{
-            background: "#C8312F11",
-            border: "1px solid #C8312F",
+            background: "var(--waves-tint-alert-bg)",
+            border: "1px solid var(--waves-ring-alert)",
             borderRadius: 8,
             padding: "12px 16px",
             marginBottom: 16,
-            color: "#C8312F",
+            color: "var(--waves-ring-alert)",
             fontSize: 14,
           }}
         >
@@ -3130,23 +3123,23 @@ export function MileageTab() {
           <StatCard
             label="YTD Miles Logged"
             value={`${(stats.totalMiles || 0).toLocaleString()} mi`}
-            color={"#18181B"}
+            color={"var(--text-primary)"}
           />{" "}
           <StatCard
             label="YTD Deduction"
             value={fmtM(stats.totalDeduction)}
-            color={"#18181B"}
+            color={"var(--text-primary)"}
             sub={stats.irsRate != null ? `@ $${stats.irsRate}/mile` : undefined}
           />{" "}
           <StatCard
             label="Total Trips"
             value={stats.totalTrips || 0}
-            color={"#18181B"}
+            color={"var(--text-primary)"}
           />{" "}
           <StatCard
             label="Avg Trip"
             value={`${(stats.avgDistance || 0).toFixed(1)} mi`}
-            color={"#71717A"}
+            color={"var(--text-secondary)"}
           />{" "}
         </div>
       )}
@@ -3177,7 +3170,7 @@ export function MileageTab() {
             <span
               style={{
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
               }}
             >
               {selected.size} selected
@@ -3341,7 +3334,7 @@ export function MileageTab() {
           style={{
             padding: 40,
             textAlign: "center",
-            color: "#71717A",
+            color: "var(--text-secondary)",
           }}
         >
           No mileage entries yet. Sync from Bouncie or add manually.
@@ -3393,7 +3386,7 @@ export function MileageTab() {
                   <TH
                     key={h}
                     style={{
-                      color: "#71717A",
+                      color: "var(--text-secondary)",
                       textAlign: "left",
                     }}
                   >
@@ -3409,7 +3402,7 @@ export function MileageTab() {
                 <TR
                   key={e.id || i}
                   style={{
-                    borderBottom: "1px solid #E4E4E722",
+                    borderBottom: "1px solid var(--border-subtle)",
                   }}
                 >
                   <TD>
@@ -3433,7 +3426,7 @@ export function MileageTab() {
                   <TD>{fmtD(e.tripDate || e.trip_date)}</TD>
                   <TD
                     style={{
-                      color: "#71717A",
+                      color: "var(--text-secondary)",
                       maxWidth: 150,
                       overflow: "hidden",
                       textOverflow: "ellipsis",
@@ -3443,7 +3436,7 @@ export function MileageTab() {
                   </TD>
                   <TD
                     style={{
-                      color: "#71717A",
+                      color: "var(--text-secondary)",
                       maxWidth: 150,
                       overflow: "hidden",
                       textOverflow: "ellipsis",
@@ -3453,7 +3446,7 @@ export function MileageTab() {
                   </TD>
                   <TD
                     style={{
-                      color: "#09090B",
+                      color: "var(--text-primary)",
                     }}
                   >
                     {parseFloat(
@@ -3465,7 +3458,7 @@ export function MileageTab() {
                   </TD>
                   <TD
                     style={{
-                      color: "#18181B",
+                      color: "var(--text-primary)",
                     }}
                   >
                     {fmtM(e.deductionAmount ?? e.deduction_amount)}
@@ -3525,7 +3518,7 @@ function RevenueTab() {
     return (
       <div
         style={{
-          color: "#71717A",
+          color: "var(--text-secondary)",
           padding: 40,
           textAlign: "center",
         }}
@@ -3580,17 +3573,17 @@ function RevenueTab() {
           <StatCard
             label="Revenue"
             value={fmtM(reconcile.totalRevenue)}
-            color={"#18181B"}
+            color={"var(--text-primary)"}
           />{" "}
           <StatCard
             label="Tax Collected"
             value={fmtM(reconcile.taxCollected)}
-            color={"#52525B"}
+            color={"var(--text-secondary)"}
           />{" "}
           <StatCard
             label="Tax Owed"
             value={fmtM(reconcile.taxOwed)}
-            color={"#18181B"}
+            color={"var(--text-primary)"}
           />{" "}
           {/* Only render a verdict when BOTH figures exist — with either null
               (tax collection isn't recorded in the portal) the old math
@@ -3605,9 +3598,9 @@ function RevenueTab() {
             color={
               reconcile.taxCollected != null && reconcile.taxOwed != null
                 ? reconcile.taxCollected >= reconcile.taxOwed
-                  ? "#18181B"
-                  : "#C8312F"
-                : "#71717A"
+                  ? "var(--text-primary)"
+                  : "var(--waves-ring-alert)"
+                : "var(--text-secondary)"
             }
             sub={
               reconcile.taxCollected != null && reconcile.taxOwed != null
@@ -3623,7 +3616,7 @@ function RevenueTab() {
         <div
           style={{
             fontSize: 14,
-            color: "#71717A",
+            color: "var(--text-secondary)",
             marginTop: -6,
             marginBottom: 16,
           }}
@@ -3645,7 +3638,7 @@ function RevenueTab() {
             style={{
               fontSize: 14,
               fontWeight: 500,
-              color: "#09090B",
+              color: "var(--text-primary)",
               marginBottom: 12,
             }}
           >
@@ -3682,20 +3675,20 @@ function RevenueTab() {
                   display: "flex",
                   justifyContent: "space-between",
                   padding: "4px 0",
-                  borderBottom: "1px solid #E4E4E722",
+                  borderBottom: "1px solid var(--border-subtle)",
                 }}
               >
                 {" "}
                 <span
                   style={{
-                    color: "#71717A",
+                    color: "var(--text-secondary)",
                   }}
                 >
                   {l}
                 </span>{" "}
                 <span className="u-nums"
                   style={{
-                    color: "#09090B",
+                    color: "var(--text-primary)",
                   }}
                 >
                   {v}
@@ -3708,7 +3701,7 @@ function RevenueTab() {
               style={{
                 marginTop: 12,
                 fontSize: 14,
-                color: "#52525B",
+                color: "var(--text-secondary)",
               }}
             >
               Due: {fmtD(quarterly.dueDate)}
@@ -3719,7 +3712,7 @@ function RevenueTab() {
               style={{
                 marginTop: 8,
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
               }}
             >
               {quarterly.note}
@@ -3733,7 +3726,7 @@ function RevenueTab() {
           style={{
             padding: 40,
             textAlign: "center",
-            color: "#71717A",
+            color: "var(--text-secondary)",
           }}
         >
           No revenue data available for this period.
@@ -3867,7 +3860,7 @@ function PnlTab() {
         display: "flex",
         justifyContent: "space-between",
         padding: `${bold ? 6 : 4}px 0`,
-        borderBottom: bold ? "1px solid #E4E4E7" : "1px solid #E4E4E722",
+        borderBottom: bold ? "1px solid var(--border-default)" : "1px solid var(--border-subtle)",
         marginLeft: indent ? 20 : 0,
       }}
     >
@@ -3875,7 +3868,7 @@ function PnlTab() {
       <span
         style={{
           fontSize: 14,
-          color: bold ? "#09090B" : "#71717A",
+          color: bold ? "var(--text-primary)" : "var(--text-secondary)",
           fontWeight: bold ? 700 : 400,
         }}
       >
@@ -3885,7 +3878,7 @@ function PnlTab() {
         style={{
           fontSize: 14,
           fontWeight: bold ? 700 : 400,
-          color: color || (bold ? "#09090B" : "#27272A"),
+          color: color || (bold ? "var(--text-primary)" : "var(--text-primary)"),
           textAlign: "right",
         }}
       >
@@ -3921,7 +3914,7 @@ function PnlTab() {
             style={{
               fontSize: 18,
               fontWeight: 500,
-              color: "#09090B",
+              color: "var(--text-primary)",
             }}
           >
             Profit & Loss Statement
@@ -3929,7 +3922,7 @@ function PnlTab() {
           <div
             style={{
               fontSize: 14,
-              color: "#71717A",
+              color: "var(--text-secondary)",
             }}
           >
             {pnl ? `${pnl.startDate} to ${pnl.endDate}` : "Select a period"}
@@ -3941,7 +3934,7 @@ function PnlTab() {
             <div
               style={{
                 fontSize: 14,
-                color: "#52525B",
+                color: "var(--text-secondary)",
                 marginTop: 4,
                 maxWidth: 620,
               }}
@@ -3999,7 +3992,7 @@ function PnlTab() {
             </Field>{" "}
             <span
               style={{
-                color: "#71717A",
+                color: "var(--text-secondary)",
                 fontSize: 14,
               }}
             >
@@ -4024,7 +4017,7 @@ function PnlTab() {
           style={{
             padding: 40,
             textAlign: "center",
-            color: "#71717A",
+            color: "var(--text-secondary)",
           }}
         >
           Loading P&L...
@@ -4063,8 +4056,8 @@ function PnlTab() {
           {pnl.payroll ? (
             <div
               style={{
-                fontSize: 12,
-                color: "#71717A",
+                fontSize: 14,
+                color: "var(--text-secondary)",
                 marginLeft: 20,
                 padding: "2px 0 4px",
               }}
@@ -4089,21 +4082,21 @@ function PnlTab() {
             label="GROSS PROFIT"
             value={pnl.grossProfit}
             bold
-            color={pnl.grossProfit >= 0 ? "#18181B" : "#C8312F"}
+            color={pnl.grossProfit >= 0 ? "var(--text-primary)" : "var(--waves-ring-alert)"}
           />{" "}
           <div
             style={{
               display: "flex",
               justifyContent: "space-between",
               padding: "4px 0",
-              borderBottom: "1px solid #E4E4E722",
+              borderBottom: "1px solid var(--border-subtle)",
             }}
           >
             {" "}
             <span
               style={{
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
               }}
             >
               Gross Margin
@@ -4111,7 +4104,7 @@ function PnlTab() {
             <span className="u-nums"
               style={{
                 fontSize: 14,
-                color: "#27272A",
+                color: "var(--text-primary)",
               }}
             >
               {((pnl.grossMargin || 0) * 100).toFixed(1)}%
@@ -4157,9 +4150,9 @@ function PnlTab() {
               style={{
                 marginTop: 6,
                 padding: "8px 10px",
-                border: "1px solid #52525B",
+                border: "1px solid var(--text-secondary)",
                 borderRadius: 6,
-                color: "#52525B",
+                color: "var(--text-secondary)",
                 fontSize: 14,
                 lineHeight: 1.45,
               }}
@@ -4175,11 +4168,11 @@ function PnlTab() {
                 alignItems: "center",
                 gap: 8,
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
               }}
             >
               <Field
-                label="Intended vehicle method (informational \u2014 P&L reports actual costs):"
+                label="Intended vehicle method (informational — P&L reports actual costs):"
                 className="min-w-0"
               >
                 <Select
@@ -4206,9 +4199,9 @@ function PnlTab() {
                 style={{
                   marginTop: 6,
                   padding: "8px 10px",
-                  border: "1px solid #52525B",
+                  border: "1px solid var(--text-secondary)",
                   borderRadius: 6,
-                  color: "#52525B",
+                  color: "var(--text-secondary)",
                   fontSize: 14,
                   lineHeight: 1.45,
                 }}
@@ -4226,9 +4219,9 @@ function PnlTab() {
               style={{
                 marginTop: 6,
                 padding: "8px 10px",
-                border: "1px solid #C8312F",
+                border: "1px solid var(--waves-ring-alert)",
                 borderRadius: 6,
-                color: "#C8312F",
+                color: "var(--waves-ring-alert)",
                 fontSize: 14,
                 lineHeight: 1.45,
               }}
@@ -4246,7 +4239,7 @@ function PnlTab() {
               display: "flex",
               justifyContent: "space-between",
               padding: "10px 0",
-              borderTop: "2px solid #E4E4E7",
+              borderTop: "2px solid var(--border-default)",
             }}
           >
             {" "}
@@ -4254,7 +4247,7 @@ function PnlTab() {
               style={{
                 fontSize: 16,
                 fontWeight: 500,
-                color: "#09090B",
+                color: "var(--text-primary)",
               }}
             >
               NET INCOME
@@ -4263,7 +4256,7 @@ function PnlTab() {
               style={{
                 fontSize: 18,
                 fontWeight: 500,
-                color: pnl.netIncome >= 0 ? "#18181B" : "#C8312F",
+                color: pnl.netIncome >= 0 ? "var(--text-primary)" : "var(--waves-ring-alert)",
               }}
             >
               {fmtM(pnl.netIncome)}
@@ -4280,7 +4273,7 @@ function PnlTab() {
             <span
               style={{
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
               }}
             >
               Net Margin
@@ -4288,7 +4281,7 @@ function PnlTab() {
             <span className="u-nums"
               style={{
                 fontSize: 14,
-                color: pnl.netIncome >= 0 ? "#18181B" : "#C8312F",
+                color: pnl.netIncome >= 0 ? "var(--text-primary)" : "var(--waves-ring-alert)",
               }}
             >
               {((pnl.netMargin || 0) * 100).toFixed(1)}%
@@ -4300,7 +4293,7 @@ function PnlTab() {
           style={{
             padding: 40,
             textAlign: "center",
-            color: "#71717A",
+            color: "var(--text-secondary)",
           }}
         >
           No financial data available for this period.
@@ -4365,42 +4358,42 @@ function ExportsTab() {
       label: "Transactions",
       desc: "All payment transactions",
       icon: "$",
-      color: "#18181B",
+      color: "var(--text-primary)",
     },
     {
       type: "expenses",
       label: "Expenses",
       desc: "Schedule C categories",
       icon: "E",
-      color: "#52525B",
+      color: "var(--text-secondary)",
     },
     {
       type: "mileage",
       label: "Mileage",
       desc: "IRS mileage log",
       icon: "M",
-      color: "#18181B",
+      color: "var(--text-primary)",
     },
     {
       type: "depreciation",
       label: "Depreciation",
       desc: "Equipment schedule",
       icon: "D",
-      color: "#18181B",
+      color: "var(--text-primary)",
     },
     {
       type: "labor",
       label: "Labor",
       desc: "Hours by technician",
       icon: "L",
-      color: "#18181B",
+      color: "var(--text-primary)",
     },
     {
       type: "pnl",
       label: "P&L Statement",
       desc: "Profit & Loss report",
       icon: "P",
-      color: "#18181B",
+      color: "var(--text-primary)",
     },
   ];
   return (
@@ -4434,7 +4427,7 @@ function ExportsTab() {
               style={{
                 fontSize: 16,
                 fontWeight: 500,
-                color: "#09090B",
+                color: "var(--text-primary)",
                 marginBottom: 4,
               }}
             >
@@ -4443,7 +4436,7 @@ function ExportsTab() {
             <div
               style={{
                 fontSize: 14,
-                color: "#71717A",
+                color: "var(--text-secondary)",
               }}
             >
               ZIP file with all CSVs + README for your CPA
@@ -4507,7 +4500,7 @@ function ExportsTab() {
         <span
           style={{
             fontSize: 14,
-            color: "#71717A",
+            color: "var(--text-secondary)",
           }}
         >
           Date range:
@@ -4525,7 +4518,7 @@ function ExportsTab() {
         </Field>{" "}
         <span
           style={{
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
           }}
         >
@@ -4592,7 +4585,7 @@ function ExportsTab() {
                   style={{
                     fontSize: 14,
                     fontWeight: 500,
-                    color: "#09090B",
+                    color: "var(--text-primary)",
                   }}
                 >
                   {exp.label}
@@ -4600,7 +4593,7 @@ function ExportsTab() {
                 <div
                   style={{
                     fontSize: 14,
-                    color: "#71717A",
+                    color: "var(--text-secondary)",
                   }}
                 >
                   {exp.desc}
@@ -4646,7 +4639,7 @@ function AccountsReceivableTab() {
         style={{
           padding: 40,
           textAlign: "center",
-          color: "#71717A",
+          color: "var(--text-secondary)",
         }}
       >
         Loading A/R...
@@ -4656,19 +4649,14 @@ function AccountsReceivableTab() {
     return <TaxReadFeedback read={read} label="accounts receivable" />;
   const s = data?.summary || {};
   const invoices = data?.invoices || [];
-  const bucketColor = (bucket) => {
-    if (bucket === "90+") return "#C8312F";
-    if (bucket === "60") return "#18181B";
-    if (bucket === "30") return "#52525B";
-    return "#18181B";
-  };
+  const bucketLabels = Object.fromEntries(AGING_LABELS);
   return (
     <div>
       <h2
         style={{
           fontSize: 18,
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 4,
         }}
       >
@@ -4677,7 +4665,7 @@ function AccountsReceivableTab() {
       <div
         style={{
           fontSize: 14,
-          color: "#71717A",
+          color: "var(--text-secondary)",
           marginBottom: 14,
         }}
       >
@@ -4696,17 +4684,17 @@ function AccountsReceivableTab() {
         <StatCard
           label="Total Outstanding"
           value={fmtM(s.total)}
-          color={s.total > 500 ? "#C8312F" : "#09090B"}
+          color={s.total > 500 ? "var(--waves-ring-alert)" : "var(--text-primary)"}
           sub={`${s.count} invoices`}
         />{" "}
-        <StatCard label="Current" value={fmtM(s.current)} color={"#18181B"} />{" "}
-        <StatCard label="30 Days" value={fmtM(s.over30)} color={"#52525B"} />{" "}
-        <StatCard label="60 Days" value={fmtM(s.over60)} color={"#18181B"} />{" "}
-        <StatCard
-          label="90+ Days"
-          value={fmtM(s.over90)}
-          color={s.over90 > 0 ? "#C8312F" : "#09090B"}
-        />{" "}
+        {AGING_LABELS.map(([key, label]) => (
+          <StatCard
+            key={key}
+            label={label}
+            value={fmtM(s[key])}
+            color={key === "over_90" && s[key] > 0 ? "var(--waves-ring-alert)" : "var(--text-primary)"}
+          />
+        ))}{" "}
       </div>
       {/* Invoices table */}
       {invoices.length === 0 ? (
@@ -4714,7 +4702,7 @@ function AccountsReceivableTab() {
           style={{
             padding: 30,
             textAlign: "center",
-            color: "#71717A",
+            color: "var(--text-secondary)",
             fontSize: 14,
           }}
         >
@@ -4748,7 +4736,7 @@ function AccountsReceivableTab() {
                   <TH
                     key={h}
                     style={{
-                      color: "#71717A",
+                      color: "var(--text-secondary)",
                       textAlign: "left",
                     }}
                   >
@@ -4759,73 +4747,53 @@ function AccountsReceivableTab() {
             </THead>
             <TBody>
               {invoices.map((inv, i) => {
-                const rowBg =
-                  inv.daysOverdue >= 90
-                    ? "#C8312F11"
-                    : inv.daysOverdue >= 60
-                      ? "#18181B11"
-                      : inv.daysOverdue >= 30
-                        ? "#52525B11"
-                        : "transparent";
+                const over90 = inv.bucket === "over_90";
+                const lateBg = inv.bucket === "current" ? "transparent" : "var(--surface-hover)";
                 return (
                   <TR
                     key={inv.id || i}
                     style={{
-                      background: rowBg,
-                      borderBottom: "1px solid #E4E4E722",
+                      background: over90 ? "var(--waves-tint-alert-bg)" : lateBg,
+                      borderBottom: "1px solid var(--border-subtle)",
                     }}
                   >
                     <TD
                       style={{
-                        color: "#09090B",
+                        color: "var(--text-primary)",
                       }}
                     >
                       {inv.customerName}
                     </TD>
                     <TD
                       style={{
-                        color: "#71717A",
+                        color: "var(--text-secondary)",
                       }}
                     >
                       {inv.invoiceNumber}
                     </TD>
                     <TD
                       style={{
-                        color: "#09090B",
+                        color: "var(--text-primary)",
                       }}
                     >
                       {fmtM(inv.amount)}
                     </TD>
                     <TD
                       style={{
-                        color: "#71717A",
+                        color: "var(--text-secondary)",
                       }}
                     >
                       {fmtD(inv.dueDate)}
                     </TD>
                     <TD
                       style={{
-                        color: bucketColor(inv.bucket),
+                        color: over90 ? "var(--waves-ring-alert)" : "var(--text-primary)",
                       }}
                     >
                       {inv.daysOverdue}d
                     </TD>
                     <TD>
-                      <Badge
-                        tone={
-                          bucketColor(inv.bucket) === "#C8312F"
-                            ? "alert"
-                            : "neutral"
-                        }
-                      >
-                        {inv.bucket === "90+"
-                          ? "90+ days"
-                          : inv.bucket === "60"
-                            ? "60 days"
-                            : inv.bucket === "30"
-                              ? "30 days"
-                              : "Current"}
-                      </Badge>
+                      <Badge tone={over90 ? "alert" : "neutral"}>{bucketLabels[inv.bucket]}</Badge>
                     </TD>
                   </TR>
                 );
@@ -4842,13 +4810,15 @@ function AccountsReceivableTab() {
 // BANK IMPORT TAB (GATE_BANK_IMPORT)
 // ═══════════════════════════════════════════════════════════════
 
+// The shared yellow button rule covers button and a, not a file label.
+const UPLOAD_LABEL_STYLE = { background: "var(--waves-gold)", borderColor: "var(--waves-gold-border)", color: "var(--waves-gold-ink)", borderRadius: 10, fontWeight: 600 };
 const BANK_STATUS_COLORS = {
-  unmatched: "#52525B",
-  matched_expense: "#18181B",
-  matched_payout: "#18181B",
-  created_expense: "#18181B",
-  refund_applied: "#18181B",
-  ignored: "#71717A",
+  unmatched: "var(--text-secondary)",
+  matched_expense: "var(--text-primary)",
+  matched_payout: "var(--text-primary)",
+  created_expense: "var(--text-primary)",
+  refund_applied: "var(--text-primary)",
+  ignored: "var(--text-secondary)",
 };
 const BANK_STATUS_LABELS = {
   unmatched: "review",
@@ -5819,7 +5789,7 @@ export function BankImportTab() {
         <StatCard
           label="Needs Review"
           value={countsReady ? counts.unmatched || 0 : "\u2014"}
-          color={"#52525B"}
+          color={"var(--text-secondary)"}
         />
         <StatCard
           label="Matched"
@@ -5828,12 +5798,12 @@ export function BankImportTab() {
               ? (counts.matched_expense || 0) + (counts.matched_payout || 0)
               : "\u2014"
           }
-          color={"#18181B"}
+          color={"var(--text-primary)"}
         />
         <StatCard
           label="Created"
           value={countsReady ? counts.created_expense || 0 : "\u2014"}
-          color={"#18181B"}
+          color={"var(--text-primary)"}
         />
         {/* applied refunds are completed review work too — without this
             card each refund made the totals stop reconciling with the
@@ -5841,7 +5811,7 @@ export function BankImportTab() {
         <StatCard
           label="Refunds"
           value={countsReady ? counts.refund_applied || 0 : "\u2014"}
-          color={"#18181B"}
+          color={"var(--text-primary)"}
         />
         <StatCard
           label="Ignored"
@@ -5896,9 +5866,9 @@ export function BankImportTab() {
         <label
           className={buttonStyles({
             density: "comfortable",
-            className:
-              "relative cursor-pointer focus-within:ring-2 focus-within:ring-zinc-500",
+            className: "relative cursor-pointer focus-within:ring-2 focus-within:ring-zinc-500",
           })}
+          style={UPLOAD_LABEL_STYLE}
         >
           {busy === "upload" ? "Importing…" : "Upload statement CSV"}
           <input
@@ -6004,9 +5974,9 @@ export function BankImportTab() {
         <div
           role={notice.error ? "alert" : "status"}
           style={{
-            border: `1px solid ${notice.error ? "#C8312F" : "#E4E4E7"}`,
-            background: notice.error ? "#C8312F11" : "#FFFFFF",
-            color: notice.error ? "#C8312F" : "#27272A",
+            border: `1px solid ${notice.error ? "var(--waves-ring-alert)" : "var(--border-default)"}`,
+            background: notice.error ? "var(--waves-tint-alert-bg)" : "var(--surface-primary)",
+            color: notice.error ? "var(--waves-ring-alert)" : "var(--text-primary)",
             borderRadius: 8,
             padding: "8px 14px",
             fontSize: 14,
@@ -6024,7 +5994,7 @@ export function BankImportTab() {
             >
               <div
                 style={{
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                   marginBottom: 4,
                 }}
               >
@@ -6063,7 +6033,7 @@ export function BankImportTab() {
                 (dupUpload.duplicateRows || []).length && (
                 <div
                   style={{
-                    color: "#71717A",
+                    color: "var(--text-secondary)",
                     marginTop: 4,
                   }}
                 >
@@ -6110,14 +6080,14 @@ export function BankImportTab() {
               <div
                 style={{
                   fontSize: 14,
-                  color: "#71717A",
+                  color: "var(--text-secondary)",
                   marginBottom: 6,
                 }}
               >
                 {m.month} ledger coverage —{" "}
                 <span
                   style={{
-                    color: "#09090B",
+                    color: "var(--text-primary)",
                     fontWeight: 500,
                   }}
                 >
@@ -6129,7 +6099,7 @@ export function BankImportTab() {
               <div
                 style={{
                   height: 6,
-                  background: "#E4E4E7",
+                  background: "var(--border-default)",
                   borderRadius: 3,
                   overflow: "hidden",
                 }}
@@ -6138,7 +6108,7 @@ export function BankImportTab() {
                   style={{
                     height: "100%",
                     width: `${m.pct || 0}%`,
-                    background: (m.pct || 0) >= 90 ? "#18181B" : "#52525B",
+                    background: (m.pct || 0) >= 90 ? "var(--text-primary)" : "var(--text-secondary)",
                   }}
                 />
               </div>
@@ -6156,7 +6126,7 @@ export function BankImportTab() {
           <THead>
             <TR
               style={{
-                color: "#71717A",
+                color: "var(--text-secondary)",
                 textAlign: "left",
               }}
             >
@@ -6179,7 +6149,7 @@ export function BankImportTab() {
                 <TD
                   colSpan={7}
                   style={{
-                    color: "#71717A",
+                    color: "var(--text-secondary)",
                     textAlign: "center",
                   }}
                 >
@@ -6189,7 +6159,7 @@ export function BankImportTab() {
               </TR>
             )}
             {rows.map((r) => (
-              <TR key={r.id} style={{ borderBottom: "1px solid #E4E4E7" }}>
+              <TR key={r.id} style={{ borderBottom: "1px solid var(--border-default)" }}>
                 <TD
                   style={{
                     whiteSpace: "nowrap",
@@ -6200,7 +6170,7 @@ export function BankImportTab() {
                 <TD
                   className="whitespace-nowrap"
                   style={{
-                    color: "#71717A",
+                    color: "var(--text-secondary)",
                   }}
                 >
                   {r.account_label}
@@ -6224,7 +6194,7 @@ export function BankImportTab() {
                 <TD
                   style={{
                     whiteSpace: "nowrap",
-                    color: r.direction === "credit" ? "#18181B" : "#27272A",
+                    color: r.direction === "credit" ? "var(--text-primary)" : "var(--text-primary)",
                   }}
                 >
                   {r.direction === "credit" ? "+" : "−"}
@@ -6233,7 +6203,7 @@ export function BankImportTab() {
                 <TD>
                   <Badge
                     tone={
-                      BANK_STATUS_COLORS[r.status] === "#C8312F"
+                      BANK_STATUS_COLORS[r.status] === "var(--waves-ring-alert)"
                         ? "alert"
                         : "neutral"
                     }
@@ -6243,7 +6213,7 @@ export function BankImportTab() {
                 </TD>
                 <TD
                   style={{
-                    color: "#71717A",
+                    color: "var(--text-secondary)",
                     maxWidth: 260,
                     overflow: "hidden",
                     whiteSpace: "nowrap",
@@ -6952,7 +6922,7 @@ export default function TaxPage() {
           style={{
             padding: 48,
             textAlign: "center",
-            color: dashboardError ? "#C8312F" : "#71717A",
+            color: dashboardError ? "var(--waves-ring-alert)" : "var(--text-secondary)",
             fontSize: 14,
           }}
         >
@@ -7006,7 +6976,7 @@ export default function TaxPage() {
                       <div className="money-payer-head">
                         <span className="money-row-label">{dl.title}</span>
                         {dl.status && dl.status !== "upcoming" && (
-                          <Badge tone={STATUS_COLORS[dl.status] === "#C8312F" ? "alert" : "neutral"}>
+                          <Badge tone={STATUS_COLORS[dl.status] === "var(--waves-ring-alert)" ? "alert" : "neutral"}>
                             {dl.status}
                           </Badge>
                         )}
@@ -7070,9 +7040,9 @@ export default function TaxPage() {
                       : "Not loaded",
                 accentSub: Boolean(arSummary),
                 extra:
-                  arSummary?.over90 > 0 ? (
+                  arSummary?.over_90 > 0 ? (
                     <div className="money-stat-sub text-alert-fg mt-1">
-                      {fmtM(arSummary.over90)} over 90 days
+                      {fmtM(arSummary.over_90)} over 90 days
                     </div>
                   ) : null,
                 onClick: () => setActiveTab("ar"),

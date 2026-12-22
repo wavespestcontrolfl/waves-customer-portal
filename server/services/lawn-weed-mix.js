@@ -236,4 +236,33 @@ async function decideMix({ base, lead, members, replacement, all, capped, svc, r
   return leadMix({ base, lead, members, isCapped, svc, readTemp });
 }
 
-module.exports = { SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, buildWeedMix, currentTempF };
+// Ten fills of the 4 gallon backpack: anything above is a typing slip.
+const MAX_SPRAYED_GALLONS = 40;
+
+/**
+ * What the technician measured on a weed spot: `{ lawnSprayedGallons: { v: 1, rows: [{ productId, gallons }] } }` to spread into
+ * structured_notes, or `{}`. Only the gallons: no area is worked out from them. An unusable number is dropped and logged, never a refusal.
+ */
+function sprayedGallonsFreeze(products) {
+  const rows = new Map();
+  for (const row of Array.isArray(products) ? products : []) {
+    if (!row?.productId || row.sprayedGallons == null || row.sprayedGallons === '') continue;
+    const gallons = Number(row.sprayedGallons);
+    if (gallons > 0 && gallons <= MAX_SPRAYED_GALLONS) rows.set(String(row.productId).toLowerCase(), gallons);
+    else logger.warn('[lawn-weed-mix] sprayed gallons dropped: not a number from 0 to 40');
+  }
+  return rows.size ? { lawnSprayedGallons: { v: 1, rows: [...rows].map(([productId, gallons]) => ({ productId, gallons })) } } : {};
+}
+
+/** The gallons saved for one product of a visit, or null. */
+function sprayedGallonsOf(structuredNotes, productId) {
+  let notes = structuredNotes;
+  if (typeof notes === 'string') { try { notes = JSON.parse(notes); } catch { return null; } }
+  const rows = notes?.lawnSprayedGallons?.rows;
+  const row = Array.isArray(rows) ? rows.find((entry) => String(entry?.productId).toLowerCase() === String(productId).toLowerCase()) : null;
+  return Number(row?.gallons) > 0 ? Number(row.gallons) : null;
+}
+
+module.exports = {
+  SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, buildWeedMix, currentTempF, sprayedGallonsFreeze, sprayedGallonsOf,
+};

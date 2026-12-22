@@ -120,6 +120,23 @@ describe('readsOn follows each gate\'s own parser (codex #7732)', () => {
     }
   });
 
+  test('the lifecycle tag in the gate index is never shown as a description', () => {
+    const gates = listGates();
+    expect(gates.filter((g) => /^\[(permanent|rollout)\]/.test(g.description || '')).map((g) => g.name)).toEqual([]);
+    expect(gates.some((g) => g.description === null)).toBe(true);
+  });
+
+  test('a gate read only as === "false" is on until turned off', () => {
+    withEnv({ GATE_FACTCHECK: undefined }, () => expect(row('GATE_FACTCHECK').readsOn).toBe(true));
+    withEnv({ GATE_FACTCHECK: 'false' }, () => expect(row('GATE_FACTCHECK').readsOn).toBe(false));
+  });
+
+  // A switch writes 'true' or 'false'. On a gate with modes that skips the
+  // shadow or pilot step, or writes a value its reader ignores.
+  test('no gate whose description lists modes gets an on/off switch', () => {
+    expect(listGates().filter((g) => g.flippable && /\bmodes: /.test(g.description)).map((g) => g.name)).toEqual([]);
+  });
+
   test('non-kill-switch *_OFF gates are not falsely marked inverted', () => {
     expect(row('GATE_PAYROLL_TIME_OFF').inverted).toBe(false);
     expect(row('GATE_IB_STAFF_AUTOPAY_OFF').inverted).toBe(false);

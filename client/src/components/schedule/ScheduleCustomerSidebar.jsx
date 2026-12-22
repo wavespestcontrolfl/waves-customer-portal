@@ -18,6 +18,7 @@ import { siblingCoverageCopy } from '../../lib/siblingInvoiceCoverage';
 import { ScheduleAccessSection } from './ScheduleAccess';
 import { OnSiteContactSection } from './OnSiteContactRow';
 import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './ScheduleAppointmentNoteField';
+import EmailBouncedNote from './EmailBouncedNote';
 
 function SidebarContactActions({ phone, customerId, officeActions, onOpenCustomer360 }) {
   const inRouter = useInRouterContext();
@@ -412,15 +413,14 @@ export default function ScheduleCustomerSidebar({
             {phone && (
               <div>
                 <div className="u-label text-ink-tertiary mb-1">Phone</div>
-                <CallBridgeLink phone={phone} customerIdHint={service.customerId} customerName={service.customerName} className="text-14 text-zinc-900 hover:underline">
-                  {phone}
-                </CallBridgeLink>
+                <CallBridgeLink phone={phone} customerIdHint={service.customerId} customerName={service.customerName} className="text-14 text-zinc-900 hover:underline">{phone}</CallBridgeLink>
               </div>
             )}
             {email && (
               <div>
                 <div className="u-label text-ink-tertiary mb-1">Email</div>
                 <a href={`mailto:${email}`} className="text-14 text-zinc-900 hover:underline break-words">{email}</a>
+                <EmailBouncedNote bounced={service.emailBounced} office={officeActions} className="text-14 text-alert-fg" />
               </div>
             )}
             <SidebarContactActions phone={phone} customerId={service.customerId} officeActions={officeActions} onOpenCustomer360={onOpenCustomer360} />

@@ -10,7 +10,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BankingPage from "./BankingPage";
 import TaxPage from "./TaxPage";
@@ -34,7 +34,6 @@ const defaults = {
       {
         id: "payout-example",
         amount: 120,
-        expected_amount: 120,
         reconciled: false,
         // the route returns stripe_payouts.*: a midnight-UTC arrival marker
         arrival_date: "2026-07-21T00:00:00.000Z",
@@ -189,10 +188,10 @@ describe("Finance workflow preservation", () => {
     );
     open(BankingPage);
     const table = within(await screen.findByRole("table", { name: "Stripe payouts" }));
-    for (const status of ["failed", "canceled", "reversed"]) {
+    for (const status of ["Failed", "Canceled", "Reversed"]) {
       expect(await table.findByText(status)).toHaveClass("text-alert-fg");
     }
-    for (const status of ["paid", "pending", "in transit"]) {
+    for (const status of ["Paid", "Pending", "In transit"]) {
       expect(table.getByText(status)).not.toHaveClass("text-alert-fg");
     }
   });
@@ -280,6 +279,169 @@ describe("Finance workflow preservation", () => {
       idempotency_key: expect.stringMatching(/^ipo_/),
     });
   });
+  const payoutKey = "POST /api/admin/banking/payouts/standard";
+  const payoutsSent = () => requests.filter((r) => r.key === payoutKey).map((r) => r.body);
+  const reads = (path) => requests.filter((r) => r.key === `GET /api/admin/banking/${path}`).length;
+  const confirmPayout = async (dialog) => {
+    const button = dialog.getByRole("button", { name: "Confirm Standard" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+  };
+  async function reopenBankDialog() {
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Standard Payout", exact: true }));
+    return within(await screen.findByRole("dialog", { name: "Transfer Stripe Balance" }));
+  }
+  it("sends the same request again from a reopened popup when the first answer never came", async () => {
+    let dialog = await bankDialog();
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "125" } });
+    overrides.set(payoutKey, () => Promise.reject(new TypeError("Load failed")));
+    await confirmPayout(dialog);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Payout not confirmed: Load failed. It may or may not have gone through.",
+    );
+    // Closing after a try that was never confirmed reads the money again: it may have paid out.
+    const before = { balance: reads("balance"), payouts: reads("payouts") };
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
+    await waitFor(() => expect(reads("balance")).toBe(before.balance + 1));
+    await waitFor(() => expect(reads("payouts")).toBe(before.payouts + 1));
+    dialog = await reopenBankDialog();
+    // The reopened popup opens on the try that was never confirmed: its amount, and the note about it.
+    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(125);
+    expect(dialog.getByRole("alert")).toHaveTextContent("Your last try at this amount was not confirmed.");
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "100" } });
+    expect(screen.queryByText(/was not confirmed/)).toBeNull();
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "125" } });
+    overrides.set(payoutKey, () => response({ payout_id: "po_example", amount: 125, status: "pending" }));
+    await confirmPayout(dialog);
+    await waitFor(() => expect(payoutsSent()).toHaveLength(2));
+    expect(payoutsSent()[1]).toEqual(payoutsSent()[0]);
+  });
+  it.each([
+    ["409", () => response({ error: "busy" }, 409)],
+    ["429", () => response({ error: "busy" }, 429)],
+    ["a page that is not the answer", () => new Response("<html>busy</html>", { status: 200 })],
+  ])("keeps the request open when the first answer is %s", async (_name, answer) => {
+    const dialog = await bankDialog();
+    overrides.set(payoutKey, answer);
+    await confirmPayout(dialog);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^Payout not confirmed: /);
+    await confirmPayout(dialog);
+    await waitFor(() => expect(payoutsSent()).toHaveLength(2));
+    expect(payoutsSent()[1]).toEqual(payoutsSent()[0]);
+  });
+  it("starts a new request after a refusal, but never after a try that was not confirmed", async () => {
+    const dialog = await bankDialog();
+    overrides.set(payoutKey, () => response({ error: "Amount exceeds available balance" }, 400));
+    await confirmPayout(dialog);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Payout failed: Amount exceeds available balance",
+    );
+    await confirmPayout(dialog);
+    await waitFor(() => expect(payoutsSent()).toHaveLength(2));
+    expect(payoutsSent()[1].amount).toBe(payoutsSent()[0].amount);
+    expect(payoutsSent()[1].idempotency_key).not.toBe(payoutsSent()[0].idempotency_key);
+    // A server error leaves the outcome open. A refusal that follows proves nothing about that first try.
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "200" } });
+    for (const status of [502, 429, 400, 409]) {
+      overrides.set(payoutKey, () => response({ error: `answer ${status}.` }, status));
+      await confirmPayout(dialog);
+      await screen.findByText(new RegExp(`Payout not confirmed: answer ${status}\\. It may`));
+    }
+    const keys = payoutsSent().filter((body) => body.amount === 200).map((body) => body.idempotency_key);
+    expect(keys).toHaveLength(4);
+    expect(new Set(keys).size).toBe(1);
+  });
+  const pageButton = (name) => screen.getByRole("button", { name, exact: true });
+  const balanceNow = (total_available, total_instant_available) =>
+    overrides.set("GET /api/admin/banking/balance", () =>
+      response({ total_available, total_pending: 0, total_instant_available }),
+    );
+  it("lets a try that was never confirmed be finished after its own payout emptied the balance", async () => {
+    let dialog = await bankDialog();
+    overrides.set(payoutKey, () => Promise.reject(new TypeError("Load failed")));
+    await confirmPayout(dialog);
+    await screen.findByText(/^Payout not confirmed: /);
+    // It went through after all: the balance read on close comes back empty.
+    balanceNow(0, 0);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("Instant: $0.00")).toBeInTheDocument();
+    // Standard stays on for its open try. Instant has nothing to send and no open try: it stays off.
+    expect(pageButton("Standard Payout")).toBeEnabled();
+    expect(pageButton("Instant Payout")).toBeDisabled();
+    dialog = await reopenBankDialog();
+    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(1500);
+    expect(dialog.getByRole("alert")).toHaveTextContent("Your last try at this amount was not confirmed.");
+    // Another amount is a new payout: the empty balance still refuses it.
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "1400" } });
+    expect(dialog.getByRole("button", { name: "Confirm Standard" })).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "1500" } });
+    overrides.set(payoutKey, () => response({ payout_id: "po_example", amount: 1500, status: "pending" }));
+    await confirmPayout(dialog);
+    await waitFor(() => expect(payoutsSent()).toHaveLength(2));
+    expect(payoutsSent()[1]).toEqual(payoutsSent()[0]);
+    // Confirmed, and nothing left to send: the button is off again.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(pageButton("Standard Payout")).toBeDisabled());
+  });
+  it("keeps Instant on offer for an instant try that was never confirmed, and comes back to its amount", async () => {
+    const instantKey = "POST /api/admin/banking/payouts/instant";
+    const instantSent = () => requests.filter((r) => r.key === instantKey).map((r) => r.body);
+    const instantDialog = async () => {
+      await waitFor(() => expect(pageButton("Instant Payout")).toBeEnabled());
+      fireEvent.click(pageButton("Instant Payout"));
+      return within(await screen.findByRole("dialog", { name: "Transfer Stripe Balance" }));
+    };
+    open(BankingPage);
+    await screen.findByText("Instant: $500.00");
+    let dialog = await instantDialog();
+    overrides.set(instantKey, () => Promise.reject(new TypeError("Load failed")));
+    fireEvent.click(dialog.getByRole("button", { name: "Confirm Instant" }));
+    await screen.findByText(/^Payout not confirmed: /);
+    // It went through after all: nothing is left to send instantly.
+    balanceNow(1000, 0);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await screen.findByText("Instant: $0.00");
+    dialog = await instantDialog();
+    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(500);
+    expect(dialog.getByRole("alert")).toHaveTextContent("Your last try at this amount was not confirmed.");
+    // Another method and amount, then back: Instant is still offered, and lands on the open try.
+    fireEvent.click(dialog.getByRole("button", { name: /Standard.*No instant fee/ }));
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "200" } });
+    fireEvent.click(dialog.getByRole("button", { name: /Instant.*fee/ }));
+    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(500);
+    overrides.set(instantKey, () => response({ payout_id: "po_example", amount: 500, status: "pending" }));
+    const confirm = dialog.getByRole("button", { name: "Confirm Instant" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(instantSent()).toHaveLength(2));
+    expect(instantSent()[1]).toEqual(instantSent()[0]);
+  });
+  it("reads the payouts list again after a payout, and treats the same amount as a new request next time", async () => {
+    let dialog = await bankDialog();
+    overrides.set(payoutKey, () => response({ payout_id: "po_example", amount: 1500, status: "pending" }));
+    const before = reads("payouts");
+    await confirmPayout(dialog);
+    await waitFor(() => expect(reads("payouts")).toBe(before + 1));
+    dialog = await reopenBankDialog();
+    await confirmPayout(dialog);
+    await waitFor(() => expect(payoutsSent()).toHaveLength(2));
+    expect(payoutsSent()[1].amount).toBe(payoutsSent()[0].amount);
+    expect(payoutsSent()[1].idempotency_key).not.toBe(payoutsSent()[0].idempotency_key);
+  });
+  it("shows an instant payout's amount as what arrives, with the fee beside it and not taken out of it", async () => {
+    const dialog = await bankDialog();
+    fireEvent.click(dialog.getByRole("button", { name: /Instant.*fee/ }));
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "100" } });
+    expect(dialog.getByText("Arrives at your bank").parentElement).toHaveTextContent("$100.00");
+    expect(
+      dialog.getByText("Instant fee estimate, from your Stripe balance").parentElement,
+    ).toHaveTextContent("$1.50");
+    expect(dialog.queryByText("Net Transfer")).toBeNull();
+    expect(dialog.queryByText("$98.50")).toBeNull();
+  });
   it("does not expose a zero balance or payout action after a failed balance read", async () => {
     overrides.set("GET /api/admin/banking/balance", () =>
       response({ error: "Balance unavailable" }, 503),
@@ -323,6 +485,41 @@ describe("Finance workflow preservation", () => {
       actual_amount: 119.5,
       notes: "Keep this note",
     });
+  });
+  it.each(["0", "-5", "0.001", "1e2"])("does not take %s as the amount the bank received", async (typed) => {
+    open(BankingPage);
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Banking section" }),
+      ).getByRole("button", { name: "Reconciliation" }),
+    );
+    await screen.findByLabelText("Actual Amount");
+    edit("Actual Amount", typed);
+    expect(screen.getByRole("button", { name: "Reconcile", exact: true })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Dollars and cents above $0");
+    edit("Actual Amount", "119.5");
+    expect(screen.getByRole("button", { name: "Reconcile", exact: true })).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it("takes a payout that took money out of the bank only with its minus sign", async () => {
+    overrides.set("GET /api/admin/banking/reconciliation", () =>
+      response({ payouts: [{ ...defaults["/api/admin/banking/reconciliation"].payouts[0], amount: -45 }] }),
+    );
+    open(BankingPage);
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "Banking section" }),
+      ).getByRole("button", { name: "Reconciliation" }),
+    );
+    await screen.findByLabelText("Actual Amount");
+    edit("Actual Amount", "45");
+    expect(screen.getByRole("button", { name: "Reconcile", exact: true })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("This payout took money out: type it with a minus sign");
+    edit("Actual Amount", "-45");
+    const key = "POST /api/admin/banking/reconciliation/payout-example";
+    overrides.set(key, () => response({ ok: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Reconcile", exact: true }));
+    await waitFor(() => expect(requests.find((r) => r.key === key)?.body).toEqual({ actual_amount: -45, notes: "" }));
   });
   it("shows each reconciliation payout's arrival day", async () => {
     open(BankingPage);
@@ -762,7 +959,7 @@ describe("Taxes overview", () => {
     );
     overrides.set("GET /api/admin/tax/accounts-receivable", () =>
       response({
-        summary: { total: 840, count: 6, over90: 120 },
+        summary: { total: 840, count: 6, over_90: 120 },
         invoices: [],
       }),
     );
@@ -781,7 +978,7 @@ describe("Taxes overview", () => {
   it("opens A/R tab from the Customer invoices summary tile", async () => {
     overrides.set("GET /api/admin/tax/accounts-receivable", () =>
       response({
-        summary: { total: 840, count: 6, over90: 0 },
+        summary: { total: 840, count: 6, over_90: 0 },
         invoices: [],
       }),
     );
@@ -901,7 +1098,8 @@ describe("Banking: Cash today card", () => {
     ).toBeInTheDocument();
     // an unknown card balance is no proof the card owes nothing
     expect(screen.getByText("Owed on card ••3333: balance unavailable (not counted)")).toBeInTheDocument();
-    expect(screen.getByText("—")).toBeInTheDocument();
+    // in the card: the Next payout tile shows its own dash when no payout is scheduled
+    expect(within(screen.getByText("Cash today").closest("section")).getByText("—")).toBeInTheDocument();
   });
 
   it("reads the card again after a payout succeeds, so the new payout shows as on the way", async () => {
@@ -952,13 +1150,12 @@ describe("Banking: Cash forecast tab", () => {
       opening: { bank_usd: 4321, partial: false, card_owed_usd: 0 }, expected_available: false, weeks: [],
       lowest: { booked: null, expected: null, booked_with_hire: null, expected_with_hire: null }, method: {}, missing: [],
     }));
-    window.history.pushState({}, "", "/admin/banking?tab=forecast");
-    try {
-      open(BankingPage);
-      expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
-    } finally {
-      window.history.pushState({}, "", "/");
-    }
+    render(
+      <MemoryRouter initialEntries={["/admin/banking?tab=forecast"]}>
+        <BankingPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
   });
 
   it("keeps the tab hidden when the inputs read answers 403", async () => {
@@ -968,5 +1165,140 @@ describe("Banking: Cash forecast tab", () => {
     await screen.findByText("Deposited");
     expect(nav().queryByRole("button", { name: "Cash forecast" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: /section/i })).not.toBeInTheDocument();
+  });
+});
+
+describe("Banking: sections, amounts and the export preview", () => {
+  const nav = () => within(screen.getByRole("navigation", { name: "Banking section" }));
+  const listKey = "GET /api/admin/banking/payouts";
+  function Where() {
+    return <output data-testid="where">{useLocation().search}</output>;
+  }
+  const openAt = (address) =>
+    render(
+      <MemoryRouter initialEntries={[address]}>
+        <BankingPage />
+        <Where />
+      </MemoryRouter>,
+    );
+
+  it("opens the section its link names, and keeps the rest of the address when the section changes", async () => {
+    openAt("/admin/banking?tab=cashflow&from=bell");
+    expect(await screen.findByText("Revenue In")).toBeVisible();
+    fireEvent.click(nav().getByRole("button", { name: "Exports" }));
+    expect(screen.getByTestId("where").textContent).toBe("?tab=exports&from=bell");
+    fireEvent.click(nav().getByRole("button", { name: "Payouts" }));
+    expect(screen.getByTestId("where").textContent).toBe("?tab=payouts&from=bell");
+    expect(await screen.findByText("Recent payouts")).toBeInTheDocument();
+  });
+
+  it("opens Payouts when the link names a section that does not exist", async () => {
+    openAt("/admin/banking?tab=nonsense");
+    expect(await screen.findByText("Recent payouts")).toBeInTheDocument();
+  });
+
+  it("shows a dash when no payout is scheduled, the instant amount, and no month count before it is read", async () => {
+    const release = hold("GET /api/admin/banking/stats");
+    open(BankingPage);
+    expect(await screen.findByText("Instant: $500.00")).toBeInTheDocument();
+    const next = screen.getByText("Next payout").parentElement;
+    expect(next).toHaveTextContent("—");
+    expect(next).toHaveTextContent("No payout scheduled");
+    expect(next).not.toHaveTextContent("$0.00");
+    expect(screen.queryByText(/payouts? this month/)).toBeNull();
+    await act(async () => release(response({ mtd_deposited: 100, payout_count: 1 })));
+    expect(await screen.findByText("1 payout this month")).toBeInTheDocument();
+  });
+
+  it("puts the minus sign before the dollar sign", async () => {
+    overrides.set(listKey, () =>
+      response({
+        payouts: [{ id: "payout-a", amount: 120, status: "paid", created_at_stripe: "2026-07-19T14:05:00.000Z" }],
+        total: 1,
+        page: 1,
+        pages: 1,
+      }),
+    );
+    overrides.set(`${listKey}/payout-a`, () =>
+      response({ payout: {}, transactions: [{ type: "refund", description: "Synthetic refund", amount: -45, fee: 0, net: -45 }] }),
+    );
+    open(BankingPage);
+    fireEvent.click(await screen.findByRole("button", { name: "Payout 7/19/2026, $120.00" }));
+    expect(await screen.findAllByText("-$45.00")).toHaveLength(2);
+    expect(screen.queryByText("$-45.00")).toBeNull();
+  });
+
+  it("does not leave a payout open when its page of the list is left and opened again", async () => {
+    overrides.set(listKey, () => {
+      const page = new URLSearchParams(requests.at(-1).query).get("page");
+      return response({
+        payouts: [{ id: `payout-page-${page}`, amount: 120, status: "paid", created_at_stripe: `2026-07-0${page}T14:05:00.000Z` }],
+        total: 21,
+        page: Number(page),
+        pages: 2,
+      });
+    });
+    overrides.set(`${listKey}/payout-page-1`, () => response({ payout: {}, transactions: [] }));
+    open(BankingPage);
+    fireEvent.click(await screen.findByRole("button", { name: "Payout 7/1/2026, $120.00" }));
+    expect(await screen.findByText("No transaction details available")).toBeInTheDocument();
+    expect(screen.getByText("1–20 of 21 payouts")).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next page", exact: true }));
+    await screen.findByRole("button", { name: "Payout 7/2/2026, $120.00" });
+    fireEvent.click(screen.getByRole("button", { name: "Previous page", exact: true }));
+    expect(await screen.findByRole("button", { name: "Payout 7/1/2026, $120.00" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("No transaction details available")).toBeNull();
+  });
+
+  it("previews the paid payouts the file will hold, with their count, and needs both days", async () => {
+    overrides.set(listKey, () =>
+      response({
+        payouts: [{ id: "payout-a", amount: 120, status: "paid", arrival_date: "2026-07-21T00:00:00.000Z" }],
+        total: 7,
+        page: 1,
+        pages: 2,
+      }),
+    );
+    openAt("/admin/banking?tab=exports");
+    expect(await screen.findByText("Newest 1 of 7 paid payouts in the file")).toBeInTheDocument();
+    const previews = () => requests.filter((r) => r.key === listKey);
+    expect(previews()[0].query).toContain("status=paid");
+    const before = previews().length;
+    edit("Start Date", "");
+    expect(screen.getByText("Pick a start date and an end date, start first.")).toBeInTheDocument();
+    expect(screen.queryByText(/paid payouts? in the file/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Generate & Download" })).toBeDisabled();
+    expect(previews()).toHaveLength(before);
+  });
+
+  it("builds the export days from the ET calendar", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    // 9 PM ET on Dec 31: already Jan 1 in UTC.
+    vi.setSystemTime(new Date("2027-01-01T02:00:00Z"));
+    try {
+      openAt("/admin/banking?tab=exports");
+      expect(await screen.findByLabelText("Start Date")).toHaveValue("2026-12-01");
+      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
+      fireEvent.click(screen.getByRole("button", { name: "Last Month" }));
+      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-11-01");
+      expect(screen.getByLabelText("End Date")).toHaveValue("2026-11-30");
+      fireEvent.click(screen.getByRole("button", { name: "This Quarter" }));
+      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-10-01");
+      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
+      fireEvent.click(screen.getByRole("button", { name: "YTD" }));
+      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-01-01");
+      vi.setSystemTime(new Date("2027-01-15T15:00:00Z"));
+      fireEvent.click(screen.getByRole("button", { name: "Last Month" }));
+      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-12-01");
+      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says so when no money moved between the cashflow dates", async () => {
+    openAt("/admin/banking?tab=cashflow");
+    expect(await screen.findByText("No money came in or went out between these dates.")).toBeInTheDocument();
   });
 });

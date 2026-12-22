@@ -104,13 +104,15 @@ function trainingSummary(rows) {
   };
 }
 
-// The block GET /licenses adds for one technician with a hire date.
-function technicianTrainingBlock(tech, trainingRows, today) {
+// The block GET /licenses adds for one technician with a hire date. A current certified operator is exempt from the two
+// class deadlines (482.091(10)), never from the ID card or the field days.
+function technicianTrainingBlock(tech, trainingRows, today, { certifiedOperator = false } = {}) {
+  const exempt = certifiedOperator ? { status: 'exempt' } : {};
   return {
     training: trainingSummary(trainingRows),
     idCard: idCardDeadline({ hireDate: tech.hire_date, appliedOn: tech.id_card_applied_on, issuedOn: tech.id_card_issued_on, today }),
-    classroom: classroomDeadline({ issuedOn: tech.id_card_issued_on, doneOn: tech.classroom_hours_done_on, today }),
-    renewalTraining: renewalTrainingDeadline({ licenseExpiry: tech.license_expiry, doneOn: tech.renewal_training_done_on, today }),
+    classroom: { ...classroomDeadline({ issuedOn: tech.id_card_issued_on, doneOn: tech.classroom_hours_done_on, today }), ...exempt },
+    renewalTraining: { ...renewalTrainingDeadline({ licenseExpiry: tech.license_expiry, doneOn: tech.renewal_training_done_on, today }), ...exempt },
   };
 }
 
