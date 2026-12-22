@@ -132,6 +132,14 @@ describe('GET /admin/tax/revenue/quarterly-estimate', () => {
     expect(queues.tax_filing_calendar).toBeUndefined();
   });
 
+  test('the estimate note points at the Expenses tab and names no database table', async () => {
+    stageRevenueWindow();
+    stage('expenses', { total: '5000' });
+    const res = await get('/admin/tax/revenue/quarterly-estimate?quarter=Q1&year=2026');
+    expect(res.body.note).toContain('Deductions count only the expenses on the Expenses tab:');
+    expect(res.body.note).not.toMatch(/-table\b|[a-z]+\.[a-z]+_[a-z_]+/);
+  });
+
   test('Q2 credits prior filed/paid 1040-ES payments against the required cumulative', async () => {
     stageRevenueWindow();
     stage('expenses', { total: '5000' });
@@ -200,6 +208,13 @@ describe('revenue basis agreement across surfaces', () => {
     expect(res.body.totalRevenue).toBe(30000);
     expect(res.body.taxCollected).toBe(700); // no longer a hard-coded null
     expect(res.body.taxOwed).toBeNull(); // still not computable from portal data
+  });
+
+  test('the reconcile note explains both figures in plain words and names no database table or column', async () => {
+    stageRevenueWindow();
+    const res = await get('/admin/tax/revenue/reconcile?month=2026-03');
+    expect(res.body.note).toContain('Tax collected is the sales tax charged on invoices paid this month (commercial customers).');
+    expect(res.body.note).not.toMatch(/[a-z]+\.[a-z]+_[a-z_]+/);
   });
 
   test('buildPnlReport nets the same sales tax out of service revenue and discloses it', async () => {
