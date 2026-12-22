@@ -1,6 +1,7 @@
 import { Textarea, CardBody, cn } from "../../../components/ui";
 import { RotateCcw, CheckCircle2, XCircle, Link2, GitPullRequest } from "lucide-react";
 import {
+  codeWords,
   DecisionButtons,
   Tag,
   linkTagTone,
@@ -164,7 +165,7 @@ export default function LinksTab({
                       </div>
                     </div>
                     <Tag tone={linkTagTone(item.status)} className="shrink-0">
-                      {String(item.status || "").replace(/_/g, " ")}
+                      {codeWords(item.status)}
                     </Tag>
                   </div>
                   <div className="mt-2 grid grid-cols-1 gap-0.5 text-14 text-zinc-500">

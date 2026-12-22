@@ -2,6 +2,7 @@ import { AlertTriangle, CheckCircle2, RotateCcw, XCircle, RefreshCw, Search, Fil
 import { Button, Textarea, cn, CardBody } from "../../../components/ui";
 import { useMemo } from "react";
 import {
+  codeWords,
   Section,
   formatDate,
   DecisionButtons,
@@ -244,7 +245,7 @@ function ContentDetail({
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
           <Tag>{ACTIVITY_STATUSES[selected.status] || selected.status}</Tag>
-          <Tag>{String(selected.action_type || "").replace(/_/g, " ")}</Tag>
+          <Tag>{codeWords(selected.action_type)}</Tag>
           {run.shadow_mode && <Tag>shadow</Tag>}
           {isNamedCompetitor(selected) && <Tag tone="forest">Named competitor</Tag>}
         </div>
@@ -329,7 +330,7 @@ function ActivityRow({ item, selectedId, openContent }) {
       </div>
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         <Tag>{ACTIVITY_STATUSES[item.status] || item.status}</Tag>
-        <Tag>{String(item.action_type || "").replace(/_/g, " ")}</Tag>
+        <Tag>{codeWords(item.action_type)}</Tag>
         <Tag tone={gt.tone}>{gt.label}</Tag>
         <span className="text-14 tabular-nums text-zinc-500">Score {item.final_score ?? item.score ?? "—"}</span>
         <span className="ml-auto text-14 text-zinc-400">{formatDate(item.updated_at || item.completed_at)}</span>
