@@ -1837,17 +1837,14 @@ function Pipeline({
                     </Tag></div>
                   </TD>
                   <TD data-label="Last service">
-                    <div className="min-w-0">
                     <div className="text-ui-body text-zinc-900">
                       {c.lastSvc}
                     </div>
                     <div className="text-ui-body text-zinc-900">
                       {c.lastDate} · {c.daysAgo}d ago
                     </div>
-                    </div>
                   </TD>
                   <TD data-label="Step">
-                    <div className="min-w-0">
                     {c.sequence ? (
                       <>
                         <Tag type="blu">
@@ -1862,7 +1859,6 @@ function Pipeline({
                     ) : (
                       <span className="text-zinc-900 text-ui-body">—</span>
                     )}
-                    </div>
                   </TD>
                   <TD className="whitespace-nowrap">
                     <div className="flex gap-[4px] justify-end">
