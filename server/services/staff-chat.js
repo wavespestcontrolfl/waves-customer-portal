@@ -12,6 +12,7 @@ const logger = require('./logger');
 const PhotoService = require('./photos');
 const { validCalendarDate } = require('../utils/datetime-et');
 const { isFullAccessEmail } = require('./intelligence-bar/ib-access');
+const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BODY_MAX = 2000;
@@ -40,11 +41,24 @@ async function shape(row) {
   };
 }
 
-async function threadMessages(technicianId) {
+async function threadRows(technicianId) {
   const rows = await messageRows().where('m.technician_id', technicianId)
     .orderBy([{ column: 'm.created_at', order: 'desc' }, { column: 'm.id', order: 'desc' }]).limit(THREAD_LIMIT);
-  return Promise.all(rows.reverse().map(shape));
+  return rows.reverse();
 }
+
+// The rule every technician read of a customer follows: their own visit, current or recent, not called off.
+const currentVisits = (technicianId) => technicianCurrentVisitFilter({ techRole: 'technician', technicianId }, db('scheduled_services'));
+
+// What the technician is shown: a customer's name goes when that visit is no longer theirs. The message stays, and the
+// owner still sees whose stop it was.
+async function shapeForTechnician(technicianId, rows) {
+  const visitIds = rows.map((row) => row.scheduled_service_id).filter(Boolean);
+  const current = new Set(visitIds.length ? await currentVisits(technicianId).whereIn('id', visitIds).pluck('id') : []);
+  return Promise.all(rows.map((row) => shape(current.has(row.scheduled_service_id) ? row : { ...row, first_name: null, last_name: null })));
+}
+
+const technicianThread = async (technicianId) => shapeForTechnician(technicianId, await threadRows(technicianId));
 
 // The stops Today groups by driveway (routeStops.js): customer, property, day, and the earliest start in minutes.
 function drivewayStop([customerId, propertyId, day, minute]) {
@@ -63,11 +77,11 @@ function stopWhere(stopKey) {
 }
 
 // stopKey is Today's key for the open stop: "row:<scheduled service id>", "visit:<visit id>" or "driveway:…".
-// A stop that is not on this technician's own schedule is left off: the question still goes.
+// A stop that is not this technician's own current visit is left off: the question still goes.
 async function ownVisitId(technicianId, stopKey) {
   const where = stopWhere(stopKey);
   if (!where) return null;
-  const visit = await db('scheduled_services').where({ ...where, technician_id: technicianId }).first('id');
+  const visit = await currentVisits(technicianId).where(where).first('id');
   return visit?.id || null;
 }
 
@@ -152,7 +166,7 @@ async function askOwner({ technicianId, technicianName, stopKey, ...message }) {
       body: pushBody(row), tag: `staff-chat:${row.id}`, url: `/admin/communications#tab=sms&staff=${technicianId}`,
     })).catch((err) => logger.warn(`[staff-chat] owner lookup failed: ${err.code || err.name}`));
   }
-  return shape(row);
+  return (await shapeForTechnician(technicianId, [row]))[0];
 }
 
 async function answerTechnician({ technicianId, ownerId, ...message }) {
@@ -196,7 +210,7 @@ async function listThreads() {
 async function getThread(technicianId) {
   if (!UUID_RE.test(String(technicianId))) throw refuse(404, 'not_found');
   const technician = await db('technicians').where({ id: technicianId }).first('id', 'name');
-  const messages = technician ? await threadMessages(technicianId) : [];
+  const messages = technician ? await Promise.all((await threadRows(technicianId)).map(shape)) : [];
   if (!messages.length) throw refuse(404, 'not_found');
   return { technician, messages };
 }
@@ -210,4 +224,4 @@ async function markRead(technicianId, messageId) {
     .update({ read_at: db.fn.now() });
 }
 
-module.exports = { MAX_PHOTOS, threadMessages, askOwner, answerTechnician, gotIt, listThreads, getThread, markRead };
+module.exports = { MAX_PHOTOS, technicianThread, askOwner, answerTechnician, gotIt, listThreads, getThread, markRead };

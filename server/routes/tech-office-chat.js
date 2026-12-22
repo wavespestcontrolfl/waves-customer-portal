@@ -32,7 +32,7 @@ const handle = (fn) => async (req, res, next) => {
 };
 
 router.get('/', handle(async (req, res) => {
-  res.json({ enabled: true, messages: await staffChat.threadMessages(req.technicianId) });
+  res.json({ enabled: true, messages: await staffChat.technicianThread(req.technicianId) });
 }));
 
 router.post('/', staffChatUpload, handle(async (req, res) => {

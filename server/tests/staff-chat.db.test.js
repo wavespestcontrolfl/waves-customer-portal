@@ -193,6 +193,29 @@ describeDb('Message office', () => {
     expect(sent.body.message.visitLabel).toBeNull();
   });
 
+  test.each([
+    ['called off', () => ({ status: 'cancelled' })],
+    ['given to another technician', () => ({ technician_id: staff.other.id })],
+    ['older than the technician access window', () => ({ scheduled_date: '2020-01-06' })],
+  ])("a visit %s: its customer's name leaves the technician's thread, and the owner keeps it", async (_case, change) => {
+    const clientId = crypto.randomUUID();
+    const stopKey = `row:${visitId}`;
+    const thread = async (who, url) => (await get(who, url)).body.messages.map((message) => message.visitLabel);
+    expect((await ask('tech', { clientId, stopKey })).body.message.visitLabel).toBe('Dana Sample');
+    expect(await thread('tech', '/api/tech/office-chat')).toEqual(['Dana Sample']);
+
+    await db('scheduled_services').where({ id: visitId }).update(change());
+    try {
+      expect(await thread('tech', '/api/tech/office-chat')).toEqual([null]);
+      // A resend answers with the saved message under the same rule, and a new question from that stop goes without it.
+      expect((await ask('tech', { clientId, stopKey })).body.message.visitLabel).toBeNull();
+      expect((await ask('tech', { stopKey })).body.message.visitLabel).toBeNull();
+      expect(await thread('owner', `/api/admin/staff-chat/threads/${staff.tech.id}`)).toEqual(['Dana Sample', null]);
+    } finally {
+      await db('scheduled_services').where({ id: visitId }).update({ status: 'pending', technician_id: staff.tech.id, scheduled_date: '2030-01-07' });
+    }
+  });
+
   test('an empty message, a non-photo and a fifth photo are refused in plain words', async () => {
     expect((await ask('tech', { body: '  ' })).body.error).toBe('Type a message or add a photo.');
     expect((await ask('tech', {}, ['application/pdf'])).status).toBe(415);
