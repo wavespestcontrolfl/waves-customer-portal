@@ -211,7 +211,9 @@ function oneTimeBits(bundle, { planQuoted }) {
   const fees = [...listed, bundle.rodentBaitSetupFee, bundle.mistingInstallFee, bundle.palmLabTestFee].filter(priced);
   const feeServices = new Set(fees.map((fee) => fee.service).filter(Boolean));
   const breakdown = bundle.oneTimeBreakdown || {};
-  const work = (breakdown.items || []).filter((row) => Number(row?.amount) && !feeServices.has(row.service));
+  // An alternative to the plan keeps every row: a first-visit charge can be owed on either path.
+  const instead = planQuoted && breakdown.choiceAligned === true;
+  const work = (breakdown.items || []).filter((row) => Number(row?.amount) && (instead || !feeServices.has(row.service)));
   const bits = fees.map((fee) => `one-time charge${planQuoted ? ' with the plan' : ''}: ${say(fee, 'setup')}`
     + (fee.waivedWithPrepay === true ? ' (waived if they prepay the year)' : ''));
   if (breakdown.quoteRequired === true) {
@@ -224,7 +226,6 @@ function oneTimeBits(bundle, { planQuoted }) {
   const total = !planQuoted && !fees.length && !(breakdown.items || []).length ? Number(bundle.anchorOneTimePrice) : itemized;
   if (!(total > 0)) return bits;
   const names = work.filter(priced).map((row) => promptSafeUntrusted(row.label || row.name, 60)).filter(Boolean).slice(0, 6).join(', ');
-  const instead = planQuoted && breakdown.choiceAligned === true;
   bits.push(`${instead ? 'OR, instead of the plan, ' : ''}one-time work${names ? ` (${names})` : ''} totalling ${fmtMoney(total)}`);
   return bits;
 }

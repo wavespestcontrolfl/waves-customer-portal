@@ -423,6 +423,14 @@ describe('get_open_estimates — SENT-price doctrine', () => {
     expect(out).not.toContain('$328');
   });
 
+  test('a first-visit charge owed on either path stays in the alternative total', async () => {
+    const roach = { service: 'pest_initial_roach', label: 'Cockroach treatment', amount: 119 };
+    const out = await say({ show_one_time_option: true }, { firstVisitFees: [roach],
+      oneTimeBreakdown: { items: [{ service: 'one_time_pest', label: 'One-Time Pest Control', amount: 202 }, roach], total: 321, choiceAligned: true } });
+    expect(out).toContain('one-time charge with the plan: Cockroach treatment $119');
+    expect(out).toContain('OR, instead of the plan, one-time work (One-Time Pest Control, Cockroach treatment) totalling $321');
+  });
+
   test('a one-time-only estimate speaks its net total and no plan', async () => {
     const out = await say({ monthly_total: 0, annual_total: 0, onetime_total: 1465.4 }, {
       frequencies: [{ key: 'quarterly', monthly: 0, annual: 0, perServiceTreatments: [] }], firstVisitFees: [], setupFee: null,
