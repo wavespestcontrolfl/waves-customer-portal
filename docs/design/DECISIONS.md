@@ -3772,6 +3772,12 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints, payloads, every existing confirmation, the exam poll, gate warnings and the intent filter's request. Reject and Dismiss still act without a confirmation; adding one is a behavior change and ships separately.
 **Revisit if** the page is still too long on a phone: it holds six sections, and splitting them into tabs must not hide a pending voice review.
 
+## 2026-12-22 — Agents Shadow: every write asks first
+
+**Decision** Reject, Dismiss, Resume and the shadow/suggest switch now use the tab's existing confirmation, as Approve, Accept and Enable auto-send already did (owner OK 2026-12-22). Each dialog states the effect: a rejected profile or dismissed proposal cannot be brought back, and Resume makes paid AI calls.
+**Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
+**Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.
+
 ## 2026-12-22 — Section rows: the Taxes look on every desktop page
 
 **Decision** The owner picked the Taxes section row for every lane: a white card, blue text and a blue underline in place of the tinted tray and filled box. `admin-waves.css` applies it to `ui-workspace-nav`; a second row closes the same card. Recruiting's stages move from `Tabs` into `AdminCommandHeader` sections, so they match Staff on phones and desktop.
