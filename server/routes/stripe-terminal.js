@@ -333,17 +333,23 @@ function getHandoffSecret() {
 // or unlinked balances stay admin-only, except the annual prepay invoice of a
 // customer on the route of a technician who handles billing (tech-billing.js,
 // owner 2026-12-22). Admins pass unscoped.
+// Which of the technician's own visits proves it: the invoice's visit, or for that
+// prepay invoice (it has no visit) any visit of the customer. Null = never collectible.
+async function collectionVisitWhere(req, invoice, conn = db) {
+  if (!invoice?.customer_id) return null;
+  if (invoice.scheduled_service_id) return { 'scheduled_services.id': invoice.scheduled_service_id, customer_id: invoice.customer_id };
+  const { techPrepayInvoice } = require('../services/tech-billing');
+  return (await techPrepayInvoice(req, invoice, conn)) ? { customer_id: invoice.customer_id } : null;
+}
+
 async function technicianMayCollectInvoice(req, invoice) {
   if (req.techRole !== 'technician') return true;
-  if (!invoice?.customer_id) return false;
-  if (!invoice.scheduled_service_id) return require('../services/tech-billing').techMayCollectPrepay(req, invoice);
+  const visitWhere = await collectionVisitWhere(req, invoice);
+  if (!visitWhere) return false;
   const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
   const assigned = await technicianCurrentVisitFilter(
     req,
-    db('scheduled_services').where({
-      'scheduled_services.id': invoice.scheduled_service_id,
-      customer_id: invoice.customer_id,
-    }),
+    db('scheduled_services').where(visitWhere),
   ).first('scheduled_services.id');
   return !!assigned;
 }
@@ -351,15 +357,12 @@ async function technicianMayCollectInvoice(req, invoice) {
 // Re-judge own-visit scope under row lock; pass { noWait: true } when holding the invoice lock.
 async function technicianMayCollectInvoiceLocked(trx, req, invoice, { noWait = false } = {}) {
   if (req.techRole !== 'technician') return true;
-  if (!invoice?.customer_id) return false;
-  if (!invoice.scheduled_service_id) return require('../services/tech-billing').techMayCollectPrepay(req, invoice, trx);
+  const visitWhere = await collectionVisitWhere(req, invoice, trx);
+  if (!visitWhere) return false;
   const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
   let query = technicianCurrentVisitFilter(
     req,
-    trx('scheduled_services').where({
-      'scheduled_services.id': invoice.scheduled_service_id,
-      customer_id: invoice.customer_id,
-    }),
+    trx('scheduled_services').where(visitWhere),
   ).forUpdate();
   if (noWait && typeof query.noWait === 'function') query = query.noWait();
   try {

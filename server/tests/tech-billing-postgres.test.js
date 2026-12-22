@@ -36,7 +36,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
   beforeAll(() => {
     const url = new URL(process.env.DATABASE_URL);
     if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Use a disposable local or CI database');
-    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } });
     require('../models/db').connection = database;
     require('../routes/admin-invoices');
     require('../routes/admin-schedule');
@@ -141,14 +141,52 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     for (const call of [...calls(own), ['GET', '/schedule/annual-prepay-availability']]) expect((await request(...call)).status).toBe(403);
   });
 
-  test('Tap to Pay reaches a route customer\'s prepay invoice, not an ordinary unlinked one', async () => {
-    const { techMayCollectPrepay } = require('../services/tech-billing');
-    const req = { techRole: 'technician', technicianId: mockTech.id, technician: mockTech };
-    const invoice = await invoiceFor(mockTech.id);
-    await expect(techMayCollectPrepay(req, invoice, trx)).resolves.toBe(false);
-    await trx('annual_prepay_terms').insert({
-      id: randomUUID(), customer_id: invoice.customer_id, prepay_invoice_id: invoice.id, term_start: '2026-12-22', term_end: '2027-12-22', status: 'payment_pending',
+  describe('Tap to Pay on the prepay invoice (no visit on it)', () => {
+    const { technicianMayCollectInvoice, technicianMayCollectInvoiceLocked } = require('../routes/stripe-terminal')._test;
+    const asTech = (technicianRow) => ({ techRole: 'technician', technicianId: technicianRow.id, technician: technicianRow });
+    const both = async (req, invoice) => [await technicianMayCollectInvoice(req, invoice), await technicianMayCollectInvoiceLocked(trx, req, invoice)];
+    async function prepayInvoiceFor(technicianId) {
+      const invoice = await invoiceFor(technicianId);
+      await trx('annual_prepay_terms').insert({
+        id: randomUUID(), customer_id: invoice.customer_id, prepay_invoice_id: invoice.id, term_start: '2026-12-22', term_end: '2027-12-22', status: 'payment_pending',
+      });
+      return invoice;
+    }
+
+    test('needs a prepay term, the switch and the customer on the route', async () => {
+      expect(await both(asTech(mockTech), await invoiceFor(mockTech.id))).toEqual([false, false]);
+      const invoice = await prepayInvoiceFor(mockTech.id);
+      expect(await both(asTech(mockTech), invoice)).toEqual([true, true]);
+      expect(await both(asTech({ ...mockTech, can_manage_billing: false }), invoice)).toEqual([false, false]);
+      expect(await both(asTech(await technician(true)), invoice)).toEqual([false, false]);
     });
-    await expect(techMayCollectPrepay(req, invoice, trx)).resolves.toBe(true);
+
+    test('holds the visit until the payment is created, and answers visit_busy when somebody is editing it', async () => {
+      // Committed rows: a second connection must see them. Removed below.
+      await trx.rollback();
+      trx = database;
+      require('../models/db').connection = database;
+      let invoice; let tech; let first; let second;
+      try {
+        tech = await technician(true);
+        invoice = await prepayInvoiceFor(tech.id);
+        first = await database.transaction();
+        second = await database.transaction();
+        await expect(technicianMayCollectInvoiceLocked(first, asTech(tech), invoice, { noWait: true })).resolves.toBe(true);
+        await expect(technicianMayCollectInvoiceLocked(second, asTech(tech), invoice, { noWait: true }))
+          .rejects.toMatchObject({ statusCode: 409, code: 'visit_busy' });
+      } finally {
+        await first?.rollback();
+        await second?.rollback();
+        if (invoice) {
+          await database('annual_prepay_terms').where({ customer_id: invoice.customer_id }).del();
+          await database('invoices').where({ id: invoice.id }).del();
+          await database('scheduled_services').where({ customer_id: invoice.customer_id }).del();
+          await database('customers').where({ id: invoice.customer_id }).del();
+        }
+        if (tech) await database('technicians').where({ id: tech.id }).del();
+        trx = null;
+      }
+    });
   });
 });

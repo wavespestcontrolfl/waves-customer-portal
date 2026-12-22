@@ -35,7 +35,6 @@ const express = require('express');
 const InvoiceService = require('../services/invoice');
 const logger = require('../services/logger');
 const router = require('../routes/admin-invoices');
-const { techMayCollectPrepay } = require('../services/tech-billing');
 
 const INVOICE_ID = '11111111-2222-4333-8444-555555555555';
 const INVOICE = {
@@ -142,17 +141,5 @@ describe('what the technician\'s action does', () => {
     expect(res.body.invoice.token).toBe('pay-link-token');
     expect(mockRecord.mock.calls[0][1]).not.toHaveProperty('requireSelfPay');
     expect(mockNotify).not.toHaveBeenCalled();
-  });
-});
-
-describe('Tap to Pay on an annual prepay invoice', () => {
-  const invoice = { id: INVOICE_ID, customer_id: 'cust-1', scheduled_service_id: null };
-  test('needs the switch, a prepay term and the customer on the route', async () => {
-    await expect(techMayCollectPrepay(tech(true), invoice)).resolves.toBe(false);
-    mockState.tables.annual_prepay_terms = { id: 'term-1' };
-    await expect(techMayCollectPrepay(tech(true), invoice)).resolves.toBe(true);
-    await expect(techMayCollectPrepay(tech(false), invoice)).resolves.toBe(false);
-    mockState.onRoute = false;
-    await expect(techMayCollectPrepay(tech(true), invoice)).resolves.toBe(false);
   });
 });

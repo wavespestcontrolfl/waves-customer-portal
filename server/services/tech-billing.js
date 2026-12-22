@@ -9,7 +9,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { isTechnicianRequest, technicianServicesCustomer, technicianCurrentVisitFilter } = require('./technician-visit-scope');
+const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
 
 function techHandlesBilling(req) {
   return isTechnicianRequest(req)
@@ -43,13 +43,11 @@ function billingAccess(customerOf) {
 }
 
 // Tap to Pay on an annual prepay invoice: the on-site switch mints it with no visit link, so the
-// terminal's own-visit rule cannot match it. `conn` is the caller's transaction when it holds one.
-async function techMayCollectPrepay(req, invoice, conn = db) {
-  if (!techHandlesBilling(req) || !invoice?.id || !invoice.customer_id) return false;
-  const term = await conn('annual_prepay_terms').where({ prepay_invoice_id: invoice.id }).first('id');
-  if (!term) return false;
-  const visit = await technicianCurrentVisitFilter(req, conn('scheduled_services').where({ customer_id: invoice.customer_id })).first('id');
-  return !!visit;
+// terminal's own-visit rule cannot match it. True = this technician may take such an invoice for a
+// customer on their route; the terminal proves (and locks) the visit itself (stripe-terminal.js).
+async function techPrepayInvoice(req, invoice, conn = db) {
+  if (!techHandlesBilling(req)) return false;
+  return !!(await conn('annual_prepay_terms').where({ prepay_invoice_id: invoice.id }).first('id'));
 }
 
 // The invoice as this caller may see it: a technician's copy carries no pay link and no notes.
@@ -84,5 +82,5 @@ async function alertTechBilling(req, { invoice, what, did }) {
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, techMayCollectPrepay, alertTechBilling, invoiceForCaller, money, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, techPrepayInvoice, alertTechBilling, invoiceForCaller, money, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };
