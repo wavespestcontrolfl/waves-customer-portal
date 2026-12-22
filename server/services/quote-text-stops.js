@@ -37,6 +37,13 @@ const SELF_SERVE_LEADS = ['form_submission', 'quote_wizard', 'lawn_diagnostic', 
 const digitsOf = (value) => String(value || '').replace(/\D/g, '').slice(-10);
 const last10Is = (column) => `RIGHT(regexp_replace(COALESCE(${column}, ''), '[^0-9]', '', 'g'), 10) = ?`;
 
+async function leadStop(conn, leadId, phoneDigits) {
+  const lead = await conn('leads').where({ id: leadId }).first('phone', conn.raw("extracted_data->>'address_unverified' AS address_flag"));
+  if (digitsOf(lead?.phone) !== phoneDigits) return 'phone_changed';
+  // A county flag kept only on the lead: booking refuses that address.
+  return lead.address_flag ? 'quote_closed' : null;
+}
+
 // Is the link still theirs and still live? The office can correct a phone on the
 // lead or the customer and not on the quote: this number may then be a stranger's.
 // A draft's link is a booking link: a later run or an edit can end that.
@@ -45,8 +52,8 @@ async function linkStop(conn, estimate, { leadId, phoneDigits, openStatuses }) {
     || !openStatuses.includes(estimate.status) || digitsOf(estimate.customer_phone) !== phoneDigits) return 'quote_closed';
   if (estimate.status === 'draft' && !wizardDraftSelfServeBookable(estimate)) return 'not_bookable';
   if (estimate.staff_at) return 'staff_contact';
-  const lead = await conn('leads').where({ id: leadId }).first('phone');
-  if (digitsOf(lead?.phone) !== phoneDigits) return 'phone_changed';
+  const lead = await leadStop(conn, leadId, phoneDigits);
+  if (lead) return lead;
   // A number taken off the customer counts as changed too.
   return !estimate.customer_id || (await recipientStillCurrent(estimate.customer_id, phoneDigits, conn)).ok ? null : 'phone_changed';
 }

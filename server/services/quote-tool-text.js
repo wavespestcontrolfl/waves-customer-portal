@@ -37,7 +37,8 @@ function renderWizardText({ firstName, serviceLabel, link, leadId }, opts) {
 // The wait: one row per phone, so a phone has one quote text pending at most.
 // Every new price starts the 10 minutes again. Kept as it is: a quote whose text
 // was already decided, either way, and a phone texted in the last 24 hours
-// ('sending' = nobody knows whether it went, so it counts as texted).
+// ('sending' = nobody knows whether it went, so it counts as texted; a booking
+// start can replace it, so that counts too).
 async function queueWizardText({ to, leadId, estimateId, serviceLabel, link, published }, conn = db, now = new Date()) {
   const details = JSON.stringify({ serviceLabel, link, published });
   const dueAt = new Date(now.getTime() + WAIT_MS);
@@ -47,7 +48,7 @@ async function queueWizardText({ to, leadId, estimateId, serviceLabel, link, pub
        estimate_id = EXCLUDED.estimate_id, details = EXCLUDED.details, due_at = EXCLUDED.due_at,
        outcome = NULL, decided_at = NULL, twilio_sid = NULL
      WHERE t.outcome IS NULL OR (t.estimate_id <> EXCLUDED.estimate_id
-       AND (t.outcome NOT IN ('sending', 'sent') OR t.decided_at < ?))
+       AND (t.outcome NOT IN ('sending', 'sent', 'checkout_started') OR t.decided_at < ?))
      RETURNING phone_digits`,
     [last10(to), to, leadId, estimateId, details, dueAt, new Date(now.getTime() - DAY_MS)],
   );
@@ -81,10 +82,14 @@ async function dropWaiting(to, conn = db) {
 
 // They started to book a one-time visit: the booking page keeps no record of that
 // itself (booking.js /capture-intent). This quote's text never goes. Never throws.
-async function bookingStarted(phone) {
+async function bookingStarted({ phone, estimateId, estimateToken }) {
   try {
     // Also a row on its way out: the last check sees it is no longer 'sending'.
-    await db(TEXTS).where({ phone_digits: last10(phone) }).where((q) => q.whereNull('outcome').orWhere({ outcome: 'sending' }))
+    // Their quote's text too when they book with another phone (its signed link proves the quote).
+    const { verifyEstimateHandoffToken } = require('../utils/estimate-handoff-token');
+    const theirs = (q) => (verifyEstimateHandoffToken(estimateId, estimateToken) ? q.orWhere({ estimate_id: estimateId }) : q);
+    await db(TEXTS).where((q) => theirs(q.where({ phone_digits: last10(phone) })))
+      .where((q) => q.whereNull('outcome').orWhere({ outcome: 'sending' }))
       .update({ outcome: 'checkout_started', decided_at: new Date() });
   } catch (err) {
     logger.warn(`[quote-tool-text] booking start not recorded: ${err.code || err.name || 'error'}`);

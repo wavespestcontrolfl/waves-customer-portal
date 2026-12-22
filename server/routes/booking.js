@@ -8123,7 +8123,9 @@ router.post('/capture-intent', captureIntentLimiter, captureIntentHourlyLimiter,
     // change createSelfBooking's recurring decision for those sources).
     if (isOneTimeBookingSource(b.source) || RECOVERY_SKIP_SOURCES.has(String(b.source || '').trim())) {
       // Still a person who is booking: their waiting quote text does not go.
-      await require('../services/quote-tool-text').bookingStarted(b.new_customer?.phone || b.phone);
+      await require('../services/quote-tool-text').bookingStarted({
+        phone: b.new_customer?.phone || b.phone, estimateId: b.pricing_estimate_id, estimateToken: b.estimate_token,
+      });
       return accepted('estimate_source');
     }
 

@@ -5,6 +5,7 @@
 // the real last check. No network, no spend, no customer.
 // CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
 const SKIP = !process.env.DATABASE_URL;
+process.env.ESTIMATE_HANDOFF_SECRET = process.env.ESTIMATE_HANDOFF_SECRET || 'quote-text-handoff-secret';
 const postgres = SKIP ? describe.skip : describe;
 let mockConnection;
 jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), {
@@ -22,6 +23,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({
 const { createHash, randomUUID } = require('node:crypto');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { withdrawFlaggedPublications } = require('../services/website-quote-withdrawal');
+const { mintEstimateHandoffToken } = require('../utils/estimate-handoff-token');
 const { bookingStarted, processWizardTexts, waitAgain, wizardPriceShown } = require('../services/quote-tool-text');
 
 const MINUTE = 60000;
@@ -148,6 +150,8 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     ['the quote is declined', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ status: 'declined' })],
     ['the quote is archived', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ archived_at: new Date() })],
     ['the address is on hold', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ estimate_data: JSON.stringify({ addressUnverified: true }) })],
+    ['a county flag on the address is on the lead only', 'quote_closed', () => trx('leads').where({ id: leadId })
+      .update({ extracted_data: JSON.stringify({ address_unverified: { reason: 'synthetic' } }) })],
     ['the office corrected the phone on the lead', 'phone_changed', () => trx('leads').where({ id: leadId }).update({ phone: '+19415550199' })],
     ['the office took the phone off the customer', 'phone_changed', () => trx('customers').where({ id: customerId }).update({ phone: '' })],
     ['the customer was deleted', 'phone_changed', () => trx('customers').where({ id: customerId }).update({ deleted_at: new Date() })],
@@ -232,16 +236,30 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
 
   test('they started to book a one-time visit: no text, then or later', async () => {
     await priceShown();
-    await bookingStarted(digits);
+    await bookingStarted({ phone: digits });
     expect(await run()).toEqual({});
     await priceShown();
     expect(await run(30)).toEqual({});
+    expect(await row()).toMatchObject({ outcome: 'checkout_started' });
+    // …nor does another quote's, for a day: a text of unknown fate may stand behind this row.
+    await trx('estimates').where({ id: quoteId }).update({ archived_at: new Date() });
+    quoteId = await estimate();
+    await priceShown();
+    expect(await run(30)).toEqual({});
+    expect(sent).toHaveLength(0);
+  });
+
+  test('they book a one-time visit with another phone: only the signed link of the quote stops its text', async () => {
+    await priceShown();
+    await bookingStarted({ phone: '9415550199', estimateId: quoteId, estimateToken: 'made-up' });
+    expect((await row()).outcome).toBeNull();
+    await bookingStarted({ phone: '9415550199', estimateId: quoteId, estimateToken: mintEstimateHandoffToken(quoteId) });
     expect(await row()).toMatchObject({ outcome: 'checkout_started' });
   });
 
   test('they started to book a one-time visit while the text was on its way out: the last check stops it', async () => {
     await priceShown();
-    beforeProvider = () => bookingStarted(phone);
+    beforeProvider = () => bookingStarted({ phone });
     expect(await run()).toEqual({ checkout_started: 1 });
     // …and it stays stopped when the same quote is priced again.
     beforeProvider = async () => {};
