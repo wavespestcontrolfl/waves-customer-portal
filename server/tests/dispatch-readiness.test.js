@@ -136,3 +136,36 @@ test('the rig is never a readiness issue; only a missing carrier from BOTH sourc
   expect(summary({ ...dilution, planMix: { ratePer1000: 2 } }, noCarrier).issues).toContainEqual({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
   expect(summary({ ...dilution, planMix: { ratePer1000: 2 } }, { calibrated: true, source: 'protocol_default' }).issues.some(issue => issue.kind === 'carrier')).toBe(false);
 });
+
+// Owner 2026-12-22: the phone card shows one bar and one Order button per product.
+describe('the stock list behind the phone card slides', () => {
+  const item = (name, change = {}, extra = {}) => ({ selected: true, planMix: null, product: { ...product, id: name, name, inventory_on_hand: 0, ...change }, ...extra });
+  const stock = (...lines) => dispatchReadiness({ ...base, lines }).stock;
+
+  test('every product is listed, out first, then short, low and "if needed"', () => {
+    const rows = stock(
+      item('Optional', {}, { selected: false }),
+      item('Low', { inventory_on_hand: 1, low_stock_threshold: 1 }),
+      item('Short', { inventory_on_hand: 1 }, { planMix: { amount: 256, amountUnit: 'fl_oz' } }),
+      item('Out'),
+    );
+    expect(rows).toEqual([
+      { productId: 'Out', name: 'Out', share: 0, detail: 'Out of stock' },
+      { productId: 'Short', name: 'Short', share: 0.5, detail: '1 gal left, needs 2' },
+      { productId: 'Low', name: 'Low', share: 0.25, detail: 'Low stock, 1 gal left' },
+      { productId: 'Optional', name: 'Optional', share: 0, detail: 'If needed: Out of stock' },
+    ]);
+  });
+
+  test('what the next 7 days take fills the bar', () => {
+    const outlook = { unit: 'gal', onHand: 1, onOrder: 0, need: 4, lowAt: null };
+    expect(stock(item('Busy', { inventory_on_hand: 1 }, { outlook }))).toEqual([
+      { productId: 'Busy', name: 'Busy', share: 0.25, detail: '1 gal left, next 7 days need 4' },
+    ]);
+  });
+
+  test('a product used twice is one slide, and enough or uncounted stock is none', () => {
+    expect(stock(item('Snapshot'), { ...item('Snapshot'), hosted: true, addOnKey: 'area_addon_bed' })).toHaveLength(1);
+    expect(stock(item('Plenty', { inventory_on_hand: 9 }), item('Uncounted', { inventory_on_hand: null }))).toEqual([]);
+  });
+});

@@ -47,6 +47,7 @@ const jobCard = require('../services/job-card');
 const { loadVisitSop } = require('../services/visit-sop');
 const stepReports = require('../services/sop-step-reports');
 const { currentStockOutlook } = require('../services/procurement/stock-outlook');
+const { stampOnList } = require('../services/inventory-restock-queue');
 const pestPhotos = require('../services/pest-id-photos');
 const { MAX_UPLOAD_BYTES } = require('../services/estimate-walkthrough-photos');
 const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
@@ -2260,6 +2261,9 @@ router.get('/job-card/readiness', async (req, res, next) => {
         return unavailable;
       }
     }));
+    // Without the list read the card still offers Order, and the server refuses a second request for the same product.
+    await stampOnList(visits, { isAdmin: req.techRole === 'admin', actorId: req.technicianId || null })
+      .catch((err) => logger.warn(`[job-card] order list not read: ${err.message}`));
     if (!jobCard.jobCardEnabled()) return res.json({ enabled: false });
     res.json({ enabled: true, visits });
   } catch (err) { next(err); }

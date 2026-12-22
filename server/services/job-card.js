@@ -2037,7 +2037,9 @@ function stockForLine(line) {
 const lowWhy = (line, inventory) => lowReason(line.outlook, inventory?.onHand, inventory?.unit) || (inventory?.status === 'low' ? 'level' : null);
 const stockItem = (line) => {
   const stock = stockForLine(line);
-  return { name: line.product.name, weekNeed: line.outlook?.need, lowWhy: lowWhy(line, stock.inventory), ...stock };
+  const why = lowWhy(line, stock.inventory);
+  const outlookLow = lowReason(line.outlook, stock.inventory?.onHand, stock.inventory?.unit);
+  return { name: line.product.name, weekNeed: line.outlook?.need, lowWhy: why, lowAt: Number(outlookLow ? line.outlook.lowAt : line.product.low_stock_threshold), ...stock };
 };
 
 // The identity of a card: the product AND, for a chemical area add-on riding a host visit, the add-on. It is the identity the
@@ -2324,6 +2326,33 @@ function stockIssues(lines) {
   return stock.some((item) => item.inventory?.onHand == null) ? [issue('unknown', 'Stock unverified')] : [];
 }
 
+// Every product the visit is out of, short of or low on, most urgent first: the phone card shows one bar and one Order button
+// each (owner 2026-12-22). `share` is how full the bar is: what is left against what the visit or the next 7 days take, else
+// against four times the low mark, so a product at its mark fills a quarter.
+function stockShortfall(item, optional) {
+  const onHand = item.inventory?.onHand;
+  const of = (full) => Math.min(1, Math.max(0, onHand / full));
+  if (item.inventory?.status === 'depleted') return { rank: 0, share: 0, detail: 'Out of stock' };
+  if (item.short && !optional) return { rank: 1, share: of(item.need), detail: `${amountLeft(item)}, needs ${stockAmount(item.need)}` };
+  if (item.lowWhy === 'upcoming') return { rank: 2, share: of(item.weekNeed), detail: lowDetail(item) };
+  return item.lowWhy ? { rank: 2, share: of(4 * item.lowAt), detail: `Low stock, ${amountLeft(item)}` } : null;
+}
+
+function stockProducts(lines) {
+  const planned = new Set(lines.filter((line) => line.selected !== false).map((line) => String(line.product.id)));
+  const rows = lines.flatMap((line) => {
+    const productId = String(line.product.id);
+    const optional = line.selected === false;
+    // The plan already judges a product it uses; "if needed" is not said again for it.
+    const shortfall = optional && planned.has(productId) ? null : stockShortfall(stockItem(line), optional);
+    if (!shortfall) return [];
+    const { rank, share, detail } = shortfall;
+    return [{ rank: optional ? rank + 3 : rank, product: { productId, name: line.product.name, share, detail: optional ? `If needed: ${detail}` : detail } }];
+  }).sort((a, b) => a.rank - b.rank).map((row) => row.product);
+  // An add-on can use the host visit's own product: one slide, the more urgent one.
+  return rows.filter((row, index) => rows.findIndex((other) => other.productId === row.productId) === index);
+}
+
 // The plan's stock blocks repeat what a red stock issue already names.
 const STOCK_BLOCKS = new Set(['inventory_depleted', 'inventory_insufficient_stock']);
 function planIssues({ blocks, lawnGrass, planReason, stockHeld }) {
@@ -2357,7 +2386,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
   });
   if (!tank.calibrated && needsCarrier) issues.push({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
   issues.push(...planIssues({ blocks, lawnGrass, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
-  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean) };
+  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockProducts(merged) };
 }
 
 // The warnings beside a month-reference mix (owner 2026-11-26: warned, never blocked), every check that used to withhold it

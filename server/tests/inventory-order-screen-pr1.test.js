@@ -240,6 +240,28 @@ describe('GET /restock-requests & GET /order-catalog role isolation', () => {
     expect(res.body.products[0].onList).toBe(onList);
   });
 
+  test('one product by id, for the Order button on a schedule card: a technician gets orderable products only', async () => {
+    mockAuthUser = { technicianId: TECH_MATT_ID, techRole: 'technician', name: 'Matt' };
+    db.state.answer = (sql) => (sql.includes('from "products_catalog" as "pc"') ? [row()] : []);
+    const res = await callRoute('GET', `/order-catalog?productId=${PROD_TAURUS_ID}`);
+    expect(res.status).toBe(200);
+    expect(res.body.products.map((product) => product.id)).toEqual([PROD_TAURUS_ID]);
+    const query = db.state.queries.find((q) => q.sql.includes('from "products_catalog" as "pc"'));
+    expect(query.sql).toContain('"pc"."tech_selectable" = ?');
+    expect(query.bindings).toContain(PROD_TAURUS_ID);
+    expect((await callRoute('GET', '/order-catalog?productId=nope')).status).toBe(400);
+  });
+
+  test('the schedule stock lists are marked with what is on the Order list, in one read', async () => {
+    const { stampOnList } = require('../services/inventory-restock-queue');
+    db.state.answer = () => [{ product_id: PROD_TAURUS_ID, status: 'open', source: 'tech_order_ask', created_by: ADMIN_ADAM_ID, created_by_name: 'Adam' }];
+    const visits = [{ stock: [{ productId: PROD_TAURUS_ID }] }, { stock: [{ productId: PROD_TAURUS_ID }, { productId: REQ_MATT_ID }] }, {}];
+    const before = db.state.queries.length;
+    await stampOnList(visits, { isAdmin: false, actorId: TECH_MATT_ID });
+    expect(visits.map((visit) => visit.stock?.map((product) => product.onList))).toEqual([['On the list'], ['On the list', null], undefined]);
+    expect(db.state.queries.length - before).toBe(1);
+  });
+
   test('the office list says how much in containers and when it was bought', async () => {
     mockAuthUser = { technicianId: ADMIN_ADAM_ID, techRole: 'admin', name: 'Adam' };
     db.state.answer = (sql) => (sql.includes('from "product_restock_requests" as "prr"') ? [{

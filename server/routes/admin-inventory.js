@@ -3184,13 +3184,15 @@ router.get('/restock-requests/:id/order-evidence', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /order-catalog — the Order screen's product search (no prices, vendor names or SKUs, for either role).
+// GET /order-catalog — the Order screen's product search, or one product by id (no prices, vendor names or SKUs, for either role).
 router.get('/order-catalog', async (req, res, next) => {
   try {
-    res.json(await require('../services/inventory-restock-queue').searchProductsForOrder({
-      search: req.query.search,
-      isAdmin: req.techRole === 'admin', actorId: req.technicianId || null,
-    }));
+    const queue = require('../services/inventory-restock-queue');
+    const viewer = { isAdmin: req.techRole === 'admin', actorId: req.technicianId || null };
+    const { productId } = req.query;
+    if (productId === undefined) return res.json(await queue.searchProductsForOrder({ search: req.query.search, ...viewer }));
+    if (!UUID_RE.test(productId)) return res.status(400).json({ error: 'Invalid product id' });
+    res.json(await queue.productForOrder({ productId, ...viewer }));
   } catch (err) { next(err); }
 });
 

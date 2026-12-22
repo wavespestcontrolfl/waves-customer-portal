@@ -228,6 +228,16 @@ async function decorateOrderProducts(products, viewer) {
   });
 }
 
+// Marks the products of the schedule's stock lists (job-card stockProducts) that are on the Order list already.
+async function stampOnList(visits, viewer) {
+  const products = visits.flatMap((visit) => visit.stock || []);
+  if (!products.length) return;
+  const live = await db('product_restock_requests').whereIn('product_id', [...new Set(products.map((product) => product.productId))])
+    .whereIn('status', LIVE_RESTOCK_STATUSES).orderBy('created_at', 'asc')
+    .select('product_id', 'status', 'source', 'created_by', 'created_by_name');
+  for (const product of products) product.onList = onListLabel(live.filter((row) => row.product_id === product.productId), viewer);
+}
+
 // The products people usually need, most bought first: bought at least twice in 120 days, or low and used on a visit
 // in the last 60. Buying history leads because the stock count can be wrong; a low product nobody uses stays out.
 async function listUsualForOrder({ isAdmin = false, actorId = null } = {}) {
@@ -241,6 +251,11 @@ async function listUsualForOrder({ isAdmin = false, actorId = null } = {}) {
   const usual = await decorateOrderProducts(products, { isAdmin, actorId });
   // The office has the list itself right above; a technician must also see that someone else already asked.
   return isAdmin ? usual.filter((product) => !product.onList) : usual;
+}
+
+// One product by id, for the Order button on a schedule card.
+async function productForOrder({ productId, isAdmin = false, actorId = null }) {
+  return { products: await decorateOrderProducts(await orderProducts(isAdmin).where('pc.id', productId), { isAdmin, actorId }) };
 }
 
 // The Order screen's search box: every word must match the product's name, category or active ingredient.
@@ -262,5 +277,7 @@ module.exports = {
   listRestockRequests,
   listUsualForOrder,
   searchProductsForOrder,
+  productForOrder,
+  stampOnList,
   restockMeta,
 };
