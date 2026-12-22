@@ -6,11 +6,15 @@ import { adminFetch } from '../../utils/admin-fetch';
 const StockOrdersContext = createContext(null);
 export const useStockOrders = () => useContext(StockOrdersContext);
 
+const AUTO_SOURCES = ['auto_reorder', 'auto_inventory'];
+
 // What a saved request reads as on the tile. A line in odd amounts, or already bought, has no minus and plus.
 function savedOrder(order, row) {
   const quantity = Number(row.requested_quantity);
-  const count = quantity / order.orderSize.amountPerUnit;
-  const changeable = row.status === 'open' && row.source !== 'auto_reorder' && row.unit === order.orderSize.unit && count >= 1 && Number.isInteger(count);
+  // A size converted to another unit divides back to almost a whole number.
+  const exact = quantity / order.orderSize.amountPerUnit;
+  const count = Math.round(exact);
+  const changeable = row.status === 'open' && !AUTO_SOURCES.includes(row.source) && row.unit === order.orderSize.unit && count >= 1 && Math.abs(exact - count) < 0.001;
   return { ...order, onList: row.status === 'ordered' ? 'Bought' : 'On the list', request: changeable ? { id: row.id, quantity, count } : null };
 }
 
@@ -24,7 +28,9 @@ async function sendChange(item, order, count, isAdmin) {
     return { order: { ...order, onList: data.alreadyOnList ? 'On the list' : 'Asked', request: null }, at: row?.createdAt };
   }
   if (count < 1) {
-    const data = await adminFetch(`/admin/inventory/restock-requests/${order.request.id}/action`, { method: 'POST', body: JSON.stringify({ action: 'cancel' }) });
+    const data = await adminFetch(`/admin/inventory/restock-requests/${order.request.id}/action`, {
+      method: 'POST', body: JSON.stringify({ action: 'cancel', expectedQuantity: order.request.quantity }),
+    });
     return { order: { ...order, onList: null, request: null }, at: data.request.updated_at };
   }
   const data = await adminFetch(`/admin/inventory/restock-requests/${order.request.id}/count`, {

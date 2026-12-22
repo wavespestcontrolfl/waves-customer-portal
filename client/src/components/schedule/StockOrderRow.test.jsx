@@ -41,9 +41,18 @@ describe('low-stock row', () => {
       ['/admin/inventory/restock-requests', { productId: 'taurus', count: 1, sizeKey: orderSize.key }],
       ['/admin/inventory/restock-requests/req-1/count', { count: 2, sizeKey: orderSize.key, expectedQuantity: 78 }],
       ['/admin/inventory/restock-requests/req-1/count', { count: 1, sizeKey: orderSize.key, expectedQuantity: 156 }],
-      ['/admin/inventory/restock-requests/req-1/action', { action: 'cancel' }],
+      ['/admin/inventory/restock-requests/req-1/action', { action: 'cancel', expectedQuantity: 78 }],
     ]);
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it('keeps minus and plus when the size was converted to another unit', async () => {
+    const grams = { key: 'pack:10:oz', label: '10 oz', unit: 'g', amountPerUnit: 283.4949, isPack: true };
+    const item = taurus({ orderSize: grams, onList: 'On the list', request: { id: 'req-1', quantity: 1133.9796, count: 4 } });
+    adminFetch.mockResolvedValue({ request: row(5, { unit: 'g', requested_quantity: '1417.4745' }) });
+    render(page([readiness([item])]));
+    fireEvent.click(screen.getByRole('button', { name: 'One more Taurus SC' }));
+    expect(await screen.findByLabelText('5 on the order list')).toBeTruthy();
   });
 
   it('two quick taps send one order', async () => {

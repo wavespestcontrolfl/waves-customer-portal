@@ -14,7 +14,7 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
-const { changeRestockCount } = require('../services/inventory-operations');
+const { changeRestockCount, updateRestockRequest } = require('../services/inventory-operations');
 
 const TABLES = ['products_catalog', 'product_restock_requests', 'vendor_orders', 'distributor_product_map'];
 const SIZE = 'pack:78:fl_oz';
@@ -89,6 +89,17 @@ jest.setTimeout(30000);
     for (const count of [0, -1, 1.5]) await expect(change(req.id, { count })).rejects.toMatchObject({ statusCode: 400 });
     await expect(change(randomUUID())).rejects.toMatchObject({ statusCode: 404 });
     expect(Number((await reload(req.id)).requested_quantity)).toBe(78);
+  });
+
+  test('minus at one takes off only the request the screen showed', async () => {
+    const takeOff = (id) => updateRestockRequest(id, { action: 'cancel', expectedQuantity: 78 }, { actorId: null });
+    const raised = await request({ requested_quantity: 156 });
+    await expect(takeOff(raised.id)).rejects.toMatchObject({ statusCode: 409, code: 'request_changed' });
+    const bought = await request({ status: 'ordered' });
+    await expect(takeOff(bought.id)).rejects.toMatchObject({ statusCode: 409, code: 'request_not_open' });
+    expect([(await reload(raised.id)).status, (await reload(bought.id)).status]).toEqual(['open', 'ordered']);
+    const same = await request();
+    expect((await takeOff(same.id)).request.status).toBe('cancelled');
   });
 
   // The schedule's low-stock tile: minus and plus show only where the change above would be taken.
