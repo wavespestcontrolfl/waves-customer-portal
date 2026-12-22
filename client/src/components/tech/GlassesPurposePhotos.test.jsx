@@ -113,3 +113,15 @@ it('flags nothing for Callback Proof, or for another type picked in the Damage S
   await screen.findByText(/Photo saved/);
   expect(flags).toEqual([]);
 });
+
+it('sends no typed description with several photos at once, as the window itself skips it', async () => {
+  render(page(<Today service={visit} />));
+  const input = await openWindow('Damage Shield');
+  fireEvent.change(screen.getByPlaceholderText(/Front yard/), { target: { value: 'Cracked paver' } });
+  fireEvent.change(input, { target: { files: ['a', 'b'].map((name) => new File([name], `${name}.jpg`, { type: 'image/jpeg' })) } });
+  expect(await screen.findByText('Office told about 2 photos.')).toBeInTheDocument();
+  expect(flags.map((flag) => [flag.photoMediaId, flag.note])).toEqual([
+    ['photo-1', 'Photo of damage that was there before the work started.'],
+    ['photo-2', 'Photo of damage that was there before the work started.'],
+  ]);
+});

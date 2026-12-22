@@ -293,13 +293,13 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   }, [serviceId]);
   useEffect(() => { void load(); return () => { loadSequence.current += 1; }; }, [load]);
 
-  const uploadSucceeded = useCallback((data) => {
+  const uploadSucceeded = useCallback((data, photo) => {
     setStatusMsg(data.photo?.staged
       ? 'Photo saved — it will attach when the visit is completed'
       : 'Photo uploaded');
-    onPhotoSaved?.({ id: data.photo?.id, staged: Boolean(data.photo?.staged), photoType, caption: caption.trim() });
+    onPhotoSaved?.({ id: data.photo?.id, staged: Boolean(data.photo?.staged), photoType: photo.photoType, caption: photo.caption });
     setCaption('');
-  }, [onPhotoSaved, photoType, caption]);
+  }, [onPhotoSaved]);
   const uploadFailed = useCallback(() => setVisitReadReady(false), []);
   const {
     pendingPhoto,
