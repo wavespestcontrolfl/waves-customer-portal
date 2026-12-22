@@ -247,6 +247,26 @@ it("goes back to the list on a phone and opens the same template again without a
   expect(screen.getByDisplayValue("Typed, not saved")).toBeInTheDocument();
 });
 
+it("leaves no timer behind when the panel closes right after Back", async () => {
+  const { unmount } = render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  fireEvent.click(screen.getByRole("button", { name: "Open Template B" }));
+  await screen.findByDisplayValue("Subject B");
+  const back = screen.getByRole("button", { name: "Back to email templates" });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(back);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    unmount();
+    const find = vi.spyOn(document, "getElementById");
+    vi.advanceTimersByTime(200);
+    expect(find).not.toHaveBeenCalledWith("email-template-row-tpl_b");
+    find.mockRestore();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("switches off only the template whose switch was used, and keeps the open one", async () => {
   render(<EmailTemplatesPanelV2 />);
   await screen.findByDisplayValue("Subject A");

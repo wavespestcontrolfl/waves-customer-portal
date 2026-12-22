@@ -31,7 +31,7 @@ const SERVER_ROOT = path.join(__dirname, '..');
 const WORKFLOW_PATH = path.join(SERVER_ROOT, '..', '.github', 'workflows', 'tests.yml');
 const BASELINE_PATH = path.join(__dirname, 'fixtures', 'ci-db-suites-not-run.json');
 // A variable that points a suite at a database or switches a database suite on.
-const DB_VAR = /(?:DATABASE_URL|_DB_URL|_TEST_DB|_POSTGRES)$/;
+const DB_VAR = /(?:DATABASE_URL|_DATABASE|_DB_URL|_TEST_DB|_POSTGRES)$/;
 const SUITE_PATH = /tests\/[\w./-]+\.test\.js/g;
 // What a node-spawned step's generated `waves_qa_<32 hex>` database name stands for.
 const SPAWNED_QA_NAME = `waves_qa_${'0'.repeat(32)}`;

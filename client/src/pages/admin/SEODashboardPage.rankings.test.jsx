@@ -66,7 +66,7 @@ it("lists a keyword that moved from #10 to #3 under Biggest Gains, not Drops", a
   expect(within(drops).queryByText("gain keyword")).not.toBeInTheDocument();
   const row = screen.getAllByText("gain keyword").find((el) => el.closest("tr"))?.closest("tr");
   const polyline = row.querySelector("polyline");
-  expect(polyline).toHaveAttribute("stroke", "#15803D");
+  expect(polyline).toHaveAttribute("stroke", "var(--waves-ring-quality)");
   const [, yStart, , yEnd] = polyline.getAttribute("points").split(/[ ,]+/).map(Number);
   expect(yEnd).toBeLessThan(yStart); // rank #10 -> #3 rises upward
 });
@@ -87,7 +87,7 @@ it("lists a keyword that moved from #3 to #10 under Biggest Drops", async () => 
   expect(within(gains).queryByText("drop keyword")).not.toBeInTheDocument();
   const row = screen.getAllByText("drop keyword").find((el) => el.closest("tr"))?.closest("tr");
   const polyline = row.querySelector("polyline");
-  expect(polyline).toHaveAttribute("stroke", "#991B1B");
+  expect(polyline).toHaveAttribute("stroke", "var(--waves-ring-alert)");
   const [, yStart, , yEnd] = polyline.getAttribute("points").split(/[ ,]+/).map(Number);
   expect(yEnd).toBeGreaterThan(yStart); // rank #3 -> #10 falls downward
 });
