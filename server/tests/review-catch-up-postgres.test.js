@@ -56,6 +56,14 @@ postgres('never asked for a review', () => {
     expect(await listed()).toEqual([expect.objectContaining({ customerId: id, service: 'Pest Control', visitedOn: day(-20) })]);
   });
 
+  it('goes by the number the text would go to: an agreed contact without an account phone is listed, unless they said STOP', async () => {
+    const contact = '+19415550299';
+    const id = await customer({ phone: '', service_contact_name: 'Sam Contact', service_contact_phone: contact, service_contacts_consent_at: new Date() });
+    expect((await listed()).map((row) => row.customerId)).toEqual([id]);
+    await trx('messaging_suppression').insert({ phone: contact, reason: 'opted_out', active: true });
+    expect(await listed()).toEqual([]);
+  });
+
   it('people already asked by hand do not use up the list', async () => {
     // Newer than everyone else, so they come first; more of them than the list shows.
     const many = await trx('customers').insert(Array.from({ length: 301 }, (_, i) => ({
