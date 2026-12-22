@@ -77,3 +77,17 @@ test('each registry view shows how many products it holds and lists only those',
   expect(screen.getByText('Synthetic portal gel')).toBeInTheDocument();
   expect(screen.queryByText('Synthetic internal dust')).not.toBeInTheDocument();
 });
+
+test('a vendor card shows the logo that matches the vendor website, or a letter', async () => {
+  const website = VENDOR.website;
+  try {
+    VENDOR.website = 'https://www.gemplers.com';
+    open('vendors');
+    const card = (await screen.findByText('Synthetic Supply')).closest('.ui-card');
+    expect(card.querySelector('img')).toHaveAttribute('src', '/brands/gemplers.png');
+    cleanup();
+    VENDOR.website = website;
+    open('vendors');
+    expect(await screen.findByText('S')).toBeInTheDocument();
+  } finally { VENDOR.website = website; }
+});

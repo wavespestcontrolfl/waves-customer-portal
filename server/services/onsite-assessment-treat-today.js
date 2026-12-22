@@ -715,6 +715,10 @@ async function createOnsiteVisit1FromAssessment(trx, {
     await require('./package-followup-booking').ensurePackageFollowUpVisit({ trx, primary: created });
   } catch { /* savepoint-isolated; never blocks Visit 1 */ }
   try {
+    // Same job, new visit row: the on-site contact and the "Before you go" lines come along. No automatic texts are copied.
+    await trx.transaction((sp) => require('./visit-call-notes').copyForReplacement(sp, { fromVisitId: assessment.id, toVisitId: created.id }));
+  } catch { /* savepoint-isolated; never blocks Visit 1 */ }
+  try {
     await require('./inspection-credit').markBookingForInspectionCredit(trx, {
       customerId, scheduledServiceId: created.id, source: 'estimate_accept', restamp: true,
     });
