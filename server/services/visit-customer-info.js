@@ -247,9 +247,11 @@ function petListColumns(list, rows, stored, redact) {
   const kept = list.map((row) => row?.from).filter((from) => from !== null && from !== undefined);
   if (new Set(kept).size !== kept.length) throw refuse(400, RELOAD_PETS);
   const merged = list.map((row) => mergedPet(row, rows, redact));
+  // A count on file can be higher than the rows this card shows: those pets are still there.
+  const notShown = Math.max(0, (Number(stored?.pet_count) || 0) - rows.length);
   return {
     pets_structured: merged,
-    pet_count: merged.length,
+    pet_count: merged.length + notShown,
     ...(TAP_PET_LINE.test(textOf(stored?.pet_details)) ? { pet_details: null } : {}),
   };
 }

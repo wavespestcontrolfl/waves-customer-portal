@@ -311,6 +311,14 @@ jest.setTimeout(30000);
     expect(await shown('Dog stays behind the side gate, door closed')).toBe('Dog stays behind the side gate, door closed');
   });
 
+  test('a count above the rows the card shows is not cut down by an edit', async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, pet_count: 25 });
+    const rows = (await read()).pets.pets.map((_, from) => ({ from }));
+    expect(rows).toHaveLength(20);
+    await save('pets', { pets: [{ from: 0, name: 'Rex', type: 'Dog' }, ...rows.slice(1)] });
+    expect((await prefs()).pet_count).toBe(25);
+  });
+
   test('a pet detail saved elsewhere while the card was open is not removed by the older card', async () => {
     const pet = { name: 'Biscuit', type: 'Dog', breed: 'Beagle', temperament: '' };
     await trx('property_preferences').insert({ customer_id: customerId, pet_count: 1, pets_structured: JSON.stringify([pet]) });
