@@ -209,4 +209,22 @@ describe('TechSnapId', () => {
     expect(capturedBodies).toHaveLength(1);
     expect(capturedBodies[0]).toMatchObject({ mode: 'epa_jug', serviceType: 'lawn', grassType: 'st_augustine' });
   });
+
+  it.each([
+    ['the owner, on a pest', true, 'pest', true],
+    ['the owner, on a gate code', true, 'gate_code', false],
+    ['anyone else', false, 'pest', false],
+  ])('offers "Save as example" to %s: %s', async (_who, canSaveExample, category, offered) => {
+    const techFetch = vi.fn((path) => Promise.resolve(path === '/tech/snap-id' ? { enabled: true, modes: MODES, canSaveExample } : { result: { ...SAMPLE_RESULT, category } }));
+    render(<TechSnapId techFetch={techFetch} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Identify/i }));
+    fireEvent.change(screen.getByLabelText('Choose photo to identify'), { target: { files: [new File(['img'], 'bug.jpg', { type: 'image/jpeg' })] } });
+    await screen.findByText('Ghost Ants');
+    expect(screen.queryAllByRole('button', { name: 'Save as example' })).toHaveLength(offered ? 1 : 0);
+    if (!offered) return;
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ subjects: [{ value: 'ghost-ant', label: 'Ghost Ant', group: 'Ants' }], suggested: 'ghost-ant' }) })));
+    fireEvent.click(screen.getByRole('button', { name: 'Save as example' }));
+    expect(await screen.findByLabelText(/What the photo shows/)).toHaveValue('ghost-ant');
+    expect(screen.getByRole('button', { name: 'Save photo' })).toBeDisabled();
+  });
 });

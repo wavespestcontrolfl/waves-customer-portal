@@ -47,6 +47,10 @@ const jobCard = require('../services/job-card');
 const { loadVisitSop } = require('../services/visit-sop');
 const stepReports = require('../services/sop-step-reports');
 const { currentStockOutlook } = require('../services/procurement/stock-outlook');
+const pestPhotos = require('../services/pest-id-photos');
+const { MAX_UPLOAD_BYTES } = require('../services/estimate-walkthrough-photos');
+const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
+const multer = require('multer');
 const mixRules = require('../services/product-mix-rules');
 const logger = require('../services/logger');
 const featureGates = require('../config/feature-gates');
@@ -905,51 +909,36 @@ async function getBackpackCalibration(selected, scope = {}) {
     .sort(newestTestFirst)[0] || null;
 }
 
-// GET /api/admin/protocols/photos/relevant — context-aware photo references
-router.get('/photos/relevant', async (req, res, next) => {
-  try {
-    const { serviceType, grassType, month } = req.query;
-    const currentMonth = month ? parseInt(month) : new Date().getMonth() + 1;
-
-    let query = db('protocol_photos').where({ active: true });
-
-    if (serviceType) {
-      const line = (serviceType.toLowerCase().includes('lawn') || serviceType.toLowerCase().includes('turf')) ? 'lawn'
-        : serviceType.toLowerCase().includes('tree') || serviceType.toLowerCase().includes('shrub') ? 'tree_shrub'
-        : serviceType.toLowerCase().includes('rodent') ? 'rodent'
-        : serviceType.toLowerCase().includes('pest') ? 'pest'
-        : serviceType.toLowerCase().includes('mosquito') ? 'mosquito'
-        : serviceType.toLowerCase().includes('termite') ? 'termite' : null;
-      if (line) query = query.whereRaw("service_lines::text ILIKE ?", [`%${line}%`]);
-    }
-
-    const photos = await query.orderBy('sort_order');
-
-    // Filter by month relevance
-    const filtered = photos.filter(p => {
-      const months = typeof p.months_relevant === 'string' ? JSON.parse(p.months_relevant) : p.months_relevant;
-      if (!months || !Array.isArray(months)) return true;
-      return months.includes(currentMonth);
-    });
-
-    res.json({ photos: filtered.map(p => ({
-      id: p.id, category: p.category, name: p.name, description: p.description,
-      photoUrl: p.photo_url, tags: p.tags, serviceLine: p.service_lines,
-    }))});
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/protocols/photos — all photos
+// GET /api/admin/protocols/photos?line=lawn — the Pest ID pictures the owner approved (services/pest-id-photos.js)
 router.get('/photos', async (req, res, next) => {
   try {
-    const { category, tag } = req.query;
-    let query = db('protocol_photos').where({ active: true }).orderBy('category').orderBy('sort_order');
-    if (category) query = query.where({ category });
-    if (tag) query = query.whereRaw("tags::text ILIKE ?", [`%${tag}%`]);
-    const photos = await query;
-    res.json({ photos });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ photos: await pestPhotos.approvedPhotos(req.query.line ? String(req.query.line) : null) });
   } catch (err) { next(err); }
 });
+
+// The office list. Only the owner's login adds, approves or removes a picture.
+router.get('/pest-photos', requireAdmin, async (req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ photos: await pestPhotos.allPhotos(), canDecide: ibFullAccess(req) });
+  } catch (err) { next(err); }
+});
+router.get('/pest-photos/subjects', requireAdmin, (req, res) => res.json(pestPhotos.subjects(req.query.name)));
+
+const onePhoto = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } }).single('photo');
+const readPhoto = (req, res, next) => onePhoto(req, res, (err) => (err instanceof multer.MulterError
+  ? res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Photo exceeds the 10 MB limit' : 'Send one photo' }) : next(err)));
+const photoWrite = (write) => async (req, res, next) => {
+  try {
+    if (req.params.id && !UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid photo id' });
+    const { statusCode, ...body } = await write({ id: req.params.id, body: req.body || {}, buffer: req.file?.buffer, by: req.technicianId });
+    res.status(statusCode).json(body);
+  } catch (err) { next(err); }
+};
+router.post('/pest-photos', requireFullAccess, readPhoto, photoWrite(pestPhotos.addPhoto));
+router.post('/pest-photos/:id/approve', requireFullAccess, photoWrite(pestPhotos.approvePhoto));
+router.delete('/pest-photos/:id', requireFullAccess, photoWrite(pestPhotos.removePhoto));
 
 // GET /api/admin/protocols/seasonal-index
 router.get('/seasonal-index', async (req, res, next) => {

@@ -16,8 +16,8 @@ const calls = (fetchMock) => fetchMock.mock.calls.map(([url, init]) => [String(u
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("SOP on the visit", () => {
-  function open(respond) {
-    const fetchMock = vi.fn(respond);
+  function open(respond, photos = answer({ photos: [] })) {
+    const fetchMock = vi.fn(async (url, init) => (String(url).includes("/protocols/photos") ? photos : respond(url, init)));
     vi.stubGlobal("fetch", fetchMock);
     render(<VisitSopButtons services={[{ id: "v1", serviceType: "Fixture Pest Service" }]} />);
     fireEvent.click(screen.getByRole("button", { name: "SOP" }));
@@ -27,7 +27,13 @@ describe("SOP on the visit", () => {
   it("opens the visit's own SOP with one tap", async () => {
     const fetchMock = open(async () => answer(sop));
     expect(await screen.findByText("Treat the outside")).toBeInTheDocument();
-    expect(calls(fetchMock)).toEqual([["/admin/protocols/visit-sop/v1", "GET"]]);
+    expect(calls(fetchMock).filter(([url]) => !url.includes("/photos"))).toEqual([["/admin/protocols/visit-sop/v1", "GET"]]);
+  });
+
+  it.each([["an error", answer({}, false, 500)], ["no list", answer({})]])("keeps the SOP open when the pictures answer with %s", async (_name, photos) => {
+    open(async () => answer(sop), photos);
+    expect(await screen.findByText("Photos did not load.")).toBeInTheDocument();
+    expect(screen.getByText("Treat the outside")).toBeInTheDocument();
   });
 
   it("names each service when a stop has several", () => {

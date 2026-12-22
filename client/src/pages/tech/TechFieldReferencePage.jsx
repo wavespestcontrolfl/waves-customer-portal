@@ -367,7 +367,8 @@ export default function TechFieldReferencePage() {
   const backPath = `${techBase}/tools${visit ? `?visit=${encodeURIComponent(visit)}` : ''}`;
 
   const [section, setSection] = useState('all');
-  const [query, setQuery] = useState('');
+  const linked = { q: '', ...Object.fromEntries(searchParams) };
+  const [query, setQuery] = useState(linked.q);
   const [expandedId, setExpandedId] = useState(null);
   const [glanceProgramKeys, setGlanceProgramKeys] = useState([]);
   const [data, setData] = useState({ articles: [], protocols: [], products: [], species: [] });
@@ -419,13 +420,7 @@ export default function TechFieldReferencePage() {
   return (
     <div className="tf-page" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <button
-          type="button"
-          className="tf-button tf-btn-outline"
-          onClick={() => navigate(backPath)}
-        >
-          Tools
-        </button>
+        <button type="button" className="tf-button tf-btn-outline" onClick={() => navigate(backPath)}>Tools</button>
         <h1 style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 20, fontWeight: 700 }}>Protocols</h1>
       </div>
 

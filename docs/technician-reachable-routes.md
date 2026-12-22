@@ -244,7 +244,6 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/protocols/lawn/window` | admin-protocols |
 | GET | `/api/admin/protocols/match` | admin-protocols |
 | GET | `/api/admin/protocols/photos` | admin-protocols |
-| GET | `/api/admin/protocols/photos/relevant` | admin-protocols |
 | GET | `/api/admin/protocols/product-label/:productId` | admin-protocols |
 | GET | `/api/admin/protocols/programs` | admin-protocols |
 | GET | `/api/admin/protocols/programs/:track/visit/:num` | admin-protocols |
@@ -576,6 +575,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/lookup/property` | admin-property-lookup |
 | GET | `/api/admin/needs-me` | admin-needs-me |
 | GET | `/api/admin/notification-events` | admin-notification-events |
+| POST | `/api/admin/protocols/pest-photos` | admin-protocols |
+| DELETE | `/api/admin/protocols/pest-photos/:id` | admin-protocols |
+| POST | `/api/admin/protocols/pest-photos/:id/approve` | admin-protocols |
 | GET | `/api/admin/review-requests` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/review-requests/stats` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/review-requests/tech-voice-drafts` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
