@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { formatPhone } from '../../lib/formatPhone';
 import { useConfirmDialog } from '../ui';
-import { C, FactRows, btnRow, frameStyle, headingStyle, mutedStyle, primaryBtn, quietBtn, relationshipLabel } from './visitCardParts';
+import { C, FactRows, btnSlideRow, frameStyle, headingStyle, mutedStyle, primaryBtn, quietBtn, relationshipLabel, slideBtn } from './visitCardParts';
 
 const HANDLED = 'This request was already handled, so nothing was changed.';
 const IDLE = { busy: false, error: '', plan: null, includeEmail: false };
@@ -94,12 +94,12 @@ export default function ContactRequestReview({ request, ask = null, customerId =
           <span>Also save {open.email}. Check the spelling. When this is ticked, the list above says which emails it starts getting.</span>
         </label>
       )}
-      <div style={btnRow}>
+      <div role="group" aria-label="Contact decision" style={btnSlideRow}>
         {plan?.effects
-          ? <button type="button" disabled={busy} onClick={approve} style={primaryBtn}>Approve</button>
-          : <button type="button" disabled={busy} onClick={() => check(false)} style={primaryBtn}>Check and approve</button>}
-        <button type="button" disabled={busy} onClick={reject} style={{ ...quietBtn, color: C.red }}>Reject</button>
-        {plan && <button type="button" disabled={busy} onClick={() => setState(IDLE)} style={quietBtn}>Cancel</button>}
+          ? <button type="button" disabled={busy} onClick={approve} style={{ ...primaryBtn, ...slideBtn }}>Approve</button>
+          : <button type="button" disabled={busy} onClick={() => check(false)} style={{ ...primaryBtn, ...slideBtn }}>Check and approve</button>}
+        <button type="button" disabled={busy} onClick={reject} style={{ ...quietBtn, ...slideBtn, color: C.red }}>Reject</button>
+        {plan && <button type="button" disabled={busy} onClick={() => setState(IDLE)} style={{ ...quietBtn, ...slideBtn }}>Cancel</button>}
       </div>
       {confirmDialog}
     </section>

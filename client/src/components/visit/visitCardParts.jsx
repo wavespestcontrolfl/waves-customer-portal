@@ -19,6 +19,9 @@ export const primaryBtn = { ...btnStyle, border: '1px solid var(--waves-gold-bor
 export const quietBtn = { ...btnStyle, border: 'none', background: 'transparent', color: C.text };
 export const inputStyle = { width: '100%', boxSizing: 'border-box', minHeight: 48, padding: '8px 10px', borderRadius: 6, border: `1px solid ${C.border}`, background: C.card, color: C.text, fontSize: 16, fontFamily: 'inherit' };
 export const btnRow = { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 };
+// Three or more actions stay on one line and swipe sideways on a phone.
+export const btnSlideRow = { ...btnRow, flexWrap: 'nowrap', overflowX: 'auto' };
+export const slideBtn = { flex: '0 0 auto', whiteSpace: 'nowrap' };
 
 export const isBlank = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
 

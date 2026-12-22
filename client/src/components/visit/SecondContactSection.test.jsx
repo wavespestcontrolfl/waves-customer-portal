@@ -65,6 +65,23 @@ describe('second contact on a visit', () => {
     expect(screen.queryByText('Lee Sample')).toBeNull();
   });
 
+  it("an answer that names another customer shows none of its contacts and reads the card again", async () => {
+    const onMoved = vi.fn();
+    const moved = { ...base, customerId: 'c2', contacts: [{ name: 'Other Person', relationship: 'tenant' }] };
+    const request = vi.fn(async (_path, options) => ({ contact: options ? moved : base }));
+    render(<SecondContactSection request={request} serviceId="svc-1" customerId="c1" onMoved={onMoved} />);
+    await click('Add');
+    type('Name', 'Robin Sample');
+    type('Phone', '941-555-0142');
+    type('Who are they to the customer?', 'spouse_partner');
+    await click('Send to the office');
+    expect(await screen.findByText(/now belongs to another customer/)).toBeTruthy();
+    expect(screen.queryByText('Other Person')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
+    expect(screen.queryByText('Sent. The office will check it.')).toBeNull();
+    expect(onMoved).toHaveBeenCalledTimes(1);
+  });
+
   it("another technician's ask cannot be taken back here, and a refused ask keeps the typing", async () => {
     let contact = { ...base, canAsk: false, request: { id: 'r1', name: 'Robin Sample', relationship: 'tenant', mine: false } };
     const request = vi.fn(async (_path, options) => {
@@ -134,6 +151,11 @@ describe('an admin decides', () => {
     const { container } = render(<ContactRequestReview request={request} ask={ASK} onDecided={onDecided} />);
     await click('Check and approve');
     expect(await screen.findByText(/three contacts/)).toBeTruthy();
+    // Three actions stay on one line and swipe.
+    const row = screen.getByRole('group', { name: 'Contact decision' });
+    expect(row.querySelectorAll('button')).toHaveLength(3);
+    expect(row.style.flexWrap).toBe('nowrap');
+    expect(row.style.overflowX).toBe('auto');
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     await click('Reject');
     expect(await screen.findByText(/phone and email entered at the visit are cleared/)).toBeTruthy();

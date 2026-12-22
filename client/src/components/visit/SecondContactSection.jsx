@@ -52,19 +52,22 @@ function PendingAsk({ ask, busy, onWithdraw }) {
   );
 }
 
+const MOVED = 'This visit now belongs to another customer. Check who it is before you add anyone.';
+
 // `customerId` is the customer the card around it shows: contacts of any other (the visit moved meanwhile) are not shown.
-export default function SecondContactSection({ request, serviceId, customerId }) {
+// `onMoved` reads that card again when an answer names another customer.
+export default function SecondContactSection({ request, serviceId, customerId, onMoved }) {
   const path = `/admin/visit-customer-info/${serviceId}/contact`;
   const [data, setData] = useState(null);
   const [asking, setAsking] = useState(false);
   const [state, setState] = useState({ busy: false, error: '', notice: '' });
   const [confirm, confirmDialog] = useConfirmDialog();
 
+  const sameCustomer = useCallback((contact) => !customerId || !contact.customerId || contact.customerId === customerId, [customerId]);
   const load = useCallback(async () => {
     const out = await request(path).catch(() => null);
-    const known = out?.contact && (!customerId || !out.contact.customerId || out.contact.customerId === customerId);
-    setData(known ? out.contact : { failed: true });
-  }, [request, path, customerId]);
+    setData(out?.contact && sameCustomer(out.contact) ? out.contact : { failed: true });
+  }, [request, path, sameCustomer]);
   useEffect(() => { load(); }, [load]);
 
   async function send(suffix, body, notice) {
@@ -77,8 +80,14 @@ export default function SecondContactSection({ request, serviceId, customerId })
         await load();
         return;
       }
-      setData(out.contact);
       setAsking(false);
+      if (!sameCustomer(out.contact)) {
+        setData({ failed: true });
+        setState({ busy: false, error: MOVED, notice: '' });
+        onMoved?.();
+        return;
+      }
+      setData(out.contact);
       setState({ busy: false, error: '', notice });
     } catch (err) {
       setState({ busy: false, error: String(err?.message || 'Could not send. Try again.').slice(0, 200), notice: '' });
