@@ -96,14 +96,14 @@ const MISSING_WORDS = {
 };
 const missingText = (m) => (MISSING_WORDS[m.kind] ? MISSING_WORDS[m.kind](m) : m.kind);
 
-const muted = { color: "var(--text-secondary)", fontSize: 14 };
-const heading = { fontSize: 16, fontWeight: 500, color: "var(--text-primary)", marginBottom: 8 };
+const muted = { color: "#71717A", fontSize: 14 };
+const heading = { fontSize: 16, fontWeight: 500, color: "#09090B", marginBottom: 8 };
 
 function Tile({ label, value, note }) {
   return (
     <Card style={{ padding: "12px 16px" }}>
       <div style={muted}>{label}</div>
-      <div className="u-nums" style={{ fontSize: 20, fontWeight: 600, color: "var(--text-primary)" }}>{value}</div>
+      <div className="u-nums" style={{ fontSize: 20, fontWeight: 600, color: "#09090B" }}>{value}</div>
       {note && <div style={muted}>{note}</div>}
     </Card>
   );
@@ -129,9 +129,9 @@ function ForecastSummary({ forecast, floorCents, hasHire }) {
 const primaryKey = (forecast) => (forecast.expected_available ? "end_expected" : "end_booked");
 const hireKey = (forecast) => (forecast.expected_available ? "end_expected_with_hire" : "end_booked_with_hire");
 
-const INK = "var(--text-primary)";
-const CONTEXT = "var(--text-tertiary)";
-const axisText = { fill: "var(--text-secondary)", fontSize: 14 };
+const INK = "#09090B";
+const CONTEXT = "#A1A1AA";
+const axisText = { fill: "#71717A", fontSize: 14 };
 
 // The lines, in the order the legend and the tooltip list them: the line the owner reads first, booked
 // work only as context (when the expected line shows), and the planned hire on the first line's base.
@@ -155,7 +155,7 @@ function LineKey({ s }) {
 
 function SeriesLegend({ series }) {
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "4px 16px", fontSize: 14, color: "var(--text-secondary)", paddingTop: 8 }}>
+    <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "4px 16px", fontSize: 14, color: "#3F3F46", paddingTop: 8 }}>
       {series.map((s) => (
         <span key={s.key} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <LineKey s={s} />
@@ -172,12 +172,12 @@ function ChartTooltip({ active, payload, label, series }) {
   const valueOf = new Map(payload.map((p) => [p.dataKey, p.value]));
   return (
     <Card style={{ padding: "10px 14px", fontSize: 14 }}>
-      <div style={{ color: "var(--text-secondary)", marginBottom: 4 }}>Week of {label}</div>
+      <div style={{ color: "#71717A", marginBottom: 4 }}>Week of {label}</div>
       {series.filter((s) => valueOf.has(s.key)).map((s) => (
         <div key={s.key} style={{ display: "flex", alignItems: "center", gap: 8, color: INK }}>
           <LineKey s={s} />
           <span className="u-nums" style={{ fontWeight: 600 }}>{usd(valueOf.get(s.key))}</span>
-          <span style={{ color: "var(--text-secondary)" }}>{s.name}</span>
+          <span style={{ color: "#71717A" }}>{s.name}</span>
         </div>
       ))}
     </Card>
@@ -201,18 +201,18 @@ function ForecastChart({ forecast, floorCents, hasHire }) {
       <div style={{ width: "100%", height: 320 }}>
         <ResponsiveContainer>
           <LineChart data={data} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
-            <CartesianGrid stroke="var(--border-default)" vertical={false} />
-            <XAxis dataKey="week" tick={axisText} axisLine={{ stroke: "var(--border-default)" }} tickLine={false} minTickGap={16} />
+            <CartesianGrid stroke="#E4E4E7" vertical={false} />
+            <XAxis dataKey="week" tick={axisText} axisLine={{ stroke: "#E4E4E7" }} tickLine={false} minTickGap={16} />
             <YAxis className="u-nums" tickFormatter={usdAxis} tick={axisText} axisLine={false} tickLine={false} width={64} />
-            <Tooltip content={<ChartTooltip series={series} />} cursor={{ stroke: "var(--text-tertiary)", strokeWidth: 1 }} />
+            <Tooltip content={<ChartTooltip series={series} />} cursor={{ stroke: "#A1A1AA", strokeWidth: 1 }} />
             <Legend content={<SeriesLegend series={series} />} />
             {floorCents != null && (
               <ReferenceLine
                 y={floorCents / 100}
-                stroke="var(--text-secondary)"
+                stroke="#71717A"
                 strokeDasharray="4 4"
                 ifOverflow="extendDomain"
-                label={{ value: `Floor ${usd(floorCents / 100)}`, position: "insideBottomRight", fill: "var(--text-secondary)", fontSize: 14 }}
+                label={{ value: `Floor ${usd(floorCents / 100)}`, position: "insideBottomRight", fill: "#71717A", fontSize: 14 }}
               />
             )}
             {/* drawn last to first, so the line the owner reads first sits on top */}
@@ -224,7 +224,7 @@ function ForecastChart({ forecast, floorCents, hasHire }) {
                 name={s.name}
                 stroke={s.stroke}
                 strokeDasharray={s.dash}
-                activeDot={s.key === "main" ? { r: 4, strokeWidth: 2, stroke: "var(--surface-primary)" } : false}
+                activeDot={s.key === "main" ? { r: 4, strokeWidth: 2, stroke: "#FFFFFF" } : false}
                 {...lineShape}
               />
             ))}
@@ -342,9 +342,9 @@ function RepeatingBills({ bills, onChanged }) {
       <div style={muted}>Bills the bank feed shows about once a month, 3 times or more. Each one counts on its own day instead of in the weekly average. Mark each one business or household once; the mark is a label only.</div>
       {bills.length === 0 && <div style={{ ...muted, marginTop: 8 }}>No bill repeats monthly in the bank feed yet.</div>}
       {bills.map((b) => (
-        <div key={`${b.key}-${b.day_of_month}-${b.amount_usd}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--border-subtle)" }}>
+        <div key={`${b.key}-${b.day_of_month}-${b.amount_usd}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid #F4F4F5" }}>
           <div>
-            <div style={{ color: "var(--text-primary)" }}>{b.label}</div>
+            <div style={{ color: "#09090B" }}>{b.label}</div>
             <div style={muted}>About {usd(b.amount_usd)} every month, next {day(b.next_day)}</div>
           </div>
           <Select aria-label={`Business or household: ${b.label}`} value={b.mark || ""} disabled={saving === b.key} onChange={(e) => save(b.key, e.target.value)} style={{ width: 150, flexShrink: 0 }}>
@@ -439,9 +439,9 @@ function PlannedItems({ inputs, onChanged }) {
       {inputs.items.map((it) => (editing === it.id
         ? <ItemForm key={it.id} inputs={inputs} initial={asForm(it)} onSave={update(it.id)} onCancel={() => setEditing(null)} />
         : (
-          <div key={it.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--border-subtle)" }}>
+          <div key={it.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid #F4F4F5" }}>
             <div>
-              <div style={{ color: "var(--text-primary)" }}>{it.label} · {KIND_WORDS[it.kind] || it.kind}</div>
+              <div style={{ color: "#09090B" }}>{it.label} · {KIND_WORDS[it.kind] || it.kind}</div>
               <div style={muted}>{usd(it.amount_cents / 100)} {(CADENCE_WORDS[it.cadence] || it.cadence).toLowerCase()} from {day(it.first_date)}{it.last_date ? ` to ${day(it.last_date)}` : ""}</div>
             </div>
             <div style={{ display: "flex", gap: 8 }}>

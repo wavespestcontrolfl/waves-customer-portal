@@ -115,52 +115,54 @@ function homeBody(form) {
 function BillsTable({ bills, categories, busy, onChange, onDelete }) {
   if (bills.length === 0) return <div className="text-sm text-ink-secondary">No shared bills yet.</div>;
   return (
-    <Table layout="records">
-      <THead>
-        <TR>
-          <TH>Bill</TH>
-          <TH>Bank text</TH>
-          <TH>Business %</TH>
-          <TH>Category</TH>
-          <TH>On</TH>
-          <TH>Remove</TH>
-        </TR>
-      </THead>
-      <TBody>
-        {bills.map((b) => (
-          <TR key={b.id}>
-            <TD className="font-medium [overflow-wrap:anywhere]">{b.label}</TD>
-            <TD data-label="Bank text" className="[overflow-wrap:anywhere]">{b.pattern}</TD>
-            <TD data-label="Business %">{Number(b.business_pct)}%</TD>
-            <TD data-label="Category">
-              <Select
-                aria-label={`Category for ${b.label}`}
-                value={b.category_id || ""}
-                disabled={busy}
-                onChange={(e) => onChange(b, { category_id: e.target.value || null })}
-              >
-                <option value="">None</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </Select>
-            </TD>
-            <TD data-label="On">
-              <Checkbox
-                role="switch"
-                aria-label={`Enable ${b.label}`}
-                checked={!!b.enabled}
-                disabled={busy}
-                onChange={() => onChange(b, { enabled: !b.enabled })}
-              />
-            </TD>
-            <TD data-label="Remove">
-              <Button variant="ghost" aria-label={`Remove ${b.label}`} disabled={busy} onClick={() => onDelete(b)}>
-                Remove
-              </Button>
-            </TD>
+    <div className="overflow-x-auto max-w-full">
+      <Table>
+        <THead>
+          <TR>
+            <TH>Bill</TH>
+            <TH>Bank text</TH>
+            <TH>Business %</TH>
+            <TH>Category</TH>
+            <TH>On</TH>
+            <TH>Remove</TH>
           </TR>
-        ))}
-      </TBody>
-    </Table>
+        </THead>
+        <TBody>
+          {bills.map((b) => (
+            <TR key={b.id}>
+              <TD className="[overflow-wrap:anywhere]">{b.label}</TD>
+              <TD className="[overflow-wrap:anywhere]">{b.pattern}</TD>
+              <TD>{Number(b.business_pct)}%</TD>
+              <TD>
+                <Select
+                  aria-label={`Category for ${b.label}`}
+                  value={b.category_id || ""}
+                  disabled={busy}
+                  onChange={(e) => onChange(b, { category_id: e.target.value || null })}
+                >
+                  <option value="">None</option>
+                  {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </Select>
+              </TD>
+              <TD>
+                <Checkbox
+                  role="switch"
+                  aria-label={`Enable ${b.label}`}
+                  checked={!!b.enabled}
+                  disabled={busy}
+                  onChange={() => onChange(b, { enabled: !b.enabled })}
+                />
+              </TD>
+              <TD>
+                <Button variant="ghost" aria-label={`Remove ${b.label}`} disabled={busy} onClick={() => onDelete(b)}>
+                  Remove
+                </Button>
+              </TD>
+            </TR>
+          ))}
+        </TBody>
+      </Table>
+    </div>
   );
 }
 

@@ -2425,7 +2425,7 @@ function HistoryTab({ history }) {
                             ? p.error.length > 30
                               ? p.error.substring(0, 30) + "..."
                               : p.error
-                            : "failed"}
+                            : "No"}
                     </Badge>
                   ),
                 )}
@@ -2538,7 +2538,7 @@ function AnalyticsTab() {
                 {" "}
                 <span className="text-zinc-900">{stats.success} </span>{" "}
                 <span className={stats.failed > 0 ? "text-alert-fg" : "text-ink-secondary"}>
-                  {stats.failed} Failed
+                  {stats.failed} No
                 </span>{" "}
                 <span className="text-ink-secondary">
                   {stats.skipped || 0} skipped
