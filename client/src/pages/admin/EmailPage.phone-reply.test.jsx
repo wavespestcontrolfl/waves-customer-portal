@@ -8,7 +8,8 @@ import EmailPage from "./EmailPage";
 import { clearEmailDrafts } from "../../lib/emailDrafts";
 import { setDictationPending } from "../../hooks/dictationPending";
 
-vi.mock("../../hooks/useIsMobile", () => ({ default: () => true }));
+const desktopWidth = window.innerWidth;
+const turnTo = (width) => act(() => { window.innerWidth = width; window.dispatchEvent(new Event("resize")); });
 // The mic itself has its own tests; here it hands over words when told to.
 let speak;
 vi.mock("../../components/tech/DictationButton", () => ({
@@ -37,14 +38,19 @@ beforeEach(() => {
     return response({});
   }));
 });
-afterEach(() => { act(() => setDictationPending("fixture", false)); cleanup(); clearEmailDrafts(); vi.unstubAllGlobals(); });
+afterEach(() => { act(() => setDictationPending("fixture", false)); cleanup(); clearEmailDrafts(); vi.unstubAllGlobals(); window.innerWidth = desktopWidth; });
 
-async function openReply() {
+async function openEmail(width) {
+  window.innerWidth = width;
   render(<BrowserRouter><Routes><Route path="/admin" element={<Outlet context={{ user: { id: "fixture-phone-owner", role: "admin" } }} />}>
     <Route path="communications" element={<EmailPage active navigation={{ title: "Communications", sections: [] }} />} />
   </Route></Routes></BrowserRouter>);
   fireEvent.click(await screen.findByRole("button", { name: /^Open email:/ }));
   await screen.findByText(a.body_text);
+}
+
+async function openReply() {
+  await openEmail(390);
   fireEvent.click(screen.getByRole("button", { name: "Reply", exact: true }));
   return screen.findByRole("dialog", { name: "Reply to Avery Sample" });
 }
@@ -121,4 +127,44 @@ it("warns on the reply screen when this device cannot save the draft", async () 
     fireEvent.change(dialog.getByRole("textbox", { name: "Reply" }), { target: { value: "Unsaved" } });
     expect(await dialog.findByRole("alert")).toHaveTextContent(/draft/i);
   } finally { full.mockRestore(); }
+});
+
+// Unmounting the mic loses the words it is still writing down.
+it("keeps the mic when the phone turns sideways, until the reply is closed", async () => {
+  const dialog = within(await openReply());
+  const mic = dialog.getByRole("button", { name: "Talk to text" });
+  act(() => setDictationPending("fixture", true));
+  turnTo(844);
+  expect(mic).toBeInTheDocument();
+  act(() => { speak("Said while turning."); setDictationPending("fixture", false); });
+  expect(dialog.getByRole("textbox", { name: "Reply" })).toHaveValue("Said while turning.");
+  fireEvent.click(dialog.getByRole("button", { name: "Close reply" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("textbox", { name: "Reply" })).toHaveValue("Said while turning.");
+});
+
+it("keeps the mic when the phone turns upright, until the words land", async () => {
+  await openEmail(844);
+  const mic = screen.getByRole("button", { name: "Talk to text" });
+  act(() => setDictationPending("fixture", true));
+  turnTo(390);
+  expect(mic).toBeInTheDocument();
+  act(() => { speak("Said while turning."); setDictationPending("fixture", false); });
+  expect(mic).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Resume reply" }));
+  expect(screen.getByRole("textbox", { name: "Reply" })).toHaveValue("Said while turning.");
+});
+
+it("stays open after a send that left newer words behind", async () => {
+  const dialog = within(await openReply());
+  const box = dialog.getByRole("textbox", { name: "Reply" });
+  fireEvent.change(box, { target: { value: "First" } });
+  let accept;
+  fetch.mockImplementationOnce(() => new Promise((resolve) => { accept = () => resolve({ ok: true, status: 200, json: async () => ({ success: true, messageId: "fixture-sent" }) }); }));
+  fireEvent.click(dialog.getByRole("button", { name: "Send reply" }));
+  await waitFor(() => expect(accept).toBeTruthy());
+  fireEvent.change(box, { target: { value: "First and more" } });
+  await act(async () => accept());
+  expect(await dialog.findByText(/Your newer edits are still here/)).toBeInTheDocument();
+  expect(box).toHaveValue("First and more");
 });

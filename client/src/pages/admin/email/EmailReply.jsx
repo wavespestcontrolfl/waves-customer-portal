@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
@@ -89,27 +89,37 @@ function PhoneReply({ label, onClose, shared }) {
   </div>, document.body);
 }
 
+// Turning the phone can switch between the phone and desktop reply. That would drop
+// words the mic is still writing down, so the layout holds until they land.
+function usePhoneLayout(wordsPending) {
+  const narrow = useIsMobile();
+  const layout = useRef(narrow);
+  if (!wordsPending) layout.current = narrow;
+  return layout.current;
+}
+
 // Mounted per email (keyed by the caller), so an open reply never moves to another one.
 export default function EmailReply({ active, sender, mailbox, editor }) {
   const { selectedEmail: email } = mailbox;
-  const mobile = useIsMobile();
   const wordsPending = useDictationPending();
+  const phone = usePhoneLayout(wordsPending);
   const [open, setOpen] = useState(false);
-  // A reply that went out or was queued closes the phone screen; its result shows on the conversation.
-  const feedback = editor.sendFeedback.reply;
-  useEffect(() => { if (feedback && !feedback.error) setOpen(false); }, [feedback]);
+  // A reply that went out or was queued closes the phone screen; its result shows on the
+  // conversation. With words still in the box there is more to do, so it stays.
+  const feedback = editor.sendFeedback.reply, hasDraft = Boolean(editor.drafts.replies[email.id]);
+  useEffect(() => { if (feedback && !feedback.error && !hasDraft) setOpen(false); }, [feedback, hasDraft]);
   // The text must not change while it is being sent or scheduled.
   const busy = editor.sending || editor.scheduling === "reply";
   const recipient = replyAddress(email);
   const relayed = recipient === email.reply_to ? ` (via ${sender})` : "";
   const label = recipient === email.from_address ? `Reply to ${sender}` : `Reply to ${recipient}${relayed}`;
   const shared = { email, mailbox, editor, busy, wordsPending };
-  if (mobile) return <>
-    {!open && <section aria-label="Email reply" className="pb-20"><ReplyStatus email={email} editor={editor} /></section>}
-    {active && !open && <div className="admin-sticky-action-bar fixed inset-x-0 z-[80] border-t-hairline border-zinc-200 bg-white px-4 py-3"
-      style={{ bottom: "calc(56px + env(safe-area-inset-bottom, 0px))" }}>
-      <Button className="w-full" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
-        {editor.drafts.replies[email.id] ? "Resume reply" : "Reply"}
+  // An open reply keeps the screen until it is closed, whichever way the phone is held.
+  if (phone || open) return <>
+    {!open && <section aria-label="Email reply" className="pb-32"><ReplyStatus email={email} editor={editor} /></section>}
+    {active && !open && <div className="admin-sticky-action-bar fixed bottom-[140px] right-9 z-[80]">
+      <Button className="px-6" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
+        {hasDraft ? "Resume reply" : "Reply"}
       </Button>
     </div>}
     {active && open && <PhoneReply label={label} onClose={() => setOpen(false)} shared={shared} />}
