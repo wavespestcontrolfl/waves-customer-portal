@@ -354,6 +354,20 @@ describe('GATE_CALL_CRM_ADDRESS_LINK — all safety, isolation, and Codex P0/P1 
     })).toEqual({ action: 'skip', reason: 'caller_id_disclaimed' });
   });
 
+  test('the owner of a duplex with a tenant moving in links by full name, from the unit they stated', () => {
+    const { statedAddressCorroborates } = require('../services/call-family-name-link');
+    const owner = { ...makeCustomer({ address_line1: '2401 Cedar Creek Ln, Unit A And B', address_line2: null }), isLowStakesProspect: false, isLiveCustomer: true };
+    const stated = { street_line_1: '2401 Cedar Creek Ln', street_line_2: 'Unit B', city: owner.city, postal_code: owner.zip };
+    expect(statedAddressCorroborates(stated, owner)).toBe(true);
+    expect(statedAddressCorroborates({ ...stated, street_line_2: 'Unit C' }, owner)).toBe(false);
+    const decide = (transcript) => crmAddrLink.decideCrmAddressLink({
+      candidates: [owner], statedAddresses: [stated], caller: { first_name: 'Morgan', last_name: 'Brooks' },
+      v2Extraction: DEFAULT_V2_OWNER, transcript, callSummary: 'Owner wants a treatment before the tenant moving in arrives.', callerPhone: CALLER_NEW_PHONE,
+    });
+    expect(decide('Agent: Hello.\nCaller: This is Morgan Brooks. I have a tenant moving in and need Unit B treated.')).toMatchObject({ action: 'link', tier: 'strong_full_name', customerId: owner.id });
+    expect(decide('Agent: Hello.\nCaller: This is Morgan Brooks. I am moving in and need Unit B treated.')).toEqual({ action: 'skip', reason: 'buyer_or_move_in_language' });
+  });
+
   test('GUARD 4: different last name never links', () => {
     const candidate = { ...makeCustomer(), isLowStakesProspect: true, isLiveCustomer: true };
     expect(crmAddrLink.decideCrmAddressLink({

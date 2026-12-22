@@ -36,6 +36,7 @@ import {
   DialogFooter,
   Textarea,
   Input, SearchInput,
+  Select,
   Field,
   Checkbox,
   UiSurface,
@@ -122,7 +123,7 @@ export const ANSWER_LABELS = {
 // Admin stays monochrome (the colored-score exception is Customers-only):
 // weight and shade carry the ranking, not color.
 export function scoreTone(score) {
-  if (score == null) return "text-zinc-400";
+  if (score == null) return "text-zinc-500";
   if (score >= 70) return "text-zinc-900";
   return "text-zinc-500";
 }
@@ -173,14 +174,14 @@ export function inviteDelivered(app) {
 }
 
 const OUTCOME_LABEL = {
-  deferred: "held for the 8 AM–8 PM ET window — sends automatically",
-  stale: "not sent — the stage changed before the send",
+  deferred: "held for the 8 AM–8 PM ET window, sends automatically",
+  stale: "not sent, the stage changed before the send",
   sent: "sent",
   blocked: "blocked",
   failed: "failed",
   skipped: "skipped",
   disabled: "disabled",
-  uncertain: "uncertain — may have been delivered",
+  uncertain: "uncertain, may have been delivered",
 };
 
 // "Text sent · Email sent" / "Text blocked" — joins only the channels that
@@ -203,7 +204,7 @@ function channelLabel(kind, channel) {
   if (channel.available) return `${base} ${channel.to || ""}`.trim();
   const reasonMap = kind === "sms" ? SMS_UNAVAILABLE_REASON : EMAIL_UNAVAILABLE_REASON;
   const reason = reasonMap[channel.reason] || "unavailable";
-  return `${base} — ${reason}`;
+  return `${base}: ${reason}`;
 }
 
 function RecommendationBadge({ recommendation }) {
@@ -214,22 +215,14 @@ function RecommendationBadge({ recommendation }) {
   return <Badge>{label}</Badge>;
 }
 
-function TriageFlagPills({ flags, className }) {
+function TriageFlags({ flags, className }) {
   if (!Array.isArray(flags) || flags.length === 0) return null;
   return (
-    <div className={cn("flex flex-wrap gap-1.5", className)}>
+    <div className={cn("flex flex-wrap gap-x-4 gap-y-1", className)}>
       {flags.map((flag) => (
-        <span
-          key={flag.code || flag.label}
-          className={cn(
-            "inline-flex items-center rounded border px-2 py-0.5 text-14 font-medium",
-            flag.severity === "alert"
-              ? "border-[color:var(--waves-tint-alert-border)] bg-[color:var(--waves-tint-alert-bg)] text-alert-fg"
-              : "border-zinc-200 text-zinc-700 bg-zinc-50",
-          )}
-        >
+        <Badge key={flag.code || flag.label} tone={flag.severity === "alert" ? "alert" : "neutral"}>
           {flag.label}
-        </span>
+        </Badge>
       ))}
     </div>
   );
@@ -240,7 +233,7 @@ function UntouchedApplicationsBanner({ count, tab, hasSearch, onViewNew }) {
   const canJump = tab !== "new" || hasSearch;
   return (
     <div
-      className="mb-3 rounded border border-[color:var(--waves-tint-alert-border)] bg-[color:var(--waves-tint-alert-bg)] px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
+      className="mb-3 rounded-[14px] border border-solid border-[color:var(--waves-tint-alert-border)] bg-[color:var(--waves-tint-alert-bg)] px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
       role="status"
     >
       <span className="text-14 font-medium text-alert-fg">
@@ -275,7 +268,7 @@ function MessagesList({ history, replyMedia }) {
           const key = `${entry.at}-${entry.channel}-${i}`;
           const open = openKey === key;
           return (
-            <div key={key} className="border-hairline border rounded p-2">
+            <div key={key} className="rounded-[14px] border border-solid border-zinc-200 p-2">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-14 text-zinc-600">
                   {formatETDateTime(entry.at)} · {entry.channel} ·{" "}
@@ -284,7 +277,8 @@ function MessagesList({ history, replyMedia }) {
                 {entry.body && (
                   <button
                     type="button"
-                    className="text-14 text-zinc-500 underline u-focus-ring min-h-11 md:min-h-0"
+                    aria-expanded={open}
+                    className="min-h-11 min-w-11 appearance-none border-0 bg-transparent text-14 text-[color:var(--waves-ocean)] underline u-focus-ring"
                     onClick={() => setOpenKey(open ? null : key)}
                   >
                     {open ? "Hide" : "Show"}
@@ -348,7 +342,7 @@ function StatusHistoryList({ history }) {
       </div>
       <div className="flex flex-col gap-1.5">
         {items.map((entry, i) => (
-          <div key={`${entry.at}-${i}`} className="border-hairline border rounded p-2">
+          <div key={`${entry.at}-${i}`} className="rounded-[14px] border border-solid border-zinc-200 p-2">
             <div className="text-14 text-zinc-600">
               {formatETDateTime(entry.at)} · {stageChangeLabel(entry)}
               {historyActor(entry) ? ` · ${historyActor(entry)}` : ""}
@@ -394,7 +388,7 @@ function StageSmsSection({ preview, sendingEnabled, smsChecked, onSmsCheckedChan
               maxLength={320}
             />
           </Field>
-          <div className="text-14 text-zinc-400 text-right mt-0.5">
+          <div className="text-14 text-zinc-500 text-right mt-0.5">
             {smsBody.length}/320
           </div>
         </div>
@@ -476,7 +470,7 @@ function StageChangeForm({
       </Field>
 
       {templated && (
-        <div className="flex flex-col gap-3 border-hairline border rounded p-3">
+        <div className="flex flex-col gap-3 rounded-[14px] border border-solid border-zinc-200 p-3">
           {!sendingEnabled && (
             <div className="text-14 text-zinc-500">
               Automatic applicant messaging is currently turned off.
@@ -606,7 +600,7 @@ function StageChangeDialog({
       </DialogBody>
       <DialogFooter>
         {sendResult ? (
-          <Button size="sm" onClick={onClose}>
+          <Button size="sm" variant="ghost" onClick={onClose}>
             Close
           </Button>
         ) : (
@@ -895,7 +889,7 @@ function InterviewSchedulingBlock({ detail, onOpenStageDialog, disabled }) {
   if (!relevant) return null;
 
   return (
-    <div className="mb-4 border-hairline border rounded p-3">
+    <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3">
       <div className="text-ui-caption font-medium text-ink-secondary mb-1">
         Interview
       </div>
@@ -925,7 +919,7 @@ function InterviewSchedulingBlock({ detail, onOpenStageDialog, disabled }) {
             {inviteDelivered(detail)
               ? "Link sent, waiting for the applicant to pick a time."
               : hasLink
-                ? "Link created but not delivered — resend it."
+                ? "Link created but not delivered. Resend it."
                 : "No scheduling link sent yet."}
           </span>
           {detail.status === "interview" && (
@@ -954,7 +948,7 @@ const RECORD_ORIGIN_LABEL = {
 function SamePhoneBlock({ records, onOpenApplication }) {
   if (!records?.length) return null;
   return (
-    <div className="mb-4 border-hairline border rounded p-3">
+    <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3">
       <div className="text-ui-caption font-medium text-ink-secondary mb-1">
         Same phone number
       </div>
@@ -1023,7 +1017,7 @@ function ContactEditor({ contact, onSave, onCancel }) {
   };
 
   return (
-    <form onSubmit={submit} className="mb-4 border-hairline border rounded p-3 flex flex-col gap-2.5">
+    <form onSubmit={submit} className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3 flex flex-col gap-2.5">
       <div className="text-ui-caption font-medium text-ink-secondary">Edit contact details</div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <Field label="Name">
@@ -1056,8 +1050,8 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
   const screen = detail?.ai_screen || null;
   if (!screen) {
     return (
-      <div className="mb-4 border-hairline border rounded p-3 flex flex-col gap-2">
-        <TriageFlagPills flags={detail?.triage_flags} />
+      <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3 flex flex-col gap-2">
+        <TriageFlags flags={detail?.triage_flags} />
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div>
             <div className="text-14 text-zinc-600">Not screened yet</div>
@@ -1071,7 +1065,7 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
     );
   }
   return (
-    <div className="mb-4 border-hairline border rounded p-3">
+    <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3">
       <div className="flex items-center justify-between gap-3 flex-wrap mb-1.5">
         <div className="flex items-center gap-3 flex-wrap">
           <span className={cn("text-20 tabular-nums font-medium", scoreTone(detail.ai_score))}>
@@ -1079,13 +1073,13 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
           </span>
           <RecommendationBadge recommendation={detail.ai_recommendation} />
           <ScoreCapNote screen={screen} score={detail.ai_score} />
-          <span className="text-14 text-zinc-400">AI screen — ranking assist only</span>
+          <span className="text-14 text-zinc-500">AI screen, ranking assist only</span>
         </div>
         <Button size="sm" onClick={onRescreen} disabled={rescreening}>
           {rescreening ? "Screening…" : "Re-screen"}
         </Button>
       </div>
-      <TriageFlagPills flags={detail.triage_flags} className="mb-1.5" />
+      <TriageFlags flags={detail.triage_flags} className="mb-1.5" />
       {screen.summary && <div className="text-14 text-zinc-700 mb-1.5">{screen.summary}</div>}
       {screen.strengths?.length > 0 && (
         <div className="text-14 text-zinc-600">Strengths: {screen.strengths.join(" · ")}</div>
@@ -1176,7 +1170,7 @@ function ApplicationDetailContent({
     <>
       <DialogHeader>
         <DialogTitle>
-          {contact.name || "Applicant"} — {roleLabel(detail.role)}
+          {contact.name || "Applicant"}, {roleLabel(detail.role)}
         </DialogTitle>
       </DialogHeader>
       <DialogBody>
@@ -1213,7 +1207,7 @@ function ApplicationDetailContent({
         <SamePhoneBlock records={samePhone} onOpenApplication={onOpenApplication} />
 
         {callSummary && (
-          <div className="mb-4 border-hairline border rounded p-3">
+          <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3">
             <div className="text-ui-caption font-medium text-ink-secondary mb-1">
               Phone call summary
             </div>
@@ -1258,20 +1252,17 @@ function RecruitingFilterBar({
 }) {
   const isMobile = useIsMobile();
   const roleSelect = (
-    <select
+    <Select
       aria-label="Filter by role"
       value={roleFilter}
       onChange={(e) => onRoleFilterChange(e.target.value)}
-      className={cn(
-        "min-h-11 md:min-h-9 rounded-md border border-hairline bg-white px-3 text-16 text-zinc-800 u-focus-ring",
-        isMobile && "w-full",
-      )}
+      className={isMobile ? undefined : "max-w-44"}
     >
       <option value="">All roles</option>
       {Object.entries(ROLE_LABELS).map(([key, label]) => (
         <option key={key} value={key}>{label}</option>
       ))}
-    </select>
+    </Select>
   );
   if (isMobile) {
     const pendingSearch = searchInput.trim() !== String(searchQuery || "").trim();
@@ -1342,16 +1333,16 @@ function ApplicantCard({ app, onOpen }) {
             <div className="min-w-0 max-w-full">
               <div className="text-14 font-medium text-zinc-900 truncate">
                 {c.name || "Unknown"}
-                <span className="text-zinc-400 font-normal"> · {roleLabel(app.role)}</span>
-                {app.language === "es" && <span className="text-zinc-400 font-normal"> · ES</span>}
+                <span className="text-zinc-500 font-normal"> · {roleLabel(app.role)}</span>
+                {app.language === "es" && <span className="text-zinc-500 font-normal"> · ES</span>}
                 {RECORD_ORIGIN_LABEL[app.origin] && (
-                  <span className="text-zinc-400 font-normal"> · {RECORD_ORIGIN_LABEL[app.origin]}</span>
+                  <span className="text-zinc-500 font-normal"> · {RECORD_ORIGIN_LABEL[app.origin]}</span>
                 )}
               </div>
               {app.ai_summary && (
                 <div className="text-14 text-zinc-500 mt-0.5 truncate">{app.ai_summary}</div>
               )}
-              <TriageFlagPills flags={app.triage_flags} className="mt-1.5" />
+              <TriageFlags flags={app.triage_flags} className="mt-1.5" />
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <RecommendationBadge recommendation={app.ai_recommendation} />
@@ -1363,7 +1354,7 @@ function ApplicantCard({ app, onOpen }) {
                   {app.interview_mode === "in_person" ? "In person" : "Phone"} · {formatETDateTime(app.interview_at)}
                 </span>
               )}
-              <span className="text-14 text-zinc-400">{formatETDateTime(app.created_at)}</span>
+              <span className="text-14 text-zinc-500">{formatETDateTime(app.created_at)}</span>
             </div>
           </div>
         </button>
@@ -1637,12 +1628,14 @@ export default function RecruitingPage() {
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       <AdminCommandHeader
-        title="Recruiting"
-        icon={UserPlus}
-        sections={STATUS_TABS.map(({ key, label }) => ({ key, label: counts[key] ? `${label} ${counts[key]}` : label }))}
+        variant="workspace" title="Recruiting" icon={UserPlus}
+        ariaLabel="Application status"
+        sections={STATUS_TABS.map(({ key, label }) => ({
+          key,
+          label: counts[key] ? <>{label} <span className="u-nums">{counts[key]}</span></> : label,
+        }))}
         activeKey={tab}
         onSectionChange={handleTabChange}
-        ariaLabel="Application status"
       />
 
       <RecruitingFilterBar

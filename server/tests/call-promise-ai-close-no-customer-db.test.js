@@ -62,7 +62,7 @@ maybeDescribe('AI close of promises on calls with no customer (live Postgres)', 
   });
 
   // One promise from a 55 second call, three days ago, from a number with no customer record: the Nov 4 shape.
-  async function world({ kind = 'schedule_visit', callAgeDays = 3, description = null, phone: forcedPhone = null } = {}) {
+  async function world({ kind = 'callback', callAgeDays = 3, description = null, phone: forcedPhone = null } = {}) {
     seq += 1;
     const n = `${Date.now().toString().slice(-5)}${String(seq).padStart(3, '0')}`.replace(/4111/g, '4101');
     const phone = forcedPhone || `+1555${n.padStart(7, '0').slice(-7)}`;
@@ -120,6 +120,14 @@ maybeDescribe('AI close of promises on calls with no customer (live Postgres)', 
       const w = await world();
       expect((await close.listNoCustomerCandidates(db, { callIds: [w.call.id] })).map((r) => r.id)).toEqual([w.commitment.id]);
       expect(await close.listCandidates(db, { callIds: [w.call.id] })).toEqual([]);
+    });
+
+    test('a promise to schedule a visit is never listed: only a visit on an account keeps it', async () => {
+      const w = await world({ kind: 'schedule_visit' });
+      await addCall(w);
+      expect(await close.listNoCustomerCandidates(db, { callIds: [w.call.id] })).toEqual([]);
+      expect(await run(w)).toMatchObject({ closed: 0 });
+      expect(modelCalls()).toBe(0);
     });
 
     test('PROMISE_EVIDENCE_CLOSE off: the whole pass is skipped, the no-customer part too', async () => {

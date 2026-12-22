@@ -465,6 +465,8 @@ const SCOPE_SNAPSHOT = {
     'reprice_future_visits',
     // book_plan_visits carries customer_id (and an optional property_id); the series it books is that customer's own.
     'book_plan_visits',
+    // quick_move carries appointment_id; it moves that one visit (and the plan visits the card lists).
+    'quick_move',
     'create_appointment', 'create_customer', 'create_pending_estimate', 'merge_customers', 'move_stops_to_day', 'reply_via_sms', 'reschedule_appointment',
     'save_customer_estimate', 'send_email_reply', 'send_sms', 'set_estimate_presentation', 'set_primary_property', 'remove_customer_property', 'submit_review_reply',
     'switch_appointment_property', 'toggle_estimate_v2_view', 'toggle_show_one_time_option', 'trigger_review_request', 'update_customer',

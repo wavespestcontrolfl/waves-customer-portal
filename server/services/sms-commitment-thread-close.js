@@ -191,6 +191,8 @@ ${stringifySmsEvidence({ obligation, thread: records.map(({ ref, who, created_at
 // `mayCall` is the sweep's per-customer budget: when it says no, the check is
 // skipped (null) and the record verdict stands, so its alert still rings.
 async function verifyThreadCompletion(conn, commitment, message, now = new Date(), { mayCall } = {}) {
+  // A visit is owed until it is on the books (schedule-visit-proof.js): "yes, noon works" is not a booking.
+  if (commitment.kind === 'schedule_visit') return null;
   const { records } = await loadThreadMessages(conn, message, now);
   if (!records.length) return null;
   const { obligation, evidenceHash } = threadFingerprint(commitment, records);
