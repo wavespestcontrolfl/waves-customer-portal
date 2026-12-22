@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
 import { adminFetch } from "../../utils/admin-fetch";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import OnboardingCard from "../../components/staffDocuments/OnboardingCard";
+import RainOutSheet from "../../components/schedule/RainOutSheet";
 import TechNoticeFeed from "../../components/tech/TechNoticeFeed";
 import TechTruckCheckCard from "../../components/tech/TechTruckCheckCard";
 import TimecardSignoffCard from "../../components/tech/TimecardSignoffCard";
@@ -25,11 +26,19 @@ function useTechLine() {
 
 // What waits for a technician, above their schedule. These cards showed on Today alone, and a
 // technician works from Schedule (owner 2026-12-21). Each is absent until it has something to say.
-export default function FieldNotices() {
+export default function FieldNotices({ onVisitMoved }) {
   const { user } = useOutletContext() || {};
   const navigate = useNavigate();
   // A reply in flight holds the page, as on Today.
   const lock = useTechNavigationLock();
+  // A storm warning opens the move options for its visit, with Rain picked, as on Today.
+  const [stormVisit, setStormVisit] = useState(null);
+  const moved = useRef(false);
+  const closeStorm = () => {
+    setStormVisit(null);
+    if (moved.current) onVisitMoved?.();
+    moved.current = false;
+  };
   const truck = useTruckKit();
   const techLine = useTechLine();
   const documentsAvailable = useStaffDocumentsAvailable(true);
@@ -41,10 +50,17 @@ export default function FieldNotices() {
   return (
     <div className="tech-field tf-page tf-landing-notices">
       <TechNoticeFeed techLine={techLine} request={adminFetch} onReplySending={lock?.setNavigationBusy} navigationBusy={Boolean(lock?.navigationBusy)}
-        resolveTrackingActions={trackingActions} onStormReview={(p) => p.job_id && openVisit(p.job_id)} />
+        resolveTrackingActions={trackingActions} onStormReview={(p) => p.job_id && setStormVisit({ id: p.job_id, customerName: p.city ? `${p.city} stop` : 'Upcoming stop' })} />
       <OnboardingCard available={documentsAvailable === true} base={BASE} />
       <TechTruckCheckCard kit={truck.data} base={BASE} />
       <TimecardSignoffCard techName={user?.name} />
+      {stormVisit && <RainOutSheet service={stormVisit} initialReason="weather_rain" allowRouteScope={false}
+        onClose={closeStorm}
+        onDone={(result) => {
+          moved.current = result?.movedCount > 0;
+          // The sheet stays open to say what went wrong; closing it then refreshes the schedule.
+          if (!result?.failedCount && !result?.notTexted && !result?.overlapCount) closeStorm();
+        }} />}
     </div>
   );
 }

@@ -5,19 +5,26 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+vi.mock("../../components/schedule/RainOutSheet", () => ({ default: ({ service, initialReason, onClose, onDone }) => (
+  <div role="dialog" aria-label="Move visit">{service.id} {initialReason}
+    <button onClick={() => onDone({ movedCount: 1 })}>Moved</button>
+    <button onClick={() => onDone({ movedCount: 1, notTexted: true })}>Moved, no text</button>
+    <button onClick={onClose}>Close move</button></div>) }));
 import FieldNotices from "./FieldNotices";
 
 const answers = {};
 const Where = () => { const l = useLocation(); return <output>{l.pathname + l.search}</output>; };
+const moved = vi.fn();
 const show = () => render(
   <MemoryRouter initialEntries={["/admin/dispatch"]}><Routes>
     <Route element={<><Outlet context={{ user: { id: "tech-1", name: "Taylor Sample", role: "technician" } }} /><Where /></>}>
-      <Route path="/admin/dispatch" element={<FieldNotices />} /><Route path="*" element={null} />
+      <Route path="/admin/dispatch" element={<FieldNotices onVisitMoved={moved} />} /><Route path="*" element={null} />
     </Route>
   </Routes></MemoryRouter>,
 );
 
 beforeEach(() => {
+  moved.mockClear();
   for (const key of Object.keys(answers)) delete answers[key];
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const key = Object.keys(answers).find((k) => String(url).includes(k));
@@ -53,4 +60,18 @@ it("takes no space when nothing waits", async () => {
   await waitFor(() => expect(fetch).toHaveBeenCalled());
   await new Promise((r) => setTimeout(r, 50));
   expect(container.querySelector(".tf-landing-notices")).toBeEmptyDOMElement();
+});
+
+it("opens the rain move options from a storm warning, and refreshes the schedule once the visit moved", async () => {
+  answers["/tech/notifications"] = { notifications: [{ id: "n3", type: "storm_watch_alert", message: "Storm near your 2 PM",
+    created_at: new Date().toISOString(), payload: { job_id: "visit-4", city: "Sampleton" } }] };
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Review options" }));
+  expect(screen.getByRole("dialog", { name: "Move visit" })).toHaveTextContent("visit-4 weather_rain");
+  fireEvent.click(screen.getByRole("button", { name: "Moved, no text" }));
+  expect(screen.getByRole("dialog", { name: "Move visit" })).toBeInTheDocument();
+  expect(moved).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Close move" }));
+  expect(screen.queryByRole("dialog", { name: "Move visit" })).toBeNull();
+  expect(moved).toHaveBeenCalledTimes(1);
 });

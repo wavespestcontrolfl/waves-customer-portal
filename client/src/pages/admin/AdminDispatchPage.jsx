@@ -30,6 +30,7 @@ import {
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminUser } from "../../lib/adminAuth";
+import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
@@ -115,8 +116,11 @@ export default function AdminDispatchPage() {
   // The first allowed tab is Board for an admin or Schedule for a technician.
   const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
   const calendarRef = useRef(null);
+  const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
+  const [visitMoves, setVisitMoves] = useState(0);
   const setTab = (nextTab) => {
-    if (nextTab === tab) return;
+    // A reply being sent from FieldNotices holds the section, as the shell holds its own links.
+    if (nextTab === tab || fieldBusy) return;
     const next = new URLSearchParams(searchParams);
     // Only the original Schedule link can launch a visit or booking action.
     for (const key of ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId",
@@ -178,7 +182,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     >
       {ownsHeader && renderHeader()}{" "}
-      {verifiedRole === "technician" && tab === TABS.SCHEDULE && <Suspense fallback={null}><FieldNotices /></Suspense>}
+      {verifiedRole === "technician" && tab === TABS.SCHEDULE && <Suspense fallback={null}><FieldNotices onVisitMoved={() => setVisitMoves((n) => n + 1)} /></Suspense>}
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"
@@ -192,6 +196,7 @@ export default function AdminDispatchPage() {
           )}
         >
           <DispatchTabContent
+            key={visitMoves}
             calendarRef={calendarRef}
             tab={tab}
             searchParams={searchParams}
