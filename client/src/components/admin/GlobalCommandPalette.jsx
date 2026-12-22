@@ -1006,9 +1006,10 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   }, [open, isTechnician]);
 
   // A photo from the Schedule search lands here with its typed words, unsent (owner 2026-12-22). Those words may be
-  // dictated or pasted, so they carry both flags. False while a question runs: its answer clears the box.
+  // dictated or pasted, so they carry both flags. False while a question runs (its answer clears the box) or
+  // an earlier photo still loads (a second batch would drop it).
   useImperativeHandle(askPhotoRef, () => (files, text) => {
-    if (submittingRef.current) return false;
+    if (submittingRef.current || attachmentsLoadingRef.current) return false;
     focusBar();
     appendTranscript(text);
     if (text) pastedRef.current = true;

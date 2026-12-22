@@ -728,6 +728,24 @@ describe('auto-growing composer', () => {
       expect(sent.pasted_text ?? sent.pastedText).toBe(true);
     });
 
+    it('stays put while an earlier photo still loads in Waves AI, so that photo is not lost', async () => {
+      const { box, area, addPhoto } = scheduleSearch();
+      let finish;
+      encodeJpegDataUrl.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const askPicker = screen.getByRole('region', { name: 'Ask Waves' }).querySelector('input[type=file]');
+      fireEvent.change(askPicker, { target: { files: [new File(['x'], 'fixture-first.png', { type: 'image/png' })] } });
+      fireEvent.focus(box);
+      fireEvent.change(box, { target: { value: 'Smith' } });
+      addPhoto();
+      expect(area.getByRole('status')).toHaveTextContent('Waves AI is busy');
+      expect(box).toHaveValue('Smith');
+      await act(async () => finish('data:image/jpeg;base64,QUJD'));
+      expect(await screen.findByRole('button', { name: 'Remove fixture-first.png' })).toBeInTheDocument();
+      addPhoto();
+      expect(await screen.findByRole('button', { name: 'Remove fixture-search.png' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Remove fixture-first.png' })).toBeInTheDocument();
+    });
+
     it('stays put with a note while Waves AI is answering, so the answer cannot clear it', async () => {
       const { box, area, addPhoto } = scheduleSearch();
       submit('Which stops have no tech?');
