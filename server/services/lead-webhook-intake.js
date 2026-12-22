@@ -109,8 +109,8 @@ async function resolveWalkupTech(techId, { database = db } = {}) {
   try {
     const row = await runOptionalLookup(database, (conn) => conn('technicians')
       .where({ id: techId, active: true })
-      .first('id', 'name'));
-    return row ? { id: row.id, name: row.name } : null;
+      .first('id', 'name', 'role'));
+    return row ? { id: row.id, name: row.name, role: row.role } : null;
   } catch (err) {
     logger.warn(`[lead-webhook] walkup tech lookup failed: ${err.message}`);
     return null;

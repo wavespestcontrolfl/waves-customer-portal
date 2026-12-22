@@ -48,6 +48,7 @@ const {
   buildExistingCustomerLeadUpdates,
   createLeadCustomer,
 } = require('../services/lead-webhook-intake');
+const { checkWalkupScan, ringWalkupScanReview, stampWalkupScan, walkupScanNote } = require('../services/walkup-scan-credit');
 const {
   blockIfAutomatedEstimateDuplicate,
   withAutomatedEstimatePhoneLock,
@@ -467,9 +468,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       ? `Saw our yard sign at: ${signHost} (neighbor page; that home gets a $25 thank-you credit after a new customer's first service)`
       : '';
     const walkupTech = await resolveWalkupTech(walkupTechId);
-    const walkupTechNote = walkupTech
-      ? `Walk-up QR scanned on site with ${walkupTech.name}`
-      : '';
+    const walkupTechNote = walkupScanNote(walkupTech);
     // The quiz pages' three tap answers (services/lead-quiz.js): fixed tokens,
     // never typed text. They ride on the lead's extracted_data, both Customer
     // 360 notes and the new-lead bell.
@@ -537,6 +536,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     }
 
     let customer;
+    let account; // only for a customer this form creates
     let isNewCustomer = false;
 
     if (existing) {
@@ -597,8 +597,12 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           metadata: { leadSource, formId, address: normalizedAddress },
         },
       });
-      customer = created.customer;
+      ({ customer, account } = created);
     }
+    const scan = await checkWalkupScan({
+      walkupTech, account, leadSource, customerId: customer.id, phoneFormatted, email, fullAddress, zip: normalizedAddress.zip,
+    });
+    await ringWalkupScanReview(scan, { customerId: customer.id, firstName, lastName });
 
     estimateAutomationReadiness = applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
       intake,
@@ -998,7 +1002,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           service_interest: serviceInterest || null,
           service_key: leadServiceKey,
           ...(declaredUrgency ? { urgency: declaredUrgency } : {}),
-          extracted_data: JSON.stringify(webhookStage),
+          extracted_data: JSON.stringify(stampWalkupScan(webhookStage, scan, { customerId: customer.id, draftEstimateId: createdEstimateId })),
           first_contact_at: new Date(),
           first_contact_channel: 'form',
           status: 'new',
@@ -1034,7 +1038,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       await createLeadDraftEstimate();
       await linkLeadToDraftEstimate(leadRecord, linkableLeadEstimateId());
     }
-    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(linkableLeadEstimateId(), 'lead-webhook');
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(linkableLeadEstimateId(), 'lead-webhook', { walkupScan: scan });
 
     // Enroll in the local new_lead automation sequence (SendGrid-backed).
     // Moved here (was originally right after the auto-reply block, before

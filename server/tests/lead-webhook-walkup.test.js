@@ -95,7 +95,7 @@ jest.mock('../services/lead-draft-measurements', () => ({
   scheduleLeadDraftPropertyLookup: jest.fn(),
 }));
 jest.mock('../routes/admin-customers', () => ({
-  ensureCustomerAccount: jest.fn(async () => ({ accountId: 'acct-1', existingCustomer: false })),
+  ensureCustomerAccount: jest.fn(async () => ({ accountId: 'acct-1', existingCustomer: null, created: true })),
 }));
 
 const router = require('../routes/lead-webhook');
@@ -254,6 +254,20 @@ describe('POST /api/leads walkup attribution', () => {
       'new_lead',
       expect.objectContaining({ source: 'Walk-up QR (Jordan)' }),
     );
+  });
+
+  test("a technician's code stamps the verdict and the new customer on the inserted lead; an admin's code does not", async () => {
+    // This suite's db mock cannot answer the customer check, so the verdict is 'unknown': the form still succeeds.
+    mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
+    expect((await post(walkupBody({ walkup_tech_id: TECH_UUID }))).statusCode).toBe(200);
+    expect(JSON.parse(mockDbState.inserts.leads[0].extracted_data).walkup_tech).toMatchObject({
+      id: TECH_UUID, name: 'Jordan Lee', credit: 'unknown', customer_id: 'customers-1',
+    });
+
+    mockDbState.inserts = {};
+    mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'admin' };
+    expect((await post(walkupBody({ walkup_tech_id: TECH_UUID }))).statusCode).toBe(200);
+    expect(JSON.parse(mockDbState.inserts.leads[0].extracted_data).walkup_tech).toEqual({ id: TECH_UUID, name: 'Jordan Lee' });
   });
 
   test('unknown or inactive walkup_tech_id still succeeds 200 without failing lead intake', async () => {
