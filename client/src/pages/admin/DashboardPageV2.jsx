@@ -53,7 +53,7 @@ function KeyNumbersView({ isMobile }) {
 }
 
 // Key numbers is the dashboard's first screen (owner 2026-12-22). A `?tab=` that names a report section opens All reports.
-export default function DashboardPageV2() {
+export default function DashboardPage() {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const view = SECTIONS.some(({ id }) => id === searchParams.get("tab")) ? "reports" : "key";
@@ -66,12 +66,13 @@ export default function DashboardPageV2() {
     <UiSurface density="comfortable" className="dashboard-blackout mx-auto min-h-full max-w-[1300px] text-ui-body text-zinc-900">
       <AdminCommandHeader title="Dashboard" icon={LayoutDashboard} sections={VIEWS} activeKey={view} onSectionChange={selectView}
         ariaLabel="Dashboard views" navGridClassName="grid-cols-2" sticky={false} className="md:!pb-0" />
-      {view === "key" ? <KeyNumbersView isMobile={isMobile} /> : <DashboardReports isMobile={isMobile} />}
+      {view === "key" ? <KeyNumbersView isMobile={isMobile} /> : <DashboardPageV2 isMobile={isMobile} />}
     </UiSurface>
   );
 }
 
-function DashboardReports({ isMobile }) {
+// The "All reports" view: every section the dashboard had before Key numbers.
+function DashboardPageV2({ isMobile }) {
   const aiChartsEnabled = useFeatureFlag("dashboard-ai-charts");
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
