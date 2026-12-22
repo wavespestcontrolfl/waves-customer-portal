@@ -23,7 +23,8 @@ const crypto = require('crypto');
 const express = require('express');
 const { technicianMayReach } = require('../middleware/technician-scope');
 
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 const PNG = Buffer.from('iVBORw0KGgo=', 'base64');
 
 test('a technician reaches only his own Message office routes', () => {
