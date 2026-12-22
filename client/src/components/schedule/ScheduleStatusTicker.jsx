@@ -2,12 +2,16 @@ import { useState } from 'react';
 import {
   Car,
   CheckCircle2,
+  ClipboardList,
   Clock,
+  Flag,
   CloudRain,
+  DollarSign,
   Droplets,
   MapPin,
   SprayCan,
   Thermometer,
+  Timer,
   Wind,
 } from 'lucide-react';
 import { cn } from '../ui';
@@ -89,8 +93,22 @@ function routeStatusItems(totals) {
   return items;
 }
 
-export function buildStatusItems({ weather, totals } = {}) {
-  return [...weatherStatusItems(weather), ...routeStatusItems(totals)];
+// The rest of the desktop totals row. Revenue is null for a technician.
+function planStatusItems(plan) {
+  if (!plan?.visitCount) return [];
+  const hours = Math.floor(plan.minutes / 60);
+  const rest = plan.minutes % 60;
+  const items = [
+    { id: 'visits', Icon: ClipboardList, label: `${plan.visitCount} ${plan.visitCount === 1 ? 'service' : 'services'}` },
+    { id: 'planned', Icon: Timer, label: `~${hours}h${rest > 0 ? ` ${rest}m` : ''} total` },
+    plan.finishTime && { id: 'eta', Icon: Flag, label: `ETA ${plan.finishTime}` },
+    plan.revenue != null && { id: 'revenue', Icon: DollarSign, label: `$${plan.revenue.toLocaleString()} revenue` },
+  ];
+  return items.filter(Boolean).map((item) => ({ ...item, tone: 'default' }));
+}
+
+export function buildStatusItems({ weather, totals, plan } = {}) {
+  return [...weatherStatusItems(weather), ...routeStatusItems(totals), ...planStatusItems(plan)];
 }
 
 function StatusItem({ item }) {
@@ -128,9 +146,9 @@ export function ScheduleStatusBar({ weather, hidden = false }) {
 // Mobile Day unified single-line ticker combining weather and route totals in one
 // continuously scrolling seamless loop. Pauses while held/hovered and degrades to
 // horizontal swipe under prefers-reduced-motion.
-export default function ScheduleStatusTicker({ weather, totals }) {
+export default function ScheduleStatusTicker({ weather, totals, plan }) {
   const [paused, setPaused] = useState(false);
-  const items = buildStatusItems({ weather, totals });
+  const items = buildStatusItems({ weather, totals, plan });
   if (!items.length) return null;
   const durationSec = Math.max(18, Math.round(items.length * 3.4));
   const pause = () => setPaused(true);

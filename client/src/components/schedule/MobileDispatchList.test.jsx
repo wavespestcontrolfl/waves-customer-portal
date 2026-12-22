@@ -26,6 +26,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('the week list reports the totals of the week it shows', async () => {
+  const onStatsChange = vi.fn();
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ startDate: '2026-09-07', days: Array.from({ length: 7 }, (_, i) => ({
+    date: `2026-09-${String(7 + i).padStart(2, '0')}`,
+    services: i < 2 ? [{ ...SERVICE, id: `w-${i}`, estimatedPrice: 80, status: i ? 'confirmed' : 'completed' }] : [],
+  })) }) });
+  render(<MobileDispatchList mode="week" date="2026-09-09" onStatsChange={onStatsChange} />);
+  await waitFor(() => expect(onStatsChange).toHaveBeenLastCalledWith(expect.objectContaining({
+    startDate: '2026-09-07', dayCount: 7, totalCount: 2, completedCount: 1, remainingCount: 1, revenue: 160, totalMin: 120,
+  })));
+});
+
 describe('MobileDispatchList technician workflow', () => {
   it('keeps earlier hours and reminders ahead of the highlighted visit, even for the same customer', () => {
     vi.useFakeTimers();

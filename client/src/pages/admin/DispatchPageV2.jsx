@@ -76,7 +76,8 @@ import {
 import TimeGridDay from "../../components/schedule/TimeGridDay";
 import RouteListDay, { DayLayoutToggle, useDayLayout } from "../../components/schedule/RouteListDay";
 import TimeGridDays from "../../components/schedule/TimeGridDays";
-import PhoneScheduleDay from "../../components/schedule/PhoneScheduleDay";
+import PhoneScheduleDay, { PhoneViewSwitch, isPhoneView } from "../../components/schedule/PhoneScheduleDay";
+import ScheduleTotals from "../../components/schedule/ScheduleTotals";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList, { formatWindow, sortByWindow } from "../../components/schedule/MobileDispatchList";
 import RouteFocus, { PendingDayControls, selectRouteLayout } from "../../components/schedule/RouteFocus";
@@ -474,10 +475,11 @@ function phoneStopActions({ compactDay, services, date, stopMenuService, technic
 }
 
 function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, viewMode,
-  setViewMode, isMobile, shiftDate, onAppointment, children }) {
+  setViewMode, isMobile, shiftDate, onAppointment, totals, children }) {
+  const viewSwitch = <PhoneViewSwitch viewMode={viewMode} onViewModeChange={setViewMode} />;
   if (phoneDay) return (
     <PhoneScheduleDay date={date} onSelect={setDate} onShiftDay={shiftDate}
-      onWeek={() => setViewMode("week")} onAppointment={onAppointment}>
+      viewSwitch={viewSwitch} onAppointment={onAppointment}>
       {children}
     </PhoneScheduleDay>
   );
@@ -504,19 +506,7 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
         </div>
       )}
       {isMobile && viewMode === "day" && <MobileDayStrip date={date} onSelect={setDate} />}
-      {isMobile && activeTab === "board" && (
-        <div className="md:hidden mb-3 grid grid-cols-2 gap-1.5">
-          {["day", "week"].map((mode) => (
-            <button type="button" key={mode} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
-              className={cn(
-                "inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
-                viewMode === mode ? "waves-pill-selected" : "waves-seg-btn",
-              )}>
-              {mode === "day" ? "Day" : "Week"}
-            </button>
-          ))}
-        </div>
-      )}
+      {isMobile && activeTab === "board" && <>{viewSwitch}{totals}</>}
     </>
   );
 }
@@ -1213,9 +1203,9 @@ export default function DispatchPageV2({
     setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id)); setScheduleRefreshKey((k) => k + 1);
   }, []);
 
-  // Only Day and Week are reachable on a phone.
+  // A desktop-only view (5-Day, List) falls back to Week on a phone.
   useEffect(() => {
-    if (isMobile && !["day", "week"].includes(viewMode)) {
+    if (isMobile && !isPhoneView(viewMode)) {
       setViewMode("week");
     }
   }, [isMobile, viewMode]);
@@ -1639,8 +1629,6 @@ export default function DispatchPageV2({
           (typeof s.estimatedDuration === "number" ? s.estimatedDuration : 0),
         0,
       );
-  const estTotalHrs = Math.floor(estTotalMin / 60);
-  const estTotalMinRemainder = estTotalMin % 60;
   const estRemainingMin = useGridStats
     ? gridStats.remainingMin || 0
     : services.reduce((sum, s) => {
@@ -1705,6 +1693,15 @@ export default function DispatchPageV2({
           })()
         : formatETDate(dateAtNoonUTC(date), { month: "long", year: "numeric" });
 
+  // Day uses the single-day fetch; Week and 5-Day use the visible range's own
+  // totals, and show nothing while those load or after a failed load
+  // (statsAvailable). Month has its own summary; the phone Day list shows its
+  // totals in the status strip (dayPlan).
+  const totals = statsAvailable && activeTab === "board" && !(isMobile && isDayView) && (
+    <ScheduleTotals className={isMobile ? "mb-2" : "mb-4"} total={totalCount} done={completedCount} left={remainingCount}
+      minutes={estTotalMin} finishTime={estFinishTime} revenue={estRevenue} showRevenue={isAdminRole} />
+  );
+
   return (
     <VisitDetailsContext.Provider value={visitDetails}>
     <div className="min-h-full bg-surface-page font-sans text-zinc-900 [&_button]:appearance-none">
@@ -1734,65 +1731,7 @@ export default function DispatchPageV2({
         </div>
       )}
 
-      {/* Centered stats badges — schedule grid sub-tab on Day / 5-Day /
-          Week (Month uses MonthViewV2 which has its own summary), desktop
-          only. Day uses the single-day services fetch; multi-day views
-          use TimeGridDays' aggregated stats. The row hides on multi-day
-          while the week fetch is still loading or failed (statsAvailable
-          guards), instead of falling back to single-day numbers that
-          would mislabel the visible range. */}
-      {statsAvailable && activeTab === "board" && (
-        <div className="hidden md:flex justify-center mb-4">
-          {" "}
-          <div className="flex gap-3 items-center text-14 text-ink-secondary bg-white px-3 py-2 rounded-sm border-hairline border-zinc-200 flex-wrap">
-            {" "}
-            <span>
-              <span className="u-nums font-medium text-zinc-900">
-                {totalCount}
-              </span>{" "}
-              services
-            </span>{" "}
-            <span>
-              <span className="u-nums font-medium text-zinc-900">
-                {completedCount}
-              </span>{" "}
-              done
-            </span>{" "}
-            <span>
-              <span
-                className={cn(
-                  "u-nums font-medium",
-                  remainingCount > 0 ? "text-zinc-900" : "text-ink-secondary",
-                )}
-              >
-                {remainingCount}
-              </span>{" "}
-              left
-            </span>{" "}
-            <span className="pl-3 border-l-hairline border-zinc-200">
-              ~{estTotalHrs}h
-              {estTotalMinRemainder > 0 ? ` ${estTotalMinRemainder}m` : ""}{" "}
-              total
-            </span>
-            {estFinishTime && (
-              <span>
-                ETA{" "}
-                <span className="u-nums font-medium text-zinc-900">
-                  {estFinishTime}
-                </span>
-              </span>
-            )}
-            {isAdminRole && (
-              <span className="pl-3 border-l-hairline border-zinc-200">
-                <span className="u-nums font-medium text-zinc-900">
-                  ${estRevenue.toLocaleString()}
-                </span>{" "}
-                revenue
-              </span>
-            )}{" "}
-          </div>{" "}
-        </div>
-      )}
+      {!isMobile && totals}
 
       <RouteFocus
         layout={routeLayout} date={date} verifiedRole={verifiedRole}
@@ -1802,7 +1741,7 @@ export default function DispatchPageV2({
       >
       {(!isMobile || activeTab !== "protocols") && <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
         activeTab={activeTab} viewMode={viewMode} setViewMode={setViewMode}
-        isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect}>
+        isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect} totals={totals}>
         <RainOutRouteButton verifiedRole={verifiedRole} enabled={safeData.rainoutBatchMover}
           activeTab={activeTab} viewMode={viewMode} onClick={() => setShowBatchRainOut(true)} />
         {!isReferencePanel && <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />}
@@ -1881,7 +1820,7 @@ export default function DispatchPageV2({
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
       {viewMode === "week" && isMobile && (
         <MobileDispatchList
-          mode="week" date={date} refreshKey={scheduleRefreshKey}
+          mode="week" date={date} refreshKey={scheduleRefreshKey} onStatsChange={handleGridStatsChange}
           outlet={outlet} place={place} onReschedule={setRescheduleService}
           technicians={technicians} canAssign={verifiedRole === "admin"} owesCompletion={completionResumeMarked}
           onReminderStatusChange={reminderCtx.viewProps.onReminderStatusChange} onEditReminder={reminderCtx.viewProps.onEditReminder} onReassignReminder={reminderCtx.viewProps.onReassignReminder} reminderBusyId={reminderCtx.viewProps.reminderBusyId}
@@ -2050,6 +1989,7 @@ export default function DispatchPageV2({
           <div>
             <MobileDispatchList
               mode="day" date={date} compactDay={compactDay} inlineVisit={routeLayout.inlineVisit} bookingHours={safeData.bookingHours || null}
+              dayPlan={{ visitCount: totalCount, minutes: estTotalMin, finishTime: isToday(date) ? estFinishTime : null, revenue: isAdminRole ? estRevenue : null }}
               dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
               outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}
               onReschedule={setRescheduleService}
