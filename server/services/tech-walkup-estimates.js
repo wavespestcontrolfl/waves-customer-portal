@@ -252,11 +252,13 @@ async function findAllCustomersByPhone(trx, phoneFormatted) {
 
 async function findOpenLeadForWalkup(trx, phoneFormatted, corroboratedCustomerId, phoneConflict) {
   if (phoneConflict) return null;
+  const phone = normalizedPhoneWhereClause(phoneFormatted);
+  if (!phone) return null;
   return trx('leads')
     .whereNull('deleted_at')
     .whereIn('status', OPEN_LEAD_STATUSES)
     .where(function matchContact() {
-      this.where('phone', phoneFormatted);
+      this.whereRaw(phone.sql, phone.bindings);
       if (corroboratedCustomerId) this.orWhere('customer_id', corroboratedCustomerId);
     })
     .orderBy('created_at', 'desc')
@@ -1376,6 +1378,9 @@ module.exports = {
   throwWalkupClaimAbort,
   walkupEstimateSmsOverrides,
   wrapCustomSenderForAttempt,
+  findAddressMatchInSavepoint,
+  findAllCustomersByPhone,
+  findOpenLeadForWalkup,
   validateIntakeInput,
   createWalkupIntake,
   loadScopedIntake,

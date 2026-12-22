@@ -59,7 +59,6 @@ describe('CustomerSmsPanel — standalone on-site contact mode', () => {
         customer={{ id: null, firstName: 'Chris Carter', lastName: '', phone: '+19415558391' }}
         subtitle="Listing agent · Rodent Inspection"
         onSiteVisitId="visit-123"
-        quickReplies={null}
         isAdmin
         markReadOnOpen
         open

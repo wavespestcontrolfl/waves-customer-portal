@@ -589,6 +589,134 @@ postgres('payroll commission ledger', () => {
         await expect(verifyCommissionPlan(trx, { ...walkupTerms, estimateId, origin })).rejects.toThrow(/origination/);
         expect(await planRows(estimateId)).toHaveLength(0);
       });
+
+      // A scan has no intake: the lead the form made is the proof.
+      const scanned = async (tech, { sale = {}, lead = {}, stamp = {} } = {}) => {
+        const cust = await customer('Robin', 'Neighbor');
+        const [row] = await trx('leads').insert({
+          first_name: 'Robin', phone: '+19415550100', lead_type: 'form_submission', status: 'won', customer_id: cust,
+          created_at: '2026-08-09T09:55Z',
+          extracted_data: { walkup_tech: { id: tech, name: 'Sample', credit: 'new', customer_id: cust, estimate_id: null, ...stamp } },
+          ...lead,
+        }).returning('id');
+        const next = () => estimate(cust, tech, {
+          sold_by_source: 'scan', sold_by_lead_id: idOf(row), sold_by_set_at: '2026-08-09T10:00Z', ...sale,
+        });
+        return { leadId: idOf(row), estimateId: await next(), next };
+      };
+
+      it('verifies a scanned sale with origin field_walkup, once per scan', async () => {
+        await activate();
+        const tech = await readyTech('Sample Scan', { hire_date: '2026-08-01' });
+        const { leadId, estimateId, next } = await scanned(tech);
+        await verifyCommissionPlan(trx, { ...walkupTerms, estimateId });
+        expect(await planRows(estimateId)).toMatchObject([{ technician_id: tech }]);
+        const [event] = await trx('audit_log').where({ resource_id: estimateId, action: 'commission.verified' });
+        expect(event.metadata).toMatchObject({ source: 'scan', origin: 'field_walkup', scanLeadId: leadId });
+        const second = await next();
+        await expect(verifyCommissionPlan(trx, { ...walkupTerms, estimateId: second })).rejects.toThrow(/already counted/);
+        expect(await planRows(second)).toHaveLength(0);
+      });
+
+      // Both fallbacks that pay a sale nobody checked: 10% before 2027, and 5% for a one-time job from 2027.
+      it.each([
+        ['before 2027', '2026-08-10T15:00:00Z', '2026-09-20', {}, 1000],
+        ['a one-time job from 2027', '2027-02-01T15:00:00Z', '2027-02-07', { accepted_service_mode: 'one_time' }, 500],
+      ])('puts no scanned sale on payroll until an admin has checked it: %s', async (_when, acceptedAt, weekEnd, sale, rate) => {
+        nowSpy.mockReturnValue(Date.parse(`${weekEnd}T16:00:00Z`));
+        const { syncCommissionLines } = require('../services/payroll-commission');
+        const tech = await readyTech('Sample Scan', { hire_date: '2026-08-01' });
+        const { estimateId, next } = await scanned(tech, { sale: { accepted_at: acceptedAt, ...sale } });
+        await next();
+        const office = await estimate(await customer(), tech, { accepted_at: acceptedAt, ...sale });
+        await syncCommissionLines(trx, { weekEnd });
+        expect(await sales()).toMatchObject([{ estimate_id: office, rate_bps: rate }]);
+
+        await verifyCommissionPlan(trx, { ...walkupTerms, isRecurring: false, serviceCategory: 'one_time', estimateId });
+        await syncCommissionLines(trx, { weekEnd });
+        expect((await sales()).map((row) => row.estimate_id).sort()).toEqual([office, estimateId].sort());
+      });
+
+      it.each([
+        ['another technician', async () => ({ technician_id: await readyTech('Sample Other') })],
+        ['another customer', async () => ({ customer_id: await customer('Other', 'Sample') })],
+        ['another sale date', async () => ({ accepted_on: '2026-08-09' })],
+      ])('keeps a scanned sale off payroll when the check was for %s', async (_what, change) => {
+        const { syncCommissionLines } = require('../services/payroll-commission');
+        const tech = await readyTech('Sample Scan', { hire_date: '2026-08-01' });
+        const { estimateId } = await scanned(tech);
+        await verifyCommissionPlan(trx, { ...walkupTerms, isRecurring: false, serviceCategory: 'one_time', estimateId });
+        await trx('commission_plan_events').where({ estimate_id: estimateId }).update(await change());
+        await syncCommissionLines(trx, { weekEnd: '2026-09-20' });
+        expect(await sales()).toHaveLength(0);
+      });
+
+      // A recurring plan pays in two halves from the plan row itself: what the admin confirmed stays earned, so nothing
+      // is taken from the technician's other commissions, and a changed sale takes no further milestone.
+      it.each([
+        ['technician', async () => ({ sold_by_technician_id: await readyTech('Sample Other', { hire_date: '2026-08-01' }) })],
+        ['customer', async () => ({ customer_id: await customer('Other', 'Sample') })],
+        ['sale date', async () => ({ accepted_at: '2026-08-11T15:00:00Z' })],
+      ])('keeps the confirmed half of a scanned plan and refuses the next one when its %s changes', async (_what, change) => {
+        nowSpy.mockReturnValue(Date.parse('2026-09-20T16:00:00Z'));
+        const { syncCommissionLines } = require('../services/payroll-commission');
+        const tech = await readyTech('Sample Scan', { hire_date: '2026-08-01' });
+        const { estimateId } = await scanned(tech);
+        await verifyCommissionPlan(trx, {
+          ...walkupTerms, estimateId, firstYearValueCents: 60000, firstCompletedOn: '2026-08-12', secondPaidOn: '2026-09-10',
+        });
+        const cents = async () => (await trx('payroll_pay_lines').where({ technician_id: tech, kind: 'commission' }))
+          .map((line) => Number(line.amount_cents));
+        await syncCommissionLines(trx, { weekEnd: '2026-09-20' });
+        expect(await cents()).toEqual([3000]);
+
+        await trx('estimates').where({ id: estimateId }).update(await change());
+        await syncCommissionLines(trx, { weekEnd: '2026-09-20' });
+        expect(await cents()).toEqual([3000]);
+        nowSpy.mockReturnValue(Date.parse('2027-03-01T16:00:00Z'));
+        await expect(verifyCommissionPlan(trx, { ...walkupTerms, estimateId, day180ActiveVerifiedOn: '2027-02-10' }))
+          .rejects.toThrow(/identity changed/);
+      });
+
+      it('refuses a scanned sale when the office chose someone else on the customer\'s other draft first', async () => {
+        await activate();
+        const tech = await readyTech('Sample Scan', { hire_date: '2026-08-01' });
+        const { estimateId } = await scanned(tech);
+        const { customer_id: cust } = await trx('estimates').where({ id: estimateId }).first('customer_id');
+        const otherDraft = await estimate(cust, null, { accepted_at: null });
+        const choose = (technicianId, at) => trx('audit_log').insert({
+          actor_type: 'admin', actor_id: ADMIN_ID, action: 'estimate.sold_by_set', resource_type: 'estimate', resource_id: otherDraft,
+          metadata: { technician_id: technicianId }, created_at: at,
+        });
+        const check = () => verifyCommissionPlan(trx, { ...walkupTerms, estimateId });
+        await choose(null, '2026-08-10T10:00Z');
+        await expect(check()).rejects.toThrow(/origination/);
+        // A choice made after the sale does not undo it; the same technician chosen before the sale does.
+        await choose(tech, '2026-08-12T10:00Z');
+        await expect(check()).rejects.toThrow(/origination/);
+        await choose(tech, '2026-08-10T11:00Z');
+        await check();
+        expect(await planRows(estimateId)).toHaveLength(1);
+      });
+
+      it.each([
+        ['the wrong origin word', { origin: 'field_outreach' }],
+        ["another technician's code", { stamp: async () => ({ id: await readyTech('Sample Other') }) }],
+        ['a lead for another customer', { stamp: async () => ({ customer_id: await customer('Other', 'Sample') }) }],
+        ['an existing customer', { stamp: async () => ({ credit: 'existing_customer' }) }],
+        ['an open lead', { stamp: async () => ({ credit: 'open_lead' }) }],
+        ['an unchecked customer', { stamp: async () => ({ credit: 'unknown' }) }],
+        ['a lead moved to another customer since', { lead: async () => ({ customer_id: await customer('Moved', 'Sample') }) }],
+        ['a lead with no stamp', { stamp: async () => ({ credit: undefined }) }],
+        ['a deleted lead', { lead: { deleted_at: '2026-08-09T12:00Z' } }],
+        ['a lead made after the sale', { lead: { created_at: '2026-08-11T12:00Z' } }],
+        ['no lead', { sale: { sold_by_lead_id: null } }],
+      ])('refuses a scanned sale with %s', async (_name, { origin = 'field_walkup', stamp = async () => ({}), lead, sale }) => {
+        const tech = await readyTech('Sample Scan', { hire_date: '2026-08-01' });
+        const { estimateId } = await scanned(tech, { stamp: await stamp(), lead: typeof lead === 'function' ? await lead() : lead, sale });
+        await expect(verifyCommissionPlan(trx, { ...walkupTerms, estimateId, origin })).rejects.toThrow(/origination/);
+        expect(await planRows(estimateId)).toHaveLength(0);
+      });
     });
   });
 

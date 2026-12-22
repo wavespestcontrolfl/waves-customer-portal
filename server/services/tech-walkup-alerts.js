@@ -27,12 +27,12 @@ function intakeRecordLink(intake) {
   return `/admin/customers?customerId=${encodeURIComponent(intake.customer_id)}`;
 }
 
-async function ringExistingMatchAlert({ intake, technicianName, hasExistingCustomer, hasOpenLead, hasUnknownAddressMatch = false }) {
+async function ringExistingMatchAlert({ intake, technicianName, hasExistingCustomer, hasOpenLead, hasUnknownAddressMatch = false, hasAdLead = false, dedupe = {} }) {
   try {
     const who = prospectName(intake);
     const kind = hasUnknownAddressMatch
       ? 'unverified address match'
-      : (hasExistingCustomer ? 'existing customer' : (hasOpenLead ? 'open lead' : 'existing record'));
+      : (hasExistingCustomer ? 'existing customer' : (hasOpenLead ? 'open lead' : (hasAdLead ? 'ad lead' : 'existing record')));
     await raiseAdminAlert('lead', {
       area: 'Leads',
       action: fitAction('Leads', who, [
@@ -40,7 +40,7 @@ async function ringExistingMatchAlert({ intake, technicianName, hasExistingCusto
         (n) => `check walk-up match ${n}`,
       ]),
       why: hasUnknownAddressMatch
-        ? `${techFirst(technicianName)} logged a walk-up while address lookup was unavailable; Sold by stayed blank for office review.`
+        ? `${techFirst(technicianName)} logged a walk-up whose address could not be matched for certain; Sold by stayed blank for office review.`
         : `${techFirst(technicianName)} logged a walk-up matching an ${kind}; Sold by stayed blank for office review.`,
       severity: 'needs-you',
       link: intakeRecordLink(intake),
@@ -50,8 +50,9 @@ async function ringExistingMatchAlert({ intake, technicianName, hasExistingCusto
       doneWhen: 'walkup_credit_reviewed',
       who: 'person',
     }, {
-      bell: true,
       dedupeKey: `walkup-intake-match:${intake.id}`,
+      ...dedupe,
+      bell: true,
       metadata: {
         intakeId: intake.id,
         customerId: intake.customer_id,

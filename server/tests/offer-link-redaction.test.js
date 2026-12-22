@@ -16,6 +16,7 @@ const { createHash } = require('crypto');
 const { decodeHTML } = require('entities');
 const { redactOfferLinks, redactOfferLinksTogether, offerLinkTokens, OFFER_LINK_HIDDEN } = require('../utils/offer-link-redaction');
 const { portalUrl } = require('../utils/portal-url');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 
 const TOKEN = 'cd'.repeat(32);
 const HIDDEN_LINK = portalUrl(`/careers/offer/${OFFER_LINK_HIDDEN}`);
@@ -450,18 +451,11 @@ describe('a large text costs work in proportion to its length', () => {
   // from each "<"), and 6,000 distinct links about 7 s (one search of the whole text per found token). On the round 26
   // code, 6,000 links run together in one unit took about 4 s (a search of the unit for each sort comparison). All now
   // take under 1 s.
-  const cpuMs = (run) => {
-    const start = process.cpuUsage();
-    run();
-    const { user, system } = process.cpuUsage(start);
-    return (user + system) / 1000;
-  };
-
   test('200 KB of unfinished tag starts comes back unchanged', () => {
     for (const piece of ['<a ', '<<a']) {
       const body = piece.repeat(Math.ceil(200000 / piece.length));
       let stored;
-      expect(cpuMs(() => { stored = redactOfferLinks(body); })).toBeLessThan(3000);
+      expectCpuUnder(3000, () => { stored = redactOfferLinks(body); });
       expect(stored).toBe(body);
     }
   }, 120000);
@@ -470,7 +464,7 @@ describe('a large text costs work in proportion to its length', () => {
     const tokens = Array.from({ length: 6000 }, (_, i) => createHash('sha256').update(`many links ${i}`).digest('hex'));
     const text = tokens.map((t, i) => `Link ${i}: ${portalUrl(`/careers/offer/${t}`)} and copy ${t.slice(0, 32)}<wbr>${t.slice(32)}`).join('\n');
     let stored;
-    expect(cpuMs(() => { stored = redactOfferLinks(text); })).toBeLessThan(3000);
+    expectCpuUnder(3000, () => { stored = redactOfferLinks(text); });
     expect(stored).not.toMatch(/[0-9a-f]{32}/);
     expect(stored.split(portalUrl('/careers/offer/[link hidden]')).length - 1).toBe(6000);
   }, 120000);
@@ -482,7 +476,7 @@ describe('a large text costs work in proportion to its length', () => {
     const links = tokens.map((t) => portalUrl(`/careers/offer/${t}`)).join(' ');
     const run = tokens.join('').split('').map((c) => `%${c.charCodeAt(0).toString(16)}`).join('<b></b>');
     let stored;
-    expect(cpuMs(() => { stored = redactOfferLinks(`<p>${links}</p><p>${run}</p>`); })).toBeLessThan(4000);
+    expectCpuUnder(4000, () => { stored = redactOfferLinks(`<p>${links}</p><p>${run}</p>`); });
     for (const view of readerViews(stored)) expect(view).not.toMatch(/[0-9a-f]{64}/);
   }, 120000);
 
@@ -492,7 +486,7 @@ describe('a large text costs work in proportion to its length', () => {
     const tokens = Array.from({ length: 16000 }, (_, i) => createHash('sha256').update(`decoded unit ${i}`).digest('hex'));
     const body = `${tokens.map((t) => portalUrl(`/careers/offer/${t}`)).join(',')},%41`;
     let stored;
-    expect(cpuMs(() => { stored = redactOfferLinks(body); })).toBeLessThan(4000);
+    expectCpuUnder(4000, () => { stored = redactOfferLinks(body); });
     expect(stored).not.toMatch(/[0-9a-f]{64}/);
     expect(stored.split(portalUrl('/careers/offer/[link hidden]')).length - 1).toBe(16000);
   }, 120000);
@@ -502,7 +496,7 @@ describe('a large text costs work in proportion to its length', () => {
     // Not the sent spelling, so the unit is hidden whole: one standard hidden link per token, in source order.
     const text = tokens.map((t) => portalUrl(`/Careers/Offer/${t}`)).join(',');
     let stored;
-    expect(cpuMs(() => { stored = redactOfferLinks(text); })).toBeLessThan(2500);
+    expectCpuUnder(2500, () => { stored = redactOfferLinks(text); });
     expect(stored).not.toMatch(/[0-9a-f]{32}/);
     expect(stored.split(portalUrl('/careers/offer/[link hidden]')).length - 1).toBe(8000);
     expect(offerLinkTokens(text)).toEqual(tokens);

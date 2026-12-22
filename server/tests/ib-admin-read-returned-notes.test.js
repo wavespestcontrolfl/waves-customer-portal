@@ -15,6 +15,7 @@ const catalog = require('../services/intelligence-bar/admin-read-catalog.json');
 const { executeAdminReadTool } = require('../services/intelligence-bar/admin-read-tools');
 const { scrubNote, maskCardNumbers, NOTE_CAP, CUT } = require('../utils/note-secret-scrubber');
 const { noteUntrustedRead, newRequestTaint } = require('../services/intelligence-bar/owner-direct');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 
 const AUTH = 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJ0ZXN0IjoidG9rZW4ifQ.c2lnbmF0dXJl';
 const READER = { fullAccess: true, isAdmin: true, staffAuthorization: AUTH };
@@ -226,9 +227,7 @@ describe('Codex #6375 r7: spaced and punctuated credential assignments, any Auth
     for (const note of ['mail pat@example.com at 10:30', 'key under the mat', 'meet at 10:30 @ the gate']) {
       expect(scrubNote(note).text).toBe(note);
     }
-    const started = Date.now();
-    scrubNote(`${'a:'.repeat(5000)}x@`); scrubNote(`${'a'.repeat(19990)}:b@c.d`);
-    expect(Date.now() - started).toBeLessThan(200);
+    expectCpuUnder(200, () => { scrubNote(`${'a:'.repeat(5000)}x@`); scrubNote(`${'a'.repeat(19990)}:b@c.d`); });
   });
   test('abbreviated credential names and twice-encoded fragment links are scrubbed (Codex #6375 r22)', () => {
     expect(scrubNote('Server=db;User ID=admin;Pwd=hunter22').text).toBe('Server=db;User ID=admin;Pwd=[removed]');
@@ -587,10 +586,10 @@ describe('Codex #6375 r10: scan-limit cut, JSON-escaped links, long digit runs, 
       `DB_PASSWORD="${'a '.repeat(9000)}`,
     ];
     for (const input of inputs) {
-      const started = Date.now();
-      scrubNote(input);
-      redactSecrets({ notes: input }, newState(), 0, { freeText: {} });
-      expect(Date.now() - started).toBeLessThan(500);
+      expectCpuUnder(500, () => {
+        scrubNote(input);
+        redactSecrets({ notes: input }, newState(), 0, { freeText: {} });
+      });
     }
   });
 
@@ -874,10 +873,10 @@ describe('Codex #6375 r10: scan-limit cut, JSON-escaped links, long digit runs, 
     ];
     for (const input of inputs) {
       expect(input.length).toBeLessThanOrEqual(20000);
-      const started = Date.now();
-      scrubNote(input);
-      redactSecrets({ notes: input }, newState(), 0, { freeText: {} });
-      expect(Date.now() - started).toBeLessThan(500);
+      expectCpuUnder(500, () => {
+        scrubNote(input);
+        redactSecrets({ notes: input }, newState(), 0, { freeText: {} });
+      });
     }
   });
 

@@ -40,9 +40,6 @@ export function composerMetaFrom(data) {
     aiRewriteEnabled: data.aiRewriteEnabled === true,
     serviceName: String(data.composerServiceName || ''),
     pendingFollowups: Array.isArray(data.pendingFollowups) ? data.pendingFollowups : [],
-    pestChips: Array.isArray(data.composerPestChips)
-      ? data.composerPestChips.filter((c) => c && typeof c.label === 'string' && typeof c.middle === 'string')
-      : [],
     firstName: String(data.composerFirstName || ''),
     techName: String(data.composerTechName || ''),
     closing: String(data.composerClosing || DEFAULT_CLOSING),

@@ -3,7 +3,12 @@
 import { registerReloadHold } from "./reloadHolds";
 
 const STORAGE_KEY = "waves_admin_email_drafts_v1";
-const emptyDrafts = () => ({ compose: { to: "", subject: "", body: "" }, replies: {} });
+const savedForward = (value) => (typeof value?.id === "string" ? { forward: value } : null);
+export const EMPTY_COMPOSE = { to: "", subject: "", body: "" };
+// `copies` holds a reply's Cc and Bcc by email id; a new email keeps its own on `compose`.
+const emptyDrafts = () => ({ compose: EMPTY_COMPOSE, replies: {}, copies: {} });
+// A draft saved before Cc and Bcc has neither: null.
+const savedCopies = (value) => (typeof value?.cc === "string" && typeof value?.bcc === "string" ? { cc: value.cc, bcc: value.bcc } : null);
 let activeSession = null;
 const warnBeforeDraftUnload = (event) => { event.preventDefault(); event.returnValue = ""; };
 // While the warning is on, an automatic reload of an out-of-date tab waits too.
@@ -36,12 +41,14 @@ export function loadEmailDrafts(userId) {
   try {
     const stored = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || "null");
     if (userId && stored?.userId === userId) {
-      const compose = stored.drafts?.compose;
+      const { compose, replies, copies } = { ...stored.drafts };
       if ([compose?.to, compose?.subject, compose?.body].every((value) => typeof value === "string")) {
-        drafts.compose = { to: compose.to, subject: compose.subject, body: compose.body };
+        drafts.compose = { to: compose.to, subject: compose.subject, body: compose.body, ...savedCopies(compose), ...savedForward(compose.forward) };
       }
-      drafts.replies = Object.fromEntries(Object.entries(stored.drafts?.replies || {})
+      drafts.replies = Object.fromEntries(Object.entries({ ...replies })
         .filter(([id, value]) => id && typeof value === "string" && value));
+      drafts.copies = Object.fromEntries(Object.entries({ ...copies })
+        .map(([id, value]) => [id, savedCopies(value)]).filter(([, value]) => value));
       attempts = Object.fromEntries(Object.entries(stored.attempts || {})
         .filter(([key, value]) => (key === "compose" || key.startsWith("reply:")) && value?.id && value?.snapshot
           && ["running", "outcome_unknown", "provider_accepted"].includes(value.status))

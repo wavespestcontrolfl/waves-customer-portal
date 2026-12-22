@@ -7,6 +7,7 @@ const { readMonthlyScorecard } = require('./tech-scorecard-v2-monthly');
 const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 
 const { addStaffWorkDays } = require('../utils/staff-time-work-date');
+const { assertFirstSaleOfScan, readScanLeadId } = require('./walkup-scan-credit');
 
 const categories = new Set(['pest', 'mosquito', 'termite', 'rodent', 'lawn', 'tree_shrub', 'commercial', 'one_time']);
 const NON_LADDER_CATEGORIES = new Set(['commercial', 'one_time']);
@@ -37,12 +38,12 @@ async function readSale(trx, estimateId) {
   if (!row?.sale_at || !row.customer_id || !row.technician_id || new Date(row.sale_at) > new Date(Date.now())) {
     throw new Error('An accepted sale with a customer and seller is required');
   }
-  return { ...row, walkup_intake_id: await readWalkupIntakeId(trx, estimateId, row) };
+  return { ...row, walkup_intake_id: await readWalkupIntakeId(trx, estimateId, row), scan_lead_id: await readScanLeadId(trx, estimateId, row) };
 }
 
-// Any other creator credit stays refused: the technician estimate tool writes it for office leads too.
+// Any other creator or scan credit stays refused: the technician estimate tool writes creator for office leads too.
 function expectedOrigin(sale) {
-  return sale.walkup_intake_id ? 'field_walkup' : origin[sale.sold_by_source];
+  return sale.walkup_intake_id || sale.scan_lead_id ? 'field_walkup' : origin[sale.sold_by_source];
 }
 
 function verifyOrigin(input, sale) {
@@ -189,6 +190,7 @@ function sameSale(row, sale, day) {
 
 async function recordSale(trx, { input, sale, tech, identity, day, patch }) {
   const terms = verifiedTerms(input, sale);
+  await assertFirstSaleOfScan(trx, input.estimateId, sale.scan_lead_id);
   if (day >= ladder.OFFER_V11_EFFECTIVE_ON && terms.is_recurring && !(Number(patch.first_year_value_cents || 0) > 0)) {
     throw new Error('Confirmed first-year plan value is required for recurring plans');
   }
@@ -214,7 +216,7 @@ async function recordSale(trx, { input, sale, tech, identity, day, patch }) {
 
 // A creator source alone does not show why the sale qualified; a milestone update checks no origin.
 function originEvidence(existing, input, sale) {
-  return existing ? {} : { origin: input.origin, walkupIntakeId: sale.walkup_intake_id };
+  return existing ? {} : { origin: input.origin, walkupIntakeId: sale.walkup_intake_id, scanLeadId: sale.scan_lead_id };
 }
 
 // Trusted office import, one transaction per verification. Replays cannot change a lock.
